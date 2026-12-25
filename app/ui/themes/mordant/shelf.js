@@ -168,6 +168,8 @@ export function shelf(el, ctx) {
   const unit = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
+  let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it is drawn, asked once for each layout
   const nameWide = (t) => { if (!known.has(t)) { el.append(name); name.textContent = t; known.set(t, name.offsetWidth); name.remove(); } return known.get(t); };
   function layout() {
@@ -254,23 +256,27 @@ export function shelf(el, ctx) {
     stage.style.height = ''; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
-    holdStill(); el.scrollTop = standAgain(p, was, s);
+    el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rows.find((x) => x.el === s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '600px 0px' });
     rows.forEach((r) => watch.observe(r.el));
-    const from = el.scrollTop, seen = rows.filter((r) => r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100); seen.forEach(paintCase);
+    paintNear();
   }
+  const paintNear = () => { const from = el.scrollTop; rows.filter((r) => !r.done && r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100).forEach(paintCase); };
   const rowOf = (id) => rows.find((r) => r.plan.books.some((b) => b.id === id));
   const holdStill = restOnRows(el, () => p);
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null && Math.abs(to - s) > 1) holdStill(), el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }); // a long way is a jump: nobody can read what flies past, and it would all be painted
+    if (to == null || Math.abs(to - s) <= 1) return;
+    const glide = smooth && !calm && Math.abs(to - s) < H * 1.5; // a long way is a jump: nobody can read what flies past, and it would all be painted
+    stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) paintNear(); // no empty shelf for a moment after a jump
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
     if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
+    stood = el.scrollTop;
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.

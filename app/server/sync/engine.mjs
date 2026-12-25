@@ -17,7 +17,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
   canonicalPathKey,
@@ -1149,8 +1149,7 @@ async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null
   // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
   // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'chapter');
   }
   for (let n = 1; n <= 999; n++) {
     const suffix = n === 1 ? '-other' : `-other-${n}`;
@@ -1183,8 +1182,8 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
   }
 }
 
-/** What you save here takes its turn to write a book's marks, and so does a sync: neither writes over the other. */
-const inTurn = (base, relPath, work) => (classifyArchiveFile(relPath).domain === 'annotations' ? enqueueWrite(archiveQueueKey(base, 'notes'), work) : work());
+/** What you save here takes its turn to write a book's marks, or your words, and so does a sync: neither writes over the other. */
+const inTurn = (base, relPath, work) => { const queue = { annotations: 'notes', words: 'memory::yours' }[classifyArchiveFile(relPath).domain]; return queue ? enqueueWrite(archiveQueueKey(base, queue), work) : work(); };
 
 /** Writes down the rules of both computers as one, and puts the others away. False when that cannot be done now. */
 async function writeJoinedRules(base) {

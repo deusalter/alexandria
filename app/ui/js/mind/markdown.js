@@ -1,7 +1,7 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
-import { address as webAddress, detailsEnd, entity, HTML } from './html.js';
+import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -531,90 +531,7 @@ function unquoteYaml(raw) {
   return s;
 }
 
-function splitYamlInlineList(raw) {
-  const inner = raw.slice(1, -1).trim();
-  if (!inner) return [];
-  const out = [];
-  let cur = '',
-    quote = null;
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (quote) {
-      if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
-        cur += "''";
-        i++;
-      } else if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
-        cur += ch + inner[i + 1];
-        i++;
-      } else {
-        if (ch === quote) quote = null;
-        cur += ch;
-      }
-    } else if ((ch === "'" || ch === '"') && /(^|[{:,])\s*$/.test(cur)) {
-      quote = ch; // one inside an item is an apostrophe
-      cur += ch;
-    } else if (ch === ',') {
-      const val = unquoteYaml(cur);
-      if (val) out.push(val);
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  const last = unquoteYaml(cur);
-  if (last) out.push(last);
-  return out;
-}
-
-/** Front matter in which a list in brackets that goes on over several lines is on one. (The server reads it the same way.) */
-function wholeLists(lines) {
-  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
-  const read = (s, [depth, quote, starts]) => {
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (quote) {
-        if (quote === '"' && c === '\\') i++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (/\s/.test(c)) continue;
-      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
-      else if (c === '[') depth++;
-      else if (c === ']') depth--;
-      starts = '[,{:'.includes(c);
-    }
-    return [depth, quote, starts];
-  };
-  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
-  const deep = s => s.length - s.trimStart().length;
-  const out = [];
-  let prose = -1; // how far in the property stands whose lines are prose
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
-      out.push(line);
-      continue;
-    }
-    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
-    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
-      const first = bare(line);
-      let z = i,
-        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
-      const pieces = [first],
-        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
-      // As far as the next property, and never so far that a list that has no end costs time.
-      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
-        const more = lines[++z].trim();
-        if (!more || more.startsWith('# ')) continue;
-        pieces.push(bare(more));
-        at = read(pieces.at(-1), at);
-      }
-      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
-    }
-    out.push(line);
-  }
-  return out;
-}
+const splitYamlInlineList = raw => itemsOf(raw.slice(1, -1)).map(unquoteYaml).filter(Boolean);
 
 function propTypeOf(key, item) {
   if (/^tags?$/i.test(key)) return 'tags';
@@ -635,6 +552,7 @@ function front(src, ctx) {
   const props = [];
   let cur = null;
   let blockMode = null;
+  let hangs = null; // how far in an item stands that has a list of its own
 
   for (const line of lines) {
     if (blockMode && cur) {
@@ -653,17 +571,24 @@ function front(src, ctx) {
 
     // Sequence items (`- val`, indented or zero-indented under the current key) MUST be tested
     // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
-    const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
+    const seq = cur ? /^([ \t]*)-[ \t]+(.*)$/.exec(line) : null;
     if (seq) {
-      const val = unquoteYaml(seq[1]),
-        under = cur.nested.at(-1); // a list inside a property inside this one
-      if (val) (under && !under.value ? under.list : cur.list).push(val);
+      const val = unquoteYaml(seq[2]),
+        deep = seq[1].length,
+        under = cur.nested.at(-1), // a list inside a property inside this one
+        list = under && !under.value ? under.list : cur.list;
+      if (hangs !== null && deep > hangs) list.push(list.pop().replace(/:\s*$|$/, m => (m ? ': ' : ', ')) + val);
+      else {
+        if (val) list.push(val);
+        hangs = val && /:$/.test(seq[2].trim()) ? deep : null;
+      }
       continue;
     }
 
     // Top-level key (no leading indentation)
     const top = /^([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (top) {
+      hangs = null;
       const key = unquoteYaml(top[1]);
       const rest = top[2].trim();
       cur = { key, value: '', list: [], nested: [], blockLines: [] };
@@ -691,6 +616,7 @@ function front(src, ctx) {
         under.list[under.list.length - 1] += more;
       } else {
         const inline = /^\[(?!\[).*\]$/.test(rest.trim());
+        hangs = null;
         cur.nested.push({ key: unquoteYaml(key), deep, value: inline ? '' : unquoteYaml(rest), list: inline ? splitYamlInlineList(rest.trim()) : [] });
       }
     }
@@ -818,7 +744,9 @@ function drawn(b, src, ctx) {
         fenceMatch = FENCE.exec(lines[0]),
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
-      return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
+      const words = lines.slice(1, closed ? -1 : undefined).join('\n');
+      if (lang === 'base' && ctx.base) return ctx.base(words);
+      return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':
       return h('pre', null, h('code', null, text.replace(/^(?: {1,4}|\t)/gm, '')));

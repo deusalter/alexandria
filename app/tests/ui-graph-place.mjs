@@ -95,7 +95,7 @@ try {
 
   await runner.check('at rest there is one line over it, and nothing else', async () => {
     const said = (await page.locator('#main').innerText()).split(/\s*\n\s*/).filter(Boolean);
-    must(/^Uranographia/i.test(said[0]) && said.length <= 4, `over the graph: ${said}`);
+    must(/^Uranographia/i.test(said[0]) && said.length <= 5, `over the graph: ${said}`);
     must(!(await card.isVisible()), 'a card is open');
   });
 
@@ -131,6 +131,50 @@ try {
     await ready();
   });
 
+  await runner.check('a note you write, and a link in it, are in the graph you come back to; a word you mend leaves it as you left it', async () => {
+    const goTo = hash => page.evaluate(x => { location.hash = x; }, hash), sheet = '#human-memory/n/Garden/Frost.md';
+    const leave = async to => {
+      await page.evaluate(() => { document.querySelector('.graph-frame').dataset.was = 'yes'; });
+      await goTo(to);
+      await page.waitForSelector('#main .page.mind');
+    };
+    const same = () => page.evaluate(() => !!document.querySelector('.graph-frame[data-was]'));
+    const write = async words => {
+      await page.locator('.sheet').click();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(words);
+      await page.waitForFunction(async w => (await (await import('/ui/js/archive.js')).api('GET', '/api/notes/file?path=Garden%2FFrost.md')).note.content.includes(w), words, { polling: 200 });
+    };
+    await leave('#human-memory');
+    await page.evaluate(async () => {
+      await (await import('/ui/js/archive.js')).api('POST', '/api/notes/file', { folder: 'Garden', title: 'Frost', content: 'It came early.\n' });
+      (await import('/ui/js/mind/folders.js')).forget('Garden'); // as the page of a note does
+    });
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    await leave(sheet);
+    await write(' And it stayed.');
+    await goTo('#graph');
+    await page.waitForSelector('.gfoot');
+    await ready();
+    must(await same(), 'a word was mended, and the graph begins again');
+    await leave(sheet);
+    await write(' See [[The pear]].');
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    // The archive is as it was, for the checks that follow.
+    await leave('#human-memory');
+    await page.evaluate(async () => {
+      await (await import('/ui/js/archive.js')).api('DELETE', '/api/notes/file?path=Garden%2FFrost.md');
+      (await import('/ui/js/mind/folders.js')).forget('Garden');
+    });
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+  });
+
   await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
     const said = await page.evaluate(async () => {
       const { graphHost } = await import('/ui/js/places/graph.js');
@@ -146,12 +190,35 @@ try {
         told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'book', why: '', source: n('A · ' + title), target: { ...n('B · I'), id: 'elsewhere' } } });
         seen.push({ title, outside: outside(), size: size() });
       }
+      // The same word everywhere else in the card.
+      const long = 'x'.repeat(90),
+        other = { ...n('A'), id: 'elsewhere' };
+      told({ type: 'graph.select', node: { ...n(long + ' · I'), tied: 9, ties: [{ id: 'l', kind: 'echoes', by: 'book', to: { id: 'elsewhere', title: long } }] } });
+      const over = () => [...card.querySelectorAll('.gc-kind, .gc-to, .gc-why, .gc-why p, .gc-ties')].filter(t => t.scrollWidth > t.clientWidth).map(t => t.className);
+      seen.push({ title: 'the list', outside: over().length || outside() });
+      told({ type: 'graph.link', link: { id: 'l', kind: 'echoes', by: 'codex', why: long, source: n('A'), target: other } });
+      seen.push({ title: 'why', outside: over().length || outside() });
+      // A typeface that comes late is wider than the one the title was measured in.
+      const late = new window.FontFace('Late', 'url(/ui/fonts/alegreya/Alegreya-VF.woff2)');
+      document.fonts.add(late);
+      late.load();
+      told({ type: 'graph.select', node: n('Phaedrus · INTRODUCTION') });
+      card.querySelector('h2').style.letterSpacing = '0.5em';
+      await document.fonts.ready;
+      await new Promise(r => setTimeout(r));
+      document.fonts.delete(late);
+      seen.push({ title: 'a late typeface', outside: outside() });
+      // Its book has words of its own for the year.
+      ALEXANDRIA.works.push({ id: 'w-old', title: 'Phaedrus', year: -370, yearLabel: 'c. 370 BC' });
+      told({ type: 'graph.select', node: { ...n('Phaedrus · I'), id: 't-old-1' } });
+      seen.push({ title: 'its own year', above: card.querySelector('.gc-kind').textContent });
+      ALEXANDRIA.works.pop();
       told({ type: 'graph.select', node: null });
       return seen;
     });
     must(!said.some(s => s.outside), `runs out of the card: ${JSON.stringify(said.filter(s => s.outside))}`);
-    must(said[0].size > said.at(-2).size && said[1].size > said.at(-1).size, 'a short title is as small as a long one');
-    must(said[0].above === 'Phaedrus · 370 BC', `the year: ${said[0].above}`);
+    must(said[0].size > said[6].size && said[1].size > said[7].size, 'a short title is as small as a long one');
+    must(said[0].above === 'Phaedrus · 370 BC' && said.at(-1).above === 'Phaedrus · c. 370 BC', `the year: ${said[0].above}, ${said.at(-1).above}`);
   });
 
   await runner.check('a link shows both ends and why; an end goes to it; Esc closes', async () => {

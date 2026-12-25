@@ -28,7 +28,7 @@ const isNew = (id) => !/^a-/.test(id);
 function print(words) { let a = 7, b = 11; for (let i = 0; i < words.length; i++) { const c = words.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 2654435761); } return [words.length, a >>> 0, b >>> 0].join(' '); }
 // Whether a note in the archive may be the new one that some words were kept for: it has words that were sent for it. If it
 // has others, somebody has written in it since. An older version of this page did not keep what it had sent.
-const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (a.note || '') === w.note : w.note.startsWith(a.note || ''));
+const itsOwn = (w, a) => sameSpot(w, a) && (w.sent ? w.sent.includes(print(a.note || '')) || (!!w.note && a.note === w.note) : w.note.startsWith(a.note || ''));   // emptied: only what was sent for it
 
 export function makeKeep(ctx) {
   const { local } = ctx;

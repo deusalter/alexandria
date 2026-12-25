@@ -5,9 +5,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { safeResolve } from './fs-atomic.mjs';
 
+/** Sixteen digits: this moment, and four by chance. */
+export const momentNumber = () => `${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${String(crypto.randomInt(10000)).padStart(4, '0')}`;
+
 export async function newId(archiveDir, letter, folder) {
   for (;;) {
-    const id = `${letter}-${new Date().toISOString().replace(/\D/g, '').slice(2, 14)}${String(crypto.randomInt(10000)).padStart(4, '0')}`;
+    const id = `${letter}-${momentNumber()}`;
     if (!(await fs.stat(safeResolve(archiveDir, folder, `${id}.json`)).catch(() => null))) return id;
   }
 }

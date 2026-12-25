@@ -96,16 +96,32 @@ export function vocabulary(name) {
 const PLAIN =
   'The picture attached shows it as it looks when nobody has changed it. Do not make a variation of that: it only shows you where things are.';
 const MADE = 'The picture attached is yours, as the person would see it now.';
+const HAD = 'The picture attached is the one they have already, and want changed.';
 
-/** how: { works, kept, withheld } as for things(); wish: what the person asked for, or nothing; nameless: the picture has no
-    names on it, because something is private. */
-export function ask(name, graph, { wish = '', nameless = false, picture = PLAIN, ...how } = {}) {
+/** What the person asked for: a picture as they wish, or have changed as they wish. */
+function asked(wish, have) {
+  if (!have) return wish ? `\nWHAT THE PERSON ASKED FOR\n${wish}\n` : '';
+  return `
+WHAT THE PERSON ASKED FOR
+${
+  wish
+    ? `They have a picture of this graph and want it changed: ${wish}\nDo that so that nobody can miss it, and leave everything else as it is, formula by formula.`
+    : 'They have a picture of this graph and want another of its kind. Keep its idea and take it further than it went, as you see fit.'
+}
+Yours will hang beside the first, so give it a title of its own. This is the first:
+${JSON.stringify(have)}
+`;
+}
+
+/** how: { works, kept, withheld } as for things(); wish: what the person asked for, or nothing; have: the composition they
+    want changed; nameless: the picture has no names on it, because something is private. */
+export function ask(name, graph, { wish = '', have = null, nameless = false, picture = have ? HAD : PLAIN, ...how } = {}) {
   return `You are making a picture out of a person’s own library: the graph of the books they read, their notes and the ties between them. It fills their screen, it moves slowly, and they will live with it for days. They chose this app for its looks. Make something nobody has drawn before, and make it beautiful.
 
 THE GRAPH: ${name}
 ${GRAPHS[name]}
 ${picture}${nameless ? ' The names are left out of the picture; the person sees them.' : ''}
-${wish ? `\nWHAT THE PERSON ASKED FOR\n${wish}\n` : ''}
+${asked(wish, have)}
 WHAT YOU WRITE
 One JSON object:
 { "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
@@ -132,6 +148,7 @@ Let something true decide what stands out: age, ties, how large its group is, wh
 Surfaces have texture close by and stay quiet from far away. Movement is slow, like weather: time * 0.02 to time * 0.2.
 
 WHAT ALWAYS HOLDS
+Nothing is hidden. A thing or a tie may be faint or small where the picture is quiet, but it can be found: never give it the colour of what lies around it. Where the ground is pale in one part and dark in another, it has to be found in both.
 The names have to be read: the app writes them light on dark or dark on light, as your picture is where they stand, so do not put strong patterns of light and dark there.
 What the person wrote, what a book said and what an agent supposed must stay possible to tell apart.
 Nothing may beat faster than three times a second. The app refuses what does.
@@ -141,14 +158,14 @@ Answer with the JSON object alone.`;
 
 /** After it was drawn: the picture goes back to the agent that made it. */
 export function again(name, graph, made, { round, rounds, refused = null, ...how }) {
-  return `${ask(name, graph, { ...how, picture: refused ? PLAIN : MADE }).replace(/\n\nAnswer with the JSON object alone\.$/, '')}
+  return `${ask(name, graph, { ...how, picture: refused ? undefined : MADE }).replace(/\n\nAnswer with the JSON object alone\.$/, '')}
 
 WHAT YOU HAVE MADE
 ${JSON.stringify(made)}
 
 ${
   refused
-    ? `The app could not draw it: ${refused}\nThe picture attached is the graph without it. Mend that and send the whole object again.`
+    ? `The app could not draw it: ${refused}\nThe picture attached is the graph ${how.have ? 'as they have it' : 'without it'}. Mend that and send the whole object again.`
     : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
 }
 Answer with the JSON object alone.`;

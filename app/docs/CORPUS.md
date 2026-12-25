@@ -63,11 +63,7 @@ A chapter is `{ id, manuscriptId, n, title, words, status, lastEdited, summary, 
 `voice` is `human` or `correspondent`. A turn is `{ who, text, at? }`; `who` is `you`, an agent or a correspondent.
 
 ### `agents[]`
-`{ id, name, handle, short, since, memory { understanding[], interpretations[], hypotheses[], research[] } }`
-- understanding `{ id, title, text, updated, revisions[{ date, note }] }`
-- interpretation `{ id, target, title, text, date, confidence }`
-- hypothesis `{ id, claim, confidence, status, created, evidence[{ ref, note, weight }], history[{ date, confidence, note }], human? { date, text } }`
-- research `{ id, question, date, summary, findings[], sources[{ title, author, year, ref? }] }`
+`{ id, name, handle, short, since }`. What they remember is not sent to the page.
 
 ### `summons[]`
 `{ id, date, surface, agent, anchor { ref, quote }, prompt, response[], followups[], residue { gloss, crossrefs[], memory[] } }`.

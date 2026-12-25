@@ -39,6 +39,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
+  agentAccess,
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
@@ -512,11 +513,12 @@ function buildTrail(folderNorm) {
 /**
  * List one level of folders and direct files inside `folder` (fast warm SQLite query).
  * Each returned child folder includes recursive `notes` count, direct subfolder count,
- * latest `updated` ISO timestamp across its subtree, and `allowAgents`.
+ * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
+ * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
@@ -583,6 +585,7 @@ export async function getNotesTree(
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
+        ...(forAgents ? { open: 0 } : {}),
       });
     }
     if (slashIdx !== -1) {
@@ -620,12 +623,22 @@ export async function getNotesTree(
     }
   }
 
+  if (forAgents) {
+    const access = agentAccess(privacyDoc);
+    for (const r of db.prepare("SELECT path FROM files WHERE kind IN ('markdown', 'text')").all()) {
+      if (!r.path.startsWith(prefix)) continue;
+      const slash = r.path.indexOf('/', prefix.length), child = slash > 0 && directChildren.get(r.path.slice(0, slash));
+      if (child && access(r.path, { isFolder: false }).allowed) child.open++;
+    }
+  }
+
   const foldersOut = [...directChildren.values()]
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
     .map((c) => ({
       path: c.path,
       name: c.name,
       notes: c.notes,
+      ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
       words: c.words,
@@ -910,7 +923,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const content = decoded.text;
     const rev = contentRevision(rawBuf);
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
-    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
@@ -1483,7 +1496,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const destStat = await pathStat(destAbs);
     if (destStat && !isCaseOnlyRename) {
-      throw httpError(409, `Destination "${toPath}" already exists.`);
+      const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
+      const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
+      const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
+      throw httpError(409, `There is already a ${what} called ${called}${at === '.' ? '' : ' in ' + at}.`);
     }
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
@@ -1969,6 +1985,26 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   else if (subpath) heading = subpath;
 
   return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+}
+
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
+export async function listRows(archiveDir, { made = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const links = new Map();
+  for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
+    if (!l.leads) continue;
+    if (!links.has(l.at)) links.set(l.at, { links: new Set(), embeds: new Set() });
+    links.get(l.at)[l.kind.includes('embed') ? 'embeds' : 'links'].add(l.leads);
+  }
+  const rows = db.prepare('SELECT path, size, mtime_ms, tags_json, frontmatter_json FROM files ORDER BY path').all().map((r) => ({
+    path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
+    links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
+  }));
+  if (made) {
+    const root = notesRootDir(archiveDir);
+    for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
+  }
+  return { rows };
 }
 
 export async function listTags(archiveDir, { sync = false } = {}) {

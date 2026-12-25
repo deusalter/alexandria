@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { buildAgentInvocation, setConversationRunner } from '../server/agents/cli.mjs';
+import { keepComposition } from '../server/compositions.mjs';
 import { startServer } from '../server/index.mjs';
 import { prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
@@ -143,6 +144,10 @@ try {
     answer = JSON.stringify({ ...MADE, land: { colour: 'glow(fog)' } });
     const [[, first]] = (await events(await look())).slice(-1);
     assert.match(first.refused, /land\.colour.*glow/);
+    answer = JSON.stringify({ ...MADE, sea: { colour: 'mix(fog, lamp, 0.02)' }, land: { colour: 'fog' } });
+    const [[, sunk]] = (await events(await look())).slice(-1);
+    assert.match(sunk.refused, /land\.colour: .*nobody would find them/, 'what hides your things goes back to be mended');
+    assert.equal(sunk.attempt.title, MADE.title);
     answer = JSON.stringify(MADE);
     const [[, mended]] = (await events(await look({ ...first, round: 1, rounds: 2 }))).slice(-1);
     assert.equal(mended.composition.title, MADE.title);
@@ -259,12 +264,55 @@ try {
     assert.match(kept, /harbour-in-fog\.jpg/);
     assert.equal((await keep({ land: { colour: 'glow(fog)' } })).status, 400);
     assert.equal((await keep({ evil: { script: 'x' } })).status, 400);
+    const sunk = await keep({ land: { colour: 'fog' }, sea: { colour: 'fog' } }); // from somebody else, it may hide things here
+    assert.equal(sunk.status, 422);
+    assert.match((await sunk.json()).error, /nobody would find them/);
     for (const id of ['..%2f..%2fstate', 'nothing', '%2e%2e']) assert.ok((await call('GET', `/api/compositions/${id}/file`)).status >= 400);
+  });
+
+  await test('your notes in folders are asked about only where they are drawn with the rest', async () => {
+    for (const n of [1, 2, 3, 4, 5, 6]) await write(`memory/notes/Walks/Walk ${n}.md`, `# Walk ${n}\n\nAlong the harbour wall, ${n}.\n`);
+    const keep = composition =>
+      call('POST', '/api/compositions', {
+        composition: { title: 'Age', ...composition },
+        agent: 'claude',
+        picture: JPEG.toString('base64'),
+      });
+    // what is newest lies in the dark, and that is all of the notes
+    const pane = await keep({ graph: 'cloisonne', pane: { colour: 'mix(#000000, #e8e2d2, age)' } });
+    assert.equal(pane.status, 422);
+    assert.match((await pane.json()).error, /^pane\.colour: 6 of 6 things the person wrote/);
+    const star = await keep({ graph: 'celestial', sky: { colour: '#101828' }, star: { colour: 'yours ? #101828 : #e8e2d2' } });
+    assert.ok(star.ok, await star.text());
+    // and where there is nothing but them, books may come
+    const alone = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-compositions-'));
+    await fs.cp(path.join(dir, 'memory/notes/Walks'), path.join(alone, 'memory/notes/Walks'), { recursive: true });
+    const kept = keepComposition(alone, {
+      composition: { graph: 'celestial', title: 'Lost', sky: { colour: '#101828' }, star: { colour: '#101828' } },
+      agent: 'claude',
+      picture: JPEG.toString('base64'),
+    });
+    await assert.rejects(kept, /^\w*:? ?star\.colour: /);
+    await fs.rm(alone, { recursive: true, force: true });
+    assert.equal((await call('DELETE', '/api/compositions/age')).status, 200);
+  });
+
+  await test('one that is kept can be changed: the agent gets it, without what was said of your things', async () => {
+    answer = JSON.stringify(MADE);
+    const from = 'harbour-in-fog-2',
+      [[kind]] = (await events(await look({ from, wish: 'warmer', nameless: true }))).slice(-1);
+    assert.equal(kind, 'done');
+    assert.match(given.prompt, /want it changed: warmer[\s\S]*"colour":"mix\(c1, c2, n1\)"/);
+    assert.ok(!/burns like a lamp|c-w-pilots|Harbour in Fog/.test(given.prompt), 'its words and titles may name what is private by now');
+    const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
+    assert.match(JSON.stringify(items[0]), /The picture you want changed/);
+    assert.equal((await look({ from: 'nothing', nameless: true })).status, 404);
+    assert.equal((await look({ from, graph: 'murmuration', nameless: true })).status, 400);
   });
 
   await test('five kept at the same moment under one title are five', async () => {
     const all = await Promise.all(
-      ['#111111', '#222222', '#333333', '#444444', '#555555'].map(fog =>
+      ['#7d99a3', '#8d99a3', '#9d99a3', '#ad99a3', '#bd99a3'].map(fog =>
         call('POST', '/api/compositions', {
           composition: { ...MADE, title: 'Same Name', colours: { ...MADE.colours, fog } },
           agent: 'claude',
