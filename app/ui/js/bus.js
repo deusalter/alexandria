@@ -29,6 +29,18 @@ export function emit(name, detail = {}) {
   }
 }
 
+/** Calls fn a moment after something else wrote files of this kind (`TOLD_OF` in server/index-db.mjs), with this id when one
+    is given, or when some news was missed. Returns a function that stops it. */
+export function onFiles(kind, fn, id = null) {
+  let timer = null; // one saving often touches several files
+  const off = on('elsewhere', ({ changes, own }) => {
+    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || !c.id || c.id === id)))) return;
+    clearTimeout(timer);
+    timer = setTimeout(fn, 200);
+  });
+  return () => { clearTimeout(timer); off(); };
+}
+
 // A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
 let pressed = null;
 const OVER = ['pointerup', 'pointercancel', 'dragend', 'contextmenu'];

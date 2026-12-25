@@ -106,7 +106,7 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   else if (ms && (asked || !rests(state, 'writing', 'last.studio', `place.${ms.id}`))) {
     const at0 = state[`place.${ms.id}`], kept = at0?.kind === 'part' ? null : at0, c = ms.chapters.find((x) => x.n === kept?.n) || ms.chapters.find((x) => x.n === Number(nn));
     const body = String(c?.rawText ?? (c?.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
-    if (body) kinds.push('writing');
+    if (body || (kept && c?.title)) kinds.push('writing'); // a chapter with nothing but its name can stand there too
     if (body && open(c.id) && open(ms.id)) {
       // The Studio counts from the head of the chapter: its mark, its name and the line they stand on.
       const at = kept?.n === c.n && Number.isFinite(kept.at) ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length, to = at > 0 && /[\p{L}\p{N}]/u.test(body.slice(0, at)) ? Math.min(at, body.length) : body.length;
@@ -119,7 +119,8 @@ async function gather(archiveDir, archive, state, day, { asked = false } = {}) {
   if (text && (asked || !rests(state, 'reading', 'last.reader', `place.${work.id}`))) {
     kinds.push('reading');
     const { here } = paragraphAt(text.blocks || [], place), blocks = (text.blocks || []).filter((b) => b.text), i = Math.max(0, blocks.indexOf(here));
-    if (open(text.id) && open(work.id)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${blocks[i]?.id}]` }, blocks.slice(Math.max(0, i - 4), i + 1).flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
+    // A book of scanned pages has no words: what stands in it is the app's own (server/import/pdf.mjs).
+    if (open(text.id) && open(work.id) && (!work.scanned || work.machineReading)) put({ kind: 'reading', ref: text.id, title: `${work.title}, ${work.author || ''}: ${text.title || ''}`, what: `The page they stopped reading at, in [${blocks[i]?.id}]` }, blocks.slice(Math.max(0, i - 4), i + 1).flatMap((b, k) => [`${k ? '\n' : ''}[${b.id}] `, { ref: b.id, text: b === blocks[i] ? round(b.text, (b.id === place?.block && place.at) || 0, 900) : cut(b.text, 700) }]));
   }
   const finds = all.filter((d) => d.status === 'new' && (d.nodes || []).length > 1);
   if (finds.length) kinds.push('found');

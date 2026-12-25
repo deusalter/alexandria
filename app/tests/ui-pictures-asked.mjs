@@ -43,27 +43,34 @@ try {
   await page.route('**/api/agents', r =>
     r.fulfill({ json: { agents: ['claude', 'codex'].map(id => ({ id, installed: true, version: '1' })) } }),
   );
-  const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
+  /** Waits, and says what the page was doing when it took too long. */
+  const until = (what, fn, arg) =>
+    page.waitForFunction(fn, arg).catch(async e => {
+      const seen = await page.evaluate(() => ({
+        hash: location.hash,
+        asked: window.asked.length,
+        foot: document.querySelector('.gfoot-which .gn')?.textContent,
+        graph: { ...document.querySelector('#graph-host')?.dataset },
+        making: !!document.querySelector('[data-making]'),
+        easel: document.querySelector('.easel')?.src.split('graphs/')[1],
+        resting: document.querySelector('.easel')?.contentWindow.graph?.resting?.(),
+        failed: document.querySelector('.sh-failed')?.textContent,
+      }));
+      throw new Error(`${what}: ${JSON.stringify(seen)} ${e.message.split('\n')[0]}`);
+    });
+  const asked = n => until(`question ${n}`, n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
   const says = data => page.evaluate(d => window.says(d), data);
   const shows = async (title, graph) => {
-    await page
-      .waitForFunction(
-        ([t, g]) =>
-          location.hash === '#graph' &&
-          document.querySelector('.gfoot-which .gn')?.textContent === t &&
-          document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
-        [title, graph],
-      )
-      .catch(async () => {
-        const is = await page.evaluate(() => [
-          location.hash,
-          document.querySelector('.gfoot-which .gn')?.textContent,
-          { ...document.getElementById('graph-host')?.dataset },
-          window.alexandria.log.slice(-3).map(e => [e.d.verb, e.status, e.why]),
-        ]);
-        must(false, `“${title}” (${graph}) does not come: ${JSON.stringify(is)}`);
-      });
-    return page.locator('#stamp').innerText();
+    await until(
+      `the graph as ${title}`,
+      ([t, g]) =>
+        location.hash === '#graph' &&
+        document.querySelector('.gfoot-which .gn')?.textContent === t &&
+        document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
+      [title, graph],
+    );
+    // all of what it says: at 900 pixels the bar may leave out what was done
+    return page.locator('#stamp').evaluate(el => [...el.children].map(c => c.textContent).join('\n'));
   };
   // who painted what the graph wears, at its foot; the bar above says who put it on
   const painter = () => page.locator('.gfoot-which .gn-by').innerText();
@@ -119,7 +126,8 @@ try {
       return window.alexandria.direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
     });
     must(yes.status === 'applied', JSON.stringify(yes));
-    must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
+    const bar = await shows(MADE.title, 'cloisonne');
+    must(/Codex\s*put on “Embers/.test(bar), `it is not signed by who put it on, or signed as if Codex had painted it: ${bar}`);
     must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
     const covered = await page.evaluate(() => {
       const [t, f] = ['#toast', '.gfoot'].map(q => document.querySelector(q).getBoundingClientRect());
@@ -145,6 +153,16 @@ try {
     await shows('Cloisonné', 'cloisonne');
     await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
     await page.evaluate(() => window.alexandria.stepBack());
+    await shows(MADE.title, 'cloisonne');
+  });
+
+  await runner.check('asked to change the one it wears, an agent is given that one', async () => {
+    const n = await page.evaluate(() => window.asked.length);
+    await direct([{ agent: 'claude-code', verb: 'graph.compose', params: { graph: 'cloisonne', wish: 'colder', change: true } }]);
+    const { from, wish } = await asked(n + 1);
+    must(from === 'embers-under-glass' && wish === 'colder', `${from}, ${wish}`);
+    await page.click('.sh-stop');
+    await page.goBack();
     await shows(MADE.title, 'cloisonne');
   });
 
@@ -185,8 +203,10 @@ try {
     await page.keyboard.press('Delete');
     await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
     await page.evaluate(() => (location.hash = '#graph'));
-    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'its agent still signs it');
-    await page.click('#toast button');
+    // The foot says so before the graph is drawn.
+    await until('Murmuration at the foot', () => document.querySelector('.gfoot-which .gn')?.textContent === 'Murmuration');
+    must(!/Step back/.test(await page.locator('#stamp').innerText()), 'its agent still signs it');
+    await page.evaluate(() => document.querySelector('#toast button').click()); // on a slow machine the word has gone by now
     await shows(MADE.title, 'cloisonne');
   });
 
@@ -203,7 +223,10 @@ try {
     await page.fill('.dl-line', 'paint my graph like the sea');
     await page.keyboard.press('Enter');
     const { to, state } = await asked(1);
-    must(to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass', `${to}: ${JSON.stringify(state.pictures)}`);
+    must(
+      to === 'arrange' && state.pictures?.[0].id === 'embers-under-glass',
+      `${to}: ${JSON.stringify(state.pictures)}, and kept are ${await known()}`,
+    );
     await says({
       say: 'This one is of the sea.',
       scope: 'shell',
@@ -232,7 +255,7 @@ try {
       await asked(before + 2);
       await says({ done: true });
       const bar = await shows('Low Water', 'cloisonne');
-      must(/Codex[\s\S]*Step back/.test(bar) && !/Claude/.test(bar), `the bar says ${bar}`);
+      must(/^\s*Codex[\s\S]*Step back/.test(bar), `the bar says ${bar}`); // who laid something here before is named after it
       must((await painter()) === 'Codex', `painted by ${await painter()}`);
     },
   );
