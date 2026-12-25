@@ -245,6 +245,14 @@ export function settleLeaf(el, height = HEIGHT, least = 0.6, at = null) {
 /** Sets two leaves that lie beside each other: their words begin on one line, and a leaf with little on it is no longer
     than what stands there. Two such leaves are of one length. */
 const AIR = 26;
+/** Where the first line of some words stands, whatever their typeface. */
+function baseOf(words) {
+  const mark = h('i', { style: { display: 'inline-block' } });
+  words.prepend(mark);
+  const y = rect(mark).bottom;
+  mark.remove();
+  return y;
+}
 function settleTwo(both) {
   for (const l of both) Object.assign(l.style, { height: '', marginTop: '', alignSelf: '' });
   for (const l of both) settleLeaf(l);
@@ -254,10 +262,10 @@ function settleTwo(both) {
     const box = rect(l),
       v = rect(l.view),
       t = rect(l.text),
-      w = rect(l.words),
-      over = v.top - box.top + AIR + w.top - t.top, // from the leaf's edge to its words
-      under = t.bottom - w.top + AIR + box.bottom - v.bottom;
-    return { l, room: box.height, head: v.top - box.top, y: w.top - box.top, over, under, short: over + under <= box.height };
+      base = baseOf(l.words),
+      over = v.top - box.top + AIR + base - t.top, // from the leaf's edge to its first line
+      under = t.bottom - base + AIR + box.bottom - v.bottom;
+    return { l, room: box.height, head: v.top - box.top + base - rect(l.words).top, y: base - box.top, over, under, short: over + under <= box.height };
   });
   const room = its[0].room,
     short = its.filter(x => x.short),
