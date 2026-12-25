@@ -10,6 +10,7 @@ import { citesOf, follow, leaving } from './carry.js';
 import { setting } from './setting.js';
 import { htmlOf, OURS } from './to-html.js';
 import { curl, keys } from './keys.js';
+import { stray } from './stray.js';
 
 const STEPS = 2000;                                  // how far back undo goes: every pause ends a step, so a day of writing has many hundreds
 const LIMIT = 3.5e6;                                 // what is kept of the undo history, in characters
@@ -99,7 +100,7 @@ function dressed(view, left, cites) {
 export function makeEditor(o) {
   const quotes = new Compartment(); let left = null;
   const make = (was) => EditorState.create({ doc: o.doc, selection: was?.selection && EditorSelection.fromJSON(was.selection), extensions: [
-    standing, renamed, follow, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700, minDepth: STEPS }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, presses, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
+    stray, standing, renamed, follow, manuscript, o.newN ? fresh.of(o.newN) : [], history({ newGroupDelay: 700, minDepth: STEPS }), was ? historyField.init((st) => historyField.spec.fromJSON(was.history, st)) : [], keys, presses, pasted, quotes.of(curl.of(o.curl ?? true)), setting(o),
     EditorView.lineWrapping, EditorView.perLineTextDirection.of(true), EditorView.contentAttributes.of({ class: 'ed', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off', 'aria-label': 'The manuscript', ...(o.lang ? { lang: o.lang } : {}) }),
     EditorView.clipboardOutputFilter.of((text, state) => { left = { text, state }; return leaving(text, state); }), EditorView.updateListener.of((u) => o.onChange?.(u)), o.extensions || [],
   ] });
