@@ -9,6 +9,7 @@ import AdmZip from 'adm-zip';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { getExclusions } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { dryRunObsidianVault } from '../server/notes/obsidian-scan.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { pdf } from './fixtures/vault-of-everything.mjs';
 
@@ -74,10 +75,13 @@ try {
     fs.mkdirSync(path.join(dir, 'text'));
     fs.writeFileSync(path.join(dir, 'text', '001.json'), JSON.stringify({ id: meta.textIds[0], workId: id, n: 1, title: 'Tides', words: 4, blocks: [{ id: `${meta.textIds[0]}:1`, n: 1, kind: 'p', text: 'Source file imported verbatim: Tides.pdf' }], footnotes: [] }));
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, textIds: [meta.textIds[0]], note: 'From the pier' }));
+    const { totals } = await dryRunObsidianVault(archive, { vaultPath: vault });
+    assert.deepEqual([totals.changed, totals.same], [1, 5], 'the page offers the copy, and not for the torn one');
     const report = await move();
     assert.deepEqual([report.copied, report.updated, report.unchanged, report.errors], [0, 1, 5, []]);
     assert.match(words(id), /Tides, first page/);
     assert.equal(json(id, 'meta.json').note, 'From the pier');
+    assert.equal((await dryRunObsidianVault(archive, { vaultPath: vault })).totals.changed, 0);
     const again = await move();
     assert.deepEqual([again.updated, again.unchanged, fs.readdirSync(path.join(archive, 'books')).length], [0, 6, 5]);
   });

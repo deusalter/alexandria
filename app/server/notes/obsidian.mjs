@@ -62,6 +62,8 @@ import {
   manuscriptTitles,
   orderManuscriptChapters,
   classifyFileAgainstArchive,
+  cameWithoutWords,
+  NO_WORDS,
   pickConflictSiblingPath,
   pickConflictFolderPath,
   toArchiveRelPosix,
@@ -77,9 +79,6 @@ export {
   dryRunObsidianVault,
   listObsidianReports,
 };
-
-/** What stands in a source that could not be read, before the name of its file. */
-const NO_WORDS = 'Source file imported verbatim: ';
 
 const HTML_FORBIDDEN_TAGS = new Set([
   'script', 'style', 'noscript', 'svg', 'iframe', 'object', 'embed',
@@ -2278,12 +2277,7 @@ export async function importObsidianVault(
       const read = (file) => (file.ext === '.pdf' || file.ext === '.docx') && file.size <= MAX_TEXT_IMPORT_BYTES;
       const epubSources = sourcesBucket.filter((x) => x.file.ext === '.epub' || read(x.file));
       const otherSources = sourcesBucket.filter((x) => !epubSources.includes(x));
-      /** An earlier version brought a PDF without its words. */
-      const cameWithoutWords = async (file, workId) => {
-        if (file.ext !== '.pdf' || !workId) return false;
-        const text = await readJsonIfExists(safeResolve(booksRoot, workId, 'text', '001.json'), null).catch(() => null);
-        return text?.blocks?.length === 1 && text.blocks[0].text === NO_WORDS + file.name;
-      };
+      const unreadable = new Set(); // it was tried: the next move does not offer it again
       const readSource = async ({ file, allowAgents }, buf, srcHash, cls) => {
         const known = cls.prev?.workId && (await statIfExists(safeResolve(booksRoot, cls.prev.workId))) ? cls.prev.workId : null;
         let privItem = null;
@@ -2325,14 +2319,16 @@ export async function importObsidianVault(
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
 
           if (cls.status !== 'conflict' && file.ext !== '.epub') {
-            const wordless = cls.status === 'same' && (await cameWithoutWords(file, cls.prev?.workId));
+            const wordless = await cameWithoutWords(archiveDir, file, cls);
             if (cls.status !== 'same' || wordless) {
               try {
                 return await readSource({ file, allowAgents }, buf, srcHash, cls);
               } catch (err) {
                 if (!(err?.statusCode >= 400 && err.statusCode < 500)) throw err;
-                if (!wordless) {
+                if (wordless) await journalFile(file.relPath, { ...cls.prev, unreadable: true }); // it is not tried again, nor offered
+                else {
                   later = true;
+                  unreadable.add(file);
                   otherSources.push({ file, allowAgents });
                   return;
                 }
@@ -2888,6 +2884,7 @@ export async function importObsidianVault(
               action: 'sources',
               sourceSha256: srcHash,
               destRelPath: `books/${workId}/${sourceFileName}`,
+              ...(unreadable.has(file) ? { unreadable: true } : {}),
               destSha256: srcHash,
               workId,
               importedAt: new Date().toISOString(),

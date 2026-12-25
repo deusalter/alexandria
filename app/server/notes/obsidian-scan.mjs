@@ -1071,6 +1071,17 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   return { status: 'new', prev: null };
 }
 
+/** What stands in a source that could not be read, before the name of its file. */
+export const NO_WORDS = 'Source file imported verbatim: ';
+
+/** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
+export async function cameWithoutWords(archiveDir, file, cls) {
+  const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
+  if (!id) return false;
+  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
+  return text?.blocks?.length === 1 && text.blocks[0].text === NO_WORDS + file.name;
+}
+
 // ---------- Conflict sibling filename helper ----------
 
 export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
@@ -1307,7 +1318,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
       const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-      statusByPath.set(f.relPath, cls.status);
+      statusByPath.set(f.relPath, (await cameWithoutWords(archiveDir, f, cls)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({
         path: f.relPath,
