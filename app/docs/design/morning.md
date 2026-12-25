@@ -12,7 +12,7 @@ At most four things, and only those there are. Nothing is said about one that is
 | **The page you stopped reading at** | Your book, from the word you had reached to the end of a sentence; what is before it in that sentence, or the sentence before, is soft, because you have read it. A sentence too long for the page ends with a line of verse or at a semicolon; if it has neither, the next one stands there. A book of scanned pages: its name and the page | The Reader, there |
 | **What was found** | The newest discovery you have not answered: both passages, and the thought on the line between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note in the margin at its height | The Reader, there |
-| **One question** | An agent's, about what you read or write; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
+| **One question** | An agent's, with the sentence of yours or of a book that it is about; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
 
 Every word is yours, a book's, or an agent's with its name. There is no greeting, no count, no weather, and no line that explains.
 
@@ -48,15 +48,29 @@ The day is the title, and it is a drawn thing. Its number is made in the theme's
 - With more than four things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
 
-An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
+An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question and says which words it is about. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
 It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is. On a day with nothing new, when the app alone would open where you stopped, an agent's page still opens.
 
 You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed. Of the page that stands it is told which things are on it, not the words; what you keep from agents is in neither. Nobody watches it being made: the page you have stands, and the other takes its place when it comes. If you have gone on by then you are not called back, and it stands there when you return. A change of light or theme is made wherever you are; anything else that was asked for is let be. If none comes, nothing changes. A question typed there is answered in words, like anywhere else.
 
+## The words beside a question
+
+An agent never says why it made the page as it did, and nothing on the page repeats what it thinks you meant. That sentence was there once. Read by strict eyes, more than half of the pages were wrong, and mostly in it: a letter that asked for a price had become an offer.
+
+- Before its question stands the sentence it is about, or two or three that follow one another, word for word, in your hand or the book's, with where they stand. The agent only says which, by a number. The app takes them from the archive.
+- The question stands on those words alone. The app compares them: a name, a number, a day or a quotation that is not in them, and it is not shown.
+- Then it is held against them once more, by an agent that does not know how it came about, for what no comparison finds: that something was done that was only planned, that somebody knows, that the "I" of a story is you.
+- If it does not hold, another is asked for, once. If that does not hold either, the page is the one the app makes.
+- When you have changed the sentence since, the question is not asked, and the rest of the page stands.
+- Words that stand on the page already are not set a second time. With many words beside the question, the last thing under the rule is left off, so that nothing has to be scrolled.
+- In a conversation an agent can compose the page too, but without a question: nobody has numbered the sentences for it there.
+
+How it was measured: `docs/quality-eval/mornings.md`.
+
 An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
 
-The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question that can be answered from those words and from your own life: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
 
 ## What you marked comes back
 

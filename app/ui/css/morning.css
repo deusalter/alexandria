@@ -27,6 +27,10 @@
 .mn-lead.mn-writing > .mn-before { max-width: 44em; margin-bottom: var(--s-4); font-size: var(--t-4); line-height: 1.45; }
 .mn-lead.mn-question { --fit-most: 104; max-width: 82%; } .mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; }
 [data-side=r] .mn-lead.mn-question { margin-left: 18%; }
+/* The words an agent's question is about, before it. */
+.mn-beside { max-width: 44em; } .mn-beside[hidden] { display: none; } .mn-beside > .mn-of { margin-top: var(--s-1); }
+.mn-lead > .mn-beside { margin-bottom: var(--s-5); } .mn-lead > .mn-beside .mn-words { font-size: var(--t-4); line-height: 1.45; }
+.mn-rest .mn-beside { margin-bottom: var(--s-3); } .mn-rest .mn-question > .mn-beside .mn-words { font-size: inherit; line-height: inherit; } .mn-rest .mn-question:has(> .mn-beside:not([hidden])) { flex-grow: 1.2; }
 
 .mn-lead .mn-fit.is-tall { line-height: 1.4; } .mn-lead .mn-fit.is-broken, .mn-rest .mn-words { overflow-wrap: anywhere; }
 /* The other way round: the page begins with the rest, and your sentence breaks off at its foot. */
