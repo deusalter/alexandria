@@ -164,8 +164,8 @@ export function setting(o = {}) {
   // sel: the selection the signs show for. live: whether a caret counts. It does once you put it somewhere yourself; where
   // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
   const draw = (view, sel, live) => {
-    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (all) => o.still ? () => false : (a, b) => sel.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(true), placed = over(live);   // placed: what only a caret you put there opens
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to, sel.main.empty ? sel.main.head : -1)), others = st.facet(signs).flatMap((f) => f(st));
+    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (at, all) => o.still ? () => false : (a, b) => at.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(st.selection, true), placed = over(sel, live);   // placed: what only a caret you put there opens, and not while the button is down
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in

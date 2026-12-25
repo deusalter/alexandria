@@ -40,7 +40,7 @@ await check('a chapter reads like prose: one line for its properties, no bracket
   ok(all.includes('Before revising') && all.includes('Check Flood chronology twice.'), 'the callout without its sign: ' + JSON.stringify(all));
   ok(all.includes('Broken [[ here and [[]] there.'), 'what is no link stays as written: ' + JSON.stringify(all));
   ok(!all.some((x) => /type: chapter|\[!note\]|---/.test(x)), 'nothing else of them: ' + JSON.stringify(all));
-  equal(await p.locator('.writing-page .ed-link').count(), 5, 'the links are marked');
+  equal(await p.evaluate(() => new Set([...document.querySelectorAll('.writing-page .ed-link')].map((e) => e.dataset.link)).size), 4, 'the links are marked');   // one may stand in two pieces where its line holds together
   equal(await head(p), (await doc(p)).indexOf('[[Ilse Varnham|'), 'the caret begins in the text, below the properties and the remark before it');
   equal(await p.locator('.read-foot .read-n').innerText(), '22 words', 'the words that are read');
   equal(a.files()['01'], ONE, 'the file is as it was');
