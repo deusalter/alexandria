@@ -305,7 +305,7 @@ function* findWays() {
   const found = yield* lay({
     books: CL, cell, box: { x: home.x - w / 2 / z0, y: home.y - (h / 2 + foot() / 2) / z0, w: w / z0, h: h / z0 }, shut: own ? [[own[0] - room, own[1] - room, own[2] + room, own[3] + room]] : [],
     ...(MANY ? { most: 16, far: 1.6, cross: false } : C > 7 ? { most: 10, far: 1.7 } : {}), pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
-    land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) if (toneOn(x, y + k * up) > TONES[k]) return true; return false; },
+    land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) for (const aside of [0, -0.4, 0.4]) if (toneOn(x + aside * cell, y + k * up + 0.4 * cell) > TONES[k]) return true; return false; },   // the tip of a hill can be narrower than a lane
   });
   AGG.ties.forEach((o, k) => { o.way = found[k]; });
   AGG.streams = AGG.ties.filter((o) => !o.way); yield* fdeb(AGG.streams);
@@ -1021,24 +1021,27 @@ function drawOverlay(v, sem, now) {
       occ.push(placed.q); letterOcc.push(placed.q); laid.push({ c, placed, bx, by, rr });
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
-    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
-    const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
+    // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own. Land that stands up
+    // is seen from its middle on the map to as much further up as it stands.
+    const away = (r, x, y, tall) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - tall - r[3]));
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.up, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
+    const rise = CL.map((c) => (land?.up ? stepOf(toneOn(c.x, c.y)) / 6 * land.up * land.cell * v.scale : 0));
     if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
       const w = q[2] - q[0], h = q[3] - q[1], ROAD = 0.02, BARE = 0.04;
       const covered = (r) => roadUnder(r, v, land) + tracesUnder(r, v, sem)[1] / (w * h);   // across one trace is bare enough, along one is not
       const ashore = landUnder(q, v, land) > 0;
-      if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
       const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
       const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
       const beside = 120 / bufToCss(v, 1);   // of the window’s pixels, not of the drawing’s
       let little = 0;   // how much of a road it may cover, where there is no bare paper near its shape
       let roads = true, loose = false;   // whether it keeps off the roads, and whether, close to its shape, it may stand about as near to the edge of another as to its own
       const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
+      const nearest = (r) => { const own = away(r, bx, by, rise[c.k]); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y, rise[k]); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
       const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > (little || ROAD) || covered(o) > (little || BARE))) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
+      const strange = land.up > 0 && !nearest(q);   // it would be read as the name of another
+      if (!ashore && !strange && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
       // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
-      const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
+      const far = ashore || strange ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
         for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
           const r = [x, y, x + w, y + h];
           if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
@@ -1084,7 +1087,7 @@ function drawOverlay(v, sem, now) {
       const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
       const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
       const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
-      if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
+      if (!ashore && !strange) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
         const aside = () => roadUnder(q, v, land) <= ROAD && off(1, (s) => [[q[0], q[1] - s], [q[0], q[1] + s]]), to = aside() || straight();
         loose = true;
         return to || aside() || straight() || off(2, around);
@@ -3378,7 +3381,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = seenAt(v, f.node); return [bufToCss(v, bx), bufToCss(v, by)]; },
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
-  shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
+  /** The middle of each shape in the window, and how far further up it is seen. */
+  shapes: () => CL.map((c) => [...toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b)), stepOf(toneOn(c.x, c.y)) * hill.css]),
   /** How high the highest land is seen, and the ways between the books as they lie in the window. */
   high: () => 6 * hill.css, notes: () => notesAt?.() || null, ways: () => AGG.ties.map((o) => ({ of: [CL[o.a].name, CL[o.b].name], n: o.n, way: o.way && o.verts.map(([x, y]) => toBuf(state.view, x, y).map((b) => bufToCss(state.view, b))) })),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
