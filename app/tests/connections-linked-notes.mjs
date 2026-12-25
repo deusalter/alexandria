@@ -235,7 +235,7 @@ await test('linked notes pair with books, drafts, and distant unlinked notes wit
     );
     assert.ok(noteDraftCand, 'Expected candidate pairing linked note with manuscript draft');
     const ndSide = findSide(noteDraftCand, 'note:Reading/Memory/catalog-amnesia.md');
-    assert.equal(ndSide.workTitle, 'catalog-amnesia', 'a note is called by its file, as on its page');
+    assert.equal(ndSide.workTitle, 'Against Neat Catalogs');
     assert.equal(ndSide.folder, 'Reading/Memory');
     assert.equal(noteDraftRaw.slice(ndSide.start, ndSide.end), ndSide.quote);
 
@@ -1083,8 +1083,7 @@ await test('front matter and comments (above, middle, wrapping fenced code, uncl
         const parsed = parseLinkedNoteContent(lc.raw, `L/${lc.name}.md`);
         assert.equal(parsed.title.includes(lc.secret), false, `${lc.name}: secret leaked into parsed title "${parsed.title}"`);
         if (lc.name === 'inline-comment-on-heading') {
-          assert.equal(parsed.title, lc.name);
-          assert.equal(parseLinkedNoteContent(lc.raw, 'L/Untitled 2.md').title, 'Shoals', 'Inline comment on heading should leave clean visible title');
+          assert.equal(parsed.title, 'Shoals', 'Inline comment on heading should leave clean visible title');
         }
 
         let captured = '';

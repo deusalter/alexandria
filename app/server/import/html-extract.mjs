@@ -2846,7 +2846,7 @@ export function extractHtmlDocument(html, {
         ruby: rich.ruby,
         ids,
         fnHrefs,
-        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, to: anchorLedTo(node) } : {}),
+        ...(isInternalLinkOnlyNode(node) ? { isLinkOnly: true, sinceContents: true, to: anchorLedTo(node) } : {}),
         ...(headingCap && (headingImgs.length || leftOut) ? { captioned: true } : {}),
       }, node, curDir, curLang);
     }
@@ -3473,7 +3473,7 @@ export function extractHtmlDocument(html, {
       if (tbl.block) {
         const ids = flushPendingIds(collectAnchorIds(node));
         const isLinkOnly = isInternalLinkOnlyNode(node, Infinity, 0.5);   // the contents of many books are a table
-        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
+        pushTextItem({ ...tbl.block, ids, ...(isLinkOnly ? { isLinkOnly: true, sinceContents: true, links: countElements(node, (el) => tagName(el) === 'a') } : {}) }, node, nextDir, nextLang);
         return;
       }
       // tbl.unwrap -> walk children
