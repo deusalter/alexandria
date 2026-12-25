@@ -22,6 +22,11 @@ export function wanted(format, chosen, kind) {
   if (out.fontSizePt) out.fontSizePt = +(TEXT[out.trimSize || '6x9'] + (out.fontSizePt === 'small' ? -0.8 : 1.2)).toFixed(1);
   return out;
 }
+/** Which chapters have a leaf, a knot, a note on the line: each, while they stand clear of each other; else those that begin a part, and as many of the rest as have room. */
+export function leaved(starts, gap) {
+  const kept = []; for (const parts of [true, false]) starts.forEach((s, i) => { if (!!s.part === parts && kept.every((k) => Math.abs(starts[k].f - s.f) >= gap)) kept.push(i); });
+  return kept.sort((a, b) => a - b);
+}
 const nameIn = (r) => { const d = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(d) || /filename="([^"]+)"/.exec(d); return m ? decodeURIComponent(m[1]) : 'export'; };
 
 // Where you were in the pages, for each piece and format, and how near: there again when the page is drawn anew or you come back.
@@ -34,7 +39,7 @@ export function makePress(o) {
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
-  const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), marks = h('span'), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, marks, h('b', { class: 'press-at' })), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
+  const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), marks = h('span'), here = h('b', { class: 'press-at' }), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, marks, here), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
   const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => close ? whole() : look(true) }, 'Enlarge');
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
@@ -85,14 +90,19 @@ export function makePress(o) {
   // Back from the page. While others are on their way, those open whole too, and so do these when you go back to them.
   function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get(ms.id + ' ' + id); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
   const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
-  const part = (page) => (page - 1) / Math.max(1, info.count - 1);
+  const part = (page) => (page - 1) / Math.max(1, info.count - 1), scale = () => parseFloat(getComputedStyle(track).getPropertyValue('--ax-scale')) || 1; let wide = 0;
+  // A chapter's colour begins a little before it does, so that what stands there is all its own, and not before the middle of a short one.
+  const begins = (i) => { const f = part(info.starts[i].page), room = i ? (f - part(info.starts[i - 1].page)) / 2 : 1; return f - Math.min(24 * scale() / (wide || 800), room); };
+  const sized = new ResizeObserver(() => { if (info && track.clientWidth && track.clientWidth !== wide) { ruler(); tell(); } }); sized.observe(track);
   function ruler() {
     marks.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: part(s.page) * 100 + '%' }, title: s.title }))); // the line has a leaf, a knot, a note where each chapter begins
-    for (const el of [own, lit]) o.line(el, ms.title, { at: info.starts.map((s) => part(s.page)), size: 3.2 }); track.setAttribute('aria-valuemax', String(info.count));
+    wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ f: part(s.page), part: s.files?.some((f) => o.parts?.has(f)) }));
+    const at = leaved(starts, 46 * px).flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
+    o.mark?.(here, track.clientHeight + 6 * scale()); track.setAttribute('aria-valuemax', String(info.count));
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1)); where.textContent = ch?.title && ch.title !== ms.title ? ch.title : '';
-    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const next = info.starts[info.starts.indexOf(ch) + 1]; for (const [k, v] of Object.entries({ '--at': part(open[0]), '--from': ch ? part(ch.page) : 0, '--to': ch ? next ? part(next.page) : 1 : 0 })) track.style.setProperty(k, v); // the chapter you are at has the colour
+    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const i = info.starts.indexOf(ch); for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': ch ? begins(i) : 0, '--to': ch ? info.starts[i + 1] ? begins(i + 1) : 1.1 : 0 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }
   track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.
@@ -126,5 +136,5 @@ export function makePress(o) {
   }
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) ruler(); }, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) { ruler(); tell(); } }, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; sized.disconnect(); making?.abort(); root.remove(); } };
 }
