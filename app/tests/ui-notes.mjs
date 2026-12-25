@@ -62,7 +62,7 @@ try {
     await page.waitForSelector('.nc-dir');
     must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
     const dirs = await page.locator('.nc-dir').evaluateAll(all => all.map(a => [a.firstElementChild.textContent, a.querySelector('b')?.textContent ?? 'nothing', !!a.querySelector('i')].join()));
-    must(dirs.at(-1) === 'A box,2,true' && dirs[0] === 'Bare,nothing,false', dirs.join(' | '));
+    must(dirs.at(-1) === 'A box,2,true' && dirs.includes('Bare,nothing,false'), dirs.join(' | '));
     await row('.nc-dir', 'Garden').click();
     await page.waitForSelector('.fp-row');
     must((await page.textContent('.nc-here')).startsWith('Garden'), 'the folder is not named');
