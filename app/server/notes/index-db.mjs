@@ -7,6 +7,7 @@ import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
+import { renamedElsewhere, wereRenamedElsewhere } from '../history/renamed.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
@@ -1300,6 +1301,12 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       invalidateCachedLookup(archiveDir);
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
+    }
+
+    // Another program gave a note another name: its earlier days are under the one it had.
+    const moves = toDelete.length && toParse.length ? renamedElsewhere(existing, files) : [];
+    if (moves.length) {
+      await import('../history/engine.mjs').then(async ({ getMachineHistoryTag }) => wereRenamedElsewhere(archiveDir, await getMachineHistoryTag(archiveDir), moves)).catch(() => {});
     }
 
     const entry = dbCache.get(path.resolve(archiveDir));

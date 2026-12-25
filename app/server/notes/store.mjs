@@ -46,7 +46,7 @@ import {
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
-import { wasRenamed } from '../history/renamed.mjs';
+import { wereRenamed } from '../history/renamed.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -1586,7 +1586,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
-    await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, `memory/notes/${fromPath}`, `memory/notes/${toPath}`)).catch(() => {});
+    await getMachineHistoryTag(archiveDir).then((tag) => wereRenamed(archiveDir, tag, [{ from: `memory/notes/${fromPath}`, to: `memory/notes/${toPath}` }])).catch(() => {});
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);

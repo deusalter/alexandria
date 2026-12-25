@@ -10,7 +10,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { copyToTrash } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
-import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 
 let failed = 0;
@@ -42,6 +42,10 @@ async function archive() {
     there: (name) => fs.readFile(abs(name), 'utf8').catch(() => null),
     write: async (name, words) => { await fs.mkdir(path.dirname(abs(name)), { recursive: true }); await fs.writeFile(abs(name), words); },
     rename: (from, to) => moveNoteOrFolder(dir, from, to),
+    /** What another program does, and the app looks at what is there. */
+    elsewhere: async (...moves) => { await syncNoteIndex(dir); for (const [from, to] of moves) { await fs.mkdir(path.dirname(abs(to)), { recursive: true }); await fs.rename(abs(from), abs(to)); } await syncNoteIndex(dir); },
+    /** What is written down of its renames. */
+    renames: async () => (await Promise.all((await fs.readdir(path.join(dir, 'history', 'renamed')).catch(() => [])).map((f) => fs.readFile(path.join(dir, 'history', 'renamed', f), 'utf8')))).join('').split('\n').filter(Boolean).map((l) => { const { from, to } = JSON.parse(l); return `${from.slice(N.length)} > ${to.slice(N.length)}`; }),
     morning: () => captureArchiveSnapshot(dir, { auto: true }),
     /** The words of each earlier day that its page lists, the newest first. */
     words: async (name) => {
@@ -128,6 +132,42 @@ try {
     assert.deepEqual(await a.words('The lamp.md'), ['written over\n']);
     at(1, 15); await a.write('Untitled.md', 'another\n');
     assert.deepEqual([await a.words('Untitled.md'), await a.words('The lamp.md')], [[], ['written over\n']]);
+  });
+
+  await check('also when another program gave the other name, to a note or to its folder', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'one\n'); await a.write('Things/Bell.md', 'bell\n'); await a.write('Things/Old/Rope.md', 'rope\n'); await a.morning();
+    at(1, 20); await a.elsewhere(['Untitled.md', 'The lamp.md'], ['Things', 'Objects']); await a.write('The lamp.md', 'one two\n'); at(2); await a.morning();
+    assert.deepEqual([await a.words('The lamp.md'), (await a.words('Objects/Bell.md')).length, (await a.words('Objects/Old/Rope.md')).length], [['one two\n', 'one\n'], 2, 2]);
+    assert.deepEqual((await a.renames()).sort(), ['Things > Objects', 'Untitled.md > The lamp.md'], 'each is written down once');
+    at(2, 20); await a.elsewhere(['Objects/Bell.md', 'Bell.md']); at(3); await a.morning();
+    assert.deepEqual([(await a.words('Bell.md')).length, (await a.words('Objects/Old/Rope.md')).length], [3, 3]);
+  });
+
+  await check('a rename is not told twice, neither one made here nor one of another computer', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'one\n'); await a.morning();
+    at(1, 20); await syncNoteIndex(a.dir); await a.rename('Untitled.md', 'The lamp.md'); await syncNoteIndex(a.dir);
+    assert.deepEqual(await a.renames(), ['Untitled.md > The lamp.md']);
+    // The other computer calls it The bell, and the file comes before the line that says so.
+    at(2); await a.morning(); at(2, 12); await a.elsewhere(['The lamp.md', 'The bell.md']);
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), `${JSON.stringify({ at: new Date(Date.now() - 3600e3).toISOString(), from: `${N}The lamp.md`, to: `${N}The bell.md` })}\n`);
+    at(3); await a.morning();
+    assert.equal((await a.words('The bell.md')).length, 3);
+    // And now the line comes first.
+    at(3, 12); await syncNoteIndex(a.dir);
+    await fs.appendFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), from: `${N}The bell.md`, to: `${N}The rope.md` })}\n`);
+    at(3, 13); await a.elsewhere(['The bell.md', 'The rope.md']);
+    assert.deepEqual((await a.renames()).filter((l) => l.endsWith('The rope.md')), ['The bell.md > The rope.md']);
+    at(4); await a.morning(); assert.equal((await a.words('The rope.md')).length, 4);
+  });
+
+  await check('of notes that are alike none is taken for another', async () => {
+    const a = await archive(), then = new Date('2026-12-01T08:00:00Z');
+    at(1); for (const [name, words] of [['A.md', 'aa\n'], ['B.md', 'bb\n'], ['C.md', 'cc\n']]) { await a.write(name, words); await fs.utimes(path.join(a.dir, 'memory', 'notes', name), then, then); }
+    await a.morning();
+    at(1, 20); await a.elsewhere(['A.md', 'X.md'], ['B.md', 'Y.md'], ['C.md', 'Things/C.md']); at(2); await a.morning();
+    assert.deepEqual([await a.words('X.md'), await a.words('Y.md'), (await a.words('Things/C.md')).length], [['aa\n'], ['bb\n'], 2]);
   });
 
   await check('a line that has not arrived whole, or that leads out of the notes, is left aside', async () => {
