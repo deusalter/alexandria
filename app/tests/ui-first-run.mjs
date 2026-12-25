@@ -84,6 +84,26 @@ try {
     await last.continue(); await waitForCondition(async () => await window.locator('.shelf .offered').count() === 9, 'the one on its way did not come', 30000); ok(await window.getByRole('button', { name: 'Add the rest' }).getAttribute('aria-disabled') === 'false', 'the others are not offered'); // eight and the guide
     await close(window); window = await start(Infinity, null); await window.waitForSelector('.shelf [role=option]'); ok(!await toCome(window) && asked() === 0 && await there() === 2, `asked ${asked()} times, ${await there()} are there`); await close(window);
   }));
+  await runner.check('Stop, and Add all again at once: every one comes, and is asked for once', () => closing(async ({ start, close, there, asked, toCome }) => {
+    // Pressed again while the first is still on its way, and again once it is there and the page is only being told of it.
+    let first = null, slow = false; const window = await start(0, (r) => (first ? r.continue() : (first = r))), all = (name) => window.getByRole('button', { name }).click(), stop = () => window.getByRole('button', { name: 'Stop' }).click();
+    await window.route('**/api/session/ticket', async (r) => { if (slow) await new Promise((done) => setTimeout(done, 1500)); await r.continue().catch(() => {}); });
+    await ten(window); await all('Add all'); await waitForCondition(() => first, 'nothing is asked for'); await stop(); await all('Add all'); await waitForCondition(() => asked() === 3, 'it does not begin again', 30000); await stop();
+    slow = true; await first.continue(); await waitForCondition(async () => await there() >= 2, 'the first does not come', 30000); await all('Add the rest'); await window.waitForTimeout(400); slow = false;
+    await waitForCondition(async () => await there() === 10 && !await toCome(window) && await window.locator('.adding').isHidden(), 'some never come', 60000); ok(asked() === 10, `asked ${asked()} times`); await close(window);
+  }));
+  await runner.check('Stop in another window stops them here too', () => closing(async ({ start, close, there, asked, toCome }) => {
+    let last = null; const window = await start(1, (r) => { last = r; }); await ten(window); await window.getByRole('button', { name: 'Add all' }).click(); await waitForCondition(() => last, 'it does not come to the second', 30000);
+    const other = await window.context().newPage(); await other.route('**/api/starters/*', () => {}); await other.goto(window.url().replace(/#.*/, '#library')); await other.getByRole('button', { name: 'Stop' }).click(); await waitForCondition(async () => !await toCome(other), 'they are still to come'); await other.evaluate(async () => (await import('/ui/js/store.js')).store.settled());
+    await last.continue(); await waitForCondition(() => window.locator('.adding').isHidden(), 'it goes on here', 30000); ok(asked() === 2 && await there() === 2, `asked ${asked()} times, ${await there()} are there`); await close(window);
+  }));
+  await runner.check('while they come, everything stands in a narrow window, a menu stays open, and one that is missing is named', () => closing(async ({ start, close, there, asked }) => {
+    let go; const gate = new Promise((r) => { go = r; }), window = await start(1, async (r) => { await gate; await (asked() === 10 ? r.abort() : r.continue()); }); await ten(window); await window.getByRole('button', { name: 'Add all' }).click(); await waitForCondition(() => asked() === 2, 'it does not come to the second', 30000);
+    for (const width of [680, 860]) { await window.setViewportSize({ width, height: 800 }); const out = await window.locator('.lib-lead').evaluate((e) => [...e.querySelectorAll('h1, button, a')].filter((x) => x.checkVisibility() && (x.getBoundingClientRect().right > innerWidth || x.getBoundingClientRect().left < 0)).map((x) => x.textContent)); ok(!out.length, `${width}: out of the window: ${out}`); }
+    await window.setViewportSize({ width: 1280, height: 800 }); await window.evaluate(() => { location.hash = '#library'; }); await waitForCondition(async () => await window.locator('.shelf [role=option]').count() === 1, 'not your shelf'); await window.getByRole('button', { name: 'Add from' }).click(); await window.waitForSelector('[role=menu]');
+    go(); await waitForCondition(async () => / not added\./.test(await window.locator('#toast').innerText()), 'nothing is said', 60000); const said = await window.locator('#toast').innerText(); ok(/^\D.* not added\./.test(said) && await there() === 9, said); await window.waitForTimeout(700); ok(await window.locator('[role=menu]').isVisible(), 'the menu is closed under your hand');
+    await window.keyboard.press('Escape'); await waitForCondition(async () => await window.locator('.shelf [role=option]').count() === 9, 'they are not on the shelf'); await close(window);
+  }));
   await runner.check('those words are the book\'s own', async () => {
     const get = async (at) => (await fetch(srv.baseUrl + at, { headers: srv.headers })).json(), { workId } = (await get('/api/starters')).books.find((b) => b.title === 'The Divine Comedy');
     const its = (await get(`/api/works/${workId}/texts?include=blocks`)).texts.flatMap((t) => (t.blocks || []).map((b) => b.text)).join('\n').split('\n').map((l) => l.trim()).filter(Boolean), at = its.indexOf(words.split('\n')[0]);

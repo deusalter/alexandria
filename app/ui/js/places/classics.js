@@ -14,7 +14,7 @@ import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 
 const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
-const adding = new Set(); // their names; what is being added goes on when you leave
+const adding = new Map(); // name → the press that asked for it; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
 const COMING = 'ten.coming'; // remembered: the names of those you asked for that have not come yet
 const inLine = new Map(); // name → title, of those the line above the shelf counts
@@ -33,30 +33,34 @@ const tell = (books, words) => { const at = document.activeElement; if (books.le
 
 /** counted: whether the line above the shelf counts them. One that you add says so itself, on its button. */
 async function add(books, counted = books.length > 1) {
+  const press = {}, its = b => adding.get(b.name) === press; // one that was stopped and asked for again is the later one's
   const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
   if (!wanted.length) return;
-  wanted.forEach(b => { adding.add(b.name); if (counted) inLine.set(b.name, b.title); });
+  wanted.forEach(b => { adding.set(b.name, press); if (counted) inLine.set(b.name, b.title); });
   store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
   count(); if (changed) changed();
   tell(wanted, `Adding ${what}.`);
-  let came = 0, failed = 0, why = '';
+  const came = [], missed = [], some = list => (list.length === 1 ? list[0].title : list.length); let why = '';
   for (const b of wanted) {
-    if (!adding.has(b.name)) continue; // stopped
-    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); came++; } catch (e) {
+    if (!its(b) || !store.get(COMING, []).includes(b.name)) continue; // stopped, here or in another window
+    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); came.push(b); } catch (e) {
       why = e.message;
-      if (!e.status) { failed += wanted.slice(wanted.indexOf(b)).filter(x => adding.has(x.name)).length; break; } // nobody answered: the archive is closing, and the rest comes when it is open again
-      failed++; adding.delete(b.name);
+      if (!e.status) { missed.push(...wanted.slice(wanted.indexOf(b)).filter(its)); break; } // nobody answered: the archive is closing, and the rest comes when it is open again
+      missed.push(b); adding.delete(b.name);
     }
-    inLine.delete(b.name); store.change(COMING, old => old.filter(name => name !== b.name));
+    inLine.delete(b.name); const told = store.change(COMING, old => old.filter(name => name !== b.name));
     count(); if (changed) changed();
+    await told; // it brings what was stopped in another window
   }
-  if (came) try { await refresh(); } catch (e) { toast(e.message); }
-  wanted.forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
-  if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
-  if (changed) { changed(); if (!failed) tell(wanted, `${came === wanted.length ? what : came === 1 ? '1 book' : came + ' books'} added to your books.`); }
-  else if (state.route.surface === 'library') redraw({ waits: true }); // you may be writing there
-  else if (!failed) toast(`${came} added to your books.`);
+  if (came.length) try { await refresh(); } catch (e) { toast(e.message); }
+  wanted.filter(its).forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
+  if (missed.length) toast((counted ? `${some(missed)} not added. ` : '') + why, 6000);
+  if (changed) { changed(); if (came.length && !missed.length) tell(wanted, `${came.length === wanted.length ? what : came.length === 1 ? '1 book' : came.length + ' books'} added to your books.`); }
+  else if (state.route.surface === 'library') drawShelf();
+  else if (came.length && !missed.length) toast(`${some(came)} added to your books.`);
 }
+/** The shelf with those that came, when no menu hangs over it. You may be writing there, too. */
+const drawShelf = () => { if (menuOpen()) setTimeout(drawShelf, 300); else if (!changed && state.route.surface === 'library') redraw({ waits: true }); };
 /** Those that had not come when the window closed come now. */
 export async function goOnWithTheTen() {
   const names = store.get(COMING, []);
