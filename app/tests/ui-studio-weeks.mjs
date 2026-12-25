@@ -90,6 +90,22 @@ const checks = [
     await put(p, 'Nobody'); await p.keyboard.press('Alt+b'); await p.waitForSelector('.beside-book'); await p.keyboard.type('two'); await p.keyboard.press('Enter'); await p.waitForSelector('.second .cm-content'); equal(await p.evaluate(() => ['::before', '::after'].map((x) => getComputedStyle(document.querySelector('.writing-page.second'), x).display)), ['none', 'none'], 'one sheet');
     for (const [i, name] of [[0, 'kelp.png'], [1, 'Chart']]) { await take('log'); await p.waitForSelector('.note-beside a.wl'); await p.locator('.note-beside a.wl').nth(i).click(); await says(name); }
   }),
+  () => check('Contents: twice in the empty space goes nowhere, and a press that ends beside the list is let go', async () => {
+    const { p } = await open([['One', 'One here.'], ['Two', 'Two here.'], ['Three', 'Three here.']]); await contents(p); const two = await box(p, 'Two'), list = await p.locator(PANEL + ' .pp-list').boundingBox(), low = list.y + list.height - 12;
+    await p.mouse.click(two.x + 60, two.mid); await until(() => chosen(p), (x) => x === 'Two', 'Two is chosen'); await settle(p); ok(low > (await box(p, 'Three')).y + 60, 'there is room below the rows'); await p.mouse.dblclick(two.x + 60, low); await settle(p); equal([await p.isVisible(PANEL), await chosen(p)], [true, 'Two'], 'it stays');
+    const one = await box(p, 'One'); await p.mouse.move(one.x + 60, one.mid); await p.mouse.down(); await p.mouse.move(list.x + list.width + 90, one.mid + 1, { steps: 4 }); await p.mouse.up(); await p.mouse.move(one.x + 60, one.mid + 30, { steps: 4 }); await settle(p); equal(await p.locator(PANEL + ' .dragged').count(), 0, 'nothing is carried');
+    await p.evaluate(() => { const v = AX.state.page.view, name = v.state.doc.toString().indexOf('Three'); v.dispatch({ changes: { from: name, to: name + 5, insert: 'Four' } }); }); await until(() => names(p), (l) => l.includes('Four'), 'and the list is drawn anew');
+  }),
+  () => check('Find: from a word you had chosen it goes to the next at once, however quickly you press, and counts again when there is one', async () => {
+    const { p } = await open([['One', 'A gull. Two gulls. No gull at all.']]), which = () => p.$eval(PANEL + ' .pp-count', (el) => [...el.children].map((x) => x.firstChild?.data || '').join('')), text = await doc(p), from = text.indexOf('gull', text.indexOf('gull') + 1);
+    for (const [anchor, head] of [[from, from + 4], [from + 4, from]]) { await p.evaluate(([anchor, head]) => { const v = AX.state.page.view; v.dispatch({ selection: { anchor, head } }); v.focus(); }, [anchor, head]); await p.keyboard.press('Control+f'); await p.waitForFunction((s) => document.querySelectorAll(s).length === 3, ROW); equal(await which(), '2 of 3', 'the one you had chosen'); await p.keyboard.press('F3'); equal(await which(), '3 of 3'); await p.keyboard.press('Escape'); await p.waitForFunction((s) => !document.querySelector(s), PANEL); }
+    await put(p, 'A gull', false); await p.keyboard.press('Control+f'); await p.fill(PANEL + ' .pp-find', 'gull'); await until(which, (x) => x === '1 of 3', 'from the beginning'); await p.evaluate(() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); }); equal(await which(), '2 of 3', 'twice in one breath');
+    await p.fill(PANEL + ' .pp-find', 'heron'); await until(which, (x) => x === 'Not in it', 'none'); await p.evaluate(() => { const v = AX.state.page.view; v.dispatch({ changes: { from: v.state.doc.length, insert: ' A heron.' } }); }); await until(which, (x) => x === '1 of 1', 'and now one');
+  }),
+  () => check('Contents: a table without edges is read by its cells, a footnote names nothing, and what is removed is called as you see it', async () => {
+    const { p } = await open([['One', 'Place | Depth\n--- | ---\nBar | two\n\n***\n\n[^1]: Just a note.\n\nThe tide[^1] came.\n'], ['The *long* night', 'Two here.']]); await contents(p); equal((await names(p)).slice(0, 3), ['One', 'Place Depth Bar two', 'The tide came.']);
+    await p.locator(ROW + '.chapter', { hasText: 'night' }).click(); await settle(p); await p.locator(PANEL + ' .pp-list').focus(); await p.keyboard.press('Delete'); await until(() => p.locator('.desk-host .read-status').textContent().catch(() => ''), (x) => x.startsWith('Removed The long night.'), 'without signs');
+  }),
 ];
 await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();
