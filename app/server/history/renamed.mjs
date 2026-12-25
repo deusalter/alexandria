@@ -1,7 +1,8 @@
 // Which name a note had when. Its earlier days and copies are kept under the name of that time, so every name that
 // Alexandria gives a note, or a folder of notes, is written down once: `history/renamed/<computer>.jsonl`, a line
 // `{ at, from, to }` for each, with paths in the archive. Nothing can make these lines again, so they are no cache. Each
-// computer writes its own file, and all of them are read.
+// computer writes its own file and no other, or a sync program would find two versions of it. All of them are read.
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -34,21 +35,28 @@ export async function wasRenamed(archiveDir, computer, from, to, at = new Date()
 }
 const textOf = (file) => fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return ''; throw err; });
 
-/** Every line of every computer, the oldest first: `{ at, from, to, file, line }`. */
+const filesIn = async (dir) => (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl') && !n.startsWith('.'));
+
+/** What a line says, `{ at, from, to, print }`, or null when it has not arrived whole or is not about notes. */
+function told(line) {
+  let r = null;
+  try { r = JSON.parse(line); } catch {}
+  if (typeof r?.at !== 'string' || typeof r.from !== 'string' || typeof r.to !== 'string') return null;
+  const from = plain(r.from), to = plain(r.to);
+  if (!isNote(from) || !isNote(to)) return null;
+  return { at: r.at, from, to, print: crypto.createHash('sha256').update([r.at, from, to].join('\0')).digest('hex') };
+}
+
+/** Every rename of every computer, the oldest first. One that is told twice, as in a sync program's copy of a file, is one. */
 async function readRenames(archiveDir) {
-  const dir = dirOf(archiveDir), out = [];
-  const names = (await fs.readdir(dir).catch(() => [])).filter((n) => n.endsWith('.jsonl') && !n.startsWith('.'));
-  for (const name of names) {
-    const file = path.join(dir, name);
-    for (const line of (await fs.readFile(file, 'utf8').catch(() => '')).split('\n')) {
-      let r = null;
-      try { r = JSON.parse(line); } catch {} // one that has not arrived whole
-      if (typeof r?.at !== 'string' || typeof r.from !== 'string' || typeof r.to !== 'string') continue;
-      const from = plain(r.from), to = plain(r.to);
-      if (isNote(from) && isNote(to)) out.push({ at: r.at, from, to, file, line });
+  const dir = dirOf(archiveDir), all = new Map();
+  for (const name of await filesIn(dir)) {
+    for (const line of (await fs.readFile(path.join(dir, name), 'utf8').catch(() => '')).split('\n')) {
+      const r = told(line);
+      if (r) all.set(r.print, r);
     }
   }
-  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  return [...all.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
 
 /** The name it has after all that came after the first `n` renames. */
@@ -59,7 +67,7 @@ const nameSince = (renames, relPath, n) => renames.slice(n).reduce((name, r) => 
 
 /**
  * The names of a note, the newest first: `[{ name, since }]`, or null when it always had this one. A note that got a name
- * which another had before does not have the days of that one. `lines` are those that name it, and a name is `shared` when it
+ * which another had before does not have the days of that one. `lines` are the prints of those that name it, and a name is `shared` when it
  * is known that another note had it too. stands(relPath, since): whether that other one still goes by the name it got then,
  * among the notes or in the trash. One that is nowhere is this one: a day came back on which it had the old name.
  */
@@ -73,7 +81,7 @@ export async function namesOfNote(archiveDir, relPath, stands) {
     if (before !== null) {
       names.push({ name, since: r.at });
       own.add(r);
-      if (!before) lines.push(r);
+      if (!before) lines.push(r.print);
       name = r.from + before;
     } else if (went !== null && (await stands(nameSince(renames, r.to + went, i + 1), r.at))) {
       names.push({ name, since: r.at });
@@ -101,12 +109,14 @@ export async function wentElsewhere(archiveDir, relPath) {
   return out;
 }
 
-/** What was forgotten is not named here either. */
-export async function forgetRenames(archiveDir, lines) {
+/** What was forgotten is not named here either. Each computer takes it out of what it wrote itself. prints: a Set. */
+export async function forgetRenames(archiveDir, computer, prints) {
+  const dir = dirOf(archiveDir), own = (await filesIn(dir)).filter((n) => n.startsWith(`${computer}.`));
+  if (!own.length || !prints.size) return;
   await withArchiveLock(archiveDir, 'renamed', async () => {
-    for (const file of new Set(lines.map((l) => l.file))) {
-      const gone = new Set(lines.filter((l) => l.file === file).map((l) => l.line));
-      const left = (await textOf(file)).split('\n').filter((l) => l && !gone.has(l));
+    for (const file of own.map((n) => path.join(dir, n))) {
+      const lines = (await textOf(file)).split('\n').filter(Boolean), left = lines.filter((l) => !prints.has(told(l)?.print));
+      if (left.length === lines.length) continue;
       if (left.length) await atomicWriteFile(file, `${left.join('\n')}\n`, 'utf8');
       else await fs.unlink(file).catch(() => {});
     }
