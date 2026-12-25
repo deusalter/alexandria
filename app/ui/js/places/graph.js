@@ -348,17 +348,8 @@ on('archive:changed', () => {
 });
 
 export function mount(main, route, app) {
-  if (!A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length) {
-    main.append(
-      h(
-        'div',
-        { class: 'page mind' },
-        h('div', { class: 'mind-empty' }, h('h1', null, 'Graph'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')),
-      ),
-    );
-    return {};
-  }
-  if (state.route.arg === 'pictures') {
+  const bare = !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length; // the sky without a bird, the globe without land: it waits for a book
+  if (state.route.arg === 'pictures' && !bare) {
     G.hide();
     if (pictures) return pictures.picturesPlace(main, puts);
     let left = false;
@@ -375,16 +366,17 @@ export function mount(main, route, app) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
     arrow(),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
+  const more = bare ? h('a', { class: 'mbt main', href: '#library' }, 'Add a book') : h('a', { class: 'mbt', href: PICTURES }, 'Pictures'),
+    foot = h('div', { class: 'gfoot even' }, which, more),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
   main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = graphFind(foot, tell);
+  find = bare ? null : graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());
-  onKey(['p', 'P'], () => go(PICTURES));
+  if (!bare) onKey(['p', 'P'], () => go(PICTURES));
   G.show(gid);
   if (G.ready) {
     room();
