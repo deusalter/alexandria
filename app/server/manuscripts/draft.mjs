@@ -290,10 +290,9 @@ async function renameCaseOnly(msDir, oldFile, newFile) {
 /**
  * A chapter with another title gets another file name. There is one file of it at every moment: were the app to stop with
  * two, the one that is not in the list would come back as a chapter of its own when this one is removed. Until the list
- * is written the chapter is found by its number.
+ * is written the chapter is found by its number, so its file may have another name than the list says.
  */
 async function renameKeepingCopy(archiveDir, from, to) {
-  if (!from) return;
   await copyToTrash(archiveDir, from);
   if (!isSameFileName(from, to)) await renameWithRetry(from, to);
 }
@@ -912,7 +911,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           } else {
             // Never overwrite an unaccounted file sitting at targetFile: move it to `.trash/` first.
             await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, prevRead?.file || oldFile);
-            if (existing && prevRead?.exists && oldFile !== targetFile) await renameKeepingCopy(archiveDir, prevRead.fullPath, targetPath);
+            if (existing && prevRead?.exists && (oldFile !== targetFile || prevRead.file !== targetFile)) await renameKeepingCopy(archiveDir, prevRead.fullPath, targetPath);
           }
           // Another program may have written it since it was read above: then both texts are shown to you, as when it had before.
           const was = prevRead?.exists && (existing || isSameFileName(oldFile, targetFile)) ? prevRead.buf : null;
@@ -1328,7 +1327,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         await renameCaseOnly(msDir, oldFile, targetFile);
       } else {
         await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, old?.file);
-        if (oldFile !== targetFile) await renameKeepingCopy(archiveDir, old?.fullPath, targetPath);
+        if (old?.exists && (oldFile !== targetFile || old.file !== targetFile)) await renameKeepingCopy(archiveDir, old.fullPath, targetPath);
       }
       await atomicWriteFile(targetPath, buf);
       await cacheChapterStat(targetPath, rev, words);
@@ -1443,7 +1442,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
           await renameCaseOnly(msDir, oldFile, targetFile);
         } else {
           await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, old?.file);
-          if (oldFile !== targetFile) await renameKeepingCopy(archiveDir, old?.fullPath, targetPath);
+          if (old?.exists && (oldFile !== targetFile || old.file !== targetFile)) await renameKeepingCopy(archiveDir, old.fullPath, targetPath);
         }
         await atomicWriteFile(targetPath, buf);
         await cacheChapterStat(targetPath, rev, words);

@@ -58,6 +58,22 @@ try {
     });
   }
 
+  await check('a chapter that goes on under its old title after such a stop is in one file too, also in a version', async () => {
+    const order = [{ n: 1, title: 'Quay' }, { n: 2, title: 'Toll' }];
+    await everyStep({ seed, call: draftCall('saveDraft', id, { base, order: [order[0], { n: 2, title: 'The Weighbridge' }], texts: {} }), look: async (dir) => {
+      const back = `${dir}-back`;
+      await fs.cp(dir, back, { recursive: true });
+      const { revs } = await saveDraft(dir, id, { base: baseOf(await getDraft(dir, id)), order, texts: { '02': 'Written on.\n' } });
+      assert.deepEqual(await files(dir, id), ['01-quay.md', '02-toll.md']);
+      await saveDraft(dir, id, { base: revs, order: [order[0]], texts: {} });
+      assert.deepEqual(shown(await getDraft(dir, id)), [[1, 'Quay', 'The quay.\n']]);
+      for (const n of [2, undefined]) {
+        await restoreVersion(back, id, version.id, n ? { n } : {});
+        assert.deepEqual(await files(back, id), ['01-quay.md', '02-toll.md']);
+      }
+    } });
+  });
+
   await check('words that are there already when they are sent again are no conflict, others are', async () => {
     const dir = path.join(tmp, 'again');
     await fs.cp(seed, dir, { recursive: true });
