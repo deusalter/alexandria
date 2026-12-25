@@ -293,5 +293,6 @@ kit.registerTheme({
 
   decorate(main) {
     main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
+    const days = main.querySelector('.nts.days'); if (days) import('./wing.js').then((m) => m.wing(days), () => {});
   },
 });

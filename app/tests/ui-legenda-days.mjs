@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// Legenda, the daybook: the days beside your pages are the feathers of a wing. Each is as long as what you wrote on it, at the
+// height of its line, in the pencil of its month; a ring shows which you see; a press goes where it went; and it leaves nothing.
+import fs from 'node:fs';
+import path from 'node:path';
+import { equal, ok, openStudio } from './helpers/studio.mjs';
+
+const t = await openStudio(), check = t.runner.check, a = await t.archive(), long = await t.archive(), one = await t.archive(), now = await t.archive();
+const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
+// When, and how many letters: the longest is 1,600. No two are so near each other that one covers the next.
+const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-07-30', 1600], ['2025-05-02', 25], ['2024-11-14', 900]];
+for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters); for (let i = 0; i < 400; i++) day(long.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300); day(one.dir, '2025-03-03', 200);
+
+const open = async (from, { light = 'day', theme = 'legenda', size = [1280, 800] } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] } })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.nt-side .fe', { state: 'attached' }); await p.evaluate(() => document.fonts.ready); return p; };
+const wing = (p) => p.waitForSelector('.fe[data-wing] i', { state: 'attached' }).then(() => p.waitForSelector('.lg-wing canvas'));
+/** For each line: how far its feather goes, from 0 to 1 of the width, and its colour; and how much is drawn under the last of them. */
+const look = (p) => p.evaluate(() => {
+  const c = document.querySelector('.lg-wing canvas'), g = c.getContext('2d'), b = c.getBoundingClientRect(), fe = document.querySelector('.fe'), f = fe.getBoundingClientRect(), k = c.width / b.width, u = document.querySelector('.lg-wing canvas').offsetLeft / -26;
+  const out = [...fe.querySelectorAll('i')].map((i) => {
+    const y = i.getBoundingClientRect().top - b.top, d = g.getImageData(Math.round((f.left - b.left) * k), Math.round((y + 2 * u) * k), Math.round(f.width * k), Math.round(5 * u * k)), sum = [0, 0, 0, 0]; let far = 0;
+    for (let n = 0; n < d.data.length; n += 4) { const [R, G, B, A] = d.data.slice(n, n + 4); if (A < 90) continue; far = Math.max(far, n / 4 % d.width); if (!(R < 80 && G < 100 && B > 150)) [R, G, B, 1].forEach((v, m) => { sum[m] += v; }); }
+    return { far: far / d.width, colour: sum.slice(0, 3).map((v) => Math.round(v / sum[3])) };
+  });
+  const last = [...fe.querySelectorAll('i')].at(-1).getBoundingClientRect().bottom - b.top + 60 * u, rest = Math.round(c.height - last * k); let bird = 0; if (rest > 0) { const d = g.getImageData(Math.round(60 * u * k), Math.round(last * k), c.width - Math.round(60 * u * k), rest).data; for (let n = 3; n < d.length; n += 4) if (d[n] > 90) bird++; } return { out, bird };
+});
+const apart = (x, y) => Math.hypot(...x.map((v, i) => v - y[i]));
+
+await Promise.all([
+  check('each feather is as long as what you wrote that day, in the pencil of its month, and the bird stands below', async () => {
+    for (const size of [[1280, 800], [1920, 1080]]) {
+      const p = await open(a, { size }); await wing(p); const { out, bird } = await look(p); equal(out.length, DAYS.length);
+      out.forEach((x, i) => { const due = .14 + .86 * Math.sqrt(DAYS[i][1] / 1600); ok(Math.abs(x.far - due) < .035, `${DAYS[i][0]} at ${size}: ${x.far.toFixed(2)}, ${due.toFixed(2)} by what is written`); });
+      const [nov, aug, jul, may, nov2] = out.map((x) => x.colour); ok(apart(nov, nov2) < 30, `one month, one pencil: ${nov} and ${nov2}`); for (const [x, y] of [[nov, aug], [aug, jul], [jul, may], [may, nov2]]) ok(apart(x, y) > 35, `another month, another pencil: ${x} and ${y}`);
+      ok(bird > 4000, 'the bird: ' + bird); await p.context().close();
+    }
+  }),
+  check('the ring is at the days you see, and a press on a feather goes to its day', async () => {
+    const p = await open(long), ring = () => p.evaluate(() => { const all = [...document.querySelectorAll('.fe i')]; return { on: all.map((x, i) => [x, i]).filter(([x]) => x.classList.contains('on') && getComputedStyle(x, '::before').height === '5px').map(([, i]) => i), all: all.length }; }); await wing(p); const first = await ring(); ok(first.on.length && first.on[0] < 3, JSON.stringify(first));
+    const at = await p.evaluate(() => { const b = [...document.querySelectorAll('.fe i')][60].getBoundingClientRect(); return [b.left + 40, b.top]; }); await p.mouse.click(...at); await p.waitForFunction(() => document.querySelector('.db').scrollTop > 1000); const then = await ring(); ok(then.on.some((i) => Math.abs(i - 60) < 4), JSON.stringify(then));
+    equal(await p.evaluate(() => { const f = document.querySelector('.fe').getBoundingClientRect(), w = document.querySelector('.lg-wing'), c = w.querySelector('canvas').getBoundingClientRect(); return [w.getAttribute('aria-hidden'), getComputedStyle(w).pointerEvents, c.bottom <= f.bottom + 1, c.right <= f.right + 1, c.left > document.querySelector('.nt-leaf').getBoundingClientRect().right]; }), ['true', 'none', true, true, true]); await p.context().close();
+  }),
+  check('what you write makes the feather of today, and it is drawn anew when you rest', async () => {
+    const p = await open(now); await wing(p); const before = (await look(p)).out; await p.locator('.today .db-write').first().fill('stone ice '.repeat(400)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n, before.length + 1); let out = []; for (let i = 0; i < 40 && !(out[0]?.far > .96); i++) { await p.waitForTimeout(200); ({ out } = await look(p)); } ok(out[0].far > .96, 'today is the longest: ' + out[0].far); ok(out[3].far < before[2].far - .1, 'the others are shorter beside it'); await p.context().close();
+  }),
+  check('with one day there is none, and nothing of it stays in another theme or place', async () => {
+    const q = await open(one); await q.waitForTimeout(500); equal(await q.locator('.lg-wing canvas').count(), 0); await q.context().close();
+    const p = await open(long, { light: 'night' }); await wing(p); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.fe i')); await p.waitForTimeout(300); equal(await p.locator('.lg-wing').count(), 0);
+    ok(await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.fe i')).height) >= 1 && getComputedStyle(document.querySelector('.fe i')).backgroundColor !== 'rgba(0, 0, 0, 0)'), 'the lines are back'); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await wing(p); equal(await p.locator('.lg-wing').count(), 1); await p.context().close();
+  }),
+]);
+await t.finish();

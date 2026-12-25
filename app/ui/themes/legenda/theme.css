@@ -943,6 +943,13 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
   background: linear-gradient(90deg, rgba(0, 0, 0, .36), transparent);
 }
 
+/* The days beside your pages are feathers. Where those are that you see, the bird wears a ring on its wing. */
+.lg-wing { position: absolute; inset: calc(28 * var(--u)) 0 0 0; pointer-events: none; }
+.lg-wing canvas { position: absolute; top: 0; left: calc(-26 * var(--u)); }
+html[data-theme=legenda] .fe[data-wing] { overflow-clip-margin: 40px; }
+html[data-theme=legenda] .fe[data-wing] i { position: relative; background: none; opacity: 1; }
+html[data-theme=legenda] .fe[data-wing] i.on::before { content: ""; position: absolute; left: calc(-21 * var(--u)); top: -1px; width: calc(16 * var(--u)); height: 5px; background: var(--accent); }
+
 /* ------------------------------------------------------------------ Furniture slot: folio rules */
 .lg-rule-v {
   position: absolute;
