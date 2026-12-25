@@ -92,15 +92,19 @@ function load() {
     });
   return known.loading;
 }
+const may = x => x.allowAgents !== false;
+const notesIn = folder => api('GET', `/api/notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=${encodeURIComponent(folder)}`);
+/** The folders with notes an agent may read; of one that is private, those in it that are not. */
+const openIn = async tree => (await Promise.all((tree.folders || []).filter(f => f.open).map(async f => (may(f) ? [f] : openIn(await notesIn(f.path)))))).flat();
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
-  if (!tree) return false;
-  const was = JSON.stringify([known.notes, known.folders]),
-    may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.open && may(f));
-  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  const tree = await notesIn('').catch(() => null),
+    open = tree && (await openIn(tree).catch(() => null));
+  if (!open) return false;
+  const was = JSON.stringify([known.notes, known.folders]);
+  known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }
