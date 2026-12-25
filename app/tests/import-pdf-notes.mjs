@@ -91,7 +91,7 @@ try {
   });
 
   await runner.check('notes go on over a page that ends with a full stop in the middle of one', async () => {
-    for (const size of [8, 10]) {
+    for (const size of [8, 9.1, 10]) {
       const list = (t, y) => t.map((l, i) => [l, LEFT, y + i * (size + 3), size]);
       const pages = [chapter('The River', [1, 2, 3]), [['Notes', LEFT, 60, 16], ...list([`1. ${ends[0]}`, '2. The lamp was made in the town.'], 90)], list(['It was sold there in the spring.', `3. ${ends[2]}`], 60)];
       const { texts } = await read(archive, typed([...pages.slice(0, 1), lines([...PROSE, ...PROSE, 'and thawed.'], 60), ...pages.slice(1)]));
@@ -100,11 +100,13 @@ try {
   });
 
   await runner.check('the last note ends before the chapter that comes after it', async () => {
-    const notes = lines([`1. ${ends[0]}`, `2. ${ends[1]}`, 'down in a book of his own.', `3. ${ends[2]}`], 300);
-    const pages = [[...chapter('The River', [1, 2, 3]), ['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
-    const { notes: got, blocks } = await read(archive, typed(pages));
-    assert.deepEqual(got.map((n) => n.paragraphs[0]), whole);
-    assert.ok(blocks.some((b) => b.text.includes('The Bridge')));
+    for (const size of [8, 9.1, 10]) {
+      const notes = lines([`1. ${ends[0]}`, `2. ${ends[1]}`, 'down in a book of his own.', `3. ${ends[2]}`], 300, { size });
+      const pages = [[...chapter('The River', [1, 2, 3]), ['Notes', LEFT, 280, 12], ...notes], lines(['The Bridge', ...PROSE, 'and thawed.'], 60), lines([...PROSE, 'and thawed.'], 60)];
+      const { notes: got, blocks } = await read(archive, typed(pages));
+      assert.deepEqual(got.map((n) => n.paragraphs[0]), whole, `in size ${size}`);
+      assert.ok(blocks.some((b) => b.text.includes('The Bridge')) && blocks.filter((b) => b.text.includes('and thawed.')).length > 0, `in size ${size}`);
+    }
   });
 
   await runner.check('a note goes to the part that calls for it, where two parts share the page', async () => {

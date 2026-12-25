@@ -1938,7 +1938,8 @@ function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
     // "Notes" stands over the first row; the next ones may have a chapter's name between them and the row before.
     const headed = lines.slice(Math.max(0, i - 3), i).some(({ line }) => NOTES_HEADING_RE.test(line.text)) || (rows.length > 0 && rows.at(-1).headed && i - rows.at(-1).end <= 3);
     if (size > bodyFontSize * 0.93 && !headed) continue;
-    const same = (l) => Math.abs(l.height - size) <= size * 0.12;
+    const small = size < bodyFontSize * 0.96;
+    const same = (l) => Math.abs(l.height - size) <= size * 0.12 && !(small && Math.abs(l.height - bodyFontSize) <= Math.abs(l.height - size));
     const row = [{ n: 1, from: i, own: [i] }];
     let k = i + 1;
     let step = size * 1.3;
@@ -1948,7 +1949,7 @@ function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
       if (!same(line)) break;
       const ended = /[.!?…]["'”’)\]»]*$/.test(last.text);
       // After a full stop at the foot of a page the text may begin again, unless the next note is still to come.
-      if (line.page !== last.page && ended && size > bodyFontSize * 0.93 && !goesOn(k, row.length + 1, same)) break;
+      if (line.page !== last.page && ended && !goesOn(k, row.length + 1, same)) break;
       const close = line.page !== last.page || line.col !== last.col || line.y - last.y < Math.max(step, size * 1.3) * 1.7;
       if (beginsAs(line, row.length + 1)) row.push({ n: row.length + 1, from: k, own: [k] });
       else if (close && !beginsAs(line, 1)) row.at(-1).own.push(k);
