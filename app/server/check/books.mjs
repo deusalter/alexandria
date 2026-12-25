@@ -10,7 +10,7 @@ const CHAPTER = /^books\/[^/]+\/text\/[^/]+\.json$/i;
 const PICTURE = /^assets\/([^/\\]+)$/;
 const MOST_NAMES = 12;
 const SOURCE = /^books\/[^/]+\/source\.[a-z0-9]+$/i;
-const SOURCE_NAMES = { epub: 'epub', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
+const SOURCE_NAMES = { epub: 'epub', mobi: 'mobi', azw3: 'azw3', pdf: 'pdf', docx: 'docx', md: 'md', txt: 'txt', html: 'html', web: 'html' };
 const PAGE_ENDING = /\.(html?|xhtml)$/i;
 // The files books came from are large. Each full reading goes on with those that were read longest ago.
 const MOST_PROVED = 4 * 1024 * 1024 * 1024;

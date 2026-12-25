@@ -14,6 +14,7 @@ import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-d
 import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
 import { isFull, statOrNull } from './files.mjs';
+import { readOlderLetters } from './letters.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
@@ -190,7 +191,7 @@ async function asideName(dir, rel) {
 /** Where what is gone is kept in the list of what is gone. A whole book is known by its details. */
 const goneAt = (item) => (item.whole ? `${item.dir}/meta.json` : item.file);
 
-const DOABLE = new Set(['bring', 'keep', 'restore', 'book']);
+const DOABLE = new Set(['bring', 'keep', 'restore', 'book', 'letters']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // The rest of the app takes turns to write these files, and so does bringing one back: a mark saved in that very
@@ -334,6 +335,14 @@ async function act(a, item, made) {
       return { item, from, kept, put: sha(next), left };
     });
   }
+  if (item.fix.kind === 'letters') {
+    return inItsTurn(a.dir, item.file, async () => {
+      const text = unchanged(await statOrNull(from), item.stamp) && readOlderLetters(await fs.readFile(from))?.text;
+      if (!text) return null;
+      const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, text));
+      return { item, from, kept, put: sha(Buffer.from(text)) };
+    });
+  }
   const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
   try {
     await moveBeside(from, to);
@@ -387,6 +396,7 @@ function said(done, asked) {
     const [{ item, to, dir, left, parts, kept }] = done;
     if (parts) return `${left ? 'Part of it is back; the rest is still listed.' : item.whole || item.parts.length === 1 ? 'It is back.' : 'They are back.'}${kept ? ' What was there is in the trash.' : ''}`;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (item.fix.kind === 'letters') return 'Its letters can be read again. The old file is in the trash.';
     if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
@@ -394,7 +404,7 @@ function said(done, asked) {
   const partly = done.filter((d) => d.left).length;
   const whole = done.length - partly;
   const books = done.every((d) => d.parts);
-  const how = books ? 'mended' : done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
+  const how = books ? 'mended' : done.every((d) => d.item.fix.mend || d.item.fix.kind === 'letters') ? 'mended' : 'back';
   const told = [whole && `${whole.toLocaleString('en')} ${books ? 'book' : 'file'}${whole === 1 ? ' is' : 's are'} ${how}.`, partly && `Part of ${partly.toLocaleString('en')} ${whole ? 'more' : books ? 'books' : 'files'} is ${how}; the rest is still listed.`].filter(Boolean).join(' ');
   return `${told}${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
 }

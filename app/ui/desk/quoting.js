@@ -4,6 +4,7 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
+import { citedCopy } from './copy-quote.js';
 import { h, quoted } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { opened } from '../studio/caret.js';
@@ -23,6 +24,11 @@ export function unlike(yours, book) {
   const L = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1)); for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
   const out = []; let i = 0; b.forEach((w, j) => { while (i < a.length && a[i] !== w && L[i + 1][j] >= L[i][j + 1] && L[i + 1][j] === L[i][j] && L[i][j] > L[i][j + 1]) i++; const same = i < a.length && a[i] === w && L[i][j] === L[i + 1][j + 1] + 1; if (same) i++; const last = out.at(-1); if (last && last[1] === !same) last[0] += ' ' + words[j]; else out.push([words[j], !same]); });
   return out;
+}
+// The page of the printed book a passage stands on, where the edition says so: 27, or 27–28, as one cites it.
+export function pageOf(b, from, to) {
+  const at = (i) => { const x = (b?.pageBreaks || []).findLast((y) => y.offset <= i && (y.pageLabel || y.page)) || b, s = String(x?.pageLabel || x?.page || '').replace(/^[[(\s]*(pp?\.\s*)?|[\])\s]+$/gi, ''); return /^(\d+[a-z]?|[ivxlc]+)$/i.test(s) ? s : ''; };
+  const a = at(from), z = at(Math.max(from, to - 1)); return a && z && a !== z ? a + '–' + z : a;
 }
 // The book's words as they stand in your sentence: with your capital at the beginning, and your comma or full stop at the end.
 export function fitted(yours, book) {
@@ -100,19 +106,30 @@ export function makeQuoting(room) {
 
   // ---- taking one in ----
   // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.
-  async function take({ text, work, textId, block }) {
-    let key, mark = ''; try {
+  // It goes where you were when you asked for it, also when you have written on meanwhile.
+  // Words that were chosen for it to replace are let be once you have changed them yourself: then it only goes in before them.
+  const aims = new Set(), carry = (a, changes) => { let yours = false; if (a.from < a.to) changes.iterChangedRanges((from, to) => { if (from < a.to && to > a.from) yours = true; }); const from = changes.mapPos(a.from, a.from < a.to && !yours ? 1 : -1); a.to = yours ? from : changes.mapPos(a.to, -1); a.from = from; };
+  async function take(what) { const sel = room.view()?.state.selection.main, aim = sel && { from: sel.from, to: sel.to }; if (aim) aims.add(aim); try { return await put(what, aim); } finally { aims.delete(aim); } }
+  async function put({ text, work, textId, block, start, over = false, or = null }, aim) { // over: in place of what is chosen; or: what to do when it cannot be
+    let key, mark = '', page = ''; try {
       key = (await room.api('POST', '/api/works/' + encodeURIComponent(work.id) + '/source')).source.id;
+      const b = (await room.A.loadText?.(textId).catch(() => null))?.blocks?.find((x) => x.id === block), from = start ?? b?.text?.indexOf(text.split('\n')[0]) ?? -1; if (from >= 0) page = pageOf(b, from, from + text.split('\n')[0].length);
       // Words from more than one paragraph have no single line to go back to: they are cited, and not followed.
-      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
-    } catch (e) { return room.say('It could not be quoted. ' + e.message); }
-    const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
-    let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
-    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
-    else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
-    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
+      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, ...(page ? { page } : {}), sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
+    } catch (e) { return or ? or(aim) : room.say('It could not be quoted. ' + e.message); }
+    const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, sel = aim || state.selection.main, stayed = sel.to === state.selection.main.to, s = section(state, indexAt(state, sel.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
+    let at = sel.to, gap = '', insert, from = over && !long ? Math.max(s.body, sel.from) : null; const instead = over && long && sel.from >= s.body && sel.to > sel.from ? { from: sel.from, to: sel.to } : null; const titled = at < s.body; if (titled) ({ at, gap } = opened(state, s)); const cite = `[@${key}${page ? ', ' + page : ''}]${mark}`;
+    if (long) { gap = ''; if (!titled) at = Math.max(s.body, state.doc.lineAt(at).to); const left = instead?.to === at ? instead.from : at, before = state.sliceDoc(Math.max(s.body, left - 2), left), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (left === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+    else insert = (/[\p{L}\p{N},;:.!?)\]>”’*_]/u.test(state.sliceDoc(Math.max(s.body, (from ?? at) - 1), from ?? at)) ? ' ' : '') + `“${text}” ${cite}`;
+    if (from === null || from > at) from = at; const end = from + insert.length - (instead ? instead.to - instead.from : 0); view.dispatch({ changes: [...(instead ? [instead] : []), { from, to: at, insert: insert + gap }], ...(stayed ? { selection: { anchor: end } } : {}), userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
+  // What you copied with its citation comes in as a quotation. Without its dress (Ctrl Shift V) it is the words alone.
+  const paste = Prec.highest(EditorView.domEventHandlers({ paste(e, view) {
+    const data = e.clipboardData, plain = data?.getData('text/plain'), x = plain && data.getData('text/html') && citedCopy(plain), work = x && room.A.works?.find((w) => w.id === x.workId), st = view.state, r = st.selection.main, s = section(st, indexAt(st, r.from));
+    if (!work || st.readOnly || s?.kind !== 'chapter' || (!r.empty && r.from < s.body) || r.to > s.end) return false;
+    e.preventDefault(); take({ ...x, work, over: true, or: (aim) => { if (dead || !room.view()) return; const insert = view.state.toText(plain.replace(/\r\n?/g, '\n')), now = view.state.selection.main; view.dispatch({ changes: { ...aim, insert }, ...(now.from === aim.from && now.to === aim.to ? { selection: { anchor: aim.from + insert.length } } : {}), userEvent: 'input.paste', scrollIntoView: true }); } }); return true;
+  } }));
   // Whose words the caret stands in, or just after.
   const around = (state) => { const r = state.selection.main; return state.field(marks).find((m) => { const w = wordsBefore(state, m); return r.head >= (w ? w.from : m.from) && r.head <= m.to; }); };
   // The mark goes with the words: Backspace after it is meant for what is before it. A citation there is opened.
@@ -124,9 +141,9 @@ export function makeQuoting(room) {
   ]));
   box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut = on?.raw; box.hidden = true; room.view().focus(); } });
   box.addEventListener('focusout', () => setTimeout(look));   // gone on to somewhere else
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged) ask(); if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(look); else if (u.geometryChanged && !box.hidden) place(u.view); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged) { for (const a of aims) carry(a, u.changes); ask(); } if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(look); else if (u.geometryChanged && !box.hidden) place(u.view); } });
   return {
-    extensions: [marks, shown, keys, press, watch], start: () => ask(0), take, get open() { return !box.hidden; },
+    extensions: [marks, shown, keys, press, paste, watch], start: () => ask(0), take, get open() { return !box.hidden; },
     // The quotation a citation belongs to, which ends where its mark begins.
     after: (pos) => { const m = room.view()?.state.field(marks).find((x) => x.from === pos); if (m && title(m)) { read(m); return true; } return false; },
     destroy() { dead = true; clearTimeout(timer); box.remove(); },
