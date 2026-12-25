@@ -44,7 +44,8 @@ export function parseFrontMatter(raw) {
         fm[key] = [];
         currentListKey = key;
       } else {
-        fm[key] = parseYamlScalar(rest);
+        const value = parseYamlScalar(rest);
+        fm[key] = key === 'title' && typeof value === 'boolean' ? rest : value; // a note called True
         currentListKey = null;
       }
     }

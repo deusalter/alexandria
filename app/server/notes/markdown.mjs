@@ -89,6 +89,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const lines = text.split(/\r?\n/);
   // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
   const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
+  const uncommented = (s) => (s.includes('`') ? s : s.replace(/ ?%%.*?%%/g, ''));
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -123,22 +124,22 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
     if (isStandaloneBlockId(trimmed)) continue;
     if (/^\[\^[^\]\s]+\]:/.test(trimmed)) {
       // the text of a footnote goes on in the lines below it, and in those set in after an empty one
-      while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
+      while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})|^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
       continue;
     }
     if (wordless(trimmed)) continue;
+    if (/^(?:>[ \t]*)+(?:\[![\w-]+\][+-]?)?$/.test(trimmed)) continue; // a quotation, or a box, that has not begun to say anything
     // A comment is not read on the page: %% … %%, on one line or over several.
     if (trimmed.startsWith('%%')) {
       const ends = trimmed.indexOf('%%', 2);
-      if (ends === trimmed.length - 2) continue;
-      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : -1;
-      if (last > 0) {
-        lines[last] = lines[last].slice(lines[last].indexOf('%%') + 2); // what stands after it is read
+      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : i;
+      if (last >= 0) {
+        lines[last] = last === i ? trimmed.slice(ends + 2) : lines[last].slice(lines[last].indexOf('%%') + 2); // what stands after it is read
         i = last - 1;
         continue;
       }
     }
-    const first = stripTrailingBlockId(trimmed);
+    const first = uncommented(stripTrailingBlockId(trimmed));
     if (!first) continue;
 
     const collected = [first];
@@ -149,7 +150,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
       if (isStandaloneBlockId(nextRaw) || wordless(nextRaw)) break;
-      const next = stripTrailingBlockId(nextRaw);
+      const next = uncommented(stripTrailingBlockId(nextRaw));
       if (!next) break;
       collected.push(next);
       totalLen += 1 + next.length;
@@ -336,7 +337,8 @@ export function parseFrontMatter(text) {
           blockIndent = 0;
         }
       } else {
-        data[key] = parseYamlScalar(rest);
+        const value = parseYamlScalar(rest);
+        data[key] = key === 'title' && /^(?:number|boolean)$/.test(typeof value) ? rest : value; // a note called 1984, or True
         currentListKey = null;
       }
     } else if (/^\s+/.test(line) && currentListKey && typeof data[currentListKey] === 'object') {

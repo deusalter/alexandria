@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
-import { nameOfNote } from './notes/markdown.mjs';
+import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -685,8 +685,9 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
     ? fm.aliases.map(String)
     : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
 
-  const underlined = /^ {0,3}(?![#>|`~-])(\S.*)\r?\n {0,3}=+[ \t]*$/m; // A heading, with a line of === below it
-  const title = nameOfNote(fm.title, stem.normalize('NFC'), headings.find((h) => h.level === 1)?.text || (ext === '.md' && underlined.exec(body)?.[1].trim()));
+  // One that nobody named is called by its first heading, and which that is the reader of notes says.
+  const given = stem.normalize('NFC');
+  const title = nameOfNote(fm.title, given, '', '') || (ext === '.md' ? parseMarkdown(raw, { fileName: given, fallbackTitle: given }).title : given);
 
   const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;

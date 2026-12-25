@@ -28,7 +28,7 @@ import {
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
 const WALK_CONCURRENCY = 16;
 const READ_CONCURRENCY = 16;
