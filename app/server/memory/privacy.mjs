@@ -325,8 +325,9 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
     if (annInfo.workId) push(annInfo.workId);
   }
 
-  // Manuscript chapter -> manuscript
+  // Paragraph of a manuscript (`ms-…/01:5`) -> chapter -> manuscript
   if (cleanRef.startsWith('ms-') && cleanRef.includes('/')) {
+    push(cleanRef.split(':')[0]);
     push(cleanRef.slice(0, cleanRef.indexOf('/')));
   }
   if (typeof meta?.manuscriptId === 'string' && meta.manuscriptId.trim()) {
@@ -1176,6 +1177,16 @@ export async function filterOutboundItems(archiveDir, items = []) {
  * Build a dry-run disclosure preview of exactly what passages and memory items
  * would leave the machine before any agent call is made.
  */
+/**
+ * What has to be opened for a question about `ref` that the rule on `hit` holds back: the whole draft and not one chapter
+ * of it, the book, and of notes and days only the one that was asked about, not another it may be a copy of.
+ */
+function toOpen(ref, hit) {
+  if (/^(note|h-)/.test(ref)) return ref;
+  if (!/^all:/.test(hit)) return hit;
+  return ref.startsWith('ms-') ? ref.split(/[/:]/)[0] : ref;
+}
+
 export async function previewOutbound(
   archiveDir,
   {
@@ -1194,6 +1205,7 @@ export async function previewOutbound(
   const excluded = [];
   let allowed = true;
   let blockedReason = null;
+  let blockedRef = null; // what the question is about, when that is private: it can be opened where you asked
 
   if (anchor && typeof anchor === 'object') {
     const anchorRefs = Array.isArray(anchor.refs)
@@ -1219,6 +1231,7 @@ export async function previewOutbound(
           const targetName = anchor.title || anchorHit.label || anchorHit.ref;
           const reason = anchorHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
           if (!blockedReason) blockedReason = reason;
+          blockedRef ||= toOpen(anchorRef, anchorHit.ref);
           excluded.push({
             ref: anchorRef || anchorHit.ref,
             matchedExclusion: anchorHit.ref,
@@ -1326,6 +1339,7 @@ export async function previewOutbound(
   return {
     allowed,
     blockedReason,
+    blockedRef,
     agent,
     place: String(place || ''),
     willSend,

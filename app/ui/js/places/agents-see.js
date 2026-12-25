@@ -31,8 +31,9 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
@@ -42,6 +43,11 @@ function reader(rules) {
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
   const own = ref => shut.has(low(ref)) || open.has(lowOpen(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
+}
+/** Opens one thing to agents, also where something over it is private. */
+export async function letRead(ref, name) {
+  const at = '/api/privacy/exclusions'; await api('DELETE', at + '?' + new URLSearchParams({ ref }));
+  if (!reader(await api('GET', at)).may(ref)) await api('POST', at, { ref, label: name, allow: true });
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };

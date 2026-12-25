@@ -113,6 +113,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
 :is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } .narrow .margin > :is(:focus-within, .held) { visibility: visible; } /* on its way out of the margin: the keyboard stays in it */ :is(.book, .writing-page).narrow .tethers { display: none; }
 html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-w)) 0; column-gap: 30px; }
+.book .under { scroll-margin-block: calc(var(--line) * 2); }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
@@ -167,7 +168,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
-.read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
+.read-foot.saying.tall { z-index: 24; } .read-foot.saying.tall .read-status { position: absolute; grid-area: auto; inset: auto 0 100% 0; justify-content: center; text-align: center; white-space: normal; padding: var(--s-1) var(--edge, 52px); background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
 .reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
@@ -250,7 +251,7 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .pp-row { padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 52px); cursor: pointer; font-family: var(--f-text); position: relative; } .pp-row:hover { background: var(--wash-1); } .pp-row[aria-selected=true] { background: var(--wash-2); --ink-soft: color-mix(in srgb, var(--ink) 78%, var(--leaf)); }
 .pp-row.here::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-row.chapter { font-size: var(--t-3); line-height: 1.3; display: flex; } .pp-n { position: absolute; left: 0; width: calc(var(--edge, 52px) - var(--s-2)); text-align: end; color: var(--ink-soft); font-size: var(--t-2); line-height: calc(17 * var(--u, 1px) * 1.3); font-variant-numeric: oldstyle-nums tabular-nums; }
-.pp-row.words { font-size: var(--t-2); line-height: 1.45; } .pp-line b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); } .pp-row :is(.pp-t, .pp-note, .pp-q, .pp-line) { text-align: left; }   /* a list begins at one edge, whichever way its words run */
+.pp-row.words { font-size: var(--t-2); line-height: 1.45; } :is(.pp-line, .pp-note) b { font-weight: inherit; background: color-mix(in srgb, var(--accent) 24%, transparent); } .pp-row :is(.pp-t, .pp-note, .pp-q, .pp-line) { text-align: left; }   /* a list begins at one edge, whichever way its words run */
 .pp-note { display: block; font-family: var(--f-you); font-style: italic; font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-you); } .pp-note + .pp-q { color: var(--ink-soft); display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pp-head { padding: var(--s-4) var(--s-4) var(--s-1) var(--edge, 52px); font-family: var(--f-text); font-style: italic; font-size: var(--t-2); line-height: 1.3; color: var(--ink-soft); }
 

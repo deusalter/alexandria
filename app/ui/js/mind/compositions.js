@@ -180,7 +180,7 @@ export async function make({ agent, graph, wish = '', from = null }) {
   try {
     let { names } = await api('GET', '/api/compositions/picture-for-agents');
     const shown = { ...PATIENT, names };
-    const [plain] = await pictures(graph, from, [shown]);
+    const [plain] = await pictures(graph, from, [shown], { signal: m.ctrl.signal });
     if (m.ctrl.signal.aborted) return null;
     if (!seenBy()[agent] || (names && seenBy()[agent] === 'nameless')) {
       [m.names, m.asks] = [names, URL.createObjectURL(plain)];
@@ -222,7 +222,7 @@ export async function make({ agent, graph, wish = '', from = null }) {
         continue;
       }
       try {
-        const [large, seen] = await pictures(graph, answer.composition, [{ width: 1600 }, shown]);
+        const [large, seen] = await pictures(graph, answer.composition, [{ width: 1600 }, shown], { signal: m.ctrl.signal });
         [good, best, picture] = [answer.composition, large, seen];
         said = { composition: good };
         if (m.draft) URL.revokeObjectURL(m.draft);

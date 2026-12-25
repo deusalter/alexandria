@@ -29,7 +29,7 @@ await post('/api/notes/file', { path: 'Woods/Apart.md', content: 'The path ends.
 await post('/api/notes/file', { path: 'Hills/Near.md', content: 'We came by the tarnet.\n' }); await post('/api/notes/file', { path: 'Hills/Wide.md', content: 'The path ends. ' + 'Nothing stands here. '.repeat(20) + 'A tarn begins.\n' });
 await post('/api/notes/file', { path: 'Coast/Far.md', content: 'The mole is old. A skerry is near.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'We row to the skerry at dusk.\n' });
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', author: 'Ada Wick', chapters: [{ title: 'Shrubs', body: [grown, grown] }, { title: 'Trees', body: bosk.split('\n\n') }] }), 'wood.epub');
-const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
+const asked = (id, prompt, anchor, place, response = ['Because the winter was long.']) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response, anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
 put('memory/agents/claude/understanding.jsonl', JSON.stringify({ id: 'cl-u-01', date: '2026-01-02', title: 'How you read the sea', claim: 'You return to the binnacle in every winter.', text: 'Four books say so.' }) + '\n');
@@ -56,6 +56,17 @@ try {
     await opened('hawser', 'Is the hawser too much'); ok(await at() === '#studio/' + text, 'not at its chapter: ' + await at());
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
+  await runner.check('of two questions with the same words the one you moved to stays the one, when the notes come after it', async () => {
+    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library', Array(8).fill('Under the second thwart, where it was put in the autumn. '.repeat(12).trim()));
+    await page.waitForFunction(() => ALEXANDRIA.summons.length === 5);
+    let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); });
+    if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k');
+    await page.locator('#finder input').fill('grapnel'); await page.waitForFunction(() => document.querySelectorAll('.fi-hit').length === 2);
+    await page.keyboard.press('ArrowDown'); const on = () => page.locator('.fi-hit[aria-selected=true]').getAttribute('data-i'); ok(await on() === '1', 'not on the second');
+    go(); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(await on() === '1', 'you are on the first again'); await page.unroute('**/api/notes/list?*');
+    const down = (by) => page.evaluate((by) => { const see = document.querySelector('.fi-see'); if (by) see.scrollTop = by; return see.scrollTop; }, by);
+    ok(await down(200) === 200, 'its answer cannot be scrolled'); await page.keyboard.press('ArrowUp'); ok(await on() === '0' && await down() === 0, 'the other one does not begin at its beginning: ' + await down());
+  });
   await runner.check('what an agent remembers is not found: it is for the agent', async () => {
     const r = await type('binnacle'); ok(!r.some((x) => /You return|How you read the sea/.test(x)), r.join(' / '));
   });
@@ -66,6 +77,9 @@ try {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
     const far = await page.evaluate(() => { const right = (e) => e.getBoundingClientRect().right, see = document.querySelector('.fi-see'), open = right(see.querySelector('.fi-go .primary')); return { bar: see.getBoundingClientRect().left + see.clientLeft + see.clientWidth - open, end: right(document.querySelector('.fi-field')) - open, out: right(see) - innerWidth }; });
     ok(far.bar >= 20 && Math.abs(far.end) <= 1 && Math.abs(far.out) <= 1, JSON.stringify(far));
+    // Nor can it be moved sideways. These browsers draw no bar: an edge as wide takes the same room.
+    const aside = await page.evaluate(() => { const see = document.querySelector('.fi-see'); see.style.borderRight = '15px solid transparent'; see.scrollLeft = 50; const by = see.scrollLeft; see.style.borderRight = ''; see.scrollLeft = 0; return by; });
+    ok(aside === 0, 'it goes ' + aside + ' px sideways');
   });
   const found = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => ({ all: r.innerText.replace(/\s+/g, ' '), marks: [...r.querySelectorAll('.fi-line mark')].map((m) => m.textContent).join('|') })));
   await runner.check('the last word may still be growing, but where it stands whole comes first: in your chapters, in notes and in books', async () => {
@@ -119,6 +133,45 @@ try {
     await type('Winter Lantern'); ok(!await make.isVisible(), 'offered though there is one'); await page.keyboard.press('Shift+Enter'); await opened('winter lantern');   // the one there is
     await type('lantern quay'); await make.click(); await opened('lantern quay'); await type('"lantern on the quay"'); ok(!await make.isVisible(), 'a phrase in quotation marks is no name');
     await type('bosun lamp hook'); ok(!await make.isVisible() && await page.locator('.fi-none').count() === 1, 'offered twice when nothing was found'); await type(''); ok(!await make.isVisible(), 'offered without a name'); await type('bosun lamp hook'); await page.keyboard.press('Enter'); await opened('bosun lamp hook'); await writes('bosun lamp hook', 'Bent, but it holds.');
+  });
+  await runner.check('a question of yours, a claim under it and a source are found by their words, and each opens where it stands', async () => {
+    const project = (await post('/api/scholar/projects', { title: 'Who kept the light?' })).project.id, line = async (body) => (await post(`/api/scholar/projects/${project}/notes`, body)).note.id;
+    await line({ kind: 'question', title: 'Who came first?' }); const q = await line({ kind: 'question', title: 'Who filled the paraffin tank?' }), c = await line({ kind: 'claim', title: 'The boy did, on Sundays.', parentId: q });
+    await line({ kind: 'evidence', title: 'Two gallons, says the ledger.', parentId: c }); await line({ kind: 'claim', title: 'It was the widow.', parentId: q, proposedBy: 'claude' });
+    await post('/api/scholar/sources', { type: 'book', title: 'Harbour Dues', author: [{ family: 'Pellworm', given: 'Ada' }], issued: { 'date-parts': [[1901]] } }); await post('/api/scholar/sources/from-work/' + work, {});
+    const shown = () => page.locator('.fi-see').innerText(), under = (name) => page.locator('.fi-group').allTextContents().then((all) => ok(all.includes(name), 'not under ' + name + ': ' + all));
+    const comes = async (words, first) => { await type(words); await page.waitForFunction((f) => document.querySelector('#finder .fi-hit')?.innerText.replace(/\s+/g, ' ').includes(f), first).catch(async () => { throw new Error(`${words}: ${(await rows()).join(' / ') || 'nothing'}`); }); };
+    await comes('paraffin', 'Who filled the paraffin tank? Who kept the light?'); await under('Questions'); ok(/The boy did, on Sundays\./.test(await shown()), 'its claims do not stand beside it: ' + await shown());
+    ok(await page.locator('.fi-see .fi-text').evaluateAll((all) => all.map((p) => p.dataset.agent || (p.classList.contains('mk-you') ? 'you' : '')).join()) === 'you,claude', 'whose they are is not said');
+    await comes('widow', 'It was the widow. Claude Code, Who filled the paraffin tank?');
+    await comes('sundays', 'The boy did, on Sundays. Who filled the paraffin tank?'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'The boy did, on Sundays.'); ok(await at() === '#questions/' + project, 'the address: ' + await at());
+    await comes('gallons', 'Two gallons, says the ledger. The boy did'); await page.keyboard.press('Escape');
+    await comes('paraffin', 'Who filled'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?'); // from the same page
+    await comes('pellworm', 'Harbour Dues Ada Pellworm, 1901'); await under('Sources'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#sources\//.test(location.hash) && document.querySelector('#main')?.innerText.includes('Harbour Dues'));
+    ok((await type('long quay')).length > 0, 'the book is not found'); ok(!(await page.locator('.fi-group').allTextContents()).includes('Sources'), 'a book in the Library stands under Sources too: ' + (await rows()).join(' / '));
+    await type('bollard'); await line({ kind: 'question', title: 'Which bollard held?' }); await page.waitForFunction(() => /Which bollard held/.test(document.querySelector('.fi-list').innerText)); await page.keyboard.press('Escape');
+  });
+  await runner.check('in what is found of a question, your words, an agent’s and a book’s are told apart', async () => {
+    const project = (await post('/api/scholar/projects', { title: 'Who mended the nets?' })).project.id, line = async (body) => (await post(`/api/scholar/projects/${project}/notes`, body)).note;
+    const passage = 'The seine was tarred on the shingle.', links = [{ workId: work, quote: passage }], q = await line({ kind: 'question', title: 'Who tarred it?' });
+    await line({ kind: 'evidence', title: passage, parentId: q.id, links }); await line({ kind: 'evidence', title: 'My uncle, by the look of it.', body: 'He had the oakum.', parentId: q.id, links: [{ workId: work, quote: 'Caulking is an old trade.' }] });
+    const his = await line({ kind: 'claim', title: 'The cooper tarred it.', parentId: q.id, proposedBy: 'claude' }); await post(`/api/scholar/projects/${project}/notes/${his.id}`, { title: 'The wheelwright tarred it.' }, 'PATCH');
+    const whose = (which) => page.locator(which).evaluateAll((all) => all.map((e) => e.innerText + ': ' + (e.dataset.agent || (e.classList.contains('mk-you') ? 'you' : 'nobody'))).join(' / '));
+    const says = async (words, title, below) => { await type(words); const got = [await whose('.fi-see .fi-title'), await whose('.fi-see .fi-text')]; ok(got[0] === title && got[1] === below, words + ': ' + got.join(' | ')); };
+    await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); await type('tarred it'); await page.waitForFunction(() => /wheelwright/.test(document.querySelector('.fi-list').innerText));
+    await says('seine', passage + ': nobody', '');
+    await says('who tarred', 'Who tarred it?: you', `${passage}: nobody / My uncle, by the look of it.: you / The wheelwright tarred it.: you`);
+    await says('oakum', 'My uncle, by the look of it.: you', 'He had the oakum.: you / Caulking is an old trade.: nobody');
+    await says('caulking', 'My uncle, by the look of it.: you', 'Caulking is an old trade.: nobody'); ok(!await page.locator('.fi-hit .fi-line').first().evaluate((e) => e.classList.contains('mk-you')), 'in the list it is yours');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('Enter waits for your questions as well, and makes no note while they are on their way', async () => {
+    let go; const held = new Promise((r) => { go = r; }), came = (what) => page.waitForResponse((r) => r.url().includes(what + '?'));
+    await page.reload({ waitUntil: 'load' }); await page.waitForFunction(() => window.ALEXANDRIA?.manuscripts?.length); await page.route('**/api/scholar/for-search', async (route) => { await held; await route.continue(); });
+    await page.keyboard.press('Control+k'); const both = Promise.all([came('/api/search'), came('/api/notes/list')]); await page.locator('#finder input').fill('paraffin'); await both; await page.waitForTimeout(150);
+    ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing'); await page.keyboard.press('Enter'); go();
+    await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?').catch(async () => { throw new Error('it leads to ' + await at()); });
+    ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'paraffin.md')), 'a note was made'); await page.unroute('**/api/scholar/for-search');
   });
   await runner.check('a part of Settings, moving in from Obsidian, a way to add and an export are found by name, and listed only then', async () => {
     const list = await type(''); ok(list.includes('Sources') && !list.some((r) => /^(Backup|Trash|Kindle)/.test(r)), 'before you type: ' + list.join(' / '));
