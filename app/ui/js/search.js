@@ -3,11 +3,11 @@
 import { showLastAnswer, showQuestion } from './ask.js';
 import { A, agentName, api, date, hasWords, isChapter, openBook } from './archive.js';
 import { emit, on } from './bus.js';
-import { commands, keyLabel } from './commands.js';
+import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { COMMON, fold, holds, marked, seek, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
-import { asRead, fileName, forget, isNote, lastNotes, stem, toNote, wasIn } from './mind/folders.js';
+import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
 import { capitals, languageOf, runs } from './script.js';
 import { choice, toast } from './pieces.js';
@@ -167,10 +167,13 @@ function find(typed) {
   hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
+const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && fold(x.name) === fold(newName()));
+/** The note of the name you typed: the one there is, or a new one. */
+function toNamed() { const name = newName(); if (name) open(called() || { run: () => makeNote(name) }); return !!name; }
 /** A note of the name you typed, made and opened. One that is there already is opened. */
 async function makeNote(name) {
   let path = name + '.md';
-  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; }
+  try { path = (await api('POST', '/api/notes/file', { title: name, content: '' })).note.path; nowMade(path); }
   catch (e) { if (e.status !== 409) return toast('The note was not made. ' + e.message); }
   forget(); emit('notes:changed'); go(toNote(path));
 }
@@ -230,7 +233,7 @@ function lately() {
 }
 
 // ---------- the screen ----------
-let field, clear, chips, list, see, from = null;        // its parts, and what had the focus before
+let field, make, clear, chips, list, see, from = null;        // its parts, and what had the focus before
 let typed = '', only = 'all', terms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let moved = false; // you have moved among the rows since it was opened
 let soon = 0; // the list is a moment behind the typing
@@ -274,9 +277,10 @@ function look(afresh = true) {
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
   const none = !rows.length && asked.get(typed) !== null;
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
-  const name = none && terms.length && !found.why ? fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')) : '';
+  const name = none && terms.length && !found.why ? newName() : '';
   if (name) rows = [{ group: 'New note', name, under: '', run: () => makeNote(name) }]; // Enter makes it
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
+  make.hidden = !terms.length || !!name || asked.get(typed) === null || /["“”]/.test(typed) || !newName() || !!called(); // among what was found, but no note is called so
   // What more comes in stands around the hit you are on: drawn again, a screen reader would say it again.
   const held = list.querySelector('[aria-selected=true]');
   if (held) [...list.children].forEach(x => x !== held && x.remove()); else list.replaceChildren();
@@ -439,9 +443,10 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
   moved = false;
+  make = h('button', { type: 'button', class: 'word', hidden: true, ...keyed('Shift Enter'), onclick: toNamed }, 'New note');
   clear = h('button', { type: 'button', class: 'word', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } }, 'Clear');
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
-  host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
+  host.append(h('div', { class: 'fi-field' }, field, make, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
   lastNotes().then(got => { recent = got; if (searching() && !terms.length) look(false); }).catch(() => {});
 
@@ -470,6 +475,7 @@ host.addEventListener('keydown', e => {
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
   }
   else if (by && !e.target.closest('.choice')) { moved = true; chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(); }
+  else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
   else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || (!chosen && rows[0].group === 'words'))) wanted = true; else open(rows[chosen]); } // a note on its way would stand before a passage
   else if (e.key === 'Tab') { // it goes round inside
     const all = [...host.querySelectorAll('input, button:not([hidden]):not([tabindex="-1"])')], i = all.indexOf(document.activeElement) + (e.shiftKey ? -1 : 1);

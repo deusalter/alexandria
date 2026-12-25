@@ -30,7 +30,7 @@ let said = '', saying = 0;
 /** The same aloud: once, not at every attempt, after the name of the place you came to; and once more when all of it has arrived. */
 function tell(words) {
   if (words === said) return;
-  const arrived = !words && said.startsWith('Not saved') && !left().length;
+  const arrived = !words && said.startsWith('Not saved') && !left().some(x => tried.has(x.key)); // what you are writing just now is on its way as always
   said = words; clearTimeout(saying);
   if (words || arrived) saying = setTimeout(announce, 900, words || 'Saved.');
 }
@@ -41,7 +41,8 @@ function draw() {
   if (both && isOpen({ id: both })) both = null;
   el.hidden = !x && !both; if (el.hidden) { tell(''); return; }
   el.textContent = x ? 'Not saved' : 'Both texts kept'; el.href = x ? x.to : '#studio/' + both;
-  el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : 'A chapter was changed somewhere else. Both texts are kept.';
+  const draft = !x && A.manuscripts.find(m => m.id === both)?.title;
+  el.title = x ? (x.name ? x.name + ': ' : '') + 'words that are kept in this window' : (draft ? draft + ': a' : 'A') + ' chapter was changed somewhere else, and both texts are there';
   tell(el.textContent + '. ' + el.title);
 }
 
