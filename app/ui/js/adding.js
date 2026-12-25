@@ -10,7 +10,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
+const KINDS = ['.epub', '.mobi', '.azw3', '.azw', '.prc', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 /** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
 const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;
@@ -166,12 +166,12 @@ function highlightsLine(h) {
 }
 let again = { moved: 0, waiting: 0, works: [] }; // your marks, on books that were read in again
 const marksLine = m => [m.moved && `${count(m.moved, 'mark')} moved to ${m.moved === 1 ? 'its' : 'their'} words.`, m.waiting && (m.waiting === 1 ? '1 mark waits for its place.' : `${count(m.waiting, 'mark')} wait for their place.`)].filter(Boolean).join(' ');
-/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). */
+/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). False if they could not. */
 export async function marksGo(works, go) {
   try {
     for (const id of works) await api('POST', `/api/works/${encodeURIComponent(id)}/marks`, { go });
-    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') });
-  } catch (e) { toast(e.message, 6000); }
+    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') }); return true;
+  } catch (e) { toast(e.message, 6000); return false; }
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -256,9 +256,20 @@ export async function goOnAdding() { try { const { items, away: gone } = await a
 // ---------- choosing files ----------
 const asks = (folder, kinds = KINDS) => {
   const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: kinds.join(',') }),
-    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(withoutSavedPageFrames(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden))).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
+    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromPicked(files) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
+/* A folder with Obsidian's settings in it (.obsidian, which holds JSON) is a vault, not a folder of books: taken in here its
+   notes would stand on the shelf, the private ones too. It comes through Move in, where you say what goes where and what
+   agents may read. */
+const moveVault = () => { go('#human-memory/movein'); toast('That is an Obsidian vault. It moves in here.', 9000); };
+function fromPicked(files) {
+  const path = f => f.webkitRelativePath.split('/'), vaults = new Set();
+  for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0 && f.name.endsWith('.json')) vaults.add(path(f).slice(0, at).join('/') + '/'); }
+  if ([...vaults].some(v => v.split('/').length === 2)) return moveVault();
+  const mine = files.filter(f => !path(f).slice(1).some(hidden) && ![...vaults].some(v => f.webkitRelativePath.startsWith(v)));
+  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0] })), vaults.size > 0);
+}
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
 
@@ -267,6 +278,7 @@ const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = 
 /** Where books and highlights come from, besides files. */
 export const SOURCES = [
   { label: 'A folder', act: () => many.click() },
+  { label: 'An Obsidian vault', act: () => go('#human-memory/movein') },
   { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
   marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
 ];
@@ -277,7 +289,6 @@ export function addFrom(onUrl) {
   const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
   const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
-  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
@@ -342,24 +353,30 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
-async function fromFolder(all) {
+async function fromFolder(all, leftVault) {
   const good = [];
   for (const x of all) if (await belongs(x)) good.push(x);
   good.sort((a, b) => order(a) - order(b));
-  if (good.length) add(good); else toast('There is nothing to read in that folder.');
+  if (good.length) add(good);
+  if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+  else if (!good.length) toast('There is nothing to read in that folder.');
 }
 /** Everything in a drop, folders opened. */
 async function dropped(items) {
   const out = [], files = [];
+  let vault = false, leftVault = false;
+  const inside = async (entry) => { const reader = entry.createReader(), kids = []; for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part); return kids; };
   const walk = async (entry, into, insideSavedAssets = false) => {
     if (entry.isFile) {
       if (insideSavedAssets && isHtmlName(entry.name)) return;
       out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
       return;
     }
-    const reader = entry.createReader();
-    const kids = [];
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part);
+    const kids = await inside(entry), settings = kids.find(x => x.isDirectory && x.name === '.obsidian');
+    if (settings && (await inside(settings)).some(x => x.name.endsWith('.json'))) { // as in fromPicked
+      if (entries.includes(entry)) vault = true; else leftVault = true;
+      return;
+    }
     const htmlStems = new Set();
     for (const x of kids) {
       if (!x.isFile || hidden(x.name)) continue;
@@ -379,7 +396,7 @@ async function dropped(items) {
     if (m) topHtmlStems.add(m[1].toLowerCase());
   }
   for (const e of entries) await walk(e, e.isDirectory ? e.name : '', e.isDirectory && isSavedAssetsDir(e.name, topHtmlStems));
-  return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory) };
+  return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory), vault, leftVault };
 }
 /** Dropping files or folders anywhere on the place adds them. */
 export function takeDrops(page) {
@@ -391,7 +408,7 @@ export function takeDrops(page) {
   page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
   page.addEventListener('drop', files(async e => {
     depth = 0; over(false);
-    try { const { all, folder } = await dropped(e.dataTransfer.items); if (folder) fromFolder(all); else add(all); } catch { toast('Those files could not be read.'); }
+    try { const { all, folder, vault, leftVault } = await dropped(e.dataTransfer.items); if (vault) moveVault(); else if (folder) fromFolder(all, leftVault); else add(all); } catch { toast('Those files could not be read.'); }
   }));
 }
 
