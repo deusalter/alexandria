@@ -53,10 +53,11 @@ export async function notesNow(archiveDir) {
 }
 
 /**
- * As of the last time, or null: `{ files, open, seen, folders, was, foldersWas }`. `files` are the private notes and
+ * As of the last time, or null: `{ files, open, seen, folders, was, foldersWas, rules }`. `files` are the private notes and
  * `open` those of them that you opened since, each `{ path: { size, time, hash } }`; `seen` and `folders` are the paths
- * of all. `was` and `foldersWas` are the paths that private notes and folders had, `{ path: { to: [the next ones, none
- * when it was deleted], at } }`: read as a `Map` by the path in small letters, with the path as `rel`.
+ * of all. `was` and `foldersWas` are the paths that private notes and folders had, `{ path: [[the next one, or '' when it
+ * was deleted, when]] }`: read as a `Map` by the path in small letters, `{ rel, to }`. `rules` says which rules it was
+ * learnt with.
  */
 async function readPrints(archiveDir) {
   const raw = await readJsonIfExists(safeResolve(archiveDir, ...CACHE), null).catch(() => null);
@@ -64,35 +65,41 @@ async function readPrints(archiveDir) {
   return is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders) ? { ...raw, was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) } : null;
 }
 
-const waysOf = (raw) => new Map(Object.entries(raw || {}).filter(([, x]) => Array.isArray(x?.to)).map(([rel, { to, at }]) => [low(rel), { rel, to, at: Number(at) || 0 }]));
-const asJson = ({ files, open, seen, folders, was, foldersWas }) => {
-  const plain = (ways) => Object.fromEntries([...ways.values()].map(({ rel, to, at }) => [rel, { to, at }]));
-  return { files, open, seen, folders, was: plain(was), foldersWas: plain(foldersWas) };
+const waysOf = (raw) => new Map(Object.entries(raw || {}).filter(([, to]) => Array.isArray(to) && to.every(Array.isArray)).map(([rel, to]) => [low(rel), { rel, to }]));
+const asJson = ({ files, open, seen, folders, was, foldersWas, rules }) => {
+  const plain = (ways) => Object.fromEntries([...ways.values()].map(({ rel, to }) => [rel, to]));
+  return { files, open, seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules };
 };
+const saidBy = (rules) => hash(JSON.stringify([rules.items, rules.allow].map((list) => list.map((x) => x.ref))));
 
-/** What came of what was at `rel`: the paths where it is now, or the last ones it had. Something else may be at `rel` since. */
-function cameOf(ways, rel, seen = new Set()) {
-  if (seen.has(low(rel))) return [];
-  seen.add(low(rel));
-  const next = ways.get(low(rel))?.to || [];
-  return next.length ? next.flatMap((to) => cameOf(ways, to, seen)) : [rel];
+/**
+ * What came of what was at `rel`: `[[path, since when]]`, where it is now or was last. Others may have been there before and
+ * after it: of one that came at `since`, the first step from then on is its own. Without that, all that ever were there.
+ */
+function cameOf(ways, rel, since = 0, seen = new Set()) {
+  const key = `${since} ${low(rel)}`;
+  if (seen.has(key)) return [];
+  seen.add(key);
+  const later = (ways.get(low(rel))?.to || []).filter(([, at]) => at >= since);
+  const first = since && later.length ? Math.min(...later.map(([, at]) => at)) : 0;
+  const next = later.filter(([, at]) => !first || at === first);
+  return next.length ? next.flatMap(([to, at]) => (to ? cameOf(ways, to, at, seen) : [[rel, at]])) : [[rel, since]];
 }
 
 /** Everything that is known by a former path, by the last one it had. */
-const endsOf = (ways) => [...new Map([...ways.values()].flatMap(({ rel }) => cameOf(ways, rel)).map((rel) => [low(rel), rel])).values()];
+const endsOf = (ways) => [...new Map([...ways.values()].flatMap(({ rel }) => cameOf(ways, rel)).map(([rel]) => [low(rel), rel])).values()];
+
+/** Now, and not before anything that is written down already, whatever became of the clock. */
+const timeAfter = (...all) => Math.max(Date.now(), ...all.map((ways) => [...ways.values()].reduce((last, { to }) => Math.max(last, to.at(-1)?.[1] || 0), 0)));
 
 /** What was at `rel` went to the paths `to`, or was deleted. */
 function goes(ways, rel, to, at) {
   const next = to.filter((x) => low(x) !== low(rel));
   if (to.length && !next.length) return; // the same name in other letters
-  for (const x of next) {
-    // It may have been there before: then that is its name again, and no former one.
-    const its = ways.get(low(x));
-    const others = its?.to.filter((one) => !cameOf(ways, one).some((end) => low(end) === low(rel)));
-    if (others?.length) ways.set(low(x), { ...its, to: others });
-    else ways.delete(low(x));
-  }
-  ways.set(low(rel), { rel, to: [...new Set([...(ways.get(low(rel))?.to || []), ...next])], at });
+  const before = ways.get(low(rel))?.to || [];
+  // One that was deleted may be found again, or its folder went on.
+  const kept = before.length && !before.at(-1)[0] ? before.slice(0, -1) : before;
+  ways.set(low(rel), { rel, to: [...kept, ...(next.length ? next : ['']).map((x) => [x, at])] });
 }
 
 /** Of the paths `rels`, those that lay in a folder that moved went with it. moves: `[[from, to]]`; the nearest folder counts. */
@@ -115,8 +122,8 @@ export async function formerNames(archiveDir) {
   if (!prints) return { former: [], folders: [], last: [] };
   const here = lowSet(prints.seen), dirs = lowSet(prints.folders);
   return {
-    former: [...prints.was.values()].map(({ rel, at }) => ({ was: rel, now: cameOf(prints.was, rel), here: here.has(low(rel)), at })),
-    folders: [...prints.foldersWas.values()].map(({ rel, at }) => ({ was: rel, here: dirs.has(low(rel)), at })),
+    former: [...prints.was.values()].map(({ rel, to }) => ({ was: rel, now: cameOf(prints.was, rel).map(([end]) => end), here: here.has(low(rel)), at: to.at(-1)[1] })),
+    folders: [...prints.foldersWas.values()].map(({ rel, to }) => ({ was: rel, here: dirs.has(low(rel)), at: to.at(-1)[1] })),
     last: Object.keys(prints.files),
   };
 }
@@ -246,21 +253,27 @@ function followed(rules, come, { names, folders }, prints) {
  * rule, and let the old one go.
  */
 export async function movedInApp(archiveDir, from, to, isFolder) {
+  // What was closed or written a moment ago is learnt first.
+  const known = await readPrints(archiveDir), said = await readPrivacyDoc(archiveDir);
+  if (isAbout(said) && known?.rules !== saidBy(said)) await learnNoteRules(archiveDir).catch(() => {});
   const names = await withArchiveLock(archiveDir, 'privacy', async () => {
     const prints = await readPrints(archiveDir);
     if (!prints) return null;
+    const rules = await readPrivacyDoc(archiveDir);
     const now = (rel) => (low(rel) === low(from) ? to : isFolder && low(rel).startsWith(`${low(from)}/`) ? to + rel.slice(from.length) : null);
-    const without = (list) => Object.fromEntries(Object.entries(list).filter(([rel]) => !now(rel)));
-    const { was, foldersWas } = prints, at = Date.now();
-    const notes = [...new Set([...Object.keys(prints.files), ...endsOf(was)])].filter((rel) => now(rel));
-    const folders = isFolder ? [...new Set([...foldersIn(await readPrivacyDoc(archiveDir)), ...endsOf(foldersWas)])].filter((rel) => now(rel)) : [];
+    const moved = (list) => Object.fromEntries(Object.entries(list).map(([rel, print]) => [now(rel) || rel, print]));
+    const { was, foldersWas } = prints, at = timeAfter(was, foldersWas);
+    // An open page may be where a private one was last: that one does not go along.
+    const seen = lowSet(prints.seen), dirs = lowSet(prints.folders), shut = agentAccess(rules);
+    const notes = [...new Set([...Object.keys(prints.files), ...endsOf(was).filter((rel) => !seen.has(low(rel))), ...(!isFolder && !shut(from).allowed ? [from] : [])])].filter((rel) => now(rel));
+    const folders = isFolder ? [...new Set([...foldersIn(rules), ...endsOf(foldersWas).filter((rel) => !dirs.has(low(rel)) || !shut(rel, { isFolder: true }).allowed)])].filter((rel) => now(rel)) : [];
     goAlong(was, notes, [[from, to]], at);
     goAlong(foldersWas, folders, [[from, to]], at);
     const next = (list) => [...new Set(list.map((rel) => now(rel) || rel))];
-    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ files: without(prints.files), open: without(prints.open), seen: next(prints.seen), folders: next(prints.folders), was, foldersWas }));
+    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, files: moved(prints.files), open: moved(prints.open), seen: next(prints.seen), folders: next(prints.folders) }));
     // Every way that leads to where it is now.
     const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
-    return [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some((end) => isNew.has(low(end)))));
+    return [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end)))));
   }).catch(() => null);
   return async () => {
     if (!names) return;
@@ -269,7 +282,10 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
       if (!prints) return;
       const kept = JSON.stringify(asJson(prints));
       [prints.was, prints.foldersWas].forEach((ways, i) => {
-        for (const [key, one] of names[i]) ways.set(key, { ...one, to: [...new Set([...one.to, ...(ways.get(key)?.to || [])])] });
+        for (const [key, one] of names[i]) {
+          const all = new Map([...one.to, ...(ways.get(key)?.to || [])].map((step) => [JSON.stringify(step), step]));
+          ways.set(key, { ...one, to: [...all.values()].sort((a, b) => a[1] - b[1]) });
+        }
       });
       const next = asJson(prints);
       if (JSON.stringify(next) !== kept) await atomicWriteJson(safeResolve(archiveDir, ...CACHE), next);
@@ -392,7 +408,7 @@ export async function learnNoteRules(archiveDir) {
       if (print) (shut ? files : open)[rel] = print;
     });
     const { was = new Map(), foldersWas = new Map() } = prints || {};
-    const at = Date.now();
+    const at = timeAfter(was, foldersWas);
     const newWith = groupsOf(come.filter((c) => c.isNew || c.print.size >= SHORT), (c) => c.print.hash);
     const seen = lowSet(prints?.seen || []);
     for (const [rel, print] of Object.entries(prints?.files || {})) {
@@ -405,13 +421,14 @@ export async function learnNoteRules(archiveDir) {
     goAlong(foldersWas, new Set([...foldersIn(rules), ...endsOf(foldersWas)]), moves, at);
     // The app writes down a name before it moves a note, and its rule comes last: so one that is on its way is kept.
     const dirs = lowSet(all.folders);
-    const isOnItsWay = (rel, since, there = named) => at - since < 60_000 && !there.has(low(rel));
-    const isOver = ({ rel, to, at: since }) => (named.has(low(rel)) && !to.length) || !cameOf(was, rel).some((end) => isShut(end) || isOnItsWay(end, since));
-    const isOpen = ({ rel, at: since }) => cameOf(foldersWas, rel).every((folder) => access(folder, { isFolder: true }).allowed && !isOnItsWay(folder, since, dirs));
+    const isOnItsWay = ([rel, since], there) => at - since < 60_000 && !there.has(low(rel));
+    for (const one of was.values()) if (named.has(low(one.rel))) one.to = one.to.filter(([to]) => to); // it is back, or another is there
+    const isOver = ({ rel, to }) => !to.length || !cameOf(was, rel).some((end) => isShut(end[0]) || isOnItsWay(end, named));
+    const isOpen = ({ rel }) => cameOf(foldersWas, rel).every((end) => access(end[0], { isFolder: true }).allowed && !isOnItsWay(end, dirs));
     for (const x of [...was.values()].filter(isOver)) was.delete(low(x.rel));
     for (const x of [...foldersWas.values()].filter(isOpen)) foldersWas.delete(low(x.rel));
     // One that could not be read counts as new the next time.
-    const now = JSON.stringify(asJson({ files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas }));
+    const now = JSON.stringify(asJson({ files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next) }));
     if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
     return !unread.size;
   });

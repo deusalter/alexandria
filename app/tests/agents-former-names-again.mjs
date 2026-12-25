@@ -72,6 +72,24 @@ check('in the middle of a sentence', async (o) => {
   assert.equal(await o.call('read_passage', { ref: 'note:Shut/Quince sums.xlsx' }), await o.call('read_passage', { ref: 'note:Shut/Nowhere.xlsx' }));
   assert.equal(await o.call('search_archive', { query: 'Shut/Quince sums.xlsx' }), await o.call('search_archive', { query: 'Shut/Nowhere sums.xlsx' }));
 });
+/** The text of the private note, and what it was called, at `rel`. */
+const unread = async (o, rel, when) => { assert.doesNotMatch(await o.call('read_passage', { ref: `note:${rel}` }), /orchard/, when); await o.quiet(when); };
+check('moved in the app, and at once by another program', async (o) => {
+  const hidden = await more(o);
+  await inApp(o.dir, 'Shut', 'Middle'); fs.renameSync(o.at('Middle'), o.at('Later')); await unread(o, 'Later/Deep/Quincewood.md', 'the folder'); await hidden('the folder');
+  fs.renameSync(o.at('Later/Deep/Quincewood.md'), o.at('Open/Plain.md')); await o.read(); await inApp(o.dir, 'Open/Plain.md', 'Open/Plainer.md'); await unread(o, 'Open/Plainer.md', 'the note');
+});
+check('closed, and moved in the app before anything was learnt', async (o) => {
+  const { stop } = followNoteRules(o.dir, new EventEmitter()); await stop(); fs.rmSync(`${o.dir}/.alexandria/note-prints.json`);
+  await inApp(o.dir, 'Shut', 'Later'); await unread(o, 'Later/Deep/Quincewood.md', 'then');
+});
+check('another private note takes the name one had, and that one is opened', async (o) => {
+  for (const [name, text] of [['Alphawood', 'About the first garden. '], ['Betawood', 'About the second garden. ']]) { o.put(`Open/${name}.md`, text.repeat(5)); await setExclusion(o.dir, `note:Open/${name}.md`, true); }
+  o.put('Open/More.md', 'Kept [[Betawood]].'); assert.equal(await o.read('Open/More.md'), 'Kept [[…]].');
+  await inApp(o.dir, 'Open/Alphawood.md', 'Open/Gamma.md'); await inApp(o.dir, 'Open/Betawood.md', 'Open/Alphawood.md');
+  await setExclusion(o.dir, 'note:Open/Gamma.md', false); assert.match(await o.read('Open/Gamma.md'), /first garden/);
+  assert.equal(await o.read('Open/More.md'), 'Kept [[…]].');
+});
 check('there and back again', async (o) => {
   await inApp(o.dir, 'Shut', 'Zebra'); o.put('Open/More.md', 'Kept [[Zebra/Unwritten]].'); await inApp(o.dir, 'Zebra', 'Shut');
   assert.equal(await o.read('Open/More.md'), 'Kept [[…]].'); await o.quiet('back');
