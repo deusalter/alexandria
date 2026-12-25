@@ -1,4 +1,4 @@
-import { readyWords, searchForgiving } from '../search.mjs';
+import { placesIn, readyWords, searchForgiving } from '../search.mjs';
 import { inTurn } from '../turns.mjs';
 
 export const routes = [
@@ -20,6 +20,14 @@ export const routes = [
       }));
       if (result) sendJson(res, 200, result);
       if (result && query.get('typed')) readyWords(archiveDir);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/search/places',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const result = await inTurn(res, () => placesIn(archiveDir, query.get('work') || '', query.get('q') || ''));
+      if (result) sendJson(res, 200, result);
     },
   },
 ];
