@@ -62,6 +62,7 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 - Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, or an older note of yours stands there, in turns, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
 - A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back once you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
+- No passage stands on the page twice. A discovery about the paragraph you stopped in waits until you have read on. What leads stays, then the book you are in, then a mark; what was found gives way. On a page an agent made, what it chose stays.
 - With more than three things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
 
@@ -105,7 +106,8 @@ Which mark, and when, is chosen by `server/scholar/returns.mjs`: one that speaks
 Which one is chosen by `server/older-note.mjs`, which passage of it by `passageIn` in `js/morning.js`.
 
 - First one written on this day of another year; else any, in another order each day. Not one you were just in or wrote this week. Where your notes have just come in, all their files are new, and the week does not count.
-- Not what others wrote (a clipping, a page with an author or a source), not a template, a board or a drawing.
+- Not what others wrote (a clipping, a page with an author or a source), not a template, a board or a drawing. A page of nothing but tasks, links or a table has no passage, and does not take the place of one that has.
+- The note you go on writing in stands there once, as what you wrote last. When the note of the day is gone, another comes.
 - What you keep from agents comes only when nothing else does. No agent is given the words, whichever it is; of the page it is told that a passage stands there.
 - It holds for the day, also when you give the note another name. When you change the note, the page has it as it is then.
 - A page an agent makes leaves it out, as it leaves out another book.

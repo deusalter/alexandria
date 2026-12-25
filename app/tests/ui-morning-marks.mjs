@@ -85,6 +85,13 @@ try {
     assert.ok(fs.readdirSync(path.join(dir, 'memory/yours')).some((f) => fs.readFileSync(path.join(dir, 'memory/yours', f), 'utf8').includes(words)), 'not your words'); await p.context().close();
   });
 
+  await runner.check('a passage that you marked and an agent found something about stands on the page once', async () => {
+    const p = await start('2027-03-06T20:00:00Z', '#library'), kinds = await p.evaluate(async (work) => { const { store } = await import('/ui/js/store.js'), { A } = await import('/ui/js/archive.js'), { today } = await import('/ui/js/morning.js'), a = A.annotations.find((x) => x.id === 'a-900'), kept = store.get('morning', null);
+      A.discoveries.push({ id: 'd-x', date: '2027-03-06', agent: 'claude', kind: 'resonance', status: 'new', answers: [], thesis: 'Both keep a place for somebody.', nodes: [{ ref: a.target, quote: a.quote }, { ref: 'h-x', quote: 'Another passage, which is about something else and stands nowhere.' }] });
+      const stand = async (lead, ...order) => { store.set('morning', { page: { day: '2027-03-06', lead, side: 'l', order, found: 'd-x', marked: [{ id: 'a-900', work, seen: true }] }, past: [] }); return (await today(new Date())).things.map((t) => t.kind).filter((k) => k !== 'reading').join(); }, all = [await stand('marked', 'found', 'reading'), await stand('found', 'marked', 'reading')]; store.set('morning', kept); return all; }, work.id);
+    assert.deepEqual(kinds, ['marked', 'found']); await p.context().close();
+  });
+
   await runner.check('a mark an agent chose for its page stays as you left it: kept, or let go', async () => {
     const lay = (day) => { fs.mkdirSync(path.join(dir, 'mornings'), { recursive: true }); fs.writeFileSync(path.join(dir, 'mornings', day + '.json'), JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'passage', order: ['reading'], passage: { ref: other.id, quote: other.text.trim() } }, why: '' }] })); };
     const times = (id) => log().filter((e) => e.type === 'shown' && e.annotationId === id).length, was = times('a-901'); lay('2027-03-07'); lay('2027-03-08');
