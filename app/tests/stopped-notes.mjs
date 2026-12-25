@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// The app is stopped before each single step of moving, renaming, deleting and bringing back a note or a folder. When it
+// starts again each note is there once, or in the trash, a private folder is private, and links lead where they led.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { startServer } from '../server/index.mjs';
+import { withArchiveLock } from '../server/memory/lock.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { listTrash, moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
+import { everyStep } from './helpers/every-step.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.stack || err)}`);
+  }
+}
+
+const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-stopped-notes-'));
+const seed = path.join(tmp, 'seed');
+const NOTES = {
+  'Quay.md': 'The quay at low tide.\n',
+  'Index.md': 'See [[Quay]], [[Letters/Mother]] and [[Letters/Rent|the rent]].\n',
+  'Letters/Mother.md': 'Nobody has read this. See [[Quay]].\n',
+  'Letters/Rent.md': 'Nor this.\n',
+  'Board.canvas': '{"nodes":[{"id":"1","type":"file","file":"Quay.md","x":0,"y":0,"width":10,"height":10}],"edges":[]}\n',
+};
+const at = (dir, rel) => path.join(dir, 'memory', 'notes', ...rel.split('/'));
+async function notesIn(dir, rel = '', out = {}) {
+  for (const e of await fs.readdir(at(dir, rel || '.'), { withFileTypes: true })) {
+    const one = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) await notesIn(dir, one, out);
+    else if (!/^\..*\.tmp$/.test(e.name)) out[one] = await fs.readFile(at(dir, one), 'utf8');
+  }
+  return out;
+}
+const started = async (dir, look) => {
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  try { await look(); } finally { await srv.close(); }
+};
+const store = (fn, ...args) => ({ module: 'server/notes/store.mjs', fn, args });
+const changed = (names, texts) => Object.fromEntries(Object.entries(NOTES).map(([rel, text]) => [names(rel), texts(text)]));
+/** Either all as it was, or all as it should be. */
+const oneOf = async (dir, before, after) => assert.deepEqual(await notesIn(dir), await fs.stat(at(dir, Object.keys(before).find((k) => !(k in after)))).then(() => before, () => after));
+
+try {
+  await ensureArchiveLayout(seed);
+  for (const [rel, text] of Object.entries(NOTES)) {
+    await fs.mkdir(path.dirname(at(seed, rel)), { recursive: true });
+    await fs.writeFile(at(seed, rel), text);
+  }
+  await setFolderAgentAccess(seed, 'Letters', false);
+
+  await check('a note gets another name, and every link and canvas goes with it', async () => {
+    const after = changed((rel) => rel.replace('Quay', 'Harbour'), (text) => text.replace('[[Quay]]', '[[Harbour]]').replace('"Quay.md"', '"Harbour.md"'));
+    const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, () => oneOf(dir, NOTES, after)) });
+    assert.ok(steps > 8, String(steps));
+  });
+
+  await check('a name in other letters never leaves the note without one', async () => {
+    const after = changed((rel) => rel.replace('Quay', 'quay'), (text) => text.replace('[[Quay]]', '[[quay]]').replace('"Quay.md"', '"quay.md"'));
+    await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'quay.md'), look: (dir) => started(dir, async () => {
+      const now = await notesIn(dir);
+      assert.deepEqual(now, 'Quay.md' in now ? NOTES : after);
+    }) });
+  });
+
+  await check('a private folder that is renamed is private at every moment', async () => {
+    const after = changed((rel) => rel.replace('Letters/', 'Family/'), (text) => text.replaceAll('[[Letters/', '[[Family/'));
+    await everyStep({ seed, call: store('moveNoteOrFolder', 'Letters', 'Family'), look: (dir) => started(dir, async () => {
+      await oneOf(dir, NOTES, after);
+      for (const rel of Object.keys(await notesIn(dir))) assert.equal(await isNoteAllowedForAgents(dir, rel), !rel.includes('/'), rel);
+    }) });
+  });
+
+  for (const [what, rel] of [['note', 'Quay.md'], ['folder', 'Letters']]) {
+    await check(`a ${what} that is deleted is in its place or in the trash, and comes back from there`, async () => {
+      await everyStep({ seed, call: store('trashPath', rel), look: async (dir) => {
+        const { items } = await listTrash(dir), here = await fs.stat(at(dir, rel)).then(() => true, () => false);
+        assert.deepEqual(items.map((x) => x.originalPath), here ? [] : [rel]);
+        if (!here) await restoreTrash(dir, items[0].id);
+        assert.deepEqual(await notesIn(dir), NOTES);
+        assert.deepEqual((await listTrash(dir)).items, []);
+        closeAllNoteIndexes();
+      } });
+    });
+    await check(`a ${what} that comes back from the trash is not in both`, async () => {
+      const from = path.join(tmp, `trashed-${what}`);
+      await fs.cp(seed, from, { recursive: true });
+      const { trashed } = await trashPath(from, rel);
+      closeAllNoteIndexes();
+      await everyStep({ seed: from, call: store('restoreTrash', trashed.id), look: async (dir) => {
+        const here = await fs.stat(at(dir, rel)).then(() => true, () => false);
+        assert.deepEqual((await listTrash(dir)).items.map((x) => x.id), here ? [] : [trashed.id]);
+      } });
+    });
+  }
+
+  await check('a note does not get the name of another one that differs in letters only', async () => {
+    const dir = path.join(tmp, 'letters');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.writeFile(at(dir, 'quay.md'), 'Another one.\n');
+    const two = await notesIn(dir);
+    if (Object.keys(two).length === Object.keys(NOTES).length) return; // here both names are one file
+    await assert.rejects(moveNoteOrFolder(dir, 'Quay.md', 'quay.md'), (err) => err.statusCode === 409);
+    assert.deepEqual(await notesIn(dir), two);
+    closeAllNoteIndexes();
+  });
+
+  await check('a page that was changed since is left as it is when a move is ended later', async () => {
+    const dir = path.join(tmp, 'since');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Quay.md'), at(dir, 'Harbour.md'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision } = await import('../server/fs-atomic.mjs');
+    const writes = ['Index.md', 'Letters/Mother.md'].map((rel) => ({ path: rel, was: contentRevision(NOTES[rel]), text: NOTES[rel].replace('[[Quay]]', '[[Harbour]]') }));
+    await beginMove(dir, { from: 'Quay.md', to: 'Harbour.md', isDir: false, writes });
+    await fs.writeFile(at(dir, 'Index.md'), 'Written since, in another program.\n');
+    await started(dir, async () => {
+      assert.equal(await fs.readFile(at(dir, 'Index.md'), 'utf8'), 'Written since, in another program.\n');
+      assert.match(await fs.readFile(at(dir, 'Letters/Mother.md'), 'utf8'), /\[\[Harbour\]\]/);
+    });
+  });
+
+  await check('what a stopped app was doing with the rules does not hold up the next one', async () => {
+    const dir = path.join(tmp, 'lock');
+    await fs.mkdir(path.join(dir, '.alexandria', 'locks'), { recursive: true });
+    const { spawnSync } = await import('node:child_process');
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    await fs.writeFile(path.join(dir, '.alexandria', 'locks', 'privacy.lock'), `${pid}\n${Date.now()}\n`);
+    const from = Date.now();
+    await withArchiveLock(dir, 'privacy', async () => {});
+    assert.ok(Date.now() - from < 2000, `${Date.now() - from} ms`);
+  });
+} finally {
+  closeAllNoteIndexes();
+  await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+console.log(`failed: ${failed}`);
+process.exitCode = failed ? 1 : 0;

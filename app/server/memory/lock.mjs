@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { processIsGone } from '../check/files.mjs';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 
 const STALE_LOCK_MS = 30_000;
+const NAMELESS_LOCK_MS = 2_000; // the name of its process is written into it at once
 const LOCK_TIMEOUT_MS = 15_000;
 
 const inProcessQueues = new Map();
@@ -40,14 +42,15 @@ async function acquireFileLock(lockPath, timeoutMs = LOCK_TIMEOUT_MS) {
 
       // Check for a stale lock left behind by a crashed process.
       try {
-        const stat = await fs.stat(lockPath);
-        if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
+        const [stat, said] = await Promise.all([fs.stat(lockPath), fs.readFile(lockPath, 'utf8')]);
+        const age = Date.now() - stat.mtimeMs;
+        if (age > STALE_LOCK_MS || (said ? processIsGone(Number.parseInt(said, 10)) : age > NAMELESS_LOCK_MS)) {
           await fs.unlink(lockPath).catch(() => {});
           continue;
         }
-      } catch {
+      } catch (gone) {
         // Lock disappeared between open and stat; retry immediately.
-        continue;
+        if (gone?.code === 'ENOENT') continue;
       }
 
       if (Date.now() >= deadline) {

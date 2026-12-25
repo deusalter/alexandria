@@ -452,6 +452,28 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   }
 }
 
+/** What stands under exactly this name, in these letters: Windows and macOS find `Ideas.md` when asked for `ideas.md` too. */
+export async function statHere(filePath) {
+  const names = await fs.readdir(path.dirname(filePath)).catch((err) => { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err; });
+  const own = path.basename(filePath).normalize('NFC'); // a Mac may write accents in its own way
+  return names.some((name) => name.normalize('NFC') === own) ? fs.lstat(filePath).catch(() => null) : null;
+}
+
+/**
+ * Give a file or a folder the same name in other letters, at one go: the app may stop at any moment, and nobody would find
+ * it under a name between the two. Only where the disk keeps the old letters all the same does it go by such a name.
+ */
+export async function renameLetters(srcPath, dstPath) {
+  if ((await fs.lstat(dstPath).catch(() => null)) && !(await areSameFile(srcPath, dstPath))) {
+    throw Object.assign(new Error(`There is already a file called ${path.basename(dstPath)}.`), { statusCode: 409 });
+  }
+  await renameWithRetry(srcPath, dstPath);
+  if (await statHere(dstPath)) return;
+  const between = path.join(path.dirname(srcPath), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
+  await renameWithRetry(srcPath, between);
+  await renameWithRetry(between, dstPath);
+}
+
 const MAX_TRASH_REL_BYTES = 96;
 
 function truncateUtf8(str, maxBytes) {
