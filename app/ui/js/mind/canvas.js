@@ -294,6 +294,7 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
+                else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
               .catch(() => go(toNote(fallbackPath) + hash));
@@ -810,6 +811,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (err?.status !== 404 || turn !== asked) return;
             shown = null;
             body.replaceChildren(); // the note is gone, its words too
+            ask('/api/notes/resolve', { target: cleanPath, from: P.path }).then(r => r?.chapter && (head.firstChild.href = '#studio/' + r.chapter.id), () => {}); // or it is a chapter now
           });
         el.again();
       }
