@@ -975,6 +975,7 @@ function parseDocxNumbering(zip) {
       const fmt = (numFmtEl ? getAttr(numFmtEl, 'val') : '') || '';
       const ordered = /^(?:decimal|lowerLetter|upperLetter|lowerRoman|upperRoman|ordinal)/i.test(fmt);
       lvls.set(ilvl, ordered ? 'ordered' : 'unordered');
+      if (ordered) lvls.set(`${ilvl}:from`, Number(getAttr(findChild(nodeChildren(lvl), 'start'), 'val') ?? 1));
     }
     abstractMap.set(absId, lvls);
   }
@@ -988,6 +989,10 @@ function parseDocxNumbering(zip) {
     if (!lvls) continue;
     for (const [ilvl, kind] of lvls.entries()) {
       numFormats.set(`${numId}:${ilvl}`, kind);
+    }
+    for (const own of findChildren(nodeChildren(num), 'lvlOverride')) {
+      const from = getAttr(findChild(nodeChildren(own), 'startOverride'), 'val');
+      if (from != null) numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:from`, Number(from));
     }
   }
   return numFormats;
@@ -1217,7 +1222,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
       const numId = numIdEl ? (getAttr(numIdEl, 'val') ?? '') : '';
       if (numId && numId !== '0') {
         const kind = numbering.get(`${numId}:${ilvl}`) || 'unordered';
-        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId };
+        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId, from: numbering.get(`${numId}:${ilvl}:from`) };
       }
     }
 
@@ -1574,19 +1579,29 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.listInfo) {
       const listLines = [];
+      const room = []; // the room each number or point takes: what stands inside its item begins after it
+      let shown = null;
       while (i < paras.length && paras[i].listInfo) {
         const item = paras[i];
         const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
         if (lineText) {
-          const indent = '  '.repeat(item.listInfo.level);
-          if (item.listInfo.ordered) {
-            const key = `${item.listInfo.numId}:${item.listInfo.level}`;
-            const num = (counters.get(key) || 0) + 1;
+          const { level, ordered, numId, from } = item.listInfo;
+          const key = `${numId}:${level}`;
+          // A list inside an item begins again under the next one, and another list after this one stands apart from it.
+          for (const k of counters.keys()) if (k.startsWith(`${numId}:`) && Number(k.slice(numId.length + 1)) > level) counters.delete(k);
+          if (shown && level === 0 && shown.ordered && ordered && shown.numId !== numId) listLines.push('');
+          if (level === 0) shown = item.listInfo;
+          let mark = '-';
+          if (ordered) {
+            const num = counters.has(key) ? counters.get(key) + 1 : from ?? 1;
             counters.set(key, num);
-            listLines.push(`${indent}${num}. ${lineText}`);
-          } else {
-            listLines.push(`${indent}- ${lineText}`);
+            mark = `${num}.`;
           }
+          room.length = Math.min(room.length, level);
+          const indent = ' '.repeat(room.reduce((sum, w) => sum + (w || 0), 0));
+          while (room.length < level) room.push(0);
+          room[level] = mark.length + 1;
+          listLines.push(`${indent}${mark} ${lineText}`);
         }
         i++;
       }
