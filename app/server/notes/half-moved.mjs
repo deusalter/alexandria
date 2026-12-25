@@ -4,14 +4,24 @@
 import fs from 'node:fs/promises';
 
 import { atomicWriteFile, atomicWriteJson, contentRevision, readJsonIfExists, safeResolve, statHere } from '../fs-atomic.mjs';
+import { getMachineHistoryTag } from '../history/engine.mjs';
+import { wasRenamed } from '../history/renamed.mjs';
 import { updatePrivacyForMove } from './privacy.mjs';
 
 // Of this computer only, as everything in this folder.
 const planOf = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'note-move.json');
 
 /** `writes` are the pages that change with it: { path, was, text }, `path` as it is after the move and `was` the print of what is in it now. */
-export const beginMove = (archiveDir, { from, to, isDir, writes }) => atomicWriteJson(planOf(archiveDir), { from, to, isDir, writes });
+export async function beginMove(archiveDir, { from, to, isDir, writes }) {
+  const plan = { at: new Date().toISOString(), from, to, isDir, writes };
+  await atomicWriteJson(planOf(archiveDir), plan);
+  return plan;
+}
 export const endMove = (archiveDir) => fs.rm(planOf(archiveDir), { force: true });
+
+/** Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands. Told twice with one time it is one. */
+export const keepDays = (archiveDir, { at, from, to }) => getMachineHistoryTag(archiveDir)
+  .then((tag) => wasRenamed(archiveDir, tag, `memory/notes/${from}`, `memory/notes/${to}`, new Date(at))).catch(() => {});
 
 /** With `letGo` a page that cannot be written keeps its old links, so that it does not hold up the next move for ever. */
 export async function finishMove(archiveDir, { letGo = false } = {}) {
@@ -21,6 +31,7 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
     // Not begun, or changed by somebody since: then nothing here is true any more.
     if ((await statHere(at(plan.to))) && !(await statHere(at(plan.from)))) {
       await updatePrivacyForMove(archiveDir, plan.from, plan.to, plan.isDir);
+      await keepDays(archiveDir, plan);
       for (const { path, was, text } of plan.writes) {
         try {
           const now = await fs.readFile(at(path)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });

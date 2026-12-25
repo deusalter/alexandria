@@ -62,7 +62,12 @@ try {
 
   await check('a note gets another name, and every link and canvas goes with it', async () => {
     const after = changed((rel) => rel.replace('Quay', 'Harbour'), (text) => text.replace('[[Quay]]', '[[Harbour]]').replace('"Quay.md"', '"Harbour.md"'));
-    const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, () => oneOf(dir, NOTES, after)) });
+    const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, async () => {
+      await oneOf(dir, NOTES, after);
+      const renamed = path.join(dir, 'history', 'renamed'), [file] = await fs.readdir(renamed).catch(() => []);
+      const told = file ? (await fs.readFile(path.join(renamed, file), 'utf8')).trim().split('\n') : [];
+      assert.equal(new Set(told).size, 'Harbour.md' in await notesIn(dir) ? 1 : 0, 'its earlier days go with it');
+    }) });
     assert.ok(steps > 8, String(steps));
   });
 

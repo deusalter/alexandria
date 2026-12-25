@@ -48,7 +48,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
-import { beginMove, endMove, finishMove } from './half-moved.mjs';
+import { beginMove, endMove, finishMove, keepDays } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
 import { openingOf } from './opening.mjs';
 
@@ -1733,7 +1733,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (page && (page.changes > 0 || page.skipped)) pages.push({ ...page, rel, work });
       }
     }
-    await beginMove(archiveDir, { from: fromPath, to: toPath, isDir, writes: pages.filter((p) => p.changes > 0).map(({ path: at, was, text }) => ({ path: at, was, text })) });
+    const plan = await beginMove(archiveDir, { from: fromPath, to: toPath, isDir, writes: pages.filter((p) => p.changes > 0).map(({ path: at, was, text }) => ({ path: at, was, text })) });
 
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
@@ -1759,6 +1759,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       await endMove(archiveDir);
       throw err;
     }
+
+    await keepDays(archiveDir, plan);
 
     const updatedFiles = [];
     const skippedFiles = [];
