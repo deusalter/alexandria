@@ -15,6 +15,7 @@ import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
+import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
@@ -25,8 +26,10 @@ function partingOf(s) {
   const turns = Array.isArray(s.turns) ? s.turns : [];
   const asked = turns.findLastIndex((t, i) => t?.by === 'you' && turns.slice(i + 1).some((x) => x?.status === 'done' && x.by !== 'you'));
   for (const t of turns.slice(asked + 1)) {
-    const c = t?.by !== 'you' && Array.isArray(t?.claims) && t.claims.find((x) => x?.said?.stance === 'disagree');
-    if (c) return { by: safeToString(t.by), text: safeToString(c.text), against: safeToString(c.said.by) };
+    for (const c of t?.by !== 'you' && Array.isArray(t?.claims) ? t.claims : []) {
+      const word = wordsOn(c).find((w) => w.stance === 'disagree');
+      if (word) return { by: safeToString(t.by), text: safeToString(c.text), against: safeToString(word.by) };
+    }
   }
   return null;
 }
@@ -37,7 +40,7 @@ function saidByTwo(s) {
   const first = turns.findIndex((t) => t?.by === 'you');
   return turns.slice(first + 1).flatMap((t) => (t?.by === 'you'
     ? [line('you', t.text)]
-    : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), line(c?.said?.by, c?.said?.why)]))).filter(Boolean);
+    : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), ...wordsOn(c).map((w) => line(w.by, w.why))]))).filter(Boolean);
 }
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
