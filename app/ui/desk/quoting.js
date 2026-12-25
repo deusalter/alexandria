@@ -24,6 +24,11 @@ export function unlike(yours, book) {
   const out = []; let i = 0; b.forEach((w, j) => { while (i < a.length && a[i] !== w && L[i + 1][j] >= L[i][j + 1] && L[i + 1][j] === L[i][j] && L[i][j] > L[i][j + 1]) i++; const same = i < a.length && a[i] === w && L[i][j] === L[i + 1][j + 1] + 1; if (same) i++; const last = out.at(-1); if (last && last[1] === !same) last[0] += ' ' + words[j]; else out.push([words[j], !same]); });
   return out;
 }
+// The page of the printed book a passage stands on, where the edition says so: 27, or 27–28, as one cites it.
+export function pageOf(b, from, to) {
+  const at = (i) => { const x = (b?.pageBreaks || []).findLast((y) => y.offset <= i && (y.pageLabel || y.page)) || b, s = String(x?.pageLabel || x?.page || '').replace(/^[[(\s]*(pp?\.\s*)?|[\])\s]+$/gi, ''); return /^(\d+[a-z]?|[ivxlc]+)$/i.test(s) ? s : ''; };
+  const a = at(from), z = at(Math.max(from, to - 1)); return a && z && a !== z ? a + '–' + z : a;
+}
 // The book's words as they stand in your sentence: with your capital at the beginning, and your comma or full stop at the end.
 export function fitted(yours, book) {
   const a = yours.trim(), first = a[0] && a[0] !== book[0] && a[0].toLowerCase() === book[0].toLowerCase() ? a[0] : book[0], end = /[.,]$/.exec(a)?.[0] || ''; return first + book.slice(1).replace(/[.,]$/, (x) => end || x) + (end && !/[.,!?;:]$/.test(book) ? end : '');
@@ -100,16 +105,17 @@ export function makeQuoting(room) {
 
   // ---- taking one in ----
   // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.
-  async function take({ text, work, textId, block }) {
-    let key, mark = ''; try {
+  async function take({ text, work, textId, block, start }) {
+    let key, mark = '', page = ''; try {
       key = (await room.api('POST', '/api/works/' + encodeURIComponent(work.id) + '/source')).source.id;
+      const b = (await room.A.loadText?.(textId).catch(() => null))?.blocks?.find((x) => x.id === block), from = start ?? b?.text?.indexOf(text.split('\n')[0]) ?? -1; if (from >= 0) page = pageOf(b, from, from + text.split('\n')[0].length);
       // Words from more than one paragraph have no single line to go back to: they are cited, and not followed.
-      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
+      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, ...(page ? { page } : {}), sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
     } catch (e) { return room.say('It could not be quoted. ' + e.message); }
     const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
-    let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
+    let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}${page ? ', ' + page : ''}]${mark}`;
     if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
-    else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
+    else insert = (/[\p{L}\p{N},;:.!?)\]>”’*_]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
     view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
