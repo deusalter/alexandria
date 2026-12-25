@@ -45,15 +45,27 @@ function draw(el, edge, u) {
   paint(arm); line(arm, 2.6, .7);
 }
 
+/** The ring on its wing, bent round it by hand: from the first day you see to the last, and never so narrow that it is lost. */
+function ring(at, [from, to], tall, u) {
+  const n = kit.wander(Math.round(from)), w = (k) => .7 * u * n(k), high = Math.max(8.5 * u, to - from + 6 * u), a = Math.max(2 * u, (from + to) / 2 + u - high / 2), b = a + high, t = tall ? (from + to) / 2 / tall : 0;
+  const l = (30 - 18 - 6 * t) * u, r = (30 - 3) * u, k = 2.6 * u, bow = 2.4 * u, mid = (l + r) / 2, s = (...at) => at.map((v) => v.toFixed(1)).join(' '), line = (y, i) => `M${s(l + u, y + w(i))}Q${s(mid + w(i + 1), y + bow * 1.6)} ${s(r - u, y + w(i + 2))}`;
+  at.children[0].setAttribute('d', `M${s(l + k, a + w(1))}Q${s(mid + w(2), a + bow * 1.4)} ${s(r - k, a + w(3))}Q${s(r + w(4), a)} ${s(r + w(5), a + k)}Q${s(r + 1.2 * u, (a + b) / 2)} ${s(r + w(6), b - k)}Q${s(r, b)} ${s(r - k, b + w(7))}Q${s(mid + w(8), b + bow * 1.4)} ${s(l + k, b + w(9))}Q${s(l, b)} ${s(l + w(10), b - k)}Q${s(l - 1.2 * u, (a + b) / 2)} ${s(l + w(11), a + k)}Q${s(l, a)} ${s(l + k, a + w(12))}Z`);
+  at.children[1].setAttribute('d', high > 14 * u ? line(a + 3.2 * u, 20) + line(b - 3.4 * u, 30) : '');
+  at.children[0].setAttribute('stroke-width', 2 * u); at.children[1].setAttribute('stroke-width', 1.1 * u);
+}
+
 /** Beside these days, whenever their lines are drawn: at once, and while you write not before you rest. */
 export function wing(page) {
   const edge = page.querySelector('.nt-side > .fe'); if (!edge || edge.dataset.wing) return;
-  const el = kit.h('div', { class: 'lg-wing', 'aria-hidden': 'true' }); edge.before(el); let was = '', size = '', soon = 0;
+  const el = kit.h('div', { class: 'lg-wing', 'aria-hidden': 'true' }); edge.before(el); let was = '', size = '', soon = 0, lines = [], seen = '';
+  const band = kit.shape('svg', { class: 'lg-ring' }); band.append(kit.shape('path', { fill: 'var(--lg-yolk)', stroke: 'var(--accent)', 'stroke-linejoin': 'round' }), kit.shape('path', { fill: 'none', stroke: 'var(--accent)', 'stroke-linecap': 'round' }));
+  // Which days you see changes as you move; where their lines stand was measured when they were drawn.
+  const round = () => { const on = lines.filter(([i]) => i.classList.contains('on')), key = on.length ? [on[0][1], on.at(-1)[1]] : null, is = String(key) + size; if (is === seen) return; seen = is; band.style.display = key ? '' : 'none'; if (key) ring(band, key, lines.at(-1)[1], kit.scale); };
   const now = () => {
-    if (!edge.isConnected) { watch.disconnect(); sized.disconnect(); return; }
-    size = [kit.scale, edge.clientWidth, edge.clientHeight].join(); const key = size + [...edge.children].map((x) => (x.tagName === 'I' ? x.offsetTop + ':' + x.offsetWidth : x.textContent)).join(); if (key === was) return;
-    was = key; draw(el, edge, kit.scale); edge.dataset.wing = '';
+    if (!edge.isConnected) { watch.disconnect(); sized.disconnect(); moved.disconnect(); return; }
+    size = [kit.scale, edge.clientWidth, edge.clientHeight].join(); const key = size + [...edge.children].map((x) => (x.tagName === 'I' ? x.offsetTop + ':' + x.offsetWidth : x.textContent)).join(); lines = [...edge.querySelectorAll('i')].map((i) => [i, i.offsetTop]); if (key === was) { seen = ''; round(); return; }
+    was = key; draw(el, edge, kit.scale); if (lines.length) el.append(band); seen = ''; round(); edge.dataset.wing = '';
   };
   const again = () => { clearTimeout(soon); if (was && size === [kit.scale, edge.clientWidth, edge.clientHeight].join()) soon = setTimeout(now, 900); else soon = setTimeout(now); };
-  const watch = new MutationObserver(again), sized = new ResizeObserver(again); watch.observe(edge, { childList: true }); sized.observe(edge);
+  const watch = new MutationObserver(again), sized = new ResizeObserver(again), moved = new MutationObserver(round); watch.observe(edge, { childList: true }); moved.observe(edge, { subtree: true, attributeFilter: ['class'] }); sized.observe(edge);
 }
