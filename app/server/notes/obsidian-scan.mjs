@@ -629,6 +629,25 @@ export function extractChapterOrder(file, fmData = null) {
   return null;
 }
 
+const ONLY_CHAPTERS = /^(?:\d{1,3}[\s._-]+)?(?:(?:first|second|third|final|rough)\s+)?(?:chapters?|drafts?|manuscripts?|scenes?|text|kapitel|entwurf|chapitres|cap[ií]tulos|capitoli)(?:[\s._-]*\d{1,3})?$/i;
+const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|notizen|documents)$/i;
+
+/**
+ * What a manuscript is called that comes out of these folders: `The Drowned Bell/Chapters` is "The Drowned Bell". A folder
+ * that only says what is in it gives way to the one round it, at last to the vault. Two out of one folder say which they are.
+ */
+export function manuscriptTitles(folders, vaultName = '') {
+  const leaf = (folder) => folder.split('/').at(-1);
+  const called = folders.map((folder) => {
+    const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
+    return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
+  });
+  return new Map(folders.map((folder, i) => {
+    const twin = called.some((name, j) => j !== i && name.toLowerCase() === called[i].toLowerCase());
+    return [folder, twin && folder && leaf(folder) !== called[i] ? `${called[i]}, ${leaf(folder)}` : called[i]];
+  }));
+}
+
 export function cleanChapterTitle(stem, parsedTitle) {
   if (parsedTitle && parsedTitle !== stem) return parsedTitle;
   const stripped = stem
