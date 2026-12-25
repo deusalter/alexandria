@@ -381,8 +381,8 @@ try {
     await page.keyboard.press('Enter');
     await stands('Loose notes,Names,Daily', 'inside it');
     await hold('Names');
-    await page.keyboard.press('Delete');
-    await page.keyboard.press('Escape');
+    // one right after the other, as fast as keys can come
+    await page.evaluate(() => ['Delete', 'Escape'].forEach(key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))));
     await stands('Attic,Life,Life / Daily,Life / Names', 'what you left out in it');
     must((await page.innerText('.nb-hand h2')) === 'Life', 'the one you were in is not in hand: ' + (await page.innerText('.nb-hand h2')));
     await page.focus('.nb .shelf');

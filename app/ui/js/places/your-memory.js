@@ -18,6 +18,8 @@ import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../m
 import { note } from '../mind/note.js';
 import { placeName } from '../router.js';
 
+let moving = null; // mind/movein.js, once it is fetched
+
 export function mount(main, r, ctx) {
   const [kind, ...rest] = (r.arg || '').split('/'),
     path = rest.map(decodeURIComponent).join('/');
@@ -30,12 +32,11 @@ export function mount(main, r, ctx) {
   // Pages you only go to now and then are fetched when you do, so opening the app stays light.
   const fetched = (module, run) => module.then(m => page.isConnected && run(m));
   if (kind === 'movein') {
-    let back = null;
-    fetched(import('../mind/movein.js'), m => {
-      m.moveIn({ page, app: ctx });
-      back = m.backOut;
-    });
-    ctx.onKey(['Escape'], () => back?.());
+    const draw = m => (moving = m).moveIn({ page, app: ctx });
+    ctx.onKey(['Escape'], () => moving?.backOut());
+    // Drawn again it is there at once: a key you press right after a choice is not lost.
+    if (moving) draw(moving);
+    else fetched(import('../mind/movein.js'), draw);
     return {};
   }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
