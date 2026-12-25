@@ -4,7 +4,7 @@ import { colours, dice, drift, sheet } from '../../js/nothing.js';
 /** The lines where a field crosses a height, joined up. f is its values, W across, a cell apart. */
 export function contours(f, W, H, cell, at) {
   const ends = new Map(), put = (k, p, q) => { if (!ends.has(k)) ends.set(k, []); ends.get(k).push([p, q]); }, v = (x, y) => f[y * W + x] - at, segs = [];
-  const cross = (x, y, x2, y2) => { const a = v(x, y), t = a / (a - v(x2, y2)); return { k: x + ',' + y + ',' + x2 + ',' + y2, x: (x + (x2 - x) * t) * cell, y: (y + (y2 - y) * t) * cell }; };
+  const cross = (x, y, x2, y2) => { const a = v(x, y), t = a / (a - v(x2, y2)); return { k: (y * W + x) * 2 + (x2 === x ? 1 : 0), x: (x + (x2 - x) * t) * cell, y: (y + (y2 - y) * t) * cell }; };
   for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
     const a = v(x, y) > 0, b = v(x + 1, y) > 0, c = v(x + 1, y + 1) > 0, d = v(x, y + 1) > 0; if (a === b && b === c && c === d) continue;
     const e = []; if (a !== b) e.push(cross(x, y, x + 1, y)); if (b !== c) e.push(cross(x + 1, y, x + 1, y + 1)); if (d !== c) e.push(cross(x, y + 1, x + 1, y + 1)); if (a !== d) e.push(cross(x, y, x, y + 1));
