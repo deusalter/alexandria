@@ -117,7 +117,8 @@ const INDENTED = /^(?: {4}|\t)\s*\S/;
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
 export function blocksOf(src, part) {
   const lines = [];
-  for (let i = 0; i <= src.length;) {
+  // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
+  for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
     if (j < 0) j = src.length;
     lines.push({ at: i, end: j, text: src.slice(i, j).replace(/\r$/, '') });
@@ -347,6 +348,13 @@ export function inline(text, ctx) {
   return out;
 }
 
+/** The words of a line as they are said: without its footnotes, and a space where it breaks. */
+function plain(line) {
+  const words = line.cloneNode(true);
+  for (const x of words.querySelectorAll('.md-fn-ref, .md-fn-inline-wrap')) x.remove();
+  for (const x of words.querySelectorAll('br')) x.replaceWith(' ');
+  return words.textContent.replace(/\s+/g, ' ').trim();
+}
 /* A list. What stands in an item is drawn as it would be on the page: words, code, a table, a quotation, a list. */
 function list(src, ctx, base) {
   const root = { depth: -1, parts: [] };
@@ -414,8 +422,11 @@ function list(src, ctx, base) {
     return parts.length > 1 ? h('div', null, parts.map(one)) : one(parts[0]);
   };
   const one = items => h(items[0].sign ? 'ol' : 'ul', { start: items[0].sign && items[0].n !== 1 ? items[0].n : null }, items.map(item));
-  const item = k =>
-    h(
+  const item = k => {
+    const parts = k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
+      is = k.box && (TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark), // done or not is heard from the box itself
+      task = k.box && parts[0] ? plain(parts[0]) : '';
+    return h(
       'li',
       {
         class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
@@ -427,7 +438,7 @@ function list(src, ctx, base) {
             class: 'md-box',
             role: 'checkbox',
             'aria-checked': String(k.box.on),
-            'aria-label': TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark,
+            'aria-label': !task ? is : /[ xX]/.test(k.box.mark) ? task : `${task}, ${is}`,
             'data-task': k.box.mark,
             onclick: e => {
               e.stopPropagation();
@@ -435,8 +446,9 @@ function list(src, ctx, base) {
             },
           })
         : null,
-      k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
+      parts,
     );
+  };
   /** The lines of an item: its first words stand beside its sign, whatever follows stands under them. */
   const said = (lines, first) => {
     const body = lines.map(l => l.text).join('\n'),
@@ -951,4 +963,42 @@ export function sourceOffset(source, drawn) {
     j = k + 1;
   }
   return j;
+}
+
+// Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
+// n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
+// -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
+export function ended(before, after, n) {
+  const close = /^\*+/.exec(after)?.[0].length || 0, open = []; // what is open at the caret: { n: its stars, to: where its words begin }
+  let shut = []; // what ended just before the caret, the innermost first
+  for (const m of before.matchAll(/(?<!\\)\*+/g)) {
+    const to = m.index + m[0].length, last = to === before.length, next = last ? after[0] : before[to];
+    let k = m[0].length;
+    if (m.index && !/\s/.test(before[m.index - 1])) {
+      const done = [];
+      for (let t; k && (t = open.at(-1)) && (t.n <= k || t.n === 3);) {
+        const by = Math.min(k, t.n); // bold and italic at once can end one after the other
+        done.push(by), (k -= by);
+        if (by === t.n) open.pop(); else t.n -= by;
+      }
+      if (last && !k) shut = done;
+    }
+    if (k && next && !/\s/.test(next)) open.push({ n: k, to });
+  }
+  const fits = k => k === n || k === 3, top = open.at(-1), sum = l => l.reduce((a, k) => a + k, 0), air = s => /\s*$/.exec(s)[0]; // the space after the last word is plain
+  if (top && fits(top.n) && close >= n && (n === 2 || close !== 2)) {
+    const words = before.slice(top.to), rest = air(words);
+    if (!words) return { back: n, ahead: n, insert: '', caret: -n }; // nothing written: they go again
+    if (rest.length === words.length) return { back: n + rest.length, ahead: n, insert: rest, caret: -n };
+    return { back: rest.length, ahead: n, insert: '*'.repeat(n) + rest, caret: n };
+  }
+  // The other one was begun inside it and is still open: both end.
+  const j = open.slice(0, -1).findLastIndex(x => x.n === n), all = j < 0 ? 0 : sum(open.slice(j).map(x => x.n));
+  if (all && close >= all) {
+    const cut = top.to === before.length ? top.n : 0, rest = air(before.slice(0, before.length - cut));
+    return { back: cut + rest.length, ahead: all, insert: '*'.repeat(all - cut) + rest, caret: all - 2 * cut };
+  }
+  // Straight after bold words, once more: you go on with them.
+  const i = shut.findIndex(fits);
+  return i >= 0 && !/^[\p{L}\p{N}]/u.test(after) && (!close || open.length) ? { back: 0, ahead: 0, insert: '', caret: -Math.min(n, shut[i]) - sum(shut.slice(i + 1)) } : null;
 }
