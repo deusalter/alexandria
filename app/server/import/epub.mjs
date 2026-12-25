@@ -671,16 +671,26 @@ function romanToInt(roman) {
   return total > 0 && total < 1000 ? total : null;
 }
 
+const EXPLICIT_UNIT_MAP = {
+  chap: 'Chapter', chapter: 'Chapter', chapitre: 'Chapitre', kapitel: 'Kapitel',
+  'capítulo': 'Capítulo', capitulo: 'Capítulo', capitolo: 'Capitolo',
+  canto: 'Canto', chant: 'Chant', gesang: 'Gesang',
+  book: 'Book', livre: 'Livre', buch: 'Buch', libro: 'Libro',
+  letter: 'Letter', lettre: 'Lettre', brief: 'Brief', carta: 'Carta', lettera: 'Lettera',
+  part: 'Part', partie: 'Partie', teil: 'Teil', parte: 'Parte',
+  section: 'Section', stave: 'Stave', fytte: 'Fytte', discourse: 'Discourse', act: 'Act',
+};
+
 function parseExplicitChapterInfo(headingText) {
   const s = collapseProseWhitespace(headingText || '').replace(/\s*\[\d+\]\s*$/, '').trim();
   if (!s) return null;
 
   let m = s.match(
-    /^(chapter|chap\.?|canto|book|letter|part|section|stave|fytte|discourse|act)\s+(\d+|[IVXLCDM]+)\b[\s.:—–-]*(.*)$/i
+    /^(chapter|chap\.?|chapitre|kapitel|cap[ií]tulo|capitolo|canto|chant|gesang|book|livre|buch|libro|letter|lettre|brief|carta|lettera|part|partie|teil|parte|section|stave|fytte|discourse|act)\s+(\d+|[IVXLCDM]+)\b[\s.:—–-]*(.*)$/i
   );
   if (m) {
     const unitRaw = m[1].toLowerCase().replace(/\.$/, '');
-    const unit = unitRaw === 'chap' ? 'Chapter' : unitRaw[0].toUpperCase() + unitRaw.slice(1);
+    const unit = EXPLICIT_UNIT_MAP[unitRaw] || (unitRaw[0].toUpperCase() + unitRaw.slice(1));
     const numStr = m[2];
     const num = /^\d+$/.test(numStr) ? parseInt(numStr, 10) : romanToInt(numStr);
     const rest = m[3].replace(/^[\s.:—–-]+/, '').replace(/\.$/, '').trim();
