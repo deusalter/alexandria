@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON, bestIn, fold, isSmall, termsOf } from '../ui/js/match.js';
+import { COMMON, bestIn, fold, isSmall, seek, telling, termsOf } from '../ui/js/match.js';
 import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -1099,6 +1099,42 @@ function namedOnly(idx, parsed) {
   } catch {
     return new Set();
   }
+}
+
+/** How often a text says it: as often as the rarest of its words, and not at all when one of them is missing. */
+function timesIn(folded, terms) {
+  let least = Infinity;
+  for (const t of terms) { let n = 0; for (let i = seek(folded, t); i >= 0 && n < 50; i = seek(folded, t, i + t.s.length)) n++; if (!n) return 0; least = Math.min(least, n); }
+  return terms.length ? least : 0;
+}
+/**
+ * Where in one book the words stand: every paragraph that has them all, or, when none has, that has one that tells.
+ * at: [part of the book before it (0 to 1), paragraph, which chapter, how often], in the order of the book;
+ * chapters: [where it begins, chapter, title].
+ */
+export async function placesIn(archiveDir, workId, q) {
+  const parsed = parseSearchQuery(q), terms = termsOf(String(q || '').slice(0, MAX_QUERY_CHARS)), none = { at: [], chapters: [] };
+  if (parsed.empty || !terms.length) return none;
+  return withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    const book = idx.db.prepare('SELECT id, dir_name FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1').get(workId); if (!book) return none;
+    const all = idx.db.prepare('SELECT id, title, label, words, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC').all(book.dir_name);
+    const tell = telling(terms), asked = CJK_RE.test(parsed.raw) || /[ßøłđæœ]/i.test(parsed.raw) ? null /* the index keeps these letters, and here they are read as plain ones: every chapter is read */ : [...new Set(tell.flatMap((t) => fold(t.s).split(/[^\p{L}\p{N}]+/u)).filter(Boolean))].map((w) => forIndex(w, true)).join(' OR ');
+    let said = null;
+    if (asked) try { said = new Set(idx.db.prepare(`SELECT d.text_id FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`).all(`{content} : (${asked})`, book.id).map((r) => r.text_id)); } catch { said = null; }
+    const bodies = await readChaptersParallel(idx, all.map((c) => c.id).filter((id) => !said || said.has(id)));
+    const size = all.map((c) => Math.max(1, c.chars || c.words * 6)), whole = size.reduce((a, b) => a + b, 0), found = [[], []]; let before = 0;
+    const chapters = all.map((c, i) => { const from = before / whole; before += size[i]; return [+from.toFixed(5), c.id, c.title || c.label || '']; });
+    all.forEach((c, i) => {
+      const blocks = (bodies.get(c.id)?.blocks || []).map((b) => ({ id: b.id, text: blockPlainText(b) })), long = Math.max(1, blocks.reduce((n, b) => n + b.text.length + 1, 0)); let past = 0;
+      for (const b of blocks) {
+        const text = fold(b.text), at = () => +(chapters[i][0] + ((past + Math.max(0, Math.min(...tell.map((t) => seek(text, t)).filter((x) => x >= 0)))) / long) * (size[i] / whole)).toFixed(5), n = timesIn(text, terms);
+        if (n) found[0].push([at(), b.id, i, n]); else if (!found[0].length && terms.length > 1 && tell.some((t) => seek(text, t) >= 0)) found[1].push([at(), b.id, i, 1]);
+        past += b.text.length + 1;
+      }
+    });
+    return { at: found[0].length ? found[0] : found[1], chapters };
+  });
 }
 
 /**
