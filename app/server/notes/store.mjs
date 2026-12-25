@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { standsIn } from '../import/own-queue.mjs';
 import {
   safeResolve,
   todayIso,
@@ -1905,7 +1906,7 @@ async function readTrashEntries(archiveDir) {
     if (!line.trim()) continue;
     try {
       const entry = JSON.parse(line);
-      if (isInTrash(archiveDir, entry)) items.push(entry);
+      if (isInTrash(archiveDir, entry) && (await standsIn(path.resolve(archiveDir), path.resolve(archiveDir, 'trash', 'notes', entry.id)))) items.push(entry);
     } catch {}
   }
   return items;

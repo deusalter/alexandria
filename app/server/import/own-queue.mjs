@@ -32,9 +32,18 @@ export async function isWithin(archiveDir, rec) {
   return true;
 }
 
+/** Whether a folder of the archive is where its name says, and no link on the way leads elsewhere. One that is not there yet is. */
+export async function standsIn(archiveDir, dir) {
+  try {
+    return (await fs.realpath(dir)) === path.join(await fs.realpath(archiveDir), path.relative(archiveDir, dir));
+  } catch (err) {
+    return err?.code === 'ENOENT' && !(await fs.lstat(dir).catch(() => null));
+  }
+}
+
 /** The held upload of an item, when it lies in the queue's folder and is a file of its own; else null. */
-export async function heldIn(stagingDir, file) {
-  if (!file || path.dirname(file) !== stagingDir) return null;
+export async function heldIn(archiveDir, stagingDir, file) {
+  if (!file || path.dirname(file) !== stagingDir || !(await standsIn(archiveDir, stagingDir))) return null;
   const stat = await fs.lstat(file).catch(() => null);
   return !stat || stat.isFile() ? file : null;
 }

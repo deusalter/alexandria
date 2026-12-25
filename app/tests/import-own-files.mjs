@@ -67,6 +67,28 @@ try {
     assert.equal(await fs.readFile(page, 'utf8'), book('Stile'));
   });
 
+  await check('nor does a folder that is a link, and what lies there stays', async () => {
+    const away = path.join(root, 'attic'), dir = path.join(root, 'seven');
+    const page = await put(path.join(away, 'imp-1.md'), book('Attic')), beside = await put(path.join(away, 'letter.md'), book('Letter'));
+    await fs.mkdir(path.join(dir, '.alexandria'), { recursive: true });
+    await fs.mkdir(path.join(dir, 'trash', 'notes'), { recursive: true });
+    await fs.symlink(away, path.join(dir, '.alexandria', 'import-staging'), 'junction');
+    await fs.symlink(away, path.join(dir, 'trash', 'notes', 'tr-1'), 'junction');
+    await put(path.join(dir, 'trash', 'notes', 'manifest.jsonl'), JSON.stringify({ id: 'tr-1', originalPath: 'Letter.md', trashRelPath: 'tr-1/letter.md', isDir: false }) + '\n');
+    const { books } = await opened('seven', () => [{ id: 'imp-1', filename: 'attic.md', stagedPath: '.alexandria/import-staging/imp-1.md' }]);
+    assert.deepEqual(books, []);
+    assert.deepEqual((await listTrash(dir)).items, []);
+    await assert.rejects(restoreTrash(dir, 'tr-1'), (e) => e.statusCode === 404);
+    assert.ok(await there(page) && await there(beside));
+  });
+
+  await check('a book that came before the app was closed is not called missing', async () => {
+    const dir = path.join(root, 'eight'), file = await put(path.join(root, 'elsewhere', 'barn.md'), book('Barn'));
+    await put(path.join(dir, 'books', 'w-barn', 'meta.json'), JSON.stringify({ id: 'w-barn', title: 'Barn', author: 'Unknown', importQueueId: 'imp-1' }));
+    const { did } = await opened('eight', () => [{ id: 'imp-1', filename: 'barn.md', state: 'reading', sourcePath: file }]);
+    assert.equal(did['imp-1'].state, 'done', did['imp-1'].error);
+  });
+
   await check('a folder that you chose goes on being read after a restart, for this archive only', async () => {
     const folder = path.join(root, 'yours'), dir = path.join(root, 'three'), file = path.join(dir, '.alexandria', 'import-queue.json');
     for (const n of ['Mill', 'Weir', 'Ford']) await put(path.join(folder, `${n}.md`), book(n));
