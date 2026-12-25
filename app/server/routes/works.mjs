@@ -1,7 +1,7 @@
 import { notifyArchiveChanged } from '../archive.mjs';
 import { invalidateFallbackSourcesCache } from '../export/scholar-citations.mjs';
 import { bringLeftOut } from '../check/index.mjs';
-import { askAgain, takeLeftOut } from '../import/left-out.mjs';
+import { askAgain, leaveOut, takeLeftOut } from '../import/left-out.mjs';
 import {
   updateWorkMeta,
   listCollectionsAndTags,
@@ -61,11 +61,15 @@ export const routes = [
     method: 'POST',
     path: '/api/works/:id/added',
     paramLabels: { id: 'work id' },
-    async handler(_req, res, { archiveDir, params, sendJson }) {
+    async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
       await askAgain(archiveDir, params.id);
       const [given] = await bringLeftOut(archiveDir, { dirs: [`books/${params.id}`] });
-      if (!given) await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
-      sendJson(res, 200, { ok: Boolean(given) });
+      if (!given) {
+        await leaveOut(archiveDir, params.id);
+        await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+        throw httpError(409, 'It could not be brought back.');
+      }
+      sendJson(res, 200, { ok: true });
     },
   },
   {

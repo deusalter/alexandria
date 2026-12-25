@@ -133,6 +133,20 @@ await check('the parts of a story that were chapters become one: every mark and 
   assert.deepEqual([...old.flatMap((t) => t.blocks), ...old.flatMap((t) => t.footnotes)].map(to), all); for (const t of old) assert.equal(moved[t.id] || t.id, story.id);
 });
 
+await check('marks in the printed notes of such parts go along, and so does one on words that stand more than once', async () => {
+  const dir = await archive(), part = (k) => [`The rope was coiled on the ${k} morning, and nobody said by whom.`, '“Yes.”', `She went in before the ${k} bell.[[The ${k} bell was cast in Riga.]]`], others = ['Salt', 'Tar', 'Bread', 'Lamps', 'Ice'].map((name) => [name, [`That was the year of the ${name.toLowerCase()}.`, '“Yes.”']]);
+  const work = await bring(dir, epub([['The Rope', part('first')], ['The second morning', part('second')], ['The third morning', part('third')], ...others])), was = await chapters(dir, work.id);
+  const on = (t, b, words, quote) => ({ workId: work.id, textId: t.id, target: b.id, start: words.indexOf(quote), end: words.indexOf(quote) + quote.length, quote, note: 'mine' });
+  const made = was.slice(0, 3).flatMap((t) => { const f = t.footnotes[0], yes = t.blocks.find((b) => b.text === '“Yes.”'); return [on(t, f, f.paragraphs[0], f.paragraphs[0]), on(t, f, f.paragraphs[0], 'cast in Riga'), on(t, yes, yes.text, 'Yes')]; }).map((a, i) => ({ id: `a-${i}`, ...a }));
+  await fs.mkdir(path.join(dir, 'notes'), { recursive: true }); await fs.writeFile(marksFile(dir, work.id), made.map((a) => JSON.stringify(a)).join('\n') + '\n');
+  const [first, second, third] = ['first', 'second', 'third'].map(part), { marks: told } = await importBuffer(dir, epub([['The Rope', ['# I.', ...first, '# II.', ...second, '# III.', ...third]], ...others]), 'harbour.epub', { replaceWorkId: work.id }); assert.deepEqual(told, { moved: 6, waiting: 0 });
+  const story = by(await chapters(dir, work.id), 'The Rope'), yes = story.blocks.filter((b) => b.text === '“Yes.”').map((b) => b.id), at = (await marks(dir, work.id)).map((a) => { assert.equal(a.waits, undefined); assert.equal(a.textId, story.id); return a.target; });
+  assert.deepEqual(at, [0, 1, 2].flatMap((i) => [story.footnotes[i].id, story.footnotes[i].id, yes[i]])); assert.equal(await marksBack(dir, work.id), 6); await placeMarksIn(dir, work.id, { again: true }); assert.deepEqual((await marks(dir, work.id)).map((a) => a.target), at, 'back, and on once more');
+  // What stood in the text before and is a printed note now, and the other way round.
+  const file = marksFile(dir, 'w-n'), texts = [{ id: 't-n-1', title: 'One', blocks: [{ id: 't-n-1:2', kind: 'p', text: 'He lit the lamps.' }], footnotes: [{ id: 't-n-1:fn1', paragraphs: ['Oil of whales.'] }] }], a = { textId: 't-n-1', start: 0, end: 1 };
+  await fs.writeFile(file, [{ ...a, id: 'a-1', target: 't-n-1:9', quote: 'Oil of whales' }, { ...a, id: 'a-2', target: 't-n-1:fn7', quote: 'lit the lamps' }].map((x) => JSON.stringify(x)).join('\n') + '\n'); assert.deepEqual(await placeMarks(dir, 'w-n', texts), { moved: 2, waiting: 0 }); assert.deepEqual((await marksOf(dir, 'w-n')).map((x) => x.target), ['t-n-1:fn1', 't-n-1:2']);
+});
+
 await check('a printed note keeps its number when another comes before it and when a word in it is mended, and a mark in it stays there', async () => {
   const LAMPS = 'The lamps were lit with whale oil until the spring of that year.', PILOTS = 'The pilots were paid by the tide, and not by the day, untill 1870.', tide = (first, second) => ['Tides', [`${TIDES[1][0]}${first}`, `${TIDES[1][1]}[[${LAMPS}]]`, `${TIDES[1][2]}[[${second}]]`]];
   const dir = await archive(), work = await bring(dir, epub([tide('', PILOTS)])), notesOf = async () => (await chapters(dir, work.id))[0].footnotes, was = await notesOf(); assert.equal(was.length, 2);

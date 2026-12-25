@@ -163,3 +163,12 @@ export async function askAgain(archiveDir, workId) {
     const { addedLater, ...rest } = meta; await atomicWriteFile(file, written(rest));
   });
 }
+
+/** It could not be had this time: it stays taken out, as you left it. */
+export async function leaveOut(archiveDir, workId) {
+  const folder = bookFolder(path.resolve(archiveDir), workId), file = path.join(folder, 'meta.json');
+  return withWorkLock(path.resolve(folder), async () => {
+    const meta = parse(await fs.readFile(file).catch(() => Buffer.from('')));
+    if (meta && !meta.addedLater) await atomicWriteFile(file, written({ ...meta, addedLater: { texts: [] } }));
+  });
+}

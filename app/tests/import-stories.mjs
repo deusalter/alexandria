@@ -55,6 +55,8 @@ try {
   await check('So does the leaf that says which stave it is, when every stave has one', async () => {
     const stave = (n, t) => `<h2>STAVE ${n}</h2>${drawing}<h2>${t}</h2>${p}`;
     assert.deepEqual(await book('A Winter', [stave('ONE', 'THE GATE') + stave('TWO', 'THE DOOR') + stave('THREE', 'THE WALL')]), [['STAVE ONE', '#THE GATE', 'a drawing', 'the road'], ['STAVE TWO', '#THE DOOR', 'a drawing', 'the road'], ['STAVE THREE', '#THE WALL', 'a drawing', 'the road']]);
+    const both = await book('A Spring', [stave('ONE', 'THE GATE') + `<h2>STAVE TWO</h2>${drawing}<h2>THE DOOR</h2><h3>I.</h3>${p}<h3>II.</h3>${p}` + [['THREE', 'THE WALL'], ['FOUR', 'THE ROAD'], ['FIVE', 'THE HILL']].map(([n, t]) => stave(n, t)).join('')]);
+    assert.deepEqual(both.map(([t]) => t), ['STAVE ONE', 'STAVE TWO', 'STAVE THREE', 'STAVE FOUR', 'STAVE FIVE'], 'also when one of them has parts');
     const parts = await book('A Summer', [`<h2>PREFACE</h2>${p}<h2>PART ONE</h2>${drawing}<h2>THE GATE</h2>${p}<h2>THE DOOR</h2>${p}<h2>PART TWO</h2>${drawing}<h2>THE WALL</h2>${p}<h2>THE ROAD</h2>${p}<h2>PART THREE</h2>${drawing}<h2>THE SPRING</h2>${p}<h2>THE HILL</h2>${p}`]);
     assert.deepEqual(parts.map(([t]) => t), ['PREFACE', 'PART ONE', 'THE GATE', 'THE DOOR', 'PART TWO', 'THE WALL', 'THE ROAD', 'PART THREE', 'THE SPRING', 'THE HILL'], 'a part of several chapters stays a leaf of its own');
   });

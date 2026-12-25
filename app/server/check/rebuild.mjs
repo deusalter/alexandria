@@ -103,7 +103,8 @@ export async function ownFileStamp(base, dir) {
 async function chaptersIn(base, dir) {
   const folder = path.join(base, ...dir.split('/'));
   const inCloud = isSyncedFolder(base);
-  const ids = chapterIds(JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8')));
+  const meta = JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'));
+  const ids = chapterIds(meta);
   const here = new Map();
   const standing = new Map();
   for (const name of await fs.readdir(path.join(folder, 'text')).catch(() => [])) {
@@ -115,7 +116,7 @@ async function chaptersIn(base, dir) {
     here.set(name, id);
     if (ids.includes(id)) standing.set(rel, { id, bytes, words: crypto.createHash('sha256').update(bytes).digest('hex') });
   }
-  const place = chapterPlaces(ids, here);
+  const place = chapterPlaces(ids, here, addedTo(meta));
   return { standing, placeOf: new Map(ids.map((id) => [id, `${dir}/text/${place.get(id)}`])) };
 }
 
