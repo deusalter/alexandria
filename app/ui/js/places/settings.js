@@ -6,7 +6,7 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam, toast } from '../pieces.js';
+import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
@@ -293,6 +293,7 @@ export function mount(main, route, ctx) {
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
   const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
   const stop = draw(host);
+  if (['archive', 'backup', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });

@@ -183,7 +183,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nt-side { position: relative; min-height: 0; min-width: 0; }
 /* the daybook */
 .db { scrollbar-width: none; padding: 0 var(--s-6) var(--s-7) 0; position: relative; }
-.db:has(> .mind-empty) { padding: 0; }
 .mind .db-month { margin: var(--s-6) 0 var(--s-4) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .mind .db-month:first-child { margin-top: var(--s-5); }
 .db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); overflow-clip-margin: 6px; /* the ring of what has the keyboard */ }
@@ -683,7 +682,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
 .mind .graph-stage { height: 100%; }
-html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty) { pointer-events: auto; }
+html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .no-words) { pointer-events: auto; }
 body.graph-wide #head { pointer-events: none; background: none; }
 body.graph-wide #head::after, body.graph-wide #head > :not(#stamp) { display: none; }
 body.graph-wide #stamp { pointer-events: auto; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }

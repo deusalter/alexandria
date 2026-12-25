@@ -6,7 +6,7 @@ import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
 import { iso, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
@@ -152,7 +152,7 @@ export function mount(main, route, ctx) {
     try { await list(); }
     catch { if (!gone) page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'It could not be read'), h('button', { type: 'button', class: 'mbt main big', onclick: () => { page.replaceChildren(head, scroll, side); start(); } }, 'Try again'))); return; }
     if (gone) return;
-    if (!days.length) return page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'No earlier days yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library')));
+    if (!days.length) return page.replaceChildren(nothing('No earlier days yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
     const want = route.query.get('v'), first = days.find(v => v.id === want) || days[0];
     strip = edge(items(), { chosen: first.id, choose: show, plain: true });
     side.replaceChildren(strip.el);
