@@ -1146,6 +1146,16 @@ export function unlinkable(content) {
   return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
 }
 
+/**
+ * What a note is called, on its page and everywhere else: the `title` in its front matter, else the name of its file
+ * (without the ending), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
+ * behind that heading.
+ */
+export function nameOfNote(title, fileName, heading) {
+  const given = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName);
+  return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || fileName || '';
+}
+
 export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
   const text = String(content || '');
   const lineOffsets = buildLineOffsets(text);
@@ -1707,16 +1717,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
     });
   }
 
-  // Title resolution: front matter `title`, else first H1 heading, else filename stem.
-  // A note (fileName given) is called what its page is called, by its file, whatever its first heading says; only a name
-  // nobody gave (Untitled, a row of digits) stands back behind that heading.
-  const named = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName) ? fileName : '';
-  const firstH1 = headings.find((h) => h.level === 1);
-  const title =
-    (typeof fm.title === 'string' && fm.title.trim()) ||
-    named ||
-    (firstH1 && firstH1.text) ||
-    fallbackTitle;
+  const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text) || fallbackTitle;
 
   const bodyText = text.slice(frontMatter.bodyOffset);
   const words = (bodyText.match(/\S+/g) || []).length;

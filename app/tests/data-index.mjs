@@ -431,7 +431,7 @@ async function run() {
         );
         await noteEvtPromise;
         const watched = idx.getLinkedNoteById('note:watched.md');
-        assert.ok(watched && watched.title === 'Watched Note');
+        assert.equal(watched?.title, 'watched', 'a note is called by its file, as on its page');
       } finally {
         releaseArchiveIndex(tmpWatch);
       }
