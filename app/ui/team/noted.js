@@ -5,7 +5,7 @@ import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
 import { makeAsking, mendsOf, toMend } from './asking.js';
-import { called, drawnOf, counted, entries, handOf, makeBack, many, unseen, whoDid } from './back.js';
+import { called, drawnOf, counted, entries, handOf, inShort, makeBack, many, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
@@ -61,7 +61,7 @@ export function makeNoted(room) {
     const it = { r }, open = () => { opened.set(it.r.id, room.path()); draw(); it.el.focus({ preventScroll: true }); };
     it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) there(it.r, c); } });
     it.name = h('button', { type: 'button', class: 'thr-name', onclick: () => (full(it.r) ? (opened.delete(it.r.id), draw()) : open()) }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': novel.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
-    it.short = () => h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': it.r.agent }, name(it.r)), it.r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(it.r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, it.r.state === 'done' ? counted(it.r) || 'Answered' : it.r.state === 'back' ? 'Taken back' : 'Stopped')); return it;
+    it.short = () => inShort(it.r, name(it.r), open, act); return it;
   }
   function draw() {
     if (dead) return; const want = asking ? [] : list.filter(shown), whole = asking || want.find(full); for (const [id, it] of out) if (!want.some((r) => r.id === id)) { it.el.remove(); out.delete(id); }

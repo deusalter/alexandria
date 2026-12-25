@@ -72,7 +72,7 @@ await check('an answer that broke off loses its last piece, and plain words chan
 });
 await check('what belongs to it is found, and nobody is called before you ask', async () => {
   const a = await open(); says(); const p = await a.call('POST', '/asked/plan', { agent: 'claude', about: { path: 'The Salt Assize/People/Ines Quarrie.md' } });
-  equal([p.name, p.page, p.reads, p.calls, p.novel.folders, p.novel.guessed, seen.length], ['Ines', 'The Salt Assize/People/Ines Quarrie.md', { chapters: [1, 2], notes: ['The Salt Assize/People/Ines Quarrie.md'] }, 1, ['The Salt Assize'], true, 0], 'found');
+  equal([p.name, p.page, p.reads, p.calls, p.novel.folders, p.novel.guessed, seen.length], ['Ines Quarrie', 'The Salt Assize/People/Ines Quarrie.md', { chapters: [1, 2], notes: ['The Salt Assize/People/Ines Quarrie.md'] }, 1, ['The Salt Assize'], true, 0], 'found');
   const q = await a.call('POST', '/asked/plan', { agent: 'codex', about: { n: 2 }, reads: { chapters: [2], notes: ['The Salt Assize/World/The salt law.md', 'Diary/Today.md'] } }); equal(q.reads, { chapters: [2], notes: ['The Salt Assize/World/The salt law.md'] }, 'as you say, within the novel');
   equal((await a.call('PUT', '/belongs', { folders: ['Diary'] })).folders, ['Diary'], 'said once'); equal((await a.call('GET', '/belongs')).guessed, false, 'and kept'); equal((await a.call('PUT', '/belongs', { folders: ['Nowhere'] })).status, 404, 'no such folder');
 });
