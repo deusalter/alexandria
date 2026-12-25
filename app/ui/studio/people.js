@@ -21,8 +21,12 @@ export function makePeople(o) {
 
   // ---- who of them has a note of yours ----
   // The name is the way to it, and its picture stands under the name. Asked again whenever the names have been counted.
-  let notes = {}; const noteOf = (l) => (l.kind === 'people' && Object.hasOwn(notes, l.name) ? notes[l.name] : null), toNote = (n) => '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/');
-  async function meet() { const got = await o.api('GET', url + '/notes').then((r) => r.notes, () => null); if (!got || JSON.stringify(got) === JSON.stringify(notes)) return; notes = got; if (open && data && rows.length) settle(); }
+  let notes = {}, meeting = 0; const noteOf = (l) => (l.kind === 'people' && Object.hasOwn(notes, l.name) ? notes[l.name] : null), toNote = (n) => '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/');
+  async function meet() {
+    const mine = ++meeting, got = await o.api('GET', url + '/notes').then((r) => r.notes, () => null); if (mine !== meeting || !got || JSON.stringify(got) === JSON.stringify(notes)) return; notes = got; if (!open || !data || !rows.length) return;
+    const was = more.contains(document.activeElement) ? document.activeElement : null, typed = more.querySelector('.pl-add'), alike = () => (was.matches('.pl-add') ? more.querySelector('.pl-add') : [...more.querySelectorAll('button, a')].find((b) => b.className === was.className && b.textContent === was.textContent) || list);
+    const [words, at] = typed ? [typed.value, typed.selectionStart] : ['', 0]; settle(); const add = more.querySelector('.pl-add'); if (add && words) { add.value = words; add.setSelectionRange(at, at); } if (was) alike().focus({ preventScroll: true });   // what you were writing there goes on
+  }
 
   // ---- what there is ----
   async function load() {
@@ -143,7 +147,7 @@ export function makePeople(o) {
     const plate = known ? h('a', { class: 'pl-face', href: toNote(known), 'aria-label': `${l.name}, your note` }, face(known.title || l.name, known.picture)) : null;
     more.replaceChildren(plate || '', index, ...hung.map((s) => s.el || ''), ask || '', pair ? '' : acts); more.hidden = false; const set = (e, s) => Object.assign(e.style, s); const by = plate && !aside ? 98 * u : 0; if (plate) set(plate, { left: (aside ? geo.right - 84 * u : geo.edge) + 'px', top: y + 34 * u + 'px' }); set(index, { left: geo.edge + by + 'px', top: y + 34 * u + 'px', width: Math.max(90 * u, geo.left - geo.edge + 14 * u - by) + 'px' }); index.classList.toggle('many', index.scrollHeight > 139 * u); let top = y + 38 * u; for (const s of hung) if (s.el) { set(s.el, { left: s.px + 'px', top: (s.top = top) + 'px', width: wide + 'px' }); const text = s.el.lastChild; let p = s.p; for (let most = 190; ; most -= 20) { text.replaceChildren(p.pre, h('u', null, p.word), p.post); if (text.offsetHeight < 84 * u || most < 60) break; p = passage(l, s.at, most - 20); } if (pair && !two) top += s.el.offsetHeight + 10 * u; }
     const last = hung.at(-1), end = (s) => s.top + s.el.offsetHeight, actsAt = y + roomOf(r) - 48 * u; set(acts, { left: left + 'px', top: actsAt + 'px', right: geo.W - geo.right + 'px' });
-    if (ask && pair) set(ask, { left: last.px + 16 * u + 'px', top: (last.el ? end(last) + 5 * u : top) + 'px', width: wide - 16 * u + 'px' }); else if (ask) { const after = hung[0].px + wide + 30 * u, free = geo.right - after; if (tight()) set(ask, { left: left + 'px', top: actsAt - 28 * u + 'px' }); else if (free > ask.offsetWidth || free > hung[0].px - left) set(ask, { right: geo.W - geo.right + 'px', top: y + 38 * u + 'px' }); else set(ask, { left: left + 'px', top: y + 38 * u + 'px' }); }
+    if (ask && pair) set(ask, { left: last.px + 16 * u + 'px', top: (last.el ? end(last) + 5 * u : top) + 'px', width: wide - 16 * u + 'px' }); else if (ask) { const after = hung[0].px + wide + 30 * u, free = right - after; if (tight()) set(ask, { left: left + 'px', top: actsAt - 28 * u + 'px' }); else if (free > ask.offsetWidth || free > hung[0].px - left) set(ask, { right: geo.W - right + 'px', top: y + 38 * u + 'px' }); else set(ask, { left: left + 'px', top: y + 38 * u + 'px' }); }
     tie.setAttribute('width', geo.W); tie.setAttribute('height', geo.H); tie.replaceChildren(...hung.filter((s) => s.el).map(({ x, px, top: t, el: w }, i) => shape('path', { d: i && !two ? `M${px.toFixed(1)} ${t + 8 * u}V${t + w.offsetHeight}` : `M${x.toFixed(1)} ${y + 9 * u}C${x.toFixed(1)} ${y + 32 * u} ${px.toFixed(1)} ${y + 20 * u} ${px.toFixed(1)} ${y + 46 * u}V${t + w.offsetHeight}` })));
   }
   // Who says that the two do not agree, and about what; and your word that they need not.

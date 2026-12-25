@@ -21,7 +21,8 @@ const LINK = /^\[\[([^\]|#]+)[^\]]*\]\]$/,
 function common(name, text) {
   const small = bare(name).toLowerCase();
   if (!small || ordinary(bare(name))) return true;
-  return small !== bare(name) && new RegExp(`(?<![\\p{L}\\p{N}])${escaped(small)}(?![\\p{L}\\p{N}])`, 'u').test(text);
+  if (small === bare(name)) return small !== small.toUpperCase(); // small letters where there are capitals are no name: the captain
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped(small)}(?![\\p{L}\\p{N}])`, 'u').test(text);
 }
 const names = (row) => [row.stem, row.title, ...JSON.parse(row.aliases_json || '[]')].filter((s) => typeof s === 'string' && s.trim());
 /** Your notes by every name they have. */
@@ -58,7 +59,8 @@ function tied(lines, { by, notes, lookup }, text) {
   for (const [name, path] of maybe) if (!sure.has(path) && maybe.filter((m) => m[1] === path).length === 1) out.set(name, path);
   return out;
 }
-const textOf = ({ manuscript, texts }) => (manuscript.chapters || []).map((c) => texts[formatChapterKey(c.n)]?.text || '').join('\n\n');
+const linesOf = (s) => (s || '').replace(/\r\n?/g, '\n'); // as the names were counted in them (cast.mjs)
+const textOf = ({ manuscript, texts }) => (manuscript.chapters || []).map((c) => linesOf(texts[formatChapterKey(c.n)]?.text)).join('\n\n');
 
 /** → { notes: { [name]: { path, title, picture } } }, of the people as they were counted last. */
 export async function notesOfPeople(archiveDir, id) {
@@ -80,21 +82,22 @@ export async function chaptersOfNote(archiveDir, notePath) {
     row = mine.notes.get(path),
     drafts = [];
   if (!row) return { drafts };
-  const own = new RegExp(names(row).map((s) => escaped(bare(s))).join('|'), 'iu'),
+  const own = names(row).map(keyOf),
     ids = await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => []);
   for (const id of ids.filter((d) => d.isDirectory() && d.name.startsWith('ms-')).map((d) => d.name).sort()) {
     const draft = await getDraft(archiveDir, id).catch(() => null);
     if (!draft) continue;
     const text = textOf(draft);
     // Most notes are about nobody in a draft: those cost no counting.
-    if (!own.test(text) && !(await fs.readFile(safeResolve(manuscriptDir(archiveDir, id), 'people.json'), 'utf8').catch(() => '')).includes('[[')) continue;
+    const read = keyOf(text);
+    if (!own.some((s) => read.includes(s)) && !(await fs.readFile(safeResolve(manuscriptDir(archiveDir, id), 'people.json'), 'utf8').catch(() => '')).includes('[[')) continue;
     const cast = await castFor(archiveDir, id, { now: true }).catch(() => null),
       name = cast && [...tied(cast.lines, mine, text)].find(([, p]) => p === path)?.[0],
       line = name && cast.lines.find((l) => l.name === name);
     if (!line) continue;
     const chapters = cast.chapters.map((c, i) => {
       const at = line.at[c.n] || [],
-        s = draft.texts[c.n]?.text || '';
+        s = linesOf(draft.texts[c.n]?.text);
       return { chapter: c.n, n: i + 1, title: c.title, size: c.size, at, ...(at.length && { words: s.slice(at[0], at[0] + 80).split('\n')[0] }) };
     });
     if (chapters.some((c) => c.at.length)) drafts.push({ id, title: draft.manuscript.title, name, chapters });

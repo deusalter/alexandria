@@ -23,13 +23,17 @@ const TEXT = [
   'Captain Reyes came down to the quay before it was light. Nobody was awake. “You are late,” said Ines Duarte. Ines looked at him. Reyes had brought the lantern.\n\nMrs. Hale kept the inn. She never liked Reyes, and Reyes never asked why. Oswin watched.',
   'Ines Duarte went to the inn. Mrs. Hale gave her bread. “Will he sail?” asked Ines. Will said nothing, for Will was a boy; and when Mrs. Hale called, it was Will who came. Oswin laughed, and Oswin left.',
   'They sailed on a Tuesday. Reyes slept. Captain Reyes, said Mrs. Hale, wake up. Then Will spoke to Oswin, and Oswin spoke to Will.',
+  // as another program on Windows writes it, and with the apostrophe of a printed book
+  'Nobody had seen the wall.\r\n\r\nIt was old.\r\n\r\nBridget O’Brien mended the wall. Nobody thanked Bridget O’Brien. The captain slept, and the captain snored.\r\n',
 ];
-put(`manuscripts/${ID}/manuscript.json`, { id: ID, title: 'Salt', kind: 'novel', chapters: TEXT.map((_, i) => ({ n: i + 1, title: ['The Quay', 'The Inn', 'Tuesday'][i], file: `0${i + 1}-c.md` })) });
+put(`manuscripts/${ID}/manuscript.json`, { id: ID, title: 'Salt', kind: 'novel', chapters: TEXT.map((_, i) => ({ n: i + 1, title: ['The Quay', 'The Inn', 'Tuesday', 'The Wall'][i], file: `0${i + 1}-c.md` })) });
 TEXT.forEach((t, i) => put(`manuscripts/${ID}/0${i + 1}-c.md`, t));
 const NOTES = {
   'People/Ines Duarte.md': '![[ines.png]]\n\nShe has the lantern.\n',
-  'People/The widow.md': '---\naliases: [Mrs. Hale]\n---\nKeeps the inn.\n',
+  'People/The widow.md': '---\naliases: [Mrs Hale]\n---\nKeeps the inn.\n',
   'People/Will.md': 'A boy.\n', // also a word
+  "People/Bridget O'Brien.md": 'She builds walls.\n',
+  'People/The captain.md': 'Whoever it is.\n',
   'People/Oswin.md': 'The one in the south.\n', 'Old/Oswin.md': 'The one who died.\n', // two of one name
   'People/Reyes and the sea.md': 'Not him alone.\n',
   'Ideas/Lantern.md': 'A lantern.\n',
@@ -46,20 +50,23 @@ try {
   await check('a note says in which chapters they come, before People was ever opened', async () => {
     const [d, ...more] = await chapters('People/Ines Duarte.md');
     assert.equal(more.length, 0);
-    assert.deepEqual([d.id, d.title, d.chapters.map((c) => c.at.length > 0)], [ID, 'Salt', [true, true, false]]);
+    assert.deepEqual([d.id, d.title, d.chapters.map((c) => c.at.length > 0)], [ID, 'Salt', [true, true, false, false]]);
     assert.ok(TEXT[0].includes(d.chapters[0].words) && d.chapters[0].words.startsWith('Ines'), d.chapters[0].words);
-    assert.deepEqual((await chapters('People/The widow.md'))[0].chapters.map((c) => c.n + ' ' + c.title), ['1 The Quay', '2 The Inn', '3 Tuesday']);
+    assert.deepEqual((await chapters('People/The widow.md'))[0].chapters.map((c) => c.n + ' ' + c.title), ['1 The Quay', '2 The Inn', '3 Tuesday', '4 The Wall']);
+    const wall = (await chapters("People/Bridget O'Brien.md"))[0].chapters[3];
+    assert.deepEqual([wall.at.length, wall.words], [2, 'Bridget O’Brien mended the wall. Nobody thanked Bridget O’Brien. The captain sle']);
   });
   await check('the note is known by its name and by an alias, with its picture', async () => {
     const got = await people(), by = Object.fromEntries(Object.entries(got).map(([k, n]) => [n.path, n.picture]));
-    assert.deepEqual(by, { 'People/Ines Duarte.md': 'People/ines.png', 'People/The widow.md': null });
+    assert.deepEqual(by, { 'People/Ines Duarte.md': 'People/ines.png', "People/Bridget O'Brien.md": null, 'People/The widow.md': null });
   });
   await check('two notes of one name, a name that is a word, part of a name and a note about a thing are left untied', async () => {
     for (const f of ['People/Will.md', 'People/Oswin.md', 'Old/Oswin.md', 'People/Reyes and the sea.md', 'Ideas/Lantern.md']) assert.deepEqual(await chapters(f), [], f);
   });
   await check('until you link them yourself', async () => {
-    await say((said) => said.people.push({ name: 'Oswin', also: ['[[Old/Oswin]]'] }, { name: 'Will', also: ['[[Will]]'] }));
+    await say((said) => said.people.push({ name: 'Oswin', also: ['[[Old/Oswin]]'] }, { name: 'Will', also: ['[[Will]]'] }, { name: 'Reyes', also: ['the captain'] }));
     const got = await people();
+    assert.ok(!Object.values(got).some((n) => n.path === 'People/The captain.md'), 'the captain is a word');
     assert.deepEqual([got.Oswin?.path, got.Will?.path], ['Old/Oswin.md', 'People/Will.md']);
     assert.equal((await chapters('Old/Oswin.md'))[0].chapters[1].at.length, 2);
     assert.deepEqual(await chapters('People/Oswin.md'), []);
