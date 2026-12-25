@@ -1181,6 +1181,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
       tocAncestors: sec.tocAncestors,
       matchedFrags: sec.matchedFrags,
       leadingHeadings: headingTexts,
+      heads: leadingHeadings,
       bodyItems,
       footnoteById,
       footnoteEntries,
@@ -1684,7 +1685,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       const index = rawSections.at(-1), within = inIndex(sec), goesOn = within && index && isIndex(index);
       if (within && !goesOn) {   // the first words of an index whose title has a leaf to itself
         const at = sec.tocAncestors.findIndex((a) => INDEX_RE.test(cleanHeadingTitle(a)));
-        Object.assign(sec, { bodyItems: [...sec.leadingHeadings.map(asWord), ...sec.bodyItems], leadingHeadings: [], tocTitle: sec.tocAncestors[at], tocAncestors: sec.tocAncestors.slice(0, at), tocDepth: at });
+        Object.assign(sec, { bodyItems: [...sec.leadingHeadings.map(asWord), ...sec.bodyItems], leadingHeadings: [], heads: [], tocTitle: sec.tocAncestors[at], tocAncestors: sec.tocAncestors.slice(0, at), tocDepth: at });
       }
       if (goesOn) {
         index.bodyItems.push(...sec.leadingHeadings.map(asWord), ...sec.bodyItems);
@@ -1711,7 +1712,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   for (const sec of rawSections) if (isIndex(sec)) {   // "Index", and under it "A": this is its first word
     const own = sec.leadingHeadings.findIndex((t) => INDEX_RE.test(cleanHeadingTitle(t))), from = own < 0 ? sec.leadingHeadings.findIndex((t) => t.trim().length <= 3) : own + 1;
-    sec.bodyItems = entriesOf([...(from < 0 ? [] : sec.leadingHeadings.splice(from)).map(asWord), ...sec.bodyItems]);
+    const words = from < 0 ? [] : sec.leadingHeadings.splice(from); if (words.length) sec.heads.splice(from);
+    sec.bodyItems = entriesOf([...words.map(asWord), ...sec.bodyItems]);
   }
   if (rawSections.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this EPUB.');
