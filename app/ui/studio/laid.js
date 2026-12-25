@@ -40,6 +40,12 @@ function lay(chapters, width, w) {
   chapters.forEach((c, i) => { const pages = pagesOf(c), long = pages.length * (w + gap) - gap; if (x) { x += apart - gap; if (long < width * .4 && x + long > width + .5) { x = 0; y += tall + down; } } pages.forEach((p, k) => { if (x + w > width + .5) { x = 0; y += tall + down; } out.push({ c, i, k, p, x, y }); x += w + gap; }); });
   return { all: out, w, tall, high: y + tall };
 }
+// A chapter's name in as many lines as there is room for above its words, broken between words where it can be.
+function named(g, name, width) {
+  const rows = [''], fits = (t) => g.measureText(t).width <= width;
+  for (let word of name.trim().split(/\s+/)) { const on = rows.at(-1) ? rows.at(-1) + ' ' + word : word; if (fits(on)) { rows[rows.length - 1] = on; continue; } if (rows.length === 3) break; while (word && !fits(word)) word = word.slice(0, -1); if (rows.at(-1)) rows.push(word); else rows[rows.length - 1] = word; }
+  return rows;
+}
 /** One size for all of them, so that long looks long: the largest with which the first fits the window whole, and the others do not go on for ever. */
 export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && lay(works[0], width, w).high <= room && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room * 2.6) return w; } return SIZES.at(-1) * u; }
 
@@ -64,7 +70,7 @@ export function laid(o) {
       g.globalAlpha = .1; g.fillStyle = ink; g.fillRect(x + 1, y + 1.5, w, tall); g.globalAlpha = 1; g.fillStyle = leaf; g.fillRect(x, y, w, tall); g.strokeStyle = edge; g.strokeRect(x + .5, y + .5, w - 1, tall - 1); g.fillStyle = ink;
       p.lines.forEach((l, i) => {
         if (!l) return; const top = y + head + i * pitch, a = x + side + (l.in || 0) * letter;
-        if (l.title) { const size = pitch * 2.7; g.globalAlpha = .95; if (size >= 5.5) { g.font = `${css.fontStyle} ${css.fontWeight} ${size}px ${css.fontFamily}`; let t = plain(l.title); while (t && g.measureText(t).width > w - 2 * side + 1) t = t.slice(0, -1); g.fillText(t, x + side, top + pitch * .8); } else g.fillRect(x + side, top, Math.min(w - 2 * side, plain(l.title).length * letter * 2), Math.max(1.2, pitch * 1.5)); return; }
+        if (l.title) { const size = pitch * 2.7; g.globalAlpha = .95; if (size >= 5.5) { g.font = `${css.fontStyle} ${css.fontWeight} ${size}px ${css.fontFamily}`; const rows = named(g, plain(l.title), w - 2 * side + 1); rows.forEach((t, k) => g.fillText(t, x + side, top + pitch * .8 - (rows.length - 1 - k) * size * 1.08)); } else g.fillRect(x + side, top, Math.min(w - 2 * side, plain(l.title).length * letter * 2), Math.max(1.2, pitch * 1.5)); return; }
         if (l.stars) { g.globalAlpha = .75; for (const k of [-1, 0, 1]) g.fillRect(x + w / 2 + k * w * .09 - thick / 2, top, Math.max(1, thick), Math.max(1, thick)); return; }
         if (l.picture) { g.globalAlpha = .28; g.fillRect(x + side, top, w - 2 * side, l.picture * pitch); return; }
         if (i % step && !l.head) return; g.globalAlpha = l.head ? .9 : .56; const high = l.head ? thick * 1.5 : thick;

@@ -117,7 +117,7 @@ html body.only-page .page.writing-page::before, html body.only-page .page.writin
 .begin-list { margin-top: var(--s-5); display: grid; } .begin-list a { display: flex; align-items: baseline; gap: var(--s-3); padding: var(--s-3) var(--s-2); margin-inline: calc(-1 * var(--s-2)); color: var(--ink); text-decoration: none; border-top: 1px solid var(--rule); } .begin-list a:hover { background: var(--wash-1); } .begin-name { flex: 1; font-family: var(--f-text); font-size: var(--t-4); line-height: var(--l-4); } .begin-n { font-size: var(--t-2); color: var(--ink-soft); font-variant-numeric: oldstyle-nums; }
 /* Those you have, laid out on the table in pages. */
 .desk-begin.full { justify-items: stretch; padding: var(--s-5) var(--edge, 52px) var(--s-5); } .full .begin-in { width: 100%; }
-.full .begin-list { margin-top: var(--s-4); gap: var(--s-4); } .begin-ms { min-width: 0; } .begin-row { display: flex; align-items: baseline; gap: var(--s-4); padding-bottom: var(--s-2); }
+.full .begin-list { margin-top: var(--s-4); gap: var(--s-5); } .begin-ms { min-width: 0; } .begin-row { display: flex; align-items: baseline; gap: var(--s-4); padding-bottom: var(--s-2); }
 .begin-list .begin-row a { display: block; min-width: 0; padding: 0; margin: 0; border: 0; } .begin-row a:hover { background: none; } .begin-row a:hover .begin-name { box-shadow: 0 1px 0 var(--accent); }
 .begin-row .begin-name { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: 1.2; }
 .begin-on { flex: 1; min-width: 0; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-text); font-size: var(--t-2); color: var(--ink-soft); }
