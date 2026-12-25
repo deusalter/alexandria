@@ -819,7 +819,7 @@ function formatUnseenLabel(markedMs, nowMs) {
   const marked = new Date(markedMs);
   const year = marked.getUTCFullYear();
   const month = MONTHS[marked.getUTCMonth()];
-  return year === new Date(nowMs).getUTCFullYear() ? `Marked in ${month}` : `Marked in ${month} ${year}`;
+  return year === new Date(nowMs).getFullYear() ? `Marked in ${month}` : `Marked in ${month} ${year}`;
 }
 
 function buildCorpusStats(activeMarks) {
