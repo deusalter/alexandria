@@ -97,7 +97,7 @@ function parseYearFromMeta(fmData, relPath, mtimeMs) {
   const dm = /\b(19\d{2}|20\d{2})-\d{2}-\d{2}\b/.exec(base);
   if (dm) return Number(dm[1]);
   if (Number.isFinite(mtimeMs) && mtimeMs > 0) {
-    const y = new Date(mtimeMs).getUTCFullYear();
+    const y = new Date(mtimeMs).getFullYear();
     if (y >= 1970 && y <= 2999) return y;
   }
   return null;

@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { parseFrontMatter } from './front-matter.mjs';
+import { entryTitle, parseFrontMatter } from './front-matter.mjs';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
-import { bare } from './bare.mjs';
+import { apart, bare } from './bare.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
@@ -4449,8 +4449,7 @@ export class ArchiveIndex extends EventEmitter {
     const slug = (dateMatch && dateMatch[2]) ? dateMatch[2] : slugify(typeof fm.title === 'string' ? fm.title : baseName, 'entry');
 
     const paragraphs = splitParagraphs(body);
-    const title = (typeof fm.title === 'string' && fm.title)
-      || (slug ? slug.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : `h-${date}`);
+    const title = entryTitle(fm, baseName);
     const links = Array.isArray(fm.links) ? fm.links : (typeof fm.links === 'string' ? [fm.links] : []);
     const motifs = Array.isArray(fm.motifs) ? fm.motifs : (typeof fm.motifs === 'string' ? [fm.motifs] : []);
     const turns = Array.isArray(fm.turns) ? fm.turns : null;
@@ -5608,10 +5607,7 @@ export class ArchiveIndex extends EventEmitter {
   searchTextsByName(rawQuery, { limit = 40 } = {}) {
     this._ensureOpen();
     const norm = (s) =>
-      bare(s)
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase();
+      apart(bare(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
     const words = norm(rawQuery).trim().split(/\s+/).filter(Boolean);
     if (words.length === 0) return [];
     const cap = Math.max(1, Math.min(100, Number(limit) || 40));
