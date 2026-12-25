@@ -39,19 +39,23 @@ function draw(art, things, w, h, edge, u) {
   };
 }
 
+const seen = new WeakSet(); // the room may be drawn again around a page that stays
 /** Shows the wall beside the list of the trash that is open. */
 export function bare(page) {
-  const leaf = page.querySelector('.nt-leaf'), side = page.querySelector('.nt-side'); if (!leaf || !side) return;
+  const leaf = page.querySelector('.nt-leaf'), side = page.querySelector('.nt-side'); if (!leaf || !side || seen.has(page)) return; seen.add(page);
   const art = kit.h('div', { class: 'z-bare', 'aria-hidden': 'true' }); let things = null, drawn = '', mark = () => {};
   const rows = () => [...leaf.querySelectorAll('.tr-row')], point = () => mark(rows().findIndex((r) => r.matches(':hover') || r.querySelector(':focus-visible')));
   const show = () => { const w = side.clientWidth && art.clientWidth, h = art.clientHeight, key = w + ' ' + h; if (!things || !w || h < 80 || key === drawn) return; drawn = key; mark = draw(art, things, w, h, w - side.clientWidth, kit.scale); point(); };
+  // Each row says what it is and where it was. When and whether it is a folder has to be asked for, and may be newer than the list: a place belongs to its own row, or there is no wall.
+  const said = (r) => [r.querySelector('b')?.textContent, r.querySelector('.fp-in > span')?.textContent || ''].join('\n'), stem = (p) => p.split('/').pop().replace(/\.(md|markdown|txt)$/i, '');
   const look = async () => {
-    const [notes, sheets] = await Promise.all(['notes', 'templates'].map((x) => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
-    const all = [...notes.items.map((t) => ({ id: t.id, isDir: !!t.isDir, at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })), ...sheets.items.map((t) => ({ id: t.id, isDir: false, at: t.trashedAt }))].sort((a, b) => b.at - a.at);
-    if (!art.isConnected || all.length !== rows().length) return; // something came or went meanwhile: the list does not show these
-    things = all; show();
+    const [notes, sheets] = await Promise.all(['notes', 'templates'].map((x) => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] })))), found = new Map(), keep = (key, t) => found.set(key, [...(found.get(key) || []), t]);
+    for (const t of notes.items) keep([t.title || stem(t.originalPath), t.originalPath.split('/').slice(0, -1).join(' › ')].join('\n'), { id: t.id, isDir: !!t.isDir, at: Date.parse(t.trashedAt) || +t.trashedAt || 0 });
+    for (const t of sheets.items) keep([t.title || t.name, 'Templates'].join('\n'), { id: t.id, isDir: false, at: t.trashedAt });
+    for (const of of found.values()) of.sort((a, b) => b.at - a.at);
+    const all = rows().map((r) => found.get(said(r))?.shift()); if (!page.isConnected || !all.length || !all.every(Boolean)) return;
+    things = all; side.append(art); new ResizeObserver(show).observe(side); show();
   };
-  side.append(art); new ResizeObserver(show).observe(side);
   for (const e of ['pointerover', 'pointerout', 'focusin', 'focusout']) leaf.addEventListener(e, () => requestAnimationFrame(point));
   if (rows().length) look(); else { const wait = new MutationObserver(() => { if (rows().length) { wait.disconnect(); look(); } }); wait.observe(leaf, { childList: true }); }
 }

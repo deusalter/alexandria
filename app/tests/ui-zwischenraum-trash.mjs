@@ -40,9 +40,18 @@ try {
     assert.deepEqual(await names(p), ['Mill', 'Reeds', 'Toll book', 'Weir']); const all = await places(p); assert.ok(all.every((a, i) => !i || a.left < all[i - 1].left)); assert.equal(await p.locator('.z-bare').count(), 1);
   });
   await p.context().close();
-  for (let i = 0; i < 70; i++) await throwAway(`Many ${i}.md`);
-  for (const [width, height] of [[1280, 800], [1920, 1080], [1280, 620]]) await runner.check(`seventy-four places lie apart, beside the list and inside the window, at ${width}×${height}`, async () => {
-    const q = await open({ width, height, light: 'night' }); await q.waitForSelector('.z-bare-place'); const all = await places(q), leaf = await q.locator('.nt-leaf').boundingBox(), wide = await q.evaluate(() => [document.documentElement.scrollWidth, document.querySelector('.nts').scrollWidth - document.querySelector('.nts').clientWidth]); assert.equal(all.length, 74);
+  await runner.check('a place belongs to its own row, also when the trash is another by the time the wall is asked for', async () => {
+    const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv); const q = await c.newPage(); let asked = 0, real; const load = async () => { asked = 0; await q.goto('about:blank'); await q.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=zwischenraum#human-memory/trash`); await q.waitForSelector('.tr-row'); };
+    let second = (items) => items; await q.route('**/api/notes/trash', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const got = await r.fetch(); real = await got.json(); await r.fulfill({ json: { items: ++asked === 1 ? real.items : second(real.items) } }); });
+    second = (items) => [{ id: 'tr-new', originalPath: 'Newer.md', isDir: false, trashedAt: new Date().toISOString(), title: 'Newer' }, ...items]; await load(); await q.waitForSelector('.z-bare-place');
+    assert.deepEqual(await q.locator('.z-bare-place').evaluateAll((all) => all.map((g) => g.dataset.id)), real.items.map((t) => t.id), 'one more: the others keep their rows');
+    second = (items) => [{ ...items[0], id: 'tr-other', originalPath: 'Other.md', title: 'Other' }, ...items.slice(1)]; await load(); await q.waitForLoadState('networkidle'); assert.equal(asked, 2); assert.equal(await q.locator('.z-bare').count(), 0, 'as many, but another');
+    await q.unroute('**/api/notes/trash'); asked = 0; await q.route('**/api/notes/trash', (r) => (++asked === 1 ? r.continue() : r.fulfill({ status: 500, json: { error: 'no' } }))); await load(); await q.waitForLoadState('networkidle'); assert.equal(asked, 2); assert.equal(await q.locator('.z-bare').count(), 0, 'nothing stays behind when it cannot be asked');
+    await c.close();
+  });
+  for (let i = 0; i < 70; i++) await throwAway(`Many ${i}.md`); fs.writeFileSync(path.join(dir, 'memory/notes/Mill plan.canvas'), '{"nodes":[],"edges":[]}'); await throwAway('Mill plan.canvas'); // a canvas is called by its whole name in the list
+  for (const [width, height] of [[1280, 800], [1920, 1080], [1280, 620]]) await runner.check(`seventy-five places lie apart, beside the list and inside the window, at ${width}×${height}`, async () => {
+    const q = await open({ width, height, light: 'night' }); await q.waitForSelector('.z-bare-place'); const all = await places(q), leaf = await q.locator('.nt-leaf').boundingBox(), wide = await q.evaluate(() => [document.documentElement.scrollWidth, document.querySelector('.nts').scrollWidth - document.querySelector('.nts').clientWidth]); assert.equal(all.length, 75);
     for (const a of all) assert.ok(a.x > leaf.x + leaf.width && a.right <= width && a.bottom <= height, JSON.stringify(a)); assert.deepEqual(wide, [width, 0]);
     for (const [i, a] of all.entries()) for (const b of all.slice(i + 1)) assert.ok(a.right <= b.x || b.right <= a.x || a.bottom <= b.y || b.bottom <= a.y, 'one lies on another');
     await q.context().close();
