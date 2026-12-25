@@ -16,7 +16,7 @@ import {
   resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
-import { noteWritten } from '../check/index.mjs';
+import { keepWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
@@ -93,8 +93,9 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const page = { relPath: body?.path, ref: body?.ref, versionId: body?.versionId };
-      const restore = () =>
+      const restore = (more = {}) =>
         restorePageVersion(archiveDir, {
+          ...more,
           ...page,
           mode: body?.mode || 'replace',
           expectedCurrentRev: body?.expectedCurrentRev,
@@ -106,13 +107,11 @@ export const routes = [
         const was = await getPageVersionDetail(archiveDir, page);
         const goes = body?.expectedCurrentRev === undefined || body.expectedCurrentRev === was.currentRev;
         if (goes && was.domain === 'annotations') await keepPrivateBack(archiveDir, was.currentText, was.text);
-        const done = await restore();
-        noteWritten(archiveDir).catch(() => {}); // the marks that are gone with it did not go by themselves, also when the app stops here
-        return done;
+        return restore({ noted: false });
       };
       let result;
       try {
-        result = await ((await resolveRefToArchivePath(archiveDir, page)).toLowerCase().startsWith('notes/') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks) : restore());
+        result = await ((await resolveRefToArchivePath(archiveDir, page)).toLowerCase().startsWith('notes/') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks).finally(() => keepWritten(archiveDir).catch(() => {})) /* the marks that are gone with it did not go by themselves, also when the app stops here */ : restore());
       } catch (err) {
         if (err && err.statusCode === 409 && 'currentRev' in err) {
           sendJson(res, 409, { error: err.message, currentRev: err.currentRev });

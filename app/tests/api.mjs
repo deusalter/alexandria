@@ -388,6 +388,22 @@ async function run() {
       await apiJson(srv, 'DELETE', `/api/annotations/${next.id}`);
     });
 
+    // A window sends a new note and is gone before the answer comes, and another window rewrites the note. What the first one
+    // left is sent again when a book is opened next.
+    await check('a note rewritten since its first save keeps its words when that save is sent again', async () => {
+      const body = { textId: annotation1.textId, block: annotation1.target, start: 0, end: 4, quote: 'Once', kind: 'note', key: 'w1 left behind' };
+      const post = async (note) => (await apiJson(srv, 'POST', '/api/annotations', { ...body, note })).json.annotation;
+      const first = await post('I think');
+      const { json } = await apiJson(srv, 'PATCH', `/api/annotations/${first.id}`, { note: 'Rewritten in the second window', rev: first.rev });
+      const mine = 'I think the tide had turned', again = await post(mine);
+      const notes = (await apiJson(srv, 'GET', '/api/corpus.json')).json.annotations;
+      assert.equal(notes.find((x) => x.id === first.id).note, 'Rewritten in the second window');
+      assert.notEqual(again.id, json.annotation.id, 'what was left behind is a note of its own');
+      assert.equal(notes.find((x) => x.id === again.id).note, mine);
+      assert.equal((await post(mine)).id, again.id, 'and that one is not made twice');
+      for (const x of [first, again]) await apiJson(srv, 'DELETE', `/api/annotations/${x.id}`);
+    });
+
     // 7. PATCH /api/annotations/:id
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');

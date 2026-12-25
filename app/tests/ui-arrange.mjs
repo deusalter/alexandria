@@ -262,7 +262,7 @@ try {
         document.documentElement.style.getPropertyValue('--text-size')
       );
 
-      await openAskAndSubmit(page, '@claude make the text size bigger and edit this paragraph');
+      await openAskAndSubmit(page, '@claude make the text size bigger');
 
       await page.waitForSelector('.live-arrange-card .live-arrange-counts', { timeout: 6000 });
       const countsLoc = page.locator('.live-arrange-card .live-arrange-counts');
@@ -440,8 +440,8 @@ try {
     }
   });
 
-  // 5. Ordinary literary question in Reader still goes to /api/summon (not /api/arrange)
-  await runner.check('ordinary literary question in Reader routes to /api/summon and not /api/arrange', async () => {
+  // 5. A question in the Reader goes to /api/summon, and so does a sentence that only names a quiet or a day (not /api/arrange)
+  await runner.check('what is no order routes to /api/summon in the Reader and not to /api/arrange', async () => {
     let summonCalls = 0;
     let arrangeCalls = 0;
 
@@ -485,23 +485,35 @@ try {
     });
 
     try {
-      await page.goto(readerUrl, { waitUntil: 'load' });
-      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+      for (const [i, say] of ['What is cut into stone here?', 'The quiet in this chapter frightens me', 'Can you give me more background on the author?'].entries()) {
+        await page.goto('about:blank');
+        await page.goto(readerUrl, { waitUntil: 'load' });
+        await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
-      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+        await openAskAndSubmit(page, '@claude ' + say);
 
-      await page.waitForFunction(
-        () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
-        undefined,
-        { timeout: 6000 }
-      );
+        await page.waitForFunction(
+          () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
+          undefined,
+          { timeout: 6000 }
+        );
 
-      if (summonCalls !== 1) throw new Error(`Expected 1 /api/summon call, got ${summonCalls}`);
-      if (arrangeCalls !== 0) throw new Error(`Expected 0 /api/arrange calls, got ${arrangeCalls}`);
+        if (summonCalls !== i + 1) throw new Error(`${say}: expected ${i + 1} /api/summon calls, got ${summonCalls}`);
+        if (arrangeCalls !== 0) throw new Error(`${say}: expected 0 /api/arrange calls, got ${arrangeCalls}`);
+      }
     } finally {
       await page.unroute('**/api/summon');
       await page.unroute('**/api/arrange');
     }
+  });
+
+  // Which is which, in many sentences: tests/orders.mjs. Here only that the page asks it, with its own themes.
+  await runner.check('the page knows an order from a question, and its themes by their names', async () => {
+    const got = await page.evaluate(async () => {
+      const { shouldArrange } = await import('/ui/js/arrange.js');
+      return ['Switch to Fair Sheet', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
+    });
+    if (JSON.stringify(got) !== '[true,false,true,false]') throw new Error('taken for the other: ' + got);
   });
 
   // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back

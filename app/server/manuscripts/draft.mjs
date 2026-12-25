@@ -25,6 +25,7 @@ import {
   formatChapterId,
   formatChapterKey,
   hashBytes,
+  isManuscriptId,
   isSameFileName,
   listDirSafe,
   lastNumberIn,
@@ -47,6 +48,7 @@ import {
 } from './trash.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
+import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import {
   createVersionSnapshot,
   deriveOrderFromMeta,
@@ -373,10 +375,13 @@ async function shownBeside(archiveDir, msId, meta, besides = null) {
  * `shown` are files of yours that the draft shows so far without their being in `manuscript.json`, `chapters` those that stand
  * there now. When one of these has the number of such a file, or the one its name begins with, the file would be taken for what
  * an interrupted save left, and not be shown any more. Then all of them are listed, each with its number, or the next free one.
+ * What the app itself kept from Obsidian is not yours to list, nor another computer's version of a chapter that is there again:
+ * both are shown beside their chapter, and the first as a chapter while that is gone.
  */
 function listYours(msId, shown, chapters, nextN) {
   const taken = new Set(chapters.map((c) => Number(c?.n)).filter(Number.isInteger));
-  const rest = shown.filter((u) => !chapters.some((c) => typeof c?.file === 'string' && isSameFileName(c.file, u.file)));
+  const files = chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f), names = [...files, ...shown.map((u) => u.file)];
+  const rest = shown.filter((u) => !files.some((f) => isSameFileName(f, u.file)) && !isKeptFromObsidian(u.file) && copyOfChapter(u.file, names) === null);
   if (!rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
   let next = Math.max(nextN, ...rest.map((u) => (taken.has(u.n) ? 0 : u.n + 1)));
   const yours = rest.map((u) => {
@@ -530,8 +535,12 @@ async function buildDraftResponse(archiveDir, msId) {
   return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
-async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
-  if (isObsidianImportRunning(archiveDir)) return;
+/**
+ * Give the chapters of a draft the names that an import from Obsidian had for them when it was cut off. Until then the
+ * words of such a chapter are in a file that nothing else reads: not an export, a backup, a kept day or the search.
+ */
+export async function finishRenames(archiveDir, msId) {
+  if (!isManuscriptId(msId) || isObsidianImportRunning(archiveDir)) return;
   const msDir = manuscriptDir(archiveDir, msId);
   const planPath = safeResolve(msDir, '.reorg-plan.json');
   const exists = await fs.stat(planPath).catch(() => null);
@@ -542,12 +551,19 @@ async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
   });
 }
 
+/** The same for every draft, when the app starts. One that a locked file holds up is tried again when it is opened. */
+export async function finishAllRenames(archiveDir) {
+  for (const entry of await listDirSafe(safeResolve(archiveDir, 'manuscripts'))) {
+    if (entry.isDirectory()) await finishRenames(archiveDir, entry.name).catch(() => {});
+  }
+}
+
 /**
  * GET /api/manuscripts/:id/draft
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
-  await recoverManuscriptReorgIfIdle(archiveDir, msId);
+  await finishRenames(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 
