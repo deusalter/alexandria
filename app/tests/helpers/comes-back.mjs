@@ -46,7 +46,7 @@ export async function comesBackIn(...names) {
     const lanes = {
       'Books and Settings': [['A book’s details', `#library/${works[0]}/details`], ['The classics', '#library/classics'], ['Reader', (app, n) => app.go(`#reader/${works[n % 3]}`)], ['Settings', '#settings'], ['Settings, archive', '#settings/archive'], ['Settings, keys', '#settings/keys']],
       'Writing': [['Studio', `#studio/${ms}`], ['Export', `#export/${ms}`], ['Questions', `#questions/${ms}`], ['Sources', '#sources'], ['Your draft', '#bring-in'], ['Earlier days', '#days'], ['Discoveries', '#discovery']],
-      'Notes, Ask and Search': [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['Agents’ memory', '#agent-memory'], ['The morning page', '#morning'],
+      'Notes, Ask and Search': [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['The morning page', '#morning'],
         ['Ask', async ({ page }) => { await page.keyboard.press('@'); await page.locator('.dlg').first().waitFor(); await page.keyboard.press('Escape'); }],
         ['Search', async (app) => { await app.page.keyboard.press('/'); await app.page.waitForFunction(() => document.activeElement?.matches('input')); await app.page.keyboard.type('sea'); await app.quiet('Search', drawn); await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape'); }]],
       'The Graph and every theme': [

@@ -479,7 +479,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'memory' && parts[1] === 'agents' && parts.length >= 3) {
-    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: `#agent-memory/${encodeURIComponent(parts[2])}` };
+    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
     const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
@@ -776,7 +776,7 @@ function wordPages(files) {
     if (!f || !f.words || f.referenceOnly) continue;
     const base = path.posix.basename(String(f.path || '')).toLowerCase();
     const isPage =
-      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      ['note', 'memory', 'annotations', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
       (f.domain === 'manuscript' && base.endsWith('.md')) ||
       (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
     if (isPage) pages.set(f.path, f.sha256);
