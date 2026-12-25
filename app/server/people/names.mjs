@@ -107,12 +107,12 @@ function phrases(chapters) {
   for (const { words: t } of chapters) for (let i = 0; i < t.length; i++) {
     const w = t[i], n = t[i + 1]; if (!w.cap || w.caps) continue; const goes = !!n?.next && n.cap && !n.caps, titled = goes && TITLES.has(w.key) && !NOBODY.has(n.key) && !(nouns && common(n.key)), before = goes && BEFORE.has(w.key) && !!judge(n.key);
     let is = judge(w.key); if (is === 'risky' && w.begins && !(goes && judge(n.key) === 'yes')) is = ''; if (!is && !titled && !before) continue;
-    let j = i + 1; for (;;) {
-      const x = t[j]; if (!x?.next || x.caps) break; if (x.cap) { if (judge(x.key) || PLACE_WORDS.has(x.key) || (titled && j === i + 1) || ends(t[j - 1].key, x.key)) { j++; continue; } break; }
+    let j = i + 1, less = 0; for (;;) {   // less: how long the name would be without a word of every day at its end
+      const x = t[j]; if (!x?.next || x.caps) break; if (x.cap) { if (judge(x.key) || PLACE_WORDS.has(x.key) || (titled && j === i + 1)) { j++; continue; } if (ends(t[j - 1].key, x.key)) { less ||= j - i; j++; continue; } break; }
       if (!LINKS.has(x.key) || (x.key === 'of' && !OF_WHAT.has(t[j - 1].key))) break; let y = j + 1; if (t[y]?.next && !t[y].cap && (x.key === 'of' ? t[y].key === 'the' : LINKS.has(t[y].key))) y++; if (!(t[y]?.next && t[y].cap && !t[y].caps && judge(t[y].key))) break; j = y + 1;
     }
     const run = t.slice(i, j); if (run.length === 1 && (!is || BEFORE.has(w.key) || PLAIN.has(w.key))) continue;
-    const id = run.map((x) => x.key).join(' '), p = w.next ? t[i - 1] : null, pp = p?.next && A_WORD.has(p.key) ? t[i - 2] : null, end = run.at(-1), q = t[j]; let f = found.get(id); if (!f) found.set(id, f = { id, keys: run.map((x) => x.key), forms: new Map(), count: 0, person: 0, place: 0, there: 0, own: 0, who: 0, the: 0, said: 0 });
+    const id = run.map((x) => x.key).join(' '), p = w.next ? t[i - 1] : null, pp = p?.next && A_WORD.has(p.key) ? t[i - 2] : null, end = run.at(-1), q = t[j]; let f = found.get(id); if (!f) found.set(id, f = { id, short: less ? run.slice(0, less).map((x) => x.key).join(' ') : '', keys: run.map((x) => x.key), forms: new Map(), count: 0, person: 0, place: 0, there: 0, own: 0, who: 0, the: 0, said: 0 });
     const speaks = (p && SAID.has(p.key) ? 2 : 0) + (q?.next && !end.own && SAID.has(q.key) ? 1.5 : 0); f.count++; add(f.forms, run.map((x, k) => (k ? x.dot + ' ' : '') + x.word).join('')); if (p?.key === 'the') f.the++; if (end.own) f.own++; if (q?.next && !end.own && /^(?:who|whose|whom)$/.test(q.key)) f.who++; if (TO_BE_IN.has(pp ? pp.key : p?.key)) f.there++; if (SPOKE.has(pp ? pp.key : p?.key) || (q?.next && !end.own && SPOKE.has(q.key))) f.said++;
     f.person += speaks + (end.own ? .15 : 0) + (q?.comma && /^(?:who|whose|qui)$/.test(q.key) ? 2 : 0) + (p && /^(?:dear|poor|young|old|lieber|liebe|cher|chère|querido|caro)$/.test(p.key) ? 1.5 : 0); f.place += WHERE[p?.key] || (pp ? (WHERE[pp.key] || 0) * .6 : 0); i = j - 1;
   }
@@ -157,7 +157,7 @@ export function findNames(chapters) {
     const quoted = !geo && !main.known && !the && !sum('there') && (sum('own') / count > .12 || person >= .3);
     // The Pequod is somewhere to be; the Vicar speaks.
     const kind = TITLES.has(main.core) ? 'people' : the && !lead ? (spoken || sum('who') / count > .05 || (!main.known && !geo && (BEINGS.has(main.last) || OF_A_PEOPLE.test(main.last))) ? 'people' : 'places') : !quoted && place > person * 1.2 && place > .16 && (geo || main.known || sum('place') > 2.4) ? 'places' : 'people';
-    const entry = { kind, name: (the ? 'The ' : '') + written(main), also: g.filter((f) => f !== main).toSorted((a, b) => b.count - a.count).map(written), count }; names.push(entry); of.set(top, entry);
+    const entry = { kind, name: (the ? 'The ' : '') + written(main), also: g.filter((f) => f !== main).toSorted((a, b) => b.count - a.count).map(written), count, short: Object.fromEntries(g.filter((f) => f.short).map((f) => [f.id, f.short])) }; names.push(entry); of.set(top, entry);
   }
   return { names: names.sort((a, b) => b.count - a.count), perhaps: maybe.map((pair) => pair.map((f) => of.get(f)?.name)).filter(([a, b]) => a && b) };
 }
