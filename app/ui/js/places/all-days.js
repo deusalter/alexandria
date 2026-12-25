@@ -10,7 +10,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
 const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
@@ -23,8 +23,9 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
+  if (f.domain === 'words') return ['Words you looked up', ''];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }
@@ -49,8 +50,8 @@ async function standing(e, id, undo, began) {
   if (e.status === 409 && /privacy choices/.test(said)) return { says: 'What you keep from agents cannot be read, and they could see a private page of that day.' + same };
   return { says: 'It could not be brought back.' + same };
 }
-/** Pages of words can be read as they were; lists and settings of the app cannot. */
-const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+/** Pages of words can be read as they were, and your marks in a book; lists and settings of the app cannot. */
+const read = f => (/\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain)) || f.domain === 'annotations';
 
 export function mount(main, route, ctx) {
   const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });

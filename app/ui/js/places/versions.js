@@ -3,7 +3,7 @@
    goes to the archive's trash. */
 import { A, agentName, api, known, refresh } from '../archive.js';
 import { inside, none, same, when } from '../beside.js';
-import { on } from '../bus.js';
+import { afterYou, on } from '../bus.js';
 import { h } from '../dom.js';
 import { longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
@@ -28,6 +28,7 @@ export function mount(main, route, ctx) {
   main.append(page);
   let back = null; // from your hand to both
   let one = false, wrote = false; // it was settled elsewhere; you have written here
+  let asked = 0, waits = false; // the last question to the archive is the one that counts; the page follows when you let go of what you selected
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
   const says = v => h('div', { class: 'tw-who' }, h('b', null, v.by || (v === c.current ? 'This page' : 'The other')), h('span', null, when(v.mtime)));
@@ -45,7 +46,9 @@ export function mount(main, route, ctx) {
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
-      if (e.status === 404 && page.querySelector('.tw-hand') && !gone) { look(); toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000); }
+      const hand = page.querySelector('.tw-hand'), mine = [...written].filter(([k]) => k.startsWith(id + '\n')).at(-1)?.[1];
+      if (e.status === 404 && !hand && mine !== undefined && !gone) byHand(mine); // you had gone back to both
+      if (e.status === 404 && (hand || mine !== undefined) && !gone) { look(); toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000); }
       else if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
       else if (e.status === 409) { const mine = page.querySelector('.tw-hand')?.value; if (await read() && mine !== undefined) byHand(mine); toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
@@ -97,20 +100,28 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0);
   }
   /** One of the two was written elsewhere, or settled there. The page follows while you have taken nothing and written nothing. */
-  const yours = () => busy || gone || !!back || wrote || written.has(id + '\n' + together(parts, picks)) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand') || !(getSelection()?.isCollapsed ?? true);
+  const yours = () => busy || gone || !!back || wrote || written.has(id + '\n' + together(parts, picks)) || picks.some(p => p && (p.mine || p.theirs)) || !!page.querySelector('.tw-hand');
+  /** You have words selected: the page follows once you let them go. */
+  function selecting() {
+    if (getSelection()?.isCollapsed ?? true) return false;
+    if (!waits) { waits = true; afterYou(300, () => { waits = false; follow(); }); }
+    return true;
+  }
   async function follow() {
-    if (!c || yours()) return;
+    if (!c || yours() || selecting()) return;
+    const mine = ++asked;
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; } catch (e) { if (e.status !== 404) return; }
-    if (yours() || (one && !now) || (now && !one && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
-    const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], had = all().indexOf(document.activeElement), same = () => [...page.querySelectorAll('.tw-same')], opened = same().map(x => !x.querySelector('.tw-more'));
+    if (mine !== asked || yours() || selecting() || (one && !now) || (now && !one && JSON.stringify(now.rev) === JSON.stringify(c.rev))) return;
+    const top = page.querySelector('.tw')?.scrollTop || 0, all = () => [...page.querySelectorAll('button, .tw')], held = page.contains(document.activeElement), had = all().indexOf(document.activeElement), same = () => [...page.querySelectorAll('.tw-same')], opened = same().map(x => !x.querySelector('.tw-more'));
     show(now);
     if (same().length === opened.length) same().forEach((x, i) => opened[i] && x.querySelector('.tw-more')?.click());
     if (page.querySelector('.tw')) page.querySelector('.tw').scrollTop = top;
-    if (had >= 0) (all()[had] || page.querySelector('a, button'))?.focus({ preventScroll: true });
+    if (held) (all()[had] || page.querySelector('.tw[tabindex]') || page.querySelector('a, button'))?.focus({ preventScroll: true }); // never by itself to a button that decides something
   }
   const stops = [on('elsewhere', ({ own }) => own || follow()), on('archive:changed', follow)];
   async function read() {
+    asked++;
     let now = null;
     try { now = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }
     catch (e) {

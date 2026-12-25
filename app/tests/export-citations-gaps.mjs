@@ -226,6 +226,39 @@ try {
     });
     assert.equal((plainRepeated.citation.match(/Canto 3/g) || []).length, 1, `Repeated in plain citation: ${plainRepeated.citation}`);
     assert.ok(plainRepeated.citation.includes('The Gate of Hell'), `Title lost in plain citation: ${plainRepeated.citation}`);
+
+    // A name that only begins with its label's word is not cut in two.
+    for (const style of ['chicago', 'plain']) {
+      const preface = await formatPassageCitation(archiveDir, {
+        quote: 'Call me Ishmael.', author: 'Herman Melville', title: 'Moby-Dick',
+        chapterLabel: 'Preface', chapter: 'Preface to the Second Edition', style,
+      });
+      assert.ok(preface.citation.includes('Preface to the Second Edition'), `${style}: ${preface.citation}`);
+      assert.equal((preface.citation.match(/Preface/g) || []).length, 1, `${style}: ${preface.citation}`);
+    }
+  });
+
+  await check('Copy cited prints a date the book gives in words, as it gives it', async () => {
+    for (const yearLabel of ['c. 380 BC', 'c. 1854', '1850s']) {
+      for (const style of ['chicago-note-bibliography', 'apa']) {
+        const cited = await formatPassageCitation(archiveDir, { quote: 'Midway.', author: 'Plato', title: 'Phaedrus', yearLabel, style });
+        assert.ok(cited.citation.includes(yearLabel), `${style}: ${cited.citation}`);
+      }
+    }
+    // A year is kept beside such a date for sorting, as a starter book and Details keep it: the words still print.
+    for (const [year, yearLabel] of [[-370, 'c. 370 BC'], [1854, 'c. 1854'], [1850, '1850s']]) {
+      const cited = await formatPassageCitation(archiveDir, { quote: 'Midway.', author: 'Plato', title: 'Phaedrus', year, yearLabel, style: 'chicago-note-bibliography' });
+      assert.ok(cited.citation.includes(yearLabel), cited.citation);
+    }
+    // A shelf book that an essay cites by its id says it too.
+    const dir = path.join(archiveDir, 'books', 'w-undated');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id: 'w-undated', title: 'Old Tales', author: 'Clara Fenwick', year: 1854, yearLabel: 'c. 1854' }));
+    const { manuscript: m } = await createManuscript(archiveDir, { title: 'Undated', kind: 'essay' });
+    await saveManuscriptChapter(archiveDir, m.id, 1, { title: 'One', text: 'As told [@w-undated].' });
+    const out = await exportManuscriptMarkdown(archiveDir, m.id, { citationStyle: 'chicago-note-bibliography' });
+    const printed = out.buffer.toString('utf8');
+    assert.ok(printed.includes('c. 1854'), printed);
   });
 
   await check('Alias never overwrites a real id and a scholar record beats a shelf book differing only in case', async () => {

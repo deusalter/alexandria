@@ -4,6 +4,9 @@
 
 /* Unscoped menu swatch (contract requirement) */
 
+/* Bodoni draws + / × and − in hairlines, which vanish at the size of a label: these four come from the face you write in. */
+@font-face { font-family: "Legenda signs"; font-weight: 400 900; font-display: swap; src: url("/ui/fonts/alegreya/Alegreya-VF.woff2") format("woff2"); unicode-range: U+2B, U+2F, U+D7, U+2212; }
+
 /* ------------------------------------------------------------------ tokens: salt pan (day) */
 html[data-theme=legenda] {
   --ground: #F3F3EE;
@@ -36,7 +39,7 @@ html[data-theme=legenda] {
   --f-text: "Junicode", Georgia, serif;
   --f-you: "Alegreya", Georgia, serif;
   --f-display: "Bodoni Moda", Georgia, serif;
-  --f-label: "Bodoni Moda", Georgia, serif;
+  --f-label: "Legenda signs", "Bodoni Moda", Georgia, serif;
   --f-mono: "IBM Plex Mono", monospace;
   --f-claude: "IBM Plex Sans", sans-serif;
   --f-codex: "IBM Plex Mono", monospace;

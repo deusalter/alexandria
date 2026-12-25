@@ -1,10 +1,12 @@
 // A picture in a book, brought nearer. It leaves its place on the page and stands alone on the paper; pressed again it is
 // larger still, and follows the hand. What brought it takes it back: Escape, a press beside it, or Close.
+// The pictures of a manuscript come nearer in the same way (desk/pictures.js).
 import { h } from './set.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), AIR = 28;
 /** The picture at this place on the page, when there is more of it to see than the page shows (set.js says which). */
-export const plateAt = (el) => el?.closest?.('.plate img[role=button]') || null;
+const PLATES = '.plate img[role=button]';
+export const plateAt = (el) => el?.closest?.(PLATES) || null;
 
 // o: { host, scale(), onClose(from) }
 export function makePlate(o) {
@@ -31,9 +33,10 @@ export function makePlate(o) {
   const fly = (r) => lay(r.left - room.left, r.top - room.top, r.width / w);
 
   let from = null;
-  function show(img) {
-    if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn, kin = img.closest('.plate'), said = kin?.querySelector('figcaption')?.textContent || '';
-    pic.src = img.currentSrc || img.src; pic.alt = img.alt; el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = img.closest('[lang]')?.lang || '';
+  /** said, lang: its words, where they do not stand under it in the page as a book's do. */
+  function show(img, { said, lang } = {}) {
+    if (!img || own) return; own = img; from = document.activeElement; const mine = ++turn; said ??= img.closest('.plate')?.querySelector('figcaption')?.textContent || '';
+    pic.src = img.currentSrc || img.src; pic.alt = img.alt; el.setAttribute('aria-label', img.alt || said || 'Picture'); name.textContent = said; name.lang = lang || img.closest('[lang]')?.lang || '';
     el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
     img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
   }
@@ -61,9 +64,9 @@ export function makePlate(o) {
     return true;
   }
   /** The picture nearest to the middle of what is in sight. */
-  function inSight(scroller) {
+  function inSight(scroller, all = PLATES) {
     const s = scroller.getBoundingClientRect(), far = (r) => Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2);
-    return [...scroller.querySelectorAll('.plate img[role=button]')].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
+    return [...scroller.querySelectorAll(all)].map((img) => [img, img.getBoundingClientRect()]).filter(([, r]) => r.width && r.bottom > s.top + 20 && r.top < s.bottom - 20 && r.left >= s.left - 1 && r.right <= s.right + 1).sort((a, b) => far(a[1]) - far(b[1]))[0]?.[0] || null;
   }
   return { el, show, close, key, inSight, get open() { return !!own; }, destroy() { ro.disconnect(); el.remove(); } };
 }
