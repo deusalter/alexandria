@@ -104,6 +104,11 @@ await check('a running head too long for the page ends on a whole word', async (
   for (const head of heads) assert.equal(head.replace(/\d+$/, ''), 'knightsandsquires');
 });
 
+await check('a long title does not leave one word on its last line', async () => {
+  assert.ok(!pages.flat().some((l) => l.trim() === 'Mate'), 'not alone');
+  assert.ok(pages.flat().some((l) => /\S\s+Mate$/.test(l.trim())), 'with the words before it');
+});
+
 await check('no line begins with a dash', async () => {
   assert.deepEqual(pages.flat().filter((l) => l.trim().startsWith('\u2014')), []);
   assert.ok(pages.flat().some((l) => l.includes('\u2014')), 'the dashes are there');
