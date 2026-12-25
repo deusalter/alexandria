@@ -80,7 +80,7 @@
 /* The theme's own drawing of the book, on a shelf larger than this, brought down to it by the script. */
 .mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }
 .mn-plate > .page { position: absolute; left: 0; top: 0; width: max(170%, calc(560 * var(--u))); height: max(170%, calc(700 * var(--u))); transform-origin: 0 0; background: none; }
-.mn-plate > .page.library { box-sizing: border-box; padding: 0 var(--s-2); } /* a theme that blends its drawing into its paper needs paper past the edge of the shelf */
+.mn-plate .stand.live .st-stage > .st-book { transition: none; animation: none; } .mn-plate > .page.library { box-sizing: border-box; padding: 0 var(--s-2); } /* a theme that blends its drawing into its paper needs paper past the edge of the shelf */
 /* Its name stands beside it here, so the theme's own is left out where the picture can do without. */
 .mn-rest .mn-plate [data-name] { visibility: hidden; } .mn-plate [role=option]:has(> [data-picture]) { --pictured: yes; } @container style(--pictured: yes) { .mn-plate [role=option] > :not([data-picture]) { visibility: hidden; } }
 
@@ -125,21 +125,21 @@ html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow:
   .mn-stands { --stands: 1; } [data-lead=found] .mn-sheet { --wide: 1; } [data-books="2"] .mn-sheet { --arch: 1; } .mn-lead > :is(.mn-plate, .mn-tie) { display: block; }
   :is([data-lead=writing], [data-lead=question], [data-lead=found]) .mn-sheet { --g: var(--s-4); grid-template: minmax(calc(var(--least) * var(--u)), 1fr) max-content / repeat(12, minmax(0, 1fr)); column-gap: var(--g); }
   :is([data-lead=writing], [data-lead=question], [data-lead=found]) { & .mn-day { --tall: 148; grid-area: 1 / 10 / 2 / 13; align-self: start; margin: 0; z-index: 1; pointer-events: none; } & .mn-lead { grid-area: 1 / 1 / 2 / 10; margin: 0 0 var(--s-5); max-width: none; } & .mn-rest { grid-area: 2 / 1 / 3 / 13; gap: var(--s-5) var(--g); }
-    & .mn-rest .mn-reading { order: 9; flex: 0 0 calc(25% - .75 * var(--g)); display: block; } & .mn-rest .mn-plate { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-4)); height: var(--book); }
+    & .mn-rest .is-drawn { order: 9; flex: 0 0 calc(25% - .75 * var(--g)); display: block; } & .mn-rest .mn-plate { position: absolute; left: 0; right: 0; bottom: calc(100% + var(--s-4)); height: var(--book); }
   }
   :is([data-lead=writing], [data-lead=question])[data-side=l] .mn-lead { margin-right: var(--s-4); }
   :is([data-lead=writing], [data-lead=question])[data-side=r] { & .mn-day { grid-column: 1 / 4; } & .mn-lead { grid-column: 4 / 13; margin-left: 0; } }
   /* The book you are in has the column under the day, down to the foot of the page, its words under it. */
-  :is([data-lead=writing], [data-lead=question]) .mn-rest:has(> .mn-reading) { grid-column: 1 / 10; min-height: var(--s-4); & > .mn-reading { position: absolute; bottom: 0; left: calc(100% + var(--g)); width: calc((100% - 2 * var(--g)) / 3); height: var(--column); display: flex; flex-direction: column; gap: var(--s-3); } & .mn-plate { position: relative; inset: auto; flex: 1 1 0; width: 100%; height: auto; min-height: 0; } & .mn-text { flex: none; } }
-  :is([data-lead=writing], [data-lead=question])[data-side=r] .mn-rest:has(> .mn-reading) { grid-column: 4 / 13; & > .mn-reading { left: auto; right: calc(100% + var(--g)); } }
+  :is([data-lead=writing], [data-lead=question]) .mn-rest:has(> .is-drawn) { grid-column: 1 / 10; min-height: var(--s-4); & > .is-drawn { position: absolute; bottom: 0; left: calc(100% + var(--g)); width: calc((100% - 2 * var(--g)) / 3); height: var(--column); display: flex; flex-direction: column; gap: var(--s-3); } & .mn-plate { position: relative; inset: auto; flex: 1 1 0; width: 100%; height: auto; min-height: 0; } & .mn-text { flex: none; } }
+  :is([data-lead=writing], [data-lead=question])[data-side=r] .mn-rest:has(> .is-drawn) { grid-column: 4 / 13; & > .is-drawn { left: auto; right: calc(100% + var(--g)); } }
   /* Your sentence breaks off at the foot of the page: the book stands above it, and the rest beside the book. */
   [data-lead=writing][data-side=r]:not([data-rest="0"]) { & .mn-sheet { grid-template-rows: max-content minmax(calc(var(--least) * var(--u)), 1fr); } & .mn-day { grid-area: 1 / 10 / 2 / 13; } & .mn-lead { grid-area: 2 / 1 / 3 / 13; margin: var(--s-4) 0 0; }
     & .mn-rest { grid-area: 1 / 1 / 2 / 13; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: end; margin: 0; padding: 0 0 var(--s-5); min-height: calc(330 * var(--u)); }
     /* Beside a book the second of the others stands under the day. */
-    & .mn-rest > :not(.mn-ground) { grid-row: 1; } & .mn-rest:has(> .mn-reading) > :not(.mn-ground, .mn-reading) ~ :not(.mn-ground, .mn-reading) { margin-top: calc(172 * var(--u)); } & .mn-rest > .mn-reading { position: relative; inset: auto; width: auto; height: auto; grid-column: 1 / 3; align-self: stretch; display: flex; flex-direction: row; align-items: end; padding-left: calc(50% + var(--g) / 2); } & .mn-rest .mn-plate { position: absolute; inset: 0 calc(50% + var(--g) / 2) calc(-1 * var(--s-5)) 0; width: auto; } & .mn-rest > .mn-reading > .mn-text { flex: 1 1 0; }
+    & .mn-rest > :not(.mn-ground) { grid-row: 1; } & .mn-rest:has(> .is-drawn) > :not(.mn-ground, .is-drawn) ~ :not(.mn-ground, .is-drawn) { margin-top: calc(172 * var(--u)); } & .mn-rest > .is-drawn { position: relative; inset: auto; width: auto; height: auto; grid-column: 1 / 3; align-self: stretch; display: flex; flex-direction: row; align-items: end; padding-left: calc(50% + var(--g) / 2); } & .mn-rest .mn-plate { position: absolute; inset: 0 calc(50% + var(--g) / 2) calc(-1 * var(--s-5)) 0; width: auto; } & .mn-rest > .is-drawn > .mn-text { flex: 1 1 0; }
     /* A find that is the second needs more than one column there: it has two, and the first stands under the book's words. */
-    & .mn-rest:has(> .mn-reading):has(> :not(.mn-ground, .mn-reading) ~ .mn-found) { grid-template-rows: minmax(min-content, 1fr) auto; row-gap: var(--s-4); & > .mn-found { grid-area: 1 / 3 / 3 / 5; } & > :not(.mn-ground, .mn-reading, .mn-found) { grid-area: 2 / 2 / 3 / 3; }
-      & > .mn-reading { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid; & > .mn-text { grid-row: 1; align-self: end; } } }
+    & .mn-rest:has(> .is-drawn):has(> :not(.mn-ground, .is-drawn) ~ .mn-found) { grid-template-rows: minmax(min-content, 1fr) auto; row-gap: var(--s-4); & > .mn-found { grid-area: 1 / 3 / 3 / 5; } & > :not(.mn-ground, .is-drawn, .mn-found) { grid-area: 2 / 2 / 3 / 3; position: relative; z-index: 1; }
+      & > .is-drawn { grid-row: 1 / 3; display: grid; grid-template-rows: subgrid; & > .mn-text { grid-row: 1; align-self: end; } } }
   }
   [data-lead=found] { & .mn-lead > .mn-end.mn-end { font-size: var(--t-4); line-height: 1.42; } & .mn-lead > .mn-thought.mn-thought .mn-fit { font-size: calc(var(--fit, 30) * 1px); line-height: 1.24; text-wrap: balance; } }
   /* One book, or none: the thought in nine columns, one passage before and one after it, and the book on the line under the day. */
@@ -149,8 +149,8 @@ html .mn-line:is(:focus, :focus-visible) { outline: none !important; box-shadow:
   [data-lead=found][data-side=r]:not([data-books="2"]) { & .mn-day { grid-column: 1 / 4; } & .mn-lead { grid-column: 4 / 13; } & .mn-lead > .mn-plate { left: auto; right: calc(100% + var(--g)); } }
   [data-lead=found] .mn-rest .mn-plate { display: none; } /* only what it was found in is drawn */
   /* What you marked keeps its margin at the side, and the day stands over it. */
-  [data-lead=marked] { & .mn-sheet { grid-template: minmax(calc(var(--least) * var(--u)), 1fr) max-content / repeat(12, minmax(0, 1fr)); column-gap: var(--s-5); } & .mn-day { --tall: 148; grid-area: 1 / 10 / 2 / 13; align-self: start; margin: 0; } & .mn-leaf.mn-lead { grid-area: 1 / 1 / 2 / 13; margin: 0 0 var(--s-5); } & .mn-rest { grid-area: 2 / 1 / 3 / 13; } & .mn-lead > .mn-margin { padding-top: calc(172 * var(--u)); } }
-  [data-lead=marked][data-side=r] .mn-day { grid-column: 1 / 4; }
+  [data-lead=marked] { & .mn-sheet { grid-template: minmax(calc(var(--least) * var(--u)), 1fr) max-content / repeat(12, minmax(0, 1fr)); column-gap: var(--s-5); } & .mn-day { --tall: 148; grid-area: 1 / 10 / 2 / 13; align-self: start; margin: 0; } & .mn-leaf.mn-lead { grid-area: 1 / 1 / 2 / 13; margin: 0 0 var(--s-5); } & .mn-rest { grid-area: 2 / 1 / 3 / 13; } & .mn-lead > .mn-margin { padding-top: calc(172 * var(--u)); } & .is-grown .mn-lead > .mn-margin > .mn-line { max-height: 7.4em; } }
+  [data-lead=marked][data-side=l] .mn-day { margin-left: calc(var(--s-4) - var(--s-5)); } [data-lead=marked][data-side=r] .mn-day { grid-column: 1 / 4; }
   /* Two books, one at each side, and the thought between them. */
   [data-lead=found][data-books="2"] { & .mn-lead { grid-area: 1 / 1 / 2 / 13; grid-template: minmax(min-content, 1fr) auto / repeat(12, minmax(0, 1fr)); gap: var(--s-4) var(--g); margin: 0; --fit-most: 54; --fit-least: 22; }
     & .mn-lead > .mn-thought.mn-thought { grid-area: 1 / 4 / 2 / 10; align-self: center; padding: calc(76 * var(--u)) calc(34 * var(--u)) 0; text-align: center; } & .mn-lead > .mn-thought .mn-of { justify-content: center; }

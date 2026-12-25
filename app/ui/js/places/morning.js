@@ -37,7 +37,7 @@ function plate(work, stands = false) {
   // data-over says how far something of the book stands above it.
   el._draw = () => {
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);
-    new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true });
+    new MutationObserver((_, watch) => { if (!el.isConnected) watch.disconnect(); else el._settle(); }).observe(shelf, { childList: true, subtree: true, attributeFilter: ['style'] }); // drawn again, or set lower in more room
     el._settle();
   };
   el._place = () => { if (!el.clientWidth) return; if (el._drawn) el._settle(); else { el._drawn = true; el._draw(); } }; // one that is not shown is not drawn
@@ -213,7 +213,7 @@ export function mount(main, route, ctx) {
     let placed = () => {}, drawn = formOf(made.things[0]) === 'reading'; // one book is drawn on a page: another place in it, or in a second one, is only its words
     const bare = t => { const was = drawn; drawn ||= formOf(t) === 'reading'; return was; };
     const things = made.things.map((t, i) => {
-      const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t)));
+      const own = t.kind === 'marked', lead = i ? '' : ' mn-lead', it = h('a', { class: `mn-it mn-${formOf(t)}${own ? '' : lead}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + (own ? t.id : t.kind), 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, bare(t))); if (it.querySelector('.mn-plate')) it.classList.add('is-drawn');
       return own ? h('div', { class: 'mn-leaf' + lead, role: 'group', 'aria-label': t.name }, it, beside(t, !i, () => { if (sheet.isConnected) placed(); })) : it;
     });
     const [lead, ...rest] = things, book = made.things[0];
