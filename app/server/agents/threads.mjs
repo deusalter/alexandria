@@ -672,7 +672,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       for (const name of [ch.file, ...(Array.isArray(ch.formerFiles) ? ch.formerFiles : [])]) {
         if (typeof name === 'string' && name && nnOf(ch)) calls(name, nnOf(ch));
       }
-      const found = await findChapterFileOnDisk(msDir, ch, top).catch(() => null);
+      const found = await findChapterFileOnDisk(msDir, ch, top, declared).catch(() => null);
       if (!found) continue;
       numberOf.set(found.file, nnOf(ch) || found.file.replace(/\.md$/i, ''));
       calls(found.file, numberOf.get(found.file));

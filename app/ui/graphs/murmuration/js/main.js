@@ -890,8 +890,12 @@ function render() {
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
   if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
+  // The birds that only give a flock its body are nine in ten. A slow computer draws every second of them while the camera
+  // travels, and each weighs twice as much: the body stays as dark as it is. Not from near, where you see each of them.
+  const each = grain < 0.7 && rz < 3 ? 2 : 1, body = Math.ceil(totalFollowers / each);
+  gl.uniform4i(pBird.u.uBody, N, body, each, totalFollowers - body);
   gl.bindVertexArray(birdVAO);
-  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
+  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N + body + SB);
   gl.disable(gl.BLEND);
   // composite
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
