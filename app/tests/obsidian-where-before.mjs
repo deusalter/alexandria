@@ -42,13 +42,13 @@ try {
   const other = path.join(tmp, 'other');
   fs.renameSync(vault, path.join(tmp, 'first'));
   fs.mkdirSync(other);
-  for (const f of ['Rain.md', 'Slips/Thought.md', 'Slips/Another.md', 'Novel/map.png', 'Novel/Part one/01 Bell.md', 'Novel/Part one/02 Rope.md', 'Novel/Part one/03 Tide.md']) put(f);
+  for (const f of ['Papers/a.pdf', 'Papers/b.pdf', 'Papers/1.png', 'Papers/2.png', 'Papers/3.png', 'Life/Daily/2026-01-01.md', 'Life/Daily/2026-01-02.md', 'Rain.md', 'Slips/Thought.md', 'Slips/Another.md', 'Novel/map.png', 'Novel/Part one/01 Bell.md', 'Novel/Part one/02 Rope.md', 'Novel/Part one/03 Tide.md']) put(f);
   const archive2 = other, look2 = () => dryRunObsidianVault(archive2, { vaultPath: vault });
   fs.mkdirSync(archive2, { recursive: true });
-  await importObsidianVault(archive2, { vaultPath: vault, folders: [{ path: '', action: 'daybook' }, { path: 'Slips', action: 'notes' }, { path: 'Novel', action: 'manuscript' }] });
+  await importObsidianVault(archive2, { vaultPath: vault, folders: [{ path: '', action: 'daybook' }, { path: 'Slips', action: 'notes' }, { path: 'Papers', action: 'sources' }, { path: 'Life', action: 'notes' }, { path: 'Life/Daily', action: 'daybook' }, { path: 'Novel', action: 'manuscript' }] });
   for (const n of ['01 One', '02 Two', '03 Three', '04 Four']) put(`Slips/${n}.md`);
-  put('Novel/Part one/04 Lamp.md');
-  assert.deepEqual(to(await look2()), { '': 'daybook', Novel: 'manuscript', 'Novel/Part one': 'manuscript', Slips: 'notes' });
+  put('Novel/Part one/04 Lamp.md'); put('Papers/4.png'); put('Life/Idea.md');
+  assert.deepEqual(to(await look2()), { '': 'daybook', Life: 'notes', 'Life/Daily': 'daybook', Papers: 'sources', Novel: 'manuscript', 'Novel/Part one': 'manuscript', Slips: 'notes' });
   await closeNoteIndex(archive2);
   await closeArchiveIndex(archive2);
   console.log('PASS each folder is proposed where it went before, and a new one by what is in it');
