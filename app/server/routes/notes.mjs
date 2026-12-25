@@ -24,6 +24,7 @@ import {
   setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
+import { renamedInAsked } from '../team/asked.mjs';
 import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
@@ -193,6 +194,7 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
+      await renamedInAsked(archiveDir, result.moved.from, result.moved.to);
       sendJson(res, 200, result);
     },
   },
