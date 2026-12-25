@@ -5,6 +5,7 @@
    in the order it is heard: the claim, who made it, its passage, what the other says. */
 import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
+import { commandOf, heldKey, keyName } from '../commands.js';
 import { h } from '../dom.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
@@ -221,7 +222,7 @@ function one(page, id, chosenId, note) {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); reply(); }
     if (e.key === 'Escape') { e.preventDefault(); writing(false); }
-    e.stopPropagation(); // the keys of the page are not for somebody writing
+    if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation(); // the keys of the page are not for somebody writing; Ctrl K and those held with Alt are
   });
   function writing(yes) {
     isWriting = yes;
