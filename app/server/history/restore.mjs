@@ -15,6 +15,7 @@ import { httpError } from '../http.mjs';
 import { withExclusiveArchiveAccess } from '../archive-gate.mjs';
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { syncNoteIndex } from '../notes/index-db.mjs';
+import { pruneObsidianManifestPaths } from '../notes/obsidian-scan.mjs';
 import {
   HISTORY_DIR_NAME,
   assertValidSnapshotId,
@@ -35,6 +36,7 @@ import { asPutBack } from '../manuscripts/paths.mjs';
 const JOURNAL_RE = /^\.history-restore-in-progress-[0-9a-f]{12}\.json$/;
 export const HISTORY_RESTORE_REPORT_REL = '.alexandria/last-history-restore.json';
 const HISTORY_RESTORES_SUBDIR = 'restores';
+const LARGE_FILE_BYTES = 16 * 1024 * 1024;
 
 function normalizePosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
@@ -152,9 +154,23 @@ async function restoresElsewhere(archiveDir, ownPath) {
 const changedSince = Symbol('changed since');
 
 /** A last look before a file is replaced or taken away: throws `changedSince` if it is no longer `expectedSha`. */
+async function safeSha256File(absPath) {
+  let st;
+  try {
+    st = await fs.stat(absPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  if (!st.isFile()) return null;
+  if (st.size > LARGE_FILE_BYTES) return sha256FileStreaming(absPath);
+  const buf = await safeReadBuf(absPath);
+  return buf ? sha256Buf(buf) : null;
+}
+
 async function mustStillBe(abs, expectedSha) {
-  const buf = await safeReadBuf(abs);
-  if ((buf ? sha256Buf(buf) : null) === expectedSha) return;
+  const curSha = await safeSha256File(abs);
+  if (curSha === expectedSha) return;
   throw Object.assign(new Error('This file was changed by another program.'), { [changedSince]: true });
 }
 
@@ -392,10 +408,9 @@ export async function restoreArchiveToDay(
         );
         for (const rel of newerFiles) {
           if (!broughtBack.has(rel)) continue;
-          const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
-          const beforeSha = curBuf && sha256Buf(curBuf);
-          if (curBuf && beforeSha === broughtBack.get(rel)) toRemove.push({ path: rel, beforeSha });
-          else if (undo && curBuf) leftFiles.push(rel);
+          const beforeSha = await safeSha256File(safeResolve(base, ...rel.split('/')));
+          if (beforeSha && beforeSha === broughtBack.get(rel)) toRemove.push({ path: rel, beforeSha });
+          else if (undo && beforeSha) leftFiles.push(rel);
         }
         if (undo) {
           const wholeDrafts = await draftsToLeaveWhole(base, record, leftFiles);
@@ -407,8 +422,8 @@ export async function restoreArchiveToDay(
       } else {
         for (const rel of newerFiles) {
           if (rel.startsWith('books/')) continue; // A book is more than the files kept here: it stays.
-          const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
-          if (curBuf) toRemove.push({ path: rel, beforeSha: sha256Buf(curBuf) });
+          const beforeSha = await safeSha256File(safeResolve(base, ...rel.split('/')));
+          if (beforeSha) toRemove.push({ path: rel, beforeSha });
         }
       }
       const keptNewerFiles = newerFiles.length - toRemove.length;
@@ -535,8 +550,29 @@ export async function restoreArchiveToDay(
 
         // 5. Preserve all overwritten / removed current files into `.trash/pre-history-restore-.../`
         //    BEFORE changing a single live file, then advance journal to `swapping`.
+        const removeSet = new Set(removePlan);
         await eachAtOnce([...restorePlan, ...removePlan], async (item) => {
-          const curBuf = await safeReadBuf(safeResolve(base, ...item.path.split('/')));
+          const liveAbs = safeResolve(base, ...item.path.split('/'));
+          let st = null;
+          try {
+            st = await fs.stat(liveAbs);
+          } catch (err) {
+            if (!err || err.code !== 'ENOENT') throw err;
+          }
+          if (st && st.isFile() && st.size > LARGE_FILE_BYTES) {
+            const curSha = await sha256FileStreaming(liveAbs);
+            if (curSha !== item.beforeSha) {
+              item.changedMeanwhile = true;
+              return;
+            }
+            if (!removeSet.has(item)) {
+              const backupAbs = safeResolve(base, ...item.backupRel.split('/'));
+              await ensureDir(path.dirname(backupAbs));
+              await fs.copyFile(liveAbs, backupAbs);
+            }
+            return;
+          }
+          const curBuf = await safeReadBuf(liveAbs);
           if ((curBuf ? sha256Buf(curBuf) : null) !== item.beforeSha) {
             item.changedMeanwhile = true;
             return;
@@ -661,6 +697,10 @@ export async function restoreArchiveToDay(
       //    restore or the next start tidies up.
       try {
         await forgetRestoreRules(base, journal.rulesToForget);
+        const removedPaths = removePlan
+          .filter((x) => !x.changedMeanwhile)
+          .map((x) => x.path);
+        await pruneObsidianManifestPaths(base, removedPaths).catch(() => {});
         await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
         await fs.unlink(jPath).catch(() => {});
       } catch {
@@ -793,14 +833,41 @@ async function finishInterruptedRestore(base, current, jPath) {
       if (item.changedMeanwhile) return;
       const liveAbs = safeResolve(base, ...normalizePosix(item.path).split('/'));
       try {
-        const liveBuf = await safeReadBuf(liveAbs);
-        const liveSha = liveBuf ? sha256Buf(liveBuf) : null;
+        const liveSha = await safeSha256File(liveAbs);
         if (liveSha === item.beforeSha) return;
         if (liveSha && liveSha !== item.sha256) {
           left.add(item.path);
           return;
         }
         if (item.beforeSha) {
+          const aside = safeResolve(base, ...normalizePosix(item.backupRel).split('/'));
+          let asideStat = null;
+          try {
+            asideStat = await fs.stat(aside);
+          } catch (err) {
+            if (!err || err.code !== 'ENOENT') throw err;
+          }
+          if (asideStat && asideStat.isFile() && asideStat.size > LARGE_FILE_BYTES) {
+            const asideSha = await sha256FileStreaming(aside);
+            if (asideSha !== item.beforeSha) {
+              notPutBack.push(item.path);
+            } else {
+              await ensureDir(path.dirname(liveAbs));
+              let changed = false;
+              const beforeRename = () =>
+                mustStillBe(liveAbs, liveSha).catch((err) => {
+                  changed = Boolean(err[changedSince]);
+                  throw err;
+                });
+              try {
+                await renameWithRetry(aside, liveAbs, { beforeRename });
+              } catch (err) {
+                if (changed) left.add(item.path);
+                else throw err;
+              }
+            }
+            return;
+          }
           const before = await bytesBefore(base, current, item, checkpointFiles);
           if (!before) notPutBack.push(item.path);
           else if (!(await replaceIfStill(liveAbs, before, liveSha))) left.add(item.path);
@@ -858,6 +925,10 @@ async function finishInterruptedRestore(base, current, jPath) {
 
   // phase === 'committed' (all files were already written; finish cleanup in the new state).
   await forgetRestoreRules(base, Array.isArray(current.rulesToForget) ? current.rulesToForget : []);
+  const committedRemovedPaths = (Array.isArray(current.toRemove) ? current.toRemove : [])
+    .filter((x) => x && !x.changedMeanwhile && x.path)
+    .map((x) => x.path);
+  await pruneObsidianManifestPaths(base, committedRemovedPaths).catch(() => {});
   if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
   await fs.unlink(jPath).catch(() => {});
   await refreshLiveIndexes(base);
