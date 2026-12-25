@@ -321,16 +321,15 @@ try {
     for (const size of [{ width: 1920, height: 1080 }, was]) {
       await page.setViewportSize(size);
       await page.waitForFunction(w => innerWidth === w, size.width);
-      await page.waitForTimeout(400); // the graph is told
-      const [ends, foot] = await page.evaluate(() => {
+      const below = () => {
         const frame = document.querySelector('#graph-host iframe'),
           l = frame.contentDocument.getElementById('legend');
-        return [
-          frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom,
-          document.querySelector('.gfoot').getBoundingClientRect().top,
-        ];
+        return frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom - document.querySelector('.gfoot').getBoundingClientRect().top;
+      };
+      await page.waitForTimeout(400); // the graph is told
+      await page.waitForFunction(`(${below})() <= 0`).catch(async () => {
+        throw new Error(`at ${size.width} it ends ${Math.round(await page.evaluate(below))} px below the top of the line at the foot`);
       });
-      must(ends <= foot, `at ${size.width} it ends ${Math.round(ends - foot)} px below the top of the line at the foot`);
     }
     await key('Escape');
     await opens(false);
