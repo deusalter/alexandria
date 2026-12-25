@@ -54,7 +54,7 @@ const words = (id) => fs.readdirSync(path.join(archive, 'books', id, 'text')).so
 try {
   await check('they have their words, and the file itself is as it was', async () => {
     const report = await move();
-    assert.deepEqual([report.copied, report.errors, report.skipped], [6, [], []]);
+    assert.deepEqual([report.copied, report.unchanged, report.errors, report.skipped], [5, 1, [], []]);
     assert.match(words(at('Papers/Tides.pdf').workId), /Tides, first page.*Tides, second page/);
     assert.match(words(at('Papers/Letter.docx').workId), /The harbour lies open\. Nobody goes there now\./);
     for (const f of Object.keys(files)) assert.ok(fs.readFileSync(path.join(archive, at(f).destRelPath)).equals(Buffer.from(files[f])), f);
@@ -84,6 +84,22 @@ try {
     assert.equal((await dryRunObsidianVault(archive, { vaultPath: vault })).totals.changed, 0);
     const again = await move();
     assert.deepEqual([again.updated, again.unchanged, fs.readdirSync(path.join(archive, 'books')).length], [0, 6, 5]);
+  });
+  await check('a book that is here is not written again when its file comes by another way, and one of two that changes becomes a book of its own', async () => {
+    const id = at('Papers/Tides.pdf').workId, text = path.join(archive, 'books', id, 'text', '001.json'), doc = JSON.parse(fs.readFileSync(text, 'utf8'));
+    doc.blocks[0].text = 'Read off the page';
+    fs.writeFileSync(text, JSON.stringify(doc));
+    fs.mkdirSync(path.join(vault, 'Papers/Read'));
+    fs.renameSync(path.join(vault, 'Papers/Tides.pdf'), path.join(vault, 'Papers/Read/Tides.pdf'));
+    const moved = await move();
+    assert.deepEqual([moved.copied, moved.updated, moved.errors, at('Papers/Read/Tides.pdf').workId], [0, 0, [], id]);
+    assert.match(words(id), /Read off the page/);
+    fs.writeFileSync(path.join(vault, 'Papers/Read/Tides.pdf'), Buffer.concat([pdf(), Buffer.from('\n% changed')]));
+    await move();
+    assert.notEqual(at('Papers/Read/Tides.pdf').workId, id);
+    assert.match(words(id), /Read off the page/);
+    assert.match(words(at('Papers/Read/Tides.pdf').workId), /Tides, first page/);
+    assert.equal((await move()).unchanged, 6);
   });
 } finally {
   await closeNoteIndex(archive);

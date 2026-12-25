@@ -17,6 +17,7 @@ import {
 } from '../fs-atomic.mjs';
 import { importEpubBuffer } from '../epub.mjs';
 import { importBuffer } from '../import/index.mjs';
+import { findDuplicateWork } from '../import/works.mjs';
 import { mergePreservedUserMeta } from '../import/common.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
@@ -523,7 +524,7 @@ function computeAuthorSort(author) {
 function authorOf(data) {
   const said = [data?.author, data?.authors].map((x) => (Array.isArray(x) ? x : [x])
     .filter((name) => typeof name === 'string')
-    .map((name) => name.replace(/\[\[(?:[^\]|]*[|/])?([^\]|/]*)\]\]/g, '$1').trim())
+    .map((name) => name.replace(/\[\[(?:[^\]|]*[|/])?([^\]|/]*)\]\]/g, '$1').replace(/^\[+|\]+$|\.md$/g, '').trim())
     .filter(Boolean).join(' & '));
   return said.find(Boolean) || 'Unknown';
 }
@@ -2278,11 +2279,25 @@ export async function importObsidianVault(
       const epubSources = sourcesBucket.filter((x) => x.file.ext === '.epub' || read(x.file));
       const otherSources = sourcesBucket.filter((x) => !epubSources.includes(x));
       const unreadable = new Set(); // it was tried: the next move does not offer it again
-      const readSource = async ({ file, allowAgents }, buf, srcHash, cls) => {
-        const known = cls.prev?.workId && (await statIfExists(safeResolve(booksRoot, cls.prev.workId))) ? cls.prev.workId : null;
+      const readSource = async ({ file, allowAgents }, buf, srcHash, cls, wordless) => {
+        const mine = cls.prev?.workId;
+        // A book that stands for another file as well stays that one's when this file changes.
+        const shared = cls.prev?.shared || Object.entries(vaultEntry.files).some(([rel, e]) => rel !== file.relPath && mine && e?.workId === mine);
+        const known = mine && (wordless || !shared) && (await statIfExists(safeResolve(booksRoot, mine))) ? mine : null;
         let privItem = null;
+        const same = known ? null : (await findDuplicateWork(archiveDir, { sourceHash: srcHash }))?.match;
+        if (same) { // it is in the Library: nothing of that book is written again, with your marks in it and the words read off its pages
+          if (!allowAgents) {
+            privItem = { ref: same.id, kind: 'work', label: same.title, allowAgents: false };
+            await ensureEntityExclusions([privItem]);
+            entityPrivacyEntries.push(privItem);
+          }
+          unchanged += 1;
+          await journalFile(file.relPath, { action: 'sources', sourceSha256: srcHash, destRelPath: `books/${same.id}/source${file.ext}`, destSha256: srcHash, workId: same.id, shared: true, importedAt: new Date().toISOString() });
+          return;
+        }
         const { work } = await importBuffer(archiveDir, buf, file.name, {
-          ...(known ? { workIdOverride: known } : {}),
+          ...(known ? { workIdOverride: known } : { sourceIsNew: true }),
           onBeforeWrite: async (meta) => { // closed before anything of it is there
             meta.sourcePath = file.relPath;
             if (allowAgents) return;
@@ -2292,7 +2307,7 @@ export async function importObsidianVault(
         });
         if (privItem) entityPrivacyEntries.push(privItem);
         reservedWorkIds.add(work.id);
-        if (cls.status === 'new' || !known) copied += 1;
+        if (!known) copied += 1;
         else updated += 1;
         totalWords += (work.pages || 0) * 275;
         await journalFile(file.relPath, {
@@ -2303,7 +2318,7 @@ export async function importObsidianVault(
           workId: work.id,
           importedAt: new Date().toISOString(),
         });
-        if (!sourcesOut.some((x) => x.id === work.id)) sourcesOut.push({ id: work.id, title: work.title, path: file.relPath, format: file.ext.slice(1) });
+        sourcesOut.push({ id: work.id, title: work.title, path: file.relPath, format: file.ext.slice(1) });
       };
 
       const processOneEpubSource = async ({ file, allowAgents }) => {
@@ -2322,7 +2337,7 @@ export async function importObsidianVault(
             const wordless = await cameWithoutWords(archiveDir, file, cls);
             if (cls.status !== 'same' || wordless) {
               try {
-                return await readSource({ file, allowAgents }, buf, srcHash, cls);
+                return await readSource({ file, allowAgents }, buf, srcHash, cls, wordless);
               } catch (err) {
                 if (!(err?.statusCode >= 400 && err.statusCode < 500)) throw err;
                 if (wordless) await journalFile(file.relPath, { ...cls.prev, unreadable: true }); // it is not tried again, nor offered
@@ -2843,7 +2858,7 @@ export async function importObsidianVault(
               title,
               short: title,
               author,
-              authorSort: computeAuthorSort(author),
+              authorSort: computeAuthorSort(author.split(' & ')[0]),
               year: null,
               yearLabel: '',
               language: 'English',
