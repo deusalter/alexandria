@@ -211,8 +211,12 @@ export function grid(page) {
         src = page.src.slice(b.start, b.end);
       let { r, c, n } = cellAt(src, pos);
       if (x != null) {
-        const over = [...el.children[i].querySelector('table').rows[r && r - 1].cells].findIndex(td => x < td.getBoundingClientRect().right);
-        if (over >= 0 && over !== c) (c = over), (n = pos ? null : 0);
+        const off = td => {
+            const b = td.getBoundingClientRect();
+            return Math.max(b.left - x, x - b.right, 0);
+          },
+          over = [...el.children[i].querySelector('table').rows[r && r - 1].cells].reduce((a, td, k, all) => (off(td) < off(all[a]) ? k : a), 0); // whichever way the columns go
+        if (over !== c) (c = over), (n = pos ? null : 0);
       }
       go(i, r, c, n);
     },

@@ -136,12 +136,13 @@ kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
-  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', 'agent-memory': 'sig. 5', discovery: 'sig. 6', graph: 'sig. 7' },
+  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', discovery: 'sig. 5', graph: 'sig. 6' },
   outlines: true,
   swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2B3BD9', chips: ['#E9E9E3', '#2B3BD9', '#E03516'] },
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // A press sheet: every cover pulled in two inks, its title beside it.

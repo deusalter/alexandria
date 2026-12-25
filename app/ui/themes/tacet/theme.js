@@ -40,7 +40,6 @@ kit.registerTheme({
     reader: 'Score',
     studio: 'Your part',
     'human-memory': 'Line',
-    'agent-memory': 'Parts',
     discovery: 'Ties',
     graph: 'Full score',
   },
@@ -49,6 +48,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'In the Library every book is a note: higher the later it was written, filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The score: every book is a note, higher the later it was written and longer the more pages it has. It is filled
