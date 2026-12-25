@@ -376,7 +376,7 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head ~ p.first::first-line {
+html[data-theme=lucubration] .page.reader .column p.first::first-line {
   font-variant-caps: all-small-caps;
   letter-spacing: calc(.05em + var(--open-by, 0em));
 }

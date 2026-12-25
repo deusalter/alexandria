@@ -737,7 +737,7 @@ function drawn(b, src, ctx) {
       return front(text, ctx);
     case 'head': {
       const { level, words } = headOf(b, src);
-      return h('h' + Math.min(6, level + 1), { id: 'h-' + words.toLowerCase() }, inline(words, ctx));
+      return h('h' + Math.min(6, level + 1), { class: 'md-h', id: 'h-' + words.toLowerCase() }, inline(words, ctx));
     }
     case 'code': {
       const lines = text.split('\n'),
