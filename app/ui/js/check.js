@@ -14,8 +14,8 @@ const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN))
 export const writing = () => state.route?.surface === 'studio' || !!document.activeElement?.closest?.('textarea, input, [contenteditable]');
 
 // Said only for what can lose words: another empty file of the app's own waits to be seen, and so does a note that is no
-// longer in its folder, for you may well have taken it out yourself.
-const tells = i => (i.code !== 'gone' || !i.file.startsWith('memory/notes/')) && (i.code !== 'empty' || /^(memory|summons|manuscripts)\//.test(i.file));
+// longer in its folder, for you may well have taken it out yourself, or an earlier version, for the page is there.
+const tells = i => !i.file.startsWith('history/') && (i.code !== 'gone' || !i.file.startsWith('memory/notes/')) && (i.code !== 'empty' || /^(memory|summons|manuscripts)\//.test(i.file));
 
 /** Once you are no longer writing, and not while you go from one field to the next. */
 function afterwards() {

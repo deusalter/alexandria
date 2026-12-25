@@ -147,6 +147,35 @@ try {
     must((await said()) === 'Only this.\n\nAnd this.', JSON.stringify(await said()));
   });
 
+  await runner.check('Ctrl B, a word, Ctrl B: the word is bold and you go on plain', async () => {
+    const write = async keys => {
+      await lay('');
+      await page.click('.sheet-end');
+      for (const k of keys) await (k.startsWith('^') ? page.keyboard.press(k.slice(1)) : page.keyboard.type(k));
+      return said();
+    };
+    const b = '^Control+b', i = '^Control+i';
+    for (const [keys, is] of [
+      [['One ', b, 'two', b, ' three.'], 'One **two** three.'],
+      [['One ', b, 'two ', b, 'three.'], 'One **two** three.'],
+      [['One ', i, 'two', i, ', three.'], 'One *two*, three.'],
+      [['One ', b, i, 'two', i, b, ' three.'], 'One ***two*** three.'],
+      [['One ', b, 'two ', i, 'three', i, ' four', b, '.'], 'One **two *three* four**.'],
+      [['One ', b, b, 'two.'], 'One two.'],
+      [['One two', b, b], 'One two'],
+      [['One ', b, 'two', b, b, ' and three', b, '.'], 'One **two and three**.'],
+      [['One ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], 'One **two *three* four five**.'],
+      [['One ', b, 'two ', i, 'three', b, ' four'], 'One **two *three*** four'],
+    ]) {
+      const got = await write(keys);
+      must(got === is, `${keys.join(' ')}: ${JSON.stringify(got)} instead of ${JSON.stringify(is)}`);
+    }
+    await write(['One two', '^ArrowLeft', b]);
+    must((await said()) === 'One **two**', 'the word at the caret: ' + JSON.stringify(await said()));
+    await page.keyboard.press('Control+z');
+    must((await said()) === 'One two', 'not taken back in one step: ' + JSON.stringify(await said()));
+  });
+
   await runner.check('names are offered after [[', async () => {
     await lay('See ');
     await page.click('.sheet-end');
