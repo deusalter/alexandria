@@ -12,7 +12,7 @@ import { ownTime, pass } from './helpers/time.mjs';
 const only = process.argv[2]; // a word of the checks to run
 const { check: each, finish } = createRunner(), browser = await launchBrowser(), errors = [];
 
-await inLanes((name, fn) => (!only || name.includes(only) ? each(name, fn) : null), [/^Sources|citation|citing|quotations/, /^Questions|^the table/], async (check, after) => {
+const follows = async (check, after) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-follows-'));
   const put = (rel, words) => { const at = path.join(root, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
   put('manuscripts/ms-a/01.md', 'Reyes came down to the quay. Ines called to Reyes. “Where is Will?” said Ines. Will was asleep, and Reyes let Will sleep. Ines laughed at Reyes, and Will woke. [@yates]');
@@ -199,7 +199,11 @@ await inLanes((name, fn) => (!only || name.includes(only) ? each(name, fn) : nul
     put(`mornings/${day}.json`, JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'question', order: ['writing'], question: { text: 'Why does Ines laugh?', about: 'ms-a/01', words: 'Ines laughed at Reyes, and Will woke.' } }, why: '' }] }));
     await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?'); await p.locator('#stamp').getByText('Step back').click(); await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?', false); await p.close();
   });
-});
+};
+
+const wanted = (which) => (name, fn) => ((!only || name.includes(only)) && which(name) ? each(name, fn) : null), alone = (name) => /^the looks of the graph/.test(name);
+await inLanes(wanted((name) => !alone(name)), [/^Sources|citation|citing|quotations/, /^Questions|^the table/], follows);
+await inLanes(wanted(alone), [], follows); // where the processor draws, a graph leaves nothing to those beside it
 await each('no script failed', () => equal(errors, [], 'errors'));
 await browser.close();
 if (finish()) process.exitCode = 1;

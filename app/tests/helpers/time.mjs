@@ -28,8 +28,9 @@ export async function pass(page, ms, { held = false } = {}) {
   const answered = async () => {
     for (let any = true; any;) {
       await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
-      any = open.size > 0 && !(held && Date.now() > end);
-      if (any && Date.now() > end) throw new Error('never answered: ' + [...open].map((r) => r.url()).join(', '));
+      const late = Date.now() > end;
+      any = open.size > 0 && !(held && late);
+      if (any && late) throw new Error('never answered: ' + [...open].map((r) => r.url()).join(', '));
       if (any) await new Promise((r) => setTimeout(r, 20));
     }
   };
