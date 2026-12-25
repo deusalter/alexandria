@@ -61,7 +61,7 @@ const SECONDS = {
   'ui-graph-names': 255, 'ui-graph-pace': 80, 'ui-studio': 229, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 217, 'ui-reader-notes': 85,
   'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 130, 'ui-comes-back-c': 60, 'ui-comes-back-d': 90, 'ui-live-changes': 196, 'ui-library': 171, 'ui-graph-hosted-b': 165,
   'ui-pictures-again': 125, 'ui-frame': 135, 'ui-research-follows': 120, 'ui-desk-near': 117, 'ui-reader-page-a': 116, 'ui-graph-place': 115,
-  'ui-rearrange': 111, 'ui-morning': 109, 'ui-arrange': 108, 'ui-search': 107, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
+  'ui-rearrange': 111, 'ui-morning': 110, 'ui-morning-b': 130, 'ui-arrange': 108, 'ui-search': 107, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
   'ui-still-themes': 101, 'ui-still': 99, 'ui-calibre': 98, 'ui-cloisonne-names': 98, 'ui-composed-whose': 97, 'ui-comes-back-a': 60, 'ui-evening-by-ear': 93,
   'ui-graph-planet-routes': 93, 'ui-proposed': 93, 'ui-check-list': 88, 'ui-notes-kept': 82, 'ui-walk-graph': 82, 'ui-aloud': 81, 'ui-writing-stays': 81,
   'import-security': 80, 'ui-adding': 80, 'ui-ask': 79, 'ui-graph-years': 78, 'ui-said-library': 78, 'ui-reader-sentence': 41, 'ui-graph-words': 73,
