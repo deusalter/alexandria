@@ -62,11 +62,19 @@ export async function comesBackIn(...names) {
       const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
       assert.ok(words.length >= 200, `${words.length} words to search for`);
       const app = await openWatched(browser, srv, { named: false });
+      // Each is waited for: the page asks a moment after you type, and one typed over before that is never asked.
+      const search = async (word) => {
+        await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, word);
+        await app.page.waitForFunction(() => document.getElementById('hits').getAttribute('aria-busy') === 'false');
+        await app.quiet('Search', { rest: 40, moving: true });
+      };
       const left = await leaves(app, 'Forty searches', async (n) => {
         await app.page.keyboard.press('/');
         await app.page.waitForFunction(() => document.activeElement?.matches('input'));
-        // The same word last every time: what it found stays in the closed Search until the next one.
-        for (const word of [...words.slice(n * 40, n * 40 + 40), 'the']) { await app.page.evaluate((w) => { const f = document.activeElement; f.value = w; f.dispatchEvent(new Event('input', { bubbles: true })); }, word); await app.quiet('Search', { rest: 40, moving: true }); }
+        for (const word of words.slice(n * 40, n * 40 + 40)) await search(word);
+        // What the last forty found is kept on purpose, a few hundred kB, and some words find twice as much as others. So
+        // before each count the same forty are searched for, and what is kept is the same each time.
+        if (n > 1) for (const word of [...words.slice(0, 39), 'the']) await search(word);
         await app.quiet('Search');
         await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
       }, 3, 1);
