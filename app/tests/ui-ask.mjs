@@ -894,6 +894,7 @@ try {
     await page.waitForTimeout(760);
     await page.keyboard.press('@');
     await slip.waitFor();
+    await page.waitForFunction(() => document.querySelector('.book .asked')?.dataset.agent); // once the server has said who is here to answer
     await marked('claude', 'asked');
     await page.locator('.dl-who button', { hasText: /^Codex$/ }).click();
     await page.waitForFunction(() => document.querySelector('.book .asked').dataset.agent === 'codex');
