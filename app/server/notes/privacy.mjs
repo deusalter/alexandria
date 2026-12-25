@@ -439,6 +439,34 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   });
 }
 
+/**
+ * The chapters of a manuscript were numbered anew, and a rule names a chapter by its number: each goes along with its
+ * chapter. In one write: `moved` (the ref it had, in small letters → the one it has), `closed`, the chapters agents
+ * may not read (`[{ ref, label }]`), and `lift`, a rule that closed all of it only while this was done. A rule of a
+ * chapter that is gone stays as it is.
+ */
+export async function chaptersNumbered(archiveDir, { moved, closed = [], lift = null }) {
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    const now = (x) => {
+      const [, id, rest] = /^([^/]+\/[^/#:]+)(.*)$/s.exec(x.ref) || [];
+      const to = id && moved.get(id.toLowerCase());
+      return to ? { ...x, ref: to + rest } : x;
+    };
+    const once = (list) => list.filter((x, i) => list.findIndex((y) => y.ref.toLowerCase() === x.ref.toLowerCase()) === i);
+    const added = todayIso();
+    const shut = closed.map(({ ref, label }) => ({ ref, kind: 'chapter', label: label || ref, added }));
+    const names = new Set(shut.map((x) => x.ref.toLowerCase()));
+    const items = once([...doc.items.filter((x) => x.ref !== lift).map(now), ...shut]).sort((a, b) => a.ref.localeCompare(b.ref));
+    const allow = once(doc.allow.map(now)).filter((x) => !names.has(x.ref.toLowerCase()));
+    if (JSON.stringify([items, allow]) === JSON.stringify([doc.items, doc.allow])) return;
+    const next = { ...doc, version: 1, updated: new Date().toISOString(), items, allow };
+    if (!allow.length) delete next.allow;
+    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+    rulesChanged.emit('change', archiveDir);
+  });
+}
+
 /** The rules after a note or folder got another name: `{ items, allow }`, the same lists when none is about it. */
 export function movedRules({ items, allow }, fromRel, toRel, isFolder) {
   const swap = (ref, from, to) => (ref.toLowerCase().startsWith(from.toLowerCase()) ? to + ref.slice(from.length) : null);

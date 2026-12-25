@@ -1039,7 +1039,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
 
   // The folder of templates, unless you sent it, or a folder it is in, somewhere else in an earlier move. What goes for the
   // whole vault was not said of the templates.
-  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).filter((c) => c.action).map((c) => [c.path, c.action]));
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));

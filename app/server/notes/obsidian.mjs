@@ -22,7 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
-import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -1684,6 +1684,19 @@ export async function importObsidianVault(
         entityPrivacyEntries.push(msPriv);
       }
       if (isStopping()) continue;
+      // Agents may read a part of it, and which chapter has which number is known only at the end: until then all of it
+      // is closed. When the move breaks off in between it stays closed, for you to open.
+      const chapterRules = (await readPrivacyDoc(archiveDir)).items;
+      const closedMeanwhile =
+        (grp.closed.size > 0 || chapterRules.some((x) => x.ref.toLowerCase().startsWith(`${msId}/`.toLowerCase()))) &&
+        !chapterRules.some((x) => x.ref === msId)
+          ? msId
+          : null;
+      if (closedMeanwhile) {
+        await setEntityAgentAccess(archiveDir, [{ ref: msId, kind: 'manuscript', label: existingMeta?.title || msTitle, allowAgents: false }]);
+      }
+      const numberBefore = new Map(); // chapterEntry -> the ref it had until now
+      const toClose = new Set(); // the chapterEntries that agents may not read
 
       // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
       // so new chapters can NEVER overwrite existing/edited chapters or steal another chapter's metadata.
@@ -1802,12 +1815,6 @@ export async function importObsidianVault(
           }
           usedFilenames.add(destFile.toLowerCase());
           usedChapterIds.add(chId);
-          if (grp.allowAgents && grp.closed.has(ch.file)) {
-            // Agents may read other chapters of it. This one is closed before it is there.
-            const chPriv = { ref: chId, kind: 'chapter', label: ch.title, allowAgents: false };
-            await setEntityAgentAccess(archiveDir, [chPriv]);
-            entityPrivacyEntries.push(chPriv);
-          }
 
           const destRel = `manuscripts/${msId}/${destFile}`;
           const prevImportedTitle = cls.prev?.importedTitle ?? null;
@@ -1904,6 +1911,9 @@ export async function importObsidianVault(
             motifs: Array.isArray(prevChMeta?.motifs) ? prevChMeta.motifs : [],
           };
           chapterMetaEntries.push(entryObj);
+          const before = prevChMeta?.id || (existingChapters.some((c) => c?.id === cls.prev?.chapterId) ? null : cls.prev?.chapterId);
+          if (before) numberBefore.set(entryObj, before);
+          if (grp.allowAgents && grp.closed.has(ch.file)) toClose.add(entryObj);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
@@ -1921,6 +1931,7 @@ export async function importObsidianVault(
             delete vaultEntry.manuscriptsByFolder[ownerFolder];
           }
         }
+        if (closedMeanwhile) await chaptersNumbered(archiveDir, { moved: new Map(), lift: closedMeanwhile });
         continue;
       }
 
@@ -1965,6 +1976,7 @@ export async function importObsidianVault(
           words: diskWords,
         };
         chapterMetaEntries.push(preservedObj);
+        if (existingCh.id) numberBefore.set(preservedObj, existingCh.id);
         if (owner) {
           vaultChapterRelByEntry.set(preservedObj, { relPath: owner.relPath, manifestRecord: owner.rec });
         }
@@ -2200,6 +2212,9 @@ export async function importObsidianVault(
         ...(reorgId ? { lastReorgId: reorgId } : {}),
       };
       await atomicWriteJson(metaPath, nextMeta);
+      const closed = [...toClose].map((c) => ({ ref: c.id, label: c.title }));
+      await chaptersNumbered(archiveDir, { moved: new Map([...numberBefore].map(([c, was]) => [was.toLowerCase(), c.id])), closed, lift: closedMeanwhile });
+      entityPrivacyEntries.push(...closed.map((x) => ({ ...x, kind: 'chapter', allowAgents: false })));
       if (plannedRenames.length > 0) {
         await removeWithRetry(reorgPlanPath);
       }

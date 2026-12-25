@@ -28,7 +28,8 @@ export async function whatArrived(archiveDir) {
   const read = async (rel) => parseMarkdown(await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8'));
   const begins = async (rel) => {
     const text = await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8');
-    return extractOpening(text, parseMarkdown(text).frontMatter.bodyOffset, LONG);
+    const words = extractOpening(text, parseMarkdown(text).frontMatter.bodyOffset, LONG);
+    return readable(words) ? words : '';
   };
 
   const days = [];
@@ -38,23 +39,25 @@ export async function whatArrived(archiveDir) {
     try {
       const date = dayOf(await read(f.destRelPath), f.destRelPath);
       const words = await begins(f.destRelPath);
-      if (readable(words)) days.push({ id: f.memoryId, date, begins: words });
+      if (words) days.push({ id: f.memoryId, date, begins: words });
     } catch {
       // thrown away or moved since: the one before it stands here
     }
   }
 
   const json = async (...at) => JSON.parse(await fsp.readFile(safeResolve(archiveDir, ...at), 'utf8'));
-  /** The first few of what went to one place, one for each `by`, told by the first of its files that is still there. */
+  /** The first few of what went to one place, one for each `by`, told by the first of its files that is still there and has words. */
   const some = async (action, by, tell) => {
     const of = new Map();
     for (const f of came) if (f.action === action && by(f)) of.set(by(f), [...(of.get(by(f)) || []), f]);
     const one = async (files) => {
+      let wordless = null;
       for (const f of files.sort((a, b) => (a.chapterN || 0) - (b.chapterN || 0))) {
         const told = await tell(f).catch(() => null);
-        if (told) return told;
+        if (told?.begins) return told;
+        wordless ||= told;
       }
-      return null;
+      return wordless;
     };
     return (await Promise.all([...of.values()].map(one))).filter(Boolean).slice(0, 1 + LATEST);
   };
