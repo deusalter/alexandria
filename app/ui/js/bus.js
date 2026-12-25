@@ -6,8 +6,10 @@
                       anything is read again. changes: null when some were missed.
                       own: this window wrote it, though another may have in the same moment  { changes: [{ kind, action, id, relPath }], own? }
      archive:named    a chapter only its id was known of is here now                   { id }
+     notes:changed    this window wrote, moved or threw away a note                    { words? } words: neither its name nor its links
      errands          the list of errands was read                                     (errands:changed: one of them changed)
-     taken            what you took from an errand has changed
+     proposed         the notes agents proposed were read                              (proposed:changed: one of them changed)
+     taken            what you took from an agent has changed
      menu:shut        the menu that was open is closed                                 {}
      selection        you selected words on a page, or let them go                     { page, quote }
      check            the archive's check has something that needs you                 {}
@@ -26,6 +28,18 @@ export function emit(name, detail = {}) {
   for (const fn of [...(listeners.get(name) || [])]) {
     try { fn(detail); } catch (e) { console.error('[' + name + ']', e); }
   }
+}
+
+/** Calls fn a moment after something else wrote files of this kind (`TOLD_OF` in server/index-db.mjs), with this id when one
+    is given, or when some news was missed. Returns a function that stops it. */
+export function onFiles(kind, fn, id = null) {
+  let timer = null; // one saving often touches several files
+  const off = on('elsewhere', ({ changes, own }) => {
+    if (own || (changes && !changes.some(c => c.kind === kind && (id === null || !c.id || c.id === id)))) return;
+    clearTimeout(timer);
+    timer = setTimeout(fn, 200);
+  });
+  return () => { clearTimeout(timer); off(); };
 }
 
 // A press that is not over. The browser's own :active may stay behind when something was dragged, or a menu came up.
