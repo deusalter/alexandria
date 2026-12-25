@@ -63,6 +63,15 @@ await withArchiveIndex(archive, async (idx) => {
     assert.equal(new Set(got).size, got.length, 'a word came twice');
   });
 
+  await check('what is done in many small steps, as saving is, does not wait a turn for each', async () => {
+    let steps = 0, on = true, n = 0;
+    const stepping = (async () => { while (on) { await fs.stat(archive); steps += 1; } })();
+    await eachWord(idx, 'doc', () => { if (++n <= 300) slowly(1); });
+    on = false;
+    await stepping;
+    assert.ok(steps > 75, `${steps} steps in 300 ms of reading`);
+  });
+
   await check('two chapters opened together wait for one reading', async () => {
     const { prepare } = DatabaseSync.prototype;
     let read = 0;

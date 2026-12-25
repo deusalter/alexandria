@@ -1,7 +1,9 @@
 // The index's own words, in order, for whoever needs all of them. How often one stands is counted as it is read, and for
 // all the words of hundreds of books that takes a second or two: so it goes in short turns, and others are heard between them.
 
-const TURN = 20; // ms
+// A rest after each turn, and not only a place in the queue: a note is saved in dozens of small steps, and every one of
+// them would wait for a whole turn.
+const TURN = 12, REST = 4; // ms
 
 /** `each(word, count)` for every word. `of`: 'doc', in how many places it stands, or 'cnt', how often. */
 export async function eachWord(idx, of, each) {
@@ -17,6 +19,6 @@ export async function eachWord(idx, of, each) {
       after = term;
       if (performance.now() > until) { more = true; break; }
     }
-    if (more) await new Promise((go) => setImmediate(go));
+    if (more) await new Promise((go) => setTimeout(go, REST));
   }
 }
