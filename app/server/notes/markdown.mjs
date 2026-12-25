@@ -1742,6 +1742,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
       data: fm,
       startOffset: frontMatter.startOffset,
       endOffset: frontMatter.endOffset,
+      bodyOffset: frontMatter.bodyOffset,
     },
     aliases,
     tags: [...tagMap.values()],
