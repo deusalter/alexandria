@@ -29,7 +29,7 @@ function real(y, m, d) {
 }
 /** Words and numbers, without the days of the week and what stands between a day and its month. */
 const partsOf = s => (s.match(/\p{L}[\p{L}\p{M}]*|\d+/gu) || []).map(low).filter(w => /\d/.test(w) || names().months.has(w) || !(names().week.has(w) || /^(st|nd|rd|th|er|of|de|del|den|the|[年月日년월일])$/.test(w)));
-const monthOf = s => { const [a, b, more] = partsOf(s); return more ? 0 : (names().months.get(a) || (/^\d{1,2}$/.test(a || '') && (!b || names().months.get(b) === +a) ? +a : 0)); };
+const monthOf = s => { const [a, b, more] = partsOf(s); return more || (s.match(/[\p{L}\p{M}]+/gu) || []).some(w => !names().months.has(low(w))) ? 0 : (names().months.get(a) || (/^\d{1,2}$/.test(a || '') && (!b || names().months.get(b) === +a) ? +a : 0)); };
 
 /**
  * The days that a path without its ending can mean by its name: one, none, or two for 03-04-2026, where nothing says which
@@ -56,8 +56,8 @@ export function daysNamed(path, monthFirst = null) {
   }
   // A folder for the year and one for the month: 2026/03/01, 2026/03-March/1 Sunday, 2026-03/01.
   if (said.length !== 1 || !/^\d{1,2}$/.test(said[0]) || !way.length) return [];
-  m = /^(\d{4})[-_. ](\d\d?)(?:\D.*)?$/.exec(way.at(-1));
-  if (m) return some(real(m[1], m[2], said[0]));
+  m = /^(\d{4})[-_. ]+(\d\d?.*)$/.exec(way.at(-1));
+  if (m && monthOf(m[2])) return some(real(m[1], monthOf(m[2]), said[0]));
   return /^\d{4}$/.test(way.at(-2) || '') && monthOf(way.at(-1)) ? some(real(way.at(-2), monthOf(way.at(-1)), said[0])) : [];
 }
 

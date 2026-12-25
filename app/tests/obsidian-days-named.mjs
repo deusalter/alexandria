@@ -30,6 +30,7 @@ const DAYS = {
   'Compact/20240301.md': '2024-03-01', 'Compact/20240302.md': '2024-03-02', 'Compact/20240303.md': '2024-03-03',
   'Dots/01.03.2023.md': '2023-03-01', 'Dots/02.03.2023.md': '2023-03-02', 'Dots/28.03.2023.md': '2023-03-28',
   'American/03-04-2022.md': '2022-03-04', 'American/03-05-2022.md': '2022-03-05', 'American/03-25-2022.md': '2022-03-25',
+  'American dots/03.04.2018.md': '2018-03-04', 'American dots/03.05.2018.md': '2018-03-05', 'American dots/03.25.2018.md': '2018-03-25',
   'Words/March 1st, 2021.md': '2021-03-01', 'Words/Tuesday, 2 March 2021.md': '2021-03-02', 'Words/3. März 2021.md': '2021-03-03',
   'Diary/2020/01/05.md': '2020-01-05', 'Diary/2020/01/06.md': '2020-01-06', 'Diary/2020/01/07.md': '2020-01-07',
   'Set/19/050319.md': '2019-03-05', 'Set/19/060319.md': '2019-03-06', 'Set/19/070319.md': '2019-03-07',
@@ -51,9 +52,9 @@ const said = async () => (await dryRunObsidianVault(archive, { vaultPath: vault 
 
 try {
   await check('names in many hands and languages, and what is no day', () => {
-    const all = { '1er mars 2024': '2024-03-01', '1 de marzo de 2024': '2024-03-01', '2024_03_01': '2024-03-01', '2024年3月1日': '2024-03-01', 'Sat 2 Nov 2024': '2024-11-02', '2023/03-March/5 Sunday': '2023-03-05', '2023-03/05': '2023-03-05' };
+    const all = { '1er mars 2024': '2024-03-01', '1 de marzo de 2024': '2024-03-01', '2024_03_01': '2024-03-01', '2024年3月1日': '2024-03-01', 'Sat 2 Nov 2024': '2024-11-02', '2023/03-March/5 Sunday': '2023-03-05', '2023-03/05': '2023-03-05', '2023-03 March/05': '2023-03-05' };
     for (const [name, day] of Object.entries(all)) assert.deepEqual(daysNamed(name), [day], name);
-    for (const name of ['202403011530', 'Book 7', 'v1.2 notes', '12.12.12', '2024-02-31', '2025-W05', '2025-01', 'March 2024', '05', '1/2/3', '2023/01/01 Lamp', 'Version 1.2.2024']) assert.deepEqual(daysNamed(name), [], name);
+    for (const name of ['202403011530', 'Book 7', 'v1.2 notes', '12.12.12', '2024-02-31', '2025-W05', '2025-01', 'March 2024', '05', '1/2/3', '2023/01/01 Lamp', '2024-11 Novel/01', '2024/11 Novel/01', 'Version 1.2.2024']) assert.deepEqual(daysNamed(name), [], name);
     assert.deepEqual([daysNamed('03-04-2024'), daysNamed('03-04-2024', true)], [['2024-04-03', '2024-03-04'], ['2024-03-04']]);
     assert.equal(byFormat('YYYY/MM-MMMM/[on] dddd, MMMM Do')('2024/03-March/on Friday, March 1st'), '2024-03-01');
     assert.deepEqual(['Wednesday', 'Friday', 'Wednesday market', 'Th'].map((title) => calledOf({ title, date: '2026-12-23' })), ['', 'Friday', 'Wednesday market', 'Th']);

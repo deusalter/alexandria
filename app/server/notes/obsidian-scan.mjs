@@ -970,7 +970,7 @@ export async function nameDays(vaultPath, files) {
     }
     if (f.day) continue;
     const days = daysNamed(way);
-    if (days.length > 1) open.push([f, way]);
+    if (days.length && daysNamed(way, true)[0] !== daysNamed(way, false)[0]) open.push([f, way, days]);
     else if (days.length) {
       f.day = days[0];
       const [, first] = /^\D*(\d{1,2})\D+\d{1,2}\D+\d{4}\D*$/.exec(f.stem) || [];
@@ -978,9 +978,10 @@ export async function nameDays(vaultPath, files) {
       if (first && day !== month) for (const at of [f.folder, null]) seen.set(at, (seen.get(at) || new Set()).add(Number(first) === month));
     }
   }
-  for (const [f, way] of open) {
+  for (const [f, way, days] of open) {
     const order = [seen.get(f.folder), seen.get(null)].find((s) => s?.size === 1);
     if (order) f.day = daysNamed(way, [...order][0])[0];
+    else if (days.length === 1) f.day = days[0]; // with dots the day is first, unless the others say otherwise
   }
 }
 
