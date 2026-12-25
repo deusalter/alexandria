@@ -33,7 +33,7 @@ async function look() {
     const books = got.books.map(b => ({
       ...(b.state === 'here' && A.get(b.workId)) || {}, id: 'calibre-' + b.id, n: b.id, state: b.state, title: b.title, author: b.author || '', authorSort: b.authorSort || b.author || '', year: b.year, yearLabel: b.year ? String(b.year) : '',
       series: b.series || '', place: b.seriesIndex, spineColor: b.spineColor, heightMm: b.heightMm, tag: [...b.tags].sort((x, y) => often.get(y) - often.get(x))[0] || '', format: b.format, formats: b.availableFormats,
-      ...(b.state === 'here' ? { workId: b.workId } : { cover: b.cover ? { width: 2, height: 3, src: `/api/import/calibre/cover?folder=${encodeURIComponent(got.folder)}&id=${b.id}` } : null }),
+      ...(b.state === 'here' ? { workId: b.workId, fresh: b.newHighlights || 0 } : { cover: b.cover ? { width: 2, height: 3, src: `/api/import/calibre/cover?folder=${encodeURIComponent(got.folder)}&id=${b.id}` } : null }),
     }));
     store.set('calibre.folder', got.folder);
     Object.assign(mine, { folder: got.folder, books, out: new Set(), show: SHOWS.find(([, , is]) => books.some(is))[0], sort: 'author', came: true });
@@ -85,7 +85,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
   ].filter(([id]) => !['series', 'tag'].includes(id) || S.books.some(b => b[id])));
   const sort = orders[S.sort] ? S.sort : 'author', [, compare, groupOf] = orders[sort], shows = SHOWS.filter(([, , is]) => S.books.some(is));
   const all = () => S.books.filter(SHOWS.find(s => s[0] === S.show)[2]).sort(compare).map(b => ({ ...b, offered: b.state === 'ready' ? S.out.has(b.n) : odd(b) }));
-  const standing = all(), groups = groupsOf(standing, groupOf), ready = S.books.filter(b => b.state === 'ready'), choose = key => id => { S[key] = id; redraw({ keepScroll: false }); };
+  const standing = all(), groups = groupsOf(standing, groupOf), ready = S.books.filter(b => b.state === 'ready'), marked = S.books.filter(b => b.fresh), marks = marked.reduce((n, b) => n + b.fresh, 0), choose = key => id => { S[key] = id; redraw({ keepScroll: false }); };
 
   const line = addingLine(), [whole, none] = [['All', false], ['None', true]].map(([name, out]) => h('button', { type: 'button', class: 'word', onclick: () => leave(ready, out) }, name));
   const lead = h('div', { class: 'lib-lead' }, h('h1', null, pick('Which books', shows, S.show, choose('show')), ' ', pick('Order', Object.entries(orders).map(([id, [name]]) => [id, name]), sort, choose('sort'))),
@@ -109,7 +109,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     draw();
   }
   async function bring() {
-    const ids = ready.filter(b => !S.out.has(b.n)).map(b => b.n);
+    const ids = [...ready.filter(b => !S.out.has(b.n)), ...marked].map(b => b.n);
     if (S.going || !ids.length) return;
     S.going = true; held();
     try {
@@ -118,14 +118,14 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     } catch (e) { S.going = false; toast(e.message, 6000); again(); }
   }
   function held() {
-    const b = inHand(), n = ready.length - S.out.size, out = S.out.has(b.n), word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
+    const b = inHand(), n = ready.length - S.out.size, what = [n && count(n, 'book'), marks && count(marks, 'highlight')].filter(Boolean).join(' and '), out = S.out.has(b.n), word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
     const set = (sort === 'series' && b.series) || (sort === 'tag' && b.tag) ? groups.find(g => g.ids.includes(b.id)) : null, theirs = set && set.ids.length > 1 ? ctx.all.filter(x => set.ids.includes(x.id)) : null, gone = theirs && theirs.every(x => S.out.has(x.n));
     const at = document.activeElement, on = strip.contains(at) && [...strip.querySelectorAll('button')].indexOf(at);
     whole.setAttribute('aria-pressed', String(!S.out.size)); none.setAttribute('aria-pressed', String(!n));
     strip.replaceChildren(
-      h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, odd(b) ? why(b) : [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format].filter(Boolean).join(' · '))),
+      h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, odd(b) ? why(b) : [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format, b.fresh && count(b.fresh, 'new highlight')].filter(Boolean).join(' · '))),
       h('div', { class: 'lib-go' },
-        ready.length ? h('button', { type: 'button', class: 'primary', 'aria-disabled': n && !S.going ? null : 'true', onclick: bring }, S.going ? 'Bringing in…' : n ? `Bring in ${count(n, 'book')}` : 'Bring in') : null,
+        ready.length || marks ? h('button', { type: 'button', class: 'primary', 'aria-disabled': what && !S.going ? null : 'true', onclick: bring }, S.going ? 'Bringing in…' : what ? `Bring in ${what}` : 'Bring in') : null,
         h('div', { class: 'cal-words' }, theirs && b.state === 'ready' ? word((gone ? 'Bring in ' : 'Leave out ') + (sort === 'series' ? 'the series' : `all ${set.ids.length} here`), () => leave(theirs, !gone)) : null,
           b.state === 'here' ? word('Read', () => ctx.open(b.id)) : b.state === 'ready' ? word(out ? 'Bring it in' : 'Leave it out', () => leave([b], !out)) : null)));
     fitTitle(strip);

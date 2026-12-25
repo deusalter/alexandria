@@ -11,7 +11,8 @@ export function chooser(page) {
   const { el } = page,
     known = new WeakMap(); // the letters of a block, while it reads the same
   /* What stands above the page (its properties) is not chosen with the words. */
-  const first = () => (page.blocks[0]?.kind === 'front' ? 1 : 0);
+  const first = () => (page.blocks[0]?.kind === 'front' ? 1 : 0),
+    top = () => Math.min(first(), page.blocks.length - 1); // a note can be nothing but properties
   let writing = false; // you came here from writing, so letters are written and are not keys
 
   function maps(i) {
@@ -109,8 +110,8 @@ export function chooser(page) {
   function ends(r) {
     let a = placeOf(r.startContainer, r.startOffset);
     let z = placeOf(r.endContainer, r.endOffset, true);
-    if (z.i > a.i && z.first && (a.first || a.next || !a.L)) z = placeOf(el, z.i, true); // up to the beginning of the next one
     if (z.i > a.i && a.i < first()) a = { ...placeOf(el, first()), moved: true };
+    if (z.i > a.i && z.first && (a.first || a.next || !a.L)) z = placeOf(el, z.i, true); // up to the beginning of the next one
     const across = z.i > a.i;
     return { a, z, across, whole: p => !p.L || (p.L.shut && across) };
   }
@@ -333,7 +334,7 @@ export function chooser(page) {
       whole = e.ctrlKey || e.metaKey || e.altKey,
       [node, offset] = [s.focusNode, s.focusOffset];
     if (/^(Home|End)$/.test(e.key) && whole) {
-      s.extend(el, e.key === 'Home' ? first() : page.blocks.length);
+      s.extend(el, e.key === 'Home' ? top() : page.blocks.length);
       return show();
     }
     const by = /^Page/.test(e.key) ? 'line' : /^(Home|End)$/.test(e.key) ? 'lineboundary' : /^Arrow(Up|Down)$/.test(e.key) ? (whole ? 'paragraph' : 'line') : whole ? 'word' : 'character';
@@ -341,10 +342,10 @@ export function chooser(page) {
     const end = el.children[page.blocks.length];
     if (!el.contains(s.focusNode) || (end && end.contains(s.focusNode))) {
       const back = STEPS[e.key] === 'backward' || (s.focusNode && el.compareDocumentPosition(s.focusNode) & 2);
-      s.extend(...(back ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
+      s.extend(...(back ? spot(page.blocks[top()].start) : spot(page.blocks.at(-1).end)));
     }
-    if (first() && el.children[0].contains(s.focusNode)) s.extend(el, 1);
-    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[first()].start) : spot(page.blocks.at(-1).end)));
+    if (first() && top() && el.children[0].contains(s.focusNode)) s.extend(el, 1);
+    if (s.focusNode === node && s.focusOffset === offset && /^Arrow(Up|Down)$/.test(e.key)) s.extend(...(e.key === 'ArrowUp' ? spot(page.blocks[top()].start) : spot(page.blocks.at(-1).end)));
     snap(STEPS[e.key] === 'backward' || STEPS[e.key] === 'left');
     show();
   }
