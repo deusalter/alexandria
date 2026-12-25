@@ -150,7 +150,7 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
 await check('a note that links to the page, a search, another theme, and the draft as Word', async () => {
   await press('Alt+4', /Notes/);
   await rest();
-  if ((await press('n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
+  if ((await press('Alt+n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
   await type('Forgetting and writing');
   await press('Enter', /Your words, textbox/);
   await type('See [[On forgetting]] and [[Writing', /Writing and memory\. 1 of 1\./, /1 of 1/);
