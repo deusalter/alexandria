@@ -318,6 +318,7 @@ try {
         return cut;
       });
       must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      await page.waitForFunction(() => document.querySelector('.is-canvas .cv-tools') && document.querySelector('.is-canvas .nc-more')); // a theme draws the page again
       const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
       must(!alone, `${width}: its menu stands alone in a row`);
     }
