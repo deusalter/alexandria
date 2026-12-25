@@ -25,6 +25,11 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const busy = e => e.state === 'running' || e.state === 'waiting';
 const day = at => date(dayOf(at)); // the day it was here, not in Greenwich
 const isDraft = id => /^ms-/.test(id || '');
+/** Words of a draft as they are read. Of a mark that begins or ends outside of them nothing is seen, nor the number of a footnote. */
+const asRead = words => {
+  const all = h('span', null, noteWords(words.replace(/\[\^[^\]\s]+\]/g, '')));
+  return /[*_]/.test(all.textContent) ? all.textContent.replace(/(?<![\p{L}\p{N}])[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}(?![\p{L}\p{N}])/gu, '') : all;
+};
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 
 const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
@@ -81,7 +86,7 @@ function contents(e, { places = [], at = 0, open }) {
   const chapterOf = p => { const of = nameOf({ id: p.workId, title: p.title }) + ', '; return A.get(p.textId)?.title || (p.title.startsWith(of) ? p.title.slice(of.length) : p.title); };
   const words = p => {
     const k = places.indexOf(p);
-    return h('button', { type: 'button', class: 'wh-at', 'aria-pressed': String(k === at), onclick: () => open(k) }, h('span', { class: 'wh-words ' + (isDraft(p.workId) ? 'mk-you' : 'mk-book') }, isDraft(p.workId) ? noteWords(p.quote) : p.quote));
+    return h('button', { type: 'button', class: 'wh-at', 'aria-pressed': String(k === at), onclick: () => open(k) }, h('span', { class: 'wh-words ' + (isDraft(p.workId) ? 'mk-you' : 'mk-book') }, isDraft(p.workId) ? asRead(p.quote) : p.quote));
   };
   return e.books.map(book => {
     const its = places.filter(p => p.workId === book.id),
