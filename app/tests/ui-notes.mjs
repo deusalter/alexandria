@@ -289,19 +289,20 @@ try {
         wear(id, light);
         const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
         await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
-        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+        const [first, ...next] = words.map(el => { const all = document.createRange(); all.selectNodeContents(el); return all.getBoundingClientRect(); });
+        if (new Set(words.map(el => el.offsetTop)).size !== 1 || next.some((r, i) => r.left - (i ? next[i - 1] : first).right < 6)) out.push(id);
       }
       wear(theme, light);
       return out;
     });
     const broken = await stands();
-    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+    must(!broken.length, `in ${broken.join(', ')} they take two lines, or run together`);
     const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
     put('Foot.canvas', '{"nodes":[],"edges":[]}');
     await at('/n/Foot.canvas');
     await page.waitForSelector(`${narrow} .nc-foot`);
     const beside = await stands();
-    must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines`);
+    must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
     await at(was);
     await page.waitForSelector('.nc-foot');
   });
