@@ -390,6 +390,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mg .short .mg-title { font-size: var(--t-3); }
 .mg-say u { color: var(--ground-ink); text-decoration-color: var(--p-you); text-underline-offset: 3px; }
 .mg > a:hover :is(.mg-title, .mg-by) { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+/* A page of a book you quote: its cloth, its chapter, and how it goes on there. */
+.mg .mg-page { padding-left: var(--s-3); border-left: calc(4 * var(--u)) solid color-mix(in srgb, var(--cloth) 78%, var(--ground-ink)); }
+.mg-in { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
+.mg .mg-page .mg-say { margin-top: calc(4 * var(--u)); -webkit-line-clamp: 4; color: var(--ground-ink); }
+.mg .mg-page.short .mg-in, .mg .on-it-goes:not(.short) :is(.mg-title, .mg-in) { display: none; }
+.mg .on-it-goes .mg-say { margin-top: 0; }
+.mg path.of-book { stroke: var(--ground-soft); }
 .mg-more, .mg-link { justify-content: flex-start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 /* What only names this note is not a link yet: the line is under what you press, and goes to the words after. */
 .mg-named u { text-decoration: none; }
