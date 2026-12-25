@@ -207,7 +207,7 @@ export function makeSources(given) {
     try {
       await load(); for (const { id, added } of more) { const s = list.find((x) => x.id === id), out = s ? Object.keys(added).filter((k) => JSON.stringify(s[k]) === JSON.stringify(added[k])) : []; if (out.length) await keep(() => o.api('PATCH', STORE + '/' + encodeURIComponent(id), Object.fromEntries(out.map((k) => [k, null])))); }
     } catch (e) { o.say('It could not be undone. ' + e.message, undoing(more)); return; }
-    await load(); await o.changed(); if (dead) return; draw(chosen); o.say('Undone.');
+    await load(); await o.changed(); if (dead) return; draw(chosen); o.say(count(more.length, 'source is', 'sources are') + ' as before.');
   }) });
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'complete' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {

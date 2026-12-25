@@ -11,7 +11,7 @@ All endpoints live under `/api/scholar/*`, return JSON unless noted, and return 
 ```
 <archive>/
   scholar/
-    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata)
+    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata; `emptied` there names the parts you emptied, which no import fills again)
     files/<source-id>/<filename>       attached files imported from Zotero exports
     styles/<id>.csl                    user-added CSL 1.0.2 style files
     quotations/<id>.json               quotations copied from the Reader with provenance

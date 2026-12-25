@@ -52,7 +52,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides. When two computers wrote it before they met, private on either is private and open is only what is open on both: so it is read as soon as the other file lies beside it, and the sync, or the next change of a rule, makes one file of the two. Two entries that had one id each keep their own rule
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
-  scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
+  scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON; `x-alexandria.emptied` names the parts a person emptied, which no import fills again. It is never exported
   scholar/files/<id>/<file>            attached files imported from Zotero exports
   scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
   scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
