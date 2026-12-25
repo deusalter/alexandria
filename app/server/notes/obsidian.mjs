@@ -23,6 +23,7 @@ import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { placeAmongNotes } from './safe-names.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
@@ -786,6 +787,7 @@ function buildCancelledReport(vaultPath, today) {
     unresolved: [],
     notUnderstood: [],
     conflicts: [],
+    renamed: [],
     skipped: [],
     errors: [],
     privacy: {
@@ -902,6 +904,7 @@ export async function importObsidianVault(
     const totalDiscovered = totalWork + skipped.length;
     runState.total = totalWork;
 
+    placeAmongNotes(discoveredFiles, vaultEntry.files);
     const resolveChoice = buildChoiceResolver(effectiveChoices);
 
     await appendManifestJournal(archiveDir, {
@@ -1026,10 +1029,14 @@ export async function importObsidianVault(
       }
     }
 
-    const recordNotesFolderPrivacy = (folderPath, allowAgents) => {
+    const folderAt = (file) => file.at.split('/').slice(0, -1).join('/'); // among the notes, where a name may have changed
+    const openedHere = new Set(); // the folders you opened yourself, by what they are called there
+    const recordNotesFolderPrivacy = (file, allowAgents) => {
+      const folderPath = folderAt(file), inVault = file.folder.split('/');
       // Root-level files (`folderPath === ''`) use per-note exclusions (`note:<relPath>`)
       // rather than `note-folder:.` so pre-existing Alexandria root notes keep their privacy setting.
       if (!folderPath) return;
+      if (explicitAllowFolders.has(file.folder)) openedHere.add(folderPath);
       if (!importedNotesFolders.has(folderPath)) {
         importedNotesFolders.set(folderPath, allowAgents === true);
       } else if (allowAgents !== true) {
@@ -1039,7 +1046,8 @@ export async function importObsidianVault(
       const parts = folderPath.split('/');
       for (let i = 1; i < parts.length; i++) {
         const anc = parts.slice(0, i).join('/');
-        const ancChoice = resolveChoice(anc);
+        const ancChoice = resolveChoice(inVault.slice(0, i).join('/'));
+        if (explicitAllowFolders.has(inVault.slice(0, i).join('/'))) openedHere.add(anc);
         if (ancChoice.action === 'notes' && !importedNotesFolders.has(anc)) {
           importedNotesFolders.set(anc, ancChoice.allowAgents === true);
         }
@@ -1050,10 +1058,10 @@ export async function importObsidianVault(
     const rootNoteExclusions = [];
     for (const { file, allowAgents } of notesBucket) {
       if (file.folder) {
-        recordNotesFolderPrivacy(file.folder, allowAgents);
+        recordNotesFolderPrivacy(file, allowAgents);
       } else if (!allowAgents) {
         rootNoteExclusions.push({
-          ref: `note:${file.relPath}`,
+          ref: `note:${file.at}`,
           kind: 'linked-note',
           label: file.name,
           allowAgents: false,
@@ -1149,7 +1157,7 @@ export async function importObsidianVault(
     const notesPrivacyToApply = notesPrivacyEntries.filter(
       (e) =>
         !e.allowAgents ||
-        (explicitAllowFolders.has(e.folder) && !existingExcludedRefs.has(`note-folder:${e.folder}`.toLowerCase()))
+        (openedHere.has(e.folder) && !existingExcludedRefs.has(`note-folder:${e.folder}`.toLowerCase()))
     );
 
     if (notesPrivacyToApply.length > 0) {
@@ -1195,8 +1203,8 @@ export async function importObsidianVault(
         collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
 
         const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'notes');
-        const destAbs = safeResolve(notesRoot, ...file.relPath.split('/'));
-        const destRel = `memory/notes/${file.relPath}`;
+        const destAbs = safeResolve(notesRoot, ...file.at.split('/'));
+        const destRel = `memory/notes/${file.at}`;
 
         const writeDest = async (targetAbs) => {
           if (useStream) {
@@ -1219,11 +1227,11 @@ export async function importObsidianVault(
               importedAt: new Date().toISOString(),
             });
           }
-          if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
+          if (file.isMarkdown) importedNotePathsForLinks.add(file.at);
         } else if (cls.status === 'conflict') {
           const siblingAbs =
             cls.conflictReason === 'destination-parent-is-file' && cls.blockingAncestor
-              ? await pickConflictFolderPath(notesRoot, cls.blockingAncestor, file.relPath, today)
+              ? await pickConflictFolderPath(notesRoot, cls.blockingAncestor, file.at, today)
               : await pickConflictSiblingPath(destAbs, today);
           const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
           if (!allowAgents && keptRel.startsWith('memory/notes/')) {
@@ -1234,7 +1242,7 @@ export async function importObsidianVault(
               const privItem = { ref: keptNoteRef, kind: 'linked-note', label: path.basename(siblingAbs), allowAgents: false };
               await setEntityAgentAccess(archiveDir, [privItem]);
               entityPrivacyEntries.push(privItem);
-            } else if (keptFolder && keptFolder !== file.folder) {
+            } else if (keptFolder && keptFolder !== folderAt(file)) {
               await setFoldersAgentAccess(archiveDir, [{ folder: keptFolder, allowAgents: false }]);
               if (!notesPrivacyEntries.some((e) => e.folder === keptFolder)) {
                 notesPrivacyEntries.push({ folder: keptFolder, allowAgents: false });
@@ -1272,7 +1280,7 @@ export async function importObsidianVault(
             attachments += 1;
           }
           if (file.isMarkdown) {
-            importedNotePathsForLinks.add(file.relPath);
+            importedNotePathsForLinks.add(file.at);
             if (keptRel.startsWith('memory/notes/')) {
               importedNotePathsForLinks.add(keptRel.slice('memory/notes/'.length));
             }
@@ -1296,7 +1304,7 @@ export async function importObsidianVault(
           } else {
             attachments += 1;
           }
-          if (file.isMarkdown) importedNotePathsForLinks.add(file.relPath);
+          if (file.isMarkdown) importedNotePathsForLinks.add(file.at);
         }
       } catch (err) {
         errors.push({ path: file.relPath, error: formatImportFileError(err) });
@@ -2980,15 +2988,19 @@ export async function importObsidianVault(
     const syncCopies = [];
     const namesIn = new Map(); // folder -> the names in it, in the archive and in the vault
     for (const { file } of notesBucket) {
-      if (!namesIn.has(file.folder)) {
-        namesIn.set(file.folder, await fsp.readdir(path.join(notesRoot, ...file.folder.split('/'))).catch(() => []));
+      if (!namesIn.has(folderAt(file))) {
+        namesIn.set(folderAt(file), await fsp.readdir(path.join(notesRoot, ...folderAt(file).split('/'))).catch(() => []));
       }
-      namesIn.get(file.folder).push(file.name);
+      namesIn.get(folderAt(file)).push(path.posix.basename(file.at));
     }
     for (const { file } of notesBucket) {
-      const copy = copyOfNote(file.name, namesIn.get(file.folder));
-      if (copy) syncCopies.push({ path: file.relPath, of: file.folder ? `${file.folder}/${copy.matchedSibling}` : copy.matchedSibling });
+      const copy = copyOfNote(path.posix.basename(file.at), namesIn.get(folderAt(file)));
+      if (copy) syncCopies.push({ path: file.relPath, of: folderAt(file) ? `${folderAt(file)}/${copy.matchedSibling}` : copy.matchedSibling });
     }
+
+    // Those that are called something else here, because not every computer takes the name they have in the vault.
+    const renamed = [];
+    for (const { file } of notesBucket) if (file.at !== file.relPath && (await statIfExists(safeResolve(notesRoot, ...file.at.split('/'))))) renamed.push({ path: file.relPath, kept: `memory/notes/${file.at}` });
 
     // What you said agents may read, and what stays private all the same: a move only ever closes, so what was closed
     // before is yours to open. It is named, for you to know. `ref`: what became of it, when that is not a note.
@@ -3017,7 +3029,7 @@ export async function importObsidianVault(
         if (rec.action === 'notes') {
           const at = file.isNote && rec.destRelPath?.startsWith('memory/notes/') && rec.destRelPath.slice('memory/notes/'.length);
           if (!at || mayRead(at).allowed || !(await statIfExists(safeResolve(notesRoot, ...at.split('/'))))) continue;
-          staysPrivate.push({ path: file.relPath });
+          staysPrivate.push({ path: file.at });
           continue;
         }
         const ref = rec.memoryId || rec.chapterId || rec.workId;
@@ -3058,6 +3070,7 @@ export async function importObsidianVault(
       notUnderstood,
       conflicts,
       syncCopies,
+      renamed,
       staysPrivate,
       skipped,
       errors,
