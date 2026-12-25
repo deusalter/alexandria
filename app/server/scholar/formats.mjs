@@ -215,20 +215,23 @@ function withInherited(entry, byKey, seen = new Set()) {
   const within = new Set(seen).add(entry);
   const named = (list) => String(list || '').split(',').map((k) => byKey.get(k.trim().toLowerCase())).filter(Boolean);
   const out = { ...fields };
+  // A date is taken over whole, or not at all.
+  const take = (theirs, but = new Set()) => {
+    const dated = out.date || out.year;
+    for (const [k, v] of Object.entries(theirs)) if (!but.has(k) && !(dated && /^(?:date|year|month)$/.test(k))) out[k] ??= v;
+  };
   for (const from of named(fields.xdata)) {
-    for (const [k, v] of Object.entries(withInherited(from, byKey, within))) out[k] ??= v;
+    take(withInherited(from, byKey, within));
   }
   for (const from of named(fields.crossref).slice(0, 1)) {
     const theirs = withInherited(from, byKey, within);
-    for (const [k, v] of Object.entries(theirs)) if (!OWN_FIELDS.has(k)) out[k] ??= v;
+    take(theirs, OWN_FIELDS);
     const isJournal = entry.type === 'article';
     if (theirs.title && !(isJournal ? out.journal || out.journaltitle : out.booktitle)) {
       out[isJournal ? 'journaltitle' : 'booktitle'] = theirs.title;
       if (theirs.subtitle && !isJournal) out.booksubtitle ??= theirs.subtitle;
     }
   }
-  // One date: that of the part itself, however it is written.
-  if (fields.date) { delete out.year; delete out.month; } else if (fields.year) delete out.date;
   return out;
 }
 
@@ -240,8 +243,21 @@ const BIBLATEX_KINDS = {
 const NUMBERED_IN_SERIES = new Set(['book', 'collection', 'proceedings', 'inbook', 'incollection', 'inproceedings', 'conference', 'booklet', 'reference', 'inreference']);
 const NUMBERED_ITSELF = new Set(['techreport', 'report', 'manual', 'standard', 'patent']);
 
-/** The address in `\url{...}`, or one written plainly. */
-const addressIn = (raw) => /\\url\{\s*([^{}\s]+)\s*\}/.exec(raw || '')?.[1] || /\\href\{\s*([^{}\s]+)\s*\}/.exec(raw || '')?.[1] || /\bhttps?:\/\/[^\s{}]+[^\s{}.,;)]/.exec(raw || '')?.[0] || '';
+/** The address in `\url{...}`, or one written plainly, with the braces and brackets that belong to it, and the words beside it. */
+function addressIn(raw) {
+  const text = String(raw || '');
+  let at = /\\(?:url|href)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/.exec(text), address = at?.[1].trim() || '';
+  if (!at) {
+    at = /\bhttps?:\/\/(?:[^\s{}]|\{[^{}]*\})+/.exec(text);
+    address = at?.[0] || '';
+    while (/[.,;]$/.test(address) || (address.endsWith(')') && address.split(')').length > address.split('(').length)) address = address.slice(0, -1);
+  }
+  const words = decodeLatex((at ? text.replace(at[0], ' ') : text).replace(/\\(?:tt|ttfamily|texttt|small|url)(?![A-Za-z])/g, ''));
+  return {
+    address: address.replace(/[{}]/g, ''),
+    words: words.replace(/^(?:[^\p{L}\p{N}“‘]|(?:url|online|available(?: (?:at|from|online))*|retrieved from|accessed.*)(?![\p{L}\p{N}]))+/iu, '').replace(/(?:[\s,;:([]|[.\s]+(?:online|available(?: (?:at|from|online))*|retrieved from)(?=[\s:]*$))+$/i, ''),
+  };
+}
 
 function parseBibtexFileField(rawFile) {
   if (!rawFile) return [];
@@ -589,8 +605,11 @@ export function parseBibtex(text) {
     if (entryType === 'xdata') continue;
     const fields = withInherited(entry, byKey);
     const arxiv = fields.eprint && /arxiv/i.test(fields.archiveprefix || fields.eprinttype || '') ? decodeLatex(fields.eprint, { verbatim: true }).replace(/^arxiv:/i, '') : '';
-    const address = fields.url || addressIn(fields.howpublished) || (arxiv && !fields.doi ? 'https://arxiv.org/abs/' + arxiv : '') || (entryType === 'misc' ? addressIn(fields.note) : '');
-    const cslType = entryType === 'misc' && address ? 'webpage' : BIBTEX_TO_CSL_TYPE[entryType] || 'document';
+    const printedAt = addressIn(fields.howpublished), noted = entryType === 'misc' ? addressIn(fields.note) : {};
+    // A note may only mention an address: it is that of the work when nothing else stands there.
+    const address = addressIn(fields.url).address || fields.url || printedAt.address || (arxiv && !fields.doi ? 'https://arxiv.org/abs/' + arxiv : '') || (noted.words ? '' : noted.address);
+    // What somebody published is no web page for having an address.
+    const cslType = entryType === 'misc' && address && !fields.publisher && !fields.organization && !fields.institution && !printedAt.words ? 'webpage' : BIBTEX_TO_CSL_TYPE[entryType] || 'document';
     const rawTitle = fields.title ? decodeLatex(fields.title) : '';
     const rawSubtitle = fields.subtitle ? decodeLatex(fields.subtitle) : '';
     const title = rawSubtitle && rawTitle && !rawTitle.includes(rawSubtitle)
@@ -630,10 +649,7 @@ export function parseBibtex(text) {
     if (fields.school || fields.institution || fields.organization) {
       if (!csl.publisher) csl.publisher = decodeLatex(fields.school || fields.institution || fields.organization);
     }
-    if (fields.howpublished && !csl.publisher) {
-      const words = decodeLatex(fields.howpublished.replace(/\\(?:url|href)(?=\{)/g, '').replace(addressIn(fields.howpublished), '')).replace(/^[^\p{L}\p{N}“‘]+|[\s,;:(]+$/gu, '');
-      if (words && !/^(?:url|online|available(?: (?:at|from|online))*|accessed.*)$/i.test(words)) csl.publisher = words;
-    }
+    if (printedAt.words && !csl.publisher) csl.publisher = printedAt.words;
     if (fields.address || fields.location) csl['publisher-place'] = decodeLatex(fields.location || fields.address);
     if (fields.edition) csl.edition = decodeLatex(fields.edition);
     // Verbatim fields: never replace ~ or -- inside URLs, DOIs, ISBNs, ISSNs

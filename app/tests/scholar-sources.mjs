@@ -328,6 +328,27 @@ await check('BibTeX: a chapter takes over what it names in crossref, and numbers
   assert.deepEqual([again.diver['container-title'], again.diver.publisher, again.bush.URL], ['Metaphors: A Reader', 'Harbour', by.bush.URL]);
 });
 
+await check('BibTeX: an address is whole, the words before it are no publisher, what has a publisher keeps it, and a date is inherited whole', async () => {
+  const { items } = parseBibtex(String.raw`
+@misc{under, title = {T}, howpublished = {\url{https://a.org/x{\_}y}}, year = {2020}}
+@misc{wiki, title = {T}, howpublished = {{\tt https://a.org/Foo\_(bar)}.}, year = {2020}}
+@misc{ieee, title = {T}, howpublished = {[Online]. Available: \url{https://a.org/z}}, year = {2020}}
+@misc{notes, title = {T}, howpublished = {Lecture notes, Oslo. Available at: \url{https://a.org/n}}, year = {2020}}
+@misc{film, title = {The Shining}, publisher = {Warner}, url = {\url{https://a.org/film}}, year = {1980}}
+@misc{see, title = {T}, note = {See also https://a.org/critique for more}, year = {2020}}
+@article{own, title = {A}, crossref = {issue}, year = {1972}}
+@article{theirs, title = {B}, crossref = {issue}}
+@periodical{issue, title = {Room}, year = {1971}, month = may}`);
+  const by = Object.fromEntries(items.map((x) => [x.id, x])), told = (id) => [by[id].type, by[id].URL, by[id].publisher];
+  assert.deepEqual(told('under'), ['webpage', 'https://a.org/x_y', undefined]);
+  assert.deepEqual(told('wiki'), ['webpage', 'https://a.org/Foo_(bar)', undefined]);
+  assert.deepEqual(told('ieee'), ['webpage', 'https://a.org/z', undefined]);
+  assert.deepEqual(told('notes'), ['document', 'https://a.org/n', 'Lecture notes, Oslo']);
+  assert.deepEqual(told('film'), ['document', 'https://a.org/film', 'Warner']);
+  assert.deepEqual(told('see'), ['document', undefined, undefined]);
+  assert.deepEqual([by.own.issued, by.theirs.issued], [{ 'date-parts': [[1972]] }, { 'date-parts': [[1971, 5]] }]);
+});
+
 await check('RIS import & export handles multi-record files, ISBN vs ISSN, editors, translators, pages', async () => {
   const ris = [
     'TY  - JOUR',
