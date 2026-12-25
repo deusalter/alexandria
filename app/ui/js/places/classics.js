@@ -90,7 +90,7 @@ export function mountClassics(page, app, fitTitle) {
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
   const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
-  const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
+  const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open, { ten: true }));
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
   page.dataset.empty = '';
 
