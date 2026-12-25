@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
+import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
 import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
@@ -324,12 +324,7 @@ export function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      const el = ctx.link(file, name);
-      ask('/api/notes/resolve', { target: file, from: currentPath || '' }).then(
-        res => res?.resolvedPath && el.replaceWith(picture(res.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height })),
-        () => {}, // its name stays
-      );
-      return el;
+      return awaits(ctx.link(file, name), file, currentPath, x => picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height }));
     },
     tick: () => {},
   };
