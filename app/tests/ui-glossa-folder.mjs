@@ -31,9 +31,9 @@ try {
     same(asked.filter((u) => u.startsWith('/api/notes/rows')).length, 1, 'times it asked who leads where');
   });
   await runner.check('the brace is as tall as the names it gathers, and its point is at the middle of its note', async () => {
-    const all = await page.evaluate(() => [...document.querySelectorAll('.gl-from')].map((ul) => { const r = ul.getBoundingClientRect(), row = ul.previousElementSibling.getBoundingClientRect(), half = (s) => parseFloat(getComputedStyle(ul, s).height) || 0, names = [...ul.children].map((x) => x.getBoundingClientRect()); return { n: names.length, one: ul.hasAttribute('data-one'), brace: half('::before') + half('::after'), names: names.at(-1).bottom - names[0].top, off: Math.abs(r.top + r.height / 2 - (row.top + row.height / 2)), tall: r.height > row.height, beside: r.left > row.right }; }));
-    must(all.length === 3, all.length + ' of them');
-    for (const g of all) { must(g.beside, 'it does not stand beside its note'); must(g.tall || g.off < 1, `${g.off} off the middle of its note`); must(g.one === (g.n === 1), 'one name has no brace'); if (!g.one) must(Math.abs(g.brace - g.names) < 1, `a brace of ${g.brace} for names of ${g.names}`); }
+    const all = await page.evaluate(() => [...document.querySelectorAll('.gl-from')].map((ul) => { const r = ul.getBoundingClientRect(), row = ul.previousElementSibling.getBoundingClientRect(), words = [...ul.previousElementSibling.lastElementChild.children].map((x) => x.getBoundingClientRect()), half = (s) => parseFloat(getComputedStyle(ul, s).height) || 0, names = [...ul.children].map((x) => x.getBoundingClientRect()); return { n: names.length, one: ul.hasAttribute('data-one'), brace: half('::before') + half('::after'), names: names.at(-1).bottom - names[0].top, off: Math.abs(r.top + r.height / 2 - (words[0].top + words.at(-1).bottom) / 2), beside: r.left > row.right }; }));
+    must(all.length === 3, all.length + ' of them'); must(all[0].n === 6, 'the note with many names is not among them');
+    for (const g of all) { must(g.beside, 'it does not stand beside its note'); must(g.off < 2, `${g.off} off the middle of the words of its note`); must(g.one === (g.n === 1), 'one name has no brace'); if (!g.one) must(Math.abs(g.brace - g.names) < 1, `a brace of ${g.brace} for names of ${g.names}`); }
   });
   await runner.check('a name is a link, by keyboard too, and says to a screen reader what it is', async () => {
     must(await page.getByRole('list', { name: 'Linked from, Pond' }).count() === 1, 'the list has no name');
@@ -58,6 +58,30 @@ try {
     await page.getByRole('button', { name: '5 more' }).click(); await waitForCondition(async () => await page.locator('.gl-from').count() === 204, 'they have no names', 8000);
     must(before < 204, 'all were there before'); const all = await glosses(); for (let i = 2; i <= 205; i++) same(all['L' + i], ['L' + (i - 1)], 'beside L' + i);
     same(asked.filter((u) => u.startsWith('/api/notes/rows')).length, 1, 'times it asked who leads where');
+  });
+  await runner.check('the bar and the paper beside the names belong to the list, and the wheel moves it there', async () => {
+    for (const [width, height] of [[900, 700], [1280, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width, height }); await open('Long'); await page.waitForSelector('.gl-from');
+      const at = await page.evaluate(() => { const fp = document.querySelector('.fp'), b = fp.getBoundingClientRect(), y = b.top + b.height * .6; return [b.right - 4, b.right - 40].map((x) => ({ x, y, on: !!document.elementFromPoint(x, y)?.closest('.fp') })); });
+      for (const p of at) { must(p.on, `${width}: something lies over the list at ${p.x}`); const was = await page.evaluate(() => document.querySelector('.fp').scrollTop); await page.mouse.move(p.x, p.y); await page.mouse.wheel(0, 300); await page.waitForFunction((was) => document.querySelector('.fp').scrollTop > was, was, { timeout: 5000 }); }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+  await runner.check('Back from a name leads to where you were, not to where you left the list before', async () => {
+    const top = () => page.evaluate(() => document.querySelector('.fp').scrollTop), spot = (href) => page.evaluate((href) => document.querySelector(`a.fp-row[href="${href}"]`)?.getBoundingClientRect().top, href), to = (y) => page.evaluate((y) => { document.querySelector('.fp').scrollTop = y; }, y);
+    const leave = async (a) => { const was = await page.evaluate(() => location.hash); await a.click(); await page.waitForFunction((was) => location.hash !== was, was); await page.waitForSelector('.nt-leaf .ns'); await page.goBack(); await page.waitForSelector('.gl-from'); await page.waitForTimeout(400); };
+    await open('Long'); await page.waitForSelector('.gl-from'); await to(4000); await page.waitForTimeout(200);
+    await leave(page.locator('a.fp-row[href$="/L150.md"]')); must(await top() > 2000, 'Back from a row did not lead to it');
+    for (const [y, note] of [[120, 'L203'], [6000, 'L130']]) {
+      await to(y); await page.waitForTimeout(200); const name = page.locator(`a.fp-row[href$="/${note}.md"] + .gl-from a`); await name.scrollIntoViewIfNeeded(); const href = '#human-memory/n/Long/' + note + '.md', was = await spot(href);
+      await leave(name); const now = await spot(href); must(Math.abs(now - was) < 3, `${note} stood at ${was}, and stands at ${now}`);
+    }
+  });
+  await runner.check('the keyboard stays on a name when the list is drawn afresh', async () => {
+    await open('Quay'); await page.waitForSelector('.gl-from'); const name = page.getByRole('list', { name: 'Linked from, Pond' }).getByRole('link', { name: 'Reeds' });
+    await name.focus(); await page.evaluate(() => { document.querySelector('.fp').dataset.old = ''; }); fs.writeFileSync(path.join(notes, 'Quay', 'New.md'), 'To [[Hub]].\n');
+    await page.waitForFunction(() => document.querySelector('.fp') && !document.querySelector('.fp[data-old]') && document.querySelector('.gl-from'), null, { timeout: 15000 }); await page.waitForTimeout(200);
+    same(await page.evaluate(() => { const a = document.activeElement; return [a.textContent, a.closest('.gl-from')?.getAttribute('aria-label')]; }), ['Reeds', 'Linked from, Pond'], 'the keyboard is on');
   });
   await runner.check('in every window the names stand clear of the notes and inside the page', async () => {
     for (const [width, height] of [[700, 800], [900, 700], [1280, 800], [1920, 1080]]) {

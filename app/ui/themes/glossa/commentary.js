@@ -18,8 +18,15 @@ export const named = (all) => all.length > FEW + 1 ? all.slice(0, FEW) : all;
 
 export function commentary(main) {
   const leaf = main.querySelector('.nts > .nt-leaf'); if (!leaf) return;
-  const titles = new Map(); let list = null, to = null; // of the list on the page: it is another one when something was written elsewhere
+  const titles = new Map(); let list = null, to = null, held = null; // held: the name that has the keyboard; the others are of the list on the page: it is another one when something was written elsewhere
   const here = () => leaf.isConnected && document.documentElement.dataset.theme === 'glossa';
+
+  const besideOf = (a) => a.closest('.gl-from').previousElementSibling.getAttribute('href');
+  // Drawn afresh, the list gives the keyboard to the row of the note that had it, or to nothing. From a name it goes back to the name.
+  const passed = (at) => at === document.body || (at.matches('a.fp-row') && leaf.contains(at) && at.getAttribute('href') === held.href), atRest = () => passed(document.activeElement);
+  leaf.addEventListener('focusin', ({ target: at }) => { if (at.closest('.gl-from')) held = { list, href: at.getAttribute('href'), beside: besideOf(at) }; else if (held && !(passed(at) && !held.list.contains(at))) held = null; });
+  // The list knows the row you left it by, and Back puts that row where it stood. Leaving by a name is leaving by the note beside it.
+  leaf.addEventListener('click', (e) => { const row = e.target.closest('.gl-from a')?.closest('.gl-from').previousElementSibling; if (!row) return; row.addEventListener('click', (x) => x.preventDefault(), { once: true }); row.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }, true);
 
   async function gloss(rows, now) {
     try {
@@ -35,6 +42,7 @@ export function commentary(main) {
           some.map((path) => kit.h('li', null, kit.h('a', { href: addressOf(path) }, titles.get(path) || calledBy(path)))),
           more ? kit.h('li', null, kit.h('a', { class: 'gl-more', href: row.getAttribute('href') }, more.toLocaleString('en') + ' more')) : null));
       }
+      if (held && held.list !== now && atRest()) [...now.querySelectorAll('.gl-from a')].find((a) => a.getAttribute('href') === held.href && besideOf(a) === held.beside)?.focus({ preventScroll: true });
     } catch (e) { if (here() && now === list) to = null; } // the list is whole without it
   }
   function look() {
