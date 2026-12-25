@@ -18,6 +18,7 @@ import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
+import { coming as fetched } from '../themes.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
 export { calledOf, iso, longDate, onlyDate };
@@ -235,7 +236,18 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   if (only === 'marks' && days.length) narrow(P.find.value.trim());
   else fill(days);
-  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
+  const alone = writing && at.length === 1; // your first day is a page of its own, and the theme makes its number
+  scroll.classList.toggle('is-first', alone);
+  if (alone) {
+    const b = scroll.querySelector('.db-date b'), num = h('div', { class: 'db-num' });
+    b.replaceWith(num);
+    num.append(b);
+    const made = () => Promise.all([import('./first-day.js'), fetched('day'), document.fonts.ready])
+      .then(([{ drawNumber }]) => num.isConnected && drawNumber(num, dayOf(today), parseFloat(getComputedStyle(num).getPropertyValue('--ax-scale')) || 1))
+      .catch(() => { /* then it is set, as on every day */ });
+    requestAnimationFrame(made);
+    P.stop.push(on('theme', () => requestAnimationFrame(made)));
+  }
   if (!writing && !days.length)
     P.page.append(nothing(only === 'marks' ? 'No marks yet' : 'No notes yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
   // A day two computers wrote on leads to both, and one that has not come whole says so.

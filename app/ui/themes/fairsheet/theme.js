@@ -138,6 +138,7 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read

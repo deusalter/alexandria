@@ -54,6 +54,7 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Junicode"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The theatre: books in outline on a graduated arc, ruled across as far up as you have read, a red ray for your notes.
