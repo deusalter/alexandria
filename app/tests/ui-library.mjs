@@ -76,7 +76,7 @@ try {
   });
   await runner.check('at the end of the shelf a smaller window keeps the book you chose in sight, after a letter whose books cannot come to the top', async () => {
     const lost = [];
-    for (const [theme, up, tall, less] of [['mordant', 2, 800, 700], ['tacet', 1, 1100, 950]]) {
+    for (const [theme, up, tall, less] of [['mordant', 2, 800, 700], ['tacet', 1, 1600, 1150]]) {
       const at = await open(500, [1280, tall], { libSort: 'author' }, '', {}, theme), shelf = at.locator('.shelf');
       const now = () => shelf.evaluate((e) => { const S = e.getBoundingClientRect(), it = e.querySelector('[aria-selected=true]'), r = it && it.getBoundingClientRect(); return { inSight: !!r && r.top > S.top - 2 && r.bottom < S.bottom + 2, atEnd: e.scrollHeight - e.clientHeight - e.scrollTop < 2, top: r && Math.round(r.top - S.top), row: r && Math.round(r.height), shelf: e.clientHeight }; });
       const there = async (what) => { let got; await waitForCondition(async () => { got = await now(); return got.inSight && got.atEnd; }, '').catch(() => { throw new Error(`${theme}, ${what}: ${JSON.stringify(got)}`); }); };
