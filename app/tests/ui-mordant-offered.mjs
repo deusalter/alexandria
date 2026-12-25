@@ -7,7 +7,7 @@ import { authenticateContext, launchBrowser, startRealServer } from './ui-harnes
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-offered-')), srv = await startRealServer({ archiveDir: dir, keepArchive: true }), browser = await launchBrowser(); let failed = 0;
 try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv); const p = await ctx.newPage();
-  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=night#library`); await p.waitForFunction(() => document.querySelectorAll('.m-book.offered').length >= 10 && document.querySelectorAll('.m-paint').length >= 10);
+  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=night#library`); await p.waitForFunction(() => document.querySelectorAll('.m-book.offered').length >= 10 && document.querySelectorAll('.m-paint').length >= 10 && !document.querySelector('.m-paint[data-dry]')); await p.waitForTimeout(900); // the colours are made after the shelf stands, and come in within 700 ms
   // The painting lies before its book: how light the cloth is in the middle of the lower half, where nothing is written.
   const cloths = await p.evaluate(() => [...document.querySelectorAll('.m-book.offered')].map((b) => {
     const c = b.previousElementSibling, k = c.width / c.offsetWidth, B = b.getBoundingClientRect(), C = c.getBoundingClientRect(), w = Math.round(B.width * .4 * k), d = c.getContext('2d').getImageData(Math.round((B.left - C.left + B.width * .3) * k), Math.round((B.top - C.top + B.height * .84) * k), w, Math.round(B.height * .05 * k)).data;
