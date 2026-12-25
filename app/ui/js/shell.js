@@ -14,6 +14,7 @@ import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
+import { goOnWithTheTen } from './places/classics.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -256,6 +257,7 @@ export async function start() {
   startRouter({ fresh, first });
   startUnsent();
   goOnAdding();
+  goOnWithTheTen();
   look();
   renewGuide();
   turnDays();

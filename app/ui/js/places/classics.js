@@ -1,6 +1,6 @@
 /* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
-import { addFrom, addingLine, bring, chooseFiles, howMany, urlLine } from '../adding.js';
+import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
@@ -16,29 +16,56 @@ import { currentTheme, slot } from '../themes.js';
 const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
 const adding = new Set(); // their names; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
+const COMING = 'ten.coming'; // remembered: the names of those you asked for that have not come yet
+const inLine = new Map(); // name → title, of those the line above the shelf counts
+const count = () => addingTen([...inLine.values()], stop);
+/** The one that is being read still comes; the others are not asked for, now or at the next start. */
+function stop() {
+  const names = [...inLine.keys()];
+  names.slice(1).forEach(name => adding.delete(name)); inLine.clear(); store.change(COMING, old => old.filter(name => !names.includes(name)));
+  count(); if (changed) changed();
+}
 let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
 
 /** Said, unless the button you pressed says it: its name is what is happening to the book. */
 const tell = (books, words) => { const at = document.activeElement; if (books.length > 1 || !at?.matches('.lib-act') || !at.ariaLabel.endsWith(books[0].title)) announce(words); };
 
-async function add(books) {
+/** counted: whether the line above the shelf counts them. One that you add says so itself, on its button. */
+async function add(books, counted = books.length > 1) {
   const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
   if (!wanted.length) return;
-  wanted.forEach(b => adding.add(b.name));
-  if (changed) changed();
+  wanted.forEach(b => { adding.add(b.name); if (counted) inLine.set(b.name, b.title); });
+  store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
+  count(); if (changed) changed();
   tell(wanted, `Adding ${what}.`);
-  let failed = 0, why = '';
+  let came = 0, failed = 0, why = '';
   for (const b of wanted) {
-    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) { failed++; why = e.message; adding.delete(b.name); }
-    if (changed) changed();
+    if (!adding.has(b.name)) continue; // stopped
+    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); came++; } catch (e) {
+      why = e.message;
+      if (!e.status) { failed += wanted.slice(wanted.indexOf(b)).filter(x => adding.has(x.name)).length; break; } // nobody answered: the archive is closing, and the rest comes when it is open again
+      failed++; adding.delete(b.name);
+    }
+    inLine.delete(b.name); store.change(COMING, old => old.filter(name => name !== b.name));
+    count(); if (changed) changed();
   }
-  if (failed < wanted.length) try { await refresh(); } catch (e) { toast(e.message); }
-  wanted.forEach(b => adding.delete(b.name));
+  if (came) try { await refresh(); } catch (e) { toast(e.message); }
+  wanted.forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
   if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
-  if (changed) { changed(); if (!failed) tell(wanted, `${what} added to your books.`); }
-  else if (state.route.surface === 'library') redraw();
-  else if (!failed) toast(`${wanted.length} added to your books.`);
+  if (changed) { changed(); if (!failed) tell(wanted, `${came === wanted.length ? what : came === 1 ? '1 book' : came + ' books'} added to your books.`); }
+  else if (state.route.surface === 'library') redraw({ waits: true }); // you may be writing there
+  else if (!failed) toast(`${came} added to your books.`);
+}
+/** Those that had not come when the window closed come now. */
+export async function goOnWithTheTen() {
+  const names = store.get(COMING, []);
+  if (!names.length) return;
+  try {
+    const { books } = await api('GET', '/api/starters'), left = books.filter(b => names.includes(b.name) && !b.workId);
+    store.change(COMING, old => old.filter(name => left.some(b => b.name === name)));
+    await add(left, true);
+  } catch { /* they are asked for again at the next start */ }
 }
 
 /** For a theme that cannot draw a book in outline: ten covers standing on a line. */
