@@ -96,9 +96,9 @@ await t.together([
     const p = await t.page('#reader/t-moby-dick-21'), run = (f) => p.evaluate(f);
     for (const first of ['face', 'you']) {
       await p.evaluate(() => AX.state.page.flow.go('t-moby-dick-21')); for (let i = 0; i < 3; i++) ok((await press(p, 'j')).seen, 'in view');
-      const there = await p.evaluate((first) => { const s = document.querySelector('.page-run'), face = () => document.fonts.dispatchEvent(new Event('loadingdone')); if (first === 'face') face(); s.scrollBy({ top: 900, behavior: 'instant' }); const at = s.scrollTop; if (first !== 'face') face(); return at; }, first);
-      await run(() => new Promise((r) => { let n = 8; const on = () => (n-- ? requestAnimationFrame(on) : setTimeout(r, 60)); on(); })); const now = await run(() => document.querySelector('.page-run').scrollTop), line = await run(() => AX.state.page.flow.geo.line);
-      ok(Math.abs(now - there) < line * 1.5, `${first} first: ${now} instead of ${there}`); equal(await run(() => document.querySelectorAll('.passage-line').length), 0, 'it is let go');
+      const there = await p.evaluate((first) => { const s = document.querySelector('.page-run'), face = () => document.fonts.dispatchEvent(new Event('loadingdone')); if (first === 'face') face(); s.scrollBy({ top: 900, behavior: 'instant' }); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 200); const at = window.eye.getBoundingClientRect().top; if (first !== 'face') face(); return at; }, first);
+      await run(() => new Promise((r) => { let n = 8; const on = () => (n-- ? requestAnimationFrame(on) : setTimeout(r, 60)); on(); })); const now = await run(() => window.eye.getBoundingClientRect().top), line = await run(() => AX.state.page.flow.geo.line);
+      ok(Math.abs(now - there) < line * 1.5, `${first} first: the paragraph before you is at ${now} instead of ${there}`); equal(await run(() => document.querySelectorAll('.passage-line').length), 0, 'it is let go');
     }
     await p.close();
   }),
