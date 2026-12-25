@@ -685,7 +685,8 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
     ? fm.aliases.map(String)
     : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
 
-  const title = nameOfNote(fm.title, stem.normalize('NFC'), headings.find((h) => h.level === 1)?.text);
+  const underlined = /^ {0,3}(?![#>|`~-])(\S.*)\r?\n {0,3}=+[ \t]*$/m; // A heading, with a line of === below it
+  const title = nameOfNote(fm.title, stem.normalize('NFC'), headings.find((h) => h.level === 1)?.text || (ext === '.md' && underlined.exec(body)?.[1].trim()));
 
   const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
