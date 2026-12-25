@@ -135,23 +135,29 @@ function layersOf(blobs, { u, night, small }) {
     ? { color: PIGMENT[pig[0]], night: PIGMENT[pig[0]].map((v) => v * .88 + .06), blobs: list, dens: pig[1] ? .95 : .72, edge: .5, gran: .55, bloom: .25, wob: small ? 4 : 8, soft: .035, seed: pig.charCodeAt(0) }
     : { color: pig.map((v) => Math.min(.97, v)), night: pig, blobs: list, dens: 1, edge: .3, gran: .5, bloom: .12, wob: 1.6 * u, soft: .03, seed: 3 }));
 }
-/** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat. */
-function paint(canvas, { x, y, w, h: height, strokes, blobs, look, seed }) {
-  const dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
+/** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat.
+    While the colours are still being made, the first time, the drawing stands there in ink alone and they come to it. */
+function paint(canvas, what) {
+  const { x, y, w, h: height, strokes, blobs, look, seed } = what, dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
-  const g = canvas.getContext('2d'), painted = Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) });
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (!painted) {
-    g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); g.translate(-x, -y);
+  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
+  const mine = canvas._paint = {}; if (!Wash.ready()) { plain(); ink(); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
+  if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
+    plain(); g.translate(-x, -y);
     for (const b of blobs) {
       const c = typeof b[7] === 'string' ? PIGMENT[b[7][0]] : b[7]; g.fillStyle = `rgb(${c.map((v) => Math.round(v * 255))})`;
       if (typeof b[7] !== 'string') g.fillRect(b[0] - b[2] - 2 * look.u, b[1] - b[3] - 2 * look.u, 2 * b[2] + 4 * look.u, 2 * b[3] + 4 * look.u);
       else { g.save(); g.translate(b[0], b[1]); g.rotate(b[5]); g.beginPath(); g.ellipse(0, 0, b[2] + b[4] * .6, b[3] + b[4] * .5, 0, 0, 7); g.fill(); g.restore(); }
     }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: x, oy: y, h: height });
+  ink();
+}
+/** The colour spreads in the drawing that already stands there. */
+function soak(canvas, what) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
+  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
+  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / 700)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------
