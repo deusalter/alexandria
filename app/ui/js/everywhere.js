@@ -41,6 +41,7 @@ export function addEverywhere() {
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
     { id: 'pictures', name: 'Pictures of your graph', group: 'Everywhere', run: () => go('#graph/pictures') },
+    { id: 'graph-days', name: 'Your graph, day by day', group: 'Everywhere', run: () => go('#graph/days') },
     { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => readLegend() },
     { id: 'keys', name: 'Keys', keys: ['?'], group: 'Everywhere', run: () => go('#settings/keys') },
   ];
@@ -60,5 +61,5 @@ export const PLACE_KEYS = {
   errands: [['[ ]', 'Claim'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
   proposed: [['[ ]', 'Note'], ['K', 'Take it'], ['X', 'Leave it']],
   two: [['[ ]', 'Point'], ['← →', 'Passage'], ['K', 'Take it'], ['X', 'Leave it']],
-  graph: [['/', 'Find'], ['P', 'Pictures'], ['F', 'The whole window'], ['L', 'What the marks mean'], ['Shift D', 'Without ornament']],
+  graph: [['/', 'Find'], ['P', 'Pictures'], ['Y', 'Days'], ['Space', 'Play the days'], ['F', 'The whole window'], ['L', 'What the marks mean'], ['Shift D', 'Without ornament']],
 };
