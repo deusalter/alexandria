@@ -932,8 +932,11 @@ try {
     await ask('GET', '/api/notes/list?sync=1');
     await ask('POST', '/api/notes/move', { from: 'Moor.md', to: 'Land/Moorland.md' });
     const list = (await ask('GET', '/api/notes/list?sync=1&recursive=1')).notes.map((n) => n.path);
-    for (const n of [tide, moor, 'Land/Moorland']) assert.ok(list.includes(`${n}.md`), `${n} is shown: ${list}`);
-    for (const n of [tide, moor, 'Land/Moorland', 'Setup', 'Setup-iMac']) await bothSay(n, false);
+    for (const n of [tide, 'Land/Moorland']) assert.ok(list.includes(`${n}.md`), `${n} is shown: ${list}`);
+    const went = moor.replace('Moor', 'Land/Moorland'); // it went along, and is one of two versions there
+    assert.equal(await fs.readFile(at(note(went)), 'utf8'), 'Heather.\n');
+    assert.ok(!list.some((p) => p.includes('sync-conflict')), String(list));
+    for (const n of [tide, went, 'Land/Moorland', 'Setup', 'Setup-iMac']) await bothSay(n, false);
     await bothSay('Setup-list', true);
     await ask('POST', '/api/notes/move', { from: `${tide}.md`, to: 'Land/Low.md' });
     await bothSay('Land/Low', false);
