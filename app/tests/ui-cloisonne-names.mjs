@@ -97,7 +97,13 @@ try {
     const look = async () => {
       await page.waitForTimeout(400);
       await rests();
-      const lines = await page.evaluate(() => {
+      // The letters go, and keep their colour in the page. Nothing fades: the picture would still have them.
+      await page.evaluate(() => {
+        const bare = new window.CSSStyleSheet();
+        bare.replaceSync('.ins *, .bname * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; transition: none !important; } body::after { content: ""; position: fixed; inset: 0 auto auto 0; width: 4px; height: 4px; background: #f0f; z-index: 99999; }');
+        document.adoptedStyleSheets = [bare];
+      });
+      const lines = () => page.evaluate(() => {
         const out = [];
         for (const el of document.querySelectorAll('.ins.on:not(.pin) :is(.tt, .qq), .bname .n')) {
           const outer = el.closest('.ins, .bname'), own = el.getBoundingClientRect(), range = document.createRange();
@@ -106,17 +112,16 @@ try {
           for (const r of range.getClientRects())
             if (r.width > 4 && r.bottom < own.bottom + 3 && r.left > 0 && r.top > 0 && r.right < innerWidth && r.bottom < innerHeight) out.push({ text: el.textContent.slice(0, 24), kind: outer.className.split(' ').slice(0, 3).join(' '), colour: getComputedStyle(el).color.match(/[\d.]+/g).map(Number), box: [r.x, r.y, r.width, r.height].map(Math.round) });
         }
-        const bare = new window.CSSStyleSheet();
-        bare.replaceSync('.ins *, .bname * { color: transparent !important; text-shadow: none !important; -webkit-text-stroke: 0 !important; transition: none !important; } body::after { content: ""; position: fixed; inset: 0 auto auto 0; width: 4px; height: 4px; z-index: 99999; background: #f0f; }');
-        document.adoptedStyleSheets = [bare];
         return out;
       });
-      await page.waitForFunction(() => [...document.querySelectorAll('.ins.on .tt, .bname .n')].every(el => getComputedStyle(el).color === 'rgba(0, 0, 0, 0)'));
       let seen = null;
-      // The picture may still be the one from before, with the letters: the mark in its corner says that they are gone.
-      for (let tries = 0; !seen && tries < 20; tries++) seen = await read((await page.screenshot()).toString('base64'), lines);
+      // A picture counts when every line stands where it stood before it, and the mark in its corner says that the letters are gone.
+      for (let tries = 0; !seen && tries < 20; tries++) {
+        const before = await lines(), png = (await page.screenshot()).toString('base64');
+        if (JSON.stringify(before) === JSON.stringify(await lines())) seen = await read(png, before);
+      }
       await page.evaluate(() => (document.adoptedStyleSheets = []));
-      must(seen, 'no picture without the letters');
+      must(seen, 'no still picture without the letters');
       all.push(...seen);
     };
     const read = (png, lines) => eye.evaluate(async ({ png, lines }) => {
