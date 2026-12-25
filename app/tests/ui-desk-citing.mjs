@@ -162,6 +162,15 @@ const checks = [
     await p.keyboard.press('Enter');
     await within(() => a.files()['01'].startsWith('[@melville-moby-dick]'), 'citation works at start of chapter body');
   }),
+  () => check('a year before Christ stays on one line, in the note beside the page and among the works', async () => {
+    const { p } = await open('As he says [@plato-phaedrus, 275a].', [{ ...PLATO, issued: y(-370) }]); await within(async () => /370 BC/.test((await beside(p)).join()) && /370 BC/.test((await works(p)).join()), 'the year');
+    // A copy of it, set at every width: how often the year stands on two lines, and on how many lines the whole.
+    const parted = (sel) => p.evaluate((sel) => { const el = document.querySelector(sel), box = document.createElement('div'), r = document.createRange(), high = new Set(); box.innerHTML = el.innerHTML; box.style.cssText = 'position: absolute; font: 16px serif; text-wrap: wrap'; el.closest('.writing-page').append(box);
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n, twice = 0; while ((n = walk.nextNode()) && !n.data.includes('370 BC')); const i = n.data.indexOf('370 BC'); r.setStart(n, i); r.setEnd(n, i + 6);
+      for (let w = 90; w <= 420; w += 3) { box.style.width = w + 'px'; high.add(box.offsetHeight); if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) twice++; } box.remove(); return { twice, ways: high.size }; }, sel);
+    for (const sel of ['.fnote.cited .nt', '.works .work']) { const got = await parted(sel); ok(got.ways > 2, `${sel} was set at several widths: ${got.ways}`); equal(got.twice, 0, `${sel}: the year on two lines`); }
+    ok(!(await p.evaluate(() => AX.state.page.view.state.doc.toString())).includes('span'), 'nothing of it comes into your words');
+  }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();
