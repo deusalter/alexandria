@@ -17,7 +17,7 @@ import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
-import { coming } from '../themes.js';
+import { coming as fetched } from '../themes.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
 export { calledOf, iso, longDate, onlyDate };
@@ -235,7 +235,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     const b = scroll.querySelector('.db-date b'), num = h('div', { class: 'db-num' });
     b.replaceWith(num);
     num.append(b);
-    const made = () => Promise.all([import('../places/morning-lines.js'), coming('day'), document.fonts.ready])
+    const made = () => Promise.all([import('../places/morning-lines.js'), fetched('day'), document.fonts.ready])
       .then(([{ drawNumber }]) => num.isConnected && drawNumber(num, dayOf(today), parseFloat(getComputedStyle(num).getPropertyValue('--ax-scale')) || 1))
       .catch(() => { /* then it is set, as on every day */ });
     requestAnimationFrame(made);
