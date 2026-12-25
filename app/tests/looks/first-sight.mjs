@@ -15,16 +15,18 @@ export default async ({ page, shot }) => {
     see();
     window.__seen = out;
   }));
-  for (const graph of ['cloisonne', 'celestial', 'murmuration', 'pixelfield', 'planet'])
+  for (const [graph, rate] of [['cloisonne', 1], ['cloisonne', 4], ['cloisonne', 6], ['celestial', 4], ['murmuration', 4], ['pixelfield', 4], ['planet', 4]])
     for (const turn of ['first', 'next']) {
-      await slow.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+      if (rate > 1 && graph === 'cloisonne' && turn === 'first') await page.evaluate(() => 0);
+      await slow.send('Emulation.setCPUThrottlingRate', { rate });
       const t = times(); await go('#graph', graph);
       await page.waitForFunction(() => window.__seen?.first, null, { timeout: 60000 }).catch(() => {});
-      await shot(`${graph}-${turn}`);
-      console.log(graph, turn, JSON.stringify(await t));
       await slow.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-      await page.waitForTimeout(turn === 'first' ? 9000 : 200);
+      await shot(`${graph}-${rate}-${turn}`);
+      console.log('SIGHT', graph, rate + 'x', turn, JSON.stringify(await t));
+      if (turn === 'first') await page.waitForTimeout(6000);
       await go('#library'); await page.waitForTimeout(300);
-      await page.reload(); await page.waitForFunction(() => document.querySelector('#main .page, #main > *'));
+      await page.reload({ timeout: 90000 }); await page.waitForFunction(() => document.querySelector('#main .page, #main > *'));
+      await page.waitForTimeout(1500);
     }
 };
