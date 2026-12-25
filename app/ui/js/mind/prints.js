@@ -19,7 +19,7 @@ function print(f, href, near) {
           shapes.set(f.path, r);
           shape(r);
         },
-        onerror: () => a.replaceChildren(nameOf(f)),
+        onerror: () => (a.classList.add('lost'), a.replaceChildren(nameOf(f))),
       }),
     );
   near.observe(a);

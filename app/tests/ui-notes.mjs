@@ -51,6 +51,11 @@ try {
   put('Typed/tasks.md', 'To do:\n- [ ] Dig\n- [x] Sow\n');
   put('Typed/plain.md', 'If a < b, use `<br>` and <3 of them.\n');
 
+  // What a vault keeps its pictures in: more of them than are drawn at once, and a file that is none.
+  fs.mkdirSync(path.join(root, 'Prints'));
+  for (let i = 0; i < 63; i++) put(`Prints/View ${i}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${i % 2 ? 300 : 900}" height="600"><rect width="100%" height="100%" fill="#6d8f8a"/></svg>`);
+  put('Prints/Costs.csv', 'a,b\n');
+
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
@@ -95,6 +100,29 @@ try {
     await at('/f/Typed');
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
     for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('.sheet .wl');
+  });
+
+  await runner.check('the pictures of a folder lie on its page, and Back leads to the one you opened', async () => {
+    await at('/f/Prints');
+    const prints = page.locator('a.fp-print'), come = () => page.waitForFunction(() => document.querySelector('.fp-print img')?.naturalWidth > 0);
+    await come();
+    must((await prints.count()) === 60, `${await prints.count()} at once`);
+    must((await page.locator('.fp-print img').count()) < 60, 'those out of sight are read as well');
+    must((await page.textContent('a.fp-file')) === 'Costs.csv', 'the other file is missing');
+    must((await page.locator('.fp .mbt.main').count()) === 0, 'it is taken for an empty folder');
+    await page.locator('.fp > button', { hasText: '3 more' }).click();
+    must((await prints.count()) === 63 && (await page.locator('.fp > button').count()) === 0, 'not all of them came');
+    must((await page.evaluate(() => [...document.querySelectorAll('.fp-print')].indexOf(document.activeElement))) === 60, 'the keyboard is not on the first new one');
+    const last = prints.nth(61), name = await last.getAttribute('aria-label');
+    await last.scrollIntoViewIfNeeded();
+    await last.click();
+    await open('Prints/' + name);
+    await page.goBack();
+    await come();
+    must((await prints.count()) === 63, 'after Back there are fewer');
+    await page.waitForFunction(name => { const at = document.querySelector(`.fp-print[aria-label="${name}"]`).getBoundingClientRect(); return at.top < innerHeight && at.bottom > 0; }, name);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
