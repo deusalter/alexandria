@@ -320,6 +320,21 @@ try {
     assert.deepEqual([await a.words('Untitled 2.md'), await a.words('Untitled.md'), await a.words('Lamp.md')], [['bell\n'], [], ['lamp\n']]);
   });
 
+  await check('one that comes back by a day is as private as when it went, by itself or with its folder', async () => {
+    const { isNoteAllowedForAgents, setEntityAgentAccess } = await import('../server/notes/privacy.mjs');
+    const RULES = { folder: { ref: 'note-folder:T', kind: 'note-folder', label: 'T' }, note: { ref: 'note:T/Bell.md', kind: 'linked-note', label: 'T/Bell.md' } };
+    for (const [rule, top, again, mode] of [['folder', 'T', true, 'replace'], ['note', 'T', true, 'replace'], ['note', 'T/Bell.md', true, 'replace'], ['folder', 'T', false, 'replace'], ['folder', 'T', true, 'keep-both']]) {
+      const a = await archive(), page = { relPath: `${N}T/Bell.md` };
+      at(1); await a.write('T/Bell.md', 'bell\n'); await a.write('T/Open.md', 'open\n'); await setEntityAgentAccess(a.dir, [{ ...RULES[rule], allowAgents: false }]);
+      const { id } = await a.morning(); at(1, 20); await trashPath(a.dir, top);
+      at(2); await a.write(again ? 'T/Bell.md' : 'T/Rope.md', 'lamp\n'); await a.morning(); at(2, 20); await a.rename(rule === 'folder' ? 'T' : again ? 'T/Bell.md' : 'T/Rope.md', rule === 'folder' ? 'U' : 'T/Lamp.md');
+      assert.equal(await isNoteAllowedForAgents(a.dir, 'T/Bell.md'), true, 'the rule went along');
+      at(3); const done = await restorePageVersion(a.dir, { ...page, on: `snap:${id}`, versionId: `snap:${id}`, mode });
+      const back = (done.createdPath || done.path).slice(N.length); assert.equal(await a.there(back), 'bell\n');
+      assert.equal(await isNoteAllowedForAgents(a.dir, back), false, `${rule}, ${top}, ${again}, ${mode}`);
+    }
+  });
+
   await check('and a day forgets the one that had the name then, not the one that has it now', async () => {
     const a = await archive();
     at(1); await a.write('Untitled.md', 'bell\n'); const { id } = await a.morning(); at(1, 20); await trashPath(a.dir, 'Untitled.md');

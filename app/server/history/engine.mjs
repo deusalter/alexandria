@@ -230,10 +230,9 @@ async function readLives(archiveDir, days) {
     restores.push({ at: rec.at, day: days.find((m) => m.id === rec.snapshotId) || null, checkpoint });
   });
   const records = await readForgotten(archiveDir), forgetting = forgettingOf(records);
-  const forgotten = records.map((r) => {
-    const prints = new Set([...r.pages, ...r.parts.filter((x) => x.until === r.at).map((x) => x.page)]);
-    return { at: r.at, is: (name) => pagePrints(name).some((p) => prints.has(p)) };
-  });
+  // Until when the one that was forgotten had a name: what is told of that name from before is of another.
+  const forgotten = records.flatMap((r) => [{ at: r.at, prints: r.pages }, ...r.parts.map((x) => ({ at: x.until, prints: [x.page] }))])
+    .map(({ at, prints }) => ({ at, is: (name) => pagePrints(name).some((p) => prints.includes(p)) }));
   return livesOf({
     lines: await readLines(archiveDir),
     trash: (await listTrash(archiveDir)).items.filter((t) => t?.trashedAt && t.originalPath).map((t) => ({ at: t.trashedAt, from: `memory/notes/${t.originalPath}` })),
@@ -2455,6 +2454,23 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
   return Buffer.from(updatedText, 'utf8');
 }
 
+/** Before a note that is gone comes back by a day: it is as private as when it was thrown away, by itself or with its folder, and as its name is now. */
+async function closeAsThen(archiveDir, page, from, to) {
+  if (!isNote(from)) return;
+  const [{ closeAsBefore, evaluateAgentAccess, folderRef, noteRef }, { listTrash }] = await Promise.all([import('../notes/privacy.mjs'), import('../notes/store.mjs')]);
+  const [was, goes] = [from, to].map((p) => p.slice('memory/notes/'.length)), until = page.names?.[0]?.until;
+  const its = (await listTrash(archiveDir)).items.filter((t) => t.originalPath && `${pageKey(was)}/`.startsWith(`${pageKey(t.originalPath)}/`)); // the newest first
+  // When nothing says which of them it is, it is private if one of them was.
+  const known = its.filter((t) => t.trashedAt === until), rules = (known.length ? known : its).map((t) => t.rules && {
+    allow: t.rules.allow || [],
+    items: [...(t.rules.items || []), ...(t.rules.closed ? [t.isDir ? folderRef(t.originalPath) : noteRef(t.originalPath)] : [])],
+  });
+  const refs = (list) => (list || []).map((ref) => ({ ref })), own = noteRef(was).toLowerCase();
+  const closed = rules.some((r) => r && !evaluateAgentAccess({ items: refs(r.items), allow: refs(r.allow) }, was).allowed);
+  const allow = closed ? [] : rules.flatMap((r) => r?.allow || []).filter((ref) => ref.toLowerCase() === own);
+  await closeAsBefore(archiveDir, was, goes, false, closed ? { closed, items: [], allow } : null);
+}
+
 /**
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
@@ -2524,12 +2540,6 @@ async function restorePageVersionUnlocked(
       targetAbs = safeResolve(base, ...resolvedPath.split('/'));
     }
   }
-  if (asked.page.apart && mode === 'replace') { // as private as it was when it was thrown away, and as the name is now
-    const [{ closeAsBefore }, { listTrash }] = await Promise.all([import('../notes/privacy.mjs'), import('../notes/store.mjs')]);
-    const [was, goes] = [itsPath, resolvedPath].map((p) => p.slice('memory/notes/'.length));
-    const thrown = (await listTrash(base)).items.find((t) => t.trashedAt === asked.page.names?.[0]?.until && !t.isDir && t.originalPath === was);
-    await closeAsBefore(base, was, goes, false, thrown?.rules || null);
-  }
   const currentBuf = asked.page.apart ? null : await safeReadBuf(targetAbs);
   const currentRev = currentBuf ? contentRevision(currentBuf) : null;
 
@@ -2553,8 +2563,9 @@ async function restorePageVersionUnlocked(
       cls.domain === 'memory'
         ? await assignFreshMemoryFrontmatterId(base, loaded.buf, loaded.meta.day)
         : loaded.buf;
-    await atomicWriteFile(siblingAbs, outBuf);
     const createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    if (!currentBuf) await closeAsThen(base, asked.page, itsPath, createdPath);
+    await atomicWriteFile(siblingAbs, outBuf);
     return {
       ok: true,
       mode: 'keep-both',
@@ -2583,6 +2594,7 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
+  if (!currentBuf) await closeAsThen(base, asked.page, itsPath, resolvedPath);
   await inTurnOf(base, resolvedPath, async () => {
     // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
     const now = await safeReadBuf(targetAbs);

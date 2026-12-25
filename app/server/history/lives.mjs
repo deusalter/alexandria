@@ -38,7 +38,8 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
     // What was forgotten since is not in these copies any more, so there they say nothing.
     const had = (name) => Boolean(fileOn(day, name)) || Boolean(wrote && gone(day, name));
     const did = (name) => !wrote || gone(checkpoint, name) || [...wrote].some(([n, sha]) => sha !== null && same(n, name));
-    ev.push({ kind: 'whole', at, since: day.at, checkpoint: checkpoint?.id, wrote: (name) => had(name) && did(name) });
+    const names = () => day.files.map((f) => plain(f.path)).filter((name) => under(name, 'memory/notes') !== null && did(name));
+    ev.push({ kind: 'whole', at, since: day.at, names, checkpoint: checkpoint?.id, wrote: (name) => had(name) && did(name) });
   }
   for (const f of forgotten) ev.push({ kind: 'forgotten', at: f.at, is: f.is });
   const rank = { end: 1, whole: 2, forgotten: 3 };
@@ -54,8 +55,11 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
   };
   const leaves = (e, name) => (e.kind === 'end' || (e.kind === 'name' && under(name, e.to) === null)) && covers(e, name) !== null;
 
-  /** Where the note of this name went from the event `i` on, through `last`: `{ name, i, until, thrown, back }`. until: null when nothing tells of its end. */
-  async function follow(name, i, last = ev.length - 1) {
+  /**
+   * Where the note of this name went from the event `i` on, through `last`: `{ name, i, until, thrown, back }`. until: null when nothing tells of its end.
+   * told: a day still tells of it, so it is not the one that was forgotten.
+   */
+  async function follow(name, i, last = ev.length - 1, told = false) {
     let back = false; // it was away meanwhile, and that is known
     for (let j = i; j <= last; j += 1) {
       const e = ev[j];
@@ -73,15 +77,27 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
         if (!again) return { name, i: j, until: e.at, thrown: !e.whole };
         [name, j] = again;
         back = true;
-      } else if (e.kind === 'whole' && e.wrote(name) && (await gap(name, j))) return { name, i: j, until: e.at, thrown: false };
+      } else if ((e.kind === 'name' || e.kind === 'back') && under(name, e.to) !== null) return { name, i: j, until: e.at, thrown: false }; // another got its name: it was not there any more
+      else if (told && e.kind === 'forgotten' && e.is(name)) return { name, i: j, until: e.at, thrown: false }; // another had it by then
+      else if (beforeDay(e, name) !== null && (await gap(name, j))) return { name, i: j, until: e.at, thrown: false };
     }
     return { name, i: ev.length, until: null, thrown: false, back };
   }
   /** A day of what ended at the event `i` brought it back later: `[the name it has then, the event]`. */
   async function broughtBackFrom(name, i, last) {
     for (let k = i + 1; k <= last; k += 1) {
-      const to = ev[k].kind === 'whole' ? (ev[k].wrote(name) ? name : null) : ev[k].kind === 'day' && covers(ev[k], name) !== null ? ev[k].to + covers(ev[k], name) : null;
-      if (to !== null && (await gap(to, k))?.i === i) return [to, k];
+      const e = ev[k], rest = e.kind === 'day' ? covers(e, name) : null;
+      const as = rest !== null ? [e.to + rest] : [];
+      if (e.kind === 'whole') {
+        if (e.wrote(name)) as.push(name);
+        // Or under a name that it had on that day.
+        const left = ev.slice(0, k).filter((x) => x.at >= e.since && (x.kind === 'name' || (x.kind === 'back' && !same(x.from, x.to))));
+        if (left.length) as.push(...e.names().filter((n) => !same(n, name) && left.some((x) => covers(x, n) !== null)));
+      }
+      for (const to of as) {
+        const g = await gap(to, k);
+        if (g?.i === i && same(g.name, name)) return [to, k];
+      }
     }
     return null;
   }
@@ -106,7 +122,7 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
       const e = ev.slice(0, i).findLast((x) => leaves(x, had));
       return e ? { name: had, i: e.i, until: e.at } : null;
     }
-    const first = ev.findIndex((e) => e.at >= since), then = await follow(was, first, i);
+    const first = ev.findIndex((e) => e.at >= since), then = await follow(was, first, i, days.some((m) => m.at === since && fileOn(m, was)));
     if (then.until !== null) return { name: then.name, i: then.i, until: then.until };
     if (!same(then.name, had)) {
       const now = await follow(then.name, i + 1);
@@ -206,7 +222,7 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
    * on which it was not there. wasThere: whether it was at the end of these days.
    */
   function cutByOthers(names, away, wasThere) {
-    const isNew = (f, before, after) => f.size > 0 && after.files.some((x) => x.sha256 === f.sha256 && under(plain(x.path), 'memory/notes') !== null && !fileOn(before, plain(x.path)));
+    const isNew = (f, before, after) => f.size > 0 && after.files.some((x) => x.sha256 === f.sha256 && under(plain(x.path), 'memory/notes') !== null && fileOn(before, plain(x.path))?.sha256 !== f.sha256);
     const its = names.flatMap((n, k) => days.filter((m) => m.at > n.since && (n.until === null || m.at <= n.until)).map((m) => ({ k, m, f: fileOn(m, n.name) })));
     let end = null;
     for (const tag of new Set(its.map(({ m }) => m.machineTag))) {
@@ -269,7 +285,7 @@ export function livesOf({ lines, trash, restores, forgotten, gone, days, there, 
     /** The note that had this name at that time: `{ relPath, until, names, lines }`. until: null when it is there now. */
     on: inTurn(async (name, at) => {
       const from = ev.findIndex((e) => e.at >= at);
-      const now = await follow(name, from < 0 ? ev.length : from);
+      const now = await follow(name, from < 0 ? ev.length : from, ev.length - 1, true);
       if (now.until !== null) return { relPath: now.name, until: now.until, ...(await life(now.name, now.i - 1, now.until)) };
       const its = await lifeNow(now.name);
       if (its.names.some((n) => at > n.since && (n.until === null || at <= n.until))) return { relPath: now.name, until: null, ...its };

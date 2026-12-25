@@ -75,15 +75,16 @@ async function story(seed) {
     bringBack: async () => {
       const item = pick(thrown);
       if (!item) return null;
+      const { restored } = await restoreTrash(dir, item.id).catch((err) => { if (err.statusCode !== 409) throw err; return {}; });
+      if (!restored) return null; // the same words are there already
       thrown.splice(thrown.indexOf(item), 1);
-      const { restored } = await restoreTrash(dir, item.id);
       for (const { note, rest } of item.went) note.name = restored.path + rest;
       return `${item.what} comes back as ${restored.path}`;
     },
     bringDayBack: async () => {
       // The earlier days of one that lies in the trash alone are opened from a copy, and it comes back by it.
       const item = pick(thrown.filter((t) => t.went.length === 1 && !t.went[0].rest)), note = item?.went[0].note;
-      const copy = note && pick(copies.filter((c) => c.of.has(note)));
+      const copy = note && !note.lost && pick(copies.filter((c) => c.of.has(note)));
       if (!copy) return null;
       thrown.splice(thrown.indexOf(item), 1);
       const { name, words } = copy.of.get(note);
@@ -97,9 +98,11 @@ async function story(seed) {
       const was = new Map(living().map((n) => [n, { name: n.name, words: n.words }]));
       const done = await restoreArchiveToDaySafe(dir, copy.id, { keepNewerFiles });
       if (done.checkpointId) copies.push({ id: done.checkpointId, of: was });
-      if (!keepNewerFiles) for (const n of living()) if (![...copy.of.values()].some((x) => x.name === n.name)) n.name = null;
-      for (const [note, { name }] of copy.of) if (at(name) && at(name) !== note) at(name).name = null; // its words are in the trash
-      for (const [note, { name, words }] of copy.of) {
+      for (const n of living()) if (!(await isThere(n.name))) n.name = null; // what is newer, or what an earlier going back had brought
+      const stays = ({ name, words }) => at(name)?.words === words; // a file that says the same is not written
+      const comes = [...copy.of].filter(([, x]) => !stays(x));
+      for (const [note, { name }] of comes) if (at(name) && at(name) !== note) at(name).name = null; // its words are in the trash
+      for (const [note, { name, words }] of comes) {
         if (note.name === name) { note.words = words; continue; }
         let is = note;
         if (note.name) notes.push(is = { id: notes.length }); // it stands under another name too: this is one of its own
@@ -122,7 +125,7 @@ async function story(seed) {
       const from = note.name;
       await fs.mkdir(path.dirname(abs(to)), { recursive: true });
       await fs.rename(abs(from), abs(to));
-      Object.assign(note, { name: to, lost: note.lost || note.moved || note.fresh, moved: true, was: from });
+      Object.assign(note, { name: to, lost: note.lost || note.moved || note.fresh, moved: true, strayed: true, was: from });
       return `another program moves ${from} to ${to}`;
     },
     deleteOutside: async () => {
@@ -139,6 +142,7 @@ async function story(seed) {
       if (!note) return null;
       await forgetHistoryPaths(dir, { relPath: N + note.name });
       for (const c of copies) c.of.delete(note);
+      note.lost ||= note.strayed; // the copy that told where it went is forgotten too
       return `${note.name} is forgotten`;
     },
   };
