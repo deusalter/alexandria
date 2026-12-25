@@ -46,6 +46,7 @@ try {
     await page.getByRole('heading', { name: 'The trash is empty' }).waitFor();
     await at('/templates');
     const sheets = page.getByRole('group', { name: 'New template' }).getByRole('button');
+    await sheets.first().waitFor();
     must((await sheets.allInnerTexts()).map(x => x.split('\n').pop()).join() === 'Notes,Days,Books,Chapters', 'sheets: ' + await sheets.allInnerTexts());
     await sheets.nth(3).press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#human-memory/templates/chapter/') && document.activeElement.matches('.ns-title'));
