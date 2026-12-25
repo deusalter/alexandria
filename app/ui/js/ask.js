@@ -53,6 +53,26 @@ function usualAgent(map) {
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
 const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
+/** What a range holds of a paragraph, a table or a picture's name, as { words, from }: without the numbers and signs beside it. */
+function chosenIn(range, b) {
+  const { startContainer: a, startOffset, endContainer: z, endOffset } = range;
+  if (b._text) {
+    // Soft hyphens that are the book's own are counted, and left out only in what is said.
+    const own = b.dataset.shy === 'own', all = own ? runs(b).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + node.data, '') : shownIn(b);
+    const at = b.contains(a) ? offsetAt(b, a, startOffset) : 0, words = all.slice(at, b.contains(z) ? offsetAt(b, z, endOffset) : undefined);
+    return { words: written(words).trim(), from: at + words.search(/\S/) };
+  }
+  const piece = el => {
+    const r = document.createRange();
+    if (!range.intersectsNode(el)) return '';
+    r.selectNodeContents(el);
+    if (el.contains(a)) r.setStart(a, startOffset);
+    if (el.contains(z)) r.setEnd(z, endOffset);
+    return written(r).trim();
+  };
+  const rows = [...b.querySelectorAll('tr')].map(tr => [...tr.cells].map(piece).join('\t').trim());
+  return { words: (rows.length ? [...b.querySelectorAll('caption')].map(piece).concat(rows) : [piece(b)]).filter(Boolean).join('\n'), from: 0 };
+}
 /** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
 function rangeOf(el, words, from = 0) {
   words = written(words || '');
@@ -68,6 +88,25 @@ function rangeOf(el, words, from = 0) {
     return r;
   }
   return null;
+}
+/** The words in el and the paragraphs after it, as a range: they go on from one into the next. */
+function rangeOver(col, el, words, from = 0) {
+  const all = [...col.querySelectorAll('[data-block]')], bare = written(words).replace(/\s/g, ''), letters = [];
+  let said = '', first = 0;
+  for (let i = all.indexOf(el); i >= 0 && i < all.length && (all[i] === el || said.length < first + bare.length); i++) {
+    for (const { 0: letter, index } of shownIn(all[i]).matchAll(/\S/g)) { said += letter; letters.push([all[i], index]); }
+    if (all[i] === el) first = said.length;
+  }
+  // The same words may stand there more than once: first where they go on into the next paragraph at the same word.
+  const cuts = [], starts = [];
+  written(words).split(/\n\s*\n/).reduce((n, part) => (cuts.push(n), n + part.replace(/\s/g, '').length), 0);
+  for (let i = bare ? said.indexOf(bare) : -1; i >= 0 && i < first; i = said.indexOf(bare, i + 1)) starts.push(i);
+  const parted = starts.filter(i => cuts.every(n => !n || letters[i + n]?.[0] !== letters[i + n - 1][0])), those = parted.length ? parted : starts;
+  const start = those.find(i => letters[i][1] >= from) ?? those[0];
+  if (start === undefined) return null;
+  const [a, at] = letters[start], [b, to] = letters[start + bare.length - 1], range = spanOf(a, at, at + 1), end = spanOf(b, to, to + 1);
+  range.setEnd(end.endContainer, end.endOffset);
+  return range;
 }
 /** Where pages are turned, a paragraph may have begun on the one before: a few of its words from the first on that stands on
     the open page, as { quote, from }. Null when it begins there. */
@@ -101,7 +140,7 @@ function openingPhrase(el) {
 /** The block a conversation stands beside. An editor has none, and says itself which of its lines it is. */
 const blockOf = (P, id, anchor) => blockIn(P.col, id) || (P.lineOf ? P.lineOf(anchor) : null);
 /** Its words there, to be marked. Nothing is put into an editor's text. */
-const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) : null);
+const wordsIn = (P, block, { quote, from }) => (block && !P.lineOf ? rangeOf(block, quote, from) || rangeOver(P.col, block, quote || '', from) : null);
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
@@ -116,16 +155,20 @@ const pageAt = node => (node && state.place && state.place.pageAt && state.place
 /** The passage a question is about: { P, range, quote, from, block, blockId, textId, place }. P is null where
     there is no margin to answer in; from says where in its paragraph the quote begins. */
 function passage() {
-  const place = state.route.surface, s = getSelection(), P = (!s.isCollapsed && pageAt(s.anchorNode)) || marginPage();
+  const place = state.route.surface, s = getSelection(), range = s.isCollapsed ? null : s.getRangeAt(0), P = (range && (pageAt(range.startContainer) || pageAt(s.anchorNode))) || marginPage();
   if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place, ...thing() };
   const about = (block, quote, range, textId) => {
     const el = block.closest('[data-block]'), blockId = el ? el.dataset.block : null;
     return { P, range, quote, block: el || block, blockId, textId: textId || P.id || openTextId(blockId), place };
   };
-  if (!s.isCollapsed && P.col.contains(s.anchorNode)) {
-    const range = s.getRangeAt(0), from = range.startContainer;
+  if (range && (P.col.contains(range.startContainer) || P.col.contains(s.anchorNode))) {
+    const from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
+    // From one paragraph of a book into the next, also into the next chapter: what each of them says.
+    const root = range.commonAncestorContainer, all = root.nodeType === 1 ? [...root.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b)) : [];
+    const over = all.some(b => b._text) ? all.map(b => ({ b, ...chosenIn(range, b) })).filter(x => x.words) : [];
+    if (over.length > 1) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from };
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) {
       const it = about(el, quote, range), text = shownIn(it.block), at = text ? text.indexOf(quote, offsetAt(it.block, from, range.startOffset)) : -1;
@@ -144,7 +187,9 @@ function passage() {
   const inSight = b => [...b.getClientRects()].some(r => (r.bottom > top + 64 || r.top >= top) && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
   const blocks = [...P.col.querySelectorAll('[data-block]')], says = b => b.textContent.trim().length, long = blocks.filter(b => says(b) > 20);
   const pool = long.length ? long : blocks, seen = blocks.filter(inSight), open = seen.filter(b => !b.matches('.shut') && says(b));
-  const el = open.find(b => says(b) > 20) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
+  // Of one that is cut off at the top, with less than half of it in sight, the next one is meant if you see more of that.
+  const shows = b => [...b.getClientRects()].reduce((n, r) => n + (r.right > side.left + 1 && r.left < side.right - 1 ? Math.max(0, Math.min(r.bottom, scroller ? box.bottom : innerHeight) - Math.max(r.top, top)) : 0), 0), whole = b => [...b.getClientRects()].reduce((n, r) => n + r.height, 0);
+  const [first, next] = open.filter(b => says(b) > 20), el = (next && shows(first) < whole(first) / 2 && shows(next) > shows(first) ? next : first) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const { quote, from } = phraseHere(el, P.col) || { quote: openingPhrase(el) };
   return { ...about(el, quote, rangeOf(el, quote, from)), from };
@@ -301,7 +346,7 @@ export function askOnRedraw(stays) {
 
 // ---------- the question ----------
 /** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
-const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
+const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
 /** What lies over the margin goes: a question is never asked out of sight. */
@@ -315,11 +360,25 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     errand: (yes = true) => errand(o, yes),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
+    named: shutName,
+    open: async t => {
+      if (t.opening) return; // a second press of the same hand
+      t.opening = true;
+      try {
+        await (await import('./places/agents-see.js')).letRead(t.shut, shutName(t.shut));
+        if (open === o) ask(o, { agent: t.by, retry: t });
+      } catch (e) {
+        toast(e.message, 6000);
+      } finally {
+        t.opening = false;
+      }
+    },
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: backOutOfAsk,
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
@@ -336,18 +395,24 @@ function show(o) {
   draw(o);
   return o;
 }
+/** The words wear the colour of the agent that answers, every piece of them; until it is known who is here, of the one that answered last. */
+function wear(o) {
+  const agent = o.view.agent || lastOf(o)?.by;
+  if (o.at && o.at.item) o.at.item.agent = agent;
+  if (o.mark && agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = agent;
+}
+const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
-  if (o.at && o.at.item) o.at.item.agent = o.view.agent;
-  if (o.mark && o.view.agent) o.mark.dataset.agent = o.view.agent;
+  wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }
 async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = installed(map), last = [...o.turns].reverse().find(t => t.by !== 'you');
+  const have = installed(map), last = lastOf(o);
   o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
   draw(o);
 }
@@ -442,6 +507,8 @@ let letGoBy = 0; // until then an answer you have just stopped may still be endi
 const letGo = new Map(); // conversation → the answer you stopped in it last, its words, and until when that may be so
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
+/** What was private when you asked about it, by the name you know it by. */
+const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
@@ -450,7 +517,8 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   let turn = retry, question = (retry ? o.turns.slice(0, o.turns.indexOf(retry)) : o.turns).findLast(t => t.by === 'you');
   // Tried again, an answer beside another one is still asked for unseen.
   if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
-  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
+  const before = retry?.text || ''; // what it had said before it broke off
+  if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null, shut: null });
   else {
     // unsent: until the server says something, nobody has them but this page
     if (prompt) o.turns.push((question = { id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done', unsent: true }));
@@ -466,7 +534,7 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (o.run !== run) return;
     o.run = null;
     coming.delete(o);
-    Object.assign(turn, { status, error });
+    Object.assign(turn, { status, error, text: turn.text || (status === 'done' ? '' : before) }); // as the archive keeps it
     const attended = open === o && o.view.attended;
     draw(o);
     if (attended) o.view.focus();
@@ -479,11 +547,11 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
   const heard = () => { const words = o.view.aloud(turn); return words ? `${agentName(agent)}: ${words}` : `${agentName(agent)} has answered.`; };
-  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text, by: letGoBy }); ended('stopped'); };
+  run.stop = () => { ctrl.abort(); letGoBy = performance.now() + 10000; if (o.id) letGo.set(o.id, { id: /^theirs-/.test(turn.id) ? null : turn.id, text: turn.text || before, by: letGoBy }); ended('stopped'); };
   const anchor = anchorOf(about);
   const known = !!(retry && o.id && !retry.unsent); // the archive has the question already
   askServer('/api/summon', { agent, prompt: question && question.unsent ? question.text : '', anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: true, ...rearrangeable(about.place) }, {
-    ctrl, otherwise: 'delta', letGoBy, onFail: message => ended('failed', message),
+    ctrl, otherwise: 'delta', letGoBy, onFail: (message, said) => { turn.shut = said?.private || null; ended('failed', message); },
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
       for (const t of [question, turn]) if (t) delete t.unsent;

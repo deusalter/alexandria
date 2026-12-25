@@ -35,6 +35,7 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const SCHEDULER_INITIAL_DELAY_MS = 60_000;
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const IDLE_QUIET_MS = 10_000; // wait until at least 10 s after last write
+const PATIENCE_MS = 5 * 60_000; // but not longer than this for somebody who writes without a pause
 
 const TRACKED_ROOTS = [
   'manuscripts',
@@ -104,6 +105,10 @@ export function recordHistoryActivity(archiveDir, now = Date.now()) {
 
 function normalizePosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
+}
+
+function rawPosix(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
 function hasPathTraversal(relPath) {
@@ -668,7 +673,7 @@ export async function collectTrackedArchiveFiles(archiveDir) {
         if (['versions', 'days'].includes(ent.name) && /^manuscripts\/[^/]+$/.test(relPrefix)) continue;
         await walk(abs, rel);
       } else if (ent.isFile()) {
-        found.push({ path: normalizePosix(rel), abs, referenceOnly: false });
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs, referenceOnly: false });
       }
     }
   }
@@ -691,9 +696,11 @@ export async function collectTrackedArchiveFiles(archiveDir) {
     for (const be of bEntries) {
       if (!be.isFile() || be.name.startsWith('.')) continue;
       if (be.name.toLowerCase() === 'meta.json') {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: false });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: false });
       } else if (/^source\./i.test(be.name)) {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: true });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: true });
       }
     }
   }
@@ -2514,7 +2521,8 @@ export async function finishForgettingNow(archiveDir) {
 
 /**
  * Start a gentle, idle-aware, unref'd daily snapshot scheduler for `archiveDir`.
- * Never runs during cold indexing or within 10 s of a save.
+ * Never runs during cold indexing. While you are writing it waits for 10 s without a save and looks again soon, for the
+ * day's copy is wanted most when you began with writing; after five minutes it does not wait for that any longer.
  */
 export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
   const base = path.resolve(archiveDir);
@@ -2530,20 +2538,38 @@ export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
     refCount: 1,
     stopped: false,
     initTimer: null,
+    soonTimer: null,
     intervalTimer: null,
+    since: null, // when it was wanted first, while it has to wait
   };
   historySchedulers.set(key, state);
 
+  const soon = (ms) => {
+    clearTimeout(state.soonTimer);
+    if (state.stopped) return;
+    state.soonTimer = setTimeout(() => {
+      state.soonTimer = null;
+      maybeSnapshotToday().catch(() => {});
+    }, ms);
+    state.soonTimer.unref?.();
+  };
   const maybeSnapshotToday = async () => {
     if (state.stopped) return;
-    if (typeof isBusy === 'function' && isBusy()) return;
-    const lastAct = lastActivityByArchive.get(key) || 0;
-    if (Date.now() - lastAct < IDLE_QUIET_MS) return;
+    if (typeof isBusy === 'function' && isBusy()) return soon(IDLE_QUIET_MS);
     try {
       const today = todayIso();
       const tag = await getMachineHistoryTag(base);
       const todayManifest = safeResolve(historyDaysDir(base), `${today}-${tag}.json`);
-      if (await safeStat(todayManifest)) {
+      const there = await safeStat(todayManifest);
+      if (state.stopped) return;
+      const wait = Math.min(IDLE_QUIET_MS, IDLE_QUIET_MS - (Date.now() - (lastActivityByArchive.get(key) || 0)));
+      if (wait > 0) {
+        if (there) return;
+        state.since ??= Date.now();
+        if (Date.now() - state.since < PATIENCE_MS) return soon(wait);
+      }
+      state.since = null;
+      if (there) {
         await finishForgettingNow(base);
         return;
       }
@@ -2583,6 +2609,7 @@ export function stopHistoryScheduler(archiveDir) {
     clearTimeout(state.initTimer);
     state.initTimer = null;
   }
+  clearTimeout(state.soonTimer);
   if (state.intervalTimer) {
     clearInterval(state.intervalTimer);
     state.intervalTimer = null;

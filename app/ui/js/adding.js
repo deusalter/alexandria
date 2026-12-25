@@ -166,12 +166,12 @@ function highlightsLine(h) {
 }
 let again = { moved: 0, waiting: 0, works: [] }; // your marks, on books that were read in again
 const marksLine = m => [m.moved && `${count(m.moved, 'mark')} moved to ${m.moved === 1 ? 'its' : 'their'} words.`, m.waiting && (m.waiting === 1 ? '1 mark waits for its place.' : `${count(m.waiting, 'mark')} wait for their place.`)].filter(Boolean).join(' ');
-/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). */
+/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). False if they could not. */
 export async function marksGo(works, go) {
   try {
     for (const id of works) await api('POST', `/api/works/${encodeURIComponent(id)}/marks`, { go });
-    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') });
-  } catch (e) { toast(e.message, 6000); }
+    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') }); return true;
+  } catch (e) { toast(e.message, 6000); return false; }
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -289,7 +289,6 @@ export function addFrom(onUrl) {
   const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
   const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
-  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
