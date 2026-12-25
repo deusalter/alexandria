@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+// What a printer would send back: the contents page, part numbers, running heads, dashes and note marks.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { closePdfWorkers, exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+import { parseDraftBuffer } from '../server/export/draft-import.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`);
+  }
+}
+
+/** The lines of every page, top to bottom, as they would be read. */
+async function pagesOf(buffer) {
+  const doc = await getDocument({ data: new Uint8Array(buffer), verbosity: 0 }).promise;
+  const pages = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const rows = new Map();
+    for (const item of (await (await doc.getPage(n)).getTextContent()).items) {
+      if (!item.str.trim()) continue;
+      const y = Math.round(item.transform[5]);
+      rows.set(y, [...(rows.get(y) || []), item]);
+    }
+    pages.push([...rows].sort((a, b) => b[0] - a[0]).map(([, row]) => row.sort((a, b) => a.transform[4] - b.transform[4]).map((i) => i.str).join(' ')));
+  }
+  return pages;
+}
+const tight = (s) => s.replace(/[\s\u00AD\u2010]/g, '').toLowerCase(); // small capitals are read letter by letter
+
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-printed-'));
+await ensureArchiveLayout(dir);
+const long = 'Knights and Squires, and Also Some Remarks on the Extraordinary Seamanship of the Second Mate';
+const talk = 'the sea\u2014and then the shore\u2014and the long grey road\u2014and so home again. '.repeat(60);
+const prose = 'The watch was long and nothing happened in it that anyone wrote down. '.repeat(70);
+
+const { manuscript: novel } = await createManuscript(dir, { title: 'The Long Watch', kind: 'novel' });
+const titles = ['Loomings', long, 'Ahab'];
+for (const [i, title] of titles.entries()) {
+  await saveManuscriptChapter(dir, novel.id, i + 1, { title, text: [talk, prose, prose, prose, prose, prose].join('\n\n') });
+}
+const meta = JSON.parse(await fs.readFile(safeResolve(dir, 'manuscripts', novel.id, 'manuscript.json'), 'utf8'));
+await atomicWriteJson(safeResolve(dir, 'manuscripts', novel.id, 'manuscript.json'), {
+  ...meta,
+  parts: [{ n: 1, title: 'The Shore' }, { n: 2, title: 'The Ship' }],
+  chapters: meta.chapters.map((c) => ({ ...c, part: c.n < 3 ? 1 : 2 })),
+});
+
+await atomicWriteJson(safeResolve(dir, 'scholar', 'sources', 'melville.json'), { id: 'melville', 'citation-key': 'melville', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] } });
+const { manuscript: essay } = await createManuscript(dir, { title: 'On Ledgers', kind: 'essay' });
+await saveManuscriptChapter(dir, essay.id, 1, { title: 'On Ledgers', text: [
+  'A ledger of whales is a bibliography.[^a][^b]',
+  'And so it goes on.[^c]',
+  '[^a]: The first note.',
+  '[^b]: The second note.',
+  '[^c]: As he says, the work is \u201Cleft unfinished.\u201D[@melville, 145]',
+].join('\n\n') });
+
+const book = await exportManuscriptPdf(dir, novel.id);
+const pages = await pagesOf(book.buffer);
+const contents = pages.findIndex((p) => p.some((l) => l.trim() === 'Contents'));
+
+await check('a book of several chapters has a contents page on a right-hand page', async () => {
+  assert.ok(contents >= 0, 'a page headed Contents');
+  assert.equal(contents % 2, 0, 'on the right');
+  const all = tight(pages[contents].join(''));
+  for (const words of ['Loomings', 'KnightsandSquires', 'Ahab', 'TheShore', 'TheShip']) assert.ok(all.includes(words.toLowerCase()), words);
+});
+
+await check('each line of the contents names the page its chapter opens on', async () => {
+  for (const title of ['Loomings', 'Ahab']) {
+    const line = pages[contents].find((l) => l.includes(title));
+    const folio = /(\d+)\s*$/.exec(line)?.[1];
+    assert.ok(folio, `a number beside ${title}`);
+    const opening = pages.find((p, i) => i > contents && p.some((l) => l.trim() === title) && p.at(-1).trim() === folio);
+    assert.ok(opening, `${title} opens on page ${folio}`);
+  }
+});
+
+await check('parts are numbered as the chapters are', async () => {
+  const all = tight(pages.flat().join(''));
+  assert.ok(all.includes('partii'), 'Part II');
+  assert.ok(!all.includes('part2'), 'no Part 2');
+});
+
+await check('a running head too long for the page ends on a whole word', async () => {
+  const heads = pages.map((p) => tight(p[0] || '')).filter((h) => h.startsWith('knights') && /\d$/.test(h));
+  assert.ok(heads.length, 'pages headed with the long title');
+  for (const head of heads) assert.equal(head.replace(/\d+$/, ''), 'knightsandsquires');
+});
+
+await check('no line begins with a dash', async () => {
+  assert.deepEqual(pages.flat().filter((l) => l.trim().startsWith('\u2014')), []);
+  assert.ok(pages.flat().some((l) => l.includes('\u2014')), 'the dashes are there');
+});
+
+await check('the contents page can be left out', async () => {
+  const bare = await pagesOf((await exportManuscriptPdf(dir, novel.id, { includeTocPage: false })).buffer);
+  assert.ok(!bare.some((p) => p.some((l) => l.trim() === 'Contents')));
+});
+
+await check('an essay of one chapter has no contents page', async () => {
+  const set = await pagesOf((await exportManuscriptPdf(dir, essay.id)).buffer);
+  assert.ok(!set.some((p) => p.some((l) => l.trim() === 'Contents')));
+});
+
+const epub = new AdmZip((await exportManuscriptEpub(dir, essay.id)).buffer).getEntries().filter((e) => e.entryName.endsWith('.xhtml')).map((e) => e.getData().toString('utf8')).join('\n');
+const word = (await exportManuscriptDocx(dir, essay.id)).buffer;
+const notes = new AdmZip(word).readAsText('word/footnotes.xml').replace(/<[^>]+>/g, '');
+
+await check('two note marks side by side have a comma between them', async () => {
+  const set = await pagesOf((await exportManuscriptPdf(dir, essay.id)).buffer);
+  assert.ok(set.flat().some((l) => tight(l).includes('1,2')), 'on paper'); // the marks stand on a line of their own
+  assert.match(epub, /<\/a><\/sup><sup class="fn-mark">,<\/sup><sup class="fn-mark">/, 'in the EPUB');
+  assert.match(new AdmZip(word).readAsText('word/document.xml'), /w:val="NoteComma"\/><\/w:rPr><w:t>,<\/w:t>/, 'in Word');
+});
+
+await check('a Word file brought back has not gained a comma', async () => {
+  const back = JSON.stringify(await parseDraftBuffer(word, 'ledgers.docx'));
+  assert.match(back, /bibliography\.\[\^[^\]]+\]\[\^[^\]]+\]/);
+});
+
+await check('a citation set hard against a quotation in your own note has its space', async () => {
+  assert.match(notes, /unfinished\.\u201D Herman Melville/, 'in Word');
+  assert.match(epub.replace(/<[^>]+>/g, ''), /unfinished\.\u201D Herman Melville/, 'in the EPUB');
+});
+
+await closePdfWorkers();
+await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+if (failed) process.exitCode = 1;
+console.log(failed ? `${failed} failed` : 'all passed');

@@ -995,6 +995,8 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   if (rPr) {
     const rPrKids = nodeChildren(rPr);
     const rStyleEl = findChild(rPrKids, 'rStyle');
+    // The comma the app's own Word file sets between two note marks is not part of what was written.
+    if (getAttr(rStyleEl, 'val') === 'NoteComma' && collectPlainText(children) === ',') return [];
     if (rStyleEl) {
       const charStyle = styles.get(getAttr(rStyleEl, 'val') || '');
       if (charStyle) {

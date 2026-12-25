@@ -632,6 +632,9 @@ function createChapterRenderContext({ citationStyle, smartTypography, chapterCit
   };
 }
 
+/** Two note marks side by side would be read as one number: a comma stands between them. */
+const apart = (html) => (/<\/a><\/sup>$/.test(html) ? '<sup class="fn-mark">,</sup>' : '');
+
 function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
   for (const node of inlines || []) {
@@ -678,7 +681,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         ctx.numberOf.set(node.label, num);
         const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref"${again ? '' : ` id="fnref-${num}"`} href="#fn-${num}">${num}</a></sup>`;
         if (inLink && deferredNotes) deferredNotes.push(mark);
-        else out += mark;
+        else out += apart(out) + mark;
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -692,7 +695,7 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
         if (inLink && deferredNotes) deferredNotes.push(mark);
         else {
           out = out.replace(/ +$/, '');
-          out += mark;
+          out += apart(out) + mark;
         }
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });

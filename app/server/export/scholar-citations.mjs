@@ -888,6 +888,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (stands === 'aside') { entry.runs = asAside(entry.runs || [], me); entry.trimTrailingPeriod = false; }
         if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
+      // Written hard against your word it would be read as part of it. A number set up high stays where it is.
+      const reads = /^[\p{L}([]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
+      if (!how.get(c)?.joins && reads && !c.inText && /[^\s([{\u201C\u2018\u2014\u2013/-]$/.test(before) && !/(?:^|[\s([])["']$/.test(before)) before += ' ';
       out = before + token + rest;
     }
 

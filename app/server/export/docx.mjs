@@ -213,6 +213,9 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
   };
 }
 
+/** Two note marks side by side would be read as one number: a comma stands between them. Its own style, so that a draft brought back leaves it out. */
+const apart = (xml) => (/(?:<w:footnoteReference w:id="\d+"\/>|<w:fldChar w:fldCharType="end"\/>)<\/w:r>$/.test(xml) ? '<w:r><w:rPr><w:rStyle w:val="NoteComma"/></w:rPr><w:t>,</w:t></w:r>' : '');
+
 function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFootnotes = true) {
   let xml = '';
   for (const node of inlines || []) {
@@ -251,7 +254,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         ctx.chapterUsedFootnotes?.add(node.label);
         for (const inner of chapterFootnotes?.get(node.label)?.folds || []) ctx.chapterUsedFootnotes?.add(inner);
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
-        xml += ctx.refer(node.label, fnBlocks);
+        xml += apart(xml) + ctx.refer(node.label, fnBlocks);
       } else {
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
@@ -262,7 +265,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         const noteInlines = cslRunsToInlines(cite.noteRuns || cite.runs || []);
         const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: noteInlines }]);
         xml = xml.replace(/ +(<\/w:t><\/w:r>)$/, '$1');
-        xml += `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
+        xml += apart(xml) + `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
         xml += renderInlines(inlineRuns, ctx, chapterFootnotes, styleState, false);
@@ -739,6 +742,13 @@ function buildStylesXml({ preset, font, book }) {
     <w:rPr>
       <w:sz w:val="${fnSz}"/>
       <w:szCs w:val="${fnSz}"/>
+    </w:rPr>
+  </w:style>
+
+  <w:style w:type="character" w:styleId="NoteComma">
+    <w:name w:val="Note Comma"/>
+    <w:rPr>
+      <w:vertAlign w:val="superscript"/>
     </w:rPr>
   </w:style>
 
