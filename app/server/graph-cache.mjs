@@ -615,7 +615,7 @@ function loadLinkedNotesForGraph(idx) {
     noteRows = idx.db
       .prepare('SELECT id, rel_path, folder, title, created, updated, mtime_ms, size FROM linked_notes ORDER BY rel_path ASC')
       .all();
-    // As two lists in one row: a row for every link takes several times as long to read.
+    // As two lists in one row: a row for every link takes twice as long to read.
     links = idx.db
       .prepare("SELECT json_group_array(src_id) AS sources, json_group_array(target_id) AS targets FROM note_links WHERE status = 'resolved' AND target_id IS NOT NULL")
       .get();
