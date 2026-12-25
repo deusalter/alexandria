@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -183,6 +183,33 @@ try {
     must((await page.evaluate(() => location.hash)).startsWith('#human-memory/new'), await page.evaluate(() => location.hash));
     must(read(newest()[0]) === before, 'today was written in');
     await at();
+  });
+
+  await runner.check('a menu you open while the words of today are on their way stays open, and keeps the keyboard', async () => {
+    for (const late of [1, 2]) { // the answer that is held back until the menu is open: the first, or one that is asked for after it
+      let asked = 0, go, answered = 0;
+      const menu = new Promise(r => (go = r)), words = u => /^\/api\/memory\/[^/]+$/.test(u.pathname);
+      await page.route(words, async r => {
+        if (r.request().method() !== 'GET') return r.continue();
+        const n = ++asked;
+        const response = await r.fetch();
+        if (n >= late) await menu;
+        await r.fulfill({ response });
+        answered++;
+      });
+      await page.goto(page.url().replace(/#.*/, '#human-memory'));
+      await page.reload();
+      await page.locator('.db-day.today .db-then').waitFor({ state: 'attached' });
+      await waitForCondition(() => asked >= late || (answered && page.locator('.db-day.today .md-edit:focus').count()), 'today was not asked for');
+      await page.locator('.db-day.today .db-then').press('Enter');
+      await page.waitForSelector('.menu-list button:focus');
+      go();
+      await waitForCondition(() => answered === asked, 'no answer');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 100))));
+      must(await page.locator('.menu-list button:focus').count() === 1, `the menu was taken away by answer ${late}`);
+      await page.keyboard.press('Escape');
+      await page.unroute(words);
+    }
   });
 
   await runner.check('a box is ticked on a day that is not open, and a press between paragraphs opens the one above', async () => {

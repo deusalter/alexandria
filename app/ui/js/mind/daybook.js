@@ -429,7 +429,7 @@ function yours(P, m) {
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
   const boxes = el => [...el.querySelectorAll('.md-box')];
-  const open = async (at, box = -1) => {
+  const open = async (at, box = -1, wanted = () => true) => {
     let k;
     try {
       k = await opened(m.id);
@@ -438,7 +438,7 @@ function yours(P, m) {
       return;
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
-    if (!still.isConnected) return;
+    if (!still.isConnected || !wanted()) return;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
     k.open = true;
     P.stop.push(() => {
@@ -506,11 +506,12 @@ function yours(P, m) {
   const head = still.firstElementChild;
   if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   /** Opens it at its end, unless you have gone to something else meanwhile. */
-  still.goOn = async () => {
+  still.goOn = () => {
     const from = document.activeElement;
-    await opened(m.id).catch(() => null);
-    const at = document.activeElement;
-    if (at === from || !at || at === document.body || at.id === 'main') await open();
+    return open(null, -1, () => {
+      const at = document.activeElement;
+      return at === from || !at || at === document.body || at.id === 'main';
+    });
   };
   return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }
