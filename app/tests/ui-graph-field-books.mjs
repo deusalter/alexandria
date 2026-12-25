@@ -64,6 +64,20 @@ try {
     must(!(await say(6, 6)), 'the sea has a name');
   });
 
+  await runner.check('a book you point at is marked with its own name, wherever it lies', async () => {
+    const all = await page.evaluate(() => window.__pf.books()),
+      alone = all.filter(({ at: [x, y] }, i) => x > 9 && y > 9 && x < W - 9 && y < H - 60 && all.every((b, k) => k === i || Math.hypot(b.at[0] - x, b.at[1] - y) > 26));
+    must(alone.length > 5, `only ${alone.length} books stand apart`);
+    const edge = alone.sort((a, b) => Math.hypot(b.at[0] - W / 2, b.at[1] - H / 2) - Math.hypot(a.at[0] - W / 2, a.at[1] - H / 2)).slice(0, 12),
+      wrong = [];
+    for (const { name, at } of edge) {
+      const it = await say(...at),
+        there = await page.evaluate(([x, y]) => window.__pf.titles().map(t => ({ name: t.name, on: x > t.box[0] - 6 && x < t.box[2] + 6 && y > t.box[1] - 6 && y < t.box[3] + 6 })), at);
+      if (it?.name !== name && !there.some(t => t.name === name || t.on) && (await page.evaluate(() => window.__pf.state.hover)) < 0) wrong.push(`${name}: ${it?.name}`);
+    }
+    must(!wrong.length, `these are not named: ${wrong.join(', ')}`);
+  });
+
   await runner.check('one step nearer the books are named, not their chapters', async () => {
     await page.mouse.click(...land);
     await zoomed(false, 'pressing land does not bring you nearer');
@@ -102,6 +116,24 @@ try {
     await zoomed(false, 'pressing land does not bring you nearer');
     const low = await page.evaluate(h => window.__pf.titles().filter(t => t.box[3] > h).map(t => t.name), H - 120);
     must(!low.length, `these do: ${low.join(', ')}`);
+  });
+  await runner.check('in the app, Escape works as soon as you have turned the wheel, and Find keeps its keys', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=glossa#graph`);
+    await page.waitForSelector('#graph-host[data-graph="pixelfield"][data-state="ready"]', { state: 'attached' });
+    const frame = page.frames().find(f => f.url().includes('/graphs/pixelfield/')),
+      at = () => frame.evaluate(() => window.__pf.state.zoom),
+      nearer = async () => {
+        for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -240);
+        await frame.waitForFunction(() => window.__pf.state.zoom > 1.8 && window.graph.resting());
+      };
+    await page.mouse.move(W / 2, H / 2);
+    await nearer();
+    await page.keyboard.press('Escape');
+    await frame.waitForFunction(() => Math.abs(window.__pf.state.zoom - 1) < 0.01).catch(async () => must(false, `Escape leaves it at ${await at()}`));
+    await page.keyboard.press('/');
+    await page.waitForFunction(() => document.activeElement?.matches('.gfoot input'));
+    await nearer();
+    must(await page.evaluate(() => document.activeElement?.matches('.gfoot input')), 'the wheel takes the keyboard out of Find');
   });
 } finally {
   await browser?.close();

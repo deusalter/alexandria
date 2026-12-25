@@ -1295,9 +1295,12 @@ function titleAt(sx, sy) {
 }
 /** What the land under the pointer is: the book of it that is nearest, or the shape itself where there is none; null out at sea. */
 function landUnder(sx, sy) {
-  const c = titleAt(sx, sy) >= 0 ? -1 : clusterAt(sx, sy); if (c < 0) return null;
-  const [wx, wy] = toWorld(sx, sy); let i = -1, bd = Infinity;
-  for (const k of booksOf[c]) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }
+  if (titleAt(sx, sy) >= 0) return null;
+  const [wx, wy] = toWorld(sx, sy); let i = -1, bd = 12 / zoom();
+  for (const all of booksOf) for (const k of all) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }   // one you point at, though it lies outside its shape
+  const c = i < 0 ? clusterAt(sx, sy) : comm[i]; if (c < 0) return null;
+  if (i < 0) bd = Infinity;
+  if (i < 0) for (const k of booksOf[c]) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }
   return { i, name: i < 0 ? CL[c].name : g.nodes[i].label || CL[c].name, x: i < 0 ? CL[c].x : X[i], y: i < 0 ? CL[c].y : Y[i] };
 }
 function isAwayFromHome() {
@@ -1308,8 +1311,13 @@ function isAwayFromHome() {
 // ------------------------------------------------------------------ interaction
 let down = null, lastMove = 0, hoverT = 0, pendingHover = -1, lastWheelAt = 0;
 const wheelGesture = { tLast: 0, startLvl: 1 };
+// Whoever turns the wheel here is here: the keys come along, unless they are at work in the app, as in Find.
+function takeKeys() {
+  if (!app || document.hasFocus()) return;
+  try { const at = window.parent.document.activeElement; if (!at || at === window.parent.document.body || at.id === 'main') window.focus(); } catch {}
+}
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); exitAmbient();
+  e.preventDefault(); exitAmbient(); takeKeys();
   cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
@@ -3219,6 +3227,7 @@ function applyInitialView() {
 window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.ref || n.id) === id)], aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
   get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
+  books: () => booksOf.flat().map((i) => ({ name: g.nodes[i].label, at: toBuf(state.view, X[i], Y[i]).map((b) => bufToCss(state.view, b)) })),
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
   named: () => state.named && { name: state.named.name, box: state.named.box.map((b) => bufToCss(state.view, b)) },
   labels: () => labelPlan.map(([i]) => ({ name: g.nodes[i].label, type: g.nodes[i].type })),
