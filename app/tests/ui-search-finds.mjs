@@ -24,6 +24,9 @@ await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Lights', aut
 const grown = 'We came by the bosket.', bosk = grown + '\n\n' + long + 'We slept by the bosk.';
 await post(`/api/manuscripts/${manuscript.id}/chapters/4`, { title: 'Fourth', text: grown }, 'PUT'); await post(`/api/manuscripts/${manuscript.id}/chapters/5`, { title: 'Fifth', text: bosk }, 'PUT');
 await post('/api/notes/file', { path: 'Woods/Whole.md', content: bosk + '\n' }); await post('/api/notes/file', { path: 'Woods/Grown.md', content: grown + '\n\n' + grown + '\n' });
+await post(`/api/manuscripts/${manuscript.id}/chapters/6`, { title: 'Growing Bosket', text: 'Nothing yet.' }, 'PUT'); await post(`/api/manuscripts/${manuscript.id}/chapters/7`, { title: 'The Whole Bosk', text: 'Nothing yet.' }, 'PUT');
+await post('/api/notes/file', { path: 'Woods/Apart.md', content: 'The path ends. A bosk begins.\n' }); await post('/api/memory', { title: 'Sunday walk', body: grown });
+await post('/api/notes/file', { path: 'Coast/Far.md', content: 'The mole is old. A skerry is near.\n\n' + 'Nothing here.\n\n'.repeat(40) + 'We row to the skerry at dusk.\n' });
 await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Wood and Bush', author: 'Ada Wick', chapters: [{ title: 'Shrubs', body: [grown, grown] }, { title: 'Trees', body: bosk.split('\n\n') }] }), 'wood.epub');
 const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
@@ -69,7 +72,13 @@ try {
       await type(typed); const lines = await found(), at = (name) => lines.findIndex((l) => l.all.includes(name)), said = lines.map((l) => `${l.all} [${l.marks}]`).join(' / ');
       for (const [first, then] of [['Fifth, ', 'Fourth, '], ['Whole, Woods', 'Grown, Woods'], ['Bush, Trees', 'Bush, Shrubs']]) { ok(at(first) >= 0 && at(first) < at(then), `${typed}: ${first} is not before ${then}: ${said}`); ok(lines[at(first)].marks === whole && lines[at(then)].marks.split('|')[0] === grows, `${typed}: ${said}`); }
     }
+    // The same for names, and for your days among your notes.
+    const before = (all, ...names) => { const at = names.map((n) => all.findIndex((r) => r.includes(n))); ok(at.every((x, i) => x >= 0 && (!i || x > at[i - 1])), `not ${names.join(', ')}: ${all.join(' / ')}`); };
+    before(await type('bosk'), 'The Whole Bosk', 'Growing Bosket'); before(await type('the bosk'), 'Whole, Woods', 'Sunday walk', 'Apart, Woods');
     await page.keyboard.press('Escape');
+  });
+  await runner.check('a long note is shown from where the words stand together, as its line is', async () => {
+    const list = await type('the skerry'); ok(list.length === 1 && /We row to the skerry at dusk/.test(list[0]), list.join(' / ')); await page.waitForSelector('.fi-see .fi-note'); ok(/^We row to the skerry/.test((await page.locator('.fi-see .fi-note').innerText()).trim()), 'beside it: ' + (await page.locator('.fi-see .fi-note').innerText()).slice(0, 200)); await page.keyboard.press('Escape');
   });
   await runner.check('with "the" before it, a word is shown where the two stand together: in your own chapters, in notes and in books, and those come first', async () => {
     await type('the farolim'); const lines = await page.locator('#finder .fi-hit').evaluateAll((all) => all.filter((r) => r.querySelector('.fi-line')).map((r) => { const line = r.querySelector('.fi-line'), marks = [...line.querySelectorAll('mark')], box = line.getBoundingClientRect(); return { all: r.innerText.replace(/\s+/g, ' '), marks: marks.map((m) => m.textContent), seen: marks.length > 0 && marks[0].getBoundingClientRect().right <= box.right + 1 }; }));

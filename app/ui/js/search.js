@@ -6,7 +6,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from '
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
-import { COMMON, bestIn, fold, holds, marked, saysIt, seek, telling, termsOf } from './match.js';
+import { COMMON, bestIn, fold, holds, holdsWhole, marked, saysIt, seek, telling, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
@@ -82,10 +82,10 @@ async function chapters(words, signal) {
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
   const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
-  const loose = termsOf(words).map(t => ({ ...t, whole: false }));
+  const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: mine ? (called ? 1 : 2) : 3 };
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holdsWhole(fold(name), loose) ? 1 : 1.5) : 2 + saysIt([fold(said)], terms).how / 4 }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -95,7 +95,7 @@ async function readNote(x, was) {
   if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
-  const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
+  const at = Math.max(0, saysIt(all.map(b => fold(asRead(src.slice(b.start, b.end)))), terms).at);
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
@@ -174,7 +174,7 @@ function find(typed) {
   if (!things) things = gather();
   const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...doable(), ...inside()]) {
-    if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
+    if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: (at === 0 ? 0 : 1) + (holdsWhole(x.folded, loose) ? 0 : .5) }); continue; }
     const { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 4, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
   }

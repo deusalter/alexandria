@@ -56,6 +56,8 @@ function span(text, { s, whole }, from = 0) {
 }
 export const seek = (text, term, from) => { const at = span(text, term, from); return at ? at[0] : -1; };
 export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
+/** The same, each word to its end. */
+export const holdsWhole = (text, terms) => holds(text, terms.map(t => (t.whole ? t : { ...t, whole: true })));
 
 /** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
 const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);

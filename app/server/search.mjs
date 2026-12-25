@@ -354,27 +354,27 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
     if (norm.indexOf(ph.words[0]) === -1) continue;
-    const re = ph.re;
+    const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
-    let m;
+    let m, some = 0;
     while ((m = re.exec(norm)) !== null) {
       const nStart = m.index;
       const nEnd = m.index + m[0].length - 1;
       met?.add(ph);
       if (ascii) {
-        spans.push({ start: nStart, end: nEnd + 1, isPhrase: true });
+        spans.push({ start: nStart, end: nEnd + 1, isPhrase, small });
       } else if (nStart < mapStart.length && nEnd < mapEnd.length) {
-        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase: true });
+        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase, small });
       }
-      if (spans.length >= 200) break;
+      if (++some >= 200) break; // of each: a word that is everywhere leaves room for the others
     }
   }
 
   // 2. Individual terms (exact word or prefix; CJK/Kana match as unspaced substrings)
   for (const t of parsed.terms) {
     const w = t.word;
-    const isCjk = CJK_RE.test(w);
-    let pos = 0;
+    const isCjk = CJK_RE.test(w), small = isSmall(w);
+    let pos = 0, some = 0;
     while ((pos = norm.indexOf(w, pos)) !== -1) {
       const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
       const endPos = pos + w.length;
@@ -386,15 +386,16 @@ function findMatchRangesInText(rawText, parsed, met = null) {
         const afterOk = isCjk || t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
         if (afterOk) {
           met?.add(t);
+          some++;
           if (ascii) {
-            spans.push({ start: pos, end: matchEnd, isPhrase: false });
+            spans.push({ start: pos, end: matchEnd, isPhrase: false, small });
           } else if (pos < mapStart.length && matchEnd - 1 < mapEnd.length) {
-            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false });
+            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false, small });
           }
         }
       }
       pos += w.length;
-      if (spans.length >= 400) break;
+      if (some >= 400) break;
     }
   }
 
@@ -409,6 +410,7 @@ function findMatchRangesInText(rawText, parsed, met = null) {
     if (cur.start <= prev.end) {
       if (cur.end > prev.end) prev.end = cur.end;
       prev.isPhrase = prev.isPhrase || cur.isPhrase;
+      prev.small = prev.small && cur.small;
       prev.asTyped = prev.asTyped || cur.asTyped;
       prev.whole = prev.whole || cur.whole;
     } else {
@@ -518,13 +520,18 @@ function blockPlainText(b) {
   return extra.join(' ');
 }
 
-/** How well a paragraph answers: as typed before all else, then by how many of the words it has, "the" and its like for less, then by how often. */
-const weigh = (ranges, met) =>
-  (met.has('as typed') ? 1e6 : 0) + (met.has('whole') ? 1e6 : 0) + [...met].reduce((sum, x) => sum + (isSmall(x.word || x.text) ? 400 : 1000), 0) + Math.min(999, ranges.filter((r) => r.isPhrase).length * 10 + ranges.length);
+/** How many of the words that tell were found: "the" and its like say nothing of a passage. */
+const tellsIn = (met) => [...met].filter((x) => typeof x === 'object' && !isSmall(x.word || x.text)).length;
+/** How well a paragraph answers: as typed before all else, then by how many of the words that tell it has, then of the
+ *  small ones, then by how often. However many small ones there are, they never stand for one that tells. */
+function weigh(ranges, met) {
+  const tell = tellsIn(met), words = [...met].filter((x) => typeof x === 'object').length, big = ranges.filter((r) => !r.small), of = big.length ? big : ranges;
+  return (met.has('as typed') ? 1e9 : 0) + (met.has('whole') ? 1e9 : 0) + tell * 1e6 + (words - tell) * 1000 + Math.min(999, of.filter((r) => r.isPhrase).length * 10 + of.length);
+}
 
 function pickBestBlockInChapter(blocks, footnotes, parsed) {
   let best = null;
-  const wantedUnits = parsed.phrases.length + parsed.terms.length;
+  const wantedUnits = parsed.phrases.length + parsed.terms.length, wanted = tellsIn(new Set([...parsed.phrases, ...parsed.terms]));
   const enough = (met) => (parsed.asTyped ? met.has(parsed.asTyped.grown ? 'as typed' : 'whole') : met.size === wantedUnits);
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
@@ -535,20 +542,20 @@ function pickBestBlockInChapter(blocks, footnotes, parsed) {
     if (ranges.length === 0) continue;
     const score = weigh(ranges, met);
     if (!best || score > best.score) {
-      best = { blockId: b.id, text: txt, ranges, score };
+      best = { blockId: b.id, text: txt, ranges, score, tells: tellsIn(met) };
       if (enough(met)) return best; // no later paragraph says more
     }
   }
-  if ((!best || parsed.asTyped) && Array.isArray(footnotes)) {
+  if ((!best || parsed.asTyped || best.tells < wanted) && Array.isArray(footnotes)) {
     for (let i = 0; i < footnotes.length; i++) {
       const fn = footnotes[i];
       const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
       if (!txt) continue;
       const met = new Set();
       const ranges = findMatchRangesInText(txt, parsed, met);
-      if (ranges.length > 0 && (!best || (met.has('as typed') && weigh(ranges, met) > best.score))) {
-        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met) };
-        if (enough(met) || !parsed.asTyped) break;
+      if (ranges.length > 0 && (!best || ((met.has('as typed') || tellsIn(met) > best.tells) && weigh(ranges, met) > best.score))) {
+        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met), tells: tellsIn(met) };
+        if (enough(met)) break;
       }
     }
   }
