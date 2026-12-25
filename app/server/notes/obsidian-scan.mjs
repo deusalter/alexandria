@@ -15,6 +15,7 @@ import {
   classifyExtension,
   notesRootDir,
 } from './index-db.mjs';
+import { templateFileName } from './templates.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -44,7 +45,7 @@ export const MARKDOWN_EXTS = new Set(['.md', '.markdown']);
 export const SOURCE_DOC_EXTS = new Set(['.epub', '.pdf', '.docx', '.doc', '.md', '.markdown', '.txt', '.html', '.htm']);
 const SOURCE_BINARY_EXTS = new Set(['.pdf', '.epub', '.docx', '.doc']);
 
-const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'exclude']);
+const VALID_ACTIONS = new Set(['notes', 'daybook', 'manuscript', 'sources', 'templates', 'exclude']);
 
 const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|logs|daily[-_\s]?notes)$/i;
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
@@ -757,9 +758,86 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
   return { suggest: 'notes', chapters: null };
 }
 
+// ---------- Templates, from the folder Obsidian itself names ----------
+
+const MAX_SETTINGS_BYTES = 4 * 1024 * 1024;
+
+/** What a file of the vault's settings says, or null. No link is followed, and nothing too large for settings is read. */
+async function readVaultSettings(vaultPath, ...parts) {
+  let at = vaultPath;
+  try {
+    for (const part of parts) {
+      at = path.join(at, part);
+      const st = await fsp.lstat(at);
+      if (st.isSymbolicLink() || (st.isFile() && st.size > MAX_SETTINGS_BYTES)) return null;
+    }
+    const said = JSON.parse((await fsp.readFile(at, 'utf8')).replace(/^\uFEFF/, ''));
+    return said && typeof said === 'object' ? said : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One spelling for a path in the vault: as people type it into settings, and as another computer may keep it. */
+const pathKey = (raw) => (typeof raw === 'string' ? raw : '').replace(/\\/g, '/').split('/').map((p) => p.trim()).filter((p) => p && p !== '.').join('/').normalize('NFC').toLowerCase();
+
+/**
+ * Which folders hold the templates: the one named in Obsidian's own Templates, and the one named in Templater. When
+ * neither names one nothing is guessed. `day`: the template the daily notes are made from.
+ */
+export async function templatesOfVault(vaultPath, folders) {
+  const [own, templater, daily] = await Promise.all([
+    readVaultSettings(vaultPath, '.obsidian', 'templates.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'plugins', 'templater-obsidian', 'data.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
+  ]);
+  const named = new Set([pathKey(own?.folder), pathKey(templater?.templates_folder)].filter(Boolean));
+  return { folders: folders.filter((f) => named.has(pathKey(f))), day: pathKey(daily?.template).replace(/\.(?:md|markdown)$/, '') };
+}
+
+/** Commands of Templater, which only Obsidian can carry out. */
+export const hasTemplaterCommands = (text) => /<%[\s\S]*?%>/.test(text);
+
+/**
+ * Where each template goes: `templates/note/<name>.md`, and `templates/day/…` for the one the daily notes are made from.
+ * One that came before keeps its place. Of two with one name, the second has its folder's name behind its own.
+ */
+export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
+  const places = new Map();
+  const taken = new Set();
+  const put = (f, dest) => {
+    places.set(f.relPath, dest);
+    taken.add(dest.toLowerCase());
+  };
+  for (const f of files) {
+    const prev = vaultFiles?.[f.relPath];
+    if (prev?.action === 'templates' && prev.destRelPath) put(f, prev.destRelPath);
+  }
+  // So many letters, and few enough bytes for every file system.
+  const short = (s, n) => {
+    const some = Array.from(s).slice(0, n);
+    while (Buffer.byteLength(some.join('')) > n * 2) some.pop();
+    return some.join('').trim();
+  };
+  const deep = (f) => f.relPath.split('/').length;
+  for (const f of [...files].sort((a, b) => deep(a) - deep(b) || naturalCompare(a.relPath, b.relPath))) {
+    if (places.has(f.relPath)) continue;
+    const dir = `templates/${day && pathKey(f.relPath).replace(/\.(?:md|markdown)$/, '') === day ? 'day' : 'note'}`;
+    const name = templateFileName(f.stem);
+    let dest = `${dir}/${name}.md`;
+    for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
+      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
+    }
+    put(f, dest);
+  }
+  return places;
+}
+
 // ---------- File classification (`new` | `changed` | `same` | `conflict`) ----------
 
-export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest, file, srcHash, targetAction) {
+/** `templateDest`: where a file goes that is to be a template, from `templatePlaces`. */
+export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest, file, srcHash, targetAction, templateDest = null) {
   const prev = vaultFilesManifest?.[file.relPath] || null;
 
   if (prev && prev.action === targetAction) {
@@ -800,14 +878,18 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       if (curDestHash === prev.destSha256) {
         return { status: 'changed', prev, effectiveDestRel };
       }
-      return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel };
+      if (curDestHash === srcHash && (targetAction === 'notes' || targetAction === 'templates')) {
+        return { status: 'same', prev, effectiveDestRel }; // you made it the same yourself
+      }
+      return { status: 'conflict', prev, conflictReason: prev.destSha256 ? 'edited-in-both' : 'existing-file-differs', effectiveDestRel };
     }
     return { status: 'changed', prev };
   }
 
-  // Never imported before (or action changed): check pre-existing file for `notes` target
-  if (targetAction === 'notes') {
-    const destAbs = safeResolve(notesRootDir(archiveDir), ...file.relPath.split('/'));
+  // Never imported before (or action changed): check pre-existing file for a target that keeps the file's name
+  if (targetAction === 'notes' || targetAction === 'templates') {
+    const destRel = targetAction === 'notes' ? `memory/notes/${file.relPath}` : templateDest;
+    const destAbs = safeResolve(archiveDir, ...destRel.split('/'));
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
       return { status: 'new', prev: null };
@@ -816,7 +898,7 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       return { status: 'conflict', prev: null, conflictReason: 'destination-is-directory' };
     }
     if (curDestHash === srcHash) {
-      return { status: 'same', prev: null, existingSameDestRel: `memory/notes/${file.relPath}` };
+      return { status: 'same', prev: null, existingSameDestRel: destRel };
     }
     return { status: 'conflict', prev: null, conflictReason: 'existing-file-differs' };
   }
@@ -873,6 +955,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let title = f.stem || f.name;
       let fmDate = null;
       let chapterOrder = extractChapterOrder(f, null);
+      let templater = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -905,6 +988,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
           if (decoded.ok) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
+            templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
@@ -936,6 +1020,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         title,
         fmDate,
         chapterOrder,
+        templater,
       };
     } catch (err) {
       skipped.push({
@@ -946,6 +1031,21 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     }
   });
   const inspected = inspectedRaw.filter(Boolean);
+
+  // The folder of templates, unless you sent it, or a folder it is in, somewhere else in an earlier move. What goes for the
+  // whole vault was not said of the templates.
+  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
+  const templates = await templatesOfVault(resolvedVault, walkedFolders);
+  const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
+  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
+  const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
+  for (const f of inspected) {
+    if (f.templater) { // of any folder: which of them become templates is yours to say
+      notUnderstood.push({ path: f.relPath, kind: 'templater', detail: 'Commands of Templater stay as they are written.' });
+    }
+  }
 
   // Group files by direct folder and ensure all ancestor folders exist
   const directByFolder = new Map();
@@ -987,15 +1087,20 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
-    suggestionByFolder.set(fp, suggestFolderAction(fp, direct, subtree));
+    suggestionByFolder.set(
+      fp,
+      holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree)
+    );
   }
 
   // Classify each file against manifest + current archive state
   const statusByPath = new Map();
   await mapConcurrent(inspected, READ_CONCURRENCY, async (f) => {
     const prev = vaultManifest[f.relPath];
-    const targetAction = prev?.action || suggestionByFolder.get(f.folder)?.suggest || 'notes';
-    const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction);
+    const suggested = suggestionByFolder.get(f.folder)?.suggest || 'notes';
+    // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
+    const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
+    const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
     statusByPath.set(f.relPath, cls.status);
   });
 
