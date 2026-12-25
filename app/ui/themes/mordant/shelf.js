@@ -269,7 +269,7 @@ export function shelf(el, ctx) {
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
     if (to == null || Math.abs(to - s) <= 1) return;
     const glide = smooth && !calm && Math.abs(to - s) < H * 1.5; // a long way is a jump: nobody can read what flies past, and it would all be painted
-    stood = to; el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) paintNear(); // no empty shelf for a moment after a jump
+    stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) paintNear(); // no empty shelf for a moment after a jump
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it

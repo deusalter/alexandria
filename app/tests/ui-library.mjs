@@ -74,6 +74,17 @@ try {
     const at = () => page.locator('.shelf [aria-selected=true]').evaluate((e) => e.getBoundingClientRect().top), before = await at();
     await page.keyboard.press('ArrowDown'); await waitForCondition(async () => await at() > before + 60, 'down did not go down a row');
   });
+  await runner.check('at the end of the shelf a smaller window keeps the book you chose in sight, after a letter whose books cannot come to the top', async () => {
+    for (const theme of ['mordant', 'tacet']) {
+      const at = await open(500, [1280, 800], { libSort: 'author' }, '', {}, theme), out = async () => (await wrong(at)).filter((x) => /chosen book/.test(x));
+      await at.locator('.shelf').focus(); await at.keyboard.press('End'); await waitForCondition(async () => !(await out()).length, theme + ': the end');
+      const far = () => at.locator('.shelf').evaluate((e) => e.scrollHeight - e.clientHeight - e.scrollTop); ok(await far() < 2, theme + ': not at the end');
+      await at.locator('.lib-index button').last().click(); ok(await far() < 2, theme + ': the last letter is not on the last screen');
+      await at.locator('.shelf').focus(); await at.keyboard.press('ArrowUp'); await at.keyboard.press('ArrowUp'); ok(!(await out()).length && await far() < 2, theme + ': two rows up is not on the last screen');
+      await at.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await at.setViewportSize({ width: 1280, height: 700 }); await at.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
+      ok(!(await out()).length, theme + ': the book you chose is out of sight'); await at.close();
+    }
+  });
   await runner.check('at the end of the shelf a larger window keeps the book you chose in sight, and a jump leaves no empty shelf', async () => {
     const at = await open(500, [1920, 980], { libSort: 'author' }), set = (height, width = 1920) => at.setViewportSize({ width, height });
     const larger = async (height, width) => { await at.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await set(height, width); await at.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 }); };
