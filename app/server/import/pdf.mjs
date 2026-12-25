@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import hyphenEnUs from 'hyphen/en-us/index.js';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   httpError,
@@ -26,6 +27,7 @@ import {
 import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 
 const require = createRequire(import.meta.url);
+const { hyphenateSync } = hyphenEnUs;
 const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
 const STANDARD_FONT_DATA_URL = pathToFileURL(path.join(PDFJS_ROOT, 'standard_fonts')).href.replace(/\/?$/, '/');
 const CMAP_URL = pathToFileURL(path.join(PDFJS_ROOT, 'cmaps')).href.replace(/\/?$/, '/');
@@ -56,7 +58,9 @@ const ITALIC_FONT_RE =
 const FOOTNOTE_MARK_RE = /^(?:\d{1,3}|[*∗†‡§¶])$/;
 const FOOTNOTE_LINE_RE = /^(\d{1,3}|[*∗†‡§¶])(?:[.)]?\s+)(.+)$/;
 const CAPTION_START_RE = /^(?:figure|fig\.|table|algorithm|listing|plate|chart|box)\s+\d/i;
-const BULLET_START_RE = /^(?:[•◦▪▫‣⁃–—*-]\s+|\(?[a-z0-9]{1,3}[.)]\s+)/i;
+const BULLET_START_RE = /^[•◦▪▫‣⁃]\s+/;
+// What stands before a point of a list, but may as well be the end of a sentence ("… the last of the\n12. He") or a dash in one.
+const LIST_MARK_RE = /^(?:[–—*-]\s+|\(?(?:\d{1,3}|[a-z]|[ivxl]{2,5})[.)]\s+)/i;
 
 function classifyFontStyle(fontName, fontObj, styleObj) {
   const rawName = String(fontObj?.name || fontName || '').replace(/^[A-Z]{6}\+/, '');
@@ -1231,9 +1235,11 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
   const y = baseYWeight > 0 ? baseY / baseYWeight : (sorted[0]?.it.y || 0);
   const endsWithSoftHyphen = Boolean(sorted.length && /\u00AD\s*$/.test(sorted.at(-1).it.str));
 
+  const start = sorted[0]?.it;
   return {
     page: pageNum,
     col: colIndex,
+    ...(start?.initial && text.startsWith(start.str) ? { initial: start.str.length } : {}),
     colX0: colBounds[0],
     colX1: colBounds[1],
     x0: Number.isFinite(x0) ? x0 : 0,
@@ -1249,8 +1255,32 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
   };
 }
 
+/**
+ * A large first letter that reaches down over two lines or more stands on the foot of the last of them, but belongs before
+ * the first. It is laid there, in that line's size; what stands beside it is told where its lines would begin without it.
+ */
+function initialsInPlace(items) {
+  const size = weightedMedian(items.map((it) => [it.height, it.str.trim().length]));
+  const beside = new Map();
+  const out = items.slice();
+  items.forEach((it, i) => {
+    if (it.height < size * 1.7 || !/^["'“‘«„]?\p{Lu}["'’]?$/u.test(it.str.trim()) || isRtlItem(it)) return;
+    const next = items.filter((o) => o !== it && o.height < it.height * 0.65 && o.x > it.x + 1 && o.x >= it.x1 - size * 0.4 && o.x <= it.x1 + size * 1.3 && o.y > it.y - it.height * 0.75 && o.y < it.y + size * 0.5).sort((a, b) => a.y - b.y);
+    if (next.length < 2 || next.at(-1).y - next[0].y < size * 0.8) return;
+    const first = next[0];
+    out[i] = { ...it, str: it.str.trim(), y: first.y, height: first.height, x1: first.x, initial: true };
+    for (const o of next) beside.set(o, it.x);
+  });
+  return { items: out, beside };
+}
+
 // Segment a page into ordered visual lines respecting full-width top/bottom zones and multi-column reading order.
-function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
+function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
+  const { items: rawItems, beside } = initialsInPlace(pageItems);
+  const besideInitial = (line, items) => {
+    for (const it of items) if (beside.has(it)) line.x0 = Math.min(line.x0, beside.get(it));
+    return line;
+  };
   const bands = buildPageSegments(rawItems);
   if (!bands.length) return { lines: [], gutters: [] };
 
@@ -1261,7 +1291,7 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
     for (const band of bands) {
       const allItems = whole.rows[(whole.i = bands.indexOf(band))];
       const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW], whole);
-      if (line.text) lines.push(line);
+      if (line.text) lines.push(besideInitial(line, allItems));
     }
     return { lines, gutters };
   }
@@ -1417,7 +1447,7 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
       for (const band of zone.bands) {
         const allItems = whole.rows[(whole.i = bands.indexOf(band))];
         const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW], whole);
-        if (line.text) lines.push(line);
+        if (line.text) lines.push(besideInitial(line, allItems));
       }
     } else {
       for (let ci = 0; ci < zone.cols.length; ci++) {
@@ -1427,7 +1457,7 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
         for (const [i, cb] of colBands.entries()) {
           room.i = i;
           const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds, room);
-          if (line.text) lines.push(line);
+          if (line.text) lines.push(besideInitial(line, cb.items));
         }
       }
     }
@@ -1887,7 +1917,61 @@ function collectDocumentHyphenWords(pages) {
       }
     }
   }
+  const { words, english } = wordsOf(pages);
+  set.words = english ? words : null;
+  for (const line of pages.flatMap((pg) => pg.lines)) if (line.initial) spaceAfterInitial(line, words);
   return set;
+}
+
+/** "I" and "read" are two words, "T" and "hese" are one: what the rest of the document writes tells. */
+function spaceAfterInitial(line, words) {
+  const at = line.initial;
+  const own = line.text.slice(0, at).toLowerCase().replace(/[^\p{L}]/gu, '');
+  const rest = /^\p{L}+/u.exec(line.text.slice(at))?.[0].toLowerCase();
+  if (!rest || words.has(own + rest) || !words.has(rest) || (words.get(own) || 0) < 2) return;
+  line.text = `${line.text.slice(0, at)} ${line.text.slice(at)}`;
+  const on = (n) => (n > at ? n + 1 : n);
+  for (const kind of ['em', 'strong']) line[kind] = line[kind].map(([s, e]) => [s === at ? s + 1 : on(s), on(e)]);
+  for (const mark of line.supers) Object.assign(mark, { start: on(mark.start), end: on(mark.end) });
+}
+
+/** The words of a document and how often each stands in it, without the halves a line's end has cut, and whether it is English. */
+function wordsOf(pages) {
+  const words = new Map();
+  let all = 0;
+  for (const pg of pages) {
+    let cut = false;
+    for (const { text, initial } of pg.lines) {
+      const own = text.slice(initial || 0).toLowerCase().match(/\p{L}+(?:['’-]\p{L}+)*-?/gu) || [];
+      const cuts = /\p{L}[-\u00AD\u2010\u2011]$/u.test(text);
+      own.forEach((w, i) => {
+        if (((cut || initial) && !i) || (cuts && i === own.length - 1)) return;
+        all++;
+        for (const part of [w, ...(/-/.test(w) ? w.split('-') : [])]) words.set(part, (words.get(part) || 0) + 1);
+      });
+      cut = cuts;
+    }
+  }
+  const small = ['the', 'of', 'and', 'to', 'in'].map((w) => words.get(w) || 0);
+  return { words, english: small.every(Boolean) && small.reduce((a, b) => a + b, 0) > all * 0.08 };
+}
+
+// Beginnings and ends of words written as one, though each half is a word too: "with-out", "some-thing", "friend-ship".
+const WRITTEN_AS_ONE_START = new Set(
+  'a an any as after be back but can car every fore gentle grand hand hood house how in it may mid my never no not off on our out over per some step sun super them there to un under up where what when who whom with your'.split(' ')
+);
+const WRITTEN_AS_ONE_END = new Set(
+  'able ably age al ance ant ate body day days dom ed en ence ent er ers ever ful hood hold in ing ings ion ions ish ism ist less light like ly man men ment ments mother father ness one or ors out room self selves ship ships side sides sion some ted ten ter thing things time times ting tion tions ty ward wards way ways where wife wise work works'.split(' ')
+);
+
+/** Whether an English word that a line's end cut in two has its hyphen of its own: "long-lived", and not "com-pare". */
+function hyphenOfItsOwn(first, second, words) {
+  if (!words || words.has(first + second) || first.length < 2 || second.length < 2) return false;
+  if (words.has(first) && words.has(second) && second.length > 2 && !BOUND_HYPHEN_PREFIXES.has(first) && !WRITTEN_AS_ONE_START.has(first) && !WRITTEN_AS_ONE_END.has(second)) return true;
+  // Nobody cuts a word there: "proo-fsheets" could be cut, "proof-sheets" could not.
+  if (!words.has(first) && !words.has(second)) return false;
+  let at = 0;
+  return !hyphenateSync(first + second).split('\u00AD').some((part) => (at += part.length) === first.length);
 }
 
 const KEEP_HYPHEN_SUFFIXES = new Set([
@@ -1938,10 +2022,16 @@ function shouldDeHyphenate(prevText, nextText, prevEndedSoftHyphen, documentHyph
   if (prefix.length >= 3 && !BOUND_HYPHEN_PREFIXES.has(prefix) && KEEP_HYPHEN_SUFFIXES.has(nextWord)) {
     return { join: true, stripHyphen: false };
   }
+  if (hyphenOfItsOwn(prefix, nextWord, documentHyphenWords?.words)) return { join: true, stripHyphen: false };
   return { join: true, stripHyphen: true };
 }
 
-export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true) {
+/** Whether a dash at a line's end or beginning stands right against the words, as in "them—the": there no space comes in. */
+function dashHolds(before, after) {
+  return /[^\s—―–-](?:[—―–]|--)$/u.test(before) || (/^(?:[—―]|--)[^\s—―-]/u.test(after) && !/[.!?…:]["'”’)\]»]*$/.test(before));
+}
+
+export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true, verse = false) {
   let text = '';
   const em = [];
   const strong = [];
@@ -1962,8 +2052,12 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
       offset = 0;
       text = lineText;
     } else {
-      const hy = shouldDeHyphenate(text, lineText, prevEndedSoftHyphen, documentHyphenWords);
-      if (hy.join) {
+      const hy = verse ? {} : shouldDeHyphenate(text, lineText, prevEndedSoftHyphen, documentHyphenWords);
+      if (verse) {
+        text += '\n';
+        offset = text.length;
+        text += lineText;
+      } else if (hy.join) {
         if (hy.stripHyphen) {
           text = text.slice(0, -1);
           // Clamp any ranges that ended on the stripped hyphen.
@@ -1976,7 +2070,7 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
         offset = text.length;
         text += lineText;
       } else {
-        text += ' ';
+        if (!dashHolds(text, lineText)) text += ' ';
         offset = text.length;
         text += lineText;
       }
@@ -2152,9 +2246,38 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       data.x1s.sort((a, b) => a - b);
       const left = data.xs[Math.floor(data.xs.length * 0.15)] ?? 0;
       const right = data.x1s[Math.floor(data.x1s.length * 0.85)] ?? pg.width;
-      colMargins.set(`${pg.page}:${col}`, { left, right, width: Math.max(40, right - left) });
+      colMargins.set(`${pg.page}:${col}`, { left, right, width: Math.max(40, right - left), end: data.x1s.at(-1) });
     }
   }
+
+  // Prose goes to a new line only where the next word has no room. A line that ends sooner, and not with its sentence, was
+  // ended by whoever wrote it.
+  const endedByHand = (line, next, spare = 1.5) => {
+    const margin = colMargins.get(`${line.page}:${line.col}`);
+    if (!margin || /\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) || line.endsWithSoftHyphen) return false;
+    const letter = (next.x1 - next.x0) / Math.max(1, next.text.length);
+    const word = CJK_NO_SPACE_START_RE.test(next.text) ? 2 : next.text.search(/\s|$/);
+    return line.x1 + (word + spare) * letter < margin.end;
+  };
+  let wasVerse = false;
+  for (const pg of pages) {
+    for (const [key, margin] of colMargins) {
+      if (!key.startsWith(`${pg.page}:`)) continue;
+      const own = pg.lines.filter((l) => String(l.col) === key.slice(key.indexOf(':') + 1) && Math.abs(l.height - bodyFontSize) <= bodyFontSize * 0.2);
+      let asked = 0;
+      let byHand = 0;
+      own.slice(1).forEach((next, i) => {
+        const line = own[i];
+        if (next.y - line.y > normalLeading * 1.35 || next.y <= line.y || /[.!?:]["'”’)\]»]*$/.test(line.text) || TOC_DOT_LEADER_RE.test(line.text)) return;
+        asked++;
+        if (endedByHand(line, next)) byHand++;
+      });
+      margin.verse = wasVerse = asked >= 4 ? byHand >= asked * 0.4 : wasVerse && byHand === asked;
+    }
+  }
+
+  const asMargins = [...colMargins.values()];
+  const poems = asMargins.length > 2 && asMargins.filter((m) => m.verse).length > asMargins.length * 0.8; // a book of them
 
   // Build ordered stream of lines with heading levels attached.
   const allLines = [];
@@ -2179,10 +2302,16 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       curBlock = null;
       return;
     }
-    const joined = joinLinesIntoParagraph(curBlock.lines, documentHyphenWords, true);
+    const { lines, kind } = curBlock;
+    const free = (spare) => lines.slice(1).filter((l, i) => endedByHand(lines[i], l, spare)).length;
+    const byHand = kind === 'p' && lines.length > 1 && lines[0].scanLevel === undefined && !lines.some((l) => TOC_DOT_LEADER_RE.test(l.text)) && (
+      (colMargins.get(`${lines[0].page}:${lines[0].col}`)?.verse && (poems || lines.length < 3 || free() > 0)) || free(lines.length > 2 ? 4 : 10) === lines.length - 1);
+    const joined = joinLinesIntoParagraph(lines, documentHyphenWords, true, byHand);
     if (joined.text) {
+      const left = Math.min(...lines.map((l) => l.x0));
       rawBlocks.push({
-        kind: curBlock.kind,
+        kind: byHand ? 'verse' : kind,
+        ...(byHand ? { indents: lines.map((l) => Math.min(6, Math.round((l.x0 - left) / bodyFontSize))) } : {}),
         level: curBlock.level,
         ...(curBlock.lines[0].opens ? { opens: curBlock.lines[0].opens } : {}),
         ...joined,
@@ -2230,13 +2359,17 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const prev = curBlock.lines[curBlock.lines.length - 1];
     const prevMargin = colMargins.get(`${prev.page}:${prev.col}`) || margin;
     const samePageAndCol = line.page === prev.page && line.col === prev.col;
-    const isBullet = BULLET_START_RE.test(line.text);
     const isCaption = CAPTION_START_RE.test(line.text);
     const isIndented = line.x0 - margin.left >= Math.max(8, bodyFontSize * 0.7) &&
       line.x0 - margin.left <= margin.width * 0.35;
     const prevEndedHyphen = prev.endsWithSoftHyphen || (/\p{L}[-\u2010\u2011]$/u.test(prev.text) && !/--$/.test(prev.text));
     const prevEndedTerminal = (RTL_ITEM_CHAR_RE.test(prev.text) ? /[.!?؟۔]["'”’)\]»]*$/ : /[.!?]["'”’)\]]*$/).test(prev.text);
     const startsLower = /^\p{Ll}/u.test(line.text);
+    const isBullet = BULLET_START_RE.test(line.text) || (LIST_MARK_RE.test(line.text) && (
+      (/[.!?:;؟۔]["'”’)\]»]*$/.test(prev.text) && !/(?:^|[^\p{L}])(?:\p{Lu}|mrs?|ms|dr|st|nos?|vols?|pp?|cf|jr|sr|prof|rev|capt|gen|col)\.$/iu.test(prev.text)) ||
+      prevMargin.right - prev.x1 > prevMargin.width * 0.12 ||
+      (samePageAndCol && (line.x0 < prev.x0 - bodyFontSize * 0.5 || line.x0 > prev.x0 + bodyFontSize * 0.5 || line.y - prev.y > normalLeading * 1.35))
+    ));
 
     let startNewParagraph = false;
 
@@ -2248,6 +2381,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prevShort = prevMargin.right - prev.x1 > Math.max(bodyFontSize * 2.5, prevMargin.width * 0.22);
       if (gapBreak) {
         startNewParagraph = true;
+      } else if (margin.verse && endedByHand(prev, line)) {
+        startNewParagraph = false;
       } else if (isIndented && !prevEndedHyphen && (prevEndedTerminal || !startsLower)) {
         startNewParagraph = true;
       } else if (prevShort && prevEndedTerminal && !startsLower) {
@@ -2440,7 +2575,7 @@ function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short
         // title/author/affiliation headers never splinter into tiny empty chapters.
         const prevStart = majorIndices.length > 0 ? majorIndices[majorIndices.length - 1] : 0;
         const sliceSoFar = rawBlocks.slice(prevStart, i);
-        const proseCount = sliceSoFar.filter((b) => b.kind === 'p').length;
+        const proseCount = sliceSoFar.filter((b) => b.kind === 'p' || b.kind === 'verse').length;
         const charsSoFar = sliceSoFar.reduce((s, b) => s + b.text.length, 0);
         if (proseCount === 0 && charsSoFar < 200) continue;
         majorIndices.push(i);
@@ -2531,7 +2666,7 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         b.page === pgNum ||
         (Array.isArray(b.pages) && b.pages[0] <= pgNum && b.pages[1] >= pgNum)
     );
-    const proseBlocks = pageBlocks.filter((b) => b.kind === 'p');
+    const proseBlocks = pageBlocks.filter((b) => b.kind === 'p' || b.kind === 'verse');
     const fallbackBlock = proseBlocks[proseBlocks.length - 1] || pageBlocks[pageBlocks.length - 1];
     if (!fallbackBlock) continue;
 
@@ -2927,7 +3062,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           const blk = {
             id: `${textId}:${n}`,
             n,
-            type: rb.kind === 'h' ? 'heading' : 'para',
+            type: rb.kind === 'h' ? 'heading' : rb.kind === 'verse' ? 'stanza' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
             ...(bi === 0 && (firstRepeatsTitle || (sec.opens && rb.opens === sec.opens && rb.kind === 'h')) ? { duplicateTitle: true } : {}),
@@ -2939,12 +3074,19 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),
             _supers: rb.supers || [],
+            ...(rb.indents ? { _indents: rb.indents } : {}),
           };
           if (!pageToFirstTextId.has(rb.page)) pageToFirstTextId.set(rb.page, textId);
           return blk;
         });
 
         const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage);
+
+        for (const blk of chapterBlocks) {
+          if (!blk._indents) continue;
+          blk.lines = blk.text.split('\n').map((text, i) => (blk._indents[i] ? { text, indent: blk._indents[i] } : text));
+          delete blk._indents;
+        }
 
         const chapterWords =
           chapterBlocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +
@@ -2970,7 +3112,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             depth: sec.depth || 0,
             tocPath: sec.tocPath,
             ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
-            form: 'prose',
+            form: chapterBlocks.filter((b) => b.kind === 'verse').length > chapterBlocks.length / 2 ? 'verse' : 'prose',
             words: chapterWords,
             chars: chapterChars,
             blocks: chapterBlocks,
