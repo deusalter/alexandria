@@ -259,6 +259,7 @@ export async function note(P, at) {
       let now = null;
       if (path) {
         P.path = path;
+        P.work?.find();
         now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
         // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
         if (now && (now.content === saved || body.text() === saved)) {
@@ -479,6 +480,7 @@ export async function note(P, at) {
       lastWroteMoved(P.path, to);
       renamed(place => newName(place, { from: P.path, to }));
       P.path = to;
+      P.work?.find();
       untitled = false;
       sayName(asked);
       forget();
