@@ -1083,3 +1083,5 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
+/* How another place, or another light, comes: line by line, down the ruled page. */
+html[data-theme=glossa] .comes, html[data-theme=glossa][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 162px), transparent 0), repeating-linear-gradient(#000 0 14px, transparent 0 27px), linear-gradient(#000 calc(var(--laid) * (100% + 162px) - 108px), transparent calc(var(--laid) * (100% + 162px))); --comes-by: add, intersect; }
