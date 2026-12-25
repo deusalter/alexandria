@@ -55,7 +55,7 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
-  'ui-pictures-wait': 110, 'ui-graph-pace-b': 75, 'ui-graph-hands-b': 105, 'ui-pictures-kept': 80, 'ui-reader-notes-e': 79, 'ui-reader-notes-d': 65,
+  'ui-pictures-wait': 110, 'ui-graph-pace-b': 110, 'ui-graph-hands-b': 105, 'ui-pictures-kept': 80, 'ui-reader-notes-e': 79, 'ui-reader-notes-d': 65,
   'ui-shelves-c': 61, 'ui-graph-hands-c': 60, 'ui-reader-notes-b': 60, 'ui-reader-notes-c': 60, 'ui-shelves-d': 60, 'ui-shelves-f': 57,
   'ui-reader-sentence-themes': 42, 'ui-shelves-e': 30,
   'ui-graph-names': 255, 'ui-graph-pace': 51, 'ui-studio': 229, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 217, 'ui-reader-notes': 85,
