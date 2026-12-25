@@ -1502,7 +1502,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     // Validate privacy document BEFORE mutating anything on disk so a corrupt privacy file
     // can never leave a move half-completed.
-    const rulesBefore = JSON.stringify(await readPrivacyDoc(archiveDir));
+    await readPrivacyDoc(archiveDir);
 
     // Case-only rename on Windows/macOS needs special care because lstat(destAbs) finds srcAbs!
     const isCaseOnlyRename =
@@ -1748,17 +1748,16 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
     wentTo(srcAbs, destAbs);
 
-    // Keep privacy exclusions attached to the moved note/folder. When they cannot be written it goes back to where they
-    // hold; when they are written all the same, and only that was not certain, it is where they hold already.
+    // Keep privacy exclusions attached to the moved note/folder. A second try finds nothing to do when they were written
+    // all the same; when they cannot be, it goes back to where they hold.
+    const rulesAlong = () => updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
     try {
-      await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+      await rulesAlong().catch(rulesAlong);
     } catch (err) {
-      if (JSON.stringify(await readPrivacyDoc(archiveDir)) === rulesBefore) {
-        await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
-        wentTo(destAbs, srcAbs);
-        await endMove(archiveDir);
-        throw err;
-      }
+      await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
+      wentTo(destAbs, srcAbs);
+      await endMove(archiveDir);
+      throw err;
     }
 
     const updatedFiles = [];

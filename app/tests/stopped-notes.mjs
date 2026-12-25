@@ -169,9 +169,13 @@ try {
     const dir = path.join(tmp, 'full');
     await fs.cp(seed, dir, { recursive: true });
     const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    const rules = path.join(dir, 'privacy', 'exclusions.json');
     setAtomicFsHooks({ rename: async (from, to) => {
-      if (to.endsWith('exclusions.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
-      await fs.rename(from, to);
+      if (to !== rules) return fs.rename(from, to);
+      // Another program writes a rule of its own meanwhile.
+      const now = JSON.parse(await fs.readFile(rules, 'utf8'));
+      await fs.writeFile(rules, JSON.stringify({ ...now, items: [...now.items, { ref: `note:Other ${now.items.length}.md` }] }));
+      throw Object.assign(new Error('full'), { code: 'ENOSPC' });
     } });
     await assert.rejects(moveNoteOrFolder(dir, 'Letters', 'Family').finally(resetAtomicFsHooks), (err) => err.statusCode === 507);
     assert.deepEqual(await notesIn(dir), NOTES);
