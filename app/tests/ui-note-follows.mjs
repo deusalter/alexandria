@@ -120,6 +120,13 @@ try {
     await page.waitForFunction(() => /yours, /.test(decodeURIComponent(location.hash)));
     must(is('Pilot') === 'Someone else.\n', 'the other one was written over'); const mine = fs.readdirSync(root).find(n => n.startsWith('Pilot (yours')); must(fs.readFileSync(path.join(root, mine), 'utf8').startsWith('Never Ask at the mill'), 'yours is lost');
   });
+  await runner.check('what leads to it follows too, and the cursor stays where you write', async () => {
+    const lead = names => page.waitForFunction(w => [...document.querySelectorAll('.mg-from .mg-by')].map(x => x.textContent).sort().join() === w, names);
+    put('Bell', 'Rings at four.\n'); put('Fog', 'Then the [[Bell]] is all there is.\n'); await at('Bell'); await lead('Fog');
+    await edit('Rings at four.'); await page.evaluate(() => document.activeElement.setSelectionRange(5, 5));
+    put('Night', 'No [[Bell]] tonight.\n'); put('Thick fog', is('Fog')); fs.unlinkSync(file('Fog')); await lead('Night,Thick fog');
+    const now = await box(); must(now?.words === 'Rings at four.' && now.a === 5, 'the cursor: ' + JSON.stringify(now));
+  });
   await runner.check('a note that is gone stays on the page', async () => {
     await at('Tides'); fs.unlinkSync(file('Tides')); await page.waitForTimeout(900); must((await page.textContent('.sheet')).includes('High at two.'), 'the page went with it');
   });

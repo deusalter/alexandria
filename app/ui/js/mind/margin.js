@@ -133,8 +133,12 @@ export function margin(P, n, scroll, body, written = () => null) {
   /** What leads here, and what only names it, as they are now. */
   async function changed() {
     emit('notes:changed');
-    const path = P.path,
-      { note } = await ask('/api/notes/file', { path });
+    await again();
+  }
+  async function again() {
+    const path = P.path;
+    if (!path) return;
+    const { note } = await ask('/api/notes/file', { path });
     if (path !== P.path || !box.isConnected) return;
     say({ ...last, backlinks: note.backlinks });
     await mentions();
@@ -218,6 +222,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     turn(by - page);
   };
   P.side.append(box);
+  P.redrawAside = () => box.isConnected && again();
   say(n);
   if (body) {
     sameName(body, P);
