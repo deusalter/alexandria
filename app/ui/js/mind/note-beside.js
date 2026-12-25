@@ -25,7 +25,7 @@ export function open(place, o) {
   let seen = true;
   const say = () => {
     if (!page.isConnected) return; // something else stands there by now
-    const name = P.path ? stem(P.path).replace(/\.pdf$/i, '') : P.called || 'New note'; // as its title says
+    const name = P.path ? stem(P.path).replace(/\.(?:pdf|canvas)$/i, '') : P.called || 'New note'; // as its title says
     o.says(seen ? P.folder.split('/').pop() || 'Notes' : name, name);
   };
   const sight = new IntersectionObserver(all => ((seen = all.at(-1).isIntersecting), say()));
@@ -44,7 +44,7 @@ export function open(place, o) {
   let rest = 0;
   const ready = note(P, o.at).then(() => {
     const s = scroll();
-    if (!s) return void (leaf.tabIndex = 0); // a picture, or a canvas
+    if (!s) return (leaf.tabIndex = 0), (seen = false), say(); // a picture, or a canvas: it has no title of its own
     s.tabIndex = 0;
     // A PDF has a title and pages, and no words of yours.
     const title = s.querySelector('.ns-title'), words = s.querySelector('.sheet');
