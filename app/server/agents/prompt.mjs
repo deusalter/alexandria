@@ -27,6 +27,7 @@ function formatStateSnapshot(state) {
   if (state.lastOpen) snap.lastOpen = state.lastOpen;
   if (Array.isArray(state.motifs) && state.motifs.length > 0) snap.motifs = state.motifs;
   if (state.graphName) snap.graphName = state.graphName;
+  if (Array.isArray(state.pictures) && state.pictures.length > 0) snap.pictures = state.pictures.slice(0, 40);
   if (typeof state.graphDescription === 'string' && state.graphDescription.trim()) {
     snap.graphDescription = state.graphDescription.trim().slice(0, 1200);
   }
