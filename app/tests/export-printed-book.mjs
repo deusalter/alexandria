@@ -150,6 +150,7 @@ await check('a long contents runs on to the next page, each chapter once and no 
   const listed = set.slice(first, end).filter((p) => p.length);
   assert.ok(listed.length > 1, 'more than one page');
   for (let i = 1; i <= 60; i++) assert.equal(listed.flat().filter((l) => l.includes(`Watch number ${i}.`)).length, 1, `chapter ${i}`);
+  assert.ok(listed.flat().some((l) => tight(l).startsWith('xxxviiiwatchnumber38.')), 'a long numeral stays on its line');
   for (const p of listed) assert.ok(!/^part[ivx]+stretch\d$/.test(tight(p.at(-1))), 'a part is not left at the foot');
 });
 

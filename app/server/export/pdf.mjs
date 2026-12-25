@@ -2149,7 +2149,7 @@ html, body {
 /* Contents */
 .contents-opener { padding-top: ${(heightIn * 0.06).toFixed(3)}in; }
 .toc-line { display: flex; align-items: baseline; gap: 7pt; margin: 0 0 ${(fontSizePt * 0.42).toFixed(1)}pt 0; line-height: 1.3; text-align: start; }
-.toc-num { flex: none; width: 3.3em; text-align: end; font-variant-caps: all-small-caps; letter-spacing: 0.06em; color: #4a453f; }
+.toc-num { flex: none; white-space: nowrap; text-align: end; font-variant-caps: all-small-caps; letter-spacing: 0.06em; color: #4a453f; }
 .toc-title { flex: 1; min-width: 0; overflow-wrap: break-word; }
 .toc-folio { flex: none; width: 2.2em; text-align: end; }
 .toc-part { display: block; text-align: center; margin: ${(fontSizePt * 1.2).toFixed(1)}pt 0 ${(fontSizePt * 0.7).toFixed(1)}pt 0; }
@@ -3167,10 +3167,11 @@ export async function buildBook(archiveDir, msId, options = {}) {
 
   // A book of more than one chapter says where each begins. The page numbers are put in once the pages are laid.
   if (!runsOn && options.includeTocPage !== false && contents.filter((c) => !c.part && !c.extra).length > 1) {
-    const numbered = contents.some((c) => c.num);
+    const longest = Math.max(0, ...contents.map((c) => c.num?.length || 0)); // XXXVIII wants more room than XII
+    const numCell = (num) => (longest ? `<span class="toc-num" style="width:${Math.max(2.6, longest * 0.68).toFixed(2)}em">${num}</span>` : '');
     const rows = contents.map((c, i) => (c.part
       ? `<div class="toc-line toc-part" data-again><span class="toc-part-num">Part ${escapeXml(c.part)}</span> <span${line(c.said)}>${c.title}</span></div>`
-      : `<div class="toc-line" data-again>${numbered ? `<span class="toc-num">${c.num}</span>` : ''}<span class="toc-title"${line(c.said)}>${c.title}</span><span class="toc-folio" data-toc="${i}"></span></div>`));
+      : `<div class="toc-line" data-again>${numCell(c.num)}<span class="toc-title"${line(c.said)}>${c.title}</span><span class="toc-folio" data-toc="${i}"></span></div>`));
     sections.splice(frontCount, 0, `<section data-kind="contents"><header class="chapter-opener contents-opener" data-again><h1>Contents</h1><div class="ch-rule"></div></header>${rows.join('')}</section>`);
   }
 
