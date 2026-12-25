@@ -526,6 +526,16 @@ try {
     }
   });
 
+  await runner.check('where the words of an arrow have no room of their own, they lie on as little of a card as can be', async () => {
+    const x = await page.evaluate(async () => {
+      const { edgeGeometry } = await import('/ui/js/mind/canvas.js'),
+        card = (x) => ({ x, y: 0, width: 260, height: 160 }),
+        all = [card(0), card(300), card(660)]; // a hundred between the last two, and the words are 130 wide
+      return edgeGeometry(all[0], all[2], {}, all, 130, 26).midX;
+    });
+    must(Math.abs(x - 610) <= 16, 'at ' + x);
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
