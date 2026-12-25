@@ -148,7 +148,8 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'summons' ||
     top === 'errands' ||
     top === 'mornings' ||
-    top === 'compositions'
+    top === 'compositions' ||
+    /^scholar\/(?:sources|projects)(?:\/|$)/.test(norm)
   );
 }
 
@@ -465,6 +466,12 @@ export function checkPortableFilename(name) {
   return issues;
 }
 
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+}
+
 /**
  * Classify an archive-relative POSIX path into a semantic domain and UI route hint.
  */
@@ -489,12 +496,11 @@ export function classifyArchiveFile(relPath) {
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
-    const chMatch = /^(\d+)/.exec(file);
-    const chKey = chMatch ? String(parseInt(chMatch[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(file);
     return {
       domain: 'manuscript',
       isAppendOnlyJsonl: false,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -510,8 +516,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    const agent = parts[2] || '';
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };

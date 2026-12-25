@@ -92,6 +92,16 @@ await t.together([
     await p.keyboard.type('Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop); let was; await until(async () => { const now = await top(), still = now === was; was = now; return still; }, 'the page has come to rest'); await p.evaluate(() => document.querySelector('.page-run').scrollBy(0, 1200)); const there = await top();
     answer(); await p.waitForSelector('.dlg .dl-failed', { state: 'attached' }); await p.waitForTimeout(500); equal(Math.round(await top()), Math.round(there), 'the page stays where you read');
   }),
+  () => check('a face that comes as you read on does not fetch you back to the sentence you chose', async () => {
+    const p = await t.page('#reader/t-moby-dick-21'), run = (f) => p.evaluate(f);
+    for (const first of ['face', 'you']) {
+      await p.evaluate(() => AX.state.page.flow.go('t-moby-dick-21')); for (let i = 0; i < 3; i++) ok((await press(p, 'j')).seen, 'in view');
+      const there = await p.evaluate((first) => { const s = document.querySelector('.page-run'), face = () => document.fonts.dispatchEvent(new Event('loadingdone')); if (first === 'face') face(); s.scrollBy({ top: 900, behavior: 'instant' }); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 200); const at = window.eye.getBoundingClientRect().top; if (first !== 'face') face(); return at; }, first);
+      await run(() => new Promise((r) => { let n = 8; const on = () => (n-- ? requestAnimationFrame(on) : setTimeout(r, 60)); on(); })); const now = await run(() => window.eye.getBoundingClientRect().top), line = await run(() => AX.state.page.flow.geo.line);
+      ok(Math.abs(now - there) < line * 1.5, `${first} first: the paragraph before you is at ${now} instead of ${there}`); equal(await run(() => document.querySelectorAll('.passage-line').length), 0, 'it is let go');
+    }
+    await p.close();
+  }),
   () => check('Shift with the arrows never leaves a turned page askew, and turns to where the words end', async () => {
     const p = await t.page('#reader/t-moby-dick-9'); await p.keyboard.press('y'); await p.click('.type-line >> text=Turn'); await p.keyboard.press('Escape'); await p.waitForSelector('.book.turned'); await press(p, 'j');
     const state = () => p.evaluate(async () => { const { selected, rangeOf } = await import('/ui/reader/offsets.js'), f = AX.state.page.flow, c = f.active.col, b = c.getBoundingClientRect(), all = selected(document.querySelector('.page-run'))?.parts, s = getSelection(), up = s.rangeCount && s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset, x = all?.at(up ? 0 : -1), q = x && [...rangeOf(x.el, up ? x.start : x.end - 1, up ? x.start + 1 : x.end).getClientRects()].at(-1), left = [...c.querySelectorAll('.blk')].flatMap((e) => [...e.getClientRects()]).map((r) => Math.abs(Math.round(r.left - b.left))); return { sheet: f.place().sheet, askew: Math.min(...left), seen: !x || (!!q && q.left >= b.left - 9 && q.left < b.right), line: document.querySelectorAll('.passage-line').length, none: !x, chosen: x?.quote.slice(-30) }; });   // the last letter that is chosen, or the first when it grows upwards

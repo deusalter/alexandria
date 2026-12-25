@@ -26,7 +26,7 @@ export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', r = G.rng('opens' + ctx.seed), { lines } = ctx.title; if (!lines.length) return;
   const strokes = [], blobs = [], j = (n) => (r() - .5) * 2 * n * u, add = (g) => { strokes.push(...(g.strokes || [g.stroke])); if (g.blobs) blobs.push(...g.blobs); };
   const left = Math.min(ctx.beside - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
-  const last = lines.at(-1), foot = Math.max(last.y + last.h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0), text = Math.max(ctx.text?.y ?? ctx.head.h, foot + 34 * u), sill = foot + (text - foot) * .36, wide = Math.max(...lines.map((l) => l.x + l.w));
+  const last = lines.at(-1), foot = Math.max(last.y + last.h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0), text = Math.max(ctx.text?.y ?? ctx.head.h, foot + 34 * u), sill = foot + (text - foot) * (ctx.rest ? .54 : .36), wide = Math.max(...lines.map((l) => l.x + l.w));
   const I = ctx.initial, low = I ? I.y + I.h : text + ctx.line * 2, x0 = slim ? -4 * u : -34 * u;
 
   // The stem: up past the letter, over the corner, and in long waves along the foot of the title.
@@ -55,7 +55,7 @@ export function opening(el, ctx) {
   }
   // Along the title it rolls up in the hollow of every wave, and lets a leaf go on the other side.
   for (let i = 0; i < waves; i++) {
-    const p = along((i + .16) / waves), q = along((i + .62) / waves), over = i % 2 ? 1 : -1, room = Math.min(15 * u, (text - foot) * .2);
+    const p = along((i + .16) / waves), q = along((i + .62) / waves), over = i % 2 ? 1 : -1, room = Math.min(15 * u, (text - foot) * (ctx.rest ? .13 : .2));
     scroll(p, over, room, (x, y) => (i % 3 === 1 ? flower(x, y, 7, 'pmr'[i % 3]) : blobs.push([x, y, 1, 1, 4 * u, 0, 1, 'mop'[i % 3]]))); leaf(q[0], q[1], q[2] - over * .6, 21 + r() * 6, i % 2 ? 'g' : 'o'); leaf(q[0], q[1], q[2] + over * .8, 15 + r() * 5, 'g');
   }
   // And it flowers where the title ends.
@@ -69,6 +69,6 @@ export function opening(el, ctx) {
   const sheet = (name) => { const c = h('canvas', { class: name, style: { left: X + 'px', top: Y + 'px', width: W + 'px', height: H + 'px' } }); c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); return c; };
   const line = sheet('m-line'), g = line.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: X, oy: Y, h: H }); el.append(line);
   const colour = sheet('m-colour'), layers = Object.entries(PIG).map(([k, color], i) => ({ color, dens: night ? .8 : .72, edge: .34, gran: .3, bloom: .3, wob: 4 * u, soft: .05, seed: i, blobs: blobs.filter((b) => b[7] === k).map((b) => b.slice(0, 7)) }));
-  el._off = Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, bare: true, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], calm: [{ x0: -9999, y0: -9999, x1: 9999, y1: 9999 }], layers }], ([picture]) => { colour.getContext('bitmaprenderer').transferFromImageBitmap(picture); colour.classList.add('is-wet'); });
+  el._off = Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, bare: true, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], layers }], ([picture]) => { colour.getContext('bitmaprenderer').transferFromImageBitmap(picture); colour.classList.add('is-wet'); });
   el.prepend(colour);
 }

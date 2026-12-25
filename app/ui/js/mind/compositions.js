@@ -2,7 +2,7 @@
    while you do something else: the agent writes it, the app draws it out of sight, the agent looks at the picture and mends
    it, and only what is left at the end is shown and kept. */
 import { api, agentName } from '../archive.js';
-import { on } from '../bus.js';
+import { on, onFiles } from '../bus.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
 
@@ -19,7 +19,7 @@ export const PAINTED = {
 const LOOKS = 2, // how often it sees what it made
   MENDS = 3; // and how often what cannot be drawn goes back to it
 const heard = new Set();
-/** Calls fn when one is kept, thrown away or worn, and at every step of the one being made. Returns how to stop. */
+/** Calls fn when one is kept, thrown away or worn, when something else did that, and at every step of the one being made. Returns how to stop. */
 export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
 const changed = what => heard.forEach(fn => fn(what));
 
@@ -61,6 +61,13 @@ const now = list => {
 setTimeout(() => all().catch(() => {}), 1000);
 /** Those that have been read so far, at once. */
 export const known = () => kept || [];
+// What follows from the new list waits until the files have settled.
+onFiles('composition', async () => {
+  const list = await all().catch(() => null);
+  if (!list) return;
+  if (worn() && !list.some(c => c.id === worn().id)) wear(null); // the one you wear was thrown away
+  changed('elsewhere');
+});
 /** Its address. When it was made is part of it: another one with the same title can have the id of one you threw away. */
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture?made=${encodeURIComponent(c.made || '')}`;
 
@@ -106,7 +113,7 @@ export function wear(c) {
 }
 
 // ---------- the one being made ----------
-/** { agent, graph, wish, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
+/** { agent, graph, wish, from, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
     picture it is looking at; look: how often it has seen what it made. Before an agent is sent a picture of your graph for the
     first time, you see it: asks is its address (true until it is drawn), names whether titles stand in it, and send() your yes. */
 export let making = null;
@@ -142,13 +149,15 @@ const look = (m, payload) =>
 /** Which agents you have let see a picture of your graph, each 'names' or 'nameless'. */
 const seenBy = () => store.get('graph.shown-to', null) || {};
 
-/** Has an agent make one. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
-export async function make({ agent, graph, wish = '' }) {
+/** Has an agent make one, or one like `from`, changed as you wish. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
+export async function make({ agent, graph, wish = '', from = null }) {
   if (making && !making.failed) return null;
+  if (from) graph = from.graph;
   const m = (making = {
     agent,
     graph,
     wish,
+    from,
     title: '',
     colours: [],
     look: 0,
@@ -171,7 +180,7 @@ export async function make({ agent, graph, wish = '' }) {
   try {
     let { names } = await api('GET', '/api/compositions/picture-for-agents');
     const shown = { ...PATIENT, names };
-    const [plain] = await pictures(graph, null, [shown]);
+    const [plain] = await pictures(graph, from, [shown]);
     if (m.ctrl.signal.aborted) return null;
     if (!seenBy()[agent] || (names && seenBy()[agent] === 'nameless')) {
       [m.names, m.asks] = [names, URL.createObjectURL(plain)];
@@ -201,6 +210,7 @@ export async function make({ agent, graph, wish = '' }) {
         agent,
         graph,
         wish,
+        ...(from ? { from: from.id } : {}),
         nameless: !names,
         picture: await inBase64(picture),
         ...said,

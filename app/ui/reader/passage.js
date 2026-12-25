@@ -25,11 +25,12 @@ export function makePassage(o) {
     const sel = here(); if (sel) return d < 0 ? sel.parts[0] : sel.parts.at(-1);
     const p = last && (d < 0 ? last[0] : last.at(-1)), el = p && elOf(p); return el && inView(rangeOf(el, p.start, p.end)) ? { ...p, el } : null;
   }
-  // d: 1 the next, -1 the one before. With nothing chosen, the first that begins on the page.
-  async function choose(d) {
+  // d: 1 the next, -1 the one before. With nothing chosen, the first that begins on the page. more: with what is chosen.
+  async function choose(d, more) {
     if (busy || !flow().active) return; busy = true;
     try {
       const from = was(d), step = from ? d : 1; let P = from ? pageAt(from.el) : flow().active, all = worded(P), el, hit;
+      const kept = more && from ? (here()?.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })) || last.map((p) => ({ ...p }))) : null;
       if (from) { el = from.el; hit = d > 0 ? sentences(el._text).find((s) => s.start >= from.end) : sentences(el._text).findLast((s) => s.end <= from.start); }
       else {
         const p = flow().place(), ids = [...P.blocks.keys()], n = ids.indexOf(p.block); el = all.find((x) => ids.indexOf(x.dataset.block) >= n) || all.at(-1);
@@ -41,13 +42,16 @@ export function makePassage(o) {
       for (let i = all.indexOf(el); !hit;) {
         el = all[i += step];
         if (!el) {                                     // on into the next chapter, or back into the one before
+          if (kept) return;                            // what is chosen stays within its chapter
           const id = flow().near(P.id, step); if (!id || !await o.go({ textId: id }) || dead) return;
           P = flow().active; if (P.id !== id) return; all = worded(P); i = step > 0 ? 0 : all.length - 1; el = all[i]; if (!el) return;
         }
         hit = sentences(el._text).at(step > 0 ? 0 : -1);
       }
       if (!inView(rangeOf(el, hit.start, hit.end)) && (!await o.go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
-      take([{ textId: P.id, block: el.dataset.block, ...hit }]); const m = notes().marked(notes().current());
+      const added = { textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }, edge = kept?.at(d > 0 ? -1 : 0);
+      if (edge?.block === added.block) edge[d > 0 ? 'end' : 'start'] = added[d > 0 ? 'end' : 'start']; else kept?.[d > 0 ? 'push' : 'unshift'](added);
+      take(kept || [added]); const m = notes().marked(notes().current());
       const words = [...el.querySelectorAll('[data-as]')].reduce((t, k) => t.replace(k.textContent.replaceAll('\u00ad', ''), () => k.dataset.as), el._text.slice(hit.start, hit.end));   // a key in the guide is said as it is drawn
       o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
@@ -100,13 +104,13 @@ export function makePassage(o) {
   }
   // Read on, or turned the page: what is out of sight is let go, and no key acts on it. Where it is the page that was set
   // otherwise, as in another theme or a smaller window, the words come back into sight.
-  function moved() {
-    const still = anew, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
+  function moved(went) {
+    const still = anew && !went, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
     clear = inView(rangeOf(p.el, p.start, p.end)); if (here() && (clear || !still || !was)) return draw();
     if (still) back(); else letGo();
   }
   async function back() { busy = clear = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
-  function set() { anew = true; draw(); }
+  function set(gone) { anew = !gone; draw(); }
   function letGo() { if (!on) return false; getSelection().removeAllRanges(); end(); return true; }
 
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.

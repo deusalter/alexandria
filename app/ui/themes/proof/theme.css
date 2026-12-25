@@ -92,12 +92,12 @@ html[data-theme=proof] .gloss[data-agent=codex],
 html[data-theme=proof] .summon.answer[data-agent=codex] { border-top: 1px solid color-mix(in srgb, var(--a) 45%, transparent); }
 html[data-theme=proof] .gloss[data-agent=antigravity],
 html[data-theme=proof] .summon.answer[data-agent=antigravity] { border-bottom: 2px dotted color-mix(in srgb, var(--a) 55%, transparent); }
-html[data-theme=proof] .mk-agent p, html[data-theme=proof] .mk-agent .gx, html[data-theme=proof] .mk-agent .ai-t {
+html[data-theme=proof] .mk-agent p, html[data-theme=proof] .mk-agent .gx {
   text-decoration: underline 1px color-mix(in srgb, var(--as) 62%, transparent);
   text-underline-offset: 4px; text-decoration-style: dotted;
 }
-html[data-theme=proof] .mk-agent[data-agent=codex] p, html[data-theme=proof] .mk-agent[data-agent=codex] .gx, html[data-theme=proof] .mk-agent[data-agent=codex] .ai-t { text-decoration-style: dashed; }
-html[data-theme=proof] .mk-agent[data-agent=antigravity] p, html[data-theme=proof] .mk-agent[data-agent=antigravity] .gx, html[data-theme=proof] .mk-agent[data-agent=antigravity] .ai-t { text-decoration-style: double; }
+html[data-theme=proof] .mk-agent[data-agent=codex] p, html[data-theme=proof] .mk-agent[data-agent=codex] .gx { text-decoration-style: dashed; }
+html[data-theme=proof] .mk-agent[data-agent=antigravity] p, html[data-theme=proof] .mk-agent[data-agent=antigravity] .gx { text-decoration-style: double; }
 /* beside a page its screen says whose it is, and its words are left to be read */
 html[data-theme=proof] .margin > .gloss :is(p, .gx) { text-decoration: none !important; }
 html[data-theme=proof] .mk-agent .label, html[data-theme=proof] .mk-agent .mk-name { color: var(--a); opacity: 1; }
@@ -120,44 +120,6 @@ html[data-theme=proof] .page.memory.you .mi:not(:has(.md)) { grid-template-colum
 html[data-theme=proof] .page.memory.you .mi:not(:has(.md)) .mk { grid-column: auto; white-space: nowrap; }
 html[data-theme=proof] .page.memory.you .hn { border-left: 2px solid color-mix(in srgb, var(--p-you) 35%, transparent); padding-left: 16px; }
 html[data-theme=proof] .page.memory.you .entry-title { color: var(--ink-you); }
-
-/* ---------- Agents' memory: the Press Bed & Separation Plate room (unmistakably distinct from Your memory, day & night) ---------- */
-html[data-theme=proof] .page.memory.agents {
-  --a: var(--p-claude); --as: var(--s-claude); --scr: var(--screen-claude);
-  --am-hi: #FF7A59; --am-bed: #1D1819; --am-rail: #141112;
-  --am-card: #F4EFE5; --am-text: #22232A; --am-soft: #52535E; --am-card-rule: #CFC8BC;
-  background: var(--am-bed); color: #EAE4DA; --ground-ink: #EAE4DA; --ground-soft: #A8A5B0;
-}
-html[data-theme=proof] .page.memory.agents[data-agent=codex] {
-  --a: var(--p-codex); --as: var(--s-codex); --scr: var(--screen-codex);
-  --am-hi: #4CE0C2; --am-bed: #131D1D; --am-rail: #0D1414;
-}
-html[data-theme=proof] .page.memory.agents[data-agent=antigravity] {
-  --a: var(--p-antigravity); --as: var(--s-antigravity); --scr: var(--screen-antigravity);
-  --am-hi: #DF8BFF; --am-bed: #1B1520; --am-rail: #130F17;
-}
-/* Night mode: chromatic darkroom separation plates (warm rubylith / cyanotype-teal / UV-plum) vs Your memory's cool midnight-indigo */
-html[data-theme=proof][data-light=night] .page.memory.agents {
-  --am-hi: #FF7A59; --am-bed: #1B0E0D; --am-rail: #120808;
-  --am-card: #251514; --am-text: #F2EAE0; --am-soft: #BDB0A8; --am-card-rule: #4A2C29;
-}
-html[data-theme=proof][data-light=night] .page.memory.agents[data-agent=codex] {
-  --am-hi: #4CE0C2; --am-bed: #0A1717; --am-rail: #071010;
-  --am-card: #112222; --am-text: #E9F3F0; --am-soft: #9FBAB5; --am-card-rule: #214040;
-}
-html[data-theme=proof][data-light=night] .page.memory.agents[data-agent=antigravity] {
-  --am-hi: #DF8BFF; --am-bed: #160D1E; --am-rail: #0F0815;
-  --am-card: #20142A; --am-text: #F0EAF6; --am-soft: #B9AEC4; --am-card-rule: #3D284E;
-}
-
-html[data-theme=proof] .page.memory.agents .place-title { color: var(--am-hi); }
-html[data-theme=proof] .page.memory.agents .yr.am-g {
-  font: 12px "Departure Mono"; text-transform: uppercase; letter-spacing: .08em;
-  color: var(--am-hi); border-bottom: 1px solid color-mix(in srgb, var(--am-hi) 28%, transparent);
-  padding-bottom: 6px; margin-bottom: 4px;
-}
-
-/* agent switcher on dark press-bed: each agent shows its own spot ink AND screen swatch */
 
 /* press-bed ground with subtle registration dot grid (never behind body text!) + flat proof-slip card */
 /* bold screened colour bar across the top of the pulled proof slip / separation plate */
@@ -231,4 +193,4 @@ html[data-theme=proof] { --title-face: .63; --title-most: calc(150 * var(--u, 1p
 html[data-theme=proof] .book .text-head .chap { margin-bottom: calc(16 * var(--u, 1px)); }
 html[data-theme=proof] .book :is(.text-title, .book-title), html[data-theme=proof] .writing-page .cm-content .ed-opening { letter-spacing: -.012em; }
 html[data-theme=proof] .book p.drop { --initial: 5; }
-html[data-theme=proof] .book .printed ~ p.drop::first-letter { color: transparent; }
+html[data-theme=proof] .book .own-letter ~ p.drop::first-letter { color: transparent; }
