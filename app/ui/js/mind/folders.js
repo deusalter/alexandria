@@ -33,7 +33,7 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
   called = p => stem(p).replace(/\.(canvas|base)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
-/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. */
+/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what leads to the note. */
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
@@ -71,7 +71,7 @@ async function afresh() {
     // The change is told of before the list of notes has it: asked this way, the list is brought up to date first.
     await ask('/api/notes/tree', { sync: 1 }).catch(() => {});
     forget();
-    await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.()]).catch(() => {});
+    await Promise.all([openPage?.redrawColumn?.(), openPage?.redrawFolder?.(), openPage?.redrawAside?.()]).catch(() => {});
   }
   drawing = false;
 }
