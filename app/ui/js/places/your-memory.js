@@ -16,12 +16,14 @@ import { hand } from '../hand.js';
 import { daybook } from '../mind/daybook.js';
 import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
 import { note } from '../mind/note.js';
+import { placeName } from '../router.js';
 
 export function mount(main, r, ctx) {
   const [kind, ...rest] = (r.arg || '').split('/'),
     path = rest.map(decodeURIComponent).join('/');
   const col = h('nav', { class: 'nt-col', 'aria-label': 'Folders' }),
-    leaf = h('article', { class: 'nt-leaf' }),
+    own = kind === 'n' || (kind === 'templates' && rest.length > 0), // a page with a name of its own
+    leaf = h('article', { class: 'nt-leaf', ...(own && { tabindex: '-1', 'aria-label': placeName(r) }) }),
     side = h('aside', { class: 'nt-side', 'aria-label': kind === 'n' ? 'Related' : 'Days' }),
     page = h('div', { class: 'page mind nts even' }, col, leaf, side);
   main.append(page);
@@ -66,6 +68,7 @@ export function mount(main, r, ctx) {
   ctx.onKey([']'], () => turn(1));
   ctx.onKey(['['], () => turn(-1));
   return {
+    leaf: own ? leaf : null,
     destroy() {
       for (const f of P.stop) f();
       if (nowOpen() === P) setOpen(null);

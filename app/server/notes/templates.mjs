@@ -623,23 +623,35 @@ export async function listTrashedTemplates(archiveDir) {
   return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
 }
 
-/** Puts a trashed template back where it was. Never over another of the same name. */
+/** Puts a trashed template back where it was. When another has its name now, it stands beside that one ("Walk 2"). */
 export async function restoreTemplate(archiveDir, id) {
   return withTemplateLock(archiveDir, async () => {
     const file = String(id || '').replace(/^trash\/templates\//, '');
     const m = TRASHED_RE.exec(file);
     if (!m) throw httpError(400, 'Invalid trash id.');
-    const relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
-    const from = safeResolve(archiveDir, 'trash', 'templates', file);
-    const to = safeResolve(templatesRoot(archiveDir), relPath);
-    if (!(await fs.stat(from).then(() => true, () => false))) throw httpError(404, 'Template not found.');
-    if (await fs.stat(to).then(() => true, () => false)) throw httpError(409, 'A template with that name already exists.');
+    let relPath = normalizeRelTemplatePath(m[2] ? `${m[2]}/${m[3]}` : m[3]);
+    const from = safeResolve(archiveDir, 'trash', 'templates', file), isThere = p => fs.stat(p).then(() => true, () => false);
+    let to = safeResolve(templatesRoot(archiveDir), relPath);
+    if (!(await isThere(from))) throw httpError(404, 'Template not found.');
+    const taken = await isThere(to);
+    if (taken) {
+      const name = m[3].replace(/\.md$/i, ''), flat = !relPath.includes('/');
+      const [a, b] = [await fs.readFile(from), await fs.readFile(to)], words = x => setDefaultFrontMatter(x.toString('utf8'), false, { flat });
+      if (a.equals(b) || (isUtf8(a) && isUtf8(b) && words(a) === words(b))) throw httpError(409, `“${name}” is there already, word for word.`);
+      for (let n = 2; await isThere(to); n++) {
+        relPath = normalizeRelTemplatePath(`${m[2] ? m[2] + '/' : ''}${name} ${n}.md`);
+        to = safeResolve(templatesRoot(archiveDir), relPath);
+      }
+    }
     await ensureDir(path.dirname(to));
     await renameWithRetry(from, to);
     const back = await getTemplate(archiveDir, relPath);
-    // Another was chosen meanwhile: it stays the one.
-    if (back.isDefault) await clearOtherDefaults(archiveDir, back.kind, relPath);
-    return back;
+    if (!back.isDefault) return back;
+    // The one that took its name took "start every … with this" with it, and keeps it.
+    const other = taken && (await listTemplates(archiveDir, { kind: back.kind })).templates.some(t => t.isDefault && t.path !== relPath);
+    if (!other) await clearOtherDefaults(archiveDir, back.kind, relPath);
+    else if (isUtf8(await fs.readFile(to))) await atomicWriteFile(to, setDefaultFrontMatter(back.content, false, { flat: !relPath.includes('/') }), 'utf8');
+    return other ? getTemplate(archiveDir, relPath) : back;
   });
 }
 

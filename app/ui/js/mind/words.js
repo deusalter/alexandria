@@ -1,6 +1,6 @@
 /* The words you looked up in your books, set as a leaf of a dictionary: the newest first, each with the sentence it stood in.
    A press on a word gives its meaning again; the book under it leads to its place. The leaf turns, and never scrolls. */
-import { printed } from '../../reader/printed.js';
+import { printed } from '../../reader/set.js';
 import { fold, meaning } from '../../reader/word.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';

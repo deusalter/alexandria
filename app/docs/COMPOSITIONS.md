@@ -48,6 +48,8 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 
 - **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst second there can be, not by watching, so it can refuse a little too much and should never let through what flashes. What goes up or down by less than a tenth, of all the light there is, is no flash. `tests/formula.mjs` counts how often many formulas truly go up and down, many of them made up by chance, and compares.
 - **Nothing breaks the drawing.** Dividing by nothing, a root of less than nothing and the like come to a plain number.
+- **Names can be read.** The app works the formulas out where names stand, writes the names light or dark after what it finds, and puts a firm halo behind them where the ground alone would leave less than 4.5 to 1.
+- **Whose it is stays plain.** What you wrote stands in your hand, and what an agent supposed is dotted. A composition can give them colours. It cannot change their form.
 - **A small text stays a small shader.** At most 1,200 characters, 60 levels, 16 colours in a row, and numbers up to a million.
 
 ## A composition
@@ -64,7 +66,7 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 ```
 
 - `colours` are at most 16, and `names` at most 24: a name is a formula that others may use.
-- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
+- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration, the stars, the sky and the engraved figures of Uranographia, the plate and the marks of Pixelfield. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
 - Text is never a formula's business. The names of your books keep the graph's own ink and halo.
 
 ## How one is made

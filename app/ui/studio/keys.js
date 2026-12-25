@@ -1,4 +1,5 @@
 // What the keys do while you write. Enter makes a paragraph; the edges of paragraphs and chapters behave as they look.
+import { ended } from '../js/mind/markdown.js';
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
@@ -17,8 +18,44 @@ function around(st, pos) {
 }
 const start = (x) => x.line.from + (x.e?.len || 0);
 
-function enter({ state: st, dispatch }) {
-  const r = st.selection.main, { here, lead } = around(st, r.from);
+// ---- in a list ----
+// How an item begins: how far in it stands, its dash or its number, and the room before its words.
+const ITEM = /^(\s*)(?:([-*+])|(\d{1,9})([.)]))(\s+)/, itemIn = (x) => { const m = ITEM.exec(x.line.text); return { x, m, deep: m[1].length, n: m[3] && +m[3] }; };
+const nextSign = ({ m, n }) => m[1] + (m[2] || n + 1 + m[4]) + m[5];
+// The item the caret is in, and those above it, the nearest first. "1986. That was the year." is no item: a number is one
+// when it is 1, or follows the one above.
+function inList(st, pos) {
+  const all = lines(st, pos, pos); if (!all.at(-1).li) return null; const [it, ...above] = all.filter((x) => x.kind === 'li').map(itemIn).reverse();
+  return !it || pos < it.x.line.from + it.m[0].length || (it.n > 1 && above.find((x) => x.deep <= it.deep)?.n !== it.n - 1) ? null : { it, above };
+}
+// The numbers below an item, from the line last on, when the one there gets the number now: as far as they follow each
+// other, and no further than the list goes, as the page shows it. Another chapter never changes.
+function countOn(st, { x, deep, n }, last, now = n + 1) {
+  if (!n) return []; const { doc } = st, out = []; let was = n, end = last.number;
+  for (let k = end + 1, empty = 0; k <= doc.lines && empty < 2; k++) { const t = doc.line(k).text; if (t.charCodeAt(0) === 0xE000) break; empty = t.trim() ? 0 : empty + 1; end = k; }
+  for (const y of lines(st, x.line.from, doc.line(end).to, -1)) {
+    if (y.line.number <= x.line.number) continue; if (y.e) return y.line.number <= last.number ? [] : out; const i = y.kind === 'li' ? itemIn(y) : null;
+    if (y.line.number <= last.number) { if (i?.deep === deep && i.n) was = i.n; continue; }
+    if (i?.deep === deep) { if (i.n !== was + 1 || was === now) break; was++; const from = y.line.from + deep; out.push({ from, to: from + i.m[3].length, insert: String(++now) }); } else if (i ? i.deep < deep : !y.hidden && !y.li && !(y.kind === 'p' && /^\s+\S/.test(y.line.text))) break;
+  }
+  return out;
+}
+// Enter goes on with the next item, close under this one or an empty line below, as the list has it. In an item without
+// words it comes one step out, and at last out of the list.
+function nextItem(st, r) {
+  const list = inList(st, r.from); if (!list) return null; const { it, above } = list, { doc } = st, line = it.x.line, text = (n) => (n >= 1 && n <= doc.lines ? doc.line(n).text : '\uE000'), empty = (n) => !text(n).trim(), full = (n) => !empty(n) && text(n).charCodeAt(0) !== 0xE000;
+  if (r.empty && r.from <= line.to && !line.text.slice(it.m[0].length).trim()) {
+    const out = above.find((x) => x.deep < it.deep), sign = out ? nextSign(out) : full(line.number - 1) ? '\n' : '', tail = !out && full(line.number + 1) ? '\n' : '';
+    return { changes: [{ from: line.from, to: line.to, insert: sign + tail }, ...(out ? countOn(st, out, line) : [])], selection: { anchor: line.from + sign.length } };
+  }
+  const last = doc.lineAt(r.to), over = above.find((x) => x.deep <= it.deep), like = (m, n) => m?.[1].length === it.deep && !m[2] === !it.m[2] && (!it.n || +m[3] === it.n + n);   // the one above in the same list, or else the one below, tells how far apart they stand
+  const apart = over && like(over.m, -1) ? !full(line.number - 1) : empty(last.number + 1) && (like(ITEM.exec(text(last.number + 2)), 1) || /^\s+[^\s\d*+-]/.test(text(last.number + 2)));   // or a second paragraph of its own
+  let from = r.from, to = r.to; while (from > line.from + it.m[0].length && doc.sliceString(from - 1, from) === ' ') from--; while (doc.sliceString(to, to + 1) === ' ') to++;
+  const insert = (apart ? '\n\n' : '\n') + nextSign(it); return { changes: [{ from, to, insert }, ...countOn(st, it, last)], selection: { anchor: from + insert.length } };
+}
+
+export function enter({ state: st, dispatch }) {
+  const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r); if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
@@ -70,7 +107,10 @@ function all({ state: st, dispatch }) {
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.
 const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
-  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
+  let { from, to } = st.selection.main; if (from === to) {
+    const l = st.doc.lineAt(from), e = !around(st, from).here.e && ended(l.text.slice(0, from - l.from), l.text.slice(from - l.from), n);
+    if (e) { const changes = { from: from - e.back, to: from + e.ahead, insert: e.insert }; dispatch(st.update({ ...(e.back && { changes }), selection: { anchor: from + e.caret }, scrollIntoView: true, userEvent: e.back ? 'input' : 'select' })); return true; }
+    const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {
     if (x.hidden || x.e || x.line.to < from || x.kind === 'blank' || x.kind === 'break') continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
     while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;
