@@ -125,13 +125,14 @@ try {
 
   await check('what was sent is there, newest first, with every word of it, and what was kept from it', async () => {
     const whole = 'The lead found <b>twelve fathoms</b>.\n\n  Over shingle. ' + 'And on. '.repeat(200) + 'The end.';
-    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }] });
+    const chapter = await page.evaluate(async (id) => { const { A } = await import('/ui/js/archive.js'), t = A.texts.find((x) => x.workId === id); const { blocks } = await A.loadText(t.id); return { id: t.id, title: t.title, block: blocks.at(-1).id }; }, work.id);
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: whole }], excluded: [{ ref: 'note:Garden/Beds.md' }, { ref: chapter.id + '#p-12' }, { ref: chapter.block }] });
     await recordOutbound(dir, { agent: 'claude', items: [], promptChars: 12 });
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
     ok(!await page.locator('.see-passage').count(), 'the words are there before you ask');
     await sent.nth(1).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
-    ok(/Kept from it: Beds$/.test(await page.locator('.see-sent:visible').innerText()), 'it does not say what was kept from it');
+    { const said = await page.locator('.see-sent:visible').innerText(); ok(said.includes('Kept from it: Beds, The Northern Soundings') && said.endsWith(chapter.title) && !said.includes(chapter.id), 'it does not say what was kept from it: ' + said.slice(-160)); }
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
