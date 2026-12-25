@@ -42,7 +42,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/left-out.json               which books were looked at for a chapter that was left out; delete it and they are looked at again
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted; `copy` stands before <unique> when the file itself stayed in its place and was then written over. A save that takes a paragraph or more out of a note or a day, or most of a short one, leaves such a copy of what stood there: the earlier days of the page list it
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
-  memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
+  memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body. One that came from Obsidian has the properties of its daily note under the lines of the app; one that has a name the app reads there itself (`id`, `date`, `voice`…) is `obsidian-<name>`
   memory/yours/words.jsonl             the words you looked up, a line each: `{ id, word, met, quote, workId, textId, target, start, end, title, date }`. `word` is the word of the dictionary, `met` the word as it stood there, `quote` its sentence. Never sent to an agent
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
   templates/<kind>/<name>.md           user-authored Markdown templates for a note, a day, a book, or a chapter (`for`, `default` front matter)
