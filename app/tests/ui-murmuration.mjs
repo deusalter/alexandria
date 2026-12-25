@@ -123,6 +123,8 @@ try {
     });
     await page.mouse.move(x + w / 2, y + h / 2);
     await page.rests();
+    await page.evaluate(() => new Promise(done => setTimeout(done, 1500))); // resting on it brings the flock down, and it is still the name you mean
+    await page.rests();
     must((await page.evaluate(() => document.getElementById('gl').style.cursor)) === 'pointer', 'a name does not look as if it could be pressed');
     await page.mouse.down();
     await page.mouse.up();
