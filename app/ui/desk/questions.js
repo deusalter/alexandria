@@ -200,7 +200,7 @@ export async function makeQuestions(o) {
   async function over() {
     if (turning || table || dead) return; turning = true; document.activeElement?.blur?.();
     try {
-      await queues.get(scopeId); if (dead) return; const piece = o.ms?.id || (o.draftTitle?.(project.manuscriptId) ? project.manuscriptId : null), t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: heading(), works: o.works, at: tables.get(scopeId) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(scopeId, { ...at }), say: o.toast, hear: o.hear, store: o.store, agents: o.agents, list: (q) => back(q), gone: () => back(), ways: [['List', () => back()], ...(piece ? [['Export', () => o.go(`#export/${piece}?as=table`)]] : [])] });
+      await queues.get(scopeId); if (dead) return; const piece = o.ms?.id || (o.draftTitle?.(project.manuscriptId) ? project.manuscriptId : null), t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: heading(), works: o.works, at: tables.get(scopeId) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(scopeId, { ...at }), say: o.toast, hear: o.hear, store: o.store, agents: o.agents, slot: o.slot, coming: o.coming, list: (q) => back(q), gone: () => back(), ways: [['List', () => back()], ...(piece ? [['Export', () => o.go(`#export/${piece}?as=table`)]] : [])] });
       if (dead) return t.destroy(); table = t; root.remove(); o.store.set('table.' + scopeId, true); t.arrive();
     } catch (e) { if (!dead) { if (!root.isConnected) o.host.append(root); tell('The table could not be drawn. ' + e.message); } } finally { turning = false; }
   }
@@ -251,5 +251,5 @@ export async function makeQuestions(o) {
     if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
-  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
+  return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { table?.look(); if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };
 }
