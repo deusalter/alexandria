@@ -6,6 +6,10 @@ import { scale } from './scale.js';
 import { state } from './state.js';
 import { coming, currentTheme, slot } from './themes.js';
 
+/* One listener for all of them. One for each would keep its page after you have left it, until the theme is another. */
+const again = new WeakMap(); // drawing → how it is drawn again
+on('theme', () => requestAnimationFrame(() => document.querySelectorAll('.nothing').forEach(el => again.get(el)?.())));
+
 const seedOf = text => [...text].reduce((s, c) => (Math.imul(s, 31) + c.charCodeAt(0)) >>> 0, 7);
 
 /** Draws the theme's own into el around the words in it, and again when its size, the theme or the light is another. */
@@ -29,7 +33,7 @@ export function picture(el, title, acts, name = title.textContent) {
   };
   // The words may take another place when their letters have come.
   const watch = new ResizeObserver(draw), lettered = () => document.fonts?.ready.then(draw); watch.observe(el); if (title) watch.observe(title.parentElement); lettered();
-  const stop = on('theme', () => { if (el.isConnected) requestAnimationFrame(() => { draw(); lettered(); }); else stop(); });
+  again.set(el, () => { draw(); lettered(); });
   el.prepend(art);
 }
 
