@@ -210,15 +210,16 @@ export function chooser(page) {
     // The other lines of a quotation stay one, and do not go on in what they are joined to.
     const [x, y] = [blocks[c.a], blocks[c.z]],
       line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1,
-      kept = words.includes('\n') ? '' : c.keeps; // else it went behind the first line of them
+      kept = words.includes('\n') ? '' : c.keeps, // else it went behind the first line of them
+      behind = s => (/\s\^[\w-]+$/.test(kept.split('\n')[0]) ? s + kept : (s + kept).replace(/^(.*?)(\s+\^[\w-]+)([^\S\n]+[^\n]*?)[^\S\n]*(?=\n)/, (m, a, name, more) => (a + name === s.trimEnd() ? a + more + name : m))); // the name of a paragraph stands last
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
     // The last words of a heading go on in what they are joined to, without the line that stood under them.
     const before = shut + (words ? '' : src.slice(a, c.from)),
       rest = src.slice(c.to, b) + (lost.length ? '' : again) + after;
-    if (x !== y && y.kind === 'head' && line < y.end) return [before, rest + src.slice(end, line) + kept, a, y.end];
+    if (x !== y && y.kind === 'head' && line < y.end) return [before, behind(rest + src.slice(end, line)), a, y.end];
     if (c.keeps || c.under) {
       const z = Math.max(line, c.under);
-      return [before, rest + src.slice(end, line) + kept + (part && z < y.end ? '\n' : ''), a, z];
+      return [before, behind(rest + src.slice(end, line)) + (part && z < y.end ? '\n' : ''), a, z];
     }
     return [before, rest + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end];
   }
