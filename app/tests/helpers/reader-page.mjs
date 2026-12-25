@@ -1,17 +1,17 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
-// Two suites share these checks, so that they can run side by side: ui-reader-page-a and -b, each every second one.
+// Four suites share these checks, so that they can run side by side: ui-reader-page-a, -b and -c, each every third one, and -d.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './reader.mjs';
 import { besideThePage } from './beside.mjs';
 
-const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, second = new URL(import.meta.url).searchParams.get('half') === 'b', M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, part = 'abcd'.indexOf(new URL(import.meta.url).searchParams.get('part')), M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 
-const half = (checks) => checks.filter((_, i) => i % 2 === +second);
-await t.together(half([
+const mine = (checks) => checks.filter((_, i) => i % 3 === part);
+await t.together(mine([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
@@ -390,8 +390,8 @@ await t.together(half([
     }
   }),
 ]));
-// What comes now is asked for one after the other, and by the second half alone.
-if (second) {
+// What comes now is asked for one after the other, and by the last suite alone.
+if (part === 3) {
 await check('an address that leads nowhere opens the book you were in; an empty archive whose first books cannot be told says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
   const none = await openReader([], t), p = await none.page('#reader', { ready: '.nothing', init: () => { const ask = window.fetch; window.fetch = (at, ...how) => (/\/api\/starters$/.test(String(at?.url || at)) ? Promise.resolve(new Response('{}', { status: 500 })) : ask(at, ...how)); } }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
