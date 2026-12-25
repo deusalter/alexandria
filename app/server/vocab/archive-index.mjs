@@ -386,9 +386,13 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
       if (!push(`- ${ms.id}: ${clipText(ms.title, 60)}`)) break;
       // Counted as the person counts them: a chapter that was moved keeps its id, and is another number on the page.
       const chapters = (ms.chapters || []).map((ch, i) => ({ ch, no: i + 1 }));
-      for (const { ch, no } of ms === mine ? chapters : chapters.slice(0, 10)) {
-        if (isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' })) continue;
-        if (!push(`  - ${ch.id}: chapter ${no}, ${clipText(ch.title, 60)}`, Math.floor(maxChars * 0.8))) break; // the notes after them have room too
+      const told = (ms === mine ? chapters : chapters.slice(0, 10)).filter(({ ch }) => !isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' }));
+      for (const [i, { ch, no }] of told.entries()) {
+        // Beyond the first ten the notes after them keep some room; what is left out is said.
+        const name = clipText(ch.title, 60);
+        if (push(`  - ${ch.id}: chapter ${no}${name ? `, ${name}` : ''}`, i < 10 ? maxChars : Math.floor(maxChars * 0.8))) continue;
+        if (ms === mine) push(`  - and ${told.length - i} more chapters, not listed here`);
+        break;
       }
     }
   }

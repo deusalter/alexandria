@@ -785,6 +785,7 @@ async function main() {
         };
         await draft('ms-another', 20);
         await draft('ms-novel', 40, [31, ...[...Array(40).keys()].map((i) => i + 1).filter((n) => n !== 31)]);
+        await draft('ms-long', 300);
         await setExclusion(dir, 'ms-novel/05', true);
         for (const state of [{ openText: { id: 'ms-novel/33' } }, { lastOpen: { manuscript: { id: 'ms-novel' } } }]) {
           const told = await buildArchivePromptContext(dir, { place: 'studio', state });
@@ -792,6 +793,8 @@ async function main() {
           assert.ok(told.includes('ms-novel/06: chapter 7, Title 6') && !told.includes('ms-novel/05'), 'a private one is left out and still counted');
           assert.ok(told.indexOf('- ms-novel:') < told.indexOf('- ms-another:') && told.includes('ms-another/10: ') && !told.includes('ms-another/11: '), 'yours first, the other only begun');
         }
+        const long = await buildArchivePromptContext(dir, { place: 'studio', state: { openText: { id: 'ms-long/01' } } }), listed = long.match(/- ms-long\/\d+: chapter/g).length;
+        assert.ok(listed < 300 && long.includes(`  - and ${300 - listed} more chapters`) && long.includes('ms-another/10: '), 'a very long one says how many are left out, and the others have room');
       } finally {
         await fs.rm(dir, { recursive: true, force: true });
       }
