@@ -11,6 +11,7 @@ import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, said } from '../page.js';
 import { announce, emptyState, toast } from '../pieces.js';
 import { readOn } from '../read.js';
+import { firstBook } from './first-book.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -108,7 +109,7 @@ const context = shell => ({
   readOn,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
-  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', choose))),
+  empty: host => firstBook(host, () => h('div', { class: 'page reading reader' }, emptyState('No book open.', choose))),
 });
 
 // ---------- what to open ----------
