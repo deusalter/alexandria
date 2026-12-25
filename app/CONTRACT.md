@@ -158,7 +158,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, targetDate?, style?, beside? }` (`targetDate`: a day like `2027-03-01`, or `null`) | `{ manuscript }` |
 | `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, orderRev, undo: { revs, state } or null }`. `orderRev` stands for the names, the order and the purposes of the chapters as they are now |
 | `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` (`texts` carries only changed chapters; at most 64 MB). With the `orderRev` that you saw last, `order` is refused when names, order or purposes were changed since. Optional `came: [{ how: 'pasted'\|'quoted'\|'suggested'\|'restored'\|'replaced', words, out?, kept?: true }]`: words that came in whole or were changed by Find and replace since the last save, `kept` when from a version; undoing that only takes words away is `restored` with `words: 0` and `out` | `{ manuscript, revs, words, orderRev, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } }, reordered?: true }` and nothing written |
-| `GET /api/manuscripts/:id/days` | `?from=&to=` (days) | `{ today, words, before, days: [{ day, written, out, came?, elsewhere?, untold?, began? }], target }`, oldest first, only days with something to tell (see Writing days below) |
+| `GET /api/manuscripts/:id/days` | `?from=&to=` (days) | `{ today, words, before, days: [{ day, written, out, ended?, came?, elsewhere?, untold?, began? }], target }`, oldest first, only days with something to tell (see Writing days below) |
 | `PUT /api/manuscripts/:id/undo` | `{ revs, state }` (at most 4 MB) | `{ ok }` |
 | `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
 | `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
@@ -394,6 +394,7 @@ What was written on each day, for each manuscript. A line of `days/<year>.jsonl`
 - `id` is the day and a mark of the computer. A computer writes only its own lines, so two copies of the file are joined line by line in a sync; of one line with the same `id` and `from`, the later `at` counts. Lines nobody can read are left as they are.
 - The file is written after the save has been answered. When it cannot be read or written, writing goes on and nothing is said.
 - In the answer, `began: { n, words }` holds the first words of that day and their chapter. They are read from the versions, never kept, and `words` is `null` on a day when words came in whole: nobody can say then that the first ones were yours. A day no line knows is worked out from the versions too, as `untold: { added, out }`: there typing and pasting cannot be told apart.
+- `ended` is the last save of that day on any computer, as a time in UTC. By it the morning page knows when your days usually end (`ui/js/evening.js`).
 - `target` is `null` until you set one, else `{ words, by, day, left, days, aDay }`: `days` are those left until `by` with today, and `aDay` the share of each, which stands still while you write. After `by` both are `null`.
 - Words saved through `PUT /api/manuscripts/:msId/chapters/:n` are not counted.
 

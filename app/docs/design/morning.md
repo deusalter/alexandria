@@ -48,7 +48,7 @@ The day is the title, and it is a drawn thing. Its number is made in the theme's
 - A question is not asked twice, and a discovery that has led does not lead again.
 - No passage stands on the page twice. A discovery about the paragraph you stopped in waits until you have read on. What leads stays, then the book you are in, then a mark; what was found gives way. On a page an agent made, what it chose stays.
 - With more than four things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
-- During one day the page stays as it was made. Only the two places where you stopped move with you.
+- During one day the page stays as it was made. Only the two places where you stopped move with you, and in the evening what you wrote leads.
 
 An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question and says which words it is about. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
@@ -96,9 +96,21 @@ Which one is chosen by `server/older-note.mjs`, which passage of it by `passageI
 - It holds for the day, also when you give the note another name. When you change the note, the page has it as it is then.
 - A page an agent makes leaves it out, as it leaves out another book.
 
+## In the evening
+
+At eleven at night, after a day of writing, a page that says where you stopped yesterday is no longer right. It is still the page of the day, and nothing else has to be drawn for it. **What you wrote that day leads**, not only the sentence you stopped at. (`js/evening.js`)
+
+- It is set to be read, in two columns when there is much of it: as much as there is room for, from a whole sentence on, up to where you stopped, where the caret stands. The sentence you went on from in the morning is soft, because it was there before. More room between two paragraphs says that something older stands between them.
+- It is only the text you were in last: the chapter, the note or the day. Never several, and nothing out of another.
+- What was written that day is what does not stand in the text the day began with: every sitting in a draft begins with a version, and the history has a copy of your pages from each day. Quotations, tasks and headings are left out. When it cannot be told, or words came in whole that day, pasted or from an agent, the page stands as it did in the morning. With less than forty words too.
+- The evening begins when your days at that draft usually end, by the last fourteen of them, never before five or after two; at eight, as long as there are fewer than five, and for notes and days. It is over at four, with the day.
+- The rest of the page stays, but for an older note. If you have asked an agent for another page since, that one stands.
+- It opens by itself once an evening, when you start the app, and one `Enter` is in your text. A window that stands open is never taken from you. *Where you stopped* in Settings holds for it too.
+- The sentence you stopped at has its morning all the same: the page of the next day does not count the evening.
+
 ## Coming and going
 
-- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
+- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off, but for one in the evening. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
 - `Enter` goes on where you stopped. The arrows go from one thing to the next.
 - `0`, and the name Alexandria in the bar, come back to it.
 - Settings, *Look*, *Opens at*: *The morning page* or *Where you stopped*.
