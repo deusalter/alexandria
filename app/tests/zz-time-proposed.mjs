@@ -47,6 +47,7 @@ try {
     const real = path.join(dir, 'proposals', 'notes.jsonl');
     for (const [k, text] of Object.entries(was)) await context.route(u => u.pathname.endsWith('/ui/js/' + k), r => old ? r.fulfill({ contentType: 'text/javascript', body: text }) : r.continue());
     const out = [];
+    await fs.mkdir(path.dirname(real), { recursive: true });
     for (let round = 0; round < 4; round++) for (old of [true, false]) for (const n of [5, 200]) {
       await fs.writeFile(real, Array.from({ length: n }, (_, i) => row(i)).join(''));
       const all = [];
