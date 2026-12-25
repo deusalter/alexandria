@@ -44,7 +44,13 @@ async function run(name, fn) {
       assert.equal((await call('search_archive', { query: 'quincewood' })).replaceAll('quincewood', '…'), (await call('search_archive', { query: 'zqnowhere' })).replaceAll('zqnowhere', '…'), `${when}: a search finds it`);
     };
     await quiet('before');
-    await fn({ dir, at, put, call, read, quiet, again: () => { mcp = agent(); } });
+    /** What is open is named again as soon as the list of notes has followed, a moment later. */
+    const named = async (is) => {
+      let now = '';
+      for (let i = 0; i < 40 && !is.test(now); i++) { now = await read(); await new Promise((next) => setTimeout(next, 100)); }
+      assert.match(now, is); return now;
+    };
+    await fn({ dir, at, put, call, read, named, quiet, again: () => { mcp = agent(); } });
     console.log(`PASS ${name}`);
   } catch (err) { failed += 1; console.log(`FAIL ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').slice(0, 900)}`); } finally { for (const one of mcps) await one.close(); }
 }
@@ -98,19 +104,17 @@ try {
     fs.renameSync(at('Later/Deep/Quincewood.md'), at('Later/Plain.md')); await silent('the note');
     fs.rmSync(at('Later/Plain.md')); await silent('deleted');
   });
-  check('what you open again is named again, by its old name too', async ({ dir, at, read }) => {
+  check('what you open again is named again, by its old name too', async ({ dir, at, read, named }) => {
     fs.renameSync(at('Shut'), at('Later')); await read();
-    await setFoldersAgentAccess(dir, [{ folder: 'Later', allowAgents: true }]); assert.equal(await read(), LINKS);
+    await setFoldersAgentAccess(dir, [{ folder: 'Later', allowAgents: true }]); assert.equal(await named(/^Kept \[\[Quincewood\]\].*sums\.xlsx$/s), LINKS);
   });
-  check('and so is one you open by itself', async ({ dir, at, read }) => {
+  check('and so is one you open by itself', async ({ dir, at, read, named }) => {
     fs.renameSync(at(TWO[0]), at('Shut/Plain.md')); await read();
-    await setAllowance(dir, 'note:Shut/Plain.md', true); assert.match(await read(), /^Kept \[\[Quincewood\]\]/);
+    await setAllowance(dir, 'note:Shut/Plain.md', true); await named(/^Kept \[\[Quincewood\]\]/);
   });
-  check('an open page may have the name a private one had', async ({ at, put, read }) => {
+  check('an open page may have the name a private one had', async ({ at, put, read, named }) => {
     fs.rmSync(at(TWO[0])); await read(); put('Open/Quincewood.md', 'Open, and written later.');
-    let now = '';
-    for (let i = 0; i < 40 && !now.startsWith('Kept [[Quincewood]], [[…]]'); i++) { now = await read(); await new Promise((next) => setTimeout(next, 100)); } // the list of notes follows a moment later
-    assert.match(now, /^Kept \[\[Quincewood\]\], \[\[…\]\]/);
+    await named(/^Kept \[\[Quincewood\]\], \[\[…\]\]/);
   });
   await Promise.all([1, 2, 3, 4].map(async () => { while (checks.length) await checks.shift()(); }));
 } finally {
