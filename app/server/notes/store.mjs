@@ -37,7 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
-import { keepWhatGoes, wentTo } from '../written-over.mjs';
+import { began, keepWhatGoes, lookForYours, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   agentAccess,
@@ -1157,6 +1157,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
     return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
@@ -1870,6 +1871,7 @@ export async function trashPath(archiveDir, relPath) {
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
+    await lookForYours(archiveDir, root); // another program may have written over it a moment ago
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
@@ -1958,6 +1960,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     if (entry.isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
+      if (isMarkdownPath(destRel)) await began(archiveDir, destAbs, await fsp.readFile(destAbs, 'utf8').catch(() => null));
       await indexSingleFile(archiveDir, destRel, { reResolveAll: true });
     }
     safeNotifyDataIndex(archiveDir, entry.isDir ? null : [destRel]);

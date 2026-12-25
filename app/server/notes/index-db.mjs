@@ -10,6 +10,7 @@ import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
+import { lookForYours } from '../written-over.mjs';
 
 const SCHEMA_VERSION = 9;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
@@ -1248,6 +1249,8 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
         toDelete.push(p);
       }
     }
+
+    await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
 
     if (toParse.length === 0 && toDelete.length === 0) {
       const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
