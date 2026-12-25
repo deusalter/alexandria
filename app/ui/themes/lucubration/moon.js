@@ -10,8 +10,16 @@ export function phase(when) {
   const moon = L + 6.289 * sin(M) + 1.274 * sin(2 * D - M) + .658 * sin(2 * D) + .214 * sin(2 * M) - .186 * sin(g) - .114 * sin(2 * F) + .059 * sin(2 * D - 2 * M) + .057 * sin(2 * D - M - g) + .053 * sin(2 * D + M) + .046 * sin(2 * D - g) - .041 * sin(g - M) - .035 * sin(D) - .031 * sin(g + M);
   return ((moon - S - 1.915 * sin(g) - .02 * sin(2 * g)) % 360 + 360) % 360;
 }
-/** Of a day of yours, '2026-12-25': at ten in the evening, where you are. */
-export const phaseOf = (day) => { const [y, m, d] = day.split('-').map(Number); return phase(new Date(y, m - 1, d, 22)); };
+/** Of a day of yours, '2026-12-25', also with a time after it: at ten in the evening, where you are. null when it names no day. */
+export function phaseOf(day) {
+  const [, y, m, d] = /^(\d{4})-(\d\d)-(\d\d)(?!\d)/.exec(day || '') || [], at = new Date(y, m - 1, d, 22); return at.getMonth() === m - 1 && at.getDate() === +d ? phase(at) : null;
+}
+/** How large the large one is under an edge of so many lines, and how far down: smaller as your days grow more, then gone, and never back. It asks for the room each line
+    and each name would have on its own, whatever the edge makes of them. */
+export function large({ lines, months, years }, { w, h, u }) {
+  const under = lines < 2 ? 0 : lines * 3.4 + (months * 36 + years * 34) * u, room = h - under - 68 * u, D = Math.round(Math.min(236 * u, w * .62, room));
+  return D < 96 * u ? null : { D, top: under + 34 * u + Math.min(room * .5 - D / 2, 116 * u) };
+}
 
 // The seas, as they lie on the side we see: across, up, how wide and high, how dark.
 const SEAS = [[-.3, .54, .3, .27, .9], [.27, .46, .2, .18, .95], [.47, .16, .25, .2, 1], [.81, .29, .09, .12, .95], [.74, -.06, .13, .2, .75], [.52, -.26, .11, .11, .75], [-.23, -.33, .2, .17, .72], [-.6, -.4, .12, .12, .85], [-.66, .2, .24, .44, .82], [-.38, -.12, .24, .14, .65], [.0, .83, .42, .05, .6], [.08, .22, .12, .1, .6]];
@@ -64,21 +72,22 @@ export function moons(main) {
   const night = kit.state.light === 'night', dpr = Math.min(2, devicePixelRatio || 1), small = Math.round(24 * kit.scale * dpr);
   // The small ones, all from one sheet.
   const strip = kit.h('canvas', { width: small * STEPS, height: small }), pen = strip.getContext('2d', { willReadFrequently: true }), need = new Set();
-  const own = [...dates].map((el) => { const day = el.parentElement.dataset.date, at = phaseOf(day), step = Math.round(at / 360 * STEPS) % STEPS; need.add(step); return [el, at, step]; });
+  const own = [...dates].map((el) => [el, phaseOf(el.parentElement.dataset.date)]).filter(([, at]) => at != null).map(([el, at]) => { const step = Math.round(at / 360 * STEPS) % STEPS; need.add(step); return [el, at, step]; });
   for (const step of need) paint(pen, step * small, small, step / STEPS * 360, night ? NIGHT : DAY);
   page.style.setProperty('--luc-moons', `url(${strip.toDataURL()})`);
   for (const [el, at, step] of own) el.append(kit.h('i', { class: 'luc-moon', 'aria-hidden': 'true', 'data-at': at.toFixed(1), style: { backgroundPosition: `${step / (STEPS - 1) * 100}% 0` } }));
   // Today's, where there is room for it.
-  const edge = side.querySelector('.fe'), art = kit.h('div', { class: 'luc-tonight', 'aria-hidden': 'true' }), day = kit.A.meta?.today || new Date().toLocaleDateString('sv'); let drawn = '';
+  const art = kit.h('div', { class: 'luc-tonight', 'aria-hidden': 'true' }), rows = [...leaf.querySelectorAll('.db-day')].map((d) => d.dataset.date), many = (n) => new Set(rows.map((d) => d.slice(0, n))).size, all = { lines: rows.length, months: many(7), years: many(4) };
+  const day = leaf.querySelector('.db-day.today')?.dataset.date || new Date().toLocaleDateString('sv'); let drawn = '';
   const place = () => {
     if (!page.isConnected) return;
-    const u = kit.scale, a = leaf.getBoundingClientRect(), s = side.getBoundingClientRect(), p = page.getBoundingClientRect(), last = edge?.lastElementChild?.getBoundingClientRect(), top = Math.max(a.top, last?.bottom || 0) + 34 * u, wide = p.right - a.right, room = p.bottom - 34 * u - top, D = Math.round(Math.min(236 * u, wide * .62, room));
-    art.hidden = !s.width || D < 96 * u; const x = Math.round(a.right + wide * .5 - D / 2 - s.left), y = Math.round(Math.min(top + room * .5 - D / 2, top + 150 * u) - s.top), key = [D, x, y, art.hidden].join(); if (key === drawn) return; drawn = key; if (art.hidden) return art.replaceChildren();
+    const u = kit.scale, a = leaf.getBoundingClientRect(), s = side.getBoundingClientRect(), p = page.getBoundingClientRect(), wide = p.right - a.right, is = s.width ? large(all, { w: wide, h: p.bottom - a.top, u }) : null;
+    art.hidden = !is; const D = is?.D, x = Math.round(a.right + wide * .5 - D / 2 - s.left), y = Math.round(a.top + is?.top - s.top), key = [D, x, y].join(); if (key === drawn) return; drawn = key; if (art.hidden) return art.replaceChildren();
     Object.assign(art.style, { left: x + 'px', top: y + 'px', width: D + 'px', height: D + 'px' }); if (art.firstChild?.width === Math.round(D * dpr)) return;
     const px = Math.round(D * dpr), at = phaseOf(day);
     inTurns(px, () => page.isConnected && drawn === key, () => { const c = kit.h('canvas', { width: px, height: px }); paint(c.getContext('2d', { willReadFrequently: true }), 0, px, at, night ? NIGHT : PALE); art.dataset.at = at.toFixed(1); art.style.setProperty('--full', (.5 - Math.cos(at * Math.PI / 180) / 2).toFixed(2)); art.replaceChildren(c); });
   };
   // They end with the page, which is all they hold.
-  let soon = 0; const again = () => { if (!soon) soon = requestAnimationFrame(() => { soon = 0; place(); }); }, size = new ResizeObserver(again); size.observe(page); size.observe(leaf); if (edge) new MutationObserver(again).observe(edge, { childList: true });
+  let soon = 0; const again = () => { if (!soon) soon = requestAnimationFrame(() => { soon = 0; place(); }); }, size = new ResizeObserver(again); size.observe(page); size.observe(leaf);
   side.append(art); place();
 }

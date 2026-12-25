@@ -13,9 +13,9 @@ const DAYS = { '2024-04-08': 0, '2024-04-15': 90, '2025-09-07': 180, '2024-05-01
 fs.mkdirSync(path.join(dir, 'memory/yours'), { recursive: true });
 for (const day of Object.keys(DAYS)) fs.writeFileSync(path.join(dir, `memory/yours/${day}-entry.md`), `---\nid: h-${day}\ndate: ${day}\ntitle: ${day}\nkind: journal\n---\n\nLooked up for a while.\n`);
 const srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser(), errors = [];
-const open = async (light, width = 1280, hash = '#human-memory') => {
+const open = async (light, width = 1280, hash = '#human-memory', now = null) => {
   const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce', timezoneId: 'UTC' }); await authenticateContext(c, srv);
-  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint${hash}`); return p;
+  const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); if (now) await p.clock.setFixedTime(now); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint${hash}`); return p;
 };
 try {
   await runner.check('the phase is right to a degree at new, half and full moons that are known', async () => {
@@ -38,6 +38,28 @@ try {
     }); assert.deepEqual(lies, { over: false, under: false, beside: true, silent: true });
     await p.locator('.fe .fe-year').last().click(); await p.waitForFunction(() => document.querySelector('.db').scrollTop > 0); await p.context().close();
   })));
+  await runner.check('a day with a time after it has its moon, and a date that names no day has none and takes none from the others', async () => {
+    const put = (name, date) => fs.writeFileSync(path.join(dir, 'memory/yours', name + '.md'), `---\nid: h-${name}\ndate: ${date}\ntitle: ${name}\nkind: journal\n---\n\nSome words.\n`), odd = ['2025-06', '7 June 2025', '2025', '2025/06/07']; put('timed', '2025-09-07T10:30'); odd.forEach((d, i) => put('odd' + i, d));
+    const p = await open('night'); await p.waitForSelector('.luc-tonight canvas'); const got = await p.evaluate(() => [...document.querySelectorAll('.db-day')].filter((d) => d.querySelector('.db-date')).map((d) => [d.dataset.date, d.querySelector('.luc-moon')?.dataset.at ?? null]));
+    const named = got.filter(([d]) => /^\d{4}-\d\d-\d\d/.test(d)); assert.ok(named.length >= 5 && named.every(([, at]) => at), JSON.stringify(got)); for (const [d, at] of got) if (d.startsWith('2025-09-07')) assert.ok(off(+at, 180) < 8, d + at); assert.ok(got.filter(([d]) => odd.includes(d)).every(([, at]) => at === null), JSON.stringify(got));
+    assert.deepEqual(await p.evaluate(async () => { const { phaseOf } = await import('/ui/themes/lucubration/moon.js'); return ['2025-06', '7 June 2025', '2025', '2025/06/07', '2025-02-31', '2025-06-071', '', undefined].map((d) => phaseOf(d)); }), Array(8).fill(null)); await p.context().close();
+    for (const f of fs.readdirSync(path.join(dir, 'memory/yours'))) if (/^(odd|timed)/.test(f)) fs.rmSync(path.join(dir, 'memory/yours', f));
+  });
+  await runner.check('after midnight the large moon is that of the new day, as the small one is', async () => {
+    const p = await open('night', 1280, '#human-memory', new Date()); await p.waitForSelector('.luc-tonight canvas'); const both = () => p.evaluate(() => [document.querySelector('.luc-tonight').dataset.at, document.querySelector('.today .luc-moon')?.dataset.at]), [was] = await both();
+    await p.clock.setFixedTime(new Date(Date.now() + 864e5)); await p.locator('.nc-find').focus(); await p.evaluate(() => dispatchEvent(new Event('focus'))); await p.waitForFunction((was) => (document.querySelector('.luc-tonight')?.dataset.at ?? was) !== was, was); const [large, small] = await both(); assert.equal(large, small); assert.ok(off(+large, +was) > 10); await p.context().close();
+  });
+  await runner.check('as your days grow more the large moon only grows smaller, then stays away, and lies on no line', async () => {
+    const p = await open('night'), sizes = await p.evaluate(async () => { const { large } = await import('/ui/themes/lucubration/moon.js'); return [[348, 709, 1], [464, 946, 1.2], [240, 709, 1]].map(([w, h, u]) => Array.from({ length: 800 }, (_, n) => large({ lines: n + 1, months: Math.ceil((n + 1) / 30), years: Math.ceil((n + 1) / 365) }, { w, h, u })?.D || 0)); });
+    for (const s of sizes) { assert.ok(s[0] > 96 && s.at(-1) === 0); assert.ok(s.every((D, i) => i < 2 || D <= s[i - 1]), 'never larger again'); } await p.context().close();
+    const add = [...Array(120)].map((_, i) => new Date(Date.now() - (i + 1) * 864e5).toISOString().slice(0, 10)), file = (d) => path.join(dir, 'memory/yours', d + '-many.md');
+    for (const [from, to] of [[0, 25], [25, 70], [70, 120]]) {
+      add.slice(from, to).forEach((d) => fs.writeFileSync(file(d), `---\nid: h-${d}-m\ndate: ${d}\ntitle: ${d}\nkind: journal\n---\n\nSome words.\n`));
+      const q = await open('night'); await q.waitForFunction((n) => document.querySelectorAll('.db-day').length > n, to); await q.waitForSelector('.luc-moon'); await q.waitForSelector('.fe > i', { state: 'attached' }); if (to === 25) await q.waitForSelector('.luc-tonight canvas');
+      const on = await q.evaluate(() => { const m = document.querySelector('.luc-tonight'); if (m.hidden) return []; const b = m.getBoundingClientRect(); return [...document.querySelectorAll('.fe > *')].filter((l) => l.getBoundingClientRect().bottom > b.top).map((l) => l.textContent); }); assert.deepEqual(on, [], `${to} days`); await q.context().close();
+    }
+    add.forEach((d) => fs.rmSync(file(d)));
+  });
   await runner.check('in a small window the moons stand after the dates, and the large one has no room; on other pages there are none', async () => {
     const p = await open('night', 700); await p.waitForSelector('.luc-moon'); assert.equal(await p.locator('.luc-tonight').isVisible(), false);
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('.db-date')].every((d) => { const m = d.querySelector('.luc-moon').getBoundingClientRect(); return m.width > 10 && [...d.querySelectorAll('b, span')].every((w) => w.getBoundingClientRect().right <= m.left); })), true);
