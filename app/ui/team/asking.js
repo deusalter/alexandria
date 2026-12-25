@@ -3,7 +3,7 @@
 // behind one word, and that word says what is not as usual.
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
-import { makeThread } from './thread.js';
+import { asWide, makeThread } from './thread.js';
 
 const WHOLE = 'What does not hold together?', NAMES = new Map(); let unsent = '';                        // words you wrote and did not send, until a line has them
 const base = (p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, ''), some = (l, n = 2) => (l.length > n + 1 ? [...l.slice(0, n), `${l.length - n} more`] : l).join(', '), INNER = ['reads', 'folders', 'models'];
@@ -85,7 +85,7 @@ export function makeAsking(o) {
     who.replaceChildren(...(agents || []).map((a) => { const on = team ? team.includes(a) : a === agent; return h('button', { type: 'button', role: team ? 'checkbox' : 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(on), tabindex: team || on ? '0' : '-1', onclick: () => pickWho(a) }, o.agentName(a).replace(/ Code$/, '')); }), h('span', { class: 'thr-last' }, agents?.length ? h('button', { type: 'button', role: 'switch', class: 'thr-together', 'aria-checked': String(!!team), onclick: joined }, 'Together') : '', plan && asked().length ? h('button', { type: 'button', class: 'thr-more', 'data-pick': 'more', 'aria-label': `How it is done: ${said || 'as usual'}`, 'aria-expanded': String(unfolded()), onclick: () => choose('more') }, said || '…') : ''), calls ? h('span', { class: 'thr-calls' }, calls === 1 ? '1 call' : `at most ${calls} calls`) : '');
     if (at) who.querySelector(at)?.focus({ preventScroll: true }); el.dataset.agent = (team ? team[0] : agent) || '';
   }
-  line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : ''); });
+  asWide(line, grow); line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && (team || named !== agent)) { agent = named; team = null; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : ''); });
   async function send() {
     const ask = withoutHandle(line.value) || (against ? WHOLE : ''); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent && !team || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = true; go.disabled = true; say(''); for (let was; was !== looking;) await (was = looking); if (!team) o.store.set('lastAgent', agent); o.store.set('askedTogether', !!team); try { await o.send({ ...(team ? { agents: team } : { agent }), models: Object.fromEntries(asked().filter((a) => models[a]).map((a) => [a, models[a]])), ask, about, ...(against && { against }), ...(web && !against && { web }), ...(reads && { reads }), ...(o.after && { after: o.after.id }) }); unsent = ''; } catch (e) { say(e.message || 'It could not be asked.'); } busy = false; go.disabled = false;
