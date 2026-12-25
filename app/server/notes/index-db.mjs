@@ -323,7 +323,8 @@ async function isTakenIn(archiveDir, entry, pendingFiles) {
   return true;
 }
 
-function triggerWatcherSync(archiveDir, key, entry) {
+/** Looks through all notes, or, given a few `files`, only when one of them is not in the index yet. */
+function triggerWatcherSync(archiveDir, key, entry, files = null) {
   const latest = dbCache.get(key);
   if (!latest || latest !== entry) return;
   if (latest.bgSync) {
@@ -331,15 +332,20 @@ function triggerWatcherSync(archiveDir, key, entry) {
     return;
   }
   latest.watchDirty = false;
-  let began = 0;
-  latest.bgSync = enqueueArchiveOp(archiveDir, () => ((began = Date.now()), syncNoteIndex(archiveDir, { alreadyQueued: true })))
+  latest.bgSync = enqueueArchiveOp(archiveDir, async () => {
+    if (files && latest.lastSyncMs && await isTakenIn(archiveDir, latest, files).catch(() => false)) return null;
+    const began = Date.now();
+    try {
+      return await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    } finally {
+      latest.restUntil = Date.now() + Math.min((Date.now() - began) * 8, 20_000);
+    }
+  })
     .catch(() => {})
     .finally(() => {
       const c = dbCache.get(key);
       if (!c || c !== entry) return;
       c.bgSync = null;
-      const took = Date.now() - began;
-      c.restUntil = Date.now() + Math.min(took * 8, 20_000);
       if (c.watchDirty) {
         c.watchDirty = false;
         triggerWatcherSync(archiveDir, key, entry);
@@ -361,26 +367,14 @@ function lookSoon(archiveDir, key, entry) {
     const latest = dbCache.get(key);
     if (!latest || latest !== entry) return;
     latest.watchTimer = null;
-    const many = cameByTheDozen(latest);
-    if (many && latest.bgSync) {
+    if (latest.bgSync) {
       latest.bgSync.finally(() => lookSoon(archiveDir, key, entry));
       return;
     }
-    const pendingFiles = [...latest.pendingWatchFiles];
+    const files = cameByTheDozen(latest) ? null : [...latest.pendingWatchFiles];
     latest.pendingWatchFiles.clear();
     latest.pendingWatchUnknown = false;
-
-    if (!many && pendingFiles.length > 0) {
-      enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, pendingFiles))
-        .then((taken) => {
-          if (!taken) triggerWatcherSync(archiveDir, key, entry);
-        })
-        .catch(() => {
-          triggerWatcherSync(archiveDir, key, entry);
-        });
-    } else {
-      triggerWatcherSync(archiveDir, key, entry);
-    }
+    triggerWatcherSync(archiveDir, key, entry, files);
   }, soon);
   if (typeof entry.watchTimer.unref === 'function') entry.watchTimer.unref();
 }
