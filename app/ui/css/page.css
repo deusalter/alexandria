@@ -203,7 +203,7 @@ html[data-light=night] .ocr-crop canvas { filter: brightness(.8) sepia(.14); }
 .thread-label:has(.thread-words) { width: min(46ch, 100% - 16px); } .thread-label > * { display: block; overflow: hidden; text-overflow: ellipsis; } .thread-label:has(.thread-words) .thread-name { font-style: italic; color: var(--ink-soft); }
 
 /* A bookmark hangs from the head of the page. */
-.ribbon { position: absolute; z-index: 12; top: 0; left: 50%; width: calc(13 * var(--u, 1px)); height: calc(54 * var(--u, 1px)); margin-left: calc(-6.5 * var(--u, 1px)); background: var(--p-you); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%); animation: ribbon var(--m-2, 240ms) var(--ease); transform-origin: top; }
+.ribbon { position: absolute; z-index: 12; top: 0; left: var(--ribbon, 50%); width: calc(13 * var(--u, 1px)); height: calc(54 * var(--u, 1px)); margin-left: calc(-6.5 * var(--u, 1px)); background: var(--p-you); clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 84%, 0 100%); animation: ribbon var(--m-2, 240ms) var(--ease); transform-origin: top; }
 @keyframes ribbon { from { transform: scaleY(0); } }
 .turner { position: absolute; z-index: 11; top: 0; bottom: calc(48 * var(--u, 1px)); width: calc(24 * var(--u, 1px)); display: none; place-items: center; font: 400 calc(24 * var(--u, 1px))/1 var(--f-text); color: var(--ground-soft); opacity: 0; transition: opacity var(--m-1, 120ms); }
 .turner.prev { left: 0; } .turner.next { right: 0; } .turning > .turner { display: grid; } .turner:hover { opacity: 1; background: var(--wash-1); }
@@ -270,7 +270,7 @@ button.pp-row { display: block; width: 100%; text-align: start; color: inherit; 
 .book .leaf-no { position: absolute; inset-inline-start: calc(100% + 8px); margin: 0; padding: 0; font: var(--t-1)/var(--line) var(--f-label); letter-spacing: 0; text-indent: 0; font-variant-numeric: lining-nums; color: var(--ink-soft); white-space: nowrap; user-select: none; }
 .book.turned .leaf-no { position: static; display: inline; line-height: inherit; margin-inline: .3em; }   /* nothing stands outside a turned page */
 .book .leaf-no:hover, .book .leaf-no:focus-visible { color: var(--accent); }
-.reading-host.beside > :is(.page-run, .read-foot) { right: var(--orig-w); width: auto; } .reading-host.beside > .page-run { margin-right: var(--orig-w); } .beside > .turner.next { right: var(--orig-w); } .beside > .ribbon { left: calc((100% - var(--orig-w)) / 2); } .beside .read-name { display: none; }
+.reading-host.beside > :is(.page-run, .read-foot) { right: var(--orig-w); width: auto; } .reading-host.beside > .page-run { margin-right: var(--orig-w); } .beside > .turner.next { right: var(--orig-w); } .beside .read-name { display: none; }
 .original { position: absolute; z-index: 13; inset: 0 0 0 auto; width: var(--orig-w); display: grid; grid-template-rows: minmax(0, 1fr) calc(48 * var(--u, 1px)); color: var(--ground-ink); } .original[hidden] { display: none; }
 .reading-host:not(.beside) > .original { background: var(--ground); z-index: 25; }
 .orig-stage { overflow: auto; outline-offset: -3px; scrollbar-width: thin; display: grid; padding: calc(20 * var(--u, 1px)) calc(var(--edge, 52px) - 14px) calc(20 * var(--u, 1px)) calc(26 * var(--u, 1px)); }

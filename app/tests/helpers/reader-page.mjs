@@ -61,6 +61,20 @@ await t.together(half([
     const p = await t.page(M + '37'); await press(p, 'End', ' ', ' '); await active(p, 't-moby-dick-38'); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-38');
     for (let i = 0; i < 6 && await p.evaluate(() => AX.state.page.id) !== 't-moby-dick-39'; i++) await press(p, ' '); await active(p, 't-moby-dick-39'); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-40"]')); equal(await p.locator('.book[data-text="t-moby-dick-36"]').count(), 0, 'a chapter far behind is let go'); await press(p, '[', '['); await active(p, 't-moby-dick-37'); await press(p, ']', ']'); await active(p, 't-moby-dick-39');
   }),
+  () => check('the ribbon of a bookmark hangs beside the column, and never on words, scrolled and turned, in every window', async () => {
+    const on = await Promise.all([[1280, 800], [1920, 1080], [820, 700]].map(async ([w, h]) => { const p = await t.page(M + '42', { w, h }); await p.evaluate(() => { document.querySelector('.ribbon').hidden = false; });
+      const out = await p.evaluate(async () => { const { flow } = AX.state.page, rest = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), out = [], bar = document.querySelector('.ribbon');
+        for (const theme of ['mordant', 'lucubration', 'glossa']) { AX.userSetTheme(theme, { quiet: true }); await document.fonts.ready; for (const turned of [false, true]) { flow.setType({ turned }); await rest(); flow.turn(1); await new Promise((r) => setTimeout(r, 350));
+          const b = bar.getBoundingClientRect(), col = document.querySelector('.reading-now .column, .book .column').getBoundingClientRect(), r = document.createRange(); let hit = ''; for (const el of document.querySelectorAll('.book .column > *, .book .margin > *')) { if (el.hidden) continue; r.selectNodeContents(el); for (const x of r.getClientRects()) if (x.width > 1 && x.left < b.right && x.right > b.left && x.top < b.bottom && x.bottom > b.top) hit ||= el.textContent.slice(0, 30); }
+          out.push([theme, turned, hit, Math.round(b.left - col.right) > 0 && b.right < innerWidth && b.left - col.right < 40]); } } return out; }); await p.close(); return [w, out]; }));
+    for (const [w, out] of on) for (const [theme, turned, hit, beside] of out) equal([hit, beside], ['', true], `${theme}, ${w} wide, ${turned ? 'turned' : 'scrolled'}`);
+  }),
+  () => check('a bookmark shows wherever you press for it, also when a paragraph has only its last line left at the top', async () => {
+    const p = await t.page(M + '42'), bad = [], rest = () => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 40))))), to = (y) => p.evaluate((y) => { document.querySelector('.page-run').scrollTop = y; }, y);
+    const first = await p.evaluate(() => { const run = document.querySelector('.page-run'), b = document.querySelectorAll('.book[data-text="t-moby-dick-42"] p.blk')[1]; return run.scrollTop + b.getBoundingClientRect().bottom - run.getBoundingClientRect().top; });
+    for (let left = 70; left > 0; left -= 6) { await to(first - left); await rest(); await p.keyboard.press('b'); await rest(); const shown = await p.isVisible('.ribbon'); await p.keyboard.press('b'); await rest(); if (!shown || await p.isVisible('.ribbon')) bad.push([left, shown]); }
+    equal(bad, [], 'how much of the paragraph is left, and whether it showed'); await p.close();
+  }),
   () => check('the same words stay under the eye when size, width, window and theme change', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); ok(was.block, 'start');
     await p.evaluate(() => { const f = AX.state.page.flow; f.setType({ size: 24 }); f.setType({ turned: true }); f.setType({ chars: 58 }); f.setType({ turned: false, size: 18 }); }); await settle(p); equal((await at(p)).block, was.block, 'after type');
