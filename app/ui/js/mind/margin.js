@@ -1,6 +1,6 @@
 /* What stands beside a note: the notes it leads to, the books it quotes, the sentences that lead to it, and those that only name it. */
 import { A, api } from '../archive.js';
-import { emit } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
@@ -110,6 +110,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   }
   const whatIs = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let pages = [], // where in your books its quotations stand
+    askedBooks = 0,
     more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -119,8 +120,9 @@ export function margin(P, n, scroll, body, written = () => null) {
   /** The page of the book each quotation is from. A note without one asks for nothing that takes time. */
   async function quotations() {
     const path = P.path,
+      mine = ++askedBooks, // an older answer may come after a newer one
       got = path && (await ask('/api/notes/passages', { path }).catch(() => null));
-    if (!got || path !== P.path || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
+    if (!got || path !== P.path || mine !== askedBooks || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
     pages = got.passages;
     say(last);
   }
@@ -246,6 +248,12 @@ export function margin(P, n, scroll, body, written = () => null) {
   say(n);
   if (body) {
     quotations();
+    // A book that comes while the note is open, and all of them when they are read for the first time.
+    let wait = 0;
+    const off = on('elsewhere', ({ changes }) => {
+      if (!changes || changes.some(c => /^(?:index|work|text)$/.test(c.kind))) wait ||= setTimeout(() => ((wait = 0), quotations()), 400);
+    });
+    P.stop.push(() => (off(), clearTimeout(wait)));
     sameName(body, P);
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(() => (cancelAnimationFrame(frame), place())), // in the same frame, so that nothing is seen to lag behind
