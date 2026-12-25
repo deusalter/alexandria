@@ -25,15 +25,16 @@ function through(pts, step = 3) {
 export function opening(el, ctx) {
   const u = scale, night = ctx.light === 'night', r = G.rng('opens' + ctx.seed), { lines } = ctx.title; if (!lines.length) return;
   const strokes = [], blobs = [], j = (n) => (r() - .5) * 2 * n * u, add = (g) => { strokes.push(...(g.strokes || [g.stroke])); if (g.blobs) blobs.push(...g.blobs); };
-  const left = Math.min(ctx.beside - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
+  const inside = ctx.turned, left = inside ? 0 : Math.min(ctx.beside - 10 * u, 128 * u), right = Math.min(ctx.room.right - 10 * u, ctx.head.w + 60 * u), slim = left < 46 * u;
   const last = lines.at(-1), foot = Math.max(last.y + last.h, ctx.rest ? ctx.rest.y + ctx.rest.h : 0), text = Math.max(ctx.text?.y ?? ctx.head.h, foot + 34 * u), sill = foot + (text - foot) * (ctx.rest ? .54 : .36), wide = Math.max(...lines.map((l) => l.x + l.w));
-  const I = ctx.initial, low = I ? I.y + I.h : text + ctx.line * 2, x0 = slim ? -4 * u : -34 * u;
+  const I = ctx.initial, low = I ? I.y + I.h : text + ctx.line * 2, x0 = inside ? 0 : slim ? -4 * u : -34 * u;
 
-  // The stem: up past the letter, over the corner, and in long waves along the foot of the title.
-  const root = [x0 - 26 * u + j(4), low + ctx.line * (I ? 2.7 : 2)], span = Math.min(right - 46 * u, Math.max(wide + 6 * u, ctx.head.w * .86)), waves = Math.max(2, Math.round((span - x0) / (118 * u))), high = Math.min(9 * u, (text - foot) * .12), pts = [root, [x0 + 4 * u, low + ctx.line * .5], [x0 - 12 * u + j(2), low - (low - sill) * .42], [x0 - 2 * u, sill + 44 * u], [x0 + 22 * u, sill + 8 * u]];
+  // The stem: up past the letter, over the corner, and in long waves along the foot of the title. On a turned page there is no room beside
+  // the letter: there it is a twig, broken off where the title begins.
+  const root = [x0 - 26 * u + j(4), low + ctx.line * (I ? 2.7 : 2)], span = Math.min(right - 46 * u, Math.max(wide + 6 * u, ctx.head.w * .86)), waves = Math.max(2, Math.round((span - x0) / (118 * u))), high = Math.min(9 * u, (text - foot) * .12), pts = inside ? [[3 * u, sill + Math.min(19 * u, (text - sill) * .5)], [20 * u, sill + high * .5]] : [root, [x0 + 4 * u, low + ctx.line * .5], [x0 - 12 * u + j(2), low - (low - sill) * .42], [x0 - 2 * u, sill + 44 * u], [x0 + 22 * u, sill + 8 * u]];
   for (let i = 0; i <= waves; i++) pts.push([x0 + 62 * u + (span - x0 - 62 * u) * i / waves, sill + (i % 2 ? high : -high) + j(1.5)]);
   const way = through(pts), stem = new Float32Array(way.length * 3); way.forEach(([x, y], i) => { const t = i / way.length; stem.set([x, y, (3.9 * (1 - t) ** .9 + 1.1) * u * (.9 + .2 * G.n1(i * .2, 3))], i * 3); }); strokes.push(G.S(stem, 'earth'));
-  for (let i = 0; i < 4; i++) { const out = []; G.root(r, root[0], root[1] - 2 * u, Math.PI / 2 + (i - 1.5) * .55 + j(.1) / u, (24 + r() * 20) * u, 1.8 * u, 1, 'earth', out); strokes.push(...out); }
+  if (!inside) for (let i = 0; i < 4; i++) { const out = []; G.root(r, root[0], root[1] - 2 * u, Math.PI / 2 + (i - 1.5) * .55 + j(.1) / u, (24 + r() * 20) * u, 1.8 * u, 1, 'earth', out); strokes.push(...out); }
 
   const leaf = (x, y, a, len, pig = 'g', more) => add(G.leaf(r, x, y, a, len * u, { pig, w: 1.05 * u, mis: 2.4 * u, fat: .34, ...more }));
   /** A flower: petals around an eye, each put on with one touch. */
@@ -49,7 +50,7 @@ export function opening(el, ctx) {
   };
   const corner = way.findIndex((p) => p[1] < sill + 12 * u), up = (t) => way[Math.round(corner * t)], along = (t) => way[Math.min(way.length - 1, Math.round(corner + (way.length - 1 - corner) * t))];
   // Beside the letter there is room for it to roll: large, outwards. On the inside it only puts out leaves.
-  if (slim) for (const t of [.2, .4, .6, .8]) leaf(...up(t), 13); else {
+  if (inside) leaf(way[4][0], way[4][1], way[4][2] + 1, 15, 'o'); else if (slim) for (const t of [.2, .4, .6, .8]) leaf(...up(t), 13); else {
     const R = Math.min(27 * u, left * .24), P = ['m', 'p', 'r']; [.24, .56, .86].forEach((t, i) => scroll(up(t), -1, R * (1 - i * .1), (x, y) => flower(x, y, 13 - i * 1.5, P[i])));
     for (const t of [.12, .4, .7]) { const p = up(t); leaf(p[0], p[1], p[2] - .7, 17 + r() * 5, 'o'); leaf(p[0], p[1], p[2] + .9, 15 + r() * 5, 'g'); }
   }

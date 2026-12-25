@@ -14,6 +14,13 @@ function paper(c, x, y, w, hi) { const dpr = Math.min(2, devicePixelRatio || 1);
 /** Lays one of them on another of the same size and place. */
 export function lay(g, over, how = 'source-over') { g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = how; g.drawImage(over.canvas, 0, 0); g.restore(); }
 
+/** On a turned page nothing reaches past the words. What runs out to both sides fades there, instead of being cut off. */
+export function fade(g, ctx, x, w, hi, by) {
+  if (!ctx.turned) return; g.save(); g.globalCompositeOperation = 'destination-out';
+  for (const [from, to] of [[x, x + by], [x + w, x + w - by]]) { const side = g.createLinearGradient(from, 0, to, 0); side.addColorStop(0, '#000'); side.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = side; g.fillRect(Math.min(from, to), 0, by, hi); }
+  g.restore();
+}
+
 export const face = (ctx, px) => { const f = ctx.title.face; return `${f.fontStyle} ${f.fontWeight} ${px}px ${f.fontFamily}`; };
 /** Sets the title where it stands, in its own letters. */
 export function write(g, ctx, how = 'fillText', dx = 0, dy = 0) {
