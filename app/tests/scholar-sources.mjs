@@ -202,6 +202,16 @@ await check('sourceFromWork links a real seeded Library book into a CSL-JSON sou
     assert.equal(second.created, false);
     assert.equal(second.source.id, first.source.id);
 
+    // Whom nobody named is not named: the bibliography begins with the title
+    const meta = JSON.parse(await fs.readFile(srcMeta, 'utf8'));
+    for (const [author, kept] of [['Unknown', undefined], ['unknown author ', undefined], ['Unknown, Pat', 'Unknown, Pat']]) {
+      await fs.mkdir(path.join(archiveDir, 'books', 'w-nameless'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-nameless', 'meta.json'), JSON.stringify({ ...meta, id: 'w-nameless', author }));
+      const { source } = await sourceFromWork(archiveDir, 'w-nameless', { save: false });
+      const names = JSON.stringify(source.author || []);
+      assert.equal(/unknown/i.test(names), Boolean(kept), `${author} became ${names}`);
+    }
+
     // Unknown work returns 404
     await assert.rejects(
       () => sourceFromWork(archiveDir, 'w-does-not-exist'),
