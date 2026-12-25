@@ -7,7 +7,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { captureArchiveSnapshot, getHistoryDay, listHistoryDays, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
-import { nameOfPage, withNames } from '../server/history/page-names.mjs';
+import { nameOfCopyBefore, nameOfPage, withNames } from '../server/history/page-names.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('PASS: ' + name); } catch (e) { failed += 1; console.log(`FAIL: ${name}\n  ${e.stack}`); } };
@@ -69,6 +69,19 @@ try {
     assert.deepEqual(said, ['Before 9 December 2026 came back from 11 December 2026', 'Before Keepers came back from 11 December 2026', 'Before The keeper’s two lamps came back from 11 December 2026', 'Before going back to 10 December 2026']);
     const draft = (await listPageHistory(dir, { relPath: 'manuscripts/ms-salt/01-the-keeper-s-lamp.md' })).versions.map((v) => v.name || '');
     assert.ok(!draft.some((n) => /restor|\d{4}-\d{2}/i.test(n)), draft.join(' / '));
+  });
+  await check('and so for every day of the daybook that the app wrote, and for what has no title', async () => {
+    const entry = (title) => `---\nid: h-1\ndate: 2026-12-08\ntitle: ${title}\n---\n\nMist.\n`, long = 'Of the keepers who came before, and of what each of them wrote down in the winter when nobody came to read it';
+    const is = async (rel, name) => assert.equal(await nameOfCopyBefore(dir, '2026-12-11', rel), `Before ${name} came back from 11 December 2026`);
+    put('memory/yours/2026-12-08-8-december-2026.md', entry('8 December 2026')); await is('memory/yours/2026-12-08-8-december-2026.md', '8 December 2026');
+    put('memory/yours/2026-12-08-winter-walk.md', entry('Winter walk')); await is('memory/yours/2026-12-08-winter-walk.md', 'Winter walk');
+    put('memory/yours/2026-12-07-2026-12-07.md', entry('2026-12-07')); await is('memory/yours/2026-12-07-2026-12-07.md', '7 December 2026');
+    await is('memory/yours/2026-12-06-6-december-2026.md', '6 December 2026'); await is('memory/yours/2026-12-06-a-gale.md', 'A gale'); // gone since
+    await is('memory/yours/words.jsonl', 'Words you looked up'); await is('manuscripts/ms-salt/03-chapter.md', 'Chapter 3'); await is('manuscripts/ms-salt/spare.md', 'spare');
+    put('memory/notes/2026-12-09.md', 'A note.\n'); await is('memory/notes/2026-12-09.md', '2026-12-09');
+    const cut = await nameOfCopyBefore(dir, '2026-12-11', `memory/notes/${long}.md`);
+    assert.ok(cut.length <= 120 && cut.endsWith('… came back from 11 December 2026'), cut);
+    assert.equal(await nameOfCopyBefore(dir, '2026-12-11', null, { undo: true }), 'Before going back was undone');
   });
 } finally { closeAllNoteIndexes(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(`failed: ${failed}`);

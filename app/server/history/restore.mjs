@@ -470,7 +470,7 @@ export async function restoreArchiveToDay(
       let checkpointId = null;
       if (createCheckpoint) {
         const cp = await captureArchiveSnapshotUnlocked(base, {
-          name: await nameOfCopyBefore(base, record.day),
+          name: await nameOfCopyBefore(base, record.day, null, { undo }),
           checkpoint: true,
           prune: false,
         });
