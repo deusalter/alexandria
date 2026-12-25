@@ -64,3 +64,4 @@ for (const [count, r, least, shut] of [[4, 90, 1, [[560, 250, 700, 400]]], [13, 
 }
 assert.deepEqual(ways({ ...sea(4, 90), pairs: [] }).found, []);
 assert.deepEqual(ways({ books: [], pairs: [], land: () => 0, cell: CELL, box: BOX }).found, []);
+console.log('failed: 0');
