@@ -13,7 +13,6 @@ export const places = {
   reader: whenOpened(() => import('./reader.js')),
   studio: whenOpened(() => import('./studio.js')),
   'human-memory': whenOpened(() => import('./your-memory.js')),
-  'agent-memory': whenOpened(() => import('./agents-memory.js')),
   discovery: whenOpened(() => import('./discoveries.js')),
   graph: whenOpened(() => import('./graph.js')),
   gathered: whenOpened(() => import('./gathered.js')), // what an agent laid side by side: no place of its own in the bar

@@ -111,6 +111,14 @@ try {
     await open(`library/${work.id}/details`); await page.getByRole('button', { name: 'Remove' }).click(); await page.waitForSelector('.lib-start'); await open('settings/archive'); const holds = () => page.locator('.set-line').filter({ hasText: 'Holds' }).innerText(); await waitForCondition(async () => /Nothing yet|manuscript|note/.test(await holds()) && !/book/.test(await holds()), 'it still counts it');
     await page.getByRole('button', { name: 'Put back' }).click(); await waitForCondition(async () => !(await page.getByRole('button', { name: 'Put back' }).count()), 'it is still listed'); await waitForCondition(async () => /1 book/.test(await holds()), 'it is not counted again'); ok((await meta()).title === work.title, 'it is not back');
   });
+  await runner.check('with one book removed you are at the next on the shelf, and Put back in Settings leaves the keyboard there', async () => {
+    for (const title of ['Alpha', 'Beta', 'Gamma']) await importEpubApi(srv.baseUrl, createSampleEpub({ title }), title + '.epub');
+    const hand = (title) => page.waitForFunction((t) => document.querySelector('.lib-title')?.innerText === t && !document.querySelector('.page.details'), title).catch(async () => { throw new Error(`not at ${title} but at ${await page.locator('.lib-title').innerText()}`); });
+    await open('library'); await page.waitForSelector('.shelf [aria-selected=true]'); await page.locator('.shelf').focus(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft'); await hand('Beta');
+    for (const next of ['Gamma', 'Alpha']) { await page.waitForTimeout(750); /* two letters closer together are typing */ await page.keyboard.press('e'); await page.waitForSelector('.page.details'); await page.getByRole('button', { name: 'Remove' }).click(); await hand(next); }
+    await open('settings/archive'); const back = page.getByRole('button', { name: 'Put back' }), on = () => page.evaluate(() => document.activeElement.innerText); await back.first().waitFor(); ok(await back.count() === 2, 'not both are listed');
+    await back.first().press('Enter'); await waitForCondition(async () => await back.count() === 1, 'it is still listed'); ok(await on() === 'Put back', 'the keyboard is at ' + (await on()).slice(0, 40)); await back.press('Enter'); await waitForCondition(async () => await back.count() === 0, 'the other is still listed'); ok(await on() === 'Archive', 'with none left it is at ' + (await on()).slice(0, 40));
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
