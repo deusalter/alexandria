@@ -51,6 +51,7 @@ export async function note(P, at) {
   arrived();
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
+  if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
   if (P.path) wasIn(P.path);
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
@@ -632,22 +633,25 @@ export async function note(P, at) {
     removeEventListener('beforeunload', leaving);
   }
 }
-/** Anything that is not a note: a picture, or its name and a way to have it. */
-function file(P, n) {
-  const name = P.path.split('/').pop();
-  const save = async () => {
+/** A drawing takes the whole table. False when it cannot be read: then it is a note like any other. */
+const asDrawing = (P, n) => import('./drawing-page.js').then(m => !P.page.isConnected || m.drawingPage(P, n, { saveCopy: saverOf(P) }), () => false);
+const saverOf = P => async () => {
     try {
       const got = await fetch(raw(P.path));
       if (!got.ok) throw new Error('This file could not be read.');
       const url = URL.createObjectURL(await got.blob());
-      h('a', { href: url, download: name }).click();
+      h('a', { href: url, download: P.path.split('/').pop() }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
       failed(e);
     }
   };
+/** Anything that is not a note: a picture, or its name and a way to have it. */
+function file(P, n) {
+  const name = P.path.split('/').pop(),
+    save = saverOf(P);
   const only = head => h('div', { class: 'mind-empty' }, h('p', head ? { role: 'heading', 'aria-level': '1' } : null, name), b('Save a copy', save, 'main big'));
-  if (!/\.(pdf|canvas)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these two have their heading in sight
+  if (!/\.(pdf|canvas|excalidraw)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these have their heading in sight
   let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
     const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
@@ -687,6 +691,13 @@ function file(P, n) {
       };
       leaf.append(h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, called(name)), turn, b('Save a copy', save)), h('div', { class: 'sheet' }, shown, words));
     }).catch(() => P.page.isConnected && leaf.replaceWith(only()));
+  } else if (/\.excalidraw$/i.test(name)) {
+    fetch(raw(P.path))
+      .then(got => (got.ok ? got.text() : Promise.reject()))
+      .then(text => asDrawing(P, { ...n, content: text }))
+      .catch(() => false)
+      .then(shown => shown || !P.page.isConnected || (P.leaf.append(only(true)), margin(P, n, turns, null)));
+    return;
   } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {
     const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.\w+$/, '')), b('Save a copy', save))));
     P.leaf.append(leaf);

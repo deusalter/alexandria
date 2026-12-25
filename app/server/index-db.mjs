@@ -9,6 +9,7 @@ import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mj
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
+import { wordsOnly } from '../ui/js/mind/drawing-read.js';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -562,7 +563,7 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const stem = ext ? fileName.slice(0, -ext.length) : fileName;
 
   let fm = {};
-  let body = String(raw || '');
+  let body = wordsOnly(String(raw || ''), { links: true });
   if (ext === '.md') {
     const parsed = parseFrontMatter(body);
     fm = parsed.fm;
