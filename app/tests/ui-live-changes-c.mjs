@@ -6,6 +6,8 @@ import { equal, liveChanges } from './helpers/live-changes.mjs';
 await liveChanges(async (t) => {
   const { check, srv, page, one, send, start, elsewhere, mark } = t;
 
+  await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
+
   await check('a note made, changed and removed elsewhere is followed beside its words, and the page is not set again', async () => {
     await page.evaluate(() => { window.__line = document.querySelector('.page.reader [data-block$=":1"]'); });
     const { annotation } = await send('POST', '/api/annotations', { textId: one, block: 3, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'From the other window' });
