@@ -50,10 +50,20 @@ try {
     await day(13); put('memory/notes/Pitch.md', 'Pitch from Riga.\n\nAnd hemp.\n'); await day(14); // renamed a while ago, and written on since
     assert.deepEqual(await find('riga'), []); assert.deepEqual(await lines('oakum'), ['2026-12-13 memory/notes/Pitch.md: And oakum.']);
   });
+  await check('nor what went to a note that was there before, in a chapter with a new name, or beside what went elsewhere', async () => {
+    put('memory/notes/One.md', 'First.\n\nThe harbourmaster drank tea.\n\nThe harbourmaster had a parrot.\n'); put('memory/notes/Two.md', 'Second.\n'); put('manuscripts/ms-salt/03-dusk.md', 'Seven gannets over the mole.\n'); draft(['Low water', '01-low-water.md'], ['Flood', '01-flood.md'], ['Dusk', '03-dusk.md']); await day(15);
+    put('memory/notes/One.md', 'First.\n\nThe harbourmaster had a parrot.\n'); put('memory/notes/Two.md', 'Second.\n\nThe harbourmaster drank tea.\n'); await day(16); put('memory/notes/Two.md', 'Second, again.\n\nThe harbourmaster drank tea.\n'); await day(17);
+    assert.deepEqual(await find('tea'), [], 'days after');
+    put('memory/notes/One.md', 'First.\n'); assert.deepEqual(await lines('harbourmaster'), ['2026-12-17 memory/notes/One.md: The harbourmaster had a parrot.'], 'one of two passages went elsewhere');
+    fs.rmSync(at('manuscripts/ms-salt/03-dusk.md')); put('manuscripts/ms-salt/03-night.md', 'Eight gannets over the mole.\n'); put('manuscripts/ms-salt/manuscript.json', { id: 'ms-salt', title: 'Salt', chapters: [{ n: 1, title: 'Low water', file: '01-low-water.md' }, { n: 2, title: 'Flood', file: '01-flood.md' }, { n: 3, title: 'Night', file: '03-night.md', formerFiles: ['03-dusk.md'] }] });
+    assert.deepEqual(await find('gannets'), []); assert.deepEqual(await lines('seven gannets'), ['2026-12-17 manuscripts/ms-salt/03-dusk.md: Seven gannets over the mole.']);
+    put('memory/notes/Links.md', 'See [[Bar/Lighthouse|the tower]].\n\n灯台は暗い。\n'); await day(18); fs.rmSync(at('memory/notes/Links.md'));
+    assert.deepEqual(await find('lighthouse'), [], 'a link is the words it shows'); assert.equal((await find('tower')).length, 1); assert.equal((await find('灯台')).length, 1);
+  });
   await check('so are the words of a day, and what you wrote beside a book', async () => {
     put('memory/yours/2026-12-10-fog.md', entry('Fog until noon.')); put('notes/w-tides.jsonl', '{"id":"a-1","workId":"w-tides","quote":"the ebb","note":""}\n');
-    assert.deepEqual(await lines('cafe trouville'), ['2026-12-14 memory/yours/2026-12-10-fog.md: A café in Trouville, shut.']);
-    assert.deepEqual(await lines('almanac'), ['2026-12-14 notes/w-tides.jsonl: Compare the almanac.']);
+    assert.deepEqual(await lines('cafe trouville'), ['2026-12-18 memory/yours/2026-12-10-fog.md: A café in Trouville, shut.']);
+    assert.deepEqual(await lines('almanac'), ['2026-12-18 notes/w-tides.jsonl: Compare the almanac.']);
     assert.deepEqual(await find('journal voice'), [], 'the lines at the top of the file are no words of yours'); assert.deepEqual(await find('ebb'), [], 'a passage of the book is the book’s');
   });
   await check('what you had forgotten on purpose is not found again', async () => {
