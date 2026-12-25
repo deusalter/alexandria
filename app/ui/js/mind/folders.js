@@ -4,10 +4,11 @@ import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
-import { go, redraw } from '../router.js';
+import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { iso, longDate } from './daybook.js';
+import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
@@ -152,6 +153,8 @@ export async function lastNotes() {
   return (await api('GET', '/api/notes/list?' + paths.map(p => 'path=' + encodeURIComponent(p)).join('&'))).notes.filter(n => isNote(n.path));
 }
 
+/** What the column looks for when it is next drawn. */
+export const lookFor = words => (sought = words);
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
@@ -209,8 +212,15 @@ export function column(P) {
       },
       n.title || stem(n.path),
     );
+  // On the page of your marks the books you marked stand under it, each with its own page.
+  const inMarks = () => /^marks(\/|$)/.test(state.route.arg || ''),
+    bookRow = x => {
+      const href = `${HOME}/marks/${x.id}`, on = state.route.arg === 'marks/' + x.id;
+      return h('a', { class: 'nc-dir nc-book' + (on ? ' on' : ''), href, 'aria-current': on ? 'page' : null }, h('span', null, x.name), h('i'), h('b', null, x.count));
+    };
   async function draw() {
     const mine = ++turn;
+    P.narrow?.(moving ? '' : P.find.value.trim());
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
     clearTimeout(telling);
     told = '';
@@ -245,6 +255,7 @@ export function column(P) {
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
         moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
+        ...(moving || !inMarks() ? [] : booksOf(allMarks()).map(bookRow)),
         moving || !A.meta.words ? null : h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words'),
         up.length
           ? h(
@@ -342,7 +353,17 @@ export function column(P) {
         parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + q.length)));
       return h('span', { class: 'nc-say mk-you' }, cut + from ? '…\u00a0' : '', parts, text.slice(at), to < whole.length ? '\u00a0…' : '');
     };
-    const rows = (found.notes || [])
+    // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
+    const marks = allMarks().filter(finder(q)), FEW = 8,
+      books = inMarks() ? booksOf(marks).map(bookRow) : [],
+      last = inMarks() ? [] : marks.slice(0, FEW).map(a => {
+        const w = A.get(a.workId) || {}, yes = finder(q), yours = a.note && (!a.quote || yes({ note: a.note, workId: '' }) || !yes({ quote: a.quote, workId: '' }));
+        return h('a', { class: 'nc-hit nc-mark', href: hrefFor(a.id) || '#reader/' + (a.textId || a.workId) },
+          h('span', { class: 'nc-t' }, w.short || w.title || ''),
+          h('span', { class: 'nc-say ' + (yours ? 'mk-you' : 'mk-book') }, pieces(yours ? a.note : a.quote, q).map(([words, is]) => is ? h('mark', null, words) : words)));
+      });
+    if (last.length && marks.length > FEW) last.push(h('a', { class: 'nc-all', href: HOME + '/marks' }, `All ${marks.length} marks`));
+    const rows = books.concat((found.notes || [])
       .map(n =>
         h(
           'a',
@@ -351,7 +372,7 @@ export function column(P) {
           n.match ? say(n.match.text, n.match.start) : null,
           n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
         ),
-      )
+      ))
       .concat(
         days.map(m => {
           const text = (m.text || []).join(' '),
@@ -363,11 +384,13 @@ export function column(P) {
             i >= 0 ? say(text, i) : null,
           );
         }),
-      );
+      )
+      .concat(last);
     list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
     // How much there is, for who does not see it, once you have stopped typing.
     clearTimeout(telling);
-    if (q !== told) telling = setTimeout(() => ((told = q), announce(rows.length ? rows.length + ' found' : 'Nothing found')), 450);
+    const count = rows.length - books.length - last.length + marks.length;
+    if (q !== told) telling = setTimeout(() => ((told = q), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
     if (same) same.focus();
     else list.scrollTop = 0;
