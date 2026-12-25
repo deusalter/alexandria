@@ -22,7 +22,7 @@ import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { openedName, sameName } from '../notes/same-name.mjs';
+import { onDisk, openedName, sameName } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -894,11 +894,12 @@ export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   for (const id of entryIds) look(id);
   if (chapters) for (const id of archiveMap.chapters.keys()) look(id);
   if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
-  const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
+  const root = safeResolve(archiveDir, 'memory', 'notes'), read = new Map(), folders = new Set();
+  for (const x of without.items) if (x.ref.startsWith('note:')) for (const its of await onDisk(root, path.posix.dirname(x.ref.slice('note:'.length)), read)) folders.add(its);
   for (const folder of folders) {
-    const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
+    const names = await fs.readdir(safeResolve(root, folder)).catch(() => []);
     for (const name of names) {
-      const rel = folder === '.' ? name : `${folder}/${name}`;
+      const rel = folder ? `${folder}/${name}` : name;
       if (originalsOfNote(rel).length && !copyOfNote(name, names)) look(`note:${rel}`);
     }
   }

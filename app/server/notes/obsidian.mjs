@@ -22,7 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
-import { sameName } from './same-name.mjs';
+import { onDisk, sameName } from './same-name.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -438,10 +438,11 @@ async function atomicCopyFileStream(srcAbs, destAbs) {
 // ---------- Folder choice inheritance ----------
 
 function buildChoiceResolver(validatedChoices) {
-  const byFolder = new Map();
-  for (const c of validatedChoices) {
-    byFolder.set(c.path, c);
-  }
+  // The folder may be spelled another way than when you chose. Of two side by side each has its own choice.
+  const byFolder = new Map(validatedChoices.map((c) => [c.path, c]));
+  const byName = new Map();
+  for (const c of validatedChoices) if (byName.get(sameName(c.path))?.allowAgents !== false) byName.set(sameName(c.path), c);
+  const choiceFor = (folder) => byFolder.get(folder) || byName.get(sameName(folder));
 
   function ancestorChain(folderPath) {
     const out = [];
@@ -461,7 +462,7 @@ function buildChoiceResolver(validatedChoices) {
     let actionOwner = folderPath;
     let actionConfig = null;
     for (const anc of chain) {
-      const cfg = byFolder.get(anc);
+      const cfg = choiceFor(anc);
       if (cfg && cfg.action !== undefined) {
         action = cfg.action;
         actionOwner = anc;
@@ -472,7 +473,7 @@ function buildChoiceResolver(validatedChoices) {
 
     let allowAgents = false;
     for (const anc of chain) {
-      const cfg = byFolder.get(anc);
+      const cfg = choiceFor(anc);
       if (cfg && cfg.allowAgents !== undefined) {
         allowAgents = cfg.allowAgents === true;
         break;
@@ -1024,7 +1025,7 @@ export async function importObsidianVault(
     // B6: NEVER remove an existing user exclusion in privacy/exclusions.json on re-import
     // (neither on the imported folder itself nor on any subfolder). Only apply denials
     // (`allowAgents: false`) or explicit `allowAgents: true` on folders not already excluded.
-    const entityExistsOnDisk = async (item, getLiveMemoryIdsLower) => {
+    const entityExistsOnDisk = async (item, getLiveMemoryIdsLower, read) => {
       if (!item || typeof item.ref !== 'string' || !item.ref.trim()) return false;
       const ref = item.ref.trim();
       try {
@@ -1041,7 +1042,7 @@ export async function importObsidianVault(
         if (ref.startsWith('note:')) {
           const rel = ref.slice(5);
           if (!rel) return false;
-          return Boolean(await statIfExists(safeResolve(notesRootDir(archiveDir), ...rel.split('/'))));
+          return (await onDisk(notesRootDir(archiveDir), rel, read)).length > 0;
         }
       } catch {
         return false;
@@ -1079,12 +1080,12 @@ export async function importObsidianVault(
         }
         return liveMemoryIdsLower;
       };
-      const toRemove = [];
+      const toRemove = [], read = new Map();
       for (const item of addedItems) {
         if (startedRefsLower.has(item.ref.trim().toLowerCase())) continue;
         // Never remove an exclusion for an entity that already exists on disk (e.g. a re-imported
         // work, daybook entry, or note whose exclusion may also have been set manually mid-import).
-        if (await entityExistsOnDisk(item, getLiveMemoryIdsLower)) continue;
+        if (await entityExistsOnDisk(item, getLiveMemoryIdsLower, read)) continue;
         toRemove.push(item);
       }
       if (toRemove.length === 0) return;

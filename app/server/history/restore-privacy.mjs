@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { openedName, sameName } from '../notes/same-name.mjs';
 import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
@@ -47,15 +48,15 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   } catch {
     throw httpError(409, 'Your privacy choices cannot be read, so going back could show agents a private page.');
   }
-  const allowedByName = new Set(now.allow.map((x) => x.ref.toLowerCase()));
+  const allowedByName = new Set(now.allow.map((x) => openedName(x.ref)));
   const open = comingBack.filter(
-    (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(refOf(x.path).toLowerCase())
+    (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(openedName(refOf(x.path)))
   );
   const keep = new Set(open.filter((x) => !x.buf).map((x) => x.path));
   if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
-  const byRestore = new Set((record.madePrivateByRestore || []).map((p) => refOf(p).toLowerCase()));
+  const byRestore = new Set((record.madePrivateByRestore || []).map((p) => sameName(refOf(p))));
   const broughtByRestore = new Set((record.addedByRestore || []).map((x) => x.path));
   const inRecord = new Set(record.files.map((f) => f?.path));
 
@@ -75,8 +76,8 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   }
 
   const forNotes = (x) => /^(note:|note-folder:|all:)/.test(x.ref);
-  const refsOf = (list) => new Set(list.filter(forNotes).map((x) => x.ref.toLowerCase()));
-  const [itemsNow, itemsThen, allowThen] = [refsOf(now.items), refsOf(then.items), refsOf(then.allow)];
+  const refsOf = (list, name) => new Set(list.filter(forNotes).map((x) => name(x.ref)));
+  const [itemsNow, itemsThen, allowThen] = [refsOf(now.items, sameName), refsOf(then.items, sameName), refsOf(then.allow, openedName)];
   const madePrivateSince = async () => {
     if (doubt) return true;
     if (itemsNow.size === 0) return false;
@@ -152,9 +153,9 @@ export async function keepNotesPrivate(base, paths) {
 /** Take away rules a restore had added. A note you have allowed by name since stays allowed. */
 export async function forgetRestoreRules(base, paths) {
   if (paths.length === 0) return;
-  const items = new Set((await readPrivacyDoc(base)).items.map((x) => x.ref.toLowerCase()));
+  const items = new Set((await readPrivacyDoc(base)).items.map((x) => sameName(x.ref)));
   const entries = paths
-    .filter((p) => isNote(p) && items.has(refOf(p).toLowerCase()))
+    .filter((p) => isNote(p) && items.has(sameName(refOf(p))))
     .map((p) => ({ ref: refOf(p), kind: 'linked-note', allowAgents: true }));
   await setEntityAgentAccess(base, entries);
 }
