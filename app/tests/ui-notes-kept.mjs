@@ -122,7 +122,7 @@ try {
   let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');
-    await page.click('.nc-make');
+    await page.click('.nc-make >> text=New folder');
     await page.keyboard.type('Shed 1.0');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Shed 1.0'), 'the folder was not made');
