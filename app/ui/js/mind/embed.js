@@ -60,9 +60,10 @@ on('elsewhere', ({ changes }) => {
 // A picture you changed in another program is shown as it is now, wherever it stands.
 on('elsewhere', ({ changes }) => {
   for (const c of changes || []) {
-    if (c.kind !== 'note-file' || c.action === 'removed' || !PICTURE.test(c.relPath)) continue;
+    if (c.kind !== 'note-file' || !PICTURE.test(c.relPath)) continue;
     const from = rawUrl(c.relPath);
     window.__alexandriaLoadImage(null, from, true);
+    if (c.action === 'removed') continue; // it is not shown anew; where it stands it stays, until its page is drawn again
     for (const img of document.images) if (img.dataset.from === from) window.__alexandriaLoadImage(img, from);
   }
 });

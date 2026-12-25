@@ -3081,8 +3081,9 @@ export class ArchiveIndex extends EventEmitter {
   async _newsOfFolder(rel) {
     const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
     if (!st?.isDirectory()) { this._told.delete(rel); return []; }
-    if (this._told.has(rel)) return [];
-    this._told.set(rel, 'folder');
+    const it = `folder ${st.ino}`; // another one of the same name is another
+    if (this._told.get(rel) === it) return [];
+    this._told.set(rel, it);
     if (this.db.prepare('SELECT 1 FROM files WHERE substr(rel_path, 1, ?) = ? LIMIT 1').get(rel.length + 1, `${rel}/`)) return [];
     this._foundBy.add(null);
     return [{ kind: 'note-file', action: 'updated', id: '', relPath: rel.slice('memory/notes/'.length) }];
