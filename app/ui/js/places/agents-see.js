@@ -251,7 +251,7 @@ export function sent(host) {
       [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', x.title || '', new Set()).name))].join(', '))] : []);
+  const held = kept => (kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptAs))].join(', '))] : []);
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
@@ -272,6 +272,12 @@ export function sent(host) {
     };
     if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
+  }
+  /** What was kept back, by its name: words from a book by the book, never by their address. */
+  function keptAs({ ref, matchedExclusion, title }) {
+    const id = A.typeOf(matchedExclusion) === 'work' ? matchedExclusion : ref || matchedExclusion || '';
+    const { name } = named(id, title || '', new Set());
+    return name === id && !isFiled(id) ? 'A passage' : name;
   }
   function passage(x) {
     const href = x.ref && hrefFor(x.ref), name = titled(x);
