@@ -323,6 +323,11 @@ await Promise.all([
     const brim = () => q.evaluate(() => { const m = flow.active.right; return [m.classList.contains('brim'), m.scrollTop]; }); await q.evaluate(() => { flow.active.right.scrollTop = 90; }); equal(await brim(), [true, 90], 'more than the page holds'); await q.evaluate(() => { flow.settle(flow.active); }); equal(await brim(), [true, 90], 'read on where you are'); await q.evaluate(() => flow.turn(1)); await rest(q); equal(await brim(), [true, 0], 'the next page begins with its first');
     q = await run({ w: 1920, h: 1080, chapters: page(30, 1, [2, 3]) }, { turned: false }, 0); await rest(q); is = await look(q); ok(is.folded && is.lines >= 5 && is.ends, 'scrolled, as far as the next one: ' + JSON.stringify(is));
   }),
+  t.runner.check('a quotation that says whose it is has the same lines as one that does not', async () => {
+    const said = 'The whale went slowly by the ship, and nobody on the deck said a word about it until the evening came and the lamps were lit. '.repeat(5), quote = (n, more) => ({ id: 'q-1:' + n, kind: 'quote', text: said, ...more });
+    const q = await run({ chapters: [{ id: 'q-1', title: 'Said', blocks: [{ id: 'q-1:1', kind: 'p', text: said }, quote(2), quote(3, { attribution: 'The keeper of the light' })] }] }, {}, 0); await rest(q);
+    const [a, b] = await q.evaluate(() => ['q-1:2', 'q-1:3'].map((id) => { const { el } = flow.active.blocks.get(id); return [el._ends?.map(([, at]) => at).join(), el._held?.length > 0, el._lines]; })); ok(a[1] && b[1], 'both are set as a whole'); equal([b[0], b[2]], [a[0], a[2] + 1]);
+  }),
   t.runner.check('a paragraph is set as a whole: its lines are fuller and fewer words are divided, and not a letter or a place of it is another', async () => {
     const q = await run({ w: 1920, h: 1080 }, { turned: true }); await rest(q);
     const look = () => q.evaluate(async () => {

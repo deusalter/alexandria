@@ -34,7 +34,8 @@ function placesIn(el, wide) {
   }
   (function walk(p) {
     for (const n of p.childNodes) {
-      if (n.nodeType === 3) text(n); else if (n.nodeType !== 1 || n.matches('.pn, .leaf-no')) continue;
+      if (n.nodeType === 3) text(n); else if (n.nodeType !== 1 || n.matches('.pn, .leaf-no, .attribution')) continue;   // whose words a quotation is stands on a line of its own
+     
       else if (n.matches('.fnref')) { const c = getComputedStyle(n); x += n.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight); }
       else if (n.matches('[data-x], br, ruby, img, button')) fine = false;
       else { const was = key; chain.push(n); key += '>' + n.tagName + '.' + n.className; walk(n); chain.pop(); key = was; }
@@ -105,7 +106,7 @@ export function makeLines() {
       }
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
-    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) }; }).filter((x) => x?.W > 0 && x.em > 0);
+    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0), under: Math.round((el.querySelector(':scope > .attribution')?.getBoundingClientRect().height || 0) / parseFloat(c.lineHeight)) || 0 }; }).filter((x) => x?.W > 0 && x.em > 0);
     const r = document.createRange(), letter = (el, n, at) => {
       if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
         const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
@@ -121,7 +122,7 @@ export function makeLines() {
         for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
         el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
         for (const g of el._held) g.long = g.node.length;
-        el._lines = ends.length; el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
+        el._lines = ends.length + job.under; el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
       }
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
       const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
