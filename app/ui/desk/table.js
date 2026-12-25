@@ -3,9 +3,11 @@
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
 import { afterYou } from '../js/bus.js';
 import { altKey, keyed } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { h, shape } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
+import { drawAxis } from './axis.js';
 import { match, rowsFrom } from './find-source.js';
+import { small } from './scale.js';
 import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
@@ -29,7 +31,7 @@ export function cut(els) {
   }); for (const [el, text] of over) el.textContent = text;
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
@@ -40,21 +42,33 @@ export async function makeTable(o) {
   function slip(e, more) { const s = sideOf(e); return h('div', { class: 'rt-slip ' + s + (waits(e) ? ' waits' : ''), ...(waits(e) ? signed(e) : {}) }, SPOKEN[s] ? h('span', { class: 'sr' }, SPOKEN[s] + ': ') : null, h('div', { class: 'rt-box' }, more ? h('i', null, '+' + more) : null, waits(e) ? h('b', null, short(e.proposedBy)) : null, h('span', { class: 'rt-words' }, e.quote || e.title))); }
   function drawn(c) { const first = c.entries.find((e) => !waits(e)) || c.entries[0]; if (first) return slip(first, c.entries.length - 1); return c.notFound ? h('span', { class: 'rt-none', 'data-agent': c.notFound.agent }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sr' }, 'Nothing found, '), h('span', null, short(c.notFound.agent))) : null; }
   function draw() {
-    const { rows, columns } = data, held = root.contains(document.activeElement) && document.activeElement !== root, top = root.scrollTop, left = root.scrollLeft, tally = (q) => { const all = rows.flatMap((r) => cellOf(r.rowKey, q.questionId).entries).filter((e) => !waits(e)), n = (s) => all.filter((e) => sideOf(e) === s).length; return [n('for'), n('against')]; }, most = Math.max(3, ...columns.flatMap(tally));
+    const { rows, columns } = data, held = root.contains(document.activeElement) && document.activeElement !== root, top = root.scrollTop, left = root.scrollLeft, tally = (q) => { const all = rows.flatMap((r) => cellOf(r.rowKey, q.questionId).entries).filter((e) => !waits(e)), n = (s) => all.filter((e) => sideOf(e) === s).length; return [n('for'), n('against')]; };
     if (!columns.some((q) => q.questionId === at.q) && at.q !== '') at.q = columns[0]?.questionId ?? ''; if (!rowOf(at.r) && at.r !== '') at.r = rows[0]?.rowKey ?? '';
     const stop = (r, q) => ({ 'data-r': r, 'data-q': q, tabindex: r === at.r && q === at.q ? '0' : '-1' });
-    table = h('table', { class: 'rt', role: 'grid', 'aria-label': 'Reading table', style: { '--n': columns.length } },
-      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, [...(rows.some((r) => r.readable) ? [['Ask', () => (asking.on ? asking.stop() : asking.start())]] : []), ...o.ways].map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, h('i', { style: { width: a / most * 50 + '%' } }), h('b', { style: { width: b / most * 50 + '%' } })), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
+    // One question or two have the page to themselves: large, and what speaks for it faces what speaks against it across the thread.
+    const large = columns.length < 3, roomy = !large && rows.length < 9;
+    table = h('table', { class: 'rt' + (large ? ' large' : roomy ? ' roomy' : ''), role: 'grid', 'aria-label': 'Reading table', style: { '--n': columns.length } },
+      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, [...(rows.some((r) => r.readable) ? [['Ask', () => (asking.on ? asking.stop() : asking.start())]] : []), ...o.ways].map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'rt-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, small(a, b, o)), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
       h('tbody', null, rows.map((r) => { const free = r.pinned && !columns.some((q) => cellOf(r.rowKey, q.questionId).entries.length); return h('tr', null, h('th', { scope: 'row', ...stop(r.rowKey, ''), class: r.readable ? 'reads' : null }, h('span', { class: 'rt-book', title: r.title }, name(r)), h('span', { class: 'rt-by' }, h('span', null, r.author), free ? h('button', { type: 'button', class: 'rt-off', tabindex: '-1', onclick: () => off(r) }, 'Remove') : null)), columns.map((q) => h('td', stop(r.rowKey, q.questionId), drawn(cellOf(r.rowKey, q.questionId))))); })),
       h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, adding()), columns.map(() => h('td')))));
-    root.replaceChildren(table); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); asking.paint(); if (held) focus();
+    lines = columns.map(() => shape('svg', { class: 'rt-axis', 'aria-hidden': 'true' })); root.replaceChildren(table, ...lines); threads(); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); asking.paint(); if (held) focus();
+  }
+  // The thread of each question, in the theme's own yarn, knotted where a passage is tied to it.
+  let lines = [], drawing = 0; const threads = () => { if (lines.length && !drawing) drawing = requestAnimationFrame(async () => { drawing = 0; for (const x of table.querySelectorAll('.ask-small')) x._draw(); const late = o.coming?.('strand'), slot = late ? await late.then(() => o.slot, () => null) : o.slot; if (!dead) thread(slot || ((_n, g, c, plain) => plain(g, c))); }); };
+  function thread(slot) {
+    const top = root.getBoundingClientRect(), y = (v) => v - top.top + root.scrollTop; const all = lines.map((el, i) => {   // measured first, all of them, and then drawn
+      const u = el.getBoundingClientRect().width / 24, head = table.tHead.rows[0].cells[i + 1], beam = head?.querySelector('.ask-small')?.getBoundingClientRect(), b = head?.getBoundingClientRect(), end = table.tBodies[0].getBoundingClientRect().bottom, stuck = b ? b.top - table.tHead.getBoundingClientRect().top : 0; /* the questions stay in sight while the rest goes by; their threads do not */ if (!u || !beam) return null;
+      const parts = [{ from: y(beam.top - stuck) + beam.width / 150 * 22, hits: [] }]; // from the middle of the beam; facing sides leave the thread in sight, and an undecided passage hangs in it
+      if (table.matches('.large')) for (const r of table.tBodies[0].rows) { const x = r.cells[i + 1].querySelector(':scope > .rt-slip'); if (!x) continue; const s = x.getBoundingClientRect(); if (!x.classList.contains('on')) { parts.at(-1).hits.push(y(s.top + s.height / 2)); continue; } parts.at(-1).to = y(s.top) - 2 * u; parts.push({ from: y(s.bottom) + 2 * u, hits: [] }); } parts.at(-1).to = y(end) + 14 * u;
+      return () => { el.style.left = b.left + b.width / 2 - top.left + root.scrollLeft + 'px'; drawAxis(el, { x: 0, parts, unit: u, slot, seed: 7 + i, thick: 3.8 }); };
+    }); for (const drawIt of all) drawIt?.();
   }
   const spot = (r = at.r, q = at.q) => table?.querySelector(`[data-r="${CSS.escape(r)}"][data-q="${CSS.escape(q)}"]`);
   function mark() { for (const el of table.querySelectorAll('.here')) el.classList.remove('here'); if (at.q) spot('', at.q)?.classList.add('here'); if (at.r) spot(at.r, '')?.classList.add('here'); }
   const focus = () => { const el = spot(); el?.focus({ preventScroll: true }); return el; };
   const shade = () => { root.classList.toggle('down', root.scrollTop > 0); root.classList.toggle('across', root.scrollLeft > 0); }; root.addEventListener('scroll', shade, { passive: true });
   let size = 0, soon = 0; const watch = new ResizeObserver(() => { const w = root.clientWidth; if (w === size) return; const first = !size; size = w; if (first || !table) return; cancelAnimationFrame(soon); soon = requestAnimationFrame(recut); }); watch.observe(root);
-  const recut = () => { if (!dead && table) cut([...table.querySelectorAll('.rt-words, .rt-book')]); }; document.fonts.addEventListener('loadingdone', recut);
+  const recut = () => { if (!dead && table) threads(); if (!dead && table) cut([...table.querySelectorAll('.rt-words, .rt-book')]); }; document.fonts.addEventListener('loadingdone', recut);
 
   // ---- the slip you are at ----
   const asking = makeAsking({ url: o.url, api: o.api, hear: o.hear, store: o.store, agents: o.agents, agentName: o.agentName, say: o.say, table: () => table, rows: () => data.rows, columns: () => data.columns, filled: (r, q) => cellOf(r, q).entries.length || cellOf(r, q).notFound, changed: () => { line = line.then(load).then(() => { if (!dead && !root.querySelector('.rt-finder input:focus, .rt-add:focus')) draw(); }, () => {}); }, closed: () => { if (!dead) focus(); } });
@@ -155,7 +169,7 @@ export async function makeTable(o) {
   });
 
   const leave = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && asking.stop()) { e.preventDefault(); e.stopPropagation(); } }; asking.el.addEventListener('keydown', leave);
-  const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
+  const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); cancelAnimationFrame(drawing); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
   try { await load(); } catch (e) { destroy(); throw e; } if (!dead) draw();
-  return { root, focus, follow, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
+  return { root, focus, follow, look: () => threads(), say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
 }

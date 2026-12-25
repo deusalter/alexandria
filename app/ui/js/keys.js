@@ -37,10 +37,12 @@ addEventListener('pointerdown', () => { since = 9; }, true);
 
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
+  const changes = document.getElementById('hand');
   if (searching()) searchFor(false);
+  else if (changes.contains(document.activeElement)) hand.toggle(false); // opened from a question, it lies over that
   else if (askOpen()) backOutOfAsk();
   else if (closeGraphSelection()) return true;
-  else if (!document.getElementById('hand').hidden) hand.toggle(false);
+  else if (!changes.hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();
   else return false;
   return true;
@@ -63,7 +65,7 @@ document.addEventListener('keydown', e => {
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
-  if (c) { e.preventDefault(); if (number) since = 0; if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;
