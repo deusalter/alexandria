@@ -26,6 +26,10 @@ const NOTES = {
   'Garden/Untitled.md': ['Untitled', '## Only a part\n\nMarrow once more.\n'],
   'Garden/Beds.md': ['The beds', '---\ntitle: The beds\n---\n# Four of them\n\nNo marrow here.\n'],
   'Garden/202611201530.md': ['A walk', 'A walk\n===\n\nMarrow at the fair.\n'],
+  'Garden/The year.md': ['1984', '---\ntitle: 1984\n---\nMarrow all summer.\n'],
+  'Garden/It holds.md': ['true', '---\ntitle: true\n---\nMarrow in a frame.\n'],
+  'Garden/Untitled 4.md': ['Under the line', 'Under the line\n======\n\nMarrow.\n\n# After it\n'],
+  'Garden/Untitled 5.md': ['Said aloud', '```\nIn a box\n===\n```\n\n%%\n# Kept to myself\n%%\n\nMarrow\n=\n\n# Said aloud\n'],
 };
 const want = Object.fromEntries(Object.entries(NOTES).map(([p, [name]]) => [p, name]));
 const same = (got, where) => assert.deepEqual(Object.fromEntries(Object.entries(got).sort()), Object.fromEntries(Object.entries(want).sort()), where);
