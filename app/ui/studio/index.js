@@ -142,7 +142,7 @@ export function mount(host, route, ctx) {
 
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
-  const air = (s) => s?.pos === sections(st()).find((x) => x.kind === 'chapter')?.pos ? Math.round(geo.H * .7) : Math.round(geo.line * 2.75);   // the first page is seen from its upper edge, and a part's name over it
+  const air = (s) => s?.pos > sections(st()).find((x) => x.kind === 'chapter')?.pos ? Math.round(geo.line * 2.75) : Math.round(geo.H * .7);   // the first page is seen from its upper edge, and a part's name over it
   function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
