@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The Library with 500 books: the keys, the wheel and the letters beside the shelf go through all of them, on whole rows.
 import { waitForCondition } from './ui-harness.mjs';
-import { runner, ok, browser, open, wrong, title, onTheShelf } from './helpers/library.mjs';
+import { runner, ok, open, wrong, title, onTheShelf } from './helpers/library.mjs';
 
 await onTheShelf(async () => {
   const page = await open(500, [1280, 800], { libSort: 'author' });

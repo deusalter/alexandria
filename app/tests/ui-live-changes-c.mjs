@@ -4,7 +4,7 @@ import { waitForCondition } from './ui-harness.mjs';
 import { equal, liveChanges } from './helpers/live-changes.mjs';
 
 await liveChanges(async (t) => {
-  const { check, srv, page, one, send, start, elsewhere, mark } = t;
+  const { check, srv, page, one, send, start, elsewhere } = t;
 
   await start('#reader/' + one); await page.waitForSelector('.page.reader [data-block]');
 
