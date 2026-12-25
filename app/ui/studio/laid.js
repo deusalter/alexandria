@@ -86,7 +86,7 @@ export function laid(o) {
         if (words) { let at = a; if (l.item) bar(x + side + letter, top, letter * 1.6, high); for (const n of l.words) { bar(at, top, n * letter - .15, high); at += (n + 1) * letter; } } else bar(a, top, (l.words.reduce((n, k) => n + k + 1, 0) - 1) * letter, high);
       });
     }
-    g.globalAlpha = 1; if (mine) { g.fillStyle = red; const b = Math.max(2, w * .1); g.fillRect(mine.x + w * .74, mine.y - w * .14, b, tall * .34); }
+    g.globalAlpha = 1; if (mine) { g.fillStyle = red; const b = Math.max(2, w * .07), out = Math.min(5, w * .14); g.fillRect(Math.round(mine.x + w * .94 - b), mine.y - out, b, tall * .3 + out); }   // in the margin of the page, never over its words
   }
   const later = () => { cancelAnimationFrame(late); late = requestAnimationFrame(draw); };
   const under = (e) => { const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, g = set.w * .08; return set?.all.find((p) => x >= p.x - g && x <= p.x + set.w + g && y >= p.y && y <= p.y + set.tall) || null; };
