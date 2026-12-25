@@ -879,12 +879,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
 
-  // Query cached backlinks without forcing a full-tree walk on every open.
-  // If a full sync has never run on this cache yet, sync once so backlinks are complete.
-  const db = await openNoteIndex(archiveDir);
-  if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir, { alreadyQueued });
-  }
+  // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
+  // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
+  let db;
+  if (alreadyQueued) {
+    db = await openNoteIndex(archiveDir);
+    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
+  } else ({ db } = await ensureNoteIndexReady(archiveDir));
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
