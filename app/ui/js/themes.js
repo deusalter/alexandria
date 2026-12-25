@@ -22,21 +22,24 @@ const yourLight = () => store.get('light', null) ?? store.get('light.' + store.g
 // Or every theme takes the light the computer is set to, and changes with it.
 const dark = matchMedia('(prefers-color-scheme: dark)');
 export const followsComputer = () => store.get('light.computer', false) === true;
-dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) turn(() => chooseLight('computer')); });
-/** You choose the light: 'day', 'night' or 'computer'. */
-export function chooseLight(light) {
-  if (light !== 'computer') { store.set('light.computer', false); setLight(light); return; }
-  store.set('light.computer', true);
-  setLight(lightFor(state.theme), { transient: true });
+dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) chooseLight('computer', turn); });
+const now = show => show();
+/** You choose the light: 'day', 'night' or 'computer'. It is kept at once; show: how the page comes to it (turn). */
+export function chooseLight(light, show = now) {
+  const own = light !== 'computer'; store.set('light.computer', !own);
+  if (own) { if (!currentTheme().conditions.includes(light)) return; store.set('light', light); leaveAddress('light'); }
+  show(() => setLight(lightFor(state.theme), { transient: true }));
 }
 
-let turning = null;
+let turning = null, waits = null;
 /** Where you ask for another light or another theme, it is laid over the old one in the manner of the theme (css/mind.css). Without View
     Transitions, over the Graph, or when you want less motion, it just happens. */
 export function turn(change) {
+  waits?.();
   if (!document.startViewTransition || document.hidden || state.route?.surface === 'graph' || matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
   turning?.skipTransition(); document.documentElement.dataset.moves = 'light';
-  const it = turning = document.startViewTransition(change);
+  // The browser asks for the change a moment later; whoever needs it before that calls waits().
+  const show = waits = () => { if (waits === show) { waits = null; change(); } }, it = turning = document.startViewTransition(show);
   it.ready.catch(() => {}); // skipped, because another came
   it.finished.catch(() => {}).finally(() => { if (turning === it) { turning = null; delete document.documentElement.dataset.moves; } });
 }
@@ -55,14 +58,15 @@ function leaveAddress(...names) {
   names.forEach(n => u.searchParams.delete(n));
   if (u.href !== location.href) history.replaceState(history.state, '', u);
 }
+function keepTheme(id) {
+  const light = yourLight();
+  if (light && light !== store.get('light', null)) store.set('light', light);
+  store.set('theme', id); leaveAddress('theme', 'light');
+}
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
-  if (!transient) {
-    const light = yourLight();
-    if (light && light !== store.get('light', null)) store.set('light', light);
-    store.set('theme', id); leaveAddress('theme', 'light');
-  }
+  if (!transient) keepTheme(id);
   wear(id, lightFor(id));
   emit('theme', { id, light: state.light, chosen });
   return true;
@@ -75,15 +79,16 @@ export function setLight(light, { transient = false } = {}) {
   return true;
 }
 export function toggleLight() {
-  const t = currentTheme();
+  waits?.(); const t = currentTheme();
   if (t.conditions.length < 2) { toast(t.name + ' has one condition only: ' + t.conditions[0] + '.'); return; }
-  const light = state.light === 'day' ? 'night' : 'day'; turn(() => chooseLight(light));
+  chooseLight(state.light === 'day' ? 'night' : 'day', turn);
 }
-/** The person chooses a theme: it is kept, and it stands above any an agent chose. */
-export function userSetTheme(id, { quiet = false } = {}) {
-  if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); }
+/** The person chooses a theme: it is kept at once, and it stands above any an agent chose. show: how the page comes to it (turn). */
+export function userSetTheme(id, { quiet = false, show = now } = {}) {
+  if (!themes[id]) return;
+  keepTheme(id); show(() => { setTheme(id, { transient: true, chosen: true }); if (!quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); } });
 }
-export const nextTheme = () => { const id = themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]; turn(() => userSetTheme(id)); };
+export const nextTheme = () => { waits?.(); userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length], { show: turn }); };
 
 // ---------- slots ----------
 // A theme may draw a part of the page itself: slots[name](el, ctx). plain draws it when the theme

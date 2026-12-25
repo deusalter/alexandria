@@ -992,4 +992,4 @@ html[data-theme=fairsheet] #toast {
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
 /* How another place, or another light, comes: the sheet is unrolled. */
-html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]::view-transition-new(root) { mask: linear-gradient(90deg, #000 calc(var(--laid) * 100%), transparent 0); }
+html[data-theme=fairsheet] .comes, html[data-theme=fairsheet][data-moves=light]::view-transition-new(root) { mask: linear-gradient(90deg, #000 calc(var(--laid) * 101%), transparent 0); }
