@@ -11,6 +11,7 @@ import {
   countTextWords,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
+import { partsInOrder } from './columns.mjs';
 
 export const FORBIDDEN_TAGS = new Set([
   'script',
@@ -989,6 +990,14 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
       }
     }
   }
+
+  // A line that is pushed in with spaces that hold, or as it was typed, stands further in than the others by about as much.
+  const pushed = rawLines.map((rl) => { const by = /^\s*/.exec(rl.segs.map((s) => s.text || '').join(''))[0]; return by.length < 2 && !/[\u00A0\u2002\u2003]/.test(by) ? 0 : by.length + 3 * by.split('\u2003').length + by.split('\u2002').length - 4; });
+  const said = rawLines.map((rl) => rl.segs.some((s) => /\S/.test(s.text || ''))), least = Math.min(...pushed.filter((_, i) => said[i]));
+  rawLines.forEach((rl, i) => {
+    if (!said[i] || !pushed[i]) return; if (pushed[i] > least) rl.indent = Math.max(rl.indent || 0, Math.min(8, Math.max(1, Math.round((pushed[i] - least) / 3))));
+    rl.segs = rl.segs.map((s, k) => (rl.segs.slice(0, k).some((x) => /\S/.test(x.text || '')) ? s : { ...s, ...(s.text ? { text: s.text.trimStart() } : {}) }));
+  });
 
   const normLines = rawLines.map((rl) => {
     const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
@@ -2688,7 +2697,7 @@ export function extractHtmlDocument(html, {
 
   function emitSingleVerseNode(node, isPre, curDir, curLang) {
     const fnHrefs = [];
-    const rich = extractRichInline(node, {
+    const rich = extractRichInline(isPre ? partsInOrder(node) : node, {
       preserveBreaks: true,
       isPreformatted: isPre,
       skipNodeSet: footnoteNodeSet,
