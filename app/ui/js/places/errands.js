@@ -223,7 +223,7 @@ function one(page, id, chosenId, note) {
         { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), 'aria-describedby': n ? 'on-' + x.id : null, onclick: () => choose(x, { scroll: false }) },
         h('span', null, x.text),
       ),
-      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : h('p', { class: 'ec-none' }, 'No passage'),
+      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : null,
       isOn && x.state
         ? h(
             'div',
