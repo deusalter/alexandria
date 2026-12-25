@@ -44,6 +44,39 @@ try {
     assert.deepEqual(at(text), [['1', 'wall']]);
   });
 
+  const ends = ['Said by the keeper.', 'the lamp was made in the town, and its maker wrote', 'So the children say.'];
+  const chapter = (name, marks) => [[name, LEFT, 60, 16], ...called([...PROSE, `and the wall^${marks[0]} was old,`, `and the lamp^${marks[1]} was out, and the bell^${marks[2]} rang.`].flatMap((l) => { const at = l.indexOf(', and the bell'); return at < 0 ? [l] : [l.slice(0, at + 1), l.slice(at + 2)]; }), 90)];
+  const row = (y, from = 1) => small([`${from}${ends[0]}`, `${from + 1}${ends[1]}`, 'down in a book of his own.', `${from + 2}. ${ends[2]}`], y);
+  const whole = [ends[0], `${ends[1]} down in a book of his own.`, ends[2]], words = [['1', 'wall'], ['2', 'lamp'], ['3', 'bell']];
+
+  await runner.check('notes at the end of the book stand at their words, and are gone from the text', async () => {
+    const pages = [chapter('The River', [1, 2, 3]), chapter('The Bridge', [4, 5, 6]), [['Notes', LEFT, 60, 16], ...row(90), ...row(130, 4)]];
+    const { texts, blocks } = await read(archive, typed(pages));
+    assert.deepEqual(texts.map((t) => t.footnotes.map((n) => n.paragraphs[0])).flat(), [...whole, ...whole]);
+    assert.deepEqual(texts.flatMap(({ blocks: b }) => at({ blocks: b })), [...words, ['4', 'wall'], ['5', 'lamp'], ['6', 'bell']]);
+    assert.ok(blocks.every((b) => !b.text.includes('keeper.') && b.text !== 'Notes'), 'they are not in the text a second time');
+    assert.ok(blocks.some((b) => b.text.includes('and the wall was old, and the lamp was out, and the bell rang.')), 'and no number sticks to a word');
+  });
+
+  await runner.check('where each chapter counts from 1, its notes go to it, at its own end or together at the end of the book', async () => {
+    const own = [[...chapter('The River', [1, 2, 3]), ...row(250)], [...chapter('The Bridge', [1, 2, 3]), ...row(250)]];
+    const together = [chapter('The River', [1, 2, 3]), chapter('The Bridge', [1, 2, 3]), [['Notes', LEFT, 60, 16], ...small(['The River'], 150), ...row(165), ...small(['The Bridge'], 225), ...row(240)]];
+    const before = [['The Harbour', LEFT, 60, 16], ...lines([...PROSE, 'and thawed.'], 90)];
+    for (const pages of [own, together]) {
+      const { texts } = await read(archive, typed([before, ...pages]));
+      for (const name of ['The River', 'The Bridge']) {
+        const text = texts.find((t) => t.title === name || t.blocks.some((b) => b.text === name));
+        assert.deepEqual([text.footnotes.map((n) => n.paragraphs[0]), at(text).slice(0, 3)], [whole, words], name);
+      }
+    }
+  });
+
+  await runner.check('a numbered list stays in the text, also where the text has raised numbers', async () => {
+    const list = ['1. The rope is to be dry.', '2. The lamp is to be lit.', '3. The bell is to be heard.', '4. The door is to be shut.'];
+    const { notes, blocks } = await read(archive, typed([[...called([...PROSE, 'and the wall^2 was old, and the room had 12 m^2 in all.'.replace('^2 in', ' in')], 80), ...lines(list, 180)]]));
+    assert.deepEqual([notes.length, list.every((l) => blocks.some((b) => b.text === l))], [0, true]);
+  });
+
   await runner.check('a note goes to the part that calls for it, where two parts share the page', async () => {
     const head = (t, y) => [[t, LEFT, y, 16]];
     const pages = [
@@ -77,6 +110,7 @@ try {
   await runner.check('a document without a title of its own is called by its file, not by its first part', async () => {
     const { work } = await read(archive, typed([[['Chapter One', LEFT, 80, 18], ...lines(PROSE, 120)]], { title: 'untitled', author: '\\(anonymous\\)' }), 'The River.pdf');
     assert.deepEqual([work.title, work.author], ['The River', 'Unknown']);
+    for (const name of ['1984', 'Civil']) assert.equal((await read(archive, typed([[[name, LEFT, 80, 18], ...lines(PROSE, 120)]], { title: 'untitled' }), 'scan-7.pdf')).work.title, name);
   });
 } finally {
   await fs.rm(archive, { recursive: true, force: true });
