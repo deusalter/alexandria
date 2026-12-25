@@ -16,6 +16,7 @@ try {
   srv = await startRealServer();
   const dir = srv.archiveDir, put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
   for (const d of ['books', 'manuscripts', 'memory', 'notes', 'discoveries']) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
+  put('.alexandria/models/all-MiniLM-L6-v2.alxsen', 'none'); // by the words alone, as where the model is missing
   const block = (text, i) => ({ id: `t-pond-1:${i + 1}`, n: i + 1, kind: 'p', text });
   put('books/w-pond/meta.json', { id: 'w-pond', title: 'The Pond', author: 'A. Writer', year: 1854, textIds: ['t-pond-1'] });
   put('books/w-pond/text/001.json', { id: 't-pond-1', workId: 'w-pond', n: 1, title: 'Alone', blocks: ['The beans were hoed before the sun was over the trees.', LOON, 'My furniture cost me nothing of which I have not given an account.', 'Many a traveller came out of his way to see me and the inside of my house.'].map(block) });
@@ -43,8 +44,8 @@ try {
   await runner.check('your draft stands beside the book from the first minute, by the words both have, and no agent is asked', async () => {
     draft(); put('memory/notes/To do.md', '- mend the lake door\n- nobody is lonely: check\n- the loon, the pond, the shore\n'); await call('GET', '/api/notes/tree?sync=1'); await open();
     assert.deepEqual(await lifted(), [EVENING, LOON]); assert.equal((await page.innerText('.th-title')).replace(/\s/g, ' '), 'lake · lonely · nobody'); assert.equal(await page.locator('.th-say, .th-by').count(), 0, 'somebody is said to claim it');
-    assert.ok(!(await nearYours(dir)).some((p) => [p.left, p.right].some((x) => /To do/.test(x.ref))), 'a list of errands is set beside a book');
-    assert.ok((await nearYours(dir)).every((p) => p.left.ref.split(':')[0] !== p.right.ref.split(':')[0]), 'a book beside itself');
+    assert.ok(!(await nearYours(dir)).pairs.some((p) => [p.left, p.right].some((x) => /To do/.test(x.ref))), 'a list of errands is set beside a book');
+    assert.ok((await nearYours(dir)).pairs.every((p) => p.left.ref.split(':')[0] !== p.right.ref.split(':')[0]), 'a book beside itself');
     assert.equal(looks.length, 0); assert.ok(!fs.existsSync(path.join(dir, 'privacy', 'outbound.jsonl')), 'something was sent');
   });
 
@@ -100,7 +101,7 @@ try {
 
   await runner.check('what you keep from agents is found for you, and is not offered to them', async () => {
     put('memory/notes/Ferry/Toll.md', BUTTON + '\n'); await call('GET', '/api/notes/tree?sync=1'); await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: false }); await open();
-    const pair = (await nearYours(dir)).find((p) => p.closed); assert.ok(pair && [pair.left.quote, pair.right.quote].includes(BUTTON), 'it is not found');
+    const pair = (await nearYours(dir)).pairs.find((p) => p.closed); assert.ok(pair && [pair.left.quote, pair.right.quote].includes(BUTTON), 'it is not found');
     for (let i = 0; i < 4 && !(await lifted()).includes(BUTTON); i += 1) { const was = await lifted(); await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].map((w) => w.innerText).join() !== x, was.join()); }
     assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.getByRole('button', { name: 'Ask Claude Code' }).count(), 0); assert.equal(await page.innerText('.th-verdict'), 'Private');
     fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
@@ -115,6 +116,14 @@ try {
     assert.deepEqual([await side(0).allInnerTexts(), await side(1).allInnerTexts()], [['All you wrote', ...own, 'The Pond', 'The Sea'], ['Anything', 'The Pond', 'The Sea', ...own]]);
     await side(0).filter({ hasText: 'Your days' }).click(); await side(1).filter({ hasText: 'The Pond' }).click(); const n = looks.length; await page.getByRole('button', { name: 'Look between them' }).click(); await page.waitForSelector('.th-working.ended'); assert.deepEqual(looks.slice(n).map((l) => l.between), [['days', 'w-pond']]);
     const { buildCandidatesBetween } = await import('../server/connections/candidates.mjs'), { loadArchive } = await import('../server/archive.mjs'), [best] = await buildCandidatesBetween(await loadArchive(dir), 'days', 'w-pond', { archiveDir: dir }); assert.deepEqual([best.left.ref, best.right.ref].sort(), ['h-2026-12-21', 't-pond-1:1']);
+  });
+
+  await runner.check('when you have answered them all, what the app found by itself goes on, and tomorrow what you have not seen comes first', async () => {
+    const side = (quote, n) => ({ ref: 'note:Craft/Note ' + n + '.md', workTitle: 'Note ' + n, folder: 'Craft', author: 'You', quote, start: 0, end: quote.length }), say = (i) => `Thought ${i}: whoever waits at the ferry long enough begins to count the days by the ropes.`;
+    const pairs = [[1, 4], [7, 10], [13, 16]].map(([a, b]) => ({ key: `${a}|${b}`, left: side(say(a), a), right: side(say(b), b), words: [], worth: 0.7, closed: false })); let byThought = false;
+    await page.route('**/api/discoveries/near', (r) => r.fulfill({ json: { pairs, more: false, late: false, byThought } }));
+    await open(); assert.equal(await page.innerText('.finds h1'), 'Nothing new', 'words alone are no news'); byThought = true; await open(); assert.deepEqual(await lifted(), [say(1), say(4)]); assert.equal(await page.innerText('.fd-kinds .on'), 'New 0'); assert.equal(await page.innerText('.fd-step span'), '1 of 3');
+    await page.waitForTimeout(700); await page.clock.setFixedTime(Date.now() + 24 * 3600_000); await open(); assert.deepEqual(await lifted(), [say(7), say(10)]);
   });
 
   await runner.check('no console errors', async () => assert.deepEqual(errors, []));

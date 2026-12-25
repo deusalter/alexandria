@@ -32,7 +32,7 @@ const PAGE = 200;
 // ---------- what the server knows ----------
 let asking = null; // { at, mode, then }: the question before anything of yours is sent
 let askedOf = null; // the agent you were asked about by itself, once in a sitting
-const known = { near: null, nearOld: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
+const known = { near: null, nearOld: false, nearMore: false, nearFrom: null, nearSaid: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -52,14 +52,35 @@ function readNear() {
   if (nearing?.from === changes) return nearing.done;
   const mine = (nearing = { from: changes });
   known.nearOld = false;
-  return (mine.done = api('GET', '/api/discoveries/near').then(x => x.pairs, () => known.near || []).then(pairs => {
+  return (mine.done = api('GET', '/api/discoveries/near').catch(() => ({ pairs: known.near || [] })).then(({ pairs: all, more, late, byThought }) => {
     if (nearing !== mine) return nearing ? nearing.done : false;
     nearing = null;
-    const shown = l => JSON.stringify(l?.map(p => ({ ...p, shares: 0 }))), // their words too, and whether an agent may read them
-      other = shown(pairs) !== shown(known.near);
-    known.near = pairs;
-    return other;
+    const was = known.near,
+      pairs = freshFirst(all),
+      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
+    known.nearFrom = late ? null : mine.from;
+    known.nearMore = Boolean(more);
+    known.nearSaid = Boolean(byThought);
+    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [open, ...pairs];
+    return shown(known.near) !== shown(was);
   }));
+}
+/** A few of them: what lay open on another day comes after what never did. */
+const SEEN = 'discoveries.nearSeen';
+const today = () => new Date().toDateString();
+function freshFirst(pairs) {
+  const seen = store.get(SEEN, {}),
+    old = p => Boolean(seen[p.key]) && seen[p.key] !== today();
+  return [...pairs.filter(p => !old(p)), ...pairs.filter(old)].slice(0, 8);
+}
+/** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
+function keepNear(page) {
+  readNear().then(other => {
+    if (!page.isConnected) return;
+    if (other && !asking) redraw({ waits: true });
+    else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  });
 }
 let nearAt = null; // the one that lies open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
@@ -148,7 +169,7 @@ function nearChanged() {
 on('archive:changed', () => {
   nearChanged();
   // What lies open is read again first, so that no words stand there that you have just taken out.
-  if (known.items) load().then(() => here() && known.near && !known.items.length && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+  if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -360,10 +381,10 @@ function draw(page, r) {
     }
     return one(page, d);
   } // it stays when it is answered
-  if (known.items.length) return none(page);
-  if (!known.near || known.nearOld) {
-    readNear().then(other => other && page.isConnected && !asking && redraw({ waits: true }));
-  }
+  if (!known.near || known.nearOld) keepNear(page);
+  else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  // When you have answered all of them, what was found here by what it says goes on.
+  if (known.items.length) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
   return known.near.length ? nearby(page) : choose(page);
 }
@@ -573,20 +594,22 @@ function keepLevel(el, nodes) {
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
 const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
-/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share. */
+/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
 function nearby(page) {
   const all = known.near,
     i = Math.max(0, all.findIndex(p => p.key === nearAt)),
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
+  const seen = store.get(SEEN, {});
+  if (!seen[pair.key]) store.set(SEEN, Object.fromEntries([...Object.entries(seen), [pair.key, today()]].slice(-400)));
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
     redraw();
     if (document.activeElement === document.body) document.querySelector(`.fd-step [aria-label=${k < 0 ? 'Previous' : 'Next'}]`)?.focus({ preventScroll: true });
   };
   const nodes = [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })),
-    el = join({ title: pair.words.join('\u00a0· '), nodes }, {
+    el = join({ title: pair.words.slice(0, 4).join('\u00a0· ') || null, nodes }, {
       below: [
         h(
           'div',
@@ -599,7 +622,7 @@ function nearby(page) {
   page.append(
     el,
     foot(
-      null,
+      known.items.length ? 'new' : null,
       all.length > 1
         ? h(
             'div',

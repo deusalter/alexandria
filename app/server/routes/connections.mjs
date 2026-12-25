@@ -57,6 +57,7 @@ import {
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
 import { nearYours } from '../connections/near.mjs';
+import { giveWay } from '../connections/thoughts-kept.mjs';
 import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
@@ -184,6 +185,7 @@ export const routes = [
     async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
       await readOptionalJsonBody(req, readRawBody, httpError);
       const lastActivityAt = recordArchiveActivity(archiveDir);
+      giveWay(archiveDir);
       sendJson(res, 200, { ok: true, lastActivityAt });
     },
   },
@@ -284,7 +286,7 @@ export const routes = [
     method: 'GET',
     path: '/api/discoveries/near',
     async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, { pairs: await nearYours(archiveDir) });
+      sendJson(res, 200, await nearYours(archiveDir, { most: 24, wait: 1500 }));
     },
   },
   {

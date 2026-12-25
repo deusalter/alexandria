@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -111,7 +112,7 @@ await runner.check('packaging: the third-party notices name every program, vendo
   for (const p of programs()) assert.ok(text.includes(p.name) && p.text.length > 200, `${p.name}: no notice`);
   for (const v of vendored()) assert.ok(text.includes(v.text), `ui/vendor/${v.name} missing`);
   const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
-  const faces = list.filter((p) => p.terms);
+  const faces = list.filter((p) => p.group === 'font');
   assert.equal(faces.length, folders.length);
   for (const f of faces) assert.ok(/copyright|©/i.test(f.notice) && text.includes(`\n${f.name} (${f.licence})`), `font ${f.name} has no notice`);
   assert.equal(starterBooks().length, 10);
@@ -194,8 +195,8 @@ await runner.check('packaging: after-pack.cjs strips unused Chromium locale pack
   }
 });
 
-await runner.check('packaging: a package without the right word vectors is not made', async () => {
-  const { default: afterPack, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
+await runner.check('packaging: a package without the right word vectors and the right sentence model is not made', async () => {
+  const { default: afterPack, hasSentenceModel, hasWordVectors } = require(path.join(APP_DIR, 'desktop', 'after-pack.cjs'));
   const { packStaticVectorTable, parseStaticVectorTable } = await import('../server/vectors.mjs');
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-afterpack-'));
   const table = packStaticVectorTable({ meta: { id: 'potion-base-8M' }, vocab: ['a', 'b'], vectorsF32: new Float32Array([1, 0, 0, 1]), rows: 2, dim: 2 });
@@ -211,6 +212,11 @@ await runner.check('packaging: a package without the right word vectors is not m
       await fsp.writeFile(file, table);
       await assert.rejects(afterPack(context), /prepare:vectors/, 'not the ones we ship');
       await hasWordVectors(context, parseStaticVectorTable(table).sha256);
+      const model = path.join(path.dirname(file), 'all-MiniLM-L6-v2.alxsen');
+      await assert.rejects(hasSentenceModel(context), /sentence model.*prepare:vectors/, 'no sentence model');
+      await fsp.writeFile(model, 'half a file');
+      await assert.rejects(hasSentenceModel(context), /sentence model.*prepare:vectors/, 'not the sentence model we ship');
+      await hasSentenceModel(context, crypto.createHash('sha256').update('half a file').digest('hex'));
     }
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true });

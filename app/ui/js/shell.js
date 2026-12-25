@@ -188,7 +188,7 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
   startHeard();
-  // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
+  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {
     if (!location.protocol.startsWith('http')) return;
@@ -198,10 +198,8 @@ function wireHead() {
     fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
   };
   document.addEventListener('input', noteTyping, true);
-  document.addEventListener('keydown', e => {
-    const t = e.target;
-    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) noteTyping();
-  }, true);
+  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
+  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:

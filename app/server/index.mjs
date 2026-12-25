@@ -52,6 +52,8 @@ import {
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
 import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
+import { keepNear } from './connections/near.mjs';
+import { giveWay, stopReading } from './connections/thoughts-kept.mjs';
 import { saidAtStart } from './vectors-fetch.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
@@ -231,6 +233,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             recordArchiveActivity(resolvedArchiveDir);
             notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
+            giveWay(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
@@ -355,6 +358,7 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  keepNear(resolvedArchiveDir);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
@@ -367,6 +371,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    stopReading(resolvedArchiveDir);
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
