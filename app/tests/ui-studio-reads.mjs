@@ -9,7 +9,7 @@ const PROPS = '---\ntype: chapter\nstatus: revised\npov: "[[Ilse Varnham]]"\n---
 const ONE = `${PROPS}> [!note] Before revising\n> Check [[Flood chronology]] twice.\n\n[[Ilse Varnham|Ilse]] stood at the wall, as in [[People/Tam Reed]] and [the almanac](https://example.org/a).\n\nBroken [[ here and [[]] there.\n`;
 const DRAFT = { title: 'The Salt Road', chapters: [
   { n: 1, title: 'The wall', text: ONE },
-  { n: 2, title: 'Toll', text: '---\ntype: chapter\n---\n\nאמר [[Ilse Varnham|אילזה]] לאיש בשער.\n' },
+  { n: 2, title: '', text: '---\ntype: chapter\n---\n\nאמר [[Ilse Varnham|אילזה]] לאיש בשער.\n' },
 ] };
 
 async function open(chapter = 1) {
@@ -87,6 +87,13 @@ await check('the properties open when you walk or press into them, and are never
   await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].some((l) => l.textContent === 'status: revised'));
   await put(p, 'אמר'); await p.keyboard.press('Backspace'); await p.waitForTimeout(1200);
   equal(a.files()['02'], DRAFT.chapters[1].text, 'Backspace below them changes nothing');
+});
+
+await check('a chapter without a name is known in Contents by its words, not by the signs of a remark or a link', async () => {
+  const { p } = await open(2);
+  await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here');
+  const rows = await p.locator('.desk-panel .pp-row').allInnerTexts();
+  ok(rows.some((x) => x.includes('אמר אילזה לאיש')) && !rows.some((x) => /\[|\||!note/.test(x)), JSON.stringify(rows));
 });
 
 await check('properties that say nothing worth reading leave no line, and right to left reads the same', async () => {

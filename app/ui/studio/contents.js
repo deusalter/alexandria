@@ -44,10 +44,10 @@ export function makeContents(o) {
   const commit = () => { for (const x of [...written]) x.dispatchEvent(new Event('change')); };
 
   // ---- the list ----
-  const plain = (t) => t.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_#>]/g, '').trim();
+  const plain = (t) => t.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|\[![\w-]+\][+-]?|!?\[\[(?:[^\]|\n]*\|)?|\]\]|[*_#>]/g, '').trim();   // the words of a link and of a remark, without their signs
   // A heading is called by its words; a scene by its own first ones, not those of the headings, which have rows themselves.
   const called = (x) => x.text.replace(/<!--[\s\S]*?(-->|$)|\[\^[^\]]*\]|[*_]|\s+#+\s*$/g, '').trim() || x.text;
-  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (plain(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || plain(t)).split(/\s+/).slice(0, 8).join(' '); };
+  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (plain(t.replace(/^(?:(?:#{1,3}[ \t].*|>[ \t]?\[![\w-]+\].*(?:\n>.*)*)(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || plain(t)).split(/\s+/).slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   function draw(keep) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
