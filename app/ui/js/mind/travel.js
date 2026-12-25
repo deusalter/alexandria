@@ -26,11 +26,35 @@ const unname = named =>
     el.classList.remove('is-named');
   });
 
+const still = () => !document.startViewTransition || graphHost.shown || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Another place comes in the manner of the theme: --come runs from 0 to 1, and the theme's mask says what of the page is seen meanwhile
+    (css/mind.css). The page is there at once, where it belongs, and can be used. */
+export function comes(...layers) {
+  const time = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--m-2')); if (!time || document.hidden) return;
+  for (const el of layers) {
+    el.classList.add('comes'); const run = (el._comes = el.animate([{ '--come': 0 }, { '--come': 1 }], { duration: time * 1.25, easing: 'cubic-bezier(.3, .5, .4, 1)' }));
+    run.finished.catch(() => {}).then(() => { if (el._comes === run) el.classList.remove('comes'); });
+  }
+}
+/** The page of a book you open grows out of the place where the book stands. */
+export async function opens(book, change) {
+  if (!book || still() || !seen(book)) return change();
+  const html = document.documentElement, r = book.getBoundingClientRect(); going?.skipTransition();
+  html.dataset.moves = 'book'; html.style.setProperty('--book', [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left].map(x => Math.max(0, x) + 'px').join(' '));
+  const move = (going = document.startViewTransition(async () => {
+    await change();
+    // Its words, if they are here in a moment; not longer.
+    for (const until = performance.now() + 240; performance.now() < until && !document.querySelector('#main .book, #main .cm-content');) await new Promise(done => setTimeout(done, 16));
+  }));
+  move.ready.catch(() => {});
+  move.finished.catch(() => {}).finally(() => { if (going === move) { going = null; delete html.dataset.moves; html.style.removeProperty('--book'); } });
+  return move.updateCallbackDone;
+}
+
 let going = null;
 /** Makes a change to the page so that it can be watched. Resolves with what change returned, once it is made: going back takes a moment. */
 export async function travel(change) {
-  if (!document.startViewTransition || graphHost.shown || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches)
-    return change();
+  if (still()) return change();
   if (going) going.skipTransition();
   const before = name();
   let after = new Map(),

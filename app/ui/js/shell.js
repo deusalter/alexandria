@@ -12,6 +12,7 @@ import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
+import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
 import { announce } from './pieces.js';
 import { places } from './places/index.js';
@@ -107,7 +108,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
     if (!waited) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -126,6 +127,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
+  if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;

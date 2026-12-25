@@ -1080,3 +1080,5 @@ html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
+/* How another place, or another light, comes: hatched in with crayon. */
+html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-new(root) { mask: repeating-linear-gradient(-56deg, #000 0 calc(var(--come) * 13px), transparent calc(var(--come) * 13px + 1px) 13px); }

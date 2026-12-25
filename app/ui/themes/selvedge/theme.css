@@ -998,3 +998,5 @@ html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2);
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
+/* How another place, or another light, comes: wefts shot from both edges. */
+html[data-theme=selvedge] .comes, html[data-theme=selvedge][data-moves=light]::view-transition-new(root) { mask: linear-gradient(270deg, #000 calc(var(--come) * 100%), transparent 0), repeating-linear-gradient(#000 0 18px, transparent 0 36px), linear-gradient(90deg, #000 calc(var(--come) * 100%), transparent 0), linear-gradient(270deg, #000 calc(var(--come) * 100%), transparent 0); mask-composite: exclude, intersect, exclude; }

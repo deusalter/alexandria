@@ -24,10 +24,21 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 export const followsComputer = () => store.get('light.computer', false) === true;
 dark.addEventListener('change', () => { if (followsComputer() && themes[state.theme]) chooseLight('computer'); });
 /** You choose the light: 'day', 'night' or 'computer'. */
-export function chooseLight(light) {
+export const chooseLight = light => turn(() => {
   if (light !== 'computer') { store.set('light.computer', false); setLight(light); return; }
   store.set('light.computer', true);
   setLight(lightFor(state.theme), { transient: true });
+});
+
+let turning = null;
+/** Another light, or another theme, is laid over the old one in the manner of the theme (css/mind.css). Without View Transitions, over the
+    Graph, or when you want less motion, it just happens. */
+function turn(change) {
+  if (!document.startViewTransition || document.hidden || state.route?.surface === 'graph' || matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
+  turning?.skipTransition(); document.documentElement.dataset.moves = 'light';
+  const it = turning = document.startViewTransition(change);
+  it.ready.catch(() => {}); // skipped, because another came
+  it.finished.catch(() => {}).finally(() => { if (turning === it) { turning = null; delete document.documentElement.dataset.moves; } });
 }
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
@@ -69,9 +80,7 @@ export function toggleLight() {
   chooseLight(state.light === 'day' ? 'night' : 'day');
 }
 /** The person chooses a theme: it is kept, and it stands above any an agent chose. */
-export function userSetTheme(id, { quiet = false } = {}) {
-  if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); }
-}
+export const userSetTheme = (id, { quiet = false } = {}) => turn(() => { if (setTheme(id, { chosen: true }) && !quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); } });
 export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
 
 // ---------- slots ----------
