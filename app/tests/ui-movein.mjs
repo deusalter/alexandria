@@ -161,6 +161,40 @@ try {
     await page.waitForSelector('.nt-leaf >> text=High water');
   });
 
+  await runner.check('a chapter that has just come to a manuscript you keep private is named, and its name leads to it', async () => {
+    const move = async agents => {
+      await at('human-memory/movein');
+      await page.reload();
+      await start();
+      const all = page.locator('.mv-may').first();
+      if ((await all.getAttribute('aria-checked')) !== String(agents)) await all.click();
+      if ((await all.getAttribute('aria-checked')) !== String(agents)) await all.click();
+      await send('Novel', 'Studio');
+      await page.click('text=Copy them in');
+      await page.waitForSelector('.mv-report');
+    };
+    fs.mkdirSync(path.join(vault, 'Novel'));
+    fs.writeFileSync(path.join(vault, 'Novel', '01 The mole.md'), '# The mole\n\nNobody stood on it.\n');
+    await move(false);
+    fs.writeFileSync(path.join(vault, 'Novel', '02 The lamp.md'), '# The lamp\n\nIt was lit at noon.\n');
+    let slow = 0;
+    await page.route('**/api/corpus.json*', async r => {
+      await new Promise(go => setTimeout(go, slow));
+      await r.continue();
+    });
+    slow = 700;
+    await move(true);
+    await page.locator('summary', { hasText: 'stay private' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mv-report [open] a >> text=02 The lamp', { timeout: 9000 }).catch(async () => {
+      throw new Error('its name leads nowhere: ' + (await page.innerText('.mv-report')));
+    });
+    must(await page.evaluate(() => document.activeElement.matches('summary')), 'the focus is lost');
+    await page.click('.mv-report [open] a >> text=02 The lamp');
+    await page.waitForSelector('text=It was lit at noon');
+    await page.unroute('**/api/corpus.json*');
+  });
+
   await runner.check('a copy that is under way is shown again after a reload, and Stop stops it', async () => {
     let state = { running: true, stopping: false, done: 40, total: 900, folder: 'Tides' };
     await page.route('**/api/notes/import/obsidian/progress', r => r.fulfill({ json: state }));
