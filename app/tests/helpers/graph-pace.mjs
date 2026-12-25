@@ -1,8 +1,7 @@
-#!/usr/bin/env node
-// UI test: on a computer that cannot draw all of a graph sixty times a second, the graph is drawn with fewer pixels while the
+// What ui-graph-pace-a.mjs and -b.mjs check: on a computer that cannot draw all of a graph sixty times a second, the graph is drawn with fewer pixels while the
 // camera travels, its names are not, and once it rests every pixel is there again (ui/graphs/pace.js). The clock is the
 // test's own, so it does not matter how fast the computer that runs it is.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from '../ui-harness.mjs';
 
 const SIZE = { width: 420, height: 280 };
 // The points of the finest thing in a picture, with every point and at most while a slow computer moves:
@@ -149,21 +148,18 @@ async function paces(name, strong) {
   }
 }
 
-try {
-  srv = await startRealServer();
-  await importEpubApi(
-    srv.baseUrl,
-    createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }),
-    'one.epub',
-  );
-  await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
-  browser = await launchBrowser();
-  for (const name of ['celestial', 'cloisonne', 'murmuration', 'planet'])
-    await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
-  for (const name of Object.keys(FINEST))
-    await runner.check(`${name}: a strong computer draws every pixel and every point all the time`, () => paces(name, true));
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop();
+/** weak: the graphs that are to be drawn with fewer pixels on a weak computer; strong: those that keep all of them on a strong one. */
+export async function paceSuite({ weak, strong }) {
+  try {
+    srv = await startRealServer();
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }), 'one.epub');
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
+    browser = await launchBrowser();
+    for (const name of weak) await runner.check(`${name}: fewer pixels while it travels, all of them at rest`, () => paces(name, false));
+    for (const name of strong) await runner.check(`${name}: a strong computer draws every pixel and every point all the time`, () => paces(name, true));
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
+  }
+  process.exit(runner.finish() ? 1 : 0);
 }
-process.exit(runner.finish() ? 1 : 0);
