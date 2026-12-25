@@ -75,7 +75,7 @@ export function mount(host, route, ctx) {
   const chapterNo = (i, state) => state.field(places).slice(0, i + 1).filter((e) => e.kind === 'chapter').length;
   const generic = (i, state) => { const s = section(state, i); return s.kind === 'part' ? 'Part ' + (state.field(places).slice(0, i + 1).filter((e) => e.kind === 'part').length) : essay ? 'Untitled' : 'Chapter ' + chapterNo(i, state); };
   // The title of the whole stands over its first page until that has a name of its own, or a novel has more chapters.
-  const titled = (i, state) => { const t = (draft?.meta?.title || ms.title || '').trim(); return i || !t || t === 'Untitled' || (!essay && state.field(places).length > 1) ? '' : t; };
+  const titled = (i, state, here) => { const t = (draft?.meta?.title || ms.title || '').trim(); return i || !t || t === 'Untitled' || (!essay && (here || state.field(places).length > 1)) ? '' : t; };
   const nameOf = (s, state = st()) => s.title.trim() || generic(s.i, state);
   function over(i, state) { const s = section(state, i); if (essay || !s.title.trim()) return ''; const g = generic(i, state); return s.title.trim().toLowerCase() === g.toLowerCase() ? '' : g; }
 

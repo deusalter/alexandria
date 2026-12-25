@@ -54,7 +54,7 @@ export function blankSheet(host, { ctx, open, table }) {
   // The Studio stands under the sheet, with the same line at the same place: your words go into it, the caret too, and only the edge of the sheet goes.
   function handed() {
     const { view } = under, at = made.id + '/' + nn(1); if (!view) throw new Error('');
-    dead = true; handing = false; ro.disconnect(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); for (const x of all()) write(view, x); ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
+    dead = true; handing = false; off(); ctx.store.set(WORDS, null); root.classList.remove('blank-over'); root.classList.add('blank-gone'); root.setAttribute('inert', ''); ctx.became?.(under); view.focus(); for (const x of all()) write(view, x); ctx.store.set('last.studio', at); ctx.replace?.('#studio/' + at); setTimeout(() => root.remove(), 260);
   }
   text.addEventListener('compositionstart', () => { composing = true; }); text.addEventListener('compositionend', () => { composing = false; });
   text.addEventListener('input', () => { high(); keep(); if (text.value.trim()) start(); }); title.addEventListener('input', keep);
@@ -67,15 +67,15 @@ export function blankSheet(host, { ctx, open, table }) {
   text.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' && !text.value.slice(0, text.selectionStart).includes('\n') && !e.shiftKey) { e.preventDefault(); title.focus(); } });
   page.addEventListener('mousedown', (e) => { if (e.target.closest('input, textarea')) return; e.preventDefault(); text.focus(); });
   let was = ''; const ro = new ResizeObserver(() => { const now = root.clientWidth + ' ' + root.clientHeight; if (now !== was && root.clientWidth) { was = now; dress(); } }); ro.observe(root);
-  document.fonts?.ready.then(() => { if (!dead) dress(); });
+  const faces = () => { if (!dead) dress(); }, off = () => { ro.disconnect(); document.fonts?.removeEventListener('loadingdone', faces); }; document.fonts?.addEventListener('loadingdone', faces);
 
   return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again: () => requestAnimationFrame(() => { if (!dead) dress(); }), retune: dress, focus: () => text.focus(),
     save: () => (going ? going.then(() => under?.save?.()) : null),
     // One came from elsewhere: it lies on the table with the others, unless you have begun here.
-    follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; ro.disconnect(); root.remove(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
+    follow(all) { if (!all.length || going || dead || text.value.trim() || title.value.trim()) return; const at = root.contains(document.activeElement); dead = true; off(); root.remove(); const it = table(all); ctx.became?.(it); if (at) it.focus(); },
     // You left before the Studio had them: they go into the archive all the same.
     destroy() {
-      if (dead) return under ? under.destroy() : null; dead = true; handing = false; ro.disconnect(); root.remove(); const last = text.value; if (!going) return null;
+      if (dead) return under ? under.destroy() : null; dead = true; handing = false; off(); root.remove(); const last = text.value; if (!going) return null;
       return going.then(async () => { const closed = await under?.destroy(); if (!made || !last.trim()) return closed; const url = '/api/manuscripts/' + encodeURIComponent(made.id) + '/draft', got = await ctx.api('GET', url), k = nn(got.manuscript.chapters[0]?.n ?? 1), rev = got.texts[k]?.rev;
         await ctx.api('PUT', url, { base: rev ? { [k]: rev } : {}, order: [{ n: Number(k), title: '' }], texts: { [k]: last.trim().replace(/\r\n?/g, '\n').replace(/\n+/g, '\n\n') + '\n' } }); ctx.store.set(WORDS, null); await ctx.made?.(made); return true; });
     } };

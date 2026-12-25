@@ -123,7 +123,7 @@ export function holds(text, begin, signs) {
 export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
-// o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state) the title of the whole when that stands there, cite(text, state), refs(id, from, state),
+// o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state, here) the title of the whole when that stands there; here: the caret is in it, cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
   const draw = (view) => {
@@ -138,7 +138,7 @@ export function setting(o = {}) {
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
-        if (name === line.to) { const t = o.titled?.(i, st); cls.push('unnamed'); if (t) cls.push('titled'); attributes['data-name'] = t || o.unnamed?.(i, st) || ''; }
+        if (name === line.to) { const here = touch(line.from, line.to), t = o.titled?.(i, st, here); cls.push('unnamed'); if (t && !here) cls.push('titled'); attributes['data-name'] = t || o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
