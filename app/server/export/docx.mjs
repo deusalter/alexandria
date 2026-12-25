@@ -9,7 +9,7 @@ import {
   smartenText,
   surnameOf,
 } from './markdown-ast.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { isPartHeading } from './draft-import.mjs';
 import { eastFace, inScripts, localeOf } from './docx-script.mjs';
 import { bookWay, lineWay, setChapterWays } from './script.mjs';
@@ -214,7 +214,7 @@ function createDocxContext({ preset, font, citationStyle, smartTypography, space
 }
 
 /** Two note marks side by side would be read as one number: a comma stands between them. Its own style, so that a draft brought back leaves it out. */
-const apart = (xml) => (/(?:<w:footnoteReference w:id="\d+"\/>|<w:fldChar w:fldCharType="end"\/>)<\/w:r>$/.test(xml) ? '<w:r><w:rPr><w:rStyle w:val="NoteComma"/></w:rPr><w:t>,</w:t></w:r>' : '');
+const apart = (xml) => (/(?:<w:footnoteReference w:id="\d+"\/>|<w:fldChar w:fldCharType="end"\/>)<\/w:r>(?:<\/w:hyperlink>)?$/.test(xml) ? '<w:r><w:rPr><w:rStyle w:val="NoteComma"/></w:rPr><w:t>,</w:t></w:r>' : '');
 
 function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFootnotes = true) {
   let xml = '';
@@ -268,6 +268,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         xml += apart(xml) + `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="${fnId}"/></w:r>`;
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        if (cite.takesSpace && runsInto(node.before || '')) xml += renderTextRun(' ', styleState);
         xml += renderInlines(inlineRuns, ctx, chapterFootnotes, styleState, false);
       }
     } else if (node.type === 'citation') {

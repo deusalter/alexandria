@@ -157,22 +157,31 @@ await check('a long contents runs on to the next page, each chapter once and no 
 await check('the space never breaks what you set around a citation', async () => {
   const { manuscript: m } = await createManuscript(dir, { title: 'Set Around', kind: 'essay' });
   await saveManuscriptChapter(dir, m.id, 1, { title: 'Set Around', text: [
-    'One.[^a] Two.[^b] Three.[^c] Four.[^d] Five.[^e] Six.[^f]',
+    'One.[^a] Two.[^b] Three.[^c] Four.[^d] Five.[^e] Six.[^f] Seven.[^g] Eight.[^h] Nine.[^i] Ten.[^j] Eleven.[^k] Twelve.[^l]',
     '[^a]: *[@melville, 6]*', '[^b]: See **[@melville, 7]** there.', '[^c]: He wrote *"[@melville, 8]"* once.', '[^d]: As in ([@melville, 9]).', '[^e]: As *he says*[@melville, 10] and \u201Cso.\u201D**[@melville, 11]**', '[^f]: A *whale*[@melville, 12]*too* large.',
+    '[^g]: "*left unfinished.*"[@melville, 13]', '[^h]: *"left undone."*[@melville, 14]', '[^i]: *a **bold***[@melville, 15]', '[^j]: "so."**[@melville, 16]**', '[^k]: The dogs\'[@melville, 17]', '[^l]: It\'s \'a single quote\'[@melville, 18]',
   ].join('\n\n') });
   const text = new AdmZip((await exportManuscriptDocx(dir, m.id)).buffer).readAsText('word/footnotes.xml').replace(/<[^>]+>/g, '');
   assert.doesNotMatch(text, /[*_]/, 'no mark of Markdown is printed');
   assert.doesNotMatch(text, /[(\u201C] (?:Herman|Melville|Ibid)/i, 'no space after what opens');
   assert.match(text, /he says \(ibid/i, 'a space after your italics');
   assert.match(text, /so\.\u201D (?:Herman Melville|Ibid)/, 'a space before bold that opens on a citation');
+  for (const words of ['left unfinished.\u201D', 'left undone.\u201D', 'a bold', 'dogs\u2019', 'a single quote\u2019']) assert.match(text, new RegExp(`${words} \\(?(?:Herman|Melville|Ibid)`, 'i'), words);
+  const epub = new AdmZip((await exportManuscriptEpub(dir, m.id)).buffer).getEntries().filter((e) => e.entryName.endsWith('.xhtml')).map((e) => e.getData().toString('utf8')).join('\n').replace(/<[^>]+>/g, '');
+  const { html } = await buildBook(dir, m.id);
+  for (const [where, said] of [['the EPUB', epub], ['print', html.slice(html.indexOf('<section data-kind="chapter"')).replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '').replace(/<[^>]+>|\u00AD/g, '')]]) {
+    assert.doesNotMatch(said, /[*_]/, `no mark of Markdown in ${where}`);
+    assert.match(said, /left unfinished\.\u201D (?:Herman|Melville|Ibid)/i, where);
+  }
 });
 
 await check('a dash with spaces, or one that opens italics, does not begin a line either', async () => {
   const { manuscript: m } = await createManuscript(dir, { title: 'Dashes', kind: 'essay' });
-  await saveManuscriptChapter(dir, m.id, 1, { title: 'Dashes', text: 'A word \u2014 and another, then more*\u2014inside* and *an end.*[^a][^b]\n\n[^a]: A.\n\n[^b]: B.' });
+  await saveManuscriptChapter(dir, m.id, 1, { title: 'Dashes', text: 'A word \u2014 and another, then more*\u2014inside* and *an end.*[^a][^b] A word *\u2014 and*\n\n[^a]: A.\n\n[^b]: B.' });
   const { html } = await buildBook(dir, m.id);
   assert.ok(html.includes('word\u00A0\u2014 and'), 'spaced');
   assert.ok(html.replace(/\u00AD/g, '').includes('more\u2060<em>\u2014inside'), 'in italics');
+  assert.ok(html.replace(/\u00AD/g, '').includes('word\u00A0<em>\u2014 and'), 'spaced, in italics');
 });
 
 await check('a column of a Word table is wide enough for its longest word', async () => {

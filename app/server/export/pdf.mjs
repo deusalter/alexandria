@@ -17,7 +17,7 @@ import {
   verseEms,
   smartenText,
 } from './markdown-ast.mjs';
-import { cslRunsToInlines, prepareManuscriptCitations } from './scholar-citations.mjs';
+import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { hyphenateIn } from './hyphenate.mjs';
 import { around, facesFor } from '../../ui/js/faces.js';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
@@ -263,6 +263,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
         out += `${apart(out)}&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
       } else {
         const inlineRuns = cslRunsToInlines(cite.runs || [], { trimTrailingPeriod: cite.trimTrailingPeriod });
+        if (cite.takesSpace && runsInto(node.before || '')) out += ' ';
         out += renderInlines(inlineRuns, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
       }
     } else if (node.type === 'citation') {
@@ -270,7 +271,8 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
     }
   }
-  return out.replace(/([^\s>\u2060])((?:<(?:em|strong|del|span|a)\b[^<>]*>)+)\u2014/g, '$1\u2060$2\u2014'); // italics that open on a dash
+  return out.replace(/([^\s>\u2060])((?:<\/?(?:em|strong|del|span|a)\b[^<>]*>)+)\u2014/g, '$1\u2060$2\u2014') // italics that open on a dash
+    .replace(/ ((?:<(?:em|strong|del|span)\b[^<>]*>)+)(?=[\u2013\u2014] )/g, '\u00A0$1');
 }
 
 /**
