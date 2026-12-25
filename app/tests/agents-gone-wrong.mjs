@@ -70,4 +70,5 @@ if (process.platform !== 'win32') await check('a program that is ended before it
 });
 
 fs.rmSync(home, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
