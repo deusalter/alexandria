@@ -44,7 +44,7 @@ export function freeAt(top, last, height, taken) {
 }
 // You are asked for your yes once, and never on a page you have only begun; after that it stands in Settings alone. It counts
 // once you have had the time to read it, with the window in front, or have put it away.
-const LONG = 30000, GROWN = 1000, STOOD = 4000, AGAIN = 800;   // LONG: how long you rest before it comes. GROWN: how many words its chapter has
+const LONG = 30000, GROWN = 1000, STOOD = 4000, WRITES = 8000, AGAIN = 800;   // LONG: how long you rest before it comes. GROWN: how many words its chapter has
 const END = /[.!?…。！？]["”’»)\]*_]*$/, last = (s) => s.trimEnd().match(/\S+$/)?.[0], first = (s) => s.trimStart().match(/^\S+/)?.[0];
 /** Where a sentence of yours stands, word for word and with nothing written on to it, or -1. was: the paragraph it was read in, at: where it stood there. */
 export function standsAt(words, was, at, now) {
@@ -123,7 +123,7 @@ export function makeNear(room) {
   function update(u) {
     if (!on()) { if (here || stand || flight) leave(); return; }
     if (wish && !resting && (u.docChanged || u.selectionSet)) resting = setTimeout(rests, LONG);
-    if (u.docChanged && asking() && !question.must && performance.now() - question.stands > 2 * STOOD && !question.up().parentNode.contains(document.activeElement)) { room.hush(); question = null; }   // you write on: it stands in Settings
+    if (u.docChanged && asking() && !question.must && performance.now() - question.stands > WRITES && !question.up().parentNode.contains(document.activeElement)) { room.hush(); question = null; }   // you write on: it stands in Settings
     if (u.docChanged) { map(here, u); for (const x of [stand, flight]) if (x) { map(x.p, u); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } parted(x.p, u.state); } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {

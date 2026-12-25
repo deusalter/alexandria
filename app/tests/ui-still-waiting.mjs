@@ -24,6 +24,7 @@ async function writing(title, answer) {
     await r.fulfill({ json: { items: said.items || [], ...(said.asks ? { asks: true } : {}), silent: !said.items, judged: false, tookMs: 1 } }).catch(() => {});
   });
   await page.route('**/ui/desk/near.js', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replace('LONG = 30000', 'LONG = 500').replace('GROWN = 1000', 'GROWN = 5') }); });   // no long chapter, and no long rest
+  await page.reload();
   await app.go(`#studio/${ms}`);
   await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('The tide was out.'));
   await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }); v.focus(); });
