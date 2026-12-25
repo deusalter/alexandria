@@ -84,6 +84,12 @@ try {
   await check('a line far to the right stays on the page, and the others keep their place beside it', () => {
     assert.match(html, /margin-inline-start:12em">\s*said far/); assert.match(html, /margin-inline-start:6em">\s*halfway/); assert.match(entry(/ch002\.xhtml$/), /margin-left: 12em">\s*said far/);
   });
+  await check('the last word of a paragraph in print is whole, whatever stands behind it, and the others may be broken', async () => {
+    const { manuscript: own } = await createManuscript(dir, { title: 'Whole', kind: 'essay' }), word = 'forgetfulness', line = `The ${word} of every ${word} is a ${word}`;
+    await saveManuscriptChapter(dir, own.id, 1, { title: 'One', text: [`${line}.`, `${line}[^1].`, `${line.replace(/\w+$/, '*$&*')}.`, `${line} [@walden, 3].`, `> ${line}.`, `- ${line}.`, `[^1]: ${line}.`].join('\n\n') });
+    const made = await buildBook(dir, own.id, { smallCapsLeadIn: false }), all = [...(made.html || made).matchAll(/<p class="flow-block body-para[^>]*>([\s\S]*?)<\/p>/g)].map((m) => m[1].replace(/<sup[\s\S]*?<\/sup>|<[^>]+>|&#8288;/g, '')).filter((x) => x.includes('every'));
+    assert.ok(all.length >= 6, all.length + ' paragraphs'); for (const x of all) { assert.ok(x.trimEnd().endsWith(word + '.') || x.trimEnd().endsWith(word), 'whole: ' + x.replaceAll('\u00AD', '|')); assert.equal(x.split('\u00AD').length > 3, true, 'and broken before: ' + x.replaceAll('\u00AD', '|')); }
+  });
   await check('a quotation is set in, with no line beside it', () => {
     assert.ok(!/blockquote[^{}]*\{[^}]*border-(?:left|right|inline-start): *[\d.]/.test(css + html), 'EPUB or PDF');
     assert.ok(!/w:styleId="Quote"(?:(?!<\/w:style>)[\s\S])*w:pBdr/.test(part('styles.xml')), 'Word');

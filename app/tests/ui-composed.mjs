@@ -2,6 +2,7 @@
 // UI test: a composition an agent made (ui/graphs/composed.js) is worn by the graphs and taken off again. Worn, it is what
 // was asked for; for whoever asked for no movement it stands still; one that is refused changes nothing; of two asked for at
 // once the last is worn; and without it the graph is exactly as it was. A face that comes late moves no name.
+import { PARTS } from '../ui/graphs/composed.js';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 
 const MADE = {
@@ -23,7 +24,28 @@ const MADE = {
       ties: { colour: 'agent ? #ffffff : #c0ffe0', seen: 'strength' },
     },
   ],
+  celestial: [
+    { sky: { colour: 'mix(#7a1030, #a01840, wave(time))' }, star: { colour: '#ffd080', light: '1' }, figure: { colour: '#ff8060' } },
+    { sky: { colour: '#0c6a50' }, star: { colour: '#101418', size: '1 + age' }, chart: { colour: '#c0f0d0' } },
+  ],
+  pixelfield: [
+    { plate: { colour: 'land > dither ? #c03050 : mix(#7a1030, #a01840, wave(time))' }, thing: { colour: '#ffd080', light: '1' } },
+    { plate: { colour: '#0c6a50' }, thing: { colour: '#101418', size: '1 + age' }, dust: { seen: '0' } },
+  ],
 };
+/** A composition that says everything that can be said about a graph, out of everything that is true there. */
+const whole = name =>
+  Object.fromEntries(
+    Object.entries(PARTS[name]).map(([part, p]) => {
+      const all = Object.keys(p.knows).join(' + ') || '0.5';
+      return [
+        part,
+        Object.fromEntries(
+          Object.entries(p.gives).map(([k, [kind]]) => [k, kind === 'colour' ? `lch(0.5, 0.1, 0.01 * (${all}))` : `0.05 * (${all})`]),
+        ),
+      ];
+    }),
+  );
 const SIZE = { width: 420, height: 280 };
 const runner = createRunner();
 const must = (ok, what) => {
@@ -127,6 +149,8 @@ const wears = name =>
     const second = await compare(worn, await picture());
     must(second.mean[1] > second.mean[0], `not the second one: ${second.mean.map(Math.round)}`);
 
+    const all = await wear(whole(name));
+    must(all === true, `not everything that can be said about it can be drawn: ${all}`);
     must((await wear(null)) === true, 'it was not taken off');
     const again = await compare(plain, await picture());
     must(again.apart < 0.5, `taken off, it is not as it was: ${again.apart}`);
