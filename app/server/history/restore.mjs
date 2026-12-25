@@ -455,10 +455,13 @@ export async function restoreArchiveToDay(
       // Going back to the checkpoint made before a restore also takes back the rules that restore added,
       // for notes that are then gone or as they were. A note you changed since keeps its rule.
       leftFiles.sort();
-      const newerNow = new Set([...newerFiles.map((x) => x.path), ...leftFiles]);
-      for (const x of toRemove) newerNow.delete(x.path);
+      const newerNow = new Set([...newerFiles.flatMap((x) => (x.diskPath && x.diskPath !== x.path ? [x.path, x.diskPath] : [x.path])), ...leftFiles]);
+      for (const x of toRemove) {
+        newerNow.delete(x.path);
+        if (x.diskPath) newerNow.delete(x.diskPath);
+      }
       const rulesToForget = (Array.isArray(record.madePrivateByRestore) ? record.madePrivateByRestore : []).filter(
-        (rel) => typeof rel === 'string' && !newerNow.has(rel)
+        (rel) => typeof rel === 'string' && !newerNow.has(rel) && !newerNow.has(normalizePosix(rel))
       );
 
       if (toRestore.length === 0 && toRemove.length === 0) {
@@ -629,10 +632,14 @@ export async function restoreArchiveToDay(
 
         // 7. Mark committed BEFORE cleaning up staging/journal. A note that kept its newer words needs no
         //    new rule, and one that was not taken away keeps the rule it has.
-        const kept = new Set([...restorePlan, ...removePlan].filter((x) => x.changedMeanwhile).map((x) => x.path));
+        const kept = new Set(
+          [...restorePlan, ...removePlan]
+            .filter((x) => x.changedMeanwhile)
+            .flatMap((x) => (x.diskPath && x.diskPath !== x.path ? [x.path, x.diskPath] : [x.path]))
+        );
         journal.rulesToForget = [
-          ...rulesToForget.filter((rel) => !kept.has(rel)),
-          ...madePrivate.filter((rel) => kept.has(rel)),
+          ...rulesToForget.filter((rel) => !kept.has(rel) && !kept.has(normalizePosix(rel))),
+          ...madePrivate.filter((rel) => kept.has(rel) || kept.has(normalizePosix(rel))),
         ];
         journal.finishedAt = new Date().toISOString();
         await atomicWriteJson(jPath, { ...journal, phase: 'committed' });
@@ -649,6 +656,11 @@ export async function restoreArchiveToDay(
         throw err;
       }
       const changedMeanwhile = [...restorePlan, ...removePlan].filter((x) => x.changedMeanwhile).map((x) => x.path).sort();
+      const changedMeanwhileSet = new Set(
+        [...restorePlan, ...removePlan]
+          .filter((x) => x.changedMeanwhile)
+          .flatMap((x) => (x.diskPath && x.diskPath !== x.path ? [x.path, x.diskPath] : [x.path]))
+      );
       const restoredFiles = restorePlan.filter((x) => !x.changedMeanwhile).length;
       const removedFiles = removePlan.filter((x) => !x.changedMeanwhile).length;
       const finishedAt = journal.finishedAt;
@@ -687,7 +699,7 @@ export async function restoreArchiveToDay(
         unchangedFiles,
         keptNewerFiles,
         removedFiles,
-        madePrivate: madePrivate.filter((rel) => !changedMeanwhile.includes(rel)),
+        madePrivate: madePrivate.filter((rel) => !changedMeanwhileSet.has(rel) && !changedMeanwhileSet.has(normalizePosix(rel))),
         changedMeanwhile,
         leftFiles,
         notKept,
@@ -824,6 +836,10 @@ async function finishInterruptedRestore(base, current, jPath) {
     const removeList = Array.isArray(current.toRemove) ? current.toRemove : [];
     const notPutBack = [];
     const left = new Set(); // changed since the restore wrote them, perhaps: they may hold that day's words
+    const markLeft = (item) => {
+      left.add(item.path);
+      if (item.diskPath) left.add(item.diskPath);
+    };
     let files = null;
     const checkpointFiles = async () => {
       if (!files) {
@@ -844,16 +860,16 @@ async function finishInterruptedRestore(base, current, jPath) {
         const liveSha = liveBuf ? sha256Buf(liveBuf) : null;
         if (liveSha === item.beforeSha) return;
         if (liveSha && liveSha !== item.sha256) {
-          left.add(item.path);
+          markLeft(item);
           return;
         }
         if (item.beforeSha) {
           const before = await bytesBefore(base, current, item, checkpointFiles);
           if (!before) notPutBack.push(item.path);
-          else if (!(await replaceIfStill(liveAbs, before, liveSha))) left.add(item.path);
+          else if (!(await replaceIfStill(liveAbs, before, liveSha))) markLeft(item);
         } else {
           const aside = safeResolve(base, ...rawPosix(item.backupRel).split('/'));
-          if (!(await takeAwayIfStill(liveAbs, aside, liveSha))) left.add(item.path);
+          if (!(await takeAwayIfStill(liveAbs, aside, liveSha))) markLeft(item);
         }
       } catch {
         notPutBack.push(item.path);

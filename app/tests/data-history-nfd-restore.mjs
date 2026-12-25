@@ -6,6 +6,7 @@ import path from 'node:path';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe, recoverInterruptedHistoryRestore } from '../server/history/restore.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { readPrivacyDoc, evaluateAgentAccess } from '../server/notes/privacy.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -115,27 +116,101 @@ await test('restoring an edited pre-existing NFD file updates it in place withou
   }
 });
 
-await test('interrupted mid-swap restore rolls back an NFD-named file cleanly', async () => {
+await test('restoring a previously open NFD note that held now-private lines keeps the actual NFD file closed to agents', async () => {
   const archive = await makeArchive();
   try {
-    const nfdRel = 'memory/notes/Unicode/Cafe\u0301 Rollback.md';
+    const notesDir = path.join(archive, 'memory', 'notes');
+    const nfdRel = 'memory/notes/Re\u0301sume\u0301.md';
+    const secret = 'the hidden line about my secret plan\n';
+    const openAbs = await writeRel(archive, nfdRel, '# Open\n\n' + secret);
+    const snap = await captureArchiveSnapshot(archive, { name: 'before-private-move', checkpoint: true });
+
+    await writeRel(archive, nfdRel, '# Open\n\nnothing here\n');
+    await writeRel(archive, 'memory/notes/Private.md', secret);
+    await writeRel(
+      archive,
+      'privacy/exclusions.json',
+      JSON.stringify({ items: [{ ref: 'note:Private.md' }], allow: [] })
+    );
+
+    const res = await restoreArchiveToDaySafe(archive, snap.id);
+    assert.equal(res.ok, true);
+    assert.equal(res.madePrivate.length, 1);
+
+    const doc = await readPrivacyDoc(archive);
+    const entries = await fsp.readdir(notesDir);
+    const resumeEntry = entries.find((n) => n.normalize('NFC') === 'R\u00e9sum\u00e9.md');
+    assert.ok(resumeEntry, 'Restored NFD note must exist');
+    const content = await fsp.readFile(path.join(notesDir, resumeEntry), 'utf8');
+    assert.ok(content.includes('hidden line'), 'Restored note holds the secret line');
+    assert.equal(
+      evaluateAgentAccess(doc, resumeEntry).allowed,
+      false,
+      'Privacy rule must match the actual on-disk NFD filename returned by readdir'
+    );
+    assert.equal(
+      evaluateAgentAccess(doc, resumeEntry).allowed,
+      false,
+      'Agents must not be allowed to read the restored NFD file'
+    );
+    assert.equal(
+      entries.filter((n) => n.normalize('NFC') === 'R\u00e9sum\u00e9.md').length,
+      1,
+      'Must not create a duplicate NFC copy beside the NFD file'
+    );
+
+    // Also verify a private note with an NFD name is read when deciding what to keep private
+    const archive2 = await makeArchive();
+    try {
+      const secret2 = 'another private sentence that moved into an nfd note\n';
+      await writeRel(archive2, 'memory/notes/Open.md', '# Open\n\nline one\nline two\nline three\n' + secret2);
+      const snap2 = await captureArchiveSnapshot(archive2, { name: 'nfd-priv', checkpoint: true });
+      await writeRel(archive2, 'memory/notes/Open.md', '# Open\n\nline one\nline two\nline three\n');
+      await writeRel(archive2, 'memory/notes/Prive\u0301.md', secret2);
+      await writeRel(
+        archive2,
+        'privacy/exclusions.json',
+        JSON.stringify({ items: [{ ref: 'note:Prive\u0301.md' }], allow: [] })
+      );
+      const res2 = await restoreArchiveToDaySafe(archive2, snap2.id);
+      assert.equal(res2.ok, true);
+      const doc2 = await readPrivacyDoc(archive2);
+      assert.equal(evaluateAgentAccess(doc2, 'Open.md').allowed, false, 'Open.md must be made private when line is in NFD private note');
+    } finally {
+      await cleanupArchive(archive2);
+    }
+  } finally {
+    await cleanupArchive(archive);
+  }
+});
+
+await test('interrupted mid-swap restore rolls back an actually-overwritten NFD-named file cleanly', async () => {
+  const archive = await makeArchive();
+  try {
+    // Alphabetically first so mid-swap (first half of restorePlan) actually overwrites the NFD file before crashing
+    const nfdRel = 'memory/notes/A_Cafe\u0301 Rollback.md';
     const nfdAbs = await writeRel(archive, nfdRel, '# Before edit\n');
-    await writeRel(archive, 'memory/notes/Other.md', '# Other v1\n');
+    await writeRel(archive, 'memory/notes/Z_Other.md', '# Other v1\n');
     const snap = await captureArchiveSnapshot(archive, { name: 'before-crash', checkpoint: true });
 
     await writeRel(archive, nfdRel, '# After edit\n');
-    await writeRel(archive, 'memory/notes/Other.md', '# Other v2\n');
+    await writeRel(archive, 'memory/notes/Z_Other.md', '# Other v2\n');
 
     await assert.rejects(
       () => restoreArchiveToDaySafe(archive, snap.id, { _faultAfter: 'mid-swap' }),
       (err) => err && err.code === 'SIMULATED_CRASH'
     );
 
+    // Confirm the NFD file really was overwritten before the simulated crash
+    assert.equal(await fsp.readFile(nfdAbs, 'utf8'), '# Before edit\n');
+
     const rec = await recoverInterruptedHistoryRestore(archive);
     assert.equal(rec.ok, true);
     assert.equal(rec.endedIn, 'old');
     assert.equal(await fsp.readFile(nfdAbs, 'utf8'), '# After edit\n');
-    assert.equal(await fsp.readFile(path.join(archive, 'memory', 'notes', 'Other.md'), 'utf8'), '# Other v2\n');
+    assert.equal(await fsp.readFile(path.join(archive, 'memory', 'notes', 'Z_Other.md'), 'utf8'), '# Other v2\n');
+    const noteEntries = await fsp.readdir(path.join(archive, 'memory', 'notes'));
+    assert.equal(noteEntries.filter((n) => n.normalize('NFC') === 'A_Caf\u00e9 Rollback.md').length, 1);
   } finally {
     await cleanupArchive(archive);
   }
