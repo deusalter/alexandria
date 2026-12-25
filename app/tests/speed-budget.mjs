@@ -99,7 +99,7 @@ try {
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second|begin|held|laid)|js\/whole|reader\/lines|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     assert.ok(requests.length <= 260, `Open made ${requests.length} requests (limit 260)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);

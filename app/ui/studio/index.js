@@ -21,7 +21,6 @@ import { hits, makeFind } from './find.js';
 import { makeBeside } from './beside.js';
 import { hiddenIn } from './picture.js';
 import { apart } from './carry.js';
-import { begin } from './begin.js';
 import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
@@ -30,12 +29,18 @@ const REST = 2400, EDGE = 50, SAMPLE = 'the whole of that afternoon was spent by
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
+/** The page where you begin one or choose another. Its script comes when it is first opened. */
+function choosing(host, { ctx, all }) {
+  let page = null, gone = false;
+  const ready = import('./begin.js').then((m) => { if (!gone) page = m.begin(host, { ctx, all }); }).catch((e) => console.error(e));
+  return { beginning: true, ready, key: () => false, id: null, show: () => false, again: () => page?.again(), retune() {}, focus: () => page?.focus(), follow(now) { all = now; page?.follow(now); }, destroy() { gone = true; page?.destroy(); } };
+}
 // ctx: { A, api, local, store, go(address), replace(address), furniture(P), remarks(id), ask(), scale(), tuned(), opened(P), quiet(yes), announce(words), over(e), kept(manuscript), bring: an address, ways(id): [[name, address]] }
 const RENAMED = StateEffect.define();   // the names drawn on the page are drawn again
 export function mount(host, route, ctx) {
   const { store } = ctx, wanted = String(route.arg || store.get('last.studio', '') || '').split('/'), all = ctx.A.manuscripts || [];
   const ms = all.find((m) => m.id === wanted[0]) || (route.arg ? null : all[0]);
-  if (!ms || route.arg === 'new') return begin(host, { ctx, all });
+  if (!ms || route.arg === 'new') return choosing(host, { ctx, all });
   const essay = /^essays?$/.test(ms.kind || ''), PLACE = 'place.' + ms.id;
   let desk = null, type = { ...TYPE, near: true, ...fit({ ...TYPE, ...store.get('type.studio', {}) }) }, dead = false, draft = null, ed = null, view = null, sides = null, geo = null;
 
