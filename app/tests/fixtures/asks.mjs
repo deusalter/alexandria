@@ -14,9 +14,13 @@ export const NOTES = {
   'North quay.md': 'Deep water.\n',
   'South quay.md': 'Dry at low tide.\n',
 };
-export function writeAsks(root) {
-  for (const [name, words] of Object.entries(NOTES)) {
-    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    fs.writeFileSync(path.join(root, name), words);
+export const DAY = `---\nid: h-2026-03-14\ndate: 2026-03-14\nkind: journal\n---\n\nA clear day.\n\n${asks('TASK', 'FROM "Boats/Petrel"')}\n- [ ] Buy rope\n\n${asks('LIST kind + ", " + height + " m"', 'WHERE date-seen = this.file.day')}`;
+/** Writes them into an archive. */
+export function writeAsks(dir) {
+  const all = { ...Object.fromEntries(Object.entries(NOTES).map(([name, words]) => ['notes/' + name, words])), 'yours/2026-03-14.md': DAY };
+  for (const [name, words] of Object.entries(all)) {
+    const at = path.join(dir, 'memory', name);
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.writeFileSync(at, words);
   }
 }

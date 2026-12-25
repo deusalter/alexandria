@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { NOTES, writeAsks } from './fixtures/asks.mjs';
+import { DAY, NOTES, writeAsks } from './fixtures/asks.mjs';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(),
@@ -14,13 +14,10 @@ const is = (got, want, what) => {
 let srv = null,
   browser = null;
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-ui-asks-')),
-  file = p => path.join(root, 'memory', 'notes', p);
+  file = p => path.join(root, 'memory', 'notes', p),
+  day = path.join(root, 'memory', 'yours', '2026-03-14.md');
 try {
-  writeAsks(path.join(root, 'memory', 'notes'));
-  fs.mkdirSync(path.join(root, 'memory', 'yours'), { recursive: true });
-  const DAY = '---\nid: h-2026-03-14\ndate: 2026-03-14\nkind: journal\n---\n\nA clear day.\n\n```dataview\nTASK FROM "Boats/Petrel"\n```\n\n- [ ] Buy rope\n\n```dataview\nLIST WHERE date-seen = this.file.day\n```\n',
-    day = path.join(root, 'memory', 'yours', '2026-03-14.md');
-  fs.writeFileSync(day, DAY);
+  writeAsks(root);
   srv = await startRealServer({ archiveDir: root });
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -79,7 +76,7 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-03-14`);
     const its = page.locator('.db-day', { hasText: 'A clear day.' });
-    await waitForCondition(async () => (await its.locator('.md-base li').allTextContents()).join() === 'Find the second oar,Paint the name,Marten', 'the day is not answered');
+    await waitForCondition(async () => (await its.locator('.md-base li').allTextContents()).join() === 'Find the second oar,Paint the name,Marten · ketch, 14.25 m', 'the day is not answered');
     await its.locator('.md-box:not(:disabled)').click();
     await waitForCondition(() => fs.readFileSync(day, 'utf8') !== DAY, 'nothing is ticked');
     is(fs.readFileSync(day, 'utf8'), DAY.replace('- [ ] Buy rope', '- [x] Buy rope'), 'the day');

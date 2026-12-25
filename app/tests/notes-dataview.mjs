@@ -15,7 +15,7 @@ import { writeAsks } from './fixtures/asks.mjs';
 let failed = 0;
 const check = async (name, f) => { try { await f(); console.log('PASS ' + name); } catch (e) { failed++; console.log('FAIL ' + name + ' — ' + e.message); } };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-asks-'));
-writeAsks(path.join(root, 'memory', 'notes'));
+writeAsks(root);
 const { rows } = await listRows(root, { said: true, made: true });
 const ask = (text, self = 'Harbour.md', all = rows) => answered(readQuery(text), all, self),
   said = v => (Array.isArray(v) ? v.map(said) : typeof v === 'string' || v === null || typeof v === 'boolean' ? v : wordsOf(v)),
