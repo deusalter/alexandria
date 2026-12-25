@@ -461,7 +461,7 @@ function asRead(days) {
   });
 }
 /** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
-    'over' them, or 'said' already. A note without words of the book leads there by its name in any case. */
+    'over' them, or 'said' already. A note without words of the book leads to its place by the name in any case. */
 function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
@@ -473,7 +473,7 @@ function inBook(a, alone, source = 'under') {
   const row = h(
     'div',
     { class: 'db-note', ...runs(a.note || quote || '') },
-    source === 'over' ? h('a', { class: 'db-from', href: '#reader/' + (a.textId || a.workId) }, where || 'Open') : null,
+    source === 'over' ? h('a', { class: 'db-from', href: quote ? '#reader/' + (a.textId || a.workId) : href }, where || 'Open') : null,
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );

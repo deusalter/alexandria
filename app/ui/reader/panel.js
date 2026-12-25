@@ -57,7 +57,7 @@ export function makePanel(o) {
     list.append(...names.map(chapterRow)); const own = enough ? inNotes(q) : [];
     for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x, x.painted)) : head(x)));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', foundLine(x)) : head(x)));
-    const many = (hits?.length || 0) + own.length; count.textContent = !hits ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
+    const many = (hits?.length || 0) + own.length; count.textContent = !hits || !enough ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {
