@@ -113,7 +113,7 @@ try {
 
   await runner.check('what you keep from agents is found for you, marked Private and not offered to them; what lies open is so at once, and open again at once', async () => {
     put('memory/notes/Ferry/Toll.md', BUTTON + '\n'); await call('GET', '/api/notes/tree?sync=1');
-    await page.route('**/api/discoveries/settings', async (r) => { const x = await r.fetch(); await r.fulfill({ json: { ...await x.json(), asks: true } }); }); await open();
+    await page.route('**/api/discoveries/settings', async (r) => { const x = await r.fetch(); await r.fulfill({ json: { ...await x.json(), asks: true } }); }); await page.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex', 'antigravity'].map((id) => ({ id, installed: id === 'claude' })) })); await open();
     const it = async () => (await nearYours(dir)).pairs.find((p) => [p.left.quote, p.right.quote].includes(BUTTON)), pair = await it(); assert.ok(pair, 'it is not found');
     for (let i = 0; i < 4 && !(await lifted()).includes(BUTTON); i += 1) { const was = await lifted(); await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].map((w) => w.innerText).join() !== x, was.join()); }
     assert.ok((await lifted()).includes(BUTTON)); assert.equal(pair.closed, false); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.waitFor(); await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: false }); await page.waitForFunction(() => document.querySelector('.th-verdict')?.innerText === 'Private'); assert.equal((await it()).closed, true);
@@ -122,7 +122,7 @@ try {
     const sent = []; for (const to of ['summon', 'arrange', 'two']) await page.route('**/api/' + to, (r) => { sent.push(r.request().postData()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' }); });
     await page.evaluate((x) => { const w = [...document.querySelectorAll('.lf-words')].find((e) => e.innerText === x); getSelection().selectAllChildren(w); }, BUTTON); await page.keyboard.press('@'); await page.locator('.dlg textarea').first().fill('Why do these two belong together?'); await page.keyboard.press('Enter');
     for (let i = 0; i < 100 && !sent.length; i += 1) await page.waitForTimeout(50); assert.ok(sent.length, 'nothing was asked'); assert.ok(!/button|Toll|Grandfather|silver/.test(sent.join()), sent.join()); await page.keyboard.press('Escape');
-    await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: true }); await page.getByRole('button', { name: 'Ask Claude Code' }).waitFor(); assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.locator('.th-verdict').count(), 0); await page.unroute('**/api/discoveries/settings');
+    await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: true }); await page.getByRole('button', { name: 'Ask Claude Code' }).waitFor(); assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.locator('.th-verdict').count(), 0); for (const to of ['discoveries/settings', 'agents', 'summon', 'arrange', 'two']) await page.unroute('**/api/' + to);
     fs.rmSync(path.join(dir, 'memory/notes/Ferry'), { recursive: true }); fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
   });
 
