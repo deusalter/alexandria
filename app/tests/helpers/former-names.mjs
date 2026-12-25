@@ -17,9 +17,11 @@ export const LINKS = 'Kept [[Quincewood]], [[Shut/Deep/Quincewood|about Quincewo
 export const HIDDEN = 'Kept [[…]], [[…]] and [there](…).\n\n[…]: …\ncover:: …';
 let count = 0;
 
-const checks = [];
+const checks = [], last = [];
 /** With an archive that has a closed folder, an open page that links into it, and an agent that has read it once. */
 export const check = (name, fn) => checks.push(() => run(name, fn));
+/** The same for one that changes the clock, which all of them share: these come last, one after another. */
+export const checkAlone = (name, fn) => last.push(() => run(name, fn));
 async function run(name, fn) {
   const dir = path.join(root, String((count += 1))), at = (rel) => path.join(dir, 'memory', 'notes', ...rel.split('/'));
   const mcps = [], agent = () => { mcps.push(createMcpDispatcher({ archiveDir: dir, agent: 'claude' })); return mcps.at(-1); };
@@ -74,6 +76,7 @@ export async function drewOn(dir, call, ref, words) {
 export async function runChecks() {
   try {
     await Promise.all([1, 2, 3, 4].map(async () => { while (checks.length) await checks.shift()(); }));
+    for (const one of last) await one();
   } finally {
     closeAllNoteIndexes();
     try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {} // the system may hold a file a moment longer

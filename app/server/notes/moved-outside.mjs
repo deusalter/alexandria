@@ -302,7 +302,7 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
     // Every way that leads to where it is now.
     const isNew = lowSet([...notes, ...folders].map((rel) => now(rel)));
     const along = (list) => Object.entries(moved(list)).filter(([rel]) => low(rel) === low(to) || low(rel).startsWith(`${low(to)}/`));
-    return { ways: [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end))))), files: along(prints.files), open: along(prints.open), moved, next };
+    return { at, now, ways: [was, foldersWas].map((ways) => [...ways].filter(([, { rel }]) => cameOf(ways, rel).some(([end]) => isNew.has(low(end))))), files: along(prints.files), open: along(prints.open), moved, next };
   }).catch(() => null);
   return async () => {
     if (!names) return;
@@ -311,6 +311,11 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
       if (!prints) return;
       const kept = JSON.stringify(asJson(prints));
       [prints.was, prints.foldersWas].forEach((ways, i) => {
+        // One that was still where it had been seemed to have gone back there.
+        for (const [key, one] of [...ways]) {
+          one.to = one.to.filter(([rel, at]) => !(at > names.at && names.now(rel) && low(names.now(rel)) === key));
+          if (!one.to.length) ways.delete(key);
+        }
         for (const [key, one] of names.ways[i]) {
           const all = new Map([...one.to, ...(ways.get(key)?.to || [])].map((step) => [JSON.stringify(step), step]));
           ways.set(key, { ...one, to: [...all.values()].sort((a, b) => a[1] - b[1]) });

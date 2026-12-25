@@ -9,7 +9,7 @@ import { recordOutbound, setAllowance, setExclusion } from '../server/memory/pri
 import { followNoteRules, formerNames, learnNoteRules, movedInApp, notesNow } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
 import { createFolder, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
-import { check, drewOn, runChecks, TWO } from './helpers/former-names.mjs';
+import { check, checkAlone, drewOn, runChecks, TWO } from './helpers/former-names.mjs';
 
 const inApp = (dir, from, to) => moveNoteOrFolder(dir, from, to, { updateLinks: false });
 /** A page that names the folder and a note in it that nobody wrote. */
@@ -108,7 +108,7 @@ for (const [how, rel] of [['with its name', TWO[0]], ['with its name in other le
     assert.equal(await kept(await turnOf()), 1, 'a turn about the new page');
   });
 }
-for (const [how, step] of [['the clock is set back', -60_000], ['the clock stands still', 0]]) check(`moved while ${how}`, async (o) => {
+for (const [how, step] of [['the clock is set back', -60_000], ['the clock stands still', 0]]) checkAlone(`moved while ${how}`, async (o) => {
   for (const [name, text] of [['Alphawood', 'About the first garden. '], ['Betawood', 'About the second garden. ']]) { o.put(`Open/${name}.md`, text.repeat(5)); await setExclusion(o.dir, `note:Open/${name}.md`, true); }
   const hidden = async (when, second = '…') => assert.equal(await o.read('Open/More.md'), `Kept [[…]], [[${second}]] and [[…]].`, when), clock = Date.now, at = clock() + 1000; let n = 0;
   o.put('Open/More.md', 'Kept [[Zebra/Unwritten]], [[Tempwood]] and [[Betawood]].'); Date.now = () => at + step * n;
@@ -119,11 +119,13 @@ for (const [how, step] of [['the clock is set back', -60_000], ['the clock stand
     await setExclusion(o.dir, 'note:Open/Gamma.md', false); assert.match(await o.read('Open/Gamma.md'), /first garden/); await hidden('one is opened, and the other had its name', 'Tempwood');
   } finally { Date.now = clock; }
 });
-for (const when of ['before the note is moved', 'before its rule is moved']) check(`the names are learnt ${when}, and another program moves it on`, async (o) => {
+for (const when of ['before the note is moved', 'before its rule is moved']) checkAlone(`the names are learnt ${when}, and another program moves it on`, async (o) => {
   const done = await movedInApp(o.dir, 'Shut', 'Zebra', true); if (/note/.test(when)) await learnNoteRules(o.dir);
   fs.renameSync(o.at('Shut'), o.at('Zebra')); if (/rule/.test(when)) await learnNoteRules(o.dir);
   await updatePrivacyForMove(o.dir, 'Shut', 'Zebra', true); await done();
-  fs.renameSync(o.at('Zebra'), o.at('Later')); await o.quiet('moved on'); await unread(o, 'Later/Deep/Quincewood.md', 'moved on');
+  const clock = Date.now, hidden = await (async () => { o.put('Open/More.md', MORE); return async (when) => assert.doesNotMatch(await o.read('Open/More.md'), /shut|unwritten/i, `${when}: the folder`); })();
+  try { Date.now = () => clock() + 70_000; await learnNoteRules(o.dir); await o.quiet('a minute later'); await hidden('a minute later'); } finally { Date.now = clock; }
+  fs.renameSync(o.at('Zebra'), o.at('Later')); await o.quiet('moved on'); await unread(o, 'Later/Deep/Quincewood.md', 'moved on'); await hidden('moved on');
 });
 check('another program lets a private note and an open one change places', async (o) => {
   for (const name of ['Plain', 'Chosen']) {
@@ -139,7 +141,10 @@ check('rules about days are no reason to learn the names again', async (o) => {
   await rest(); const before = fs.statSync(file).mtimeMs, now = await notesNow(o.dir);
   for (const day of ['h-2026-05-01', 'h-2026-05-02']) { await setExclusion(o.dir, day, true); index.emit('notes-or-rules', 'privacy/exclusions.json'); }
   await rest(); assert.deepEqual([fs.statSync(file).mtimeMs, await notesNow(o.dir)], [before, now]);
-  await setExclusion(o.dir, 'note:Open/Links.md', true); await rest(); assert.ok(JSON.parse(fs.readFileSync(file, 'utf8')).files['Open/Links.md']); await stop();
+  await setExclusion(o.dir, 'note:Open/Links.md', true);
+  const learnt = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).files['Open/Links.md']; } catch { return null; } };
+  for (let i = 0; i < 40 && !learnt(); i++) await rest();
+  assert.ok(learnt()); await stop();
 });
 check('another program holds what was written down for a moment', async (o) => {
   const hidden = await more(o); await inApp(o.dir, 'Shut', 'Later'); const read = fs.promises.readFile; let held = 0;
