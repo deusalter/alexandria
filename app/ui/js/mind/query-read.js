@@ -387,7 +387,7 @@ function work(it, at) {
   const go = x => work(x, at);
   if (it.is === 'value') return it.value;
   if (it.is === 'list') return it.of.map(go);
-  if (it.is === 'link') return it.to.trim() ? valueOf(`[[${it.to}]]`) : at.self && file(at.self);
+  if (it.is === 'link') return elsewhere(it.to) ? valueOf(`[[${it.to}]]`) : at.self && file(at.self);
   if (it.is === 'day') return DAYS[it.name]();
   if (it.is === 'not') return !truth(go(it.a));
   if (it.is === 'part') return part(go(it.of), it.by ? go(it.by) : it.name, at.rows);
@@ -428,6 +428,8 @@ function both(sign, a, b) {
   const n = { '+': a + b, '-': a - b, '*': a * b, '/': a / b, '%': a % b }[sign];
   return Number.isFinite(n) ? n : null;
 }
+/** `[[]]`, `[[#]]` and `[[#Heading]]` are the note that asks. */
+const elsewhere = to => !!to.split(/[#|]/)[0].trim();
 /** Whether a note comes from there. */
 function comes(it, row, at) {
   if (it.is === 'both') return it.sign === 'and' ? comes(it.a, row, at) && comes(it.b, row, at) : comes(it.a, row, at) || comes(it.b, row, at);
@@ -437,7 +439,7 @@ function comes(it, row, at) {
     const [from, path] = [it.path.replace(/^\/+|\/+$/g, ''), row.path].map(low);
     return !from || path.startsWith(from + '/') || path === from || path === from + '.md';
   }
-  const other = it.to.trim() ? here(at.rows).find(it.to.split('|')[0]) : at.self;
+  const other = elsewhere(it.to) ? here(at.rows).find(it.to.split('|')[0]) : at.self;
   return !!other && (it.is === 'to' ? here(at.rows).to(other).includes(row) : here(at.rows).to(row).includes(other));
 }
 

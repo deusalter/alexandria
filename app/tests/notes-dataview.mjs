@@ -41,7 +41,7 @@ await check('where the notes come from: folders, tags, links, and these together
   assert.deepEqual(names('LIST FROM #harbour and -"Boats/Wren"'), ['Marten', 'Old hull', 'Petrel']);
   assert.deepEqual(names('LIST FROM #harb'), []);
   assert.deepEqual(names('LIST FROM [[Mara]]'), ['Marten']);
-  assert.deepEqual(names('LIST FROM [[]]'), ['Marten']);
+  for (const own of ['[[]]', '[[#]]', '[[#Boats]]']) assert.deepEqual([names(`LIST FROM ${own}`), names(`LIST WHERE contains(file.outlinks, ${own})`)], [['Marten'], ['Marten']], own);
   assert.deepEqual(names('LIST FROM outgoing([[Boats/Marten]])'), ['Harbour', 'Mara', 'North quay']);
   assert.deepEqual(names('LIST FROM ([[Mara]] or "Boats/Wren") and !#none'), ['Marten', 'Wren']);
   assert.equal(names('LIST').length, rows.length);
@@ -66,6 +66,14 @@ await check('tasks: what is open, by day, under their notes', () => {
   assert.deepEqual(got('TASK WHERE due and due < date(2026-04-01)'), [['Marten', ['Ask [[Mara]] about the rope [due:: 2026-03-20]']]]);
   assert.deepEqual(got('TASK WHERE status = "/" or completed GROUP BY completed'), [[false, ['Paint the name']], [true, ['Mend the net']]]);
   assert.deepEqual(got('TASK WHERE kind = "cutter" AND contains(text, "oar")'), [['Petrel', ['Find the second oar']]]);
+});
+await check('the ways in which people ask', () => {
+  const got = text => ask(text).rows.map(r => r.map(said));
+  assert.deepEqual(names('LIST FROM "" WHERE file.mtime >= date(today) - dur(7 days) SORT file.mtime DESC LIMIT 10').length, rows.length);
+  assert.deepEqual(got('TABLE WITHOUT ID file.name, round(100 * length(filter(file.tasks, (t) => t.completed)) / length(file.tasks)) + "%" FROM "Boats" WHERE file.tasks'), [['Marten', '33%'], ['Petrel', '0%']]);
+  assert.deepEqual(got('TABLE WITHOUT ID t.text AS Task, file.link FROM "Boats" FLATTEN file.tasks AS t WHERE !t.completed AND contains(t.text, "the") SORT t.text'), [['Ask [[Mara]] about the rope [due:: 2026-03-20]', 'Marten'], ['Find the second oar', 'Petrel'], ['Paint the name', 'Petrel'], ['Tar the hull 📅 2026-04-02', 'Marten']]);
+  assert.deepEqual(got('LIST WITHOUT ID "**" + file.name + "**, " + dateformat(file.ctime, "yyyy") FROM "Mara"'), [[null, `**Mara**, ${new Date().getFullYear()}`]]);
+  assert.deepEqual(names('LIST FROM "Boats" WHERE file.name != this.file.name AND !contains(file.path, "Old") AND typeof(date-seen) = "date"'), ['Marten', 'Petrel', 'Wren']);
 });
 await check('what is worked out', () => {
   for (const [what, want] of [
