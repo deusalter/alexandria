@@ -73,13 +73,13 @@ async function afresh() {
   }
   drawing = false;
 }
-/** A change of a note, or of another file among them (a canvas). */
+/** A change of a note, or of another file among them (a canvas); without a name when some news was missed. */
 export const ofNotes = c => c.kind === 'note-doc' || c.kind === 'note-file';
 on('elsewhere', ({ changes, own }) => {
   const notes = changes && changes.filter(ofNotes);
   if (notes && !notes.length) return;
   const P = openPage;
-  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
+  if (P?.path && (!notes || notes.some(c => !c.relPath || c.relPath === P.path))) P.follow?.(); // also after your own save: what another wrote right after it is told of as yours
   if (own) return;
   clearTimeout(heard);
   heard = setTimeout(afresh, 300); // many files may change at once
@@ -586,9 +586,16 @@ export async function contents(P) {
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
   // As many as you had come to: you may be back from one of them, or something in the folder has changed.
-  const from = Array.from({ length: Math.ceil((come.get(P.folder) || 1) / PART) }, (_, i) => i * PART),
-    part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset });
-  const [at, ...parts] = await Promise.all([level(P.folder).catch(() => null), ...from.map(offset => part(offset).catch(() => ({ notes: [] })))]);
+  const part = offset => ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: PART, offset }),
+    parts = [];
+  let at;
+  // Asked again when you press "more" while this is on its way.
+  for (let need; (need = Math.ceil((come.get(P.folder) || 1) / PART) - parts.length) > 0; ) {
+    const from = Array.from({ length: need }, (_, i) => (parts.length + i) * PART),
+      [there, ...next] = await Promise.all([level(P.folder).catch(() => null), ...from.map(offset => part(offset).catch(() => ({ notes: [] })))]);
+    at = there;
+    parts.push(...next);
+  }
   const deep = { notes: parts.flatMap(p => p.notes), total: parts[0].total };
   if (!P.page.isConnected) return;
   if (!at || !at.trail.length) {
@@ -636,9 +643,17 @@ export async function contents(P) {
         }),
       left > 0 && notes.length
         ? b(`${left.toLocaleString()} more`, async e => {
-            const button = e.currentTarget;
+            const button = e.currentTarget,
+              had = asked;
+            come.set(P.folder, had + 1); // it counts from now on, also for a page that is being drawn afresh
             try {
-              const some = rows(await part(asked));
+              const next = await part(had);
+              if (!button.isConnected) {
+                // The page was drawn afresh meanwhile, with these on it.
+                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[had]?.focus({ preventScroll: true });
+                return;
+              }
+              const some = rows(next);
               button.replaceWith(...some);
               some[0]?.focus();
             } catch (x) {
