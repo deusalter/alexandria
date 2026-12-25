@@ -81,7 +81,8 @@ export const routes = [
         relPath: query.get('path'),
         ref: query.get('ref'),
       });
-      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path).catch(() => null)) });
+      const last = result.currentExists ? null : result.versions.find((v) => v.source === 'snapshot'); // of a page that is gone, the last day that had it
+      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path, last?.id.replace(/^snap:/, '')).catch(() => null)) });
     },
   },
   {

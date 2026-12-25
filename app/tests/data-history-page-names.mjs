@@ -55,6 +55,7 @@ try {
   await check('a note, and a file of yours in a draft, keep the names of their files', () => { assert.equal(now['memory/notes/Bar/Keepers.md'], null); assert.equal(now['manuscripts/ms-salt/spare.md'], null); });
   await check('one page by itself is called the same, and nothing is written', async () => {
     assert.deepEqual(await nameOfPage(dir, 'notes/w-lights.jsonl'), { name: 'Lights & Lamps', of: null }); assert.equal(await nameOfPage(dir, 'memory/notes/Bar/Keepers.md'), null);
+    assert.deepEqual(await nameOfPage(dir, 'manuscripts/ms-salt/02-ou.md', id), { name: 'Où ?', of: 'Salt and Rope' }, 'one that is gone, as on its last day'); assert.equal(await nameOfPage(dir, 'manuscripts/ms-salt/02-ou.md'), null);
     assert.ok(!fs.existsSync(at('books/w-tides')));
   });
 } finally { fs.rmSync(dir, { recursive: true, force: true }); }
