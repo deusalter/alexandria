@@ -4,7 +4,7 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { h, quoted } from '../js/dom.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
 import { opened } from '../studio/caret.js';
 
@@ -14,7 +14,7 @@ const plain = (s) => s.normalize('NFC').replace(/[‘’‛]/g, "'").replace(/[�
 // Leaving words out with an ellipsis, and putting your own in square brackets, are fair in a quotation.
 export function fair(yours, book) {
   const all = plain(book).toLowerCase(); let at = 0, any = false;
-  for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:.]+|[\s,;:.]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
+  for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:."]+|[\s,;:."]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
   return any;
 }
 // The book's words, in runs: [words, whether yours lack them].
@@ -30,6 +30,8 @@ export function fitted(yours, book) {
 }
 // The quotation mark that belongs to a closing one: what is quoted may have quotations of its own.
 function opening(text, close) { for (let i = close, deep = 0; i >= 0; i--) { if (text[i] === '”') deep++; else if (text[i] === '“' && !--deep) return i; } return text.lastIndexOf('“', close); }
+// Your full stop behind the citation is the sentence's: the words need none before it.
+const STOPPED = /^[^\n]*\[[^\]]*@[^\]]*\][.,;:!?]\s*(<!--.*)?$/;
 // Your word on where they are from, below them or behind them: “— Thoreau”, “(Walden, 3)”.
 const CREDIT = [/^(?:[—–]|--)\s*\S/, /^\([^()]*\)[.,;:]?$/], BEHIND = /(?<=\S)\s+\([^()]*\)[.,;:]?$/;
 // Where the quoted words before a mark stand: the lines of a block quotation, or what is between the last quotation marks.
@@ -41,7 +43,7 @@ export function wordsBefore(state, m) {
     // A last line of that kind is the book's own when the book ends with one and yours has no more of them.
     const book = (m.book || '').trim().split(/\s*\n\s*/), theirs = book.at(-1), more = (kind) => { let k = 0; for (let n = first; n <= last; n++) if (kind.test(bare(n))) k++; return k > book.filter((l) => kind.test(l)).length; };
     for (blank(); last > first; blank()) { const kind = CREDIT.find((k) => k.test(bare())); if (!kind || (kind.test(theirs) && !more(kind))) break; last--; }
-    const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text), said = end.text.slice(0, cite.index), behind = !/\)[.,;:!?”"]*$/.test(theirs) && BEHIND.exec(said.replace(/^\s*>\s?/, '')); return { from: state.doc.line(first).from, to: end.from + cite.index - (behind ? behind[0].length : 0), block: true };
+    const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\][.,;:!?]?)?\s*(<!--.*)?$/.exec(end.text), said = end.text.slice(0, cite.index).replace(/^\s*>\s?/, ''), shut = /\)[.,;:!?”"]*$/, own = BEHIND.exec(said), behind = own && (!shut.test(theirs) || shut.test(said.slice(0, own.index))) ? own : null; return { from: state.doc.line(first).from, to: end.from + cite.index - (behind ? behind[0].length : 0), block: true };
   }
   const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? opening(before, close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
 }
@@ -93,7 +95,7 @@ export function makeQuoting(room) {
     if (now !== drew) { drew = now; words.replaceChildren(...unlike(mine, m.book).flatMap(([t, new_], i) => [i ? ' ' : '', new_ ? h('mark', null, t) : t])); acts.replaceChildren(act('Read', () => read(on)), act('Put right', () => right(on))); } if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; place(view);   // seen once it is in its place
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
-  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const book = fitted(view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), m.book), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
+  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const yours = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), stop = w.block && !/[.,]$/.test(yours) && STOPPED.test(view.state.sliceDoc(w.to, view.state.doc.lineAt(w.to).to)), book = fitted(yours, m.book).replace(stop ? /[.,]$/ : /$^/, ''), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
   function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m); }
 
   // ---- taking one in ----
@@ -106,9 +108,9 @@ export function makeQuoting(room) {
     } catch (e) { return room.say('It could not be quoted. ' + e.message); }
     const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
     let at = state.selection.main.to, gap = '', insert; if (at < s.body) ({ at, gap } = opened(state, s)); const cite = `[@${key}]${mark}`;
-    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + '\n> ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+    if (long) { gap = ''; at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.trimEnd().split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + ' ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
     else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
-    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
+    view.dispatch({ changes: { from: at, insert: insert + gap }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.announce?.(`Quoted from ${work.title}: ${quoted(text)}`); room.taken?.(); ask(0);
   }
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
   // Whose words the caret stands in, or just after.

@@ -3,7 +3,7 @@ import { api, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
-import { go, redraw } from '../router.js';
+import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -310,8 +310,16 @@ function arrived(at, report) {
   at.report = report;
   forget();
   emit('archive:changed', { changes: [] });
-  refresh().catch(e => console.error(e));
+  const known = refresh().catch(e => console.error(e));
   again();
+  known.then(lead);
+}
+/** What has just come has its place a moment later, when the archive was read again: then its name leads there. */
+function lead() {
+  for (const n of document.querySelectorAll('.mv-report [data-ref]')) {
+    const href = hrefFor(n.dataset.ref);
+    if (href) n.replaceWith(h('a', { href }, n.textContent));
+  }
 }
 /** A copy goes on while the page is away: it is shown again, and says true when there was one. */
 async function underWay(at) {
@@ -391,6 +399,11 @@ function report(page) {
         )
       : null;
   const from = (x, why) => [h('span', null, x.path), why ? h('i', null, why) : null];
+  /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
+  const closed = x => {
+    const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
+    return href ? h('a', { href }, x.path) : h('span', { 'data-ref': x.ref }, x.path);
+  };
   page.append(
     h(
       'div',
@@ -430,6 +443,9 @@ function report(page) {
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
         isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
       ),
+      R.staysPrivate?.every(x => isNote('memory/notes/' + x.path))
+        ? some('note stays private', 'notes stay private', R.staysPrivate, closed)
+        : some('file stays private', 'files stay private', R.staysPrivate, closed),
       some('file is a sync program’s copy of another one', 'files are sync programs’ copies of other ones', R.syncCopies, x => from(x, last(x.of))),
       // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
       some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),

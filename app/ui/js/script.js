@@ -2,7 +2,7 @@
 // not the paragraph's own words are stepped over: notes to self, footnote marks, citations, addresses, code, tags,
 // the box of a task, pictures, and where a link leads when it says something else.
 const RTL = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\u200F\u061C]/u;
-const FIRST = /<!--[\s\S]*?-->|<\/?[a-z][^<>]*>|\[\^[^\]\s]+\]|\[![\w-]+\]|\[x\]\s|!\[\[[^\]]*\]\]|\[\[[^\]|]*\||!\[[^\]]*\]\([^()\s]*\)|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)|&#?\w+;|(?<![\p{L}\p{N}_&/])#([\p{L}\p{N}_/-]+)|\[(?:[^[\]]*?\s)?-?@[^[\]]+\]|(?<=\])\([^()\s]*\)|(?:https?:\/\/|www\.)\S+|`[^`]*`|([\p{L}\u200E\u200F\u061C])/giu;
+const FIRST = /<!--[\s\S]*?-->|<\/?[a-z][^<>]*>|\[\^[^\]\s]+\]|\[![^\]\n]+\]|\[x\]\s|!\[\[[^\]]*\]\]|\[\[[^\]|]*\||!\[[^\]]*\]\([^()\s]*\)|\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)|&#?\w+;|(?<![\p{L}\p{N}_&/])#([\p{L}\p{N}_/-]+)|\[(?:[^[\]]*?\s)?-?@[^[\]]+\]|(?<=\])\([^()\s]*\)|(?:https?:\/\/|www\.)\S+|`[^`]*`|([\p{L}\u200E\u200F\u061C])/giu;
 const way = (letter) => (RTL.test(letter) ? 'rtl' : 'ltr');
 
 /** 'rtl', 'ltr', or `was` when there is no letter to tell by (nothing yet, a number, a row of dashes). A row of tags

@@ -14,10 +14,11 @@ html[data-theme=zwischenraum] {
   --text-size: 20px; --leading: 1.58; --measure: 68ch; --title-size: 62px;
   --dur: 500ms; --ease: cubic-bezier(.4, 0, .2, 1);
   --red-dark: #e5684d; --red-light: #9e2a16;
+  --accent-ink: color-mix(in oklab, var(--accent) 80%, currentColor); /* darker among the words on a print, lighter among those on the hessian */
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
-  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark);
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -70,6 +71,7 @@ html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /*
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
 html[data-theme=zwischenraum] mark.hl.k-objection { text-decoration-color: var(--accent); text-decoration-style: wavy; }
+html[data-theme=zwischenraum] mark.hl.lit { text-decoration-color: var(--p-you); text-decoration-thickness: 2px; }
 html[data-theme=zwischenraum] .text-title { font-family: "Instrument Serif"; font-size: 60px; }
 html[data-theme=zwischenraum] .running { font-size: 10.5px; }
 html[data-theme=zwischenraum] .fnref, html[data-theme=zwischenraum] .fnmark { color: var(--red-light); }
@@ -224,31 +226,10 @@ html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry::after {
   background: radial-gradient(circle at 35% 35%, #f5e5c4, #a48a5b 72%, #4a3d28);
 }
 
-/* agents' memory: a negative film plate on a cool backlit darkroom sleeve/grid — unmistakable against Your memory's warm pinned print, day and night */
-html[data-theme=zwischenraum] .page.agents {
-  --am-bg: #080a10; --am-pane: #0a0d16; --am-grid: rgba(194, 184, 212, .065);
-  --am-glow: rgba(162, 152, 212, .16); --am-accent: var(--p-claude); --am-rule: #25283a;
-  background-color: var(--am-bg);
-}
-html[data-theme=zwischenraum] .page.agents[data-agent=codex] {
-  --am-bg: #050b0e; --am-pane: #061015; --am-grid: rgba(159, 198, 214, .065);
-  --am-glow: rgba(114, 184, 210, .16); --am-accent: var(--p-codex); --am-rule: #1c323c;
-}
-html[data-theme=zwischenraum] .page.agents[data-agent=antigravity] {
-  --am-bg: #0b0a0c; --am-pane: #0d0d11; --am-grid: rgba(224, 203, 146, .06);
-  --am-glow: rgba(214, 182, 108, .14); --am-accent: var(--p-antigravity); --am-rule: #342f26;
-}
-html[data-theme=zwischenraum] .page.agents .where {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--am-accent) 7%, transparent), transparent);
-}
-html[data-theme=zwischenraum] .page.agents .place-title { color: color-mix(in srgb, var(--am-accent) 28%, #eef0f5); }
-/* your reply beside an agent's film plate: a small slip of your paper pinned on the cloth, never clipped */
-/* keep .am-you wholly inside the pane from 1501px up, without clipping at 1600px */
 
 /* discoveries */
 html[data-theme=zwischenraum] .disc { background: var(--leaf); padding: 34px 40px; box-shadow: 0 0 0 10px #d5ccb8; }
 html[data-theme=zwischenraum][data-light=night] .disc { box-shadow: 0 0 0 10px #2a2927; }
-html[data-theme=zwischenraum] .agents .scroller { color: #d8d5cb; }
 html[data-theme=zwischenraum] .verdicts .vb { color: var(--ink); border-color: var(--ink-soft); }
 html[data-theme=zwischenraum] .verdicts .vb .k { color: var(--red-light); }
 html[data-theme=zwischenraum][data-light=night] .verdicts .vb .k { color: var(--red-dark); }

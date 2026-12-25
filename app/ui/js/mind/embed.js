@@ -2,16 +2,19 @@
    Transcluded notes are read-only and never rewrite their source file. */
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, isNote, ofNotes, stem, toNote } from './folders.js';
-import { blocksOf, draw } from './markdown.js';
+import { dayAt, longDate, plain as asDay, toDay, wordsOf } from './daybook.js';
+import { ask, called, isNote, ofNotes, stem, toNote } from './folders.js';
+import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
+import { blocksOf, CALL, draw, fenceIn, headOf, linksByName, shuts } from './markdown.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
+const CANVAS = /\.canvas$/i;
+const BASE = /\.base$/i;
 const MAX_DEPTH = 4;
 const SIZE_RE = /^(\d+)(?:x(\d+))?$/i;
-const PDF_PAGE_RE = /^page=(\d+)$/i;
+const PDF_PLACE_RE = /^(?:page|height)=\d+(?:&\w+=[^&]*)*$/i;
 const ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
-const HEAD_RE = /^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
 
 const noteCache = new Map(); // resolvedPath -> Promise<note>
 /** What is shown of another note is read again, on the page too. (canvas.js: its cards that are notes) */
@@ -56,9 +59,9 @@ function headsOf(src, blocks, above = []) {
   const heads = [];
   const over = above.map(name => ({ startLevel: 0, name }));
   blocks.forEach((b, i) => {
-    const m = b.kind === 'head' && HEAD_RE.exec(src.slice(b.start, b.end).replace(/\r/g, ''));
-    if (!m) return;
-    const head = { startIdx: i, startLevel: m[1].length, name: m[2] };
+    if (b.kind !== 'head') return;
+    const { level, words } = headOf(b, src),
+      head = { startIdx: i, startLevel: level, name: words };
     while (over.length && over.at(-1).startLevel >= head.startLevel) over.pop();
     head.path = [...over.map(x => x.name), head.name];
     over.push(head);
@@ -69,19 +72,20 @@ function headsOf(src, blocks, above = []) {
 
 /** The heading that a path means (`Section` or `Parent#Child`). Headings in between can be left out, and a # may be part of a name. */
 function headingAt(heads, query) {
-  const parts = String(query || '')
-    .split('#')
-    .filter(p => normalizeHeading(p));
+  const all = String(query || '').split('#'),
+    parts = all.filter(p => normalizeHeading(p));
   if (!parts.length) return null;
+  // Two # together, or one at the end, stand first of all for a name that ends in one: C#.
+  const ends = all.reduce((to, p) => (normalizeHeading(p) ? [...to, p] : to.length ? [...to.slice(0, -1), to.at(-1) + '#'] : to), []);
 
   const same = (a, b) => normalizeHeading(a) === normalizeHeading(b);
   const alike = (a, b) => withoutHash(a) === withoutHash(b);
   // The last name takes the last part, or several when it has a # itself; what is left is for the names above it.
-  const leads = eq => {
+  const leads = (eq, parts) => {
     const to = (path, rest) => rest.some((_, k) => eq(path.at(-1), rest.slice(k).join('#')) && (!k || path.some((_, i) => i && to(path.slice(0, i), rest.slice(0, k)))));
     return head => to(head.path, parts);
   };
-  return heads.find(head => same(head.name, query)) || heads.find(leads(same)) || heads.find(leads(alike)) || null;
+  return heads.find(head => same(head.name, query)) || heads.find(leads(same, ends)) || heads.find(leads(same, parts)) || heads.find(leads(alike, parts)) || null;
 }
 
 /** What stands in a quotation or a callout, without its marks and its title. */
@@ -90,7 +94,7 @@ const quoted = raw =>
     .split(/\r?\n/)
     .map(l => l.replace(/^ {0,3}> ?/, ''))
     .join('\n')
-    .replace(/^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/, '');
+    .replace(CALL, '');
 
 /** The names over a block. */
 const over = (heads, i, above) => heads.filter(x => x.startIdx < i).at(-1)?.path || above;
@@ -112,10 +116,7 @@ export function extractHeadingSlice(src, headingQuery, above = []) {
   let endIdx = blocks.length;
   for (let i = startIdx + 1; i < blocks.length; i++) {
     const b = blocks[i];
-    if (b.kind !== 'head') continue;
-    const text = src.slice(b.start, b.end).replace(/\r/g, '');
-    const m = HEAD_RE.exec(text);
-    if (m && m[1].length <= startLevel) {
+    if (b.kind === 'head' && headOf(b, src).level <= startLevel) {
       endIdx = i;
       break;
     }
@@ -134,6 +135,19 @@ function idMarks(blockId) {
   const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return { tailRe: new RegExp(`(?:^|[ \\t])\\^${escaped}[ \\t]*$`), standaloneRe: new RegExp(`^[ \\t]*\\^${escaped}[ \\t]*$`) };
 }
+
+/** Which of these lines begin an item of the list, and not a line of code in one. */
+function itemLines(lines) {
+  let shut = -1;
+  return lines.map((l, i) => {
+    if (i <= shut) return false;
+    const fence = fenceIn(l);
+    if (fence) shut = lines.findIndex((x, k) => k > i && shuts(x, fence));
+    return ITEM_RE.test(l);
+  });
+}
+/** The items of a drawn list, without those of a list in a quotation in it. */
+const itemsOf = list => [...list.querySelectorAll('li')].filter(x => !list.contains(x.closest('blockquote, .md-embed')));
 
 /** Where the words of a drawn quotation or callout stand. */
 const roomOf = el => el.querySelector(':scope > .md-call-body') || el;
@@ -165,7 +179,7 @@ export function placeIn(el, src, at) {
     const lines = src.slice(blocks[i].start, blocks[i].end).split(/\r?\n/),
       k = lines.findIndex(l => marks.tailRe.test(l));
     if (k < 0) continue;
-    if (blocks[i].kind === 'list') return el.children[i].querySelectorAll('li')[lines.slice(0, k + 1).filter(l => ITEM_RE.test(l)).length - 1] || el.children[i];
+    if (blocks[i].kind === 'list') return itemsOf(el.children[i])[itemLines(lines.slice(0, k + 1)).filter(Boolean).length - 1] || el.children[i];
     if (blocks[i].kind === 'quote') {
       // one callout in another: the inner one is meant, also when the mark stands on a line of its own after it
       const inner = quoted(src.slice(blocks[i].start, blocks[i].end)),
@@ -200,11 +214,22 @@ export function extractBlockSlice(src, blockId) {
       if (idx >= 0) {
         const baseIndent = (lines[idx].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
         const picked = [lines[idx]];
+        let code = fenceIn(lines[idx]);
+        if (code && !lines.slice(idx + 1).some(l => shuts(l, code))) code = null;
         for (let k = idx + 1; k < lines.length; k++) {
-          if (!lines[k].trim()) break;
-          const ind = (lines[k].match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
-          if (ind > baseIndent) picked.push(lines[k]);
-          else break;
+          // Code in it goes on to its end, however far its lines are set in.
+          if (code) {
+            if (shuts(lines[k], code)) code = null;
+            picked.push(lines[k]);
+            continue;
+          }
+          // An empty line belongs to it when what comes after it does.
+          const next = lines.slice(k).find(l => l.trim()) || '',
+            ind = (next.match(/^(\s*)/)?.[1] || '').replaceAll('\t', '    ').length;
+          if (ind <= baseIndent) break;
+          picked.push(lines[k]);
+          const fence = fenceIn(lines[k]);
+          if (fence && lines.slice(k + 1).some(l => shuts(l, fence))) code = fence;
         }
         return picked.join('\n');
       }
@@ -225,34 +250,60 @@ export function parseEmbedTarget(rawTarget, explicitAlt) {
   const filePart = (hashIdx >= 0 ? targetPart.slice(0, hashIdx) : targetPart).trim();
   const subpath = hashIdx >= 0 ? targetPart.slice(hashIdx + 1).trim() : '';
 
-  const sizeMatch = pipeSuffix ? SIZE_RE.exec(pipeSuffix) : null;
+  // The size is the last of what stands after a line, or all there is: `harbour|140`, `140x60`.
+  const said = String(explicitAlt || pipeSuffix).split('|'),
+    sizeMatch = SIZE_RE.exec(said.at(-1).trim());
+  if (sizeMatch) said.pop();
   const width = sizeMatch ? parseInt(sizeMatch[1], 10) : null;
   const height = sizeMatch && sizeMatch[2] ? parseInt(sizeMatch[2], 10) : null;
-  const alt = explicitAlt || (!sizeMatch && pipeSuffix ? pipeSuffix : '');
+  const alt = said.join('|').trim();
 
   let heading = '';
   let blockId = '';
-  let pdfPage = null;
+  let pdfPage = null,
+    pdfHeight = null;
   if (subpath) {
     if (subpath.startsWith('^')) blockId = subpath.slice(1).trim();
     else {
-      const pm = PDF_PAGE_RE.exec(subpath);
-      if (pm) pdfPage = parseInt(pm[1], 10);
+      const place = PDF_PLACE_RE.test(subpath) ? new URLSearchParams(subpath.toLowerCase()) : null;
+      if (place) (pdfPage = parseInt(place.get('page'), 10) || null), (pdfHeight = parseInt(place.get('height'), 10) || null);
       else heading = subpath;
     }
   }
 
-  return { raw: rawTarget, targetPart, filePart, subpath, heading, blockId, pdfPage, width, height, alt };
+  return { raw: rawTarget, targetPart, filePart, subpath, heading, blockId, pdfPage, pdfHeight, width, height, alt };
 }
 
 function makePicture(path, { alt = '', width = null, height = null } = {}) {
   const attrs = { alt };
   if (width) attrs.width = width;
   if (height) attrs.height = height;
-  if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain' };
+  if (width && height) attrs.style = { width: width + 'px', height: height + 'px', objectFit: 'contain', objectPosition: 'left' };
   const img = h('img', attrs);
   window.__alexandriaLoadImage(img, rawUrl(path));
   return img;
+}
+
+const pictureOf = (path, size) => h('span', { class: 'md-embed', 'data-kind': 'image' }, makePicture(path, size));
+
+/* A picture in the daybook is asked for when its place comes on the page: years of days are drawn at once. */
+let near = null;
+/** What a day of the daybook shows of another file: a picture itself, anything else as a link. */
+export function inDay(target, alt, link) {
+  const parsed = parseEmbedTarget(target, alt);
+  if (/^[a-z]+:/i.test(parsed.targetPart) || !parsed.filePart) return h('span', null, parsed.alt || parsed.targetPart);
+  if (!PICTURE.test(parsed.filePart)) return link(parsed.targetPart, parsed.alt || parsed.targetPart.split('/').pop().replace(/#\^?/, ' › '));
+  const el = h('span', { class: 'md-embed', 'data-kind': 'image' }, parsed.alt || parsed.filePart);
+  el.come = () =>
+    ask('/api/notes/resolve', { target: plain(parsed.filePart).replace(/^(\.\.?\/)+/, '') }).then(
+      x => PICTURE.test(x?.resolvedPath || '') && el.replaceChildren(makePicture(x.resolvedPath, parsed)),
+      () => {},
+    );
+  near ||= new IntersectionObserver(seen => {
+    for (const x of seen) if (x.isIntersecting) near.unobserve(x.target), x.target.come();
+  });
+  near.observe(el);
+  return el;
 }
 
 /** A box in what is only shown here cannot be ticked, and says so. */
@@ -269,19 +320,13 @@ const plain = s => {
   }
 };
 
-/** The links of a note. [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written, unless ./Beds.md and Beds lead to two. */
+/** The links of a note. [[Beds]] and Beds.md#Soil are one note, however the link is written; ./Beds.md is the one in the same folder, and can be another. */
 export function linksOf(links) {
   const found = new Map(),
-    written = t => plain(t).split('#')[0].replace(/\.md$/i, ''),
-    named = t => written(t).replace(/^\.\//, '');
-  const learn = all => {
-    for (const l of all || []) {
-      found.set(written(l.target), l);
-      if (!found.get(named(l.target))?.resolvedPath) found.set(named(l.target), l);
-    }
-  };
+    written = t => plain(t).split('#')[0].replace(/\.md$/i, '');
+  const learn = all => (all || []).forEach(l => found.set(written(l.target), l));
   learn(links);
-  return { learn, find: t => found.get(written(t)) || found.get(named(t)) };
+  return { learn, find: t => found.get(written(t)) };
 }
 
 /** Render a block list read-only inside an embed container. */
@@ -289,9 +334,8 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   const cleanSrc = src.replace(/\r\n/g, '\n');
   let blocks = blocksOf(cleanSrc).filter(b => b.kind !== 'front');
   if (skipLeadingTitle && blocks[0]?.kind === 'head') {
-    const firstText = cleanSrc.slice(blocks[0].start, blocks[0].end);
-    const m = HEAD_RE.exec(firstText);
-    if (m && m[1].length === 1 && normalizeHeading(m[2]) === normalizeHeading(skipLeadingTitle)) {
+    const { level, words } = headOf(blocks[0], cleanSrc);
+    if (level === 1 && normalizeHeading(words) === normalizeHeading(skipLeadingTitle)) {
       blocks = blocks.slice(1);
     }
   }
@@ -301,6 +345,8 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
 
   const innerCtx = {
     ...baseCtx,
+    links: linksByName(noteData?.content || cleanSrc),
+    base: text => writtenBase(text, basePath, innerCtx),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
       const l = known.find(target);
@@ -333,6 +379,43 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
+/** A base written into a note itself, between two fences. */
+export function writtenBase(text, self, ctx) {
+  const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
+  import('./base.js').then(m => {
+    const el = m.base(text, { self, ctx });
+    wrap.append(el);
+    wrap.again = el.again;
+  });
+  return wrap;
+}
+
+/** A day of the daybook in a note: ![[2026-12-22]], or a part of it. */
+function ofDay(parsed) {
+  const day = dayAt(parsed.filePart),
+    kind = parsed.blockId ? 'block' : parsed.heading ? 'heading' : 'note',
+    body = h('div', { class: 'md-embed-body' }),
+    wrap = h(
+      'div',
+      { class: 'md-embed', 'data-kind': kind },
+      h('a', { class: 'md-embed-from wl', href: toDay(day) }, parsed.alt || [longDate(day.date), parsed.heading].filter(Boolean).join(' › ')),
+      body,
+    );
+  let shown = null;
+  wrap.again = () => {
+    const now = dayAt(parsed.filePart),
+      all = now ? wordsOf(now) : '',
+      said = (parsed.heading ? extractHeadingSlice(all, parsed.heading) : parsed.blockId ? extractBlockSlice(all, parsed.blockId) : all) || '';
+    if (said === shown) return;
+    shown = said;
+    body.replaceChildren(...onlyShown(blocksOf(said).map(b => draw(b, said, asDay))));
+    if (body.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])'))
+      import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
+  };
+  wrap.again();
+  return wrap;
+}
+
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
 export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
@@ -342,7 +425,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   // Resolve target path (including self-embeds like ![[#Heading]] or ![[#^block]])
-  let resolvedPath = null;
+  let resolvedPath = null,
+    known = false;
   if (!parsed.filePart && parsed.subpath && currentPath) {
     resolvedPath = currentPath;
   } else {
@@ -356,10 +440,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       resolveLocal(parsed.filePart || parsed.targetPart) ||
       null;
     resolvedPath = match?.resolvedPath || null;
+    known = !!match;
   }
 
+  if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
   if (!resolvedPath) {
-    return h(
+    const lost = h(
       'span',
       {
         class: 'md-embed wl new',
@@ -369,21 +455,24 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
+    // A picture or another file that the note's own links do not name: it was written a moment ago.
+    if (/\.\w{2,6}$/.test(parsed.filePart))
+      ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
+        x => x?.resolvedPath && lost.isConnected && lost.replaceWith(renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })),
+        () => {},
+      );
+    return lost;
   }
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return h(
-      'span',
-      { class: 'md-embed', 'data-kind': 'image' },
-      makePicture(resolvedPath, { alt: parsed.alt, width: parsed.width, height: parsed.height }),
-    );
+    return pictureOf(resolvedPath, parsed);
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)
   if (PDF.test(resolvedPath)) {
     const title = parsed.alt || (parsed.pdfPage ? `${stem(resolvedPath)} · p. ${parsed.pdfPage}` : stem(resolvedPath));
-    const body = h('div', { class: 'md-embed-body' });
+    const body = h('div', { class: 'md-embed-body', style: parsed.pdfHeight ? { maxHeight: parsed.pdfHeight + 'px' } : null });
     const wrap = h(
       'div',
       { class: 'md-embed', 'data-kind': 'pdf' },
@@ -474,10 +563,52 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
     return wrap;
   }
 
-  // Other attachment types (audio, csv, canvas, etc.): clean link inside `.md-embed`
+  const named = body => h('div', { class: 'md-embed', 'data-kind': 'shown' }, h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)), body);
+  if (SOUND.test(resolvedPath) || FILM.test(resolvedPath)) return named(player(rawUrl(resolvedPath), resolvedPath, P?.stop));
+
+  // A list of values, and a canvas. Both are read again when their file changes.
+  if (VALUES.test(resolvedPath) || CANVAS.test(resolvedPath)) {
+    const body = h('div', { class: 'md-embed-body' }),
+      wrap = named(body),
+      put = el => body.replaceChildren(el || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
+    let turn = 0;
+    wrap.again = async () => {
+      const mine = ++turn;
+      try {
+        const got = await fetch(rawUrl(resolvedPath));
+        if (!got.ok) throw new Error();
+        const text = await got.text(),
+          el = VALUES.test(resolvedPath) ? tableOf(text, stem(resolvedPath)) : (await import('./canvas-still.js')).canvasStill(P, resolvedPath, text, path => makePicture(path));
+        if (mine === turn) put(el);
+      } catch {
+        if (mine === turn) put(null);
+      }
+    };
+    wrap.again();
+    return wrap;
+  }
+
+  if (BASE.test(resolvedPath)) {
+    const body = h('div', { class: 'md-embed-body' }),
+      wrap = named(body);
+    let turn = 0,
+      shown = null; // it keeps the view you look at when it is read again
+    wrap.again = async () => {
+      const mine = ++turn,
+        [text, { base }] = await Promise.all([fetch(rawUrl(resolvedPath)).then(got => (got.ok ? got.text() : null)).catch(() => null), import('./base.js')]);
+      if (mine !== turn) return;
+      if (text !== null && shown) return shown.again(text);
+      shown = text === null ? null : base(text, { view: parsed.heading || null, self: currentPath, ctx: baseCtx });
+      body.replaceChildren(shown || h('p', { class: 'md-embed-lost' }, 'This file could not be read.'));
+    };
+    wrap.again();
+    return wrap;
+  }
+
+  // Any other file: its name leads to it.
   return h(
     'span',
     { class: 'md-embed', 'data-kind': 'file' },
-    h('a', { class: 'md-embed-from wl embed', href: toNote(resolvedPath) }, parsed.alt || stem(resolvedPath)),
+    h('a', { class: 'md-embed-from wl embed', href: toNote(resolvedPath) }, parsed.alt || called(resolvedPath)),
   );
 }

@@ -80,6 +80,7 @@ export function graphCard(stage, tell, opts = {}) {
         t.dataset.size = size;
         if (t.scrollWidth <= t.clientWidth) break;
       }
+    if (document.fonts.status === 'loading') document.fonts.ready.then(fit);
   };
   new ResizeObserver(fit).observe(card);
   let over = null,
@@ -398,7 +399,8 @@ export function graphFind(foot, tell) {
     focus: () => box.focus(),
     found(m) {
       if (m.text !== q || !q) return;
-      const had = rows.length || list.hidden;
+      const had = rows.length || list.hidden,
+        at = rows[[...list.querySelectorAll('button')].indexOf(document.activeElement)]; // the keyboard is on it already
       rows = m.nodes;
       const shown = rows.slice(0, 9);
       if (had && !shown.length) announce('Nothing by that name');
@@ -419,6 +421,7 @@ export function graphFind(foot, tell) {
           : [h('li', { class: 'gc-kind' }, 'Nothing by that name')]),
       );
       list.hidden = false;
+      if (at) (list.querySelectorAll('button')[shown.findIndex(n => n.id === at.id)] || box).focus();
     },
     /** Puts the drawing back as it was. True if there was anything to put back. */
     close() {
