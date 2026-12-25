@@ -1025,6 +1025,17 @@ async function syncCacheAfterWrite(
   }
 }
 
+/** The file of a source is another now, or gone. When it was not written here, all of them are read again with the next question; so they are without a name, when nobody knows which files changed. */
+export async function sourceFileChanged(archiveDir, fileName = null) {
+  if (fileName === null) return void bumpArchiveGeneration(archiveDir);
+  const cache = SOURCE_CACHE.get(archiveGenKey(archiveDir));
+  if (!cache || cache.fullDirty || !/^[^/]+\.json$/i.test(fileName)) return;
+  const id = fileName.slice(0, -'.json'.length).toLowerCase();
+  const st = await safeStatPath(safeResolve(cache.dir, fileName)).catch(() => null);
+  const held = cache.byDiskId.get(id) || cache.unreadableFiles.get(id);
+  if (held?.mtimeMs !== st?.mtimeMs || held?.size !== st?.size) bumpArchiveGeneration(archiveDir);
+}
+
 function queryCacheEntries(cache, filter = {}) {
   const hasQuery = Boolean(filter.q && String(filter.q).trim());
   const needle = hasQuery ? foldText(filter.q).trim() : '';

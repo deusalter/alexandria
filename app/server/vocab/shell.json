@@ -496,6 +496,27 @@
         }
       }
     },
+    "graph.compose": {
+      "description": "Paint a whole graph as you see fit, with colours, light, form and movement of your own. You are shown the graph next, see what you made and mend it; the painting is kept and put on.",
+      "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
+      "params": {
+        "graph": {
+          "type": "enum", "mustHold": true,
+          "required": false,
+          "values": ["planet", "celestial", "murmuration", "cloisonne", "pixelfield"],
+          "description": "Which graph; the open one if left out."
+        },
+        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." },
+        "change": { "type": "boolean", "required": false, "description": "True when they want the painting the graph has on changed (warmer, calmer, larger names) and not another one." }
+      }
+    },
+    "graph.wear": {
+      "description": "Put one of the kept paintings (State, pictures) on the graph, or take it off.",
+      "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
+      "params": {
+        "id": { "type": "string", "required": true, "nonEmpty": true, "description": "The id of a kept painting, or 'none' to take it off." }
+      }
+    },
     "view.keep": {
       "description": "Save the currently active shell arrangement as a named view.",
       "targets": {
@@ -890,10 +911,10 @@
         "question": {
           "type": "object",
           "strictFields": true,
-          "description": "One question of your own, about something particular in what they read or write, that only they can answer. It gives away nothing they have not read yet.",
+          "description": "One question of your own, about one sentence they wrote or read, which the app sets beside it. It names nothing that is not in that sentence, takes nothing for granted, and gives away nothing they have not read yet. Only where the sentences are numbered for you.",
           "fields": {
             "text": { "type": "string", "required": true, "nonEmpty": true, "maxLength": 200, "description": "One sentence that ends in a question mark." },
-            "about": { "type": "string", "required": true, "nonEmpty": true, "description": "The chapter, paragraph, note or memory it is about: it opens there." }
+            "about": { "type": "string|number", "required": true, "nonEmpty": true, "description": "The number of the sentence it is about: 12, or 12-13 for two that follow one another." }
           }
         }
       }
@@ -1050,10 +1071,8 @@
             "lead": "reading",
             "side": "right",
             "order": ["writing", "question"],
-            "question": { "text": "Which of the two would you save from a fire?", "about": "t-book-a-1:2" }
-          },
-          "why": "You stopped in the middle of its best chapter.",
-          "reason": "You stopped in the middle of its best chapter."
+            "question": { "text": "Which of the two would you save from a fire?", "about": "12" }
+          }
         }
       ]
     }
