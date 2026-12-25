@@ -36,6 +36,15 @@ try {
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); assert.equal(await p.locator('.z-strip:visible').count(), 0);
     const q = await open(2, { theme: 'mordant' }); assert.equal(await q.locator('.z-strip').count(), 0); await q.context().close();
   });
+  await runner.check('they come when this theme is put on while the list is open, and again after another', async () => {
+    const q = await open(2, { theme: 'mordant' }), wear = (id) => q.evaluate(async (x) => { (await import('/ui/js/themes.js')).setTheme(x); }, id), seen = (n) => q.waitForFunction((want) => [...document.querySelectorAll('.pp-row.chapter .z-strip')].filter((s) => s.checkVisibility()).length === want, n);
+    if (await q.locator('.pp-row.chapter:visible').count()) { await wear('zwischenraum'); await seen(all.length); await wear('mordant'); await seen(0); await wear('zwischenraum'); await seen(all.length); } else assert.fail('the list is closed'); await q.context().close();
+  });
+  await runner.check('a mark whose paragraph is not known is drawn nowhere', async () => {
+    const made = await p.evaluate(async ([lost, words]) => { const k = await import('/ui/js/theme-kit.js'), own = k.A.annotationsOn, out = []; const { strip } = await import('/ui/themes/zwischenraum/strip.js'); (await import('/ui/js/themes.js')).setTheme('zwischenraum');
+      for (const target of [`${lost}:nowhere`, `${lost}:9999`, undefined]) { k.A.annotationsOn = (id) => (id === lost ? [{ id: 'a-x', target, start: 0, quote: words }] : own.call(k.A, id)); strip(document.querySelector('.reading-host > .page-panel')); out.push([...document.querySelectorAll('.pp-row.chapter')].find((r) => r._place.textId === lost).querySelector('.z-strip').dataset.red); }
+      k.A.annotationsOn = own; return out; }, [textOf(0).id, LINE.slice(0, 13)]); assert.deepEqual(made, ['', '', '']);
+  });
   await p.context().close();
   for (const [width, height, light] of [[1280, 800, 'night'], [1920, 1080, 'day'], [700, 800, 'day']]) await runner.check(`no strip lies on a name or leaves the list, at ${width}×${height}`, async () => {
     const q = await open(1, { width, height, light }); await q.waitForSelector('.z-strip');

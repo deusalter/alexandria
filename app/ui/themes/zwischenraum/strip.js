@@ -4,13 +4,13 @@
 import * as kit from '../../js/theme-kit.js';
 
 const long = (t) => t.chars || (t.words || 0) * 6;
-/** Where in its chapter each of your marks stands, 0 to 1: by the letters before it, or by the number of its paragraph while the words are not here. */
+/** Where in its chapter each of your marks stands, 0 to 1: by the letters before it, or by the number of its paragraph while the words are not here. One whose paragraph is not known has no place. */
 function marks(t) {
   const blocks = t._blocksLoaded === false ? [] : t.blocks || [], size = (b) => (b.text || '').length || 1, all = blocks.reduce((n, b) => n + size(b), 0);
   return (kit.A.annotationsOn(t.id) || []).filter((a) => a.quote || a.note).map((a) => {
     let before = 0; for (const b of blocks) { if (b.id === a.target) return (before + Math.min(size(b), a.start || 0)) / all; before += size(b); }
-    const n = Number(/:(\d+)$/.exec(a.target || '')?.[1]); return n && t.blockCount ? Math.min(1, (n - 0.5) / t.blockCount) : 0;
-  });
+    const n = !blocks.length && Number(/:(\d+)$/.exec(a.target || '')?.[1]); return n && n <= t.blockCount ? (n - 0.5) / t.blockCount : null;
+  }).filter((x) => x != null);
 }
 
 function strips(list) {
@@ -27,10 +27,10 @@ function strips(list) {
   }
 }
 
-const watched = new WeakSet();
+const watched = new WeakMap(); // a list, and what draws its strips
 /** Lays the strips into a panel that has just been opened, and again whenever its list is another. */
 export function strip(panel) {
-  const list = panel.querySelector('.pp-list'); if (!list || watched.has(list)) return; watched.add(list); let wide = 0;
-  const draw = () => { if (kit.state.theme !== 'zwischenraum' || !list.clientWidth) return; wide = list.clientWidth; strips(list); };
+  const list = panel.querySelector('.pp-list'); if (!list) return; if (watched.has(list)) { watched.get(list)(); return; } let wide = 0;
+  const draw = () => { if (kit.state.theme !== 'zwischenraum' || !list.clientWidth) return; wide = list.clientWidth; strips(list); }; watched.set(list, draw);
   new MutationObserver(draw).observe(list, { childList: true }); new ResizeObserver(() => { if (list.clientWidth !== wide) draw(); }).observe(list); draw();
 }
