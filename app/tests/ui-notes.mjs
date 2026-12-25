@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
 import { brokenWords } from './narrow.mjs';
-import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -240,6 +240,7 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    await dressAll(page);
     const broken = await page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];

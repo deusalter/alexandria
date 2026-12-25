@@ -16,6 +16,7 @@ import {
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
+import { agesOf } from './vault-look.mjs';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -23,6 +24,7 @@ export const MAX_SAVED_REPORTS = 50;
 export const READ_CONCURRENCY = 32;
 export const COPY_CONCURRENCY = 16;
 export const STREAM_THRESHOLD_BYTES = 16 * 1024 * 1024;
+export const MAX_TEXT_IMPORT_BYTES = 128 * 1024 * 1024;
 export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -51,6 +53,9 @@ const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
+/** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
+const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
+const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
 const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
@@ -201,11 +206,28 @@ export async function mapConcurrent(items, limit, fn) {
   return results;
 }
 
+export function formatImportFileError(err) {
+  const code = err && typeof err === 'object' ? err.code : null;
+  if (code === 'EBUSY') return 'Could not read this file because another program has it open.';
+  if (code === 'EACCES' || code === 'EPERM') return 'Could not read this file (permission denied).';
+  if (code === 'ENOENT') return 'File could not be found.';
+  if (code === 'EISDIR') return 'Expected a file, but found a folder.';
+  if (code === 'ENOTDIR') return 'A file already has the name of a parent folder.';
+  if (code === 'ERR_FS_FILE_TOO_LARGE') return 'File is too large to read in memory.';
+  if (code === 'ENOSPC') return 'Not enough free disk space.';
+  if (code === 'EMFILE' || code === 'ENFILE') return 'Too many files are open at once.';
+  if (err && typeof err === 'object' && (err.syscall || err.path)) {
+    return code ? `Could not read this file (${code}).` : 'Could not read this file.';
+  }
+  const msg = err && typeof err === 'object' && typeof err.message === 'string' ? err.message : String(err || '');
+  return msg || 'Could not read this file.';
+}
+
 export async function statIfExists(absPath) {
   try {
     return await fsp.lstat(absPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
     throw err;
   }
 }
@@ -215,7 +237,7 @@ export async function hashFileIfExists(absPath) {
   try {
     st = await fsp.lstat(absPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
     throw err;
   }
   if (!st.isFile()) return NON_FILE_HASH_SENTINEL;
@@ -224,6 +246,23 @@ export async function hashFileIfExists(absPath) {
   }
   const buf = await fsp.readFile(absPath);
   return sha256(buf);
+}
+
+/**
+ * Check whether any parent segment of `relPath` inside `rootDir` already exists
+ * as a non-directory (e.g. a regular file with the same name as a vault folder).
+ * Returns the POSIX relative path of the first blocking ancestor, or `null`.
+ */
+export async function findBlockingFileAncestor(rootDir, relPath) {
+  const parts = String(relPath || '').split('/').filter(Boolean);
+  if (parts.length <= 1) return null;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const segAbs = safeResolve(rootDir, ...parts.slice(0, i + 1));
+    const st = await statIfExists(segAbs);
+    if (!st) return null;
+    if (!st.isDirectory()) return parts.slice(0, i + 1).join('/');
+  }
+  return null;
 }
 
 /**
@@ -423,6 +462,7 @@ export async function walkVaultReadOnly(vaultPath) {
           ext,
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs),
+          bornMs: Math.round(st.birthtimeMs || 0),
           isNote: NOTE_EXTS.has(ext),
           isMarkdown: MARKDOWN_EXTS.has(ext),
           kind: classifyExtension(ext),
@@ -598,6 +638,89 @@ export async function writeManifest(archiveDir, manifest) {
 }
 
 /**
+ * Remove Obsidian manifest entries whose archive files were actually removed by
+ * a whole-archive history restore so a later re-import brings those missing files
+ * back, while keeping records for files that still exist (even if rewritten).
+ */
+export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
+  if (!Array.isArray(removedRelPaths) || removedRelPaths.length === 0) return { pruned: 0 };
+  const manifestPath = safeResolve(archiveDir, ...MANIFEST_REL);
+  const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
+  if (!(await statIfExists(manifestPath)) && !(await statIfExists(journalPath))) {
+    return { pruned: 0 };
+  }
+
+  let manifest;
+  try {
+    manifest = await readManifest(archiveDir);
+  } catch {
+    return { pruned: 0 };
+  }
+
+  const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+  const normKey = (rel) => {
+    const clean = String(rel || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
+    return caseInsensitive ? clean.toLowerCase() : clean;
+  };
+  const removed = new Set(removedRelPaths.map(normKey).filter(Boolean));
+  if (removed.size === 0) return { pruned: 0 };
+
+  const isGoneOnDisk = async (rel) => {
+    if (!rel) return false;
+    const parts = String(rel).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    if (parts.length === 0) return false;
+    try {
+      return !(await statIfExists(safeResolve(archiveDir, ...parts)));
+    } catch {
+      return false;
+    }
+  };
+
+  let pruned = 0;
+  let changed = false;
+
+  for (const ve of Object.values(manifest.vaults || {})) {
+    if (!ve || typeof ve !== 'object') continue;
+    if (ve.files && typeof ve.files === 'object') {
+      for (const [relPath, rec] of Object.entries(ve.files)) {
+        if (!rec || typeof rec !== 'object') continue;
+        const destHit = rec.destRelPath && removed.has(normKey(rec.destRelPath)) && (await isGoneOnDisk(rec.destRelPath));
+        const copyHit =
+          rec.lastConflictCopy &&
+          removed.has(normKey(rec.lastConflictCopy)) &&
+          (await isGoneOnDisk(rec.lastConflictCopy));
+        if (destHit || copyHit) {
+          delete ve.files[relPath];
+          if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
+            if (rec.destRelPath) delete ve.datesFromFiles[rec.destRelPath];
+            if (rec.lastConflictCopy) delete ve.datesFromFiles[rec.lastConflictCopy];
+          }
+          pruned += 1;
+          changed = true;
+        }
+      }
+    }
+    if (ve.manuscriptsByFolder && typeof ve.manuscriptsByFolder === 'object') {
+      for (const [folder, msId] of Object.entries(ve.manuscriptsByFolder)) {
+        if (typeof msId !== 'string' || !msId) continue;
+        const metaRel = `manuscripts/${msId}/manuscript.json`;
+        if (!removed.has(normKey(metaRel))) continue;
+        if (await isGoneOnDisk(metaRel)) {
+          delete ve.manuscriptsByFolder[folder];
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if (changed) {
+    await writeManifest(archiveDir, manifest);
+    await clearManifestJournal(archiveDir);
+  }
+  return { pruned };
+}
+
+/**
  * Return saved Obsidian import reports, newest first.
  */
 export async function listObsidianReports(archiveDir) {
@@ -627,6 +750,25 @@ export function extractChapterOrder(file, fmData = null) {
     if (n !== null) return n;
   }
   return null;
+}
+
+const ONLY_CHAPTERS = /^(?:\d{1,3}[\s._-]+)?(?:(?:first|second|third|final|rough)\s+)?(?:chapters?|drafts?|manuscripts?|scenes?|text|kapitel|entwurf|chapitres|cap[ií]tulos|capitoli)(?:[\s._-]*\d{1,3})?$/i;
+const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|notizen|documents)$/i;
+
+/**
+ * What a manuscript is called that comes out of these folders: `The Drowned Bell/Chapters` is "The Drowned Bell". A folder
+ * that only says what is in it gives way to the one round it, at last to the vault. Two out of one folder say which they are.
+ */
+export function manuscriptTitles(folders, vaultName = '') {
+  const leaf = (folder) => folder.split('/').at(-1);
+  const called = folders.map((folder) => {
+    const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
+    return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
+  });
+  return new Map(folders.map((folder, i) => {
+    const twin = called.some((name, j) => j !== i && name.toLowerCase() === called[i].toLowerCase());
+    return [folder, twin && folder && leaf(folder) !== called[i] ? `${called[i]}, ${leaf(folder)}` : called[i]];
+  }));
 }
 
 export function cleanChapterTitle(stem, parsedTitle) {
@@ -722,7 +864,8 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
   // 3. Manuscript: 3+ numbered chapter .md/.txt files OR manuscript folder name with ordered chapters
   if (noteFiles.length > 0) {
     const numbered = noteFiles.filter((f) => f.chapterOrder !== null);
-    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName);
+    const inReading = folderPath.split('/').slice(0, -1).some((part) => READING_FOLDER_RE.test(unnumbered(part)));
+    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName) && !inReading;
     if (
       (numbered.length >= 3 && numbered.length / noteFiles.length >= 0.5) ||
       (isMsName && numbered.length >= 1) ||
@@ -826,7 +969,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const name = templateFileName(f.stem);
     let dest = `${dir}/${name}.md`;
     for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
-      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      const which = [f.folder ? short(templateFileName(path.posix.basename(f.folder)), 40) : '', k > 1 ? k : null].filter(Boolean).join(', ');
       dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
     }
     put(f, dest);
@@ -870,6 +1013,18 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       const destAbs = safeResolve(archiveDir, ...effectiveDestRel.split('/'));
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
+        if (targetAction === 'notes') {
+          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+          if (blockingAncestor) {
+            return {
+              status: 'conflict',
+              prev,
+              conflictReason: 'destination-parent-is-file',
+              blockingAncestor,
+              effectiveDestRel,
+            };
+          }
+        }
         return { status: 'changed', prev, effectiveDestRel };
       }
       if (curDestHash === NON_FILE_HASH_SENTINEL) {
@@ -892,6 +1047,10 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
     const destAbs = safeResolve(archiveDir, ...destRel.split('/'));
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
+      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+      if (blockingAncestor) {
+        return { status: 'conflict', prev: null, conflictReason: 'destination-parent-is-file', blockingAncestor };
+      }
       return { status: 'new', prev: null };
     }
     if (curDestHash === NON_FILE_HASH_SENTINEL) {
@@ -925,6 +1084,43 @@ export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
   }
 }
 
+/**
+ * Pick a safe destination path under `rootDir` when one or more parent folder
+ * segments of `relPath` collide with an existing regular file. Reuses an existing
+ * sibling directory (`<name> (from Obsidian YYYY-MM-DD)`) for other files from the
+ * same folder, and falls back to `pickConflictSiblingPath` if the leaf already exists.
+ */
+export async function pickConflictFolderPath(rootDir, blockingAncestorRel, relPath, dateStr = todayIso()) {
+  let candidateRel = String(relPath || '');
+  let blocking = blockingAncestorRel;
+  const maxDepth = candidateRel.split('/').length + 1;
+
+  for (let step = 0; step < maxDepth && blocking; step++) {
+    const rest = candidateRel.slice(blocking.length + 1);
+    const parent = path.posix.dirname(blocking);
+    const leaf = path.posix.basename(blocking);
+    const makeRel = (name) => (parent && parent !== '.' ? `${parent}/${name}` : name);
+
+    let chosenAncestor = makeRel(`${leaf} (from Obsidian ${dateStr})`);
+    let st = await statIfExists(safeResolve(rootDir, ...chosenAncestor.split('/')));
+    let n = 2;
+    while (st && !st.isDirectory()) {
+      chosenAncestor = makeRel(`${leaf} (from Obsidian ${dateStr}, ${n})`);
+      st = await statIfExists(safeResolve(rootDir, ...chosenAncestor.split('/')));
+      n += 1;
+    }
+
+    candidateRel = `${chosenAncestor}/${rest}`;
+    blocking = await findBlockingFileAncestor(rootDir, candidateRel);
+  }
+
+  const destAbs = safeResolve(rootDir, ...candidateRel.split('/'));
+  if (await statIfExists(destAbs)) {
+    return pickConflictSiblingPath(destAbs, dateStr);
+  }
+  return destAbs;
+}
+
 export function toArchiveRelPosix(archiveDir, absPath) {
   return path.relative(path.resolve(archiveDir), path.resolve(absPath)).replace(/\\/g, '/');
 }
@@ -954,6 +1150,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let words = 0;
       let title = f.stem || f.name;
       let fmDate = null;
+      let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
 
@@ -990,6 +1187,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             words = parsed.words;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
+            opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
           } else {
@@ -1019,13 +1217,14 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         words,
         title,
         fmDate,
+        opening,
         chapterOrder,
         templater,
       };
     } catch (err) {
       skipped.push({
         path: f.relPath,
-        why: `Unreadable or locked file (${err?.code || err?.message || 'error'})`,
+        why: formatImportFileError(err),
       });
       return null;
     }
@@ -1038,7 +1237,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
-  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
@@ -1096,12 +1295,19 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   // Classify each file against manifest + current archive state
   const statusByPath = new Map();
   await mapConcurrent(inspected, READ_CONCURRENCY, async (f) => {
-    const prev = vaultManifest[f.relPath];
-    const suggested = suggestionByFolder.get(f.folder)?.suggest || 'notes';
-    // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
-    const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
-    const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-    statusByPath.set(f.relPath, cls.status);
+    try {
+      const prev = vaultManifest[f.relPath];
+      const suggested = suggestionByFolder.get(f.folder)?.suggest || 'notes';
+      // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
+      const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
+      const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
+      statusByPath.set(f.relPath, cls.status);
+    } catch (err) {
+      skipped.push({
+        path: f.relPath,
+        why: formatImportFileError(err),
+      });
+    }
   });
 
   // Build folder summaries
@@ -1117,10 +1323,11 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     let countConflict = 0;
 
     for (const f of list) {
+      const st = statusByPath.get(f.relPath);
+      if (!st) continue;
       if (f.isNote) notes += 1;
       else attachments += 1;
       words += f.words;
-      const st = statusByPath.get(f.relPath);
       if (st === 'new') countNew += 1;
       else if (st === 'changed') countChanged += 1;
       else if (st === 'same') countSame += 1;
@@ -1140,6 +1347,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       conflict: countConflict,
       suggest,
       allowAgents: false,
+      ...agesOf(directByFolder.get(fp) || []), // of what lies in it, not in a folder in it
     };
     if (suggest === 'manuscript' && chapters) {
       entry.chapters = chapters;
@@ -1149,7 +1357,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
 
   // Vault-wide totals (computed once over unique discovered files)
   const totals = {
-    files: inspected.length,
+    files: statusByPath.size,
     notes: 0,
     words: 0,
     attachments: 0,
@@ -1159,13 +1367,14 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     conflict: 0,
     skipped: skipped.length,
     folders: foldersOut.length,
-    totalDiscovered: inspected.length + skipped.length,
+    totalDiscovered: statusByPath.size + skipped.length,
   };
   for (const f of inspected) {
+    const st = statusByPath.get(f.relPath);
+    if (!st) continue;
     if (f.isNote) totals.notes += 1;
     else totals.attachments += 1;
     totals.words += f.words;
-    const st = statusByPath.get(f.relPath);
     if (st === 'new') totals.new += 1;
     else if (st === 'changed') totals.changed += 1;
     else if (st === 'same') totals.same += 1;

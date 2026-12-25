@@ -36,7 +36,6 @@ const MAX_QUESTION_CHARS = 2_000;
 const MAX_ABOUT_CHARS = 600; // of the words it is asked about
 const DEFAULT_CEILING = 40;
 const MAX_CEILING = 1_000;
-const CALL_TIMEOUT_MS = 300_000;
 const MAX_FINDINGS_PER_PART = 8;
 const MAX_CLAIMS = 24;
 const MAX_NEAREST = 3; // beside the word that the books do not answer it, the nearest they come
@@ -480,7 +479,6 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     outboundId: sent.id,
     signal: controller.signal,
     useMcp: false,
-    timeoutMs: CALL_TIMEOUT_MS,
   });
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o[key]));
   if (!parsed.ok) throw new NotJson();
