@@ -716,6 +716,9 @@ function isHtmlCommentOnlyLine(line) {
   return /^\s*<!--[\s\S]*?-->\s*$/.test(line);
 }
 
+// Between two characters that are written without spaces, the end of a line is not one either.
+const EAST = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff01-\\uff60ー]', EAST_LINE_END = new RegExp(`(?<=${EAST}[*_]{0,3})\\n(?=[*_]{0,3}${EAST})`, 'gu');
+
 function parseBlocksFromLines(lines, options) {
   const blocks = [];
   let i = 0;
@@ -864,6 +867,7 @@ function parseBlocksFromLines(lines, options) {
     while (i < lines.length) {
       const cur = lines[i];
       if (!cur.trim()) break;
+      if (paraLines.length > 0 && cur.startsWith('\u3000')) break; // set in by its own space, as a paragraph begins in Japanese and Chinese
       if (paraLines.length > 0 && /^={3,}\s*$/.test(cur)) {
         blocks.push({
           type: 'heading',
@@ -896,7 +900,7 @@ function parseBlocksFromLines(lines, options) {
     if (paraLines.length) {
       blocks.push({
         type: 'paragraph',
-        inlines: parseInlines(paraLines.join('\n').trim(), options),
+        inlines: parseInlines(paraLines.join('\n').trim().replace(EAST_LINE_END, ''), options),
       });
     }
   }
