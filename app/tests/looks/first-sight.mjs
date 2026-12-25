@@ -15,7 +15,7 @@ export default async ({ page, shot }) => {
     see();
     window.__seen = out;
   }));
-  for (const [graph, rate] of [['cloisonne', 1], ['cloisonne', 4], ['cloisonne', 6], ['celestial', 4], ['murmuration', 4], ['pixelfield', 4], ['planet', 4]])
+  for (const [graph, rate] of [['cloisonne', 1], ['cloisonne', 4], ['cloisonne', 6], ['celestial', 4], ['murmuration', 4], ['pixelfield', 4], ['planet', 4], ['planet', 6]])
     for (const turn of ['first', 'next']) {
       if (rate > 1 && graph === 'cloisonne' && turn === 'first') await page.evaluate(() => 0);
       await slow.send('Emulation.setCPUThrottlingRate', { rate });

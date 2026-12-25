@@ -21,7 +21,7 @@ export async function show(veil, graph, waits, hang) {
     await pic.decode().catch(() => {});
   } else if (books.length) {
     const { width, height } = veil.getBoundingClientRect();
-    if (width && height) veil.append(sketch(graph, books, Math.round(width), Math.round(height), { still: matchMedia('(prefers-reduced-motion: reduce)').matches }));
+    if (width && height) veil.append(sketch(graph, books, Math.round(width), Math.round(height)));
   }
   return !!last || books.length > 0;
 }

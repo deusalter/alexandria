@@ -15,8 +15,8 @@ let srv = null,
   browser = null;
 
 /** The app at the Graph, whose page does not come before let(). */
-async function open(graph, { light = 'day', still = false, held = true } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1000, height: 640 }, reducedMotion: still ? 'reduce' : 'no-preference' });
+async function open(graph, { light = 'day', held = true } = {}) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 640 } });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
@@ -67,8 +67,8 @@ try {
       await o.close();
     }
   });
-  await runner.check('with less movement they are all there at once', async () => {
-    const o = await open('celestial', { still: true });
+  await runner.check('they are all there at once, and nothing moves', async () => {
+    const o = await open('celestial');
     await o.page.waitForSelector('.gv-sketch');
     must((await o.page.evaluate(() => document.querySelector('.gv-sketch').getAnimations({ subtree: true }).length)) === 0, 'something moves');
     await o.close();

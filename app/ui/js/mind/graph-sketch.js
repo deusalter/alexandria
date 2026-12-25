@@ -1,5 +1,5 @@
-/* What stands where a graph will be until it has been drawn for the first time: your books, the large ones first, in light
-   pencil and in the shape that graph gives them. From then on its last picture stands there (first-sight.js). */
+/* What stands where a graph will be until it has been drawn for the first time: your books in light pencil, in the shape that
+   graph gives them, all there at once. From then on its last picture stands there (first-sight.js). */
 import { called } from '../byline.js';
 
 const MOST = 14, // books; more would only be small
@@ -118,7 +118,7 @@ const FORMS = {
       const lean = roll() * 1.6 - 0.8, c = Math.cos(lean), s = Math.sin(lean), dots = [];
       for (let i = 0, n = Math.round(r * 3.2); i < n; i++) {
         const t = roll() * 2 - 1, wide = (1 - t * t) * 0.42 * (roll() + roll() - 1), bow = 0.3 * t * t - 0.12;
-        const a = x + (t * c - (wide + bow) * s) * r * 1.25, b = y + (t * s + (wide + bow) * c) * r * 1.25;
+        const a = x + (t * c - (wide + bow) * s) * r * 1.1, b = y + (t * s + (wide + bow) * c) * r * 1.1;
         dots.push(`M${round(a)},${round(b)}l${round(1 + roll() * 2)},${round(roll() * 1.6 - 0.8)}`);
       }
       return [pencil(dots.join(''), { 'stroke-width': 1.1, opacity: 0.85 })];
@@ -147,7 +147,7 @@ const FORMS = {
 };
 
 /** The sketch, w × h. books: [{ id, title, size }]. */
-export function sketch(graph, books, w, h, { still = false } = {}) {
+export function sketch(graph, books, w, h) {
   const form = FORMS[graph] || FORMS.planet,
     room = form.frame(w, h),
     some = [...books].sort((a, b) => b.size - a.size || (a.id < b.id ? -1 : 1)).slice(0, MOST),
@@ -157,9 +157,7 @@ export function sketch(graph, books, w, h, { still = false } = {}) {
     const o = spots[i],
       name = el('text', { 'text-anchor': 'middle', 'font-size': o.letters, fill: 'currentColor', stroke: 'none' });
     o.lines.forEach((words, k) => name.append(el('tspan', { x: round(o.x), y: round(o.y + o.r + o.letters * (1.25 + k * 1.1)) }, words)));
-    const g = el('g', { 'data-id': b.id }, ...form.book(o, dice(b.id)), name);
-    svg.append(g);
-    if (!still && i) g.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, delay: 70 * i, fill: 'backwards', easing: 'ease-out' });
+    svg.append(el('g', { 'data-id': b.id }, ...form.book(o, dice(b.id)), name));
   });
   return svg;
 }
