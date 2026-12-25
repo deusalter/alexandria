@@ -797,8 +797,8 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
 
   let block = await loadSourceBlock(archiveDir, { workId: ref.workId, textId: ref.textId, blockId: ref.blockId });
   const now = await standsNow(shelfOf(archiveDir), block, ref, rec, '');
-  if (now?.gone) block = { exists: false, reason: GONE };
-  else if (now) { ref = { ...ref, start: now.at ?? now.start, end: now.apart ? now.block.whole.length : now.end }; block = now.apart ? { ...now.block, text: now.block.whole } : now.block; }
+  if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+  else if (now && !now.gone) { ref = { ...ref, start: now.at ?? now.start, end: now.apart ? now.block.whole.length : now.end }; block = now.apart ? { ...now.block, text: now.block.whole } : now.block; }
 
   const resolvedTextId = block.exists ? block.textId : ref.textId;
   const resolvedBlockId = block.exists ? block.blockId : ref.blockId;

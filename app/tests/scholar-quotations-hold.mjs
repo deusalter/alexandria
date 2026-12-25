@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { keepNumbers } from '../server/import/keep-numbers.mjs';
+import { passageNow, wordsOfBook } from '../server/import/same-words.mjs';
 import { copyQuotationFromReader, resolveQuotationTarget, verifyQuotations } from '../server/scholar/quotations.mjs';
 
 let failed = 0; const check = async (name, fn) => { try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.stack || e}`); } };
@@ -34,6 +35,15 @@ await check('a better printing: the same words with other signs are the same quo
 });
 await check('a word that was mended in the book: what stands there now is offered, no more and no less', async () => {
   const r = await after([PAGE.map((p) => RAIN + p.replace('eleven', 'twelve').replace('smelled', 'smelt'))]); assert.deepEqual(r.status, ['exact', 'changed', 'changed', 'exact']); assert.deepEqual([r.results[1].expected, r.results[2].expected], ['twelve lamps along the quay', 'the whole town smelt of tar']); assert.deepEqual(r.there.slice(1, 3), [r.results[1].expected, r.results[2].expected]);
+});
+await check('a mended word where the first and the last of the quotation stand elsewhere in the paragraph too', () => {
+  const words = 'The sea and the sky were grey, and I am content to die. I am resigned to the fate awaiting me. Learn from me, and from me alone, what the sea is.', quote = 'I am resigned to the fate awayting me';
+  for (const [is, was] of [['I am resigned to the fate awaiting me', quote], ['I am content to die', 'I am contented to die'], ['Learn from me, and from me alone', 'Learned from me, and from me alone'], ['what the sea is', 'what that sea is'], ['The sea and the sky were grey', 'The sea and sky were grey']]) {
+    const p = passageNow({ block: 'b', start: words.indexOf(is) + 9, quote: was }, { blocks: new Map([['b', { textId: 't', words }]]), all: () => wordsOfBook([{ id: 'b', textId: 't', words }]) }); assert.equal(p?.quote, is); assert.ok(p.mended);
+  }
+});
+await check('words that stand twice in the book are the book’s, though their own paragraph has them no more', async () => {
+  const r = await after([[PAGE[0], 'Of that night nothing else is known to anybody who was there.', PAGE[2], PAGE[3], 'Eleven lamps along the quay.', 'He dreamt of eleven lamps along the quay.']]); assert.notEqual(r.status[1], 'source_missing');
 });
 await check('words that you changed are still told from the book’s, wherever these are', async () => {
   const r = await after([[PAGE[0]], PAGE.slice(1).map((p) => RAIN + p)], { say: (q) => q.replace('lamps', 'boats').replace('captain', 'pilot') }); assert.deepEqual(r.status, ['changed', 'changed', 'exact', 'exact']); assert.deepEqual(r.results.map((x) => x.expected), QUOTES);
