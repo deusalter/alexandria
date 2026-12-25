@@ -15,7 +15,7 @@ let kept = null;
 const two = n => String(n).padStart(2, '0');
 /** The days of a month on which you wrote in a manuscript or a note, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
-  const stem = now.getFullYear() + '-' + two(now.getMonth() + 1), had = store.get('month.wrote', null), known = had?.month === stem ? had.days : null, days = new Set(), of = at => { const d = new Date(at); return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? d.getDate() : 0; };
+  const stem = now.getFullYear() + '-' + two(now.getMonth() + 1), had = store.get('month.wrote', null), known = had?.month === stem ? had.days : null, days = new Set(), of = at => { const d = new Date(String(at).length === 10 ? at + 'T12:00' : at); /* a day alone is a day where you are */ return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? d.getDate() : 0; };
   for (const m of A.memories) if (m.voice !== 'correspondent' && m.kind !== 'letter') days.add(of(m.date));
   const touched = A.manuscripts.filter(m => !m.updatedAt || new Date(m.updatedAt) >= new Date(now.getFullYear(), now.getMonth(), 1));
   if (known) say(known);

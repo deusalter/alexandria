@@ -11,7 +11,7 @@ const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex
 let srv = null, browser = null, book = null;
 /** The morning page at nine on a day. o: size, motion, theme, light, hash. */
 async function open(day, o = {}) {
-  const c = await browser.newContext({ viewport: { width: o.size?.[0] || 1280, height: o.size?.[1] || 800 }, reducedMotion: o.motion ? 'no-preference' : 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.setFixedTime(new Date(day + 'T09:00:00Z'));
+  const c = await browser.newContext({ viewport: { width: o.size?.[0] || 1280, height: o.size?.[1] || 800 }, reducedMotion: o.motion ? 'no-preference' : 'reduce', timezoneId: o.zone || 'Europe/London' }); await authenticateContext(c, srv); await c.clock.setFixedTime(new Date(day + 'T09:00:00Z'));
   const p = await c.newPage(); p.setDefaultTimeout(patient(20000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); p.drawings = []; p.on('request', (r) => { const m = /themes\/(\w+)\/month\.js/.exec(r.url()); if (m) p.drawings.push(m[1]); });
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=${o.theme || 'mordant'}&light=${o.light || 'day'}&nohint${o.hash || '#morning'}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
@@ -75,8 +75,11 @@ try {
       assert.deepEqual(wrong, []); await p.context().close();
     }),
     () => runner.check('it knows the days on which you wrote, in a note or in a manuscript, and not those of an agent', async () => {
-      const ms = await post('/api/manuscripts', { title: 'The Lamp' }), id = ms.manuscript?.id || ms.id, p = await open('2027-03-09'); await drawn(p);
-      await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03'); const had = await p.evaluate(async () => (await import('/ui/js/store.js')).store.get('month.wrote').days); assert.ok(had.includes(3), `${had}`); assert.ok(!had.includes(27), 'a day of another month'); assert.ok(id); await p.context().close();
+      const ms = await post('/api/manuscripts', { title: 'The Lamp' }); assert.ok(ms.manuscript?.id || ms.id);
+      await Promise.all(['Europe/London', 'America/Los_Angeles', 'Asia/Tokyo'].map(async (zone) => {
+        const p = await open('2027-03-09', { zone }); await drawn(p); await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03');
+        const had = await p.evaluate(async () => (await import('/ui/js/store.js')).store.get('month.wrote').days); assert.ok(had.includes(3) && !had.includes(2), `${zone}: ${had}`); assert.ok(!had.includes(27), 'a day of another month'); await p.context().close();
+      }));
     }),
     () => runner.check('beside a panel or in a narrow window there are only the words, and nothing is fetched for the month', async () => {
       const p = await open('2027-03-10', { size: [700, 800] }); await p.waitForSelector('.morning.is-set'); await p.waitForTimeout(300); assert.ok(!await p.isVisible('.mn-month')); assert.deepEqual(p.drawings, []); assert.ok(await p.isVisible('.mn-lead'));
