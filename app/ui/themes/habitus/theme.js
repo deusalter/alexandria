@@ -372,7 +372,7 @@ const svgCache = new Map();
 
 function daysAgo(iso, todayIso) {
   if (!iso) return 1e5;
-  const t = new Date((todayIso || new Date().toISOString().slice(0, 10)).slice(0, 10) + 'T12:00:00Z');
+  const t = new Date((todayIso || new Date().toLocaleDateString('sv')).slice(0, 10) + 'T12:00:00Z');
   const d = new Date(iso.slice(0, 10) + 'T12:00:00Z');
   return Math.round((t - d) / 864e5);
 }
@@ -459,7 +459,6 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Bench',
     'human-memory': 'Core',
-    'agent-memory': 'Dark field',
     discovery: 'Lieferung',
     graph: 'Haul',
   },
@@ -473,7 +472,7 @@ kit.registerTheme({
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
     shelf(el, ctx) {
-      const today = new Date().toISOString().slice(0, 10), { h } = kit;
+      const today = new Date().toLocaleDateString('sv'), { h } = kit;
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "Old Standard TT"' },
         least: 124, most: 620, across: 14, down: 8, tall: w => w * .78 + 78,

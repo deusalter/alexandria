@@ -228,7 +228,7 @@ try {
       settings = () => call('GET', '/api/discoveries/settings');
     await page.click('text=Look between them');
     await question.waitFor();
-    must(/^May Claude Code read up to \d+ things you wrote or marked, and up to \d+ short passages from your books, notes and drafts, each time it looks and when it makes your morning page\? Never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
+    must(/^May Claude Code read up to \d+ things you wrote or marked, and up to \d+ short passages from your books, notes and drafts, each time it looks or makes your morning page\? Never private ones\.$/.test(await question.innerText()), 'it does not say what is sent');
     await page.keyboard.press('Escape');
     await first.waitFor();
     must((await settings()).asks && !sent.length, 'leaving the question answered it');
@@ -356,14 +356,18 @@ try {
     await to('discovery/d-001');
     await page.waitForFunction(() => document.querySelector('.leaf.l .lf-text')?.innerText.includes('measures all of it'));
     write('memory/notes/Reading/On keeping a pond.md', POND);
+    write('memory/notes/Letters/Sent/To the harbour master.md', 'The slip is dry at low water.\n');
+    await call('GET', '/api/notes/tree?sync=1');
 
-    await to('discovery/look');
-    await page.waitForSelector('.pick');
+    await at('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Letters')); // it is there a moment after the page
     must((await offered()).includes('Reading'), 'the folder is not offered');
     await away();
     await call('PUT', '/api/notes/privacy', { folder: 'Reading', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters/Sent', allowAgents: false }); // all there is in Letters
     await to('discovery/look');
     await page.waitForFunction(() => document.querySelector('.pick') && !document.querySelector('.pick').innerText.includes('Reading'));
+    must(!(await offered()).includes('Letters'), 'a folder with nothing an agent may read is offered');
     must((await offered()).includes('Your notes'), 'your other notes are not offered');
 
     // With the notes in no folder kept from the agents, all of them together cannot be read.

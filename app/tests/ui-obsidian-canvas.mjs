@@ -318,7 +318,11 @@ try {
         return cut;
       });
       must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
+      must(!alone, `${width}: its menu stands alone in a row`);
     }
+    await page.setViewportSize({ width: 600, height: 480 });
+    await waitForCondition(() => page.evaluate(() => { const r = document.querySelector('.cv').getBoundingClientRect(); return r.bottom <= innerHeight + 1 && r.height > 100; }), 'its lower edge lies outside a low window');
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
