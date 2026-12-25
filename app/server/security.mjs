@@ -180,6 +180,15 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
   'use strict';
   var STORAGE_KEY = 'alexandria.token';
 
+  // A start link opened where the app is open already: the page begins anew with it, and nothing remembers the address.
+  function anew(e) {
+    if (window.location.hash.indexOf('#alexandria-token=') !== 0) return;
+    e.stopImmediatePropagation();
+    if (e.type === 'hashchange') window.location.reload();
+  }
+  window.addEventListener('popstate', anew, true); // it comes first
+  window.addEventListener('hashchange', anew, true);
+
   var origFetch = window.fetch;
   if (typeof origFetch !== 'function') return;
 

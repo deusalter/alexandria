@@ -681,6 +681,21 @@ async function run() {
           assert.equal(await kept(), srv.token, `the session is lost after ${old}`);
           assert.equal(await page.evaluate(() => location.hash.startsWith('#settings')), true, 'the page that the link names is opened');
         }
+        // The link as it is printed, from an earlier start or cut short.
+        for (const old of ['0'.repeat(64), srv.token.slice(0, 20), '']) {
+          await goes(`/?token=${old}`);
+          await isOpen();
+          assert.equal(await kept(), srv.token);
+          assert.equal(await page.evaluate(() => location.href.includes('token')), false);
+        }
+        // A link where the app is open already.
+        await goes('/ui/index.html#settings');
+        await isOpen();
+        await page.evaluate(() => { window.before = true; location.hash = '#alexandria-token=' + 'e'.repeat(64); });
+        await page.waitForFunction(() => !window.before && document.querySelector('#main .page'), null, { timeout: 8000 });
+        assert.equal(await kept(), srv.token);
+        const { body } = await rawRequest(srv.port, { path: '/api/state', headers: { Host: `127.0.0.1:${srv.port}`, 'X-Alexandria-Token': srv.token } });
+        assert.ok(!body.includes('alexandria-token') && !(await page.evaluate(() => location.href.includes('token'))), 'the link is not remembered');
         // A session of before the app was started anew, and the new link.
         await page.evaluate(() => localStorage.setItem('alexandria.token', 'f'.repeat(64)));
         await goes(`/ui/index.html#alexandria-token=${srv.token}`);
@@ -688,7 +703,7 @@ async function run() {
         assert.equal(await kept(), srv.token);
         // One that no longer counts, and no link.
         await page.evaluate(() => localStorage.setItem('alexandria.token', 'f'.repeat(64)));
-        await goes('/ui/index.html');
+        await goes(`/?token=${'0'.repeat(64)}`);
         await page.getByText('Open this archive using the link').waitFor({ timeout: 8000 });
         assert.equal(await kept(), null);
       } finally {
