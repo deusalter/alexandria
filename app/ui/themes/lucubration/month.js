@@ -5,7 +5,7 @@ import { dice, drift, sheet } from '../../js/nothing.js';
 import { daylight } from './nothing.js';
 
 export function month(el, { w, h, u, night, seed, day, days, left, free, rule, wrote }) {
-  const r = dice(seed), n = drift(seed % 71), pen = sheet(el, { w, h }), way = left ? 1 : -1, table = Math.max(h * .5, Math.min(h * .76, rule ?? h * .62)), x0 = free.x, wide = free.w - (left ? 0 : 34 * u), line = rule ?? table;
+  const r = dice(seed), n = drift(seed % 71), pen = sheet(el, { w, h }), way = left ? 1 : -1, table = Math.max(h * .5, Math.min(h * .76, rule ?? h * .62)), x0 = free.x + (left ? 22 * u : 0), wide = free.w - (left ? 22 : 34) * u, line = rule ?? table;
   // In how many rows, and how large: as large as they go.
   const rows = day < 3 ? 1 : day < 8 ? 2 : day < 17 ? 3 : 4, share = [[1], [.42, .58], [.27, .33, .4], [.2, .235, .265, .3]][rows - 1], counts = share.map((q) => Math.max(1, Math.round(q * day))); while (counts.reduce((a, b) => a + b, 0) > day) counts[rows - 1]--; while (counts.reduce((a, b) => a + b, 0) < day) counts[rows - 1]++;
   const most = Math.max(...counts), cw = Math.min(132 * u, wide * .26, wide / (most * 1.62 + .5)), tallest = Math.min(table + (h - table) * (rows === 1 ? .43 : .2) - cw * (night ? 2.7 : 1) - (night ? 26 : 90) * u, cw * (day < 3 ? 3.6 : 5.4)), set = []; let id = 1;

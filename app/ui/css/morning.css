@@ -44,7 +44,7 @@
 
 /* ---------- the rest, under the line that the month draws ---------- */
 .mn-rest { position: relative; display: flex; gap: var(--s-6); padding: var(--s-5) 0 var(--s-6); font-size: var(--t-3); line-height: 1.5; }
-.mn-rest > * { flex: 1 1 0; min-width: 0; } .mn-rest > .mn-found { flex-grow: 1.7; }
+.mn-rest > * { flex: 1 1 0; min-width: 0; } .mn-rest > [hidden] { display: none; } .mn-rest > .mn-found { flex-grow: 1.7; }
 .mn-rest .mn-question .mn-words, .mn-rest .mn-writing .mn-words { font-size: var(--t-4); line-height: 1.36; }
 .mn-rest .mn-writing .mn-before { margin-bottom: var(--s-1); }
 .mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }

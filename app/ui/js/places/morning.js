@@ -19,7 +19,7 @@ const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
   writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => [
-    t.before && w.whole && (big ? most > 60 : most > 20 && t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
@@ -156,7 +156,6 @@ export function mount(main, route, ctx) {
     Object.assign(page.dataset, { lead: formOf(first), side: made.side, rest: rest.length });
     const paint = month(page, sheet, now, made.side);
     sheet.append(lead, under);
-    seen(made.things);
     // Whatever is too long gives way before the page has to be scrolled, or what leads comes down on the line under it: a passage that leads or was found
     // ends sooner, a mark and its note too, and of a long sentence of yours the end is shown.
     const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing'), find = rest.find(el => el.matches('.mn-found')), had = made.things.find(t => t.kind === 'found'), passages = first.kind !== 'writing' && first.kind !== 'question';
@@ -169,8 +168,8 @@ export function mount(main, route, ctx) {
     // So many words each: your sentence under the line, or a mark there, and your sentence where it leads; a passage that leads, and one under the line; the two that were found.
     const STEPS = [[34, 70, 42, 32, 14], [26, 70, 34, 26, 14], [18, 54, 28, 18, 14], [12, 40, 22, 14, 12], [12, 30, 16, 12, 10]], mine = its && !draft ? 1 : 0;
     // The words a question is about are not set a second time where they stand on the page already.
-    const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/s+/g, ' ').trim();
-    const there = () => { if (cited) cited.hidden = things.some(el => !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
+    const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
+    const there = () => { if (cited) cited.hidden = things.some(el => !el.hidden && !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
     const over = ([under, whole, most, few, ends]) => {
       sheet.classList.remove('is-grown');
@@ -183,22 +182,25 @@ export function mount(main, route, ctx) {
       return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
+    const nearest = () => {
+      let least = Infinity, best;
+      for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
+      if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
+      return least;
+    };
     const settle = () => {
+      const last = rest.at(-1); for (const el of rest) el.hidden = false;
       if (getComputedStyle(sheet).getPropertyValue('--below').trim()) over(STEPS[0]); // it is scrolled anyway: nothing is left out
-      else {
-        let least = Infinity, best;
-        for (const step of STEPS) { const now = over(step); if (now < least) { least = now; best = step; } if (!now) break; }
-        if (best !== STEPS[0] || least) STEPS.some(step => over(best.with(mine, step[mine])) <= least);
-      }
+      else if (nearest() && rest.length > 1 && !last.contains(document.activeElement)) { last.hidden = true; nearest(); } // one thing fewer is better than a page that is cut
       sheet.classList.toggle('is-grown', full());
     };
     placed = () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); paint(); };
-    keepSettled(sheet, placed);
+    keepSettled(sheet, placed); seen(made.things.filter((t, i) => !things[i].hidden));
     page.classList.add('is-set'); if (back) { back = false; page.querySelector('.mn-it')?.focus(); }
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 
   const step = by => {
-    const all = [...page.querySelectorAll('.mn-it')], at = all.indexOf(document.activeElement);
+    const all = [...page.querySelectorAll('.mn-it')].filter(x => x.checkVisibility()), at = all.indexOf(document.activeElement);
     all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length]?.focus();
   };
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
