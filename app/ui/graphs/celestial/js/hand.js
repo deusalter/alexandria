@@ -3,7 +3,7 @@
 // A sky has always been redrawn by whoever charted it: the same stars carry different figures in Bayer, Hevelius
 // and Flamsteed. Here the stars (your records) and their relations stay fixed in the record; an agent may redraw the
 // figures, rename constellations and asterisms, annotate the margin, change the plate's ink and light, dim or fold
-// constellations, reorder the zodiac (saying so on the ecliptic), and frame, date and stage the view.
+// constellations, lay the constellations out in another order, and frame, date and stage the view.
 //
 // Everything an agent does is a directive, shaped like a tool call, and every performance is a list of directives fed
 // to one executor (window.graph.direct). Directive lists are generated from the corpus for whatever constellation is
@@ -17,7 +17,7 @@ export const AGENTS = {
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
 export const VERBS = [
-  ['order', 'composition', 'reorders the zodiac (by the years, by size, or by kinship); the ecliptic’s lettering changes to say so'],
+  ['order', 'composition', 'lays the constellations out in another order: by the years, by size, or by kinship'],
   ['promote', 'composition', 'lifts one constellation (and any named companions) and lets the rest recede; nothing is hidden'],
   ['fold', 'composition', 'folds constellations below the horizon of attention: dimmed to a trace, never deleted, and counted on the plate'],
   ['ink', 'appearance', 'sets the plate’s condition (night or chart) and the tint of its sky; star colours are provenance and are refused'],

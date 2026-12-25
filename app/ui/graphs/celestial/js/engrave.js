@@ -18,15 +18,18 @@ export function figuresFor(titles, ids = []) {
 const paths = new Map();
 const path = (name, what) => { const key = name + what; if (!paths.has(key)) paths.set(key, new Path2D(FIGURES[name][what])); return paths.get(key); };
 
-/** The places inside each figure, as [x, y] with y upwards, from -1 to 1. */
+/** What each figure covers: the places inside it, as [x, y] with y upwards, from -1 to 1; and whether one is in it, or as near
+    as `by`. */
 export function insides(names) {
   const kinds = [...new Set(names)], c = document.createElement('canvas'); c.width = MASK * kinds.length; c.height = MASK;
   const pen = c.getContext('2d', { willReadFrequently: true });
   kinds.forEach((name, k) => { pen.setTransform(MASK / 200, 0, 0, MASK / 200, MASK * (k + 0.5), MASK / 2); pen.fill(path(name, 'body'), 'evenodd'); });
   const { data } = pen.getImageData(0, 0, c.width, c.height), all = {};
   kinds.forEach((name, k) => {
-    const list = []; for (let j = 0; j < MASK; j++) for (let i = 0; i < MASK; i++) if (data[4 * (j * c.width + k * MASK + i) + 3] > 200) list.push([(i + 0.5) / MASK * 2 - 1, 1 - (j + 0.5) / MASK * 2]);
-    all[name] = list.length ? list : [[0, 0]];
+    const list = [], full = new Uint8Array(MASK * MASK);
+    for (let j = 0; j < MASK; j++) for (let i = 0; i < MASK; i++) if (data[4 * (j * c.width + k * MASK + i) + 3] > 200) { full[j * MASK + i] = 1; list.push([(i + 0.5) / MASK * 2 - 1, 1 - (j + 0.5) / MASK * 2]); }
+    const at = (x, y) => { const i = Math.floor((x + 1) / 2 * MASK), j = Math.floor((1 - y) / 2 * MASK); return i >= 0 && j >= 0 && i < MASK && j < MASK && full[j * MASK + i]; };
+    all[name] = { list: list.length ? list : [[0, 0]], holds: (x, y, by = 0) => !!(at(x, y) || (by && (at(x - by, y) || at(x + by, y) || at(x, y - by) || at(x, y + by)))) };
   });
   return all;
 }

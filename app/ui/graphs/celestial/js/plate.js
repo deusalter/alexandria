@@ -46,15 +46,17 @@ export const LEAD = 1.2;   // from one line of a name to the next
 
 const rnd = (k, salt) => { const x = sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 
-/** Where they all stand: { unit, at: [{ x, y, r, size, wide }] }. of: [{ weight, name }]; order: which comes first, from the left;
+/** Where they all stand: { unit, at: [{ x, y, r, size, wide, foot }] }. of: [{ weight, name, up, down, side }], the last three how
+    far the figure reaches from its middle, 1 being its radius; foot: where its name begins under it; order: which comes first, from the left;
     river: half its width, or 0; foot: { w, h }, what lies over the lower left corner; unit: a size that is kept. */
-export function layOut({ w, h, of, order, river = 0, foot = { w: 0, h: 0 }, measure = (s) => 0.7 * s.length, us = 1, unit = 0 }) {
+export function layOut({ w, h, of, order, river = 0, foot = { w: 0, h: 0 }, measure = (s) => 0.7 * s.length, us = 1, unit = 0, own = null }) {
   const n = of.length; if (!n) return { unit: 1, at: [] };
   const typical = of.map((o) => o.weight).sort((a, b) => a - b)[n >> 1] || 1, big = of.map((o) => clamp((max(1, o.weight) / typical) ** 0.24, 0.74, 1.42));
   const edge = FRAME * us + 8, L = -w / 2 + edge, R = w / 2 - edge, T = -h / 2 + edge, B = h / 2 - edge;
+  const more = new Float64Array(n).fill(1), reach = of.map((o) => [o.up ?? 1.04, o.down ?? 1.02, o.side ?? 1.04]);
   const box = (k, u) => {
-    const r = u * big[k], size = sizeOf(r, us), lines = linesOf(of[k].name, size, max(2.5 * r, 12 * size), measure), wide = max(...lines.map((l) => size * measure(l))), gap = 4 + 0.05 * r;
-    return { r, size, wide, hw: max(r * 1.04, wide / 2) + gap, up: r * 1.04 + gap, down: r * 1.02 + size * (0.45 + LEAD * lines.length) + gap };
+    const r = u * big[k] * more[k], size = sizeOf(r, us), lines = linesOf(of[k].name, size, max(2.5 * r, 12 * size), measure), wide = max(...lines.map((l) => size * measure(l))), gap = 4 + 0.05 * r;
+    return { r, size, wide, hw: max(r * reach[k][2], wide / 2) + gap, up: r * reach[k][0] + gap, down: r * reach[k][1] + size * (0.45 + LEAD * lines.length) + gap };
   };
   /** Where they start: spread evenly over what is free, on each side of the river as many as there is room for, taken from the left. */
   const starts = () => {
@@ -98,13 +100,23 @@ export function layOut({ w, h, of, order, river = 0, foot = { w: 0, h: 0 }, meas
     }
     return worst;
   };
-  const boxes = (u) => of.map((_, k) => box(k, u)), said = (u, b, worst, px = x, py = y) => ({ unit: u, worst, at: b.map((q, k) => ({ x: px[k], y: py[k], r: q.r, size: q.size, wide: q.wide })) });
-  if (unit) { const b = boxes(unit), worst = settle(b, 900); return said(unit, b, worst); }
+  const boxes = (u) => of.map((_, k) => box(k, u)), said = (u, b, worst, px = x, py = y) => ({ unit: u, worst, at: b.map((q, k) => ({ x: px[k], y: py[k], r: q.r, size: q.size, wide: q.wide, foot: reach[k][1] })) });
+  if (unit) { if (own) more.set(own); const b = boxes(unit), worst = settle(b, 900); return said(unit, b, worst); }
   // They grow where they stand, all together, as long as they find room.
   const most = (h * 0.235) / big.reduce((a, b) => max(a, b), 0); let u = min(most, 12), b = boxes(u), left = settle(b, 400), best = said(u, b, left, x.slice(), y.slice());
   for (let fails = 0; u < most && fails < 2;) {
     const next = min(most, u * 1.05), c = boxes(next), kept = [x.slice(), y.slice()], over = settle(c, fails ? 700 : 260);
     if (over < 1.6) { u = next; fails = 0; best = said(u, c, over, x.slice(), y.slice()); } else { x.set(kept[0]); y.set(kept[1]); fails++; }
   }
-  return best;
+  // Then each for itself, where there is still room around it: the sky is to be full, with four books as with forty.
+  x.set(best.at.map((p) => p.x)); y.set(best.at.map((p) => p.y));
+  for (let round = 0, grew = n <= 16; grew && round < 12; round++) {
+    grew = false;
+    for (const k of order) {
+      if (more[k] > 1.62 || u * big[k] * more[k] * 1.06 > most * 1.2) continue;
+      const kept = [x.slice(), y.slice()]; more[k] *= 1.06; const c = boxes(u), over = settle(c, 160);
+      if (over < 1.6) { grew = true; best = said(u, c, over, x.slice(), y.slice()); } else { more[k] /= 1.06; x.set(kept[0]); y.set(kept[1]); }
+    }
+  }
+  return { ...best, own: more.slice() };
 }

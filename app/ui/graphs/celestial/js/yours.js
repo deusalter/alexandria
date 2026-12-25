@@ -20,14 +20,15 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }
     f.notes.forEach((n, q) => {
       // thicker in the middle of the river than at its banks
       const along = 0.5 + ((q + 0.5 + (rnd(n, 1) - 0.5) * 0.9) / f.notes.length - 0.5) * held, g = (rnd(n, 2) + rnd(n, 3) + rnd(n, 4)) / 1.5 - 1;
-      const off = f.notes.length > 3 ? g * 1.05 : (g < 0 ? -1 : 1) * (0.4 + 0.6 * Math.abs(g));   // and not under it
+      const under = f.notes.length <= 3 || Math.abs(along - 0.5) * span * river.long < 0.0068 * f.name.length + 0.02;   // where the name is written
+      const off = under ? (g < 0 ? -1 : 1) * (0.5 + 0.55 * Math.abs(g)) : g * 1.05;
       place.set(dir(from + span * (0.04 + 0.92 * along), off), n * 3);
     });
     from += span + gap;
   });
   const puffs = []; for (const a of arcs) { const m = Math.max(8, Math.round(a.span * river.long / 0.018)); for (let q = 0; q < m; q++) { const t = (q + 0.5) / m, salt = arcs.indexOf(a) * 310 + q; puffs.push({ f: arcs.indexOf(a), at: dir(a.from + a.span * t, (rnd(salt, 7) - 0.5) * 1.5), size: river.half * (0.45 + rnd(salt, 8) ** 2 * 1.2), a: a.thick * Math.min(1, 6 * Math.min(t, 1 - t) + 0.25) * (0.6 + 0.4 * rnd(salt, 9)) }); } }
   const spot = (stops) => { const s = document.createElement('canvas'); s.width = s.height = 128; const c = s.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); for (const [at, colour] of stops) g.addColorStop(at, colour); c.fillStyle = g; c.fillRect(0, 0, 128, 128); return s; };
-  const glow = spot([[0, 'rgba(255, 238, 214, .5)'], [0.35, 'rgba(236, 214, 214, .24)'], [0.7, 'rgba(190, 186, 226, .07)'], [1, 'rgba(180, 180, 230, 0)']]);
+  const glow = spot([[0, 'rgba(226, 232, 255, .5)'], [0.35, 'rgba(196, 208, 246, .26)'], [0.7, 'rgba(160, 176, 232, .08)'], [1, 'rgba(150, 168, 230, 0)']]);
   const wash = spot([[0, 'rgba(94, 132, 158, .34)'], [0.6, 'rgba(94, 132, 158, .2)'], [0.86, 'rgba(94, 132, 158, .1)'], [1, 'rgba(94, 132, 158, 0)']]);
   const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1;
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
@@ -43,7 +44,7 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }
     under(pen, dim) {
       const day = light(), far = edge() - 0.05; if (day && !day.wash) return;
       pen.globalCompositeOperation = day ? 'source-over' : 'lighter';
-      for (const p of puffs) { project(p.at[0], p.at[1], p.at[2], P); if (P.th > far) continue; const s = p.size * scale * 1.9; pen.globalAlpha = p.a * (day ? 0.30 - 0.14 * dim : 0.15 - 0.08 * dim) * notes.begun[p.f]; pen.drawImage(day ? wash : glow, P.x - s, P.y - s, 2 * s, 2 * s); }
+      for (const p of puffs) { project(p.at[0], p.at[1], p.at[2], P); if (P.th > far) continue; const s = p.size * scale * 1.9; pen.globalAlpha = p.a * (day ? 0.30 - 0.14 * dim : 0.21 - 0.12 * dim) * notes.begun[p.f]; pen.drawImage(day ? wash : glow, P.x - s, P.y - s, 2 * s, 2 * s); }
       pen.globalCompositeOperation = 'source-over'; pen.globalAlpha = 1;
     },
     dots(pen, shade) {

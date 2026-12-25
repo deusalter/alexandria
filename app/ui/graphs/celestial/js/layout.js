@@ -4,7 +4,7 @@
 //   - it is a figure that its title asks for (engrave.js); its brightest stars stand where the figure has them, the first
 //     in its heart, and every other near the one it is most related to, inside the figure or close beside it.
 // Also derives: magnitudes, Bayer letters and constellation lines (a subset of REAL edges).
-import { layOut, stand, riverOf, TALL } from './plate.js';
+import { layOut, linesOf, stand, riverOf, LEAD, TALL } from './plate.js';
 import { figuresFor, insides, anchors, EXT, ACROSS } from './engrave.js';
 
 export const EPS = 23.44 * Math.PI / 180;
@@ -53,7 +53,7 @@ export function buildSky(A, N, seed, { win, wide = () => 0, measure, foot }) {
       centre: [], e1s: [], e2s: [], since: [],
       pole: -1, members: [], brightest: [],
       fig: { W: FIG_COLS * FIG_RES, H: FIG_RES, names: [], flips: [] }, name: [], river: stream, per,
-      affinity: [], abbr: [], lx: new Float32Array(0), ly: new Float32Array(0), place: () => [],
+      affinity: [], abbr: [], lx: new Float32Array(0), ly: new Float32Array(0), place: () => [], covered: () => false,
       ms: performance.now() - t0,
     };
   }
@@ -80,23 +80,27 @@ export function buildSky(A, N, seed, { win, wide = () => 0, measure, foot }) {
 
   // ---- their places on the plate: the oldest to the left
   const byYear = Array.from({ length: C }, (_, c) => c).sort((a, b) => since[a] - since[b] || size[b] - size[a] || a - b);
-  const of = g.clusters.map((cl, c) => ({ weight: size[c], name: cl.name.toUpperCase() }));
-  const lay = { ...win, of, river, foot, measure }, plate = layOut({ ...lay, order: byYear });
+  const figs = figuresFor(g.clusters.map((cl) => cl.name), g.clusters.map((cl) => cl.id)), flips = figs.map((_, c) => hash01(c * 17 + 3) < 0.4), room = insides(figs);
   const tilts = g.clusters.map((_, c) => (hash01(c * 31 + 7) - 0.5) * 0.3);   // none stands quite upright
+  const of = g.clusters.map((cl, c) => {
+    const a = Math.cos(tilts[c]), b = Math.sin(tilts[c]), side = flips[c] ? -1 : 1; let up = 0, down = 0, wide = 0;
+    for (const [x, y] of room[figs[c]].list) { const h = side * x * b + y * a; up = Math.max(up, h); down = Math.max(down, -h); wide = Math.max(wide, Math.abs(side * x * a - y * b)); }
+    return { weight: size[c], name: cl.name.toUpperCase(), up: up + 0.08, down: down + 0.05, side: wide + 0.06 };
+  });
+  const lay = { ...win, of, river, foot, measure }, plate = layOut({ ...lay, order: byYear });
   /** Where they stand when they come in this order: for each its centre, and what is right and up there. */
-  const place = (order) => layOut({ ...lay, order, unit: plate.unit }).at.map((p, c) => stand(p.x, p.y, per, tilts[c]));
+  const place = (order) => layOut({ ...lay, order, unit: plate.unit, own: plate.own }).at.map((p, c) => stand(p.x, p.y, per, tilts[c]));
   const rho = Float32Array.from(plate.at, (p) => p.r / per), stands = plate.at.map((p, c) => stand(p.x, p.y, per, tilts[c]));
   const centre = stands.map((v) => v[0]), e1s = stands.map((v) => v[1]), e2s = stands.map((v) => v[2]);
-  const name = plate.at.map((p) => ({ size: p.size, wide: p.wide }));
+  const name = plate.at.map((p) => ({ size: p.size, wide: p.wide, foot: p.foot }));
 
   // ---- the figures, and the stars on them
   const members = Array.from({ length: C }, () => []);
   for (let i = 0; i < n; i++) members[comm[i]].push(i);
   const brightest = members.map((m) => m.slice().sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || degree[b] - degree[a]));
-  const figs = figuresFor(g.clusters.map((cl) => cl.name), g.clusters.map((cl) => cl.id)), flips = figs.map((_, c) => hash01(c * 17 + 3) < 0.4), room = insides(figs);
   const lx = new Float32Array(n), ly = new Float32Array(n);
   for (let c = 0; c < C; c++) {
-    const m = brightest[c], points = anchors(figs[c]), K = Math.min(points.length, m.length), inside = room[figs[c]], side = flips[c] ? -1 : 1;
+    const m = brightest[c], points = anchors(figs[c]), K = Math.min(points.length, m.length), inside = room[figs[c]].list, side = flips[c] ? -1 : 1;
     const head = new Map();   // the star with a place of its own that each of the others is nearest to by relation
     let edge = m.slice(0, K); edge.forEach((i, k) => { lx[i] = side * points[k][0] / 100; ly[i] = -points[k][1] / 100; head.set(i, i); });
     for (let far = 0; far < 4 && edge.length; far++) { const next = []; for (const i of edge) for (let k = T.adjOffsets[i]; k < T.adjOffsets[i + 1]; k++) { const j = T.adjNeighbors[k]; if (comm[j] === c && !head.has(j)) { head.set(j, head.get(i)); next.push(j); } } edge = next; }
@@ -112,6 +116,18 @@ export function buildSky(A, N, seed, { win, wide = () => 0, measure, foot }) {
       lx[i] = bx; ly[i] = by; put.push(i);
     }
   }
+
+  /** Whether a figure or its name stands there: what is drawn under them stops at them. */
+  const covered = (v) => {
+    for (let c = 0; c < C; c++) {
+      const near = dot(v, centre[c]), reach = rho[c] * 1.5 + 0.05; if (near < Math.cos(reach)) continue;
+      const a = Math.acos(Math.min(1, near)), k = (a / (Math.sin(a) || 1)) / rho[c], x = dot(v, e1s[c]) * k, y = dot(v, e2s[c]) * k;
+      if (room[figs[c]].holds((flips[c] ? -1 : 1) * x, y, 0.045)) return true;
+      const p = plate.at[c], t = tilts[c], sx = Math.abs(x * Math.cos(t) - y * Math.sin(t)) * p.r, sy = -(x * Math.sin(t) + y * Math.cos(t)) * p.r - p.r * p.foot;
+      if (sx < p.wide / 2 + 5 && sy > -2 && sy < p.size * (0.6 + LEAD * linesOf(of[c].name, p.size, p.wide + 1, measure).length)) return true;
+    }
+    return false;
+  };
 
   // ---- node unit vectors
   const pos = new Float32Array(n * 3);
@@ -194,7 +210,7 @@ export function buildSky(A, N, seed, { win, wide = () => 0, measure, foot }) {
 
   return {
     g, T, n, E, C, src, dst, comm, pos, mag, bayer, edgeFlags, conLines, rho, centre, e1s, e2s, since,
-    pole: P, members, brightest, fig, name, river: stream, per, place, affinity, abbr, lx, ly, ms: performance.now() - t0,
+    pole: P, members, brightest, fig, name, river: stream, per, place, covered, affinity, abbr, lx, ly, ms: performance.now() - t0,
   };
 }
 

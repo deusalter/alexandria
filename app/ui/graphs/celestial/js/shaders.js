@@ -420,23 +420,33 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
 // line of constant screen width at the iso-level k of a scalar v
 float iso(float v, float k, float w){ float fw = max(fwidth(v), 1e-5); return 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.0, abs(v - k) / fw); }
+// the same where it is known how much v changes over a pixel
+float along(float v, float k, float w, float fw){ return 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.0, abs(v - k) / fw); }
 float hatch(float coord, float w){ float fw = max(fwidth(coord), 1e-5); float d = abs(fract(coord) - 0.5) / fw; return 1.0 - smoothstep(w * 0.5, w * 0.5 + 1.0, d); }
 void main(){
   if (uFig <= 0.0 || vVis <= 0.0) discard;
   // The sky's own figures (engrave.js): red is the body, green how deep one is inside it, blue the lines cut into it. Those an
   // agent drew are a field in red alone (hand.js).
-  vec4 T = texture(uField, vTex); bool own = uMode == 0;
+  bool own = uMode == 0;
+  float per = max(length(fwidth(vTex / uFieldTexel)) * 0.7071, 1e-4), lod = own ? max(0.0, log2(per)) : 0.0;   // texels to a pixel
+  vec4 T = textureLod(uField, vTex, lod);
   float F = own ? T.r + 1.4 * max(T.g - 0.5, 0.0) * T.r : T.r, G = own ? T.g * 2.0 : F;
   if (own ? T.r + T.g < 0.03 : F < 0.18) discard;
   vec2 st4 = uFieldTexel * (own ? 4.0 : 1.0);
-  vec4 X1 = texture(uField, vTex + vec2(st4.x, 0.0)), X0 = texture(uField, vTex - vec2(st4.x, 0.0)), Y1 = texture(uField, vTex + vec2(0.0, st4.y)), Y0 = texture(uField, vTex - vec2(0.0, st4.y));
+  vec4 X1 = textureLod(uField, vTex + vec2(st4.x, 0.0), lod), X0 = textureLod(uField, vTex - vec2(st4.x, 0.0), lod), Y1 = textureLod(uField, vTex + vec2(0.0, st4.y), lod), Y0 = textureLod(uField, vTex - vec2(0.0, st4.y), lod);
+  float edgeW = 0.0, deepW = 0.0;   // how much the body and its depth change over a pixel: worked out from the plate, so that a line has no steps
+  if (own) {
+    vec2 e = uFieldTexel * max(1.0, per * 0.8);
+    edgeW = max(length(vec2(textureLod(uField, vTex + vec2(e.x, 0.0), lod).r - textureLod(uField, vTex - vec2(e.x, 0.0), lod).r, textureLod(uField, vTex + vec2(0.0, e.y), lod).r - textureLod(uField, vTex - vec2(0.0, e.y), lod).r)) * 0.5 / max(1.0, per * 0.8) * per, 0.004);
+    deepW = max(length(vec2(X1.g - X0.g, Y1.g - Y0.g)) * 0.25 * per, 0.002);
+  }
   float fx = own ? (X1.g - X0.g) * 1.25 : X1.r - X0.r, fy = own ? (Y1.g - Y0.g) * 1.25 : Y1.r - Y0.r;
   vec3 nrm = normalize(vec3(-fx * 5.0, -fy * 5.0, 1.0));
   float light = dot(nrm, normalize(vec3(-0.55, 0.6, 0.6)));           // engraver's light from the upper left
   float shade = clamp(1.0 - light, 0.0, 1.0);
   float wl = 1.0 * uDpr;
   // the outline swells on the shadow side, like a graver's line
-  float outline = iso(own ? T.r : F, 0.5, wl * mix(0.7, 1.9, shade) * mix(own ? 0.95 : 0.8, 1.0, smoothstep(0.4, 1.9, uZoomL)));
+  float outline = own ? along(T.r, 0.5, wl * mix(0.8, 1.9, shade), edgeW) : iso(F, 0.5, wl * mix(0.7, 1.9, shade) * mix(0.8, 1.0, smoothstep(0.4, 1.9, uZoomL)));
   if (uMode == 1) {
     // the agent's burin: a stippled outer line and a fine inner line (two lines, never one), so an arranged figure
     // can never be mistaken for the record's engraving, even in a still
@@ -445,10 +455,8 @@ void main(){
   }
   // form lines: nested iso-contours, sparser on the lit side
   float form = 0.0;
-  form += iso(G, own ? 1.24 : 0.66, wl * 0.8) * smoothstep(0.15, 0.45, shade);
-  form += iso(G, own ? 1.44 : 0.82, wl * 0.7) * smoothstep(0.30, 0.6, shade);
-  form += iso(G, own ? 1.62 : 1.0, wl * 0.6) * smoothstep(0.45, 0.75, shade);
-  form += iso(G, own ? 1.78 : 1.2, wl * 0.6) * smoothstep(0.55, 0.85, shade);
+  if (own) form = along(G, 1.24, wl * 0.8, deepW) * smoothstep(0.15, 0.45, shade) + along(G, 1.44, wl * 0.7, deepW) * smoothstep(0.30, 0.6, shade) + along(G, 1.62, wl * 0.6, deepW) * smoothstep(0.45, 0.75, shade) + along(G, 1.78, wl * 0.6, deepW) * smoothstep(0.55, 0.85, shade);
+  else form = iso(G, 0.66, wl * 0.8) * smoothstep(0.15, 0.45, shade) + iso(G, 0.82, wl * 0.7) * smoothstep(0.30, 0.6, shade) + iso(G, 1.0, wl * 0.6) * smoothstep(0.45, 0.75, shade) + iso(G, 1.2, wl * 0.6) * smoothstep(0.55, 0.85, shade);
   // hatching in the shadow, cross-hatching in the deepest shadow, at a constant spacing on screen
   float inside = own ? smoothstep(0.42, 0.58, T.r) : smoothstep(0.48, 0.56, F);
   form *= inside;
@@ -464,7 +472,7 @@ void main(){
   float ink = clamp(outline * 1.0 + (form * 0.5 + hat * 0.38) * mix(own ? 0.62 : 0.25, 1.0, detail), 0.0, 1.3);
   if (own) {
     // the lines cut into it, as wide on the screen as the outline
-    float per = max(length(fwidth(vTex / uFieldTexel)) * 0.7071, 1e-4), w = 1.05 * wl;
+    float w = 1.05 * wl;
     float fineCut = clamp(0.5 * w + 0.5 - 3.0 * (1.0 - T.b) / per, 0.0, 1.0);
     ink = max(ink, mix(fineCut, min(T.b * 1.3, 1.0), smoothstep(1.2, 2.2, per)) * 0.92);
   }
@@ -497,8 +505,8 @@ void main(){
   } else {
     // hand colouring: a watercolour wash with a tide line and granulation, then the engraved ink
     float wash = inside * (0.62 + 0.45 * shade + 0.35 * vn(vLocal * 22.0) - 0.15 * vn(vLocal * 70.0));
-    float tide = iso(T.r, 0.47, 3.0 * uDpr) * 0.5;
-    c = uWash[vC % 8] * (wash * 0.55 + tide * 0.6) + uInk * ink * 0.95;
+    float tide = along(T.r, 0.47, 3.0 * uDpr, edgeW) * 0.5;
+    c = uWash[vC % 8] * (wash * 0.95 + tide * 0.8) + uInk * ink * 0.95;
   }
   c *= uFig * vVis * focusK * cl.w * (uMode == 1 ? cl.y : 1.0 - cl.y) * smoothstep(-0.1, 0.7, uEpochF - cl.x);   // a figure exists only once its motif has entered your notes
   if (max(c.r, max(c.g, c.b)) < 1e-5) discard;
@@ -752,7 +760,7 @@ void main(){
     paper *= mix(0.9, 1.0, vig);
     paper *= 1.0 - 0.13 * valley - 0.10 * bend * step(leaf, 0.0) + 0.02 * bend * step(0.0, leaf);
     // the sky gets a pale wash, deeper towards the frame
-    vec3 skyWash = mix(paper, paper * uPlateTint, uPlate * (0.55 + 0.75 * rim));
+    vec3 skyWash = mix(paper, paper * uPlateTint, uPlate * (0.30 + 0.70 * rim));
     if (uFolio > 0.001 && uPlate > 0.001) {
       // warm wiped copperplate plate-tone patina
       float tone = rim * uPlate * uFolio * (0.4 + 0.6 * uDepth);

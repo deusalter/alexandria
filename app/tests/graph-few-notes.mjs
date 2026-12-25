@@ -23,10 +23,10 @@ const tanH = Math.tan((19.5 * Math.PI) / 180), tilt = Math.atan(tanH / 2), up = 
 const camera = () => ({ fwd: [0, up, -on], right: [1, 0, 0], up: [0, on, up], tanH, horizon: H * 0.75 });
 const project = (x, y, z, out) => {
   const th = Math.acos(z), a = Math.atan2(y, x);
-  return Object.assign(out, { x: W / 2 + 230 * th * Math.cos(a), y: H / 2 + 230 * th * Math.sin(a), th });
+  return Object.assign(out, { x: W / 2 - 811 * th * Math.sin(a), y: H / 2 + 811 * th * Math.cos(a), th });
 };
 const GRAPHS = {
-  celestial: milkyWay({ sky: { C: 0 }, project, edge: () => 2, view: () => ({ key: '', scale: 230, zoom: 1 }), bring() {} }),
+  celestial: milkyWay({ sky: { C: 0 }, project, edge: () => 2, view: () => ({ key: '', scale: 811, zoom: 1 }), bring() {} }),
   murmuration: lanterns({ sky: camera, home: camera, reduced: true, corner: CORNER }),
 };
 /** The notes and the middle of each folder's name in the window; folders: how many notes there are in each. */
@@ -72,8 +72,10 @@ test('murmuration: no name of a folder lies under the bar at the foot', () => {
     for (const [x, y] of drawn('murmuration', folders).names) assert.ok(x - 36 > CORNER[0] || y + 12 < H - CORNER[1], `one at ${Math.round(x)}, ${Math.round(y)}`);
 });
 test('celestial: many notes go all along the stretch of their folder', () => {
-  const { notes } = drawn('celestial', [200]), turn = notes[0].map(([x, y]) => Math.floor(((Math.atan2(y - H / 2, x - W / 2) + Math.PI) / Math.PI / 2) * 11.999));
-  assert.equal(new Set(turn).size, 12);
+  const { notes } = drawn('celestial', [200]), part = new Set(notes[0].map(([x]) => Math.floor((x / W) * 12)));
+  assert.deepEqual([...part].sort((a, b) => a - b), Array.from({ length: 12 }, (_, k) => k));
+  const left = notes[0].filter(([x]) => x < W * 0.2), right = notes[0].filter(([x]) => x > W * 0.8), mean = (l) => l.reduce((s, p) => s + p[1], 0) / l.length;
+  assert.ok(mean(left) - mean(right) > H * 0.25, 'the river does not rise from the lower left to the upper right');
 });
 test('pixelfield: what is written stands in the middle of the paper, however little it is', () => {
   for (const names of [['Garden'], ['A long name for a folder'], ['Garden', 'Kitchen']]) {

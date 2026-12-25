@@ -17,6 +17,7 @@ import { toSky, linesOf, LEAD } from './plate.js';
 import { plateOfFigures } from './engrave.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the constellations; your notes are the Milky Way (yours.js)
+const PEN = { ink: '#1f3f78', halo: 'rgba(236, 226, 204, .9)', wash: true };   // your hand on paper: blue ink
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
 const Q = new URLSearchParams(location.search);
 const clampN = (v, d, lo, hi) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d; };
@@ -171,7 +172,9 @@ const bundles = (() => {
 const listE = [], listB = [];
 for (let e = 0; e < E; e++) (sky.edgeFlags[e] & 2 ? listB : listE).push(e);
 // constellation lines last so they sit on top of nothing (additive is order-free; this is only for clarity)
-const vE = edgeVAO(listE, stripE), vB = edgeVAO(listB, stripB);
+// Of the ties between two books the whole sky shows those between the brightest stars; the others come when one is nearer.
+listB.sort((a, b) => Math.min(sky.mag[sky.src[a]], sky.mag[sky.dst[a]]) - Math.min(sky.mag[sky.src[b]], sky.mag[sky.dst[b]]) || a - b);
+const farB = new Set(listB.slice(0, 36)), vE = edgeVAO(listE, stripE), vB = edgeVAO(listB.slice(0, 36), stripB), vR = edgeVAO(listB.slice(36), stripB);
 const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the lines of the constellations alone
 
 // graticule, equator, ecliptic (with its degree ladder)
@@ -200,23 +203,28 @@ for (let a = -90; a <= 90; a += 5) {
   const main = a % 15 === 0, pts = [], top = main ? 85 : 75; for (let d = -55; d <= top; d += 4) pts.push(net(a * DEG, Math.min(d, top) * DEG));
   addArc(pts, main ? [0.8, 1, 0, 0] : [0.55, 0.42, 0, 0]);
 }
-{
-  // the road of the sun, a golden band with its degrees, from the upper left to the lower right
-  const P0 = norm3([-0.93, 0.355, 0.115]), Q0 = norm3(cross3([0, 0, 1], P0)), R0 = cross3(P0, Q0);
-  const at = (l, b) => [0, 1, 2].map((q) => (R0[q] * Math.cos(l) + Q0[q] * Math.sin(l)) * Math.cos(b) + P0[q] * Math.sin(b)), HALF = 0.42 * DEG;
-  for (const side of [-1, 1]) { const pts = []; for (let l = -90; l <= 90; l += 2) pts.push(at(l * DEG, side * HALF)); addArc(pts, [0.9, 1, 2, 0]); }
-  for (let l = -90; l < 90; l += 2) { const long = l % 10 === 0; lineSegs.push(at(l * DEG, -HALF * (long ? 2.1 : 1)), at(l * DEG, HALF * (long ? 2.1 : 1)), [long ? 1 : 0.7, 1, 3, 0]); if ((l / 2) & 1) lineSegs.push(at(l * DEG, 0), at((l + 2) * DEG, 0), [2.6, 0.8, 3, 0]); }
+/** The road of the sun: a golden band with its degrees, from the upper left to the lower right. It runs behind the figures and
+    stops at their names, as an engraver would have it. */
+function sunRoad() {
+  const P0 = norm3([-0.95, -0.24, 0.05]), Q0 = norm3(cross3([0, 0, 1], P0)), R0 = cross3(P0, Q0), segs = [];
+  const at = (l, b) => [0, 1, 2].map((q) => (R0[q] * Math.cos(l) + Q0[q] * Math.sin(l)) * Math.cos(b) + P0[q] * Math.sin(b)), HALF = 0.36 * DEG, STEP = 0.5;
+  for (let l = -100; l < 100; l += STEP) {
+    const mid = (l + STEP / 2) * DEG, block = Math.floor(l / 2) & 1; if (at(mid, 0)[2] < 0 || sky.covered(at(mid, 0))) continue;
+    for (const side of [-1, 1]) segs.push(at(l * DEG, side * HALF), at((l + STEP) * DEG, side * HALF), [0.8, 0.8, 2, 0]);
+    if (block) segs.push(at(l * DEG, 0), at((l + STEP) * DEG, 0), [2.2, 0.6, 3, 0]);
+    if (l % 10 === 0) segs.push(at(l * DEG, -HALF * 2.1), at(l * DEG, HALF * 2.1), [0.9, 0.8, 3, 0]);
+  }
+  return segs;
 }
-const lineCount = lineSegs.length / 3;
-{
-  const aA = new Float32Array(lineCount * 3), aB = new Float32Array(lineCount * 3), aS = new Float32Array(lineCount * 4);
-  for (let k = 0; k < lineCount; k++) { aA.set(lineSegs[3 * k], 3 * k); aB.set(lineSegs[3 * k + 1], 3 * k); aS.set(lineSegs[3 * k + 2], 4 * k); }
-  var vaoLine = gl.createVertexArray(); gl.bindVertexArray(vaoLine);
-  attr(gl, { buf: stripL.buf, loc: 0, size: 2 });
-  attr(gl, { buf: buffer(gl, aA), loc: 1, size: 3, divisor: 1 });
-  attr(gl, { buf: buffer(gl, aB), loc: 2, size: 3, divisor: 1 });
-  attr(gl, { buf: buffer(gl, aS), loc: 3, size: 4, divisor: 1 });
+let lineCount = 0; const lineBufs = [3, 3, 4].map(() => gl.createBuffer());
+const vaoLine = gl.createVertexArray(); gl.bindVertexArray(vaoLine); attr(gl, { buf: stripL.buf, loc: 0, size: 2 });
+lineBufs.forEach((buf, q) => attr(gl, { buf, loc: q + 1, size: q === 2 ? 4 : 3, divisor: 1 }));
+/** The net and the road, laid out again when the constellations have other places. */
+function layLines() {
+  const all = [...lineSegs, ...sunRoad()]; lineCount = all.length / 3;
+  lineBufs.forEach((buf, q) => { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(all.filter((_, k) => k % 3 === q).flat()), gl.STATIC_DRAW); });
 }
+layLines();
 
 // figures: one tessellated patch per constellation
 let vaoFig, figInst, figIB, figCuts;
@@ -422,7 +430,6 @@ function orderTurns(by) {
   return sky.place(seq).map(turnOf);
 }
 function applyOrder() {
-  if (orderShown === orderT) return;
   orderShown = orderT; turns = orderFrom.map((q, c) => (orderT >= 1 ? orderTo[c].slice() : qSlerp(q, orderTo[c], orderT)));
   for (let c = 0; c < C; c++) {
     const R = qMul(turns[c], qConj(firstTurns[c])), [c0, r0, u0] = firstStands[c], ext = sky.rho[c] * FIG_EXT;
@@ -785,7 +792,7 @@ function lookBack() {
     for (let i = 0; i < n; i++) posData[4 * i + 3] = when[i];
     gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
     for (let c = 0; c < C; c++) sinceNow[c] = now < 0 ? (c === sky.pole ? -1 : Math.max(0, sky.since[c])) : sky.members[c].reduce((d, i) => Math.min(d, when[i]), EVER) + 0.3;
-    for (const v of [vE, vB, vC]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
+    for (const v of [vE, vB, vR, vC]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
     const ties = new Map();
     if (now >= 0) for (let e = 0; e < E; e++) { const a = comm[sky.src[e]], b = comm[sky.dst[e]], k = Math.min(a, b) * 256 + Math.max(a, b); if (a !== b && !(ties.get(k) <= came.ties[e] * DAY)) ties.set(k, came.ties[e] * DAY); }
     for (const bd of bundles) bd.when = now < 0 ? bd.year - 0.5 : ties.get(bd.a * 256 + bd.b);
@@ -1145,7 +1152,10 @@ function drawLegend() {
     if (k === 'river') {   // the stars of the Milky Way
       const glow = c.createRadialGradient(x, y * 2, 0, x, y * 2, 30); glow.addColorStop(0, 'rgba(236, 222, 214, .34)'); glow.addColorStop(1, 'rgba(190, 186, 226, 0)');
       c.save(); c.scale(1, 0.5); c.fillStyle = glow; c.fillRect(0, 0, 64, 44); c.restore();
-      [[7, 13, 1], [15, 8, 1.5], [21, 14, 1], [28, 10, 2.1], [35, 15, 1.2], [40, 7, 1.2], [47, 12, 1.7], [56, 9, 1]].forEach(([a, b, rad], i) => { if (!night) disc(a, b, rad + 0.7, inkC); disc(a, b, rad, i % 3 ? '#fffaf0' : '#ffe3b8'); });
+      [[7, 13, 1], [15, 8, 1.5], [21, 14, 1], [28, 10, 2.1], [35, 15, 1.2], [40, 7, 1.2], [47, 12, 1.7], [56, 9, 1]].forEach(([a, b, rad], i) => {
+        c.strokeStyle = night ? (i % 3 ? '#fffaf0' : '#ffe3b8') : PEN.ink; c.lineWidth = 0.9; c.lineCap = 'round'; c.beginPath();
+        for (let t = 0; t < 3; t++) { const q = (t + i * 0.37) * Math.PI / 3; c.moveTo(a - Math.cos(q) * rad * 1.7, b - Math.sin(q) * rad * 1.7); c.lineTo(a + Math.cos(q) * rad * 1.7, b + Math.sin(q) * rad * 1.7); } c.stroke();
+      });
     }
     if (k === 'spec') disc(x, y, 4.6, provC[j]);
     if (k === 'types') {
@@ -1845,7 +1855,7 @@ function drawFrame(cl, us, alpha, occ) {
   const hourStep = near > 3 ? 5 : 15, degStep = near > 3 ? 2 : 10, two = (v) => String(v).padStart(2, '0');
   for (let side = 0; side < 4; side++) for (const [at, v] of crossings(side, side < 2 ? hourStep : degStep)) {
     let text; if (side < 2) { const m = Math.round(((v / 15 + 5) % 24 + 24) % 24 * 60), h_ = Math.floor(m / 60) % 24; text = ROMAN[h_] + (m % 60 ? ' ' + two(m % 60) : ''); } else text = (v < -1e-6 ? '−' : '') + Math.abs(Math.round(v)) + '°';
-    const w = measure(font, text), x = side < 2 ? at - w / 2 : side === 2 ? i0 + 5 * us : W - i0 - 5 * us - w, y = side === 0 ? i0 + 12 * us : side === 1 ? H - i0 - 5 * us : at + 4 * us;
+    const w = measure(font, text), x = side < 2 ? at + 4 * us : side === 2 ? i0 + 5 * us : W - i0 - 5 * us - w, y = side === 0 ? i0 + 12 * us : side === 1 ? H - i0 - 5 * us : at - 4 * us;
     if (x < i0 + 3 || x + w > W - i0 - 3 || y < i0 + 9 * us || y > H - i0 - 3 || (HOSTED && x < 390 && y > H - 66) || !occ.free(x - 5, y - fsN, x + w + 5, y + 3)) continue;
     occ.claim(x - 5, y - fsN, x + w + 5, y + 3); drawLabelSprite(text, x, y, font, fsN, made ? made.rim.ink : ink_ + '0.95)', made && made.rim.halo, alpha * 0.85, made ? RIM : 0);
   }
@@ -1856,7 +1866,7 @@ const nameLines = new Map();
 function nameUnder(c, p, R) {
   const q = sky.name[c], text = nameText(c), key = c + text, near = scale() / sky.per, fs = Math.max(9, Math.min(44, q.size * Math.pow(near, near < 1 ? 0.75 : 0.6)));
   if (!nameLines.has(key)) nameLines.set(key, linesOf(text, q.size, q.wide + 1, nameWide));
-  const lines = nameLines.get(key), font = `${fs}px ${NAME_FACE}`, at = p.y + R * 1.02 + fs * 0.95, bow = Math.max(620, q.wide * near * 3.4), out = [], boxes = []; let y1 = 0;
+  const lines = nameLines.get(key), font = `${fs}px ${NAME_FACE}`, at = p.y + R * q.foot + fs * 0.95, bow = Math.max(620, q.wide * near * 3.4), out = [], boxes = []; let y1 = 0;
   lines.forEach((line, k) => { const L = arcLayoutPre(arcMeasure(line, font, fs * TRACK), p.x, at - bow, bow + k * fs * LEAD, Math.PI / 2, true); out.push(L); boxes.push(...arcGlyphBoxes(L, fs, 3, true)); y1 = at + k * fs * LEAD; });
   return { lines: out, boxes, fs, foot: y1 + fs * 0.4, bow: bow + (lines.length - 1) * fs * LEAD, mid: at - bow };
 }
@@ -2493,8 +2503,7 @@ function render() {
   gl.uniform1i(E_.u.uPos, 0); gl.uniform1i(E_.u.uAttr, 1); gl.uniform1i(E_.u.uFocus, 2); gl.uniform1i(E_.u.uTexW, texW);
   gl.uniform1f(E_.u.uZoomF, zoomF); gl.uniform1f(E_.u.uZoomL, zl); gl.uniform1f(E_.u.uDpr, dpr); gl.uniform1f(E_.u.uEpoch, st.epochShown);
   gl.uniform1f(E_.u.uTheme, st.theme); gl.uniform1f(E_.u.uFocusOn, st.focusOn); { const f = focusNode(); const d = f >= 0 ? adjO[f + 1] - adjO[f] : 1; gl.uniform1f(E_.u.uHotGain, st.link >= 0 ? 0 : st.lit ? 0.25 : Math.max(0.22, Math.min(1, 4.5 / Math.sqrt(Math.max(1, d))))); } gl.uniform1f(E_.u.uTime, mt); gl.uniform1f(E_.u.uDeco, deco);
-  const lt = st.theme ? 1.0 : 1.0;
-  gl.uniform1f(E_.u.uCon, grow * (0.95 - 0.25 * wNear) * lt);
+  gl.uniform1f(E_.u.uCon, grow * (st.theme ? 0.62 : 0.8) * (1 - 0.1 * wNear));
   const inferA = 0.05 * wMid + 0.36 * wNear;
   gl.uniform1f(E_.u.uAster, (0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
   gl.uniform1f(E_.u.uInfer, inferA);
@@ -2508,6 +2517,7 @@ function render() {
   const seen = inferA > 0 || st.focusOn > 0 || meteor.a >= 0 ? vE : vC;
   if (!OFF.has('edges') && seen.count > 0) arcs(seen);
   if (!OFF.has('bridges') && vB.count > 0) arcs(vB);
+  if (!OFF.has('bridges') && vR.count > 0 && (wFar < 1 || st.focusOn > 0)) { gl.uniform1f(E_.u.uBridge, grow * (1 - wFar) * (0.63 * wMid + 0.74 * wNear)); arcs(vR); }
 
   // stars
   const St = P.star;
@@ -2726,7 +2736,7 @@ function updateArrangement(dt, instant = false) {
   if (by !== orderBy) { orderBy = by; orderFrom = turns; orderTo = orderTurns(by); orderT = 0; orderShown = -1; }
   if (orderT < 1) { orderT += (1 - orderT) * (instant || reduceMotion ? 1 : 1 - Math.exp(-dt / 0.55)); if (orderT > 0.998) orderT = 1; else moving = true; }
   arrEasing = moving;
-  applyOrder();
+  if (orderShown !== orderT) { applyOrder(); if (orderT >= 1) layLines(); }
   for (let c = 0; c < Math.min(C, 48); c++) {
     cg48[c] = show.cg[c];
     cl48.set([sinceNow[c], show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
@@ -3878,7 +3888,8 @@ function pickLink(x, y) {
   if (st.lit) return -1;
   const onS = (i) => sth[i] < tm && sx[i] > -30 && sx[i] < W + 30 && sy[i] > -30 && sy[i] < H + 30;
   for (let e = 0; e < E; e++) {
-    const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2, ac = fl & 4, a = sky.src[e], b = sky.dst[e];
+    const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2; if (br && wFar > 0.6 && !farB.has(e)) continue;
+    const ac = fl & 4, a = sky.src[e], b = sky.dst[e];
     if (!con && !(onS(a) && onS(b))) continue;
     if (!con && !br && (zl < 1.5 || (ac && zl < 3.6) || (Math.min(sky.mag[a], sky.mag[b]) >= 3.5 && zl < 3.0))) continue;
     const pad = br ? 80 : 20;
@@ -3903,7 +3914,6 @@ function bringPoints(pts, free, around = 0.25) {
   st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
-const PEN = { ink: '#1f3f78', halo: 'rgba(236, 226, 204, .9)', wash: true };   // your hand on paper: blue ink
 const joinApp = () => mine.join({
   graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
