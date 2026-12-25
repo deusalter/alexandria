@@ -55,8 +55,12 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
+  if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
-  if (top === 'books' && parts.length > 1) return (await titleOf(id)) || plain(id);
+  if (top === 'books' && parts.length > 1) {
+    const title = (await titleOf(id)) || plain(id);
+    return parts[2] === 'meta.json' && !item.whole ? `The details of ${title}` : title; // the book itself is still there
+  }
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
   if (top === 'memory' && parts[1] === 'yours') {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0];
