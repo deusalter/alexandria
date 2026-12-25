@@ -77,7 +77,7 @@ export function tie(el, { way, seed, u, kind, small }) {
   }
   const own = rgb(ink).map((c) => Math.min(.95, c + (1 - c) * .42)), v = vine(r, way, { u, ink: 'earth', w0: 3.4 * u, w1: 1.5 * u, leafy: () => (small ? 17 : 9), size: small ? 17 : 21, pigs: [own, own, 'a', 'g'], curls: small ? 0 : .15 });
   // It ends in blossom where it reaches the other book.
-  const [x, y] = v.way[n - 1], [px, py] = v.way[n - 6], a = Math.atan2(y - py, x - px);
+  const [x, y] = v.way[n - 1], [px, py] = v.way[Math.max(0, n - 6)], a = Math.atan2(y - py, x - px);
   for (const s of small ? [] : [-1, 0, 1]) { const t = G.tendril(r, x, y, a + s * .8, (17 + r() * 8) * u, { w0: 1.4 * u, w1: .5 * u, wander: .03, curl: .3 / u, curlAt: .4, dir: s || 1, ink: 'earth' }); v.strokes.push(t.stroke); v.blobs.push([t.x, t.y, 2 * u, 2 * u, 9 * u, 0, 1, s ? 'b' : 'a']); }
   const box = bounds(v.strokes, 22 * u); wash(el, box, v.blobs, u, seed); pen(el, box, v.strokes, { earth: ink });
 }
