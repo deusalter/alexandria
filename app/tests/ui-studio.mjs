@@ -450,6 +450,12 @@ const checks = [
       if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await p.close();
     }
   }),
+  () => check('a face that comes before your words do is counted: the lines are as long as when the page is set again', async () => {
+    // In Engine no other face comes after it, which would have the page set again anyway.
+    const a = await t.archive(), c = await t.context(); let come; const face = new Promise((r) => { come = r; }); await c.route('**/*.woff2', async (r) => { await face; await r.continue().catch(() => {}); });
+    const p = t.watch(await c.newPage()); await p.route('**/draft', async (r) => { come(); await p.evaluate(() => document.fonts.ready); await r.continue(); }); await p.goto(`${a.base}/ui/index.html?theme=engine&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await here(p); await settle(p);
+    const long = () => p.evaluate(() => document.querySelector('.writing-page').style.getPropertyValue('--measure')), was = await long(); ok(parseFloat(was) > 0, 'a measure'); await p.setViewportSize({ width: 1280, height: 640 }); await settle(p); equal(was, await long(), 'the length of the lines'); await p.close();
+  }),
 ];
 await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();

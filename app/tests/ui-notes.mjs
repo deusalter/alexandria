@@ -25,6 +25,8 @@ try {
   const has = name => fs.existsSync(path.join(root, name));
   put('Garden/South wall.md', 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n');
   put('Garden/Diary.md', 'Beans went in by the [[South wall]] today.\n');
+  fs.mkdirSync(path.join(root, 'Counted'));
+  for (const name of ['Day 10.md', 'Day 2.md', 'Day 1.md', 'Zoo.md', 'apple.md', 'Plan 10.png', 'Plan 9.png']) put('Counted/' + name, name.endsWith('.md') ? 'Some words.\n' : '');
   // How a note begins is kept to 140 letters: in a word, in a link, and in one long run of letters.
   fs.mkdirSync(path.join(root, 'Cut'));
   put('Cut/word.md', 'The tide '.repeat(15) + 'uncovers the bar.\n');
@@ -51,6 +53,8 @@ try {
   put('Typed/fold.md', '<details>\n<summary>More about the <u>harbour</u></summary>\n\nIt is old.\n');
   put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
   put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
+  put('Typed/tight.md', 'Boat|Sails\n---|---\nHeron|two\n\nThey are old.\n');
+  put('Typed/code.md', 'Write `<div>one</div>` for <b>one</b> of them.\n');
   put('Typed/year.md', 'She left in 1990. Then $a + b$ - so she said - was all.\n');
   put('Typed/part.md', 'See [[Garden/South wall#Soil]] \\*first\\*,&nbsp;then dig.\n');
   put('Typed/list.md', '1. Bread\n2. Salt\n');
@@ -97,6 +101,12 @@ try {
     must(said.find(x => x[0] === 'Attic too')[1] === '1', 'a folder with a note is not counted by its notes');
   });
 
+  await runner.check('names with numbers are counted, and capitals do not come first', async () => {
+    await at('/f/Counted');
+    await page.waitForFunction(() => document.querySelectorAll('.nc-list .nc-note').length === 7);
+    must((await page.locator('.nc-list .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-list .nc-note').allTextContents()).join());
+  });
+
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
@@ -114,8 +124,11 @@ try {
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/f/Typed');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
-    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    await row('.fp-row', 'fold').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 10);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    const found = await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).asRead('| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |'));
+    must(found === 'Vessel · Masts · Schooner · two', 'where a table is found: ' + found);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });

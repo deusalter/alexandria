@@ -107,8 +107,11 @@ export function shown(text, off = unseen(text), from = 0, to = text.length) {
 }
 export const shownName = (title) => shown(title, unseen(title, true)).trim();
 // The words of a text without any of its signs: of a picture its caption, of a table its cells, of a link what it is called by.
-export const spoken = (text) => captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')).split('\n').map((l) => {
-  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
+// The words of a footnote stand in the margin, and name nothing.
+const RULED = /^\s*\|?\s*:?-{3,}[\s|:-]*$/;
+export const unnoted = (t) => t.replace(/^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*/gm, '');
+export const spoken = (text) => unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''))).split('\n').map((l, i, all) => {
+  if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
   const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
 

@@ -26,7 +26,7 @@ import { draftPage, draftText } from '../aloud/draft.js';
 import { makeReading } from '../aloud/reading.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 
-const REST = 2400, EDGE = 50, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
+const REST = 2400, EDGE = 50, SOFT = 36, SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const TYPE = { size: 20, leading: 1.6, chars: 64, curl: true, held: false };
 export const two = (n) => String(n).padStart(2, '0');
 
@@ -128,7 +128,7 @@ export function mount(host, route, ctx) {
   const PANELS = '.desk-panel, .sug-line', opened = () => root.querySelector(`:is(${PANELS}):not([hidden])`), stops = (el) => [...el.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]')].filter((x) => (x.tabIndex >= 0 || x.isContentEditable) && !x.disabled && x.checkVisibility({ visibilityProperty: true }));
   const home = () => { const el = opened() || root.querySelector(':is(.people-page, .desk-days):not([hidden])'), to = el && (stops(el).find((x) => x.matches('.pp-list')) || stops(el)[0]); if (to) to.focus({ preventScroll: true }); else view?.focus(); };
   function say(text, act, long) { const on = status.contains(document.activeElement) && document.activeElement.textContent; clearTimeout(sayTimer); status.replaceChildren(text, ...[].concat(act || []).map((x) => h('button', { type: 'button', onclick: () => { hush(); x.fn(); } }, x.word))); foot.classList.add('saying'); fits(foot, status); wake(); const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait(); if (on) { if (act?.word === on) status.querySelector('button').focus(); else home(); } const first = status.querySelector('button'); return () => (first?.isConnected ? first : null); }   // -> while what you can press there still stands, the first of them
-  function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
+  function hush() { const on = status.contains(document.activeElement); clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); roomy(); brief(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); if (on) home(); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
   let spans = [];
@@ -200,7 +200,7 @@ export function mount(host, route, ctx) {
     desk?.seat();   // what can be done with a citation stands where it can be seen now
   }
   // What is out of sight takes no focus, and a note needs it before the first letter: the margins are there while you write in one.
-  const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : null)); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
+  const aside = () => { if (only) root.classList.add('aside'); }, clear = EditorView.scrollMargins.of(() => (only ? { top: EDGE, bottom: EDGE } : { top: SOFT, bottom: SOFT })); /* the line you write is never in the soft edge */ page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
   // Esc closes what you called for, and only then the page alone.
   root.addEventListener('keydown', (e) => { if (!only || e.key !== 'Escape' || e.defaultPrevented || ctx.over?.(e)) return; e.preventDefault(); e.stopPropagation(); if (openNow()) { shut(null); view.focus(); } else onlyPage(false); });
 
@@ -249,7 +249,7 @@ export function mount(host, route, ctx) {
     if (optionWrites(e) && (e.key.length === 1 || e.key === 'Dead')) return false; if (beside?.key(e)) return true; if (beside?.holds(e)) return false;
     const alt = altKey(e), cap = e.altKey && e.metaKey && /^Key([A-Z])$/.exec(e.code || '')?.[1];   // ⌥ changes what a Mac says even beside ⌘
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return false; }   // in a note, Esc leads back to the text at once
+    if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty; if (chose) view.dispatch({ selection: { anchor: main.head } }); if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } return chose; }   // in a note, Esc leads back to the text at once; what you had chosen, or Find for you, is let go first and the caret stays
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } if (sides?.hush(page)) return true; }   // what you pressed last has gone, and the panel is still open
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
@@ -305,7 +305,7 @@ export function mount(host, route, ctx) {
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   return {

@@ -460,7 +460,7 @@ function ofDay(parsed) {
 }
 
 /** Build the clean named `.md-embed` DOM element for any Obsidian embed target. */
-export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set() }) {
+export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList, resolveLocal, baseCtx, trail = new Set(), again = false }) {
   const parsed = parseEmbedTarget(rawTarget, explicitAlt);
   const web = s => /^(https?|mailto):/i.test(s);
   if (web(parsed.targetPart)) {
@@ -487,7 +487,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
   }
 
   if (known && !resolvedPath && dayAt(parsed.filePart)) return ofDay(parsed);
-  if (!resolvedPath) {
+  /* Its name. It may have been written a moment ago, or come later. now: whether that is asked at once. */
+  const missing = now => {
     const lost = h(
       'span',
       {
@@ -498,13 +499,17 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // It may have been written a moment ago, or come later.
-    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
-  }
+    const found = x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail, again: true });
+    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, found, now) : lost;
+  };
+  if (!resolvedPath) return missing(true);
 
   // Image embed
   if (PICTURE.test(resolvedPath)) {
-    return pictureOf(resolvedPath, parsed);
+    const el = pictureOf(resolvedPath, parsed);
+    // Just after it was taken away it can still be said to be there: that is believed once. One that is there and cannot be drawn stays as it is.
+    el.firstChild.addEventListener('error', e => !e.target.src && el.replaceWith(missing(!again)), { once: true });
+    return el;
   }
 
   // PDF embed (reuses existing lazy pdf.js viewer)
