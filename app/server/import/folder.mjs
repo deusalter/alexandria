@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { httpError, safeResolve } from './common.mjs';
 import { importEpubFile } from './epub.mjs';
+import { importMobiFile } from './mobi.mjs';
 import { importDocxFile } from './docx.mjs';
 import { importMarkdownFile } from './markdown.mjs';
 import { importHtmlFile } from './html.mjs';
@@ -26,6 +27,10 @@ export function isSavedPageAssetsDir(dirName, siblingHtmlStems) {
 
 const BASE_IMPORTERS = {
   '.epub': importEpubFile,
+  '.mobi': importMobiFile,
+  '.azw3': importMobiFile,
+  '.azw': importMobiFile,
+  '.prc': importMobiFile,
   '.docx': importDocxFile,
   '.md': importMarkdownFile,
   '.markdown': importMarkdownFile,

@@ -23,7 +23,7 @@ const BOOKS = [ // title, author, year, series, its place, format
   ['Tide Bell', 'Clara Fenwick', 1896, 'Tide Tables', 2, 'EPUB'],
   ['Salt Notes', 'Owen Marsh', 1901, '', 1, 'EPUB'],
   ['The Northern Soundings', 'Clara Fenwick', 1894, '', 1, 'EPUB'],
-  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'MOBI'],
+  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'LIT'],
   ['Lost Pages', 'Nora Hale', 1911, '', 1, 'GONE'],
 ];
 const MANY = Array.from({ length: 24 }, (_, i) => [`Logbook ${i + 1}`, 'Ruth Lind', 1920 + i, 'Logbooks', i + 1, 'EPUB']);
@@ -97,7 +97,7 @@ try {
     must(await word('Read').count() === 1, 'The one that is here cannot be opened');
     await choose('Which books', 'Cannot be read'); await until(() => document.querySelectorAll('.shelf [role=option]').length === 2);
     const why = {}; for (let i = 0; i < 2; i++) { why[await page.locator('.lib-title').textContent()] = await page.locator('.lib-of').textContent(); await page.keyboard.press('ArrowRight'); }
-    must(why['Old Reader Book'] === 'Only in MOBI, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
+    must(why['Old Reader Book'] === 'Only in LIT, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
     must((await shelf()).every(b => b[1]), 'They look like books that will come');
   });
 
