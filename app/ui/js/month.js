@@ -9,9 +9,6 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { coming, currentTheme, slot } from './themes.js';
 
-/** Whether this theme has a month. */
-export const stands = () => !!currentTheme().slots?.month;
-
 const two = n => String(n).padStart(2, '0');
 /** The days of a month on which you wrote in a manuscript or a note, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
@@ -27,7 +24,7 @@ function wrote(now, say) {
 /** Lays it into the sheet. now: the day. Returns what draws it. */
 export function month(page, sheet, now, side) {
   const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null;
-  page.classList.add('has-month'); page.style.setProperty('--grown', (day - 1) / (days - 1)); sheet.prepend(el);
+  page.style.setProperty('--grown', (day - 1) / (days - 1)); sheet.prepend(el);
   const draw = () => {
     if (!written) return;
     const w = sheet.clientWidth, height = Math.max(sheet.clientHeight, sheet.scrollHeight); if (!w || !el.isConnected || !currentTheme().slots?.month || !el.checkVisibility()) return;
