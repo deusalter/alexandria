@@ -13,7 +13,7 @@ import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { newest } from '../newest.js';
-import { count, toast } from '../pieces.js';
+import { count, nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { store } from '../store.js';
 
@@ -86,7 +86,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#errands/new' }, 'Send an agent off')));
+      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off')));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -141,7 +141,7 @@ function one(page, id, chosenId, note) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -361,7 +361,7 @@ function compose(page) {
   const books = A.works.filter(w => (w.anchorTexts || []).length),
     sets = shelves();
   if (!books.length) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')));
+    page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }
   carried.works = carried.works.filter(id => books.some(w => w.id === id));

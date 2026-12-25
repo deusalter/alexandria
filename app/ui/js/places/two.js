@@ -12,7 +12,7 @@ import { onKey } from '../keys.js';
 import { keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { closed, spine } from '../mind/pile.js';
 import { newest } from '../newest.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { hrefFor, replace } from '../router.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -91,7 +91,7 @@ function one(page, id, chosenId, note) {
       err => {
         if (!page.isConnected || c) return;
         const gone = err.status === 404;
-        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
+        page.replaceChildren(gone ? nothing('That conversation is not here') : h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, err.message || 'That could not be read.'), b('Try again', fetchIt, 'main big')));
       },
     );
   function take(next) {
