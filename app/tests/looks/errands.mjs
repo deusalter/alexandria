@@ -22,7 +22,9 @@ const answers = (kind) => async ({ prompt }) => {
 
 const KINDS = { draft: ['claude', ['ms-room'], 'What does Mara want, and where does she say so?'], book: ['codex', ['w-harbour'], 'How often did the light go out?'], both: ['antigravity', ['ms-room', 'w-harbour', 'w-island'], 'What does Mara want, and where does she say so?'] };
 
-export async function prepare(dir) {
+let before = Promise.resolve(); // one after the other: there is one stand-in for all of them
+export const prepare = (dir) => (before = before.catch(() => {}).then(() => made(dir)));
+async function made(dir) {
   await ensureArchiveLayout(dir);
   const at = path.join(dir, 'manuscripts', 'ms-room'); await fs.mkdir(at, { recursive: true });
   await atomicWriteJson(path.join(at, 'manuscript.json'), { id: 'ms-room', title: 'The Lamp Room', chapters: T.map((title, i) => ({ n: i + 1, title, file: `${String(i + 1).padStart(2, '0')}.md` })) });
@@ -45,7 +47,7 @@ export default async ({ page, shot, place, base, headers }) => {
   const { errands } = await (await fetch(base + '/api/errands', { headers })).json(), { id } = errands.find((one) => one.agent === agent);
   if (running) await page.route('**/api/errands/' + id, async (route) => {
     const got = await route.fetch(), said = await got.json(), one = said.errand || said;
-    Object.assign(one, { state: 'running', answer: null, reading: { workId: 'ms-room', chapter: 8 }, findings: one.findings.filter((x) => x.evidence[0].chapter < 8) });
+    Object.assign(one, { state: 'running', answer: null, endedAt: null, claims: null, reading: { workId: 'ms-room', title: 'The Lamp Room', chapter: 8, chapters: 12 }, findings: one.findings.filter((x) => x.evidence[0].chapter < 8) });
     one.chapters[0].chapters = one.chapters[0].chapters.map((s, i) => (i < 7 ? 'read' : 'todo'));
     await route.fulfill({ response: got, json: said });
   });
