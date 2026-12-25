@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
 import { isSmall, spelled, WORD } from '../../ui/js/match.js';
-import { safeResolve, ensureDir } from '../fs-atomic.mjs';
+import { safeResolve, ensureDir, wordCount } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
@@ -693,7 +693,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'text' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    const words = (raw.match(/\S+/g) || []).length;
+    const words = wordCount(raw);
     baseRecord.words = words;
     baseRecord.opening = extractOpening(raw, 0, 140);
     baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
@@ -703,7 +703,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'canvas' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const info = extractCanvasText(raw);
-    baseRecord.words = (info.text.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(info.text);
     baseRecord.features = { canvas: true, nodes: info.nodeCount, edges: info.edgeCount, valid: info.valid };
     baseRecord.ftsBody = info.text.slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
@@ -711,7 +711,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'table' && size <= 512 * 1024) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    baseRecord.words = (raw.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(raw);
     baseRecord.ftsBody = raw.slice(0, 256 * 1024);
     return baseRecord;
   }

@@ -9,6 +9,7 @@ import {
   copyToTrash,
   rememberTime,
   readJsonIfExists,
+  wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
 import {
@@ -1045,7 +1046,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
       mtimeMs,
       rev,
       size,
-      words: (content.match(/\S+/g) || []).length,
+      words: wordCount(content),
       isBinary: false,
       encoding: 'utf-8',
       readOnly: false,

@@ -672,6 +672,13 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
+/** What a book is called as a file: my-novel, and in another script its title as it stands (吾輩は猫である). */
+export function fileNameFor(title, fallback = 'item') {
+  const s = String(title || '').normalize('NFC');
+  if (!/(?!\p{Script=Latin})\p{L}/u.test(s)) return slugify(s.replace(/[đĐ]/g, 'd').replace(/[øØ]/g, 'o').replace(/[łŁ]/g, 'l'), fallback);
+  return [...s.replace(/[\p{Cc}\p{Cf}\\/:*?"<>|]+/gu, (c) => (/^[\u200c\u200d]$/.test(c) ? c : ' ')).replace(/\s+/g, ' ').trim()].slice(0, 60).join('').replace(/^[. ]+|[. ]+$/g, '') || fallback;
+}
+
 /** The day it is here, or was at `d`. */
 export function todayIso(d = new Date()) {
   const y = d.getFullYear();
@@ -680,7 +687,11 @@ export function todayIso(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+const CHARACTER = /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/gu;
+/** Words between spaces. Chinese and Japanese have none: there every character counts, and their marks do not. */
 export function wordCount(textOrArr) {
   const s = Array.isArray(textOrArr) ? textOrArr.join(' ') : String(textOrArr || '');
+  const characters = /[\u3040-\u9fff]/.test(s) ? (s.match(CHARACTER) || []).length : 0;
+  if (characters) return characters + (s.replace(CHARACTER, ' ').match(/[^\s\u3000-\u303f\uff00-\uffef]*[\p{L}\p{N}]\S*/gu) || []).length;
   return (s.match(/\S+/g) || []).length;
 }
