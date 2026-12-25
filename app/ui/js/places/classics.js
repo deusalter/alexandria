@@ -53,7 +53,7 @@ function plain(el, ctx) {
 export function mountClassics(page, app, fitTitle) {
   let sure = null, asking = false; // sure: the archive's books, as they were when the list of the ten was asked for
   let books = [], guide = [], ctx = null, gone = false, drawn = '', hand = '', mine = false; // guide: that one book, or none
-  const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
+  const all = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf' });
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
