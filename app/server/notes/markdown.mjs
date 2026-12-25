@@ -78,8 +78,13 @@ function stripTrailingBlockId(s) {
   return s.slice(0, i).trimEnd();
 }
 
-// A line that only shows something else, a picture or another note: ![[boat.png|240]], ![the boat](boat.png), several of them.
-const ONLY_SHOWN = /^(?:!(?:\[\[[^[\]]*\]\]|\[[^[\]]*\]\([^()]*\))[ \t]*)+$/;
+const SHOWN = /!(?:\[\[[^[\]]*\]\]|\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\))/g;
+/** A line that only shows something else, a picture or another note, also in a list, a quotation or a link:
+    ![[boat.png|240]], - ![the boat](boat (1).png), several of them. */
+function onlyShown(line) {
+  const rest = line.replace(SHOWN, '');
+  return rest !== line && /^[ \t>]*(?:\d{1,9}[.)])?[-+*_~=> \t]*$/.test(rest.replace(/\[\]\([^()]*\)/g, ''));
+}
 
 /**
  * Extract the first `maxChars` characters of prose after front matter and headings,
@@ -121,7 +126,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
     }
     if (isStandaloneBlockId(trimmed)) continue;
     const first = stripTrailingBlockId(trimmed);
-    if (!first || ONLY_SHOWN.test(first)) continue;
+    if (!first || onlyShown(first)) continue;
 
     const collected = [first];
     let totalLen = first.length;
@@ -132,7 +137,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
       if (isStandaloneBlockId(nextRaw)) break;
       const next = stripTrailingBlockId(nextRaw);
-      if (!next || ONLY_SHOWN.test(next)) break;
+      if (!next || onlyShown(next)) break;
       collected.push(next);
       totalLen += 1 + next.length;
     }

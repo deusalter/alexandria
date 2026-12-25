@@ -33,6 +33,7 @@ try {
   put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
+  put('Cut/picture.md', 'The tide '.repeat(12) + 'is out. ![The quay](a/very/long/way/to/the/picture-of-the-quay.jpg)\n');
   put('Cut/shown.md', '![[boat.png|240]]\n\nShe ![[flag.png|20]] is ours. ![The quay](quay.jpg)\n');
   put('Cut/said.md', 'The tide '.repeat(12) + 'is out. He said “Come down.” Then nobody spoke.\n');
   put('Cut/comma.md', 'The tide '.repeat(14) + 'is so low, uncovering the bar.\n');
@@ -68,7 +69,7 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 12);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 13);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
@@ -77,6 +78,7 @@ try {
     must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
+    must((await says('picture')) === 'The tide '.repeat(12) + 'is out.', await says('picture'));
     must((await says('shown')) === 'She is ours.', await says('shown')); // pictures have no words
     must((await says('said')) === 'The tide '.repeat(12) + 'is out. He said “Come down.”', await says('said'));
     must((await says('comma')) === 'The tide '.repeat(14) + 'is so low…', await says('comma'));

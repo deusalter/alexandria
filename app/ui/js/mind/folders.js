@@ -542,7 +542,7 @@ export async function throwAway(path, then) {
 const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』】》]|\s[»›])*$/;
 /** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
 export const opening = said => {
-  const s = said.replace(/!(?:\[\[[^[\]]*\]\]|\[[^[\]]*\]\([^()]*\))\s*/g, ''); // a picture in it has no words here
+  const s = said.replace(/!(?:\[\[[^[\]]*\]\]|\[[^[\]]*\]\((?:[^()]|\([^()]*\))*\))\s*/g, '').replace(said.length < 139 ? /$^/ : /!\[[^[\]]*(?:\](?:\([^()]*)?)?$/, ''); // a picture in it has no words here, nor has one that was cut
   if (said.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
   const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there

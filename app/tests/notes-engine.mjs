@@ -1378,6 +1378,7 @@ async function run() {
       const p6 = parseMarkdown('# Ada\n\n![[ada.png|240]]\n![The quay](quay.jpg) ![[Harbours]]\n\nShe keeps the light. ![[lamp.png|80]]\n![[ada.png]]\nNot this.');
       assert.equal(p6.opening, 'She keeps the light. ![[lamp.png|80]]');
       assert.equal(parseMarkdown('![[ada.png|240]]\n').opening, '');
+      for (const s of ['![Ada](photos/ada (1).png)', '- ![[ada.png|240]]', '1. ![[ada.png]]', '> ![[ada.png|240]]', '**![[ada.png|240]]**', '[![Ada](ada.png)](https://example.com)']) assert.equal(parseMarkdown(s + '\n\nShe keeps the light.').opening, 'She keeps the light.', s);
       assert.equal(parseMarkdown('![[ada.png|240]] at the door.\n').opening, '![[ada.png|240]] at the door.');
 
       const t0 = performance.now();
