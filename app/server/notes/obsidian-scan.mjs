@@ -969,7 +969,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const name = templateFileName(f.stem);
     let dest = `${dir}/${name}.md`;
     for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
-      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      const which = [f.folder ? short(templateFileName(path.posix.basename(f.folder)), 40) : '', k > 1 ? k : null].filter(Boolean).join(', ');
       dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
     }
     put(f, dest);
@@ -1237,7 +1237,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
-  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
