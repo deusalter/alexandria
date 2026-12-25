@@ -11,6 +11,7 @@ import { backupsHere, findFilesInBackups, findInBackups } from './backups.mjs';
 import { hashOf, isChapter, lookAtBooks, readChapter } from './books.mjs';
 import { classifyArchiveFile, isSyncTempFile, parsePlaceholderFilename } from '../sync/names.mjs';
 import { findGone, readPast } from './gone.mjs';
+import { knownFrom, readOlderLetters } from './letters.mjs';
 import { hasWords, mend } from './mend.mjs';
 import { dayName, nameFor } from './names.mjs';
 import { addCopies, isDay, lookAtDays, mendCopies } from './past.mjs';
@@ -167,6 +168,7 @@ async function checkCaches(base, databases, inCloud) {
 // lines made good.
 // Answers with what it looked for, and with `sound`, which says whether some bytes would do.
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
+const LETTERS = { problem: 'Some of its letters cannot be read.', head: 'Letters that cannot be read', fix: { kind: 'letters', label: 'Mend them' }, detail: undefined };
 async function offerEarlier(base, found, inCloud) {
   const now = new Map();
   for (const item of found) {
@@ -174,7 +176,13 @@ async function offerEarlier(base, found, inCloud) {
     if (item.was) { now.set(item.file, { item, lines: Boolean(item.ids), exact: item.was }); continue; }
     if (!['unreadable', 'part', 'empty', 'blank'].includes(item.code)) continue;
     const buf = await fs.readFile(path.join(base, item.file)).catch(() => null);
-    if (!buf || (TEXT.has(path.posix.extname(item.file).toLowerCase()) && hasWords(buf))) continue;
+    if (!buf) continue;
+    if (TEXT.has(path.posix.extname(item.file).toLowerCase())) {
+      const older = item.code === 'unreadable' ? readOlderLetters(buf) : null;
+      if (older?.sure) Object.assign(item, LETTERS);
+      else if (older) now.set(item.file, { item, older: older.text });
+      if (older || hasWords(buf)) continue;
+    }
     const lines = item.code === 'part' && mend(buf, Buffer.alloc(0)).whole > 0;
     now.set(item.file, { item, buf, lines });
   }
@@ -184,12 +192,13 @@ async function offerEarlier(base, found, inCloud) {
     const stat = await statOrNull(file);
     return Boolean(stat) && !isOnlineOnly(stat, inCloud);
   };
-  const sound = (rel, buf) => now.get(rel).exact ? sha(buf) === now.get(rel).exact : buf.length > 0 && !(isRead(rel) && faultOf(rel, buf)) && (!now.get(rel).lines || mend(now.get(rel).buf, buf).mended > 0);
+  const sound = (rel, buf) => now.get(rel).older ? !faultOf(rel, buf) && knownFrom(now.get(rel).older, buf.toString('utf8')) : now.get(rel).exact ? sha(buf) === now.get(rel).exact : buf.length > 0 && !(isRead(rel) && faultOf(rel, buf)) && (!now.get(rel).lines || mend(now.get(rel).buf, buf).mended > 0);
   const held = new Set();
   const earlier = await findSoundVersions(base, [...now.keys()], { sound, here, held }).catch(() => null);
-  for (const [rel, { item, lines }] of now) {
+  for (const [rel, { item, lines, older }] of now) {
     const was = earlier?.get(rel);
-    if (was) item.fix = { kind: 'restore', ...was, ...(lines ? { mend: true } : {}), ...(item.ids ? { ids: item.ids } : {}) };
+    if (older) { if (was) Object.assign(item, LETTERS); now.delete(rel); } // no other copy is asked for: its words are here
+    else if (was) item.fix = { kind: 'restore', ...was, ...(lines ? { mend: true } : {}), ...(item.ids ? { ids: item.ids } : {}) };
     // What no day holds any more (you had it forgotten, say) is not spoken of again.
     else if (item.known && earlier && !held.has(rel)) item.forgotten = true;
   }
@@ -440,6 +449,7 @@ export async function scanArchive(archiveDir, { full = false, databases = [], re
       const listed = found.find((i) => i.file === rel);
       const more = { known: rel, was: s.sha, stamp: s.stamp, leave: 'Leave it', ...(s.ids ? { ids: s.ids, more: s.more, problem: marksOf(s).length === 1 ? 'A mark in it is gone.' : `${marksOf(s).length.toLocaleString('en')} marks in it are gone.` } : {}) };
       if (!listed) found.push(makeItem(s.code, rel, more));
+      else if (s.code === 'cut' && listed.code === 'unreadable') found[found.indexOf(listed)] = makeItem('cut', rel, more); // cut off inside a letter
       else if (s.ids) Object.assign(listed, { known: rel, was: s.sha, ids: s.ids, more: s.more }); // a torn line, and marks after it
     }
     const whole = await lookAtBooks(base, { files: all, states: files, pictures, unread, before: books, full, inCloud, retryMs, now });

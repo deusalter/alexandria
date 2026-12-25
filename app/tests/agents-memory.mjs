@@ -203,7 +203,7 @@ async function main() {
         const f = path.join(handDir, 'memory', 'agents', 'claude', 'understanding.jsonl');
         await fs.writeFile(
           f,
-          '{"title":"public","text":"public"}\n{"title":"PRIVATE","text":"PRIVATE secret"}\n',
+          '{"title":"public","text":"public","about":"work"}\n{"title":"PRIVATE","text":"PRIVATE secret"}\n',
           'utf8'
         );
         await setExclusion(handDir, 'cl-u-02', true);
@@ -247,8 +247,8 @@ async function main() {
         const dupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-dup-id-'));
         try {
           await ensureArchiveLayout(dupDir);
-          const a1 = await addMemoryEntry(dupDir, 'claude', { claim: 'first' });
-          await addMemoryEntry(dupDir, 'claude', { claim: 'second' });
+          const a1 = await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'first' });
+          await addMemoryEntry(dupDir, 'claude', { kind: 'understanding', claim: 'second' });
           await deleteMemoryEntry(dupDir, a1.id);
           await fs.appendFile(
             path.join(dupDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
