@@ -16,7 +16,7 @@ kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',
   conditions: ['day', 'night'], conditionNames: { day: 'lamp', night: 'night' },
-  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', 'agent-memory': 'the negative file', discovery: 'Tafeln', graph: 'Tafel A' },
+  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', discovery: 'Tafeln', graph: 'Tafel A' },
   outlines: true,
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
@@ -33,7 +33,7 @@ kit.registerTheme({
           book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
         },
         row(at, { u, floor, top, runs, small }) {
-          const rim = (small ? 7 : 10) * u, room = (small ? 6 : 26) * u;
+          const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 27 : 99)) * u;
           for (const r of runs) at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - 7 * u - rim + 'px', width: r.end - r.x + 2 * (7 * u + rim) + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' })));
         },
       });

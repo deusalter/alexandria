@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
 import { brokenWords } from './narrow.mjs';
-import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -240,6 +240,7 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    await dressAll(page);
     const broken = await page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];
@@ -281,6 +282,19 @@ try {
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await open('Garden/Planting plan.md');
+    // A word in a long list of tags is shown in it, also when the list is cut off after it.
+    put('Garden/Tagged.md', `---\ntags: [${Array.from({ length: 60 }, (_, i) => (i === 3 ? 'wheelbarrow' : 'bed-' + i)).join(', ')}]\n---\nNothing else.\n`);
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    await pressShortcut(page, 'Escape');
+    await pressShortcut(page, 'f');
+    await page.locator('.nc-find').fill('wheelbarrow');
+    await row('.nc-hit', 'Tagged').waitFor();
+    must(/bed-2, wheelbarrow, bed-4/.test(await row('.nc-hit', 'Tagged').innerText()), 'the tag is not shown: ' + (await row('.nc-hit', 'Tagged').innerText()));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await open('Garden/Tagged.md');
+    fs.unlinkSync(path.join(root, 'Garden/Tagged.md'));
+    await at('/n/Garden/Planting plan.md');
   });
 
   await runner.check('private goes for all in a folder, and agents may read all of it only when you say all', async () => {
