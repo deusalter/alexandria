@@ -522,7 +522,15 @@ try {
       const img = page.locator('.cv-node.is-picture img');
       await img.waitFor();
       must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
-      if (where === 'Row.canvas') must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+      if (where === 'Row.canvas') {
+        must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+        const size = page.viewportSize(), within = () => page.evaluate(() => document.querySelector('.cv-edge-label').getComputedTextLength() + 10 < +document.querySelector('.cv-edge-label-bg').getAttribute('width'));
+        for (const next of [{ width: 2300, height: 1300 }, size]) {
+          await page.setViewportSize(next);
+          await page.waitForTimeout(150);
+          await waitForCondition(within, next.width + ': the words are wider than what is under them');
+        }
+      }
     }
   });
 

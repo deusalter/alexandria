@@ -984,6 +984,9 @@ export async function canvasView(P, n, tools, before = null) {
   stage.append(labelSvg);
   updateEdges();
   document.fonts.ready.then(() => P.page.isConnected && updateEdges()); // the words are as wide as their typeface makes them
+  const resized = () => requestAnimationFrame(() => P.page.isConnected && updateEdges()); // and grow with a large window
+  addEventListener('resize', resized);
+  P.stop.push(() => removeEventListener('resize', resized));
 
   // Pan by dragging empty background.
   viewport.addEventListener('pointerdown', e => {
