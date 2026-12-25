@@ -113,7 +113,7 @@ export function makeCiting(room) {
     const r = state.selection.main; if (!r.empty || !inBody(state, r.head)) return null; const line = state.doc.lineAt(r.head), pic = pictureIn(line.text), text = pic ? pic.caption : line.text, start = line.from + (pic ? pic.a : 0), t = r.head >= start && typed(text.slice(0, r.head - start)); if (!t) return null;   // in a caption, only its own words
     const from = start + t.at, rest = text.slice(r.head - start), within = /^[^[\]\n]*\]/.exec(rest), before = text.slice(0, t.at), opened = before.lastIndexOf('[') > before.lastIndexOf(']') && within;
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
-    return { from, to: r.head + tail.length, query, place, inside: !!opened, end: opened ? r.head + within[0].length : null };
+    return { from, to: r.head + tail.length, query, place, inside: !!opened, begun: !within && /\[-?$/.test(before), end: opened ? r.head + within[0].length : null };
   }
   function offer(view) {
     if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
@@ -126,7 +126,7 @@ export function makeCiting(room) {
     // Inside a citation there is nothing to choose: only how it prints.
     options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
-  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
   function choose(i) {
     on = (i + list.length) % list.length; mark([...options.children].map((el) => ({ el })), on); options.children[on].scrollIntoView({ block: 'nearest' }); point(); preview();
   }
@@ -146,8 +146,8 @@ export function makeCiting(room) {
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
   function side(view) { const c = view.coordsAtPos(at.from), r = room.root.getBoundingClientRect(), row = 44 * (room.scale?.() || 1); if (!c) return; const below = r.bottom - c.bottom - 60, over = c.top - r.top; above = below < 240 && over > below; options.style.maxHeight = `calc(var(--row-h) * ${Math.max(2, Math.min(6, Math.floor(((above ? over : below) - 76) / row)))})`; }
   function place(view) {
-    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
-      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
+    view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect() }), write: ({ c, e, r, s }) => {
+      if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; const left = Math.max(12, s.left - r.left - 7); box.style.left = left + 'px'; box.style.width = Math.min(s.width + 14, r.width - left - 12) + 'px';
       box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto'; point();
     } });
   }
@@ -156,7 +156,7 @@ export function makeCiting(room) {
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
-    const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
+    const insert = now.inside || now.begun ? `@${key}${now.place ? ', ' + now.place : ''}${now.inside ? '' : ']'}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
     view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
   }
   const offering = () => !box.hidden && list.length;
