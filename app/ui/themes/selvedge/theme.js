@@ -81,6 +81,10 @@ function hankFacts(w, refTime) {
   };
 }
 
+// Among your sources a thread tells how old each one is (ages.js).
+let ages = null;
+async function aged(list) { const { hang } = await (ages ||= import('./ages.js').catch(() => (ages = null, {}))); if (list.isConnected) hang?.(list, tintRgb); }
+
 /** How wide a ticket has to be for a title on one line or two. */
 function ticket(name, px, room, measure) {
   const words = name.split(/\s+/), wide = list => measure(list.join(' '), px) * 1.04;
@@ -265,10 +269,6 @@ async function edge(main, night) {
   const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
   const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) leaf.style.setProperty('--sv-band', band(tintRgb, weave(arg), night));
 }
-
-// Among your sources a thread tells how old each one is (ages.js).
-let ages = null;
-async function aged(list) { const { hang } = await (ages ||= import('./ages.js').catch(() => (ages = null, {}))); if (list.isConnected) hang?.(list, tintRgb); }
 
 kit.registerTheme({
   id: 'selvedge',
