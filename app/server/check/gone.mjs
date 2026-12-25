@@ -140,7 +140,7 @@ export async function readPast(base, { known = {}, settled = () => false, since 
     for (const f of day.files) {
       // The file a book came from is known by name only, and an empty file had nothing in it to lose.
       if (typeof f?.path !== 'string' || typeof f.sha256 !== 'string' || !f.obj || !f.size) continue;
-      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag };
+      const was = { sha: f.sha256, size: f.size, obj: f.obj, at: day.at, tag: day.machineTag, ...(f.words ? { words: f.words } : {}) };
       if (!last.has(f.path)) last.set(f.path, was);
       if (complete.has(f.path)) continue;
       const its = versions.get(f.path) || [];
