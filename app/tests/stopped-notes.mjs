@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+// The app is stopped before each single step of moving, renaming, deleting and bringing back a note or a folder. When it
+// starts again each note is there once, or in the trash, a private folder is private, and links lead where they led.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { startServer } from '../server/index.mjs';
+import { namesOfNote } from '../server/history/renamed.mjs';
+import { withArchiveLock } from '../server/memory/lock.mjs';
+import { closeAllNoteIndexes, closeNoteIndex } from '../server/notes/index-db.mjs';
+import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { listTrash, moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
+import { everyStep } from './helpers/every-step.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.stack || err)}`);
+  }
+}
+
+const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-stopped-notes-'));
+const seed = path.join(tmp, 'seed');
+const NOTES = {
+  'Quay.md': 'The quay at low tide.\n',
+  'Index.md': 'See [[Quay]], [[Letters/Mother]] and [[Letters/Rent|the rent]].\n',
+  'Letters/Mother.md': 'Nobody has read this. See [[Quay]].\n',
+  'Letters/Rent.md': 'Nor this.\n',
+  'Board.canvas': '{"nodes":[{"id":"1","type":"file","file":"Quay.md","x":0,"y":0,"width":10,"height":10}],"edges":[]}\n',
+};
+const at = (dir, rel) => path.join(dir, 'memory', 'notes', ...rel.split('/'));
+async function notesIn(dir, rel = '', out = {}) {
+  for (const e of await fs.readdir(at(dir, rel || '.'), { withFileTypes: true })) {
+    const one = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) await notesIn(dir, one, out);
+    else if (!/^\..*\.tmp$/.test(e.name)) out[one] = await fs.readFile(at(dir, one), 'utf8');
+  }
+  return out;
+}
+const started = async (dir, look) => {
+  const srv = await startServer({ archiveDir: dir, port: 0 });
+  try { await look(); } finally { await srv.close(); }
+};
+const store = (fn, ...args) => ({ module: 'server/notes/store.mjs', fn, args });
+const changed = (names, texts) => Object.fromEntries(Object.entries(NOTES).map(([rel, text]) => [names(rel), texts(text)]));
+/** Either all as it was, or all as it should be. */
+const oneOf = async (dir, before, after) => assert.deepEqual(await notesIn(dir), await fs.stat(at(dir, Object.keys(before).find((k) => !(k in after)))).then(() => before, () => after));
+
+try {
+  await ensureArchiveLayout(seed);
+  for (const [rel, text] of Object.entries(NOTES)) {
+    await fs.mkdir(path.dirname(at(seed, rel)), { recursive: true });
+    await fs.writeFile(at(seed, rel), text);
+  }
+  await setFolderAgentAccess(seed, 'Letters', false);
+
+  await check('a note gets another name, and every link and canvas goes with it', async () => {
+    const after = changed((rel) => rel.replace('Quay', 'Harbour'), (text) => text.replace('[[Quay]]', '[[Harbour]]').replace('"Quay.md"', '"Harbour.md"'));
+    const steps = await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'Harbour.md'), look: (dir) => started(dir, async () => {
+      await oneOf(dir, NOTES, after);
+      // Its earlier days are under the name it had, and that is known once.
+      const names = await namesOfNote(dir, 'memory/notes/Harbour.md', async () => true);
+      if ('Harbour.md' in await notesIn(dir)) assert.deepEqual(names?.map((n) => n.name), ['memory/notes/Harbour.md', 'memory/notes/Quay.md']);
+    }) });
+    assert.ok(steps > 8, String(steps));
+  });
+
+  await check('a name in other letters never leaves the note without one', async () => {
+    const after = changed((rel) => rel.replace('Quay', 'quay'), (text) => text.replace('[[Quay]]', '[[quay]]').replace('"Quay.md"', '"quay.md"'));
+    await everyStep({ seed, call: store('moveNoteOrFolder', 'Quay.md', 'quay.md'), look: (dir) => started(dir, async () => {
+      const now = await notesIn(dir);
+      assert.deepEqual(now, 'Quay.md' in now ? NOTES : after);
+    }) });
+  });
+
+  await check('a private folder that is renamed is private at every moment', async () => {
+    const after = changed((rel) => rel.replace('Letters/', 'Family/'), (text) => text.replaceAll('[[Letters/', '[[Family/'));
+    await everyStep({ seed, call: store('moveNoteOrFolder', 'Letters', 'Family'), look: (dir) => started(dir, async () => {
+      await oneOf(dir, NOTES, after);
+      for (const rel of Object.keys(await notesIn(dir))) assert.equal(await isNoteAllowedForAgents(dir, rel), !rel.includes('/'), rel);
+    }) });
+  });
+
+  for (const [what, rel] of [['note', 'Quay.md'], ['folder', 'Letters']]) {
+    await check(`a ${what} that is deleted is in its place or in the trash, and comes back from there`, async () => {
+      await everyStep({ seed, call: store('trashPath', rel), look: async (dir) => {
+        const { items } = await listTrash(dir), here = await fs.stat(at(dir, rel)).then(() => true, () => false);
+        assert.deepEqual(items.map((x) => x.originalPath), here ? [] : [rel]);
+        if (!here) await restoreTrash(dir, items[0].id);
+        assert.deepEqual(await notesIn(dir), NOTES);
+        assert.deepEqual((await listTrash(dir)).items, []);
+        closeNoteIndex(dir); // its own only: others are being looked at
+      } });
+    });
+    await check(`a ${what} that comes back from the trash is not in both`, async () => {
+      const from = path.join(tmp, `trashed-${what}`);
+      await fs.cp(seed, from, { recursive: true });
+      const { trashed } = await trashPath(from, rel);
+      closeAllNoteIndexes();
+      await everyStep({ seed: from, call: store('restoreTrash', trashed.id), look: async (dir) => {
+        const here = await fs.stat(at(dir, rel)).then(() => true, () => false);
+        assert.deepEqual((await listTrash(dir)).items.map((x) => x.id), here ? [] : [trashed.id]);
+      } });
+    });
+  }
+
+  await check('a note does not get the name of another one that differs in letters only', async () => {
+    const dir = path.join(tmp, 'letters');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.writeFile(at(dir, 'quay.md'), 'Another one.\n');
+    const two = await notesIn(dir);
+    if (Object.keys(two).length === Object.keys(NOTES).length) return; // here both names are one file
+    await assert.rejects(moveNoteOrFolder(dir, 'Quay.md', 'quay.md'), (err) => err.statusCode === 409);
+    assert.deepEqual(await notesIn(dir), two);
+    closeAllNoteIndexes();
+  });
+
+  await check('a page that was changed since is left as it is when a move is ended later', async () => {
+    const dir = path.join(tmp, 'since');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Quay.md'), at(dir, 'Harbour.md'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision } = await import('../server/fs-atomic.mjs');
+    const writes = ['Index.md', 'Letters/Mother.md'].map((rel) => ({ path: rel, was: contentRevision(NOTES[rel]), text: NOTES[rel].replace('[[Quay]]', '[[Harbour]]') }));
+    await beginMove(dir, { from: 'Quay.md', to: 'Harbour.md', isDir: false, writes });
+    await fs.writeFile(at(dir, 'Index.md'), 'Written since, in another program.\n');
+    await started(dir, async () => {
+      assert.equal(await fs.readFile(at(dir, 'Index.md'), 'utf8'), 'Written since, in another program.\n');
+      assert.match(await fs.readFile(at(dir, 'Letters/Mother.md'), 'utf8'), /\[\[Harbour\]\]/);
+    });
+  });
+
+  await check('nor is one that is written in while a move is ended later', async () => {
+    const dir = path.join(tmp, 'meanwhile');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Quay.md'), at(dir, 'Harbour.md'));
+    const { beginMove, finishMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision, resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    await beginMove(dir, { from: 'Quay.md', to: 'Harbour.md', isDir: false, writes: [{ path: 'Index.md', was: contentRevision(NOTES['Index.md']), text: 'See [[Harbour]].\n' }] });
+    let met = false;
+    setAtomicFsHooks({ sync: async (fh) => {
+      await fh.sync();
+      if (met || !(await fs.readdir(at(dir, '.'))).some((n) => n.startsWith('.Index.md.'))) return;
+      met = true;
+      await fs.writeFile(at(dir, 'Index.md'), 'Theirs, a moment later.\n');
+    } });
+    await finishMove(dir).finally(resetAtomicFsHooks);
+    assert.ok(met, 'they never met');
+    assert.equal(await fs.readFile(at(dir, 'Index.md'), 'utf8'), 'Theirs, a moment later.\n');
+  });
+
+  await check('what a stopped app was doing with the rules does not hold up the next one', async () => {
+    const dir = path.join(tmp, 'lock');
+    await fs.mkdir(path.join(dir, '.alexandria', 'locks'), { recursive: true });
+    const { spawnSync } = await import('node:child_process');
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    await fs.writeFile(path.join(dir, '.alexandria', 'locks', 'privacy.lock'), `${pid}\n${Date.now()}\n`);
+    const from = Date.now();
+    await withArchiveLock(dir, 'privacy', async () => {});
+    assert.ok(Date.now() - from < 2000, `${Date.now() - from} ms`);
+  });
+
+  await check('of several programs that find such a lock only one has it at a time', async () => {
+    const { spawn, spawnSync } = await import('node:child_process');
+    const lock = new URL('../server/memory/lock.mjs', import.meta.url).href;
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    // Each adds one to a number that it has read a moment before.
+    const work = `const { withArchiveLock } = await import(${JSON.stringify(lock)}); const fs = await import('node:fs/promises');
+      const [dir] = process.argv.slice(-1), at = dir + '/n'; process.stdout.write('.'); await new Promise((go) => process.stdin.once('data', go));
+      await withArchiveLock(dir, 'privacy', async () => { const n = Number(await fs.readFile(at, 'utf8')); await new Promise((r) => setTimeout(r, 25)); await fs.writeFile(at, String(n + 1)); }); process.exit(0);`;
+    const rounds = Array.from({ length: 6 }, async (_, i) => {
+      const dir = path.join(tmp, `locks-${i}`);
+      await fs.mkdir(path.join(dir, '.alexandria', 'locks'), { recursive: true });
+      await fs.writeFile(path.join(dir, '.alexandria', 'locks', 'privacy.lock'), `${pid}\n${Date.now()}\n`);
+      await fs.writeFile(path.join(dir, 'n'), '0');
+      const all = Array.from({ length: 3 }, () => spawn(process.execPath, ['--input-type=module', '-e', work, dir], { stdio: ['pipe', 'pipe', 'inherit'] }));
+      const ends = all.map((c) => new Promise((done) => c.once('exit', done)));
+      await Promise.all(all.map((c) => new Promise((ready) => c.stdout.once('data', ready))));
+      for (const c of all) c.stdin.write('go');
+      assert.deepEqual(await Promise.all(ends), [0, 0, 0]);
+      return Number(await fs.readFile(path.join(dir, 'n'), 'utf8'));
+    });
+    assert.deepEqual(await Promise.all(rounds), rounds.map(() => 3));
+  });
+
+  await check('a folder whose rules cannot be written along stays where it is', async () => {
+    const dir = path.join(tmp, 'full');
+    await fs.cp(seed, dir, { recursive: true });
+    const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    setAtomicFsHooks({ rename: async (from, to) => {
+      if (to.endsWith('exclusions.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      await fs.rename(from, to);
+    } });
+    await assert.rejects(moveNoteOrFolder(dir, 'Letters', 'Family').finally(resetAtomicFsHooks), (err) => err.statusCode === 507);
+    assert.deepEqual(await notesIn(dir), NOTES);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Letters/Mother.md'), false);
+    await moveNoteOrFolder(dir, 'Letters', 'Family');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
+    closeAllNoteIndexes();
+  });
+
+  await check('a page that cannot be written does not hold up the next move', async () => {
+    const dir = path.join(tmp, 'locked');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Letters/Rent.md'), at(dir, 'Rent.md'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision, resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    await beginMove(dir, { from: 'Letters/Rent.md', to: 'Rent.md', isDir: false, writes: [{ path: 'Index.md', was: contentRevision(NOTES['Index.md']), text: 'x' }] });
+    setAtomicFsHooks({ rename: async (from, to) => {
+      if (to.endsWith('Index.md')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+      await fs.rename(from, to);
+    } });
+    await moveNoteOrFolder(dir, 'Board.canvas', 'Plan.canvas').finally(resetAtomicFsHooks);
+    assert.ok('Plan.canvas' in await notesIn(dir));
+    closeAllNoteIndexes();
+  });
+
+  await check('a move that broke off is ended before the next one', async () => {
+    const dir = path.join(tmp, 'two-moves');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Letters'), at(dir, 'Family'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    await beginMove(dir, { from: 'Letters', to: 'Family', isDir: true, writes: [] });
+    await moveNoteOrFolder(dir, 'Quay.md', 'Harbour.md');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
+    closeAllNoteIndexes();
+  });
+} finally {
+  closeAllNoteIndexes();
+  await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+console.log(`failed: ${failed}`);
+process.exitCode = failed ? 1 : 0;
