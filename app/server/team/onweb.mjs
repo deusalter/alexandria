@@ -43,10 +43,24 @@ export function readBack(raw, seen) {
 }
 
 // ---- what is written from it ----
-/** Links stay where their address was brought back, or stood there before. Of any other only the words stay. */
+// Characters written as entities or behind a backslash are the same address to whoever opens the page.
+const AS_SIGN = { colon: ':', sol: '/', bsol: '\\', period: '.', tab: '', newline: '' }, ENTITY = /&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|(colon|sol|bsol|period|tab|newline));/gi;
+const signs = (s) => s.replace(ENTITY, (m, x, d, w) => { if (w) return AS_SIGN[w.toLowerCase()]; const n = x ? parseInt(x, 16) : Number(d); return n > 32 && n < 127 && !/[<>&]/.test(String.fromCharCode(n)) ? String.fromCharCode(n) : n < 33 ? '' : m; });
+const meant = (u) => signs(u).replace(/&amp;/gi, '&').replace(/\\([!-/:-@[-`{-~])/g, '$1').replace(/^<|>$|[\s\x00-\x1f]/g, ''), leads = (u) => /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2}|www\.)/i.test(meant(u));
+const IN = String.raw`(?:[^\]\n]|\n(?!\s*\n))*`, TO = String.raw`\(\s*(<[^>\n]*>|[^)\s]+)?[^)]*\)`, PICTURE = new RegExp(String.raw`!\[(${IN})\]${TO}`, 'g'), LINK = new RegExp(String.raw`\[(${IN})\]${TO}`, 'g');
+/** Links stay where their address was brought back, or stood there before. Of any other only the words stay, in whatever form it is written; of a picture too, and nothing in HTML comes in, because a page that is opened elsewhere would load it by itself. */
 export function onlyFound(text, looks, before = '') {
-  const may = new Set(looks.flatMap((l) => l.found || []).map((f) => f.url)); for (const m of before.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)) may.add(m[0]); const ok = (u) => may.has(u) || may.has(addressOf(u));
-  return plain(text).replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (m, a) => (before.includes(m) ? m : a)).replace(/\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?[^)\n]*\)/g, (m, a, u) => (!/^[a-z][a-z0-9+.-]*:/i.test(u) || ok(u) ? m : a)).replace(/<(https?:\/\/[^>\s]+)>/gi, (m, u) => (ok(u) ? m : '')).replace(/(^|[^(<\w])(https?:\/\/[^\s<>")\]]+)/gi, (m, a, u) => { const end = /[.,;:!?]+$/.exec(u)?.[0] || '', bare = u.slice(0, u.length - end.length); return ok(bare) ? m : a + end; });
+  const may = new Set(looks.flatMap((l) => l.found || []).map((f) => f.url)); for (const m of before.matchAll(/https?:\/\/[^\s<>"')\]]+/gi)) may.add(m[0]);
+  const ok = (u) => may.has(u) || may.has(meant(u)) || may.has(addressOf(meant(u))), was = (m) => before.includes(m);
+  return plain(text).replace(ENTITY, (m) => (was(m) ? m : signs(m)))
+    .replace(/<(style|script|svg|math|iframe|object|video|audio)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, (m) => (was(m) ? m : ''))
+    .replace(PICTURE, (m, a) => (was(m) ? m : a))
+    .replace(LINK, (m, a, u = '') => (was(m) || !leads(u) || ok(u.replace(/^<|>$/g, '')) ? m : a))
+    .replace(/!?\[\[\s*((?:[a-z][a-z0-9+.-]*:|[\\/]{2}|www\.)[^\]|]*)(?:\|([^\]]*))?\]\]/gi, (m, u, a = '') => (was(m) ? m : a))
+    .replace(/^([ \t>]*)\[(?!\^)[^\]\n]+\]:\s*(<[^>\n]*>|\S+).*$/gm, (m, a, u) => (was(m) || !leads(u) || ok(u.replace(/^<|>$/g, '')) ? m : a))
+    .replace(/<(https?:\/\/[^>\s]+)>/gi, (m, u) => (was(m) || ok(u) ? m : ''))
+    .replace(/<(?!https?:\/\/)[a-z][\w:-]*[\s/][^>]*>/gi, (m) => (was(m) ? m : ''))
+    .replace(/(?:[a-z][a-z0-9+.-]*\\?:(?:\\?[\\/]){2}|(?<![\w:])(?:\\?[\\/]){2}(?=[^\s<>()[\]"'/\\]*[.。．｡%][^\s.])|\bwww\.(?=[\w-]+\.))[^\s<>")\]]*/gi, (m) => { const end = /[.,;:!?]+$/.exec(m)?.[0] || '', bare = m.slice(0, m.length - end.length); return was(bare) || ok(bare) ? m : end; });
 }
 /** Every page and every change, with only such addresses. textOf: what stands there now. */
 export const cleaned = (got, looks, textOf) => ({ ...got, pages: got.pages.map((p) => ({ ...p, text: onlyFound(p.text, looks) })), changes: got.changes.map((c) => ({ ...c, instead: onlyFound(c.instead, looks, textOf(c.ref) || '') })) });
@@ -59,10 +73,10 @@ export function answered(looks, said) {
 }
 /**
  * -> the questions with what came back, or null while the person has not said which may go.
- * t: { r, agents, nonce, call(agent, step), look(agent, question), save(fn), signal }
+ * t: { r, agents, nonce, call(agent, step), look(agent, question), hide(text): without the names of what is private, save(fn), signal }
  */
-export async function lookAround({ r, agents, nonce, call, look, save, signal }) {
-  let looks = r.looks; if (!looks) { looks = readLooks(await call(r.agent, () => toAsk(nonce)), nonce); await save((x) => { x.looks = looks; }); }
+export async function lookAround({ r, agents, nonce, call, look, hide, save, signal }) {
+  let looks = r.looks; if (!looks) { looks = readLooks(await call(r.agent, () => toAsk(nonce)), nonce); for (const l of looks) l.text = await hide(l.text); await save((x) => { x.looks = looks; x.searches = searchersOf(agents); }); }       // what you see is what leaves
   if (looks.some((l) => l.state === 'asked')) return null;
   const who = searchersOf(agents), turns = new Map(), going = looks.filter((l) => l.state === 'going');
   await Promise.all(going.map((l, i) => { const by = who[i % who.length], job = (turns.get(by) || Promise.resolve()).then(async () => {

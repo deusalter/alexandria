@@ -20,6 +20,7 @@ import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } 
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { hideClosedNames } from '../memory/closed-names.mjs';
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
@@ -189,8 +190,8 @@ async function run(archiveDir, ms, id, controller, begun) {
   };
   if (r.web) {
     const withForm = (step) => ({ ...step, form: formFor(nonce) });
-    const look = async (who, q) => { await change(archiveDir, ms, id, (x) => { x.calls += 1; }); const seen = new Set(), out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'web', threadId: `${ms}/${id}`, items: [{ ref: `${id}:${q.id}`, kind: 'question', title: 'A question for the web', text: q.text }] }); return { seen, raw: await streamAgentReply({ agent: who, prompt: lookPrompt(q.text, nonce), typed: q.yours ? q.text : '', archiveDir, outboundId: out.id, signal: controller.signal, web: true, model: r.models?.[who], onSeen: (u) => seen.add(u), timeoutMs: PATIENCE }) || '' }; };
-    const looks = await lookAround({ r, agents, nonce, call, look, signal: controller.signal, save: (fn) => change(archiveDir, ms, id, fn) }); if (!looks) { await change(archiveDir, ms, id, (x) => { x.state = 'asks'; }); return; }
+    const look = async (who, q) => { const typed = q.yours ? q.text : '', text = await hideClosedNames(archiveDir, q.text, { typed }); await change(archiveDir, ms, id, (x) => { x.calls += 1; }); const seen = new Set(), out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'web', threadId: `${ms}/${id}`, items: [{ ref: `${id}:${q.id}`, kind: 'question', title: 'A question for the web', text }] }); return { seen, raw: await streamAgentReply({ agent: who, prompt: lookPrompt(text, nonce), typed, archiveDir, outboundId: out.id, signal: controller.signal, web: true, model: r.models?.[who], onSeen: (u) => seen.add(u), timeoutMs: PATIENCE }) || '' }; };
+    const looks = await lookAround({ r, agents, nonce, call, look, hide: (s) => hideClosedNames(archiveDir, s), signal: controller.signal, save: (fn) => change(archiveDir, ms, id, fn) }); if (!looks) { await change(archiveDir, ms, id, (x) => { x.state = 'asks'; }); return; }
     return put(archiveDir, ms, id, cleaned(readAnswer(await call(agent, () => withForm(withFound(looks, fenced(nonce)))), nonce), looks, (ref) => was.get(ref)), was);
   }
   if (!agents) return put(archiveDir, ms, id, readAnswer(await call(agent), nonce), was);
@@ -339,7 +340,7 @@ export async function drawn(archiveDir, ms, list) {
   let texts = null; const text = async (ref) => { if (ref.startsWith('note:')) return plain((await getNote(archiveDir, ref.slice(5)).catch(() => null))?.content || ''); texts ||= (await getDraft(archiveDir, ms)).texts; return plain(texts[formatChapterKey(Number(ref.split('/').at(-1)))]?.text || ''); };
   /** What was found and still stands there: when you have changed one of the two places, it is settled. */
   const side = async (s) => { const at = stands(await text(s.ref), s); if (at < 0) return null; const n = s.ref.startsWith('note:') ? null : Number(s.ref.split('/').at(-1)); return { ...s, at, ...(n ? { n, f: f(n, at) } : { path: s.ref.slice(5) }) }; }, still = async (x) => { const first = await side(x.first), second = x.second && (await side(x.second)); return first && (!x.second || second) ? { ...x, first, ...(second && { second }) } : null; };
-  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, ...(r.found && { found: (await Promise.all(r.found.filter((x) => x.state === 'open' || x.state === 'meant').map(still))).filter(Boolean) }), ...(r.parts && { parts: r.parts.map(({ got, read, doubts, ...p }) => p) }), pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, lineOf(cast, r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
+  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, ...(r.found && { found: (await Promise.all(r.found.filter((x) => x.state === 'open' || x.state === 'meant').map(still))).filter(Boolean) }), ...(r.parts && { parts: r.parts.map(({ got, read, doubts, ...p }) => p) }), ...(r.state === 'asks' && { names: [...new Set(cast.lines.flatMap((l) => [l.name, ...l.also]))] }), pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, lineOf(cast, r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
 }
 export async function listAsked(archiveDir, ms) {
   await novelOf(archiveDir, ms); const known = {}, out = []; for (const f of (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).filter((x) => /^a-\d{4,}\.json$/.test(x)).sort().reverse()) { const r = await read(archiveDir, ms, f.slice(0, -5)).catch(() => null); if (r) out.push(await shown(archiveDir, ms, r, known)); } return out;
