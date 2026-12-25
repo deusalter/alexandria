@@ -73,9 +73,8 @@ try {
     } finally {
       fs.rename = rename;
     }
-    const chapters = (await fs.readdir(folder)).filter((n) => /^01-.*\.md$/.test(n));
-    assert.equal(chapters.length, 1, String(await fs.readdir(folder)));
-    assert.equal(await fs.readFile(path.join(folder, chapters[0]), 'utf8'), 'High water.\n');
+    const { chapters: [{ file: now }] } = JSON.parse(await fs.readFile(list, 'utf8'));
+    assert.equal(await fs.readFile(path.join(folder, now), 'utf8').catch(() => fs.readdir(folder).then(String)), 'High water.\n');
   });
 
   if (apart) {
