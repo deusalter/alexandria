@@ -73,7 +73,13 @@ const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without, O'Bri and whale-sh too. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^(?:[\p{L}\p{N}]+(?:['-][\p{L}\p{N}]+)*)?$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
-const passages = (words, from, limit = PART, signal) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`, null, signal ? { signal } : {});
+const passages = (words, from, limit = PART, signal, typed = '') => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}${typed ? '&typed=' + encodeURIComponent(typed) : ''}`, null, signal ? { signal } : {});
+const asTyped = new Set(); // words you have asked for as they are, though hardly anything has them
+/** Whether something the page holds is called your words, or says them: then no others are looked for. */
+function onPage(words) {
+  const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
+  return [...(things ||= gather()), ...doable(), ...inside()].some(x => holds(x.folded, loose) || (!x.quiet && x.inside?.some(p => holds(p, terms))));
+}
 async function chapters(words, signal) {
   const terms = termsOf(words).map(t => ({ ...t, whole: false })), telling = terms.filter(t => !COMMON.has(t.s)), tells = telling.length ? telling : terms, { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
@@ -129,8 +135,12 @@ function askFor(words) {
     const here = part => { if (ctrl.signal.aborted) return; Object.assign(got, part); if (--left && searching() && field.value === words) look(false); };
     try {
       await Promise.all([ // the books are asked first, and do not wait for the notes
-        Promise.all([passages(words, 0, many, ctrl.signal), chapters(words, ctrl.signal)]).then(([found, names]) => here({ chapters: names, words: found.hits.map(hitOf), total: found.total })),
+        Promise.all([passages(words, 0, many, ctrl.signal, asTyped.has(words) || onPage(words) ? '' : words), chapters(words, ctrl.signal)]).then(([found, names]) => here({ instead: found.instead, chapters: names, words: found.hits.map(hitOf), total: found.total })),
         notes(words, ctrl.signal).catch(() => []).then(yours => here({ notes: yours }))]);
+      if (got.instead) { // the books were asked for other words: so are the chapters and the notes
+        const [names, yours] = await Promise.all([chapters(got.instead, ctrl.signal), notes(got.instead, ctrl.signal).catch(() => [])]);
+        Object.assign(got, { chapters: names, notes: yours });
+      }
     } catch (e) {
       if (ctrl.signal.aborted) return;
       got = { chapters: [], notes: [], words: [], total: 0, why: e.message };
@@ -151,7 +161,7 @@ async function further() {
   const ctrl = new AbortController();
   inflightMore = ctrl;
   try {
-    const { hits } = await passages(words, got.words.length, PART, ctrl.signal);
+    const { hits } = await passages(got.instead || words, got.words.length, PART, ctrl.signal);
     if (!ctrl.signal.aborted) {
       got.words.push(...hits.map(hitOf));
       if (!hits.length) got.total = got.words.length;
@@ -167,20 +177,21 @@ async function further() {
 
 /** Every hit, group by group: { books: […], do: […], … }. */
 function find(typed) {
-  const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
-  if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
+  const hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
+  if (!termsOf(typed).length) { cancelAsking(); return { terms: [], hits, count: () => 0 }; }
   if (!things) things = gather();
+  const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...doable(), ...inside()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
     const i = x.quiet ? -1 : x.inside ? x.inside.findIndex(p => holds(p, terms)) : -1;
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
-  const { chapters, notes, words: all, total: every, why } = askFor(typed);
+  const { chapters, notes, words: all, total: every, why } = got;
   // A book found by its title stands under Books, once: not again among the words in it.
   const words = all.filter(x => x.chapter.id || !hits.books.some(b => b.work === x.work)), total = every - (all.length - words.length);
   hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
-  return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
+  return { terms, hits, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && fold(x.name) === fold(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
@@ -281,7 +292,11 @@ const lineOf = el => rows[el.closest('.fi-hit').dataset.i]?.line || '';
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms;
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
-  chips.replaceChildren(...(some.length > 1 ? [choice('Where', [['all', 'Everything'], ...some.map(([id, name]) => [id, `${name} ${found.count(id)}`])], only, id => { only = id; chosen = 0; look(); chips.querySelector('[aria-checked=true]').focus(); })] : []));
+  chips.replaceChildren(...[
+    found.instead ? h('p', { class: 'fi-instead' }, h('span', runs(found.instead), found.instead),
+      h('button', { type: 'button', class: 'word', onclick: () => { asTyped.add(typed); asked.delete(typed); chosen = 0; look(); field.focus(); } }, '“', h('bdi', null, typed), '” as typed')) : null,
+    some.length > 1 ? choice('Where', [['all', 'Everything'], ...some.map(([id, name]) => [id, `${name} ${found.count(id)}`])], only, id => { only = id; chosen = 0; look(); chips.querySelector('[aria-checked=true]').focus(); }) : null,
+  ].filter(Boolean));
   const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => {
     const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id];
