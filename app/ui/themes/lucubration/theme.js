@@ -100,6 +100,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
       const day = kit.state.light === 'day';

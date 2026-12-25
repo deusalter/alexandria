@@ -51,6 +51,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The score: every book is a note, higher the later it was written and longer the more pages it has. It is filled
     // when you have read it and has a dot in it while you are reading; the swell below it is your notes, and its title is what is sung.
     shelf(el, ctx) {

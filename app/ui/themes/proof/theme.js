@@ -145,6 +145,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {
       const { h } = kit, beside = 104;

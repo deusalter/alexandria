@@ -64,6 +64,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;

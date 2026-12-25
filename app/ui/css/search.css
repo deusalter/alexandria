@@ -52,7 +52,7 @@
 /* The whole book, from its first page to its last. */
 .fi-whole { min-height: calc(72 * var(--u)); padding-bottom: var(--s-4); } .fi-whole[hidden] { display: none; }
 .whole-book { position: relative; height: calc(72 * var(--u)); cursor: pointer; touch-action: manipulation; } .whole-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .whole-own { color: var(--ink-soft); } .whole-here { color: var(--accent); } html[data-theme=mordant] .whole-own { opacity: .5; } /* its leaves have colours of their own: the others step back */
-.whole-at { position: absolute; top: calc(-4 * var(--u)); bottom: calc(-4 * var(--u)); width: calc(1.5 * var(--u)); margin-left: calc(-.75 * var(--u)); background: var(--accent); } .whole-at[hidden] { display: none; }
+.whole-at { position: absolute; top: 50%; width: 0; color: var(--accent); pointer-events: none; } .whole-at svg { position: absolute; left: 0; top: 0; overflow: visible; } .whole-at[hidden] { display: none; }
 @media (max-width: 1099px) { .fi-title { font-size: var(--t-6); line-height: 1.12; } .fi-title.long { font-size: var(--t-5); } .fi-text, .fi-places { font-size: calc(18.5 * var(--u)); } }
 @media (max-width: 859px) { .fi-title, .fi-title.long { font-size: var(--t-5); line-height: var(--l-5); } .fi-whole { min-height: calc(48 * var(--u)); padding-bottom: var(--s-3); } .whole-book { height: calc(48 * var(--u)); } }
 @media (max-width: 759px) and (max-height: 639.9px) { .fi-title, .fi-title.long { font-size: var(--t-4); line-height: var(--l-4); } }
@@ -65,4 +65,4 @@
 .fi-place > span { display: block; } .fi-place:hover { background: var(--wash-1); } .fi-place:focus-visible { outline-offset: -2px !important; } /* the edge of the page is just beside it */
 
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
-@media (forced-colors: active) { .fi-hit[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } .fi-hand { color: Highlight; } .whole-own { color: CanvasText; } .whole-here { color: Highlight; } .whole-at { background: Highlight; forced-color-adjust: none; } }
+@media (forced-colors: active) { .fi-hit[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } .fi-hand { color: Highlight; } .whole-own { color: CanvasText; } .whole-here { color: Highlight; } .whole-at { color: Highlight; } }

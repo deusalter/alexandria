@@ -39,6 +39,7 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)), tie: kit.later(() => morning().then((m) => m.tie)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.

@@ -69,6 +69,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The theatre: books in outline on a graduated arc, ruled across as far up as you have read, a red ray for your notes.
     shelf(container, ctx) {
       kit.stand(container, ctx, {

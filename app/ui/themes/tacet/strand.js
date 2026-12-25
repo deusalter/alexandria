@@ -8,3 +8,10 @@ export function strand(g, { from, to, hits, half, unit: u }) {
   const line = (d, w, more) => d && g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': w * u, ...more }));
   line(`M${from.toFixed(1)} ${foot}H${to.toFixed(1)}`, .6, { opacity: .55 }); line(stems, .75); line(heads, 2.5, { 'stroke-linecap': 'round' }); line(beams, 1.7); line(second, 1.1);
 }
+
+/** Where you are: a double bar. */
+export function here(g, { height, unit: u }) {
+  const b = height / 2, put = (d, more) => g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': u, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...more }));
+  put(`M${-1.7 * u} ${-b * .72}V${b * .72}`, { 'stroke-width': .9 * u, 'stroke-linecap': 'butt' });
+  put(`M${1.3 * u} ${-b * .72}V${b * .72}`, { 'stroke-width': 2.6 * u, 'stroke-linecap': 'butt' });
+}
