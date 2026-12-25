@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 import { seedNotesGraphFixture } from './helpers/notes-graph-fixture.mjs';
 
 const runner = createRunner();
@@ -42,11 +42,11 @@ try {
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=night&nohint#graph`);
     await page.waitForSelector('#graph-host[data-state=ready][data-graph=celestial]', { state: 'attached' });
-    const graph = page.frames().find(f => f.url().includes('/graphs/celestial/'));
-    const rest = () => graph.waitForFunction(() => window.graph?.resting?.() && window.__atlas.named().folders.length > 0);
-    /** The folders whose name lies on another one, and how many letters do. */
+    const graph = () => page.frames().find(f => f.url().includes('/graphs/celestial/')); // asked for each time: the map may be opened anew
+    /** The folders whose name lies on another one, and how many letters do; nothing while the map still moves. */
     const over = () =>
-      graph.evaluate(() => {
+      graph()?.evaluate(() => {
+        if (!window.graph?.resting?.() || !window.__atlas?.named().folders.length) return null;
         const { books, folders } = window.__atlas.named(),
           on = (a, b) => a[2] > b[0] + 1 && a[0] < b[2] - 1 && a[3] > b[1] + 1 && a[1] < b[3] - 1;
         const bad = folders.map(({ name, boxes }) => {
@@ -56,8 +56,7 @@ try {
         return { books: books.length, folders: folders.length, bad: bad.filter(([, n]) => n).map(([name, n]) => `${name}: ${n} letters`) };
       });
     await runner.check(`no folder's name lies on another name at ${width}×${height}`, async () => {
-      await rest();
-      const { books, folders, bad } = await over();
+      const { books, folders, bad } = await waitForCondition(over, 'the star map does not come to rest', 60000);
       must(books > 60 && folders >= 3, `${books} letters of books and ${folders} folders are named`);
       must(!bad.length, bad.join('; '));
     });
