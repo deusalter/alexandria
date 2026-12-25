@@ -66,3 +66,5 @@
 
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
 @media (forced-colors: active) { .fi-hit[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } .fi-hand { color: Highlight; } .whole-own { color: CanvasText; } .whole-here { color: Highlight; } .whole-at { background: Highlight; forced-color-adjust: none; } }
+/* A window that is narrow and low has room for the hits alone; Enter opens one. */
+@media (max-width: 559px) and (max-height: 639.9px) { .fi-body { grid-template-columns: minmax(0, 1fr); } .fi-body > .fi-see { display: none; } }
