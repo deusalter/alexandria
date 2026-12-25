@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { wordsAt } from '../ui/studio/count.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -687,11 +688,10 @@ export function todayIso(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
-const CHARACTER = /(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]/gu;
-/** Words between spaces. Chinese and Japanese have none: there every character counts, and their marks do not. */
+const NO_SPACES = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\u{20000}-\u{323af}]/u;
+/** Words between spaces; in a script that has none (Chinese, Japanese, Thai) as the Studio counts them. */
 export function wordCount(textOrArr) {
   const s = Array.isArray(textOrArr) ? textOrArr.join(' ') : String(textOrArr || '');
-  const characters = /[\u3040-\u9fff]/.test(s) ? (s.match(CHARACTER) || []).length : 0;
-  if (characters) return characters + (s.replace(CHARACTER, ' ').match(/[^\s\u3000-\u303f\uff00-\uffef]*[\p{L}\p{N}]\S*/gu) || []).length;
+  if (NO_SPACES.test(s)) return (s.match(/\S+/g) || []).reduce((n, piece) => n + (NO_SPACES.test(piece) ? wordsAt(piece).length : 1), 0);
   return (s.match(/\S+/g) || []).length;
 }

@@ -9,10 +9,12 @@ let failed = 0;
 async function check(name, fn) { try { await fn(); console.log(`PASS ${name}`); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.stack || e}`); } }
 
 const TEXTS = { ar: ['وَلَا بُدَّ لِلتَّرْجُمَانِ مِنْ أَنْ يَكُونَ بَيَانُهُ', 7], fa: ['می‌خواهم کتاب‌ها را بخوانم', 4], he: ['בְּרֵאשִׁית בָּרָא אֱלֹהִים, צה״ל וד"ר בתל־אביב', 6], hi: ['हिन्दी में क्या लिखा है? ज़िंदगी सुंदर है।', 8], ko: ['학교에서 도서관으로 갔다.', 3], el: ['Ἄνδρα μοι ἔννεπε, Μοῦσα', 4], vi: ['Đường phố Hà Nội đẹp.', 5],
-  zh: ['道可道，非常道。', 6], ja: ['コーヒーを、飲む。', 7], mixed: ['我用 Windows 写作。', 5], en: ['Don’t you know, it’s 3.5 well-known miles.', 7], nfd: ['cafe\u0301 au lait', 3] };
+  zh: ['道可道，非常道。', 6], ja: ['コーヒーを、飲む。', 7], mixed: ['我用 Windows 写作。', 5], en: ['Don’t you know, it’s 3.5 well-known miles.', 7], nfd: ['cafe\u0301 au lait', 3],
+  hanja: ['學校에서 圖書館으로 갔다', 3], pc: ['PC방에 갔다', 2], pointed: ['צַהַ"ל', 1], wide: ['我用Windows，Mac和Linux。', 6], th: ['ภาษาไทยเป็นภาษา ที่มี', 6] };
 await check('in the Studio, and in what is exported', () => {
   for (const [lang, [text, words]] of Object.entries(TEXTS)) { assert.equal(wordsIn(text), words, `${lang} in the Studio`); assert.equal(wordCount(text), words, `${lang} elsewhere`); }
-  assert.equal(wordCount('one — two'), 3, 'where there are spaces nothing is counted otherwise than it was'); assert.equal(wordCount(['a b', 'c']), 3); assert.equal(wordCount(null), 0);
+  const t = performance.now(); wordCount('中 ' + '-'.repeat(100000)); wordsIn('中'.repeat(100000)); assert.ok(performance.now() - t < 1500, 'a long row of signs takes no time');
+  assert.equal(wordCount('He said — 中'), 4); assert.equal(wordCount('one — two'), 3, 'where there are spaces nothing is counted otherwise than it was'); assert.equal(wordCount(['a b', 'c']), 3); assert.equal(wordCount(null), 0);
 });
 await check('what a sitting adds to a Chinese draft is as long as it looks', () => {
   const { added, out } = tally(['道可道，非常道。'], ['道可道，非常道。名可名。']);
