@@ -18,7 +18,7 @@ await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
 page.on('pageerror', (e) => pageErrors.push(e.message));
 const rows = () => page.locator('#finder .fi-hit').evaluateAll((all) => all.map((r) => r.innerText.replace(/\s+/g, ' ').trim()));
-const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); await page.waitForTimeout(100); await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
+const type = async (text) => { if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k'); await page.locator('#finder input').fill(text); if (text.trim().length === 1) await page.waitForTimeout(100); /* one letter waits for a second; anything longer is busy at once */ await page.waitForSelector('.fi-list[aria-busy=false]'); return rows(); };
 const seen = () => page.locator('.fi-see').innerText();
 /** What was found: not the row that offers a note of that name when nothing was. */
 const found = async (text) => { const got = await type(text); return await page.locator('.fi-none').count() ? [] : got; };

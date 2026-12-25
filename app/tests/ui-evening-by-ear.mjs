@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MOCK_AGENTS, authenticateContext, createRunner, launchBrowser, makeSse, patient, startRealServer } from './ui-harness.mjs';
 import { EAR, listen, twice } from './ear.mjs';
+import { ownTime, pass } from './helpers/time.mjs';
 
 const BOOKS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive', 'books');
 const { check, finish } = createRunner(), heard = [], wrong = [];
@@ -20,7 +21,7 @@ fs.mkdirSync(path.join(dir, 'memory', 'notes'), { recursive: true });
 fs.writeFileSync(path.join(dir, 'memory', 'notes', 'Writing and memory.md'), 'What is written is not remembered.\n');
 const srv = await startRealServer({ archiveDir: dir, keepArchive: true }), browser = await launchBrowser({ args: EAR });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', acceptDownloads: true });
-await authenticateContext(context, srv);
+await authenticateContext(context, srv); await ownTime(context);
 const page = await context.newPage(), errors = [], downloads = [];
 page.setDefaultTimeout(patient(15000));
 page.on('pageerror', (e) => errors.push(e.message));
@@ -37,7 +38,7 @@ await page.route('**/suggestions/ask', (r) => r.fulfill(sse([['started', { piece
 
 const ear = await listen(page);
 // How long nothing more must come before a step is over. patient() is for waiting on something that must come; this is not.
-const QUIET = { quiet: process.env.CI ? 600 : 300, most: 8000 };
+const QUIET = { quiet: 600, most: 8000 };
 
 // One thing done. `says` must be among what is then heard; with nothing to say, `says` is left out.
 function note(what, lines, says) {
@@ -71,7 +72,7 @@ async function tabTo(says, most = 30, key = 'Tab') {
   throw new Error(`${key} never reached ${says}`);
 }
 const arrive = async (what, says, until) => note(what, await said(until), says);
-const rest = () => page.waitForTimeout(900);
+const rest = () => pass(page, 900);
 
 await check('the library and a book: found, opened and read by ear', async () => {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`);
@@ -86,7 +87,7 @@ await check('the library and a book: found, opened and read by ear', async () =>
   // With motion on the page slides, and where you are is said once it has come to rest.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   const from = await page.locator('.read-n').textContent(), turned = await press('Space', /Page \d+ of \d+/, /Page \d+ of/);
-  await rest();
+  await rest(); await page.waitForFunction((was) => document.querySelector('.read-n').textContent !== was, from); // the slide itself takes its own time
   const now = await page.locator('.read-n').textContent();
   if (now === from || !turned.some((l) => new RegExp(`Page ${now}(\\D|$)`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
   await page.emulateMedia({ reducedMotion: 'reduce' });

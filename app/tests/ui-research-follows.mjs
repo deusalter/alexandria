@@ -6,26 +6,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
+import { inLanes } from './helpers/lanes.mjs';
+import { ownTime, pass } from './helpers/time.mjs';
 
 const only = process.argv[2]; // a word of the checks to run
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-follows-')), { check: each, finish } = createRunner(), check = (name, fn) => (!only || name.includes(only) ? each(name, fn) : null), errors = [];
-const put = (rel, words) => { const at = path.join(root, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
-put('manuscripts/ms-a/01.md', 'Reyes came down to the quay. Ines called to Reyes. “Where is Will?” said Ines. Will was asleep, and Reyes let Will sleep. Ines laughed at Reyes, and Will woke. [@yates]');
-put('manuscripts/ms-a/manuscript.json', JSON.stringify({ id: 'ms-a', title: 'Salt', kind: 'novel', style: 'apa', parts: [], chapters: [{ id: 'ms-a/01', n: 1, title: 'The Quay', file: '01.md' }] }));
-const server = await startRealServer({ archiveDir: root, keepArchive: true }), browser = await launchBrowser();
-const send = async (method, url, body) => {
-  const res = await fetch(server.baseUrl + url, { method, headers: { ...server.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
-  ok(res.ok, `${method} ${url} answered ${res.status}`); return res.json();
-};
-try {
-  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server);
+const { check: each, finish } = createRunner(), browser = await launchBrowser(), errors = [];
+
+await inLanes((name, fn) => (!only || name.includes(only) ? each(name, fn) : null), [/^Sources|citation|citing|quotations/, /^Questions|^the table/], async (check, after) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-follows-'));
+  const put = (rel, words) => { const at = path.join(root, rel); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, words); };
+  put('manuscripts/ms-a/01.md', 'Reyes came down to the quay. Ines called to Reyes. “Where is Will?” said Ines. Will was asleep, and Reyes let Will sleep. Ines laughed at Reyes, and Will woke. [@yates]');
+  put('manuscripts/ms-a/manuscript.json', JSON.stringify({ id: 'ms-a', title: 'Salt', kind: 'novel', style: 'apa', parts: [], chapters: [{ id: 'ms-a/01', n: 1, title: 'The Quay', file: '01.md' }] }));
+  const server = await startRealServer({ archiveDir: root, keepArchive: true });
+  const send = async (method, url, body) => {
+    const res = await fetch(server.baseUrl + url, { method, headers: { ...server.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    ok(res.ok, `${method} ${url} answered ${res.status}`); return res.json();
+  };
+  after(async () => { await server.stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server); await ownTime(c);
   await c.addInitScript(() => {
     const Plain = window.EventSource;
     window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.listens = true; }); this.addEventListener('change', () => { window.told = (window.told || 0) + 1; }); } };
   });
   const open = async (hash) => { const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`, { timeout: 45000 }); await p.waitForFunction(() => window.listens); return p; };
   /** Something else writes, and this window has been told and has had the time to do something about it. */
-  const elsewhere = async (p, doing) => { const n = await p.evaluate(() => window.told || 0), x = await doing(); await p.waitForFunction((k) => (window.told || 0) > k, n); await p.waitForTimeout(900); return x; };
+  const elsewhere = async (p, doing) => { const n = await p.evaluate(() => window.told || 0), x = await doing(); await p.waitForFunction((k) => (window.told || 0) > k, n); await pass(p, 900); return x; };
   const seen = (p, sel, text, there = true) => p.waitForFunction(([s, t, is]) => [...document.querySelectorAll(s)].some((x) => (x.value || x.textContent).includes(t)) === is, [sel, text, there]).catch(async () => { throw new Error(`${sel} ${there ? 'never said' : 'still says'} “${text}”: ${JSON.stringify(await p.locator(sel).evaluateAll((all) => all.map((x) => x.value || x.textContent)))}`); });
   const inHand = (p) => p.evaluate(() => { const x = document.activeElement; return x.value || x.textContent; });
 
@@ -194,7 +199,7 @@ try {
     put(`mornings/${day}.json`, JSON.stringify({ day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, lead: 'question', order: ['writing'], question: { text: 'Why does Ines laugh?', about: 'ms-a/01', words: 'Ines laughed at Reyes, and Will woke.' } }, why: '' }] }));
     await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?'); await p.locator('#stamp').getByText('Step back').click(); await seen(p, '.morning.is-set .mn-lead', 'Why does Ines laugh?', false); await p.close();
   });
-
-  await check('no script failed', () => equal(errors, [], 'errors'));
-} catch (e) { console.error(e); process.exitCode = 1; } finally { await browser.close(); await server.stop(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }
+});
+await each('no script failed', () => equal(errors, [], 'errors'));
+await browser.close();
 if (finish()) process.exitCode = 1;

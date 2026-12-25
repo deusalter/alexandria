@@ -3,13 +3,13 @@
 // from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart, waitForCondition } from './ui-harness.mjs';
 import { besideThePage } from './helpers/beside.mjs';
+import { inLanes } from './helpers/lanes.mjs';
 
 const runner = createRunner();
 const errors = [];
-let srv = null,
-  browser = null;
+const browser = await launchBrowser();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
@@ -27,19 +27,22 @@ const BOOKS = [
   ['Letters to a Tide', 'Thomas Aldridge', ['Every coast begins with a mark cut into stone.', 'The sea has not agreed to any of them.']],
 ];
 const MINE = 'They counted us twice, and got two numbers.';
-const post = (path, body) => send('POST', path, body);
-const send = async (method, path, body) => {
-  const res = await fetch(srv.baseUrl + path, {
-    method,
-    headers: { ...srv.headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
-  return res.json();
-};
 
-try {
-  srv = await startRealServer();
+// What is folded and what is asked beside the words on one side, all the rest on the other.
+await inLanes(runner.check, [/fold|on the open page/], async (check, after) => {
+  const srv = await startRealServer();
+  after(() => srv.stop());
+  const post = (path, body) => send('POST', path, body);
+  const send = async (method, path, body) => {
+    const res = await fetch(srv.baseUrl + path, {
+      method,
+      headers: { ...srv.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`${path}: ${await res.text()}`);
+    return res.json();
+  };
+
   for (const [title, author, body] of BOOKS) {
     const chapters = ['First', 'Second'].map(n => ({
       title: n + ' part of ' + title,
@@ -58,7 +61,6 @@ try {
   const draft = (await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' })).manuscript.id;
   const mine = (await post('/api/memory', { title: 'Tolls', body: MINE })).entry?.id;
 
-  browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -97,7 +99,7 @@ try {
   const hash = () => page.evaluate(() => location.hash);
   // The Reader writes where you are on the page into its address.
   const is = want => page.waitForFunction(h => location.hash.split('?')[0] === h, want);
-  const quiet = () => page.waitForTimeout(760); // a key pressed at once would be taken for typing
+  const quiet = () => lettersApart(page); // a key pressed at once would be taken for typing
   const start = '#reader/' + book('A Winter Ledger').texts[0].id;
   const signed = async () => must((await page.textContent('#stamp .st-name')) === 'Claude Code', 'it is not signed');
   /** Step back, by its key: everything is where it was. */
@@ -108,7 +110,7 @@ try {
     await is(to);
   };
 
-  await runner.check('passages stand side by side, each with its words; Step back puts you where you were', async () => {
+  await check('passages stand side by side, each with its words; Step back puts you where you were', async () => {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     const [r] = await direct('passages.gather', {
@@ -151,7 +153,7 @@ try {
     await stepBack(start);
   });
 
-  await runner.check('words that are not in the book are not shown as its own, and what you wrote is in your hand', async () => {
+  await check('words that are not in the book are not shown as its own, and what you wrote is in your hand', async () => {
     const [r] = await direct('passages.gather', {
       title: 'Said and not said',
       passages: [{ ref: road.id, quote: 'and it was never written' }, { ref: mine }, { ref: tide.id }],
@@ -164,7 +166,7 @@ try {
     await is(start);
   });
 
-  await runner.check('what is not in your archive is refused, in a sentence, and nothing moves', async () => {
+  await check('what is not in your archive is refused, in a sentence, and nothing moves', async () => {
     const tried = [
       await direct('passages.gather', { title: 'Nowhere', passages: [{ ref: road.id }, { ref: 't-no-such-book-1:3' }] }),
       await direct('thread.follow', {
@@ -206,7 +208,7 @@ try {
     { ref: ledger.id, why: 'Then someone who writes everything down.' },
     { ref: tide.id, why: 'And a sea that has not agreed.' },
   ];
-  await runner.check(
+  await check(
     'a path: why you are on each page, its keys go along it, the page keeps its foot, and Step back leaves it',
     async () => {
       const said = [], hear = m => m.type() === 'error' && /path|stops/.test(m.text()) && said.push(m.text());
@@ -218,7 +220,7 @@ try {
       await direct('thread.follow', { title: 'What is written down', stops });
       await is('#reader/' + book('The Salt Road').texts[0].id);
       await page.waitForSelector('.reader-place [data-block]');
-      await quiet();
+      await page.waitForFunction(() => AX.state.page?.flow?.place()); // the page knows where you are
       const here = await hash();
       await page.mouse.move(640, 400);
       await page.mouse.wheel(0, 500);
@@ -314,11 +316,12 @@ try {
     },
   );
 
-  await runner.check('your desk: what you need lies beside the chapter, opens beside it, and is quoted into it', async () => {
+  await check('your desk: what you need lies beside the chapter, opens beside it, and is quoted into it', async () => {
     await at('studio/' + draft);
     await page.waitForSelector('.cm-content');
     await page.keyboard.type('Who counts?');
-    await page.waitForFunction(id => window.ALEXANDRIA.get(id + '/01'), draft).catch(() => null);
+    const written = path.join(srv.archiveDir, 'manuscripts', draft);
+    await waitForCondition(() => fs.readdirSync(written).some(f => f.endsWith('.md') && fs.readFileSync(path.join(written, f), 'utf8').includes('Who counts?')), 'the chapter is not kept', 20000);
     const chapter = draft + '/01',
       wide = await page.evaluate(() => document.querySelector('.reader-place').clientWidth);
     await at(start.slice(1));
@@ -393,7 +396,7 @@ try {
     must((await page.locator('.dk').count()) === 0, 'it was stepped back, and still lies there');
   });
 
-  await runner.check(
+  await check(
     'a desk turns to its chapter, and a book that stood open beside the draft gives way to it and comes back',
     async () => {
       const id = (await post('/api/manuscripts', { title: 'Of Tolls', kind: 'essay' })).manuscript.id;
@@ -467,7 +470,7 @@ try {
     },
   );
 
-  await runner.check('a chapter folded to its argument: the words are all there, and any of them opens', async () => {
+  await check('a chapter folded to its argument: the words are all there, and any of them opens', async () => {
     const text = book('The Salt Road').texts[0];
     await at('reader/' + text.id);
     await page.waitForSelector('[data-block]');
@@ -494,7 +497,7 @@ try {
     await page.waitForSelector(`.book[data-text="${other}"] [data-block]`);
   });
 
-  await runner.check('a folded chapter by keyboard: line after line, page after page, and a line you marked is yours', async () => {
+  await check('a folded chapter by keyboard: line after line, page after page, and a line you marked is yours', async () => {
     const text = book('Letters to a Tide').texts[0],
       marked = text.blocks[5];
     await post('/api/annotations', {
@@ -574,7 +577,7 @@ try {
     await page.waitForFunction(() => !document.querySelector('.shut'));
   });
 
-  await runner.check('what stands beside a folded paragraph goes with it, and what you look for or ask about is not shut', async () => {
+  await check('what stands beside a folded paragraph goes with it, and what you look for or ask about is not shut', async () => {
     const text = book('The Salt Road').texts[1], [first, said, mine, far] = [0, 3, 4, 30].map(i => text.blocks[i]), keep = [text.blocks[10].id];
     besideThePage(srv.archiveDir, 'claude', 'Counted from the harbour.', said.id);
     await post('/api/annotations', { textId: text.id, block: mine.id, start: 0, end: 5, quote: mine.text.slice(0, 5), kind: 'note', note: 'Mine to keep' });
@@ -628,7 +631,7 @@ try {
     await page.unroute('**/api/agents');
   });
 
-  await runner.check('a passage you came for in a folded chapter is open when you come back to it, also after a restart; a line you only stood at is not', async () => {
+  await check('a passage you came for in a folded chapter is open when you come back to it, also after a restart; a line you only stood at is not', async () => {
     const { id: work, texts: [begun, text] } = book('A Winter Ledger'), ids = text.blocks.map(b => b.id), sought = ids[25], keep = ids.filter((_, i) => i % 2 === 0), want = ids.filter((id, i) => i % 2 === 0 || id === sought).join();
     const start = async (to = '') => { const p = await ctx.newPage(); p.on('pageerror', e => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?nohint${to}`); return p; };
     const open = p => p.evaluate(id => [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]:not(.shut)`)].map(x => x.dataset.block).join(), text.id);
@@ -669,7 +672,7 @@ try {
     await p.close();
   });
 
-  await runner.check('in a folded chapter a question and a note go to words you can see, or open the line they are about', async () => {
+  await check('in a folded chapter a question and a note go to words you can see, or open the line they are about', async () => {
     const text = book('The Salt Road').texts[1], ids = text.blocks.map(b => b.id), kept = ids[10];
     const fold = async (...keep) => must((await direct('page.fold', { text: text.id, keep }))[0].status === 'applied', 'not folded');
     const until = (what, fn) => page.waitForFunction(fn, null, { timeout: 8000 }).catch(() => { throw new Error('in vain: ' + what); });
@@ -742,7 +745,7 @@ try {
     await page.unroute('**/api/agents');
   });
 
-  await runner.check('shelves of its own in the Library, until you choose another order', async () => {
+  await check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [
       { name: 'Kept accounts', ids: [book('A Winter Ledger').id] },
       { name: 'Went anyway', ids: [book('The Salt Road').id, book('Letters to a Tide').id] },
@@ -767,7 +770,7 @@ try {
     );
   });
 
-  await runner.check('kept, it can be had again from Search, also another day', async () => {
+  await check('kept, it can be had again from Search, also another day', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint&theme=mordant#library`); // without `fresh`, which forgets
     await page.reload();
     await page.waitForFunction(() => window.alexandria && ALEXANDRIA.works.length === 3);
@@ -788,7 +791,7 @@ try {
     await page.waitForSelector('.ga-row');
   });
 
-  await runner.check('it can come with an answer, which says what it did and does it again when you ask', async () => {
+  await check('it can come with an answer, which says what it did and does it again when you ask', async () => {
     await page.evaluate(() => window.alexandria.revert());
     const sent = [];
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
@@ -889,7 +892,7 @@ try {
     await heard('Claude Code: Debt could be loan.', 'Refused: ', await page.textContent('.dl-notice'));
   });
 
-  await runner.check('a long message is as wide as its words, and leaves the foot of a place free', async () => {
+  await check('a long message is as wide as its words, and leaves the foot of a place free', async () => {
     for (const [place, foot] of [['graph', '.gfoot'], ['human-memory', '.nc-foot']]) {
       await at(place);
       await page.waitForSelector(foot);
@@ -913,7 +916,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await runner.check('a Step back is saved when you press it, not when the page has turned', async () => {
+  await check('a Step back is saved when you press it, not when the page has turned', async () => {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
@@ -935,7 +938,7 @@ try {
     must(await page.isHidden('#stamp'), 'the stamp is there again');
   });
 
-  await runner.check('two Step backs pressed before the page has turned still end where you began', async () => {
+  await check('two Step backs pressed before the page has turned still end where you began', async () => {
     await at(start.slice(1));
     await page.waitForSelector('[data-block]');
     await direct('passages.gather', { title: 'Two who counted', passages: [{ ref: ledger.id }, { ref: tide.id }] });
@@ -955,7 +958,7 @@ try {
     await page.emulateMedia({ reducedMotion: 'reduce' });
   });
 
-  await runner.check('a question stands beside words on the open page, and its paragraph stays open until the answer is there', async () => {
+  await check('a question stands beside words on the open page, and its paragraph stays open until the answer is there', async () => {
     await page.evaluate(() => window.alexandria.revert());
     const long = n => Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of paragraph ${n} says how far the water had come up the sand that morning.`).join(' ');
     const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...[8, 9, 10, 11].map(long)] };
@@ -1070,8 +1073,7 @@ try {
       const had = await said();
       answer();
       await until('the answer beside ' + what, n => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length > n, had);
-      await quiet();
-      at = await here('.margin.left .gloss');
+      await waitForCondition(async () => { at = await here('.margin.left .gloss'); return at.words && at.card; }, '').catch(() => {});
       must(at.words && at.card, `${what}: the answer is on another page: ${JSON.stringify(at)}`);
       return page.evaluate(() => [...document.querySelectorAll('.book .asked:not([data-old])')].map(m => m.textContent).join('').replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
     };
@@ -1095,10 +1097,7 @@ try {
     await page.unroute('**/api/summon');
     await page.unroute('**/api/agents');
   });
-
-  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop();
-}
+});
+await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+await browser.close();
 process.exit(runner.finish() ? 1 : 0);

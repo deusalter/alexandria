@@ -9,6 +9,8 @@
 //
 // A line that starts with '¶' came from a live region; '(unheard)' marks words put into a region that was not on the
 // screen before them, which most screen readers miss.
+import { hasOwnTime, pass } from './helpers/time.mjs';
+
 export const EAR = ['--enable-blink-features=ComputedAccessibilityInfo'];
 
 const inPage = () => {
@@ -123,7 +125,7 @@ export async function listen(page) {
         const now = await page.evaluate(() => window.__ear.size());
         if (now === n || Date.now() > until) break;
         n = now;
-        await page.waitForTimeout(quiet);
+        await (hasOwnTime(page) ? pass(page, quiet) : page.waitForTimeout(quiet));
       }
       return (await page.evaluate(() => window.__ear.take())).map(line);
     },
