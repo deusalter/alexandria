@@ -59,6 +59,7 @@ try {
     await slip.waitFor();
   });
   await runner.check('when the lines above it move and the page stays as high, it moves too', async () => {
+    await waitForCondition(async () => (await level()) != null && Math.abs(await level()) < 24, 'not beside it to begin with');
     const was = await level();
     for (const [height, by] of [['1.1', 'closer'], ['2.6', 'wider']]) {
       await page.addStyleTag({ content: `.sheet p { line-height: ${height} !important; }` });
