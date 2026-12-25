@@ -44,9 +44,9 @@ export function firstBook(host, otherwise) {
   const measured = () => { if (flow?.geo) sheet.style.setProperty('--first-w', flow.geo.measure + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
   const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceChildren()); handLine(list.children[at].lastChild, books[at].title); };
   function draw() {
-    const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; // as a title page has it: Moby-Dick; and smaller, or, The Whale
+    const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; // as a title page has it: Moby-Dick; whole, and smaller, or, The Whale
     [...list.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === at))); list.setAttribute('aria-activedescendant', 'first-' + at); list.children[at].scrollIntoView({ block: 'nearest' }); act.setAttribute('aria-label', 'Read ' + b.title);
-    over.replaceChildren(h('h1', { class: 'first-title' + (name.length > 14 ? ' long' : '') }, name, second ? [' ', h('small', null, second)] : null), h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : ''))); line(); set();
+    over.replaceChildren(h('h1', { class: 'first-title' + (name.length > 14 ? ' long' : '') }, name.split(/(\S+-\S+)/).map((x, i) => (i % 2 ? h('span', null, x) : x)), second ? [' ', h('small', null, second)] : null), h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : ''))); line(); set();
   }
   const to = i => { if (busy || i === at || !books[i]) return; at = i; draw(); };
   page.addEventListener('keydown', e => {
