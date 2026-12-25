@@ -34,6 +34,12 @@ export function normalizeCitationStyleId(requestedStyle, manuscriptStyle = '') {
   return STYLE_ALIASES.get(raw.toLowerCase()) || raw;
 }
 
+/** Whether a citation written hard against what is shown before it would be read as part of it. */
+export const runsInto = (shown) => {
+  const before = shown.replace(/[\u00AD\u2060]/g, '').replace(/["']$/, ''); // a straight mark that closes, after what it closes
+  return /[\p{L}\p{N}%\u2026.,;:!?\u201D\u2019)\]}]$/u.test(before) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(before);
+};
+
 /**
  * Heading for the bibliography / works list matching Scholar & Studio conventions:
  * - MLA -> "Works Cited"
@@ -888,13 +894,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (stands === 'aside') { entry.runs = asAside(entry.runs || [], me); entry.trimTrailingPeriod = false; }
         if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
-      // Written hard against your word it would be read as part of it. A number set up high stays where it is.
-      const reads = /^[\p{L}([\u201C\u2018"]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
-      // Only what ends something asks for the space, and never inside the * or _ or quotation mark that opens what you set
-      // around the citation: there the space goes before it. A mark opens when it is the first, third, fifth of its line.
-      const marks = /[*_~"']*$/.exec(before)[0], ended = before.slice(0, before.length - marks.length);
-      const opens = Boolean(marks) && (before.slice(before.lastIndexOf('\n') + 1).split(marks).length - 1) % 2 === 1;
-      if (!how.get(c)?.joins && reads && !c.inText && /[\p{L}\p{N}%\u2026.,;:!?\u201D\u2019)\]}]$/u.test(ended) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(ended)) before = opens ? `${ended} ${marks}` : `${before} `;
+      // A citation that reads as words may want a space before it on the page. Numbers set up high and asides that join do
+      // not. Whether it does is seen when the words around it are drawn, with your italics and quotation marks already read.
+      entry.takesSpace = !how.get(c)?.joins && !c.inText && /^[\p{L}([\u201C\u2018"]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
       out = before + token + rest;
     }
 
