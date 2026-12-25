@@ -308,7 +308,7 @@ function forwardKeys(win) {
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
-    if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
+    if (!e.altKey && PLACES[e.key - 1]) { stop(e); go('#' + PLACES[e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
