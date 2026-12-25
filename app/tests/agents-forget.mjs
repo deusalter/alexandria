@@ -12,7 +12,7 @@ import { getConversation, previewConversationOutbound, runConversationTurn } fro
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { buildConversationPrompt } from '../server/agents/prompt.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
-import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, listAgentMemory, retractMemoryEntry } from '../server/memory/index.mjs';
+import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, listAgentMemory, listOutbound, retractMemoryEntry } from '../server/memory/index.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -185,6 +185,8 @@ try {
       const gone = await call('revise_own_memory', { id: old.id, action: 'withdraw' });
       assert.ok(!gone.isError && !JSON.stringify(gone).includes('lamp oil'), 'it can be taken back, and is not told then either');
       assert.equal((await getMemoryEntry(dir, old.id)).status, 'withdrawn');
+      const told = (await listOutbound(dir)).flatMap((x) => x.items).filter((x) => x.ref === old.id);
+      assert.ok(told.length && !/undefined|lamp oil/.test(JSON.stringify(told)), `what was sent says it so: ${JSON.stringify(told)}`);
     } finally {
       tools.close();
     }

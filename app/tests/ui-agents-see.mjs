@@ -135,6 +135,11 @@ try {
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
+  await check('a note with # in its name is opened from what was sent', async () => {
+    await recordOutbound(dir, { agent: 'codex', items: [{ ref: 'note:Music/C# Minor.md', title: 'C# Minor', text: 'A key for rain.' }] });
+    await start(); await page.locator('.see-open').first().click(); equal(await page.locator('a.see-of').first().getAttribute('href'), '#human-memory/n/Music/C%23%20Minor.md', 'Where it leads');
+  });
+
   await check('what was refused and what never left are said as that', async () => {
     const never = await recordOutbound(dir, { agent: 'codex', items: [{ ref: 't-x:1', workId: work.id, title: 'The Northern Soundings', text: 'Twelve fathoms.' }] });
     await markUnsent(dir, never.id, 'Codex is not installed on this computer.');
