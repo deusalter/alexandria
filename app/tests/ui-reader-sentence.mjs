@@ -62,7 +62,7 @@ await t.together([
     const p = await t.page('#reader/t-moby-dick-4'); await press(p, 'j'); const c = await press(p, 'j'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Mine'); await p.keyboard.press('Escape');
     await until(() => kept(4)[0]?.note === 'Mine', 'kept'); equal(kept(4)[0].quote, c.text); await press(p, 'j'); equal((await press(p, 'k')).text, c.text, 'J goes on from the note'); ok((await said(p)).endsWith(' (your note)'), await said(p));
     await p.keyboard.press('m'); await until(async () => await said(p) === 'There is a note on it.', 'says why not'); equal(kept(4).length, 1, 'the note is there');
-    const free = await press(p, 'j'); await p.keyboard.press('a'); await p.waitForSelector('.dlg'); equal((await p.locator('.asked').textContent()).replaceAll('\u00AD', ''), free.text, 'Ask is about these words');
+    const free = await press(p, 'j'); await p.keyboard.press('a'); await p.waitForSelector('.dlg'); equal((await p.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' '), free.text, 'Ask is about these words');
   }),
   () => check('from the last sentence of a chapter to the first of the next, and back; from where the mouse has chosen', async () => {
     const p = await t.page('#reader/t-moby-dick-5'), here = await every(p, 't-moby-dick-5'); await p.keyboard.press('End');

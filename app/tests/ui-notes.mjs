@@ -105,7 +105,7 @@ try {
     must((await page.textContent('.mg-to .mg-title')) === 'South wall', await page.textContent('.mg-to'));
     must((await page.textContent('.mg-to .mg-say')) === 'Warm by noon.', 'it does not say how that note begins');
     await page.waitForFunction(() => document.querySelector('.mg path'));
-    must(await level(), 'it is not level with its line');
+    await waitForCondition(level, 'it is not level with its line');
     await page.click('.sheet .md-block', { position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Escape');
