@@ -67,6 +67,12 @@ await Promise.all([
     p = await open(a, c); await p.evaluate(() => { while (K.undo(v)); }); ok((await p.evaluate(() => texts()[1])).startsWith('The lorries'), 'undone'); await p.evaluate(() => K.redo(v)); await p.evaluate(() => draft.close()); await p.close(); fs.writeFileSync(a.file(1), 'Other words.');
     p = await open(a, c); equal(await p.evaluate(() => [K.undo(v), texts()[1]]), [false, 'Other words.'], 'nothing to undo');
   }),
+  t.runner.check('undo goes back through a day of writing, to the chapter you moved in the morning, also after closing', async () => {
+    const a = await t.archive(), c = await t.context(); let p = await open(a, c); const was = await p.evaluate(() => v.state.doc.toString());
+    const size = await p.evaluate(async () => { v.dispatch(M.move(v.state, 1, 3)); window.moved = v.state.doc.toString(); for (let i = 0; i < 900; i++) v.dispatch({ changes: { from: v.state.doc.length, insert: ' word' + i }, userEvent: 'input.type', annotations: K.isolateHistory.of('full') }); return JSON.stringify(E.packUndo(v.state)).length; });
+    ok(size < 4e5, `900 steps take ${size} characters`); await saved(p); await p.evaluate(() => draft.close()); await p.close(); p = await open(a, c);
+    equal(await p.evaluate(() => { let n = 0; while (K.undo(v)) n++; return n; }), 901, 'steps'); equal(await p.evaluate(() => v.state.doc.toString()), was, 'as it was in the morning');
+  }),
   t.runner.check('the last words before a window closes take the undo history with them, for any window', async () => {
     const a = await t.archive(); let p = await open(a); await p.evaluate(() => type(1, 'One. ')); await saved(p); equal(await p.evaluate(() => draft.last()), true, 'saved'); await p.close();
     p = await open(a, await t.context()); ok(await p.evaluate(() => K.undo(v)), 'there is something to undo'); ok((await p.evaluate(() => texts()[1])).startsWith('The lorries'), 'undone');
