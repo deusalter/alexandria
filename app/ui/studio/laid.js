@@ -5,33 +5,35 @@ import { directionOf } from '../js/script.js';
 import { pictureIn } from './picture.js';
 import { markOf, nn } from './text.js';
 
-const WIDE = 58, LONG = 31, SUNK = 7, TALL = 1.44;   // letters in a line, lines on a page, lines above a chapter's name, how much higher than wide
+export const WIDE = 58, LONG = 31, SUNK = 7, TALL = 1.44;   // letters in a line, lines on a page, lines above a chapter's name, how much higher than wide
 const SIZES = [92, 78, 66, 56, 47, 40, 34, 29, 24.5, 21, 18, 15, 13, 11];
 const BREAK = /^\s*(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$/, DEF = /^\[\^[^\]\s]+\]:/, LEAD = /^\s*(#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+)?/;
 const RULED = /^(?=.*\|)(?=.*-)[\s:|-]+$/, EAST = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/;   // the line under the head of a table; letters that are written without spaces and are twice as wide
 // Signs that are not read are \u0001 here: they take no room, and every letter stays where it is counted from.
-const quiet = (t) => t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said && '\u0001' + said + '\u0001'.repeat(m.length - said.length - 1) || m).replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, (m) => '\u0001'.repeat(m.length)), read = (word) => word.replaceAll('\u0001', '').length;
+export const quiet = (t) => t.replace(/\[([^[\]]*)\]\([^()\s]*\)/g, (m, said) => said && '\u0001' + said + '\u0001'.repeat(m.length - said.length - 1) || m).replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, (m) => '\u0001'.repeat(m.length)), read = (word) => word.replaceAll('\u0001', '').length;
 const plain = (t) => t.replace(/\[\^[^\]\s]+\]|\*+|\\(?=[^\w\s])/g, '');
 
-// The words of a chapter -> its pages: [{ from: where in the words it begins, lines: [{ in, words: [lengths], kind }] }]
+export const unsaid = (text) => text.replace(/<!--[\s\S]*?(?:-->|$)/g, (m) => '\0'.repeat(m.length));   // your notes to yourself
+
+// The words of a chapter -> its pages: [{ from: where in the words it begins, lines: [{ in, words: [lengths], at, to: where they stand, kind }] }]
 export function leaves(title, text) {
   const pages = [{ from: 0, lines: [] }], put = (line, from) => { let p = pages.at(-1); if (p.lines.length >= LONG) { p = { from, lines: [] }; pages.push(p); } p.lines.push(line); }, space = (n) => { for (let i = 0; i < n; i++) if (pages.at(-1).lines.length && pages.at(-1).lines.length < LONG) pages.at(-1).lines.push(null); };
   for (let i = 0; i < (title ? SUNK : SUNK - 3); i++) pages[0].lines.push(null); if (title) pages[0].lines.push({ title }, null, null);
-  const seen = text.replace(/<!--[\s\S]*?(?:-->|$)/g, (m) => '\0'.repeat(m.length)); let at = 0, open = false, note = false;
+  const seen = unsaid(text); let at = 0, open = false, note = false, over = false;   // over: right under another line of the same paragraph
   for (const line of seen.split('\n')) {
-    const from = at; at += line.length + 1; if (!/[^\s\0]/.test(line)) { if (!line.includes('\0')) open = false; continue; }
+    const from = at; at += line.length + 1; const under = over; over = false; if (!/[^\s\0]/.test(line)) { if (!line.includes('\0')) open = false; continue; }
     if (DEF.test(line)) { note = true; continue; } if (note && /^(?: {4}|\t)/.test(line)) continue; note = false;   // footnotes stand in the margin, not on the page
     if (RULED.test(line)) continue;
     if (BREAK.test(line)) { space(1); put({ stars: true }, from); space(1); open = false; continue; }
-    if (pictureIn(line)) { space(1); if (pages.at(-1).lines.length > LONG - 9) pages.push({ from, lines: [] }); put({ picture: 8 }, from); for (let i = 0; i < 7; i++) put(null, from); space(1); open = false; continue; }
+    if (pictureIn(line)) { space(1); if (pages.at(-1).lines.length > LONG - 9) pages.push({ from, lines: [] }); put({ picture: 8, at: from }, from); for (let i = 0; i < 7; i++) put(null, from); space(1); open = false; continue; }
     const lead = LEAD.exec(line)[1] || '', head = lead[0] === '#', quote = lead[0] === '>', item = lead && !head && !quote, side = quote ? 5 : item ? 4 : 0, most = WIDE - side * (quote ? 2 : 1);
-    const right = directionOf(line) === 'rtl'; if (head) space(1); let now = { in: side + (!lead && open ? 3 : 0), words: [], head, right, item: !!item }, x = now.in - side, start = from;
+    const right = directionOf(line) === 'rtl'; if (head) space(1); let now = { in: side + (!lead && open && !under ? 3 : 0), words: [], head, right, quote, item: !!item, at: from + lead.length }, x = now.in - side, start = from; over = !lead;
     for (const m of quiet(line.slice(lead.length)).matchAll(/[^\s\0|]+/g)) {
       const wide = EAST.test(m[0]) ? 2 : 1; let n = read(m[0]) * wide, at = m.index; if (!n) continue;
-      while (n > most || (x && x + n > most)) { const part = wide > 1 || n > most ? Math.floor((most - x) / wide) * wide : 0; if (part > 0) { now.words.push(part); n -= part; at += part / wide; } put(now, start); now = { in: side, words: [], head, right }; x = 0; start = from + lead.length + at; }
+      while (n > most || (x && x + n > most)) { const part = wide > 1 || n > most ? Math.floor((most - x) / wide) * wide : 0; if (part > 0) { now.words.push(part); n -= part; at += part / wide; } now.goes = true; now.to = from + lead.length + at; put(now, start); now = { in: side, words: [], head, right, quote, at: now.to }; x = 0; start = now.at; }
       if (n) { now.words.push(n); x += n + 1; }
     }
-    if (now.words.length) put(now, start); if (!lead) open = true; else if (head) { open = false; }
+    now.to = from + line.length; if (now.words.length) put(now, start); if (!lead) open = true; else if (head) { open = false; }
   }
   return pages;
 }
@@ -58,7 +60,8 @@ function named(g, name, width) {
 /** One size for all of them, so that long looks long: the largest with which the first fits the window whole, and the others do not go on for ever. */
 export function fitting(works, width, room, u = 1) { for (const s of SIZES) { const w = s * u; if (w < width && lay(works[0], width, w).high <= room && works.reduce((n, c) => n + lay(c, width, w).high, 0) <= room * 4) return w; } return SIZES.at(-1) * u; }
 
-// o: { chapters, name, kept: your place { n, at }, open(chapter, from), said(chapter or null): which one it is about }
+// o: { chapters, name, kept: your place { n, at }, open(chapter, from), said(chapter or null): which one it is about,
+//      hold(chapter, page, x: the middle of it in the window, now) and hold(null): the page to be read }
 export function laid(o) {
   const paper = h('canvas', { 'aria-hidden': 'true' }), mark = h('b', { hidden: true }), el = h('div', { class: 'laid-out', role: 'listbox', tabindex: '0', 'aria-label': 'Chapters of ' + o.name }, paper, mark);
   let set = null, on = 0, over = null, late = 0; const yours = Math.max(0, o.chapters.findIndex((c) => c.n === o.kept?.n)); on = yours;
@@ -91,9 +94,10 @@ export function laid(o) {
   const later = () => { cancelAnimationFrame(late); late = requestAnimationFrame(draw); };
   const under = (e) => { const b = el.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, g = set.w * .08; return set?.all.find((p) => x >= p.x - g && x <= p.x + set.w + g && y >= p.y && y <= p.y + set.tall) || null; };
   function point(p) { over = p; mark.hidden = !p; el.classList.toggle('on', !!p); if (p) mark.style.cssText = `left:${p.x}px;top:${p.y}px;width:${set.w}px;height:${set.tall}px`; }
-  el.addEventListener('pointermove', (e) => { const p = under(e); if (p === over) return; point(p); if (p) choose(p.i); else tell(); });
-  el.addEventListener('pointerleave', () => { point(null); choose(yours); }); el.addEventListener('focus', tell); el.addEventListener('blur', () => { choose(yours); });
+  const lift = (p, now) => { if (p) o.hold?.(p.c, p.p, el.getBoundingClientRect().left + p.x + set.w / 2, now); else o.hold?.(null); };
+  el.addEventListener('pointermove', (e) => { const p = under(e); if (p === over) return; point(p); if (p) choose(p.i); else tell(); if (e.pointerType !== 'touch') lift(p); });
+  el.addEventListener('pointerleave', () => { point(null); choose(yours); lift(null); }); el.addEventListener('focus', tell); el.addEventListener('blur', () => { choose(yours); lift(null); });
   el.addEventListener('click', (e) => { const p = under(e); if (p) o.open(p.c, p.p.from); });
-  el.addEventListener('keydown', (e) => { const to = { ArrowRight: on + 1, ArrowDown: on + 1, ArrowLeft: on - 1, ArrowUp: on - 1, Home: 0, End: Infinity }[e.key]; if (e.ctrlKey || e.metaKey || e.altKey) return; if (to !== undefined) { e.preventDefault(); e.stopPropagation(); choose(to); el.querySelector('[aria-selected=true] i')?.scrollIntoView({ block: 'nearest' }); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const c = o.chapters[on]; if (on === yours && o.kept) o.open(c, null); else o.open(c, 0); } });
+  el.addEventListener('keydown', (e) => { const to = { ArrowRight: on + 1, ArrowDown: on + 1, ArrowLeft: on - 1, ArrowUp: on - 1, Home: 0, End: Infinity }[e.key]; if (e.ctrlKey || e.metaKey || e.altKey) return; if (to !== undefined) { e.preventDefault(); e.stopPropagation(); choose(to); el.querySelector('[aria-selected=true] i')?.scrollIntoView({ block: 'nearest' }); lift(set.all.find((x) => x.i === on), true); } else if (e.key === 'Escape') lift(null); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const c = o.chapters[on]; if (on === yours && o.kept) o.open(c, null); else o.open(c, 0); } });
   return { el, place, draw: later };
 }

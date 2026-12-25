@@ -1,6 +1,7 @@
 // Before there is a manuscript, and when you want another: one line to name a new one, and those you have, laid out page by page.
 import { h } from '../reader/set.js';
-import { bodyOf, fitting, laid, nameOf, placeIn } from './laid.js';
+import { bodyOf, fitting, laid, nameOf, placeIn, TALL } from './laid.js';
+import { sheet } from './held.js';
 import { nn } from './text.js';
 
 // o: { ctx, all }
@@ -16,16 +17,25 @@ export function begin(host, { ctx, all }) {
   const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
   const words = (m) => m.words ? Number(m.words).toLocaleString('en') : '';
   const open = (m) => (c, from) => { if (from != null) ctx.store.set('place.' + m.id, placeIn(c, from)); ctx.store.set('last.studio', m.id + '/' + nn(c.n)); ctx.go('#studio/' + m.id + '/' + nn(c.n)); };
+  // A page you rest on is held up beside the others, large enough to read: always on the other side of the window, so that it covers nothing you point at.
+  let held = null, rest = 0; const drop = () => { clearTimeout(rest); held?.remove(); held = null; }, level = () => { if (held) held.style.top = Math.round(root.scrollTop + (root.clientHeight - held.offsetHeight) / 2) + 'px'; };
+  function hold(m, c, page, x, now) {
+    clearTimeout(rest); if (!c) { rest = setTimeout(drop, 90); return; }
+    rest = setTimeout(() => {
+      const box = root.getBoundingClientRect(), high = Math.min(root.clientHeight - 32 * ctx.scale(), 820 * ctx.scale(), root.clientWidth * .43 * TALL); drop(); if (high < 380) return;
+      held = sheet(c, page, (name) => `/api/manuscripts/${encodeURIComponent(m.id)}/pictures/${encodeURIComponent(name)}`); held.style.setProperty('--high', Math.floor(high) + 'px'); held.classList.add(x < box.left + root.clientWidth / 2 ? 'right' : 'left'); root.append(held); level();
+    }, held || now ? 0 : 160);
+  }
   const row = (m, i) => {
     const on = h('span', { class: 'begin-on', 'aria-hidden': 'true' }), chapters = m.chapters || [];
-    const sheets = chapters.length ? laid({ id: 'laid-' + i, name: m.title, chapters, kept: ctx.store.get('place.' + m.id, null), open: open(m), said: (c) => { on.textContent = c ? nameOf(c) : ''; } }) : null;
+    const sheets = chapters.length ? laid({ id: 'laid-' + i, name: m.title, chapters, kept: ctx.store.get('place.' + m.id, null), open: open(m), said: (c) => { on.textContent = c ? nameOf(c) : ''; }, hold: (c, page, x, now) => hold(m, c, page, x, now) }) : null;
     return { m, chapters, sheets, el: h('section', { class: 'begin-ms' }, h('div', { class: 'begin-row' }, h('a', { href: '#studio/' + m.id, 'data-id': m.id }, h('span', { class: 'begin-name' }, m.title)), on, h('span', { class: 'begin-n' }, words(m))), sheets?.el) };
   };
   let rows = [], shown = ''; const told = (all) => JSON.stringify(all.map((m) => [m.id, m.title, m.words, (m.chapters || []).map((c) => [c.n, c.title, bodyOf(c)])])); const nav = h('nav', { class: 'begin-list', 'aria-label': 'Manuscripts' }), room = h('div', { class: 'begin-in' }, form), root = h('div', { class: 'page desk-begin even' }, h('h1', { class: 'sr-only' }, 'Studio'), room); host.append(root);
-  function fill(all) { shown = told(all); rows = first(all).map(row); nav.replaceChildren(...rows.map((r) => r.el)); root.classList.toggle('full', !!rows.length); if (rows.length) room.append(nav); else nav.remove(); } fill(all);
+  function fill(all) { drop(); shown = told(all); rows = first(all).map(row); nav.replaceChildren(...rows.map((r) => r.el)); root.classList.toggle('full', !!rows.length); if (rows.length) room.append(nav); else nav.remove(); } fill(all);
   function lay() { const width = nav.clientWidth, some = rows.filter((r) => r.sheets); if (!width || !some.length) return; const top = some[0].sheets.el.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop, w = fitting(some.map((r) => r.chapters), width, root.clientHeight - top - 24 * ctx.scale(), ctx.scale()); for (const r of some) r.sheets.place(width, w); document.fonts?.ready.then(() => { for (const r of rows) r.sheets?.draw(); }); }   // the names on the pages, once their letters are here
-  let was = ''; const wide = new ResizeObserver(() => { const now = root.clientWidth + ' ' + root.clientHeight; if (now !== was && root.clientWidth) { was = now; lay(); } }); wide.observe(root);
+  let was = ''; const wide = new ResizeObserver(() => { const now = root.clientWidth + ' ' + root.clientHeight; if (now !== was && root.clientWidth) { was = now; lay(); } }); wide.observe(root); root.addEventListener('scroll', level);
   return { beginning: true, ready: Promise.resolve(), key: () => false, id: null, show: () => false, again() { requestAnimationFrame(() => { was = ''; lay(); }); }, retune() {}, focus: () => field.focus(),
     // Written elsewhere meanwhile: they are laid out anew, and the keyboard stays where it is.
-    follow(all) { if (told(all) === shown) return; const at = document.activeElement, r = rows.find((r) => r.el.contains(at)), sheets = r && at === r.sheets?.el, y = root.scrollTop; fill(all); lay(); root.scrollTop = y; const now = r && rows.find((x) => x.m.id === r.m.id); if (now) ((sheets && now.sheets?.el) || now.el.querySelector('a')).focus({ preventScroll: true }); }, destroy() { wide.disconnect(); root.remove(); } };
+    follow(all) { if (told(all) === shown) return; const at = document.activeElement, r = rows.find((r) => r.el.contains(at)), sheets = r && at === r.sheets?.el, y = root.scrollTop; fill(all); lay(); root.scrollTop = y; const now = r && rows.find((x) => x.m.id === r.m.id); if (now) ((sheets && now.sheets?.el) || now.el.querySelector('a')).focus({ preventScroll: true }); }, destroy() { drop(); wide.disconnect(); root.remove(); } };
 }
