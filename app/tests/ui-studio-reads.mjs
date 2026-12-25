@@ -66,7 +66,10 @@ await check('the brackets show while the caret is in a link, walking in and out 
 
 await check('nothing moves while the button is down, and a selection across a link copies what stands in the file', async () => {
   const { p } = await open();
-  const word = p.locator('.writing-page .ed-link', { hasText: 'Tam Reed' }), box = await word.boundingBox();
+  const word = p.locator('.writing-page .ed-link', { hasText: 'Tam Reed' });
+  // The page comes to rest before the pointer goes to the word.
+  await p.evaluate(() => new Promise((done) => { let was = null, still = 0; const look = () => { const top = document.querySelector('.writing-page .ed-link')?.getBoundingClientRect().top; still = top === was ? still + 1 : 0; was = top; if (still > 20) done(); else requestAnimationFrame(look); }; look(); }));
+  const box = await word.boundingBox();
   await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await p.mouse.down(); await settle(p);
   equal(await line(p, 'stood'), LINK, 'still as it was while pressed');
   await p.mouse.up();
