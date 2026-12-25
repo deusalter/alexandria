@@ -1505,7 +1505,8 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
 // ---------- Table Extractor ----------
 
 function extractTableBlock(tableNode, opts) {
-  const leads = (el) => tagName(el) === 'a' && /^(?!https?:|mailto:)./i.test(getAttr(el, 'href')) && !/\b(?:noteref|fnanchor)\b/.test(`${getAttr(el, 'epub:type')} ${getAttr(el, 'role')} ${getAttr(el, 'class')}`);
+  const leads = (el) => tagName(el) === 'a' && /^(?!https?:|mailto:)./i.test(getAttr(el, 'href')) && !/\b(?:noteref|fnanchor)\b/.test(`${getAttr(el, 'epub:type')} ${getAttr(el, 'role')} ${getAttr(el, 'class')}`)
+    && !(MARK_RE.test(collapseProseWhitespace(extractPlainTextSimple(el))) && (tagName(el.parent) === 'sup' || countElements(el, (x) => tagName(x) === 'sup') > 0 || NOTE_NAME_RE.test(getAttr(el, 'href').split('#')[1] || '')));   // the mark of a note leads to no chapter
   const linkCount = countElements(tableNode, leads);
   const rowNodes = [], calls = [];
   opts = { ...opts, calls };

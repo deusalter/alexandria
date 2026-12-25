@@ -38,8 +38,9 @@ try {
     const few = `<table>${['Name', 'Meaning', 'Applies to'].map((x, i) => `<tr><td>${x}</td><td>what is said of all of them on ${link(i)} and then again on ${link(i + 3)}</td></tr>`).join('')}</table>`;
     const out = `<table>${[1, 2, 3, 4, 5, 6].map((n) => `<tr><td>Type ${n}</td><td><a href="https://example.org/${n}">Format ${n}</a></td></tr>`).join('')}</table>`;
     const noted = `<table>${[1, 2, 3, 4, 5, 6].map((n) => `<tr><td>Year ${n}</td><td>${n}00<a href="#fn${n}" epub:type="noteref">${n}</a></td></tr>`).join('')}</table>`;
-    const chapters = await chaptersOf('Tables', [['ch.xhtml', `<body><h2>One</h2><p>Three tables.</p>${few}${out}${noted}</body>`]]);
-    assert.deepEqual(blocksOf(chapters).filter((b) => b.kind === 'table').map((b) => b.rows.length), [3, 6, 6]);
+    const raised = noted.replace(/<a href="#fn(\d)" epub:type="noteref">\d<\/a>/g, '<sup><a href="#n$1">$1</a></sup>');
+    const chapters = await chaptersOf('Tables', [['ch.xhtml', `<body><h2>One</h2><p>Three tables.</p>${few}${out}${noted}${raised}</body>`]]);
+    assert.deepEqual(blocksOf(chapters).filter((b) => b.kind === 'table').map((b) => b.rows.length), [3, 6, 6, 6]);
   });
 
   await check('A list of the chapters, and one of the pictures, is still left out', async () => {
