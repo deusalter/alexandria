@@ -7,7 +7,7 @@ import { A, AGENTS, agentName, api } from '../archive.js';
 import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
-import { errandsLink } from '../errands.js';
+import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
@@ -15,7 +15,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { announce, toast, unread } from '../pieces.js';
+import { announce, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -132,12 +132,19 @@ async function answer(d, verdict, reason) {
   d.status = verdict;
   d.response = reason ? { text: reason } : verdict === 'new' ? null : d.response;
   // The button you pressed is gone: the keyboard goes to what stands in its place.
-  let held = !!document.querySelector('.thought')?.contains(document.activeElement);
+  // One you have gone to since stays yours when this is drawn again.
+  const said = x => (x.getAttribute('aria-label') || x.textContent).trim();
+  let page = '';
   const drawn = () => {
-    const at = document.activeElement;
-    held ||= !!document.querySelector('.thought')?.contains(at);
+    const shows = JSON.stringify([d.status, d.response?.text, d.answers]);
+    if (shows === page && document.querySelector('.thought')) return; // the lists are put in order anew
+    page = shows;
+    const at = document.querySelector('.page')?.contains(document.activeElement) && document.activeElement,
+      name = at && said(at);
     redraw();
-    if (held && !(document.activeElement && document.activeElement !== document.body)) document.querySelector('.thought .th-acts button')?.focus({ preventScroll: true });
+    if (!at || !nowhere()) return;
+    const same = [...document.querySelectorAll('.page :is(a, button)')].find(x => x.localName === at.localName && said(x) === name);
+    (same || document.querySelector('.thought .th-acts button'))?.focus({ preventScroll: true });
   };
   drawn();
   announce(KINDS[verdict]);
@@ -341,7 +348,7 @@ const failed = () =>
   h(
     'div',
     { class: 'mind-empty', 'data-empty': 'true' },
-    h('p', null, 'Your discoveries could not be read.'),
+    h('p', { role: 'heading', 'aria-level': '1' }, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
 
@@ -404,6 +411,7 @@ function foot(kind, middle, offered = false) {
     h(
       'div',
       { class: 'fd-look' },
+      proposedLink(),
       errandsLink(),
       mode ? h('span', { class: 'fd-what', id: 'fd-what' }, 'New discoveries') : null,
       mode || null,
@@ -432,15 +440,20 @@ function one(page, d) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         contest();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        swap(false);
       }
     });
     const slip = h(
       'div',
-      { class: 'th-slip', hidden: true },
+      {
+        class: 'th-slip',
+        hidden: true,
+        onkeydown: e => {
+          if (e.key !== 'Escape') return;
+          e.preventDefault();
+          e.stopPropagation();
+          swap(false);
+        },
+      },
       why,
       h(
         'div',
@@ -681,7 +694,7 @@ function index(page, kind) {
       find.dispatchEvent(new Event('input'));
     }
   });
-  page.append(h('div', { class: 'ix' }, find, view), foot(kind));
+  page.append(h('div', { class: 'ix' }, h('h1', { class: 'sr-only' }, KINDS[kind]), find, view), foot(kind));
   measure();
   if (was?.caret) {
     find.focus({ preventScroll: true });

@@ -20,6 +20,13 @@ export const removedMarkName = (workId, id = null) => ({
   end: `${id === null ? '' : slugify(id, 'note').slice(0, 32)}__removed.jsonl`,
 });
 
+/** The words you looked up, and the name under which one that you took out stands in the trash. */
+export const WORDS = 'memory/yours/words.jsonl';
+export function removedWordName(archiveDir, id) {
+  const name = `${stampOf(new Date().toISOString())}-${crypto.randomBytes(4).toString('hex')}-words__${slugify(id, 'word').slice(0, 32)}__removed.jsonl`;
+  return { name, path: safeResolve(archiveDir, '.trash', name) };
+}
+
 /**
  * Say it before lines are put back: what was taken out until now may stand there again. With `line` this is said of that
  * line only (Undo), else of all (an earlier day, a backup). Gives the file that says it, for when nothing came of it.
@@ -49,8 +56,8 @@ export async function removedFrom(archiveDir, relPath) {
     if (stamp > (back.get(null) || '') && stamp > (back.get(print) || '')) prints.add(print);
   };
 
-  if (parts.length === 2 && parts[0] === 'notes') {
-    const { start, end } = removedMarkName(parts[1].replace(/\.jsonl$/i, ''));
+  if ((parts.length === 2 && parts[0] === 'notes') || relPath === WORDS) {
+    const { start, end } = relPath === WORDS ? { start: 'words__', end: '__removed.jsonl' } : removedMarkName(parts[1].replace(/\.jsonl$/i, ''));
     for (const name of trashed) {
       const [, stamp, rest] = /^(\d{8}T\d{9}Z)-[a-f0-9]+-(.+)$/.exec(name) || [];
       if (!stamp || !rest.startsWith(start) || !rest.endsWith(end)) continue;
