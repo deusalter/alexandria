@@ -142,7 +142,7 @@ function paint(canvas, what) {
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
   const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
-  const mine = canvas._paint = {}; if (!Wash.ready()) { plain(); ink(); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
+  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { plain(); ink(); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
   if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
     plain(); g.translate(-x, -y);
     for (const b of blobs) {
@@ -157,7 +157,7 @@ function paint(canvas, what) {
 function soak(canvas, what) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
   const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
-  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / 700)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
+  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / 700)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------

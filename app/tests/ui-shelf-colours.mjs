@@ -22,10 +22,10 @@ const chosen = (p) => p.getAttribute('.m-book[aria-selected="true"]', 'id'), COL
 
 await Promise.all([
   () => check('while the colours are being made the shelf stands in ink and answers, nothing waits for them, and then they come', async () => {
-    const p = await open('held'); await p.waitForFunction(() => window.__asked > 2); const ink = await colour(p), first = await chosen(p); ok(ink < COLOUR, 'no colour yet: ' + ink);
+    const p = await open('held'); await p.waitForFunction(() => window.__asked > 2); const ink = await colour(p), first = await chosen(p); ok(ink < COLOUR, 'no colour yet: ' + ink); ok(await p.$('.m-paint[data-dry]'), 'it says so');
     ok(await p.evaluate(() => [...document.querySelectorAll('.m-shelf canvas')].some((c) => { const { data: d } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 120) n++; return n > 200; })), 'the drawing is there');
     await p.locator('.m-book[aria-selected="false"]').first().click(); await within(async () => (await chosen(p)) !== first, 'another book is chosen'); equal(await p.evaluate(() => window.__waits), [], 'nothing waits');
-    await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); ok(await p.evaluate(() => window.__half > 0), 'softly');
+    await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); await p.waitForFunction(() => !document.querySelector('[data-dry]')); ok(await p.evaluate(() => window.__half > 0), 'softly');
   }),
   () => check('with less motion the colours are there at once', async () => {
     const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
