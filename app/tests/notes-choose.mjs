@@ -102,7 +102,9 @@ await Promise.all([
       [Q, 'Setext', 'Quoted', '\n>\n> Quoted', '> My Setext words.\n> ===\n# Next heading\n\nBody.\n', '> My Setextmy\n> ===\nneighbour words.\n# Next heading\n\nBody.\n'],
       ['One two\n===\n\nThree four\n---\n\nEnd.\n', 'One', 'Three', ' two\n===\n\nThree', 'One four\n===\n\nEnd.\n', 'Onemy\n===\nneighbour four\n\nEnd.\n'],
       ['> One two\n> ===\n>\n> Three four\n> ---\n>\n> End.\n', 'One', 'Three', ' two\n>\n> Three', '> One four\n> ===\n>\n> End.\n', '> Onemy\n> ===\nneighbour four\n>\n> End.\n'],
+      ['Top.\n\n> My Setext\n> ===\n>\n> Quoted words.\n', 'To', 'Setext', 'p.\n\n> My Setext\n> ===', 'To\n\n>\n> Quoted words.\n', 'Tomy\nneighbour\n\n>\n> Quoted words.\n'],
     ]) equal(await all(text, from, to), [copied, copied, left, written], JSON.stringify([text, from, to]));
+    for (const text of ['My Setext <!-- mine -->\n===\n', 'Some words <!-- mine -->\n\nMore.\n']) equal(await p.evaluate((text) => { lay(text); const x = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT).nextNode(); s.el.focus(); getSelection().setBaseAndExtent(x, x.data.trimEnd().length, x, x.length); s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); s.close(); return now.includes('<!-- mine -->'); }, text), true, 'a remark that is not seen stays: ' + text);
   }),
   t.runner.check('two thousand choices at random: what goes is what was chosen, what is copied is the same, and undo is exact', async () => {
     const p = await lay(''), out = await p.evaluate(async ([seed, many]) => {
