@@ -99,6 +99,15 @@ await Promise.all([
     await p.evaluate(() => { const s = M.section(v.state, 1); v.dispatch({ changes: { from: s.body, to: s.end }, userEvent: 'delete.selection' }); }); equal((await texts())[1].trim(), '# Slack', 'all of it chosen and taken away'); await name(1); await press(p, 'Enter'); await p.keyboard.type('Again.'); equal([(await texts())[1].trim(), await hidden()], ['# Slack\n\nAgain.', 0], 'and written anew');
     await name(3); await press(p, 'Enter'); await p.keyboard.type('Not '); equal([(await texts())[3], await hidden()], ['# Wide\n\n\n\nNot Far below.', 0], 'below several empty lines');
   }),
+  t.runner.check('what you take away above a heading that is not shown can be put back there, or something else in its place', async () => {
+    for (const [top, rest] of [['---\ntold: Anselm\n---', '\n\n# Slack\n\nNobody rang.'], ['Back to the index.', '\n\n# Slack\n\nNobody rang.'], ['Back to the index.', '\n# Slack\n\nNobody rang.']]) {
+      const p = await open({ manuscript: { chapters: [{ n: 1, title: 'Low Water' }, { n: 2, title: 'Slack' }] }, texts: { '01': 'Low water it was.', '02': top + rest } }), text = async () => (await all(p))[1][2];
+      const choose = () => p.evaluate((n) => { const s = M.section(v.state, 1); v.dispatch({ selection: { anchor: s.body + n, head: s.body } }); v.focus(); }, top.length);
+      await choose(); await press(p, 'Backspace'); equal(await text(), rest, 'taken away'); await press(p, 'Backspace', 'Delete'); equal(await text(), rest, 'and nothing else goes'); await p.keyboard.type('Hello there. '); equal(await text(), 'Hello there. ' + rest, 'every letter is kept');
+      await p.evaluate(([n, top]) => { const s = M.section(v.state, 1); v.dispatch({ changes: { from: s.body, to: s.body + n }, selection: { anchor: s.body }, userEvent: 'delete.cut' }); v.dispatch({ ...v.state.replaceSelection(top), userEvent: 'input.paste' }); }, [13, top]); equal(await text(), top + rest, 'pasted back');
+      await choose(); await press(p, 'Backspace', 'ArrowDown'); await p.keyboard.type('Then '); equal(await text(), rest.replace('Nobody', 'Then Nobody'), 'once you have gone on, the words are below the heading');
+    }
+  }),
   t.runner.check('Enter makes a paragraph, Backspace joins it again; the empty line between is never stood in', async () => {
     const p = await open(); await p.evaluate(() => at('paragraph here.', 9)); await press(p, 'Enter'); await p.keyboard.type('Now'); equal((await ch(p, 'c1')).slice(0, 27), 'First paragraph\n\nNowhere.\n\n', 'split, without the space');
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
