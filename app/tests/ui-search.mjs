@@ -107,7 +107,9 @@ try {
   await runner.check('in the smallest window everything is inside it, and what was found shows in its line', async () => {
     const was = page.viewportSize(), wrong = [];
     for (const size of [{ width: 600, height: 800 }, { width: 600, height: 480 }]) {
-      await page.setViewportSize(size); await type('lantern'); await type('quay'); await page.waitForSelector('.fi-line mark'); await page.waitForSelector('.fi-see .fi-text');
+      await page.setViewportSize(size); await type('');
+      const aside = await page.evaluate(() => { const body = document.querySelector('.fi-body'); body.classList.add('alone'); return [body, body.querySelector('.fi-list')].map((e) => e.scrollWidth - e.clientWidth); }); if (Math.max(...aside) > 1) wrong.push(`before you type it runs ${aside} sideways at ${size.width}x${size.height}`);
+      await type('lantern'); await type('quay'); await page.waitForSelector('.fi-line mark'); await page.waitForSelector('.fi-see .fi-text');
       wrong.push(...await page.evaluate(async (at) => {
         const html = document.documentElement, theme = html.dataset.theme, out = [], box = (e) => e.getBoundingClientRect();
         for (const t of [...document.querySelectorAll('link[href*="themes/"]')].map((l) => /themes\/([\w-]+)\/theme\.css/.exec(l.getAttribute('href'))?.[1]).filter(Boolean)) {
