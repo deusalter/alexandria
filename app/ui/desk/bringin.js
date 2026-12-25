@@ -2,7 +2,6 @@
 // paragraphs, taken away, or left; nothing is kept until it is right. The words are the person's, and are only divided.
 import { on } from '../js/bus.js';
 import { h } from '../js/dom.js';
-import { handLine } from '../js/whole.js';
 import { chosen, inFolder, isProjectFile, projectIn } from './scrivener.js';
 
 const count = (t) => t.match(/[\p{L}\p{N}][\p{L}\p{N}'’\-]*/gu)?.length || 0, many = (n) => n.toLocaleString('en');
@@ -23,8 +22,9 @@ export function join(pieces, i) {
 export const FILES = '.docx,.md,.markdown,.txt,.zip';
 
 let kept = null, back = [], at = 0; // a draft half divided, and the way back through it, are still here when you come back
-// o: { host, api, menu(button, items), still(), done(manuscript) }
+// o: { host, api, menu(button, items), line(element, name, how), still(), done(manuscript) }
 export function makeBringIn(o) {
+  const handLine = o.line;
   let d = kept, line = null, busy = false, dead = false, typing = false, put = -1; /* put: where the draft was scrolled to for you, and not by you */ let caret = null; /* the chapter whose name has the keyboard */ const drawn = new WeakMap(), counted = new WeakMap();
   const file = h('input', { type: 'file', hidden: true, accept: FILES, onchange: () => { if (file.files[0]) read(file.files[0]); file.value = ''; } }), choose = () => file.click();
   const folder = h('input', { type: 'file', webkitdirectory: '', onchange: () => { const all = chosen(folder.files); if (all.length) read({ name: all[0].path.split('/')[0], file: () => projectIn(all) }); folder.value = ''; } }), chooseProject = () => folder.click();
