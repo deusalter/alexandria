@@ -349,7 +349,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     if (block.type === 'blockquote') {
       const nested = renderBlocks(block.blocks, ctx, chapterFootnotes, {
         sceneBreakGlyph,
-        isQuote: true,
+        isQuote: Math.min(4, Number(isQuote) + 1), // how many quotations it stands in
         firstAfterHeading: false,
       });
       out.push(...nested);
@@ -363,7 +363,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
         const lineXml = renderInlines(lineInlines, ctx, chapterFootnotes, {}, true);
         return idx < lines.length - 1 ? `${lineXml}<w:r><w:br/></w:r>` : lineXml;
       }).join('');
-      out.push(renderParagraph(runs, { pStyle: 'Verse', way: block }));
+      out.push(renderParagraph(runs, { pStyle: isQuote ? 'QuoteVerse' : 'Verse', way: block }));
       afterBreakOrHeading = true;
       continue;
     }
@@ -414,7 +414,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       const runs = renderInlines(block.inlines, ctx, chapterFootnotes, {}, true);
       let pStyle = 'Normal';
       if (isQuote) {
-        pStyle = 'Quote';
+        pStyle = isQuote > 1 ? `Quote${isQuote}` : 'Quote';
       } else if (ctx.preset === 'essay' && afterBreakOrHeading) {
         pStyle = 'FirstParagraph';
       }
@@ -609,6 +609,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:rPr>
   </w:style>
 
+${[2, 3, 4].map((n) => `  <w:style w:type="paragraph" w:styleId="Quote${n}">
+    <w:name w:val="Quote ${n}"/>
+    <w:basedOn w:val="Quote"/>
+    <w:pPr>
+      <w:ind w:left="${360 + 360 * n}" w:right="${(isMs ? 720 : 480) + 360 * (n - 1)}" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+`).join('\n')}
   <w:style w:type="paragraph" w:styleId="Verse">
     <w:name w:val="Verse"/>
     <w:basedOn w:val="Normal"/>
@@ -617,6 +625,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
       <w:keepLines/>
       <w:spacing w:before="180" w:after="180" w:line="${isMs ? 480 : 324}" w:lineRule="auto"/>
       <w:ind w:left="720" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+
+  <w:style w:type="paragraph" w:styleId="QuoteVerse">
+    <w:name w:val="Quote Verse"/>
+    <w:basedOn w:val="Verse"/>
+    <w:pPr>
+      <w:ind w:left="1080" w:firstLine="0"/>
     </w:pPr>
   </w:style>
 
@@ -763,6 +779,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     <w:rPr>
       <w:sz w:val="${fnSz}"/>
       <w:szCs w:val="${fnSz}"/>
+    </w:rPr>
+  </w:style>
+
+  <w:style w:type="character" w:styleId="SetApart">
+    <w:name w:val="Set Apart"/>
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
     </w:rPr>
   </w:style>
 
