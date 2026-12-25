@@ -37,6 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
+import { keepWhatGoes } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -1214,11 +1215,14 @@ export async function saveNote(
       }
     }
 
-    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
+    // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (!checkRev && nextRev !== currentRev) {
-      trashBackupPath = await copyToTrash(archiveDir, absPath);
+    if (nextRev !== currentRev) {
+      trashBackupPath = checkRev && existingDecoded.ok
+        ? await keepWhatGoes(archiveDir, absPath, existingDecoded.text, content)
+        : await copyToTrash(archiveDir, absPath);
     }
 
     // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take

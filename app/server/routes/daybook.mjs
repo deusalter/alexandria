@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
 import { createMemoryEntry } from '../writes.mjs';
+import { keepWhatGoes } from '../written-over.mjs';
 
 const turns = new Map(); // file → the change to it that is under way: one at a time
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/;
@@ -69,6 +70,7 @@ export const routes = [
           await createMemoryEntry(archiveDir, { date, title: String(now.title || date || 'Entry'), body });
           return;
         }
+        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body);
         await atomicWriteFile(file, now.head + body, 'utf8');
       };
       const turn = (turns.get(file) || Promise.resolve()).catch(() => {}).then(change);
