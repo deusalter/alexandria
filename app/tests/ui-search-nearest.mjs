@@ -39,7 +39,8 @@ try {
     await type('the pilots crooked compass was broken'); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok((await at()).startsWith('#studio/' + manuscript.id), await at());
   });
   await runner.check('one word may be missing when the others tell enough, and not most of them', async () => {
-    const many = await type('kiln juniper zebra'); ok(many.filter((x) => /^Kiln/.test(x)).length === 4 && /7 notes/.test(many.at(-1)), many.join(' / '));
+    const one = await type('smith compass zebra'); ok(one.join(' / ') === '# Notes / Smith, People', one.join(' / '));
+    const often = await type('kiln juniper zebra'); ok(often[0] === 'Nothing found', 'words that most of the notes have answer without the one that nothing has: ' + often.join(' / '));
     const most = await type('smith zebra walrus'); ok(most.join(' / ') === 'Nothing found / # New note / smith zebra walrus', most.join(' / '));
   });
   await runner.check('an Enter pressed before it is here opens nothing that only nearly has your words, and makes no note', async () => {
