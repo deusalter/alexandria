@@ -2452,13 +2452,14 @@ async function restorePageVersionUnlocked(
   let checkpointId = null;
   let trashedPath = null;
   if (currentBuf && sha256Buf(currentBuf) !== loaded.meta.sha256) {
+    const { nameOfCopyBefore } = await import('./page-names.mjs');
     const cp = await captureArchiveSnapshotUnlocked(base, {
-      name: `Before restoring ${path.posix.basename(resolvedPath)} (${loaded.meta.day || 'earlier'})`,
+      name: await nameOfCopyBefore(base, loaded.meta.day, resolvedPath),
       checkpoint: true,
       prune: false,
     });
     checkpointId = cp.id;
-    await snapshotManuscriptIfApplicable(base, resolvedPath, `Before restoring to ${loaded.meta.day || 'earlier'}`);
+    await snapshotManuscriptIfApplicable(base, resolvedPath, await nameOfCopyBefore(base, loaded.meta.day));
     const tPath = await copyToTrash(base, targetAbs);
     if (tPath) trashedPath = path.relative(base, tPath).replace(/\\/g, '/');
   }

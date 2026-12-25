@@ -30,6 +30,7 @@ import {
 } from './engine.mjs';
 import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
+import { nameOfCopyBefore } from './page-names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { asPutBack } from '../manuscripts/paths.mjs';
 
@@ -469,7 +470,7 @@ export async function restoreArchiveToDay(
       let checkpointId = null;
       if (createCheckpoint) {
         const cp = await captureArchiveSnapshotUnlocked(base, {
-          name: `Before restoring archive to ${record.day}`,
+          name: await nameOfCopyBefore(base, record.day),
           checkpoint: true,
           prune: false,
         });

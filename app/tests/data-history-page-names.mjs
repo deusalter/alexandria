@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, getHistoryDay } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, getHistoryDay, listHistoryDays, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { nameOfPage, withNames } from '../server/history/page-names.mjs';
 
 let failed = 0;
@@ -57,6 +59,17 @@ try {
     assert.deepEqual(await nameOfPage(dir, 'notes/w-lights.jsonl'), { name: 'Lights & Lamps', of: null }); assert.equal(await nameOfPage(dir, 'memory/notes/Bar/Keepers.md'), null);
     assert.ok(!fs.existsSync(at('books/w-tides')));
   });
-} finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  await check('the copy that is kept before something comes back says so as you would', async () => {
+    put('memory/yours/2026-12-09.md', 'One.\n'); const day = (await captureArchiveSnapshot(dir, { auto: true, day: '2026-12-11' })).id;
+    put('memory/yours/2026-12-09.md', 'Two.\n'); put('memory/notes/Bar/Keepers.md', 'Four.\n'); put('manuscripts/ms-salt/01-the-keeper-s-lamp.md', 'One, two, three.');
+    const back = async (relPath) => restorePageVersion(dir, { relPath, versionId: 'snap:' + day });
+    for (const rel of ['memory/yours/2026-12-09.md', 'memory/notes/Bar/Keepers.md', 'manuscripts/ms-salt/01-the-keeper-s-lamp.md']) await back(rel);
+    await restoreArchiveToDaySafe(dir, id, { keepNewerFiles: false });
+    const said = (await listHistoryDays(dir)).days.map((d) => d.name).filter(Boolean).sort();
+    assert.deepEqual(said, ['Before 9 December 2026 came back from 11 December 2026', 'Before Keepers came back from 11 December 2026', 'Before The keeper’s two lamps came back from 11 December 2026', 'Before going back to 10 December 2026']);
+    const draft = (await listPageHistory(dir, { relPath: 'manuscripts/ms-salt/01-the-keeper-s-lamp.md' })).versions.map((v) => v.name || '');
+    assert.ok(!draft.some((n) => /restor|\d{4}-\d{2}/i.test(n)), draft.join(' / '));
+  });
+} finally { closeAllNoteIndexes(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

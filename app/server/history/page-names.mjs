@@ -83,6 +83,16 @@ const trashOf = (base) => { let list = null; return () => (list ??= listTrash(ba
 /** What one page is called now, or was before it went. */
 export const nameOfPage = (archiveDir, rel) => { const base = path.resolve(archiveDir); return namer(reader(base), async () => null, trashOf(base))(rel); };
 
+const longDay = (day) => (/^\d{4}-\d{2}-\d{2}$/.test(day || '') ? new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null);
+
+/** What the copy is called that is kept before you go back to a day, or before one page of it comes back. */
+export async function nameOfCopyBefore(archiveDir, day, rel = null) {
+  const then = longDay(day);
+  if (!rel) return then ? `Before going back to ${then}` : 'Before going back';
+  const file = path.posix.basename(rel).replace(/\.[^.]+$/, ''), page = (await nameOfPage(archiveDir, rel).catch(() => null))?.name || longDay(file) || file;
+  return `Before ${page} came back${then ? ` from ${then}` : ''}`;
+}
+
 /** The files of a day (`getHistoryDay`), each that has changed or is gone with its `name`, and with `of`. */
 export async function withNames(archiveDir, snapshotId, files) {
   const base = path.resolve(archiveDir);
