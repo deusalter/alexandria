@@ -75,7 +75,7 @@ export function makePress(o) {
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
       const got = await s.ready; if (dead || mine !== coming) return; const here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) { const same = spot.side == null || (spot.side === side && Math.abs(spot.seen - s.spot.seen) < .01); s.near(true, { side: spot.side == null ? null : side, x: same ? spot.x : undefined, y: spot.y }); } ruler(); tell(); under.hidden = false;
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) { const same = spot.side == null || (spot.side === side && Math.abs(spot.seen - s.spot.seen) < .01); s.near(true, { side: spot.side == null ? null : side, x: same ? spot.x : undefined, y: spot.y }); } under.hidden = false; ruler(); tell();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -92,17 +92,27 @@ export function makePress(o) {
   const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
   const part = (page) => (page - 1) / Math.max(1, info.count - 1), scale = () => parseFloat(getComputedStyle(track).getPropertyValue('--ax-scale')) || 1, begun = (s) => s.files?.some((f) => o.parts?.has(f)); let wide = 0;
   // A chapter's colour begins a little before it does, so that what stands there is all its own, and not before the middle of a short one.
-  const begins = (i) => { const f = part(info.starts[i].page), room = i ? (f - part(info.starts[i - 1].page)) / 2 : 1; return f - Math.min((begun(info.starts[i]) ? 38 : 27) * scale() / (wide || 800), room); };
+  // Where the colour of a chapter begins, clear of the leaves on either side of it: a leaf is never of two colours.
+  let leaves = []; const reach = (i) => (begun(info.starts[i]) ? 38 : 27) * scale() / (wide || 800), f = (i) => part(info.starts[i].page);
+  function begins(i) {
+    const by = leaves.findLast((x) => x < i); if (leaves.includes(i)) return f(i) - Math.min(reach(i), by === undefined ? 1 : (f(i) - f(by)) / 2); const next = leaves.find((x) => x > i);
+    return Math.min(next === undefined ? 1 : begins(next), Math.max(f(i) - Math.min(reach(i), i ? (f(i) - f(i - 1)) / 2 : 1), by === undefined ? -1 : f(by) + reach(by)));
+  }
+  /** From where to where it has the colour. One that lies under a leaf has a little of the line beside it. */
+  function glows(i) {
+    const least = 10 * scale() / (wide || 800), next = leaves.find((x) => x > i); let from = begins(i), to = info.starts[i + 1] ? begins(i + 1) : 1.1;
+    if (to - from < least) { if (next !== undefined && from + least > begins(next)) from = to - least; else to = from + least; } return [from, to];
+  }
   const sized = new ResizeObserver(() => { if (info && track.clientWidth && track.clientWidth !== wide) { ruler(); tell(); } }); sized.observe(track);
   function ruler() {
     marks.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: part(s.page) * 100 + '%' }, title: s.title }))); // the line has a leaf, a knot, a note where each chapter begins
     wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ f: part(s.page), part: begun(s) }));
-    const at = leaved(starts, 58 * px).flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
+    leaves = leaved(starts, 58 * px); const at = leaves.flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
     o.mark?.(here, track.clientHeight + 6 * scale()); track.setAttribute('aria-valuemax', String(info.count));
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1)); where.textContent = ch?.title && ch.title !== ms.title ? ch.title : '';
-    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const i = info.starts.indexOf(ch); for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': ch ? begins(i) : 0, '--to': ch ? info.starts[i + 1] ? begins(i + 1) : 1.1 : 0 })) track.style.setProperty(k, v); // the chapter you are at has the colour
+    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const [lit0, lit1] = ch ? glows(info.starts.indexOf(ch)) : [0, 0]; for (const [k, v] of Object.entries({ '--at': part(open.at(-1)), '--from': lit0, '--to': lit1 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }
   track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.

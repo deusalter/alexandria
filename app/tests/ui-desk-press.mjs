@@ -43,6 +43,17 @@ const checks = [
     const parts = await p.evaluate(() => { return ALEXANDRIA.get(location.hash.slice(8)).chapters.filter((c, i, x) => c.part !== x[i - 1]?.part).map((c) => c.title); }); equal(parts, ['Reach 1', 'Reach 13', 'Reach 25'], 'its parts');
     const tall = () => p.evaluate(() => { const track = document.querySelector('.press-own').getBoundingClientRect(), { info } = AX.state.place.press; return info.starts.filter((_, i) => [0, 12, 24].includes(i)).map((s) => { const x = track.left + track.width * (s.page - 1) / (info.count - 1); return [...document.querySelectorAll('.press-own path')].some((e) => { const r = e.getBoundingClientRect(); return r.width < 90 && r.width > 0 && Math.abs((r.left + r.right) / 2 - x) < 24; }); }); });
     equal(await tall(), [true, true, true], 'a part has nothing on the line'); await p.setViewportSize({ width: 900, height: 800 }); await waitForCondition(async () => (await tall()).every(Boolean) && await p.evaluate(() => { const a = document.querySelector('.press-own svg').getBoundingClientRect(), b = document.querySelector('.press-track').getBoundingClientRect(); return Math.abs(a.width - b.width) < 80; }), 'in another window the line is as long as it was');
+    // The colour of the chapter you are at ends beside a leaf and never in it, all through the book.
+    const seen = new Map(), split = []; await p.focus('.press-track'); await p.keyboard.press('Home');
+    for (let i = 0; i < 120; i++) {
+      const now = await p.evaluate(async () => { const { leaved } = await import('/ui/desk/press.js'), { press } = AX.state.place, { info } = press, track = document.querySelector('.press-track'), s = getComputedStyle(track), W = track.clientWidth, u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1, x = (n) => (n - 1) / (info.count - 1) * W;
+        const starts = info.starts.map((c, i) => ({ f: x(c.page), part: i % 12 === 0 })), lit = ['--from', '--to'].map((k) => s.getPropertyValue(k) * W), cut = leaved(starts, 58 * u).filter((i) => lit.some((e) => Math.abs(e - starts[i].f) < 20 * u)); return { at: press.at, end: press.at >= info.count - 1, title: document.querySelector('.press-where').textContent, lit, cut }; });
+      if (now.title && !seen.has(now.title)) { seen.set(now.title, now.lit); if (now.cut.length || now.lit[1] - now.lit[0] < 8) split.push(JSON.stringify(now)); } if (now.end) break; await p.keyboard.press('PageDown'); await p.waitForFunction((was) => AX.state.place.press.at !== was, now.at);
+    }
+    ok(seen.size > 30, 'chapters gone through: ' + seen.size); equal(split, [], 'a leaf of two colours, or a chapter without any');
+    // In high contrast the line is still a line: nothing solid lies on it.
+    await p.emulateMedia({ forcedColors: 'active' }); const solid = await p.evaluate(() => [...document.querySelectorAll('.press-track, .press-track *')].filter((e) => !e.closest('svg') && !/^(rgba\(.*, 0\)|transparent)$/.test(getComputedStyle(e).backgroundColor)).map((e) => e.className)); equal([...new Set(solid)], [], 'blocks on the line');
+    ok(await p.evaluate(() => getComputedStyle(document.querySelector('.press-lit')).color !== getComputedStyle(document.querySelector('.press-own')).color), 'the chapter you are at looks like the others');
   }),
   () => check('another size sets the book again, at the same chapter, and is remembered', async () => {
     const { p } = await open(); await ready(p, 'pdf'); const a = await press(p); 

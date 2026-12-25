@@ -136,7 +136,7 @@ export const nowhere = () => { const at = document.activeElement; return !at || 
 /** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
   const again = picked === name; // it is drawn again because you chose from it: the keyboard stays with it
-  const set = ([, text, face]) => (face ? h('span', { class: 'own-face', style: { fontFamily: `"${face}", var(--f-text)` } }, text) : text), label = set(options.find(o => o[0] === chosen) || options[0]); // a typeface is named in itself
+  const set = ([, text, face]) => (face ? h('span', { class: 'own-face', style: { fontFamily: `"${face}", ${face === 'Garamond' ? '"EB Garamond", ' : ''}var(--f-text)` } }, text) : text), label = set(options.find(o => o[0] === chosen) || options[0]); // a typeface is named in itself
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
   const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, h('span', { class: 'sr-only' }, name + ': '), label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
