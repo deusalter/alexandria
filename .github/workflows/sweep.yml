@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
         batch: [1, 2, 3, 4, 5]
     defaults:
       run:
@@ -72,7 +72,7 @@ jobs:
             const fs = require('node:fs');
             fs.writeFileSync(
               'app/sweep-reports/p' + process.env.PART + '-b' + process.env.BATCH + '.json',
-              JSON.stringify({ part: process.env.PART + '/6', repeat: 0, suites: [] }, null, 2) + '\n'
+              JSON.stringify({ part: process.env.PART + '/8', repeat: 0, suites: [] }, null, 2) + '\n'
             );
           "
       - name: Run suites
@@ -82,7 +82,7 @@ jobs:
           BATCH_RUNS: ${{ steps.plan.outputs.count }}
           PART: ${{ matrix.part }}
           BATCH: ${{ matrix.batch }}
-          ALEX_TEST_PART: ${{ matrix.part }}/6
+          ALEX_TEST_PART: ${{ matrix.part }}/8
           ALEX_TEST_JOBS: 2
       - name: Upload shard report
         if: always()
@@ -117,6 +117,6 @@ jobs:
           SWEEP_RUNS: ${{ inputs.runs || '50' }}
         run: |
           node app/scripts/sweep-report.mjs sweep-reports \
-            --expected-shards 30 \
+            --expected-shards 40 \
             --expected-runs "$SWEEP_RUNS" \
             --summary "$GITHUB_STEP_SUMMARY"
