@@ -562,8 +562,9 @@ function open(x) {
   else { go(x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
-/** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */
-export function searchFor(show = host.hidden, keepFocus = false) {
+/** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
+export function searchFor(show = host.hidden, keepFocus = false, words = null) {
+  if (show && words != null) { typed = words; only = 'all'; chosen = 0; }
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   if (!show) { host.hidden = true; stood = null; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
