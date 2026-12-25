@@ -125,4 +125,8 @@ kit.registerTheme({
       el.append(svg);
     },
   },
+
+  decorate(main) {
+    if (main.querySelector('.nts.days')) import('./days.js').then((m) => m.days(main), () => {});
+  },
 });

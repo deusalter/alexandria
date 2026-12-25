@@ -514,5 +514,10 @@ html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::after { content: ""; 
   html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { top: calc(350 * var(--u)); transform: none; }
 }
 
+/* The daybook and your marks: the number of a day is set as large as its margin allows, the heavier the more you wrote on it (days.js). */
+html[data-theme=glossa] .db:not(.is-first) .db-date b { font-size: calc(68 * var(--u)); line-height: 1.02; letter-spacing: -.045em; }
+html[data-theme=glossa] .db-date b { font-weight: var(--gl-heavy, 200); font-variation-settings: "opsz" 72; }
+html[data-theme=glossa] .db:not(.is-first) .db-date span { display: block; }
+
 /* Pages of yours in Search are read, so they are in ink, as in the Studio; your face says whose they are. */
 html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }
