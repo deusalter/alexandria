@@ -178,6 +178,9 @@ html[data-theme=habitus] .place-title .ep {
    LIBRARY — THE CABINET
    ========================================================================== */
 html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
+/* The colony beside a folder: a polyp for each note. The one you point at in the list is red. */
+.hb-colony { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; }
+.hb-colony .hb-sp { width: auto; height: auto; } .hb-colony g.is-at { color: var(--accent); }
 html[data-theme=habitus] .hb-title { display: block; padding: 0 calc(8 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.18; text-wrap: balance; }
 html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
 html[data-theme=habitus] .st-book:hover { background: color-mix(in srgb, var(--leaf) 55%, transparent); }

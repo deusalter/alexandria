@@ -194,5 +194,9 @@ kit.registerTheme({
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
+
+    // Beside a folder, the colony of its notes.
+    const beside = ctx.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '') && main.querySelector('.nt-side');
+    if (beside) import('./colony.js').then((m) => m.colony(beside), (e) => console.error('colony', e));
   },
 });
