@@ -1208,16 +1208,19 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const warnings = [...(citePlan.warnings || [])];
 
   const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
-  const buildBodySectPr = ({ isFirstSection = false, continuous = false } = {}) => `<w:sectPr>
+  const buildBodySectPr = ({ isFirstSection = false, continuous = false, from = '' } = {}) => `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
-    <w:footnotePr><w:numRestart w:val="${restart}"/></w:footnotePr>
+    <w:footnotePr>${from}<w:numRestart w:val="${restart}"/></w:footnotePr>
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
     ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>') : ''}
     ${book.dir === 'rtl' ? '<w:bidi/>' : ''}
   </w:sectPr>`;
+
+  // The paragraph that ends a section has no height, so that a chapter that fills its last page is not followed by an empty one.
+  const endSection = (how) => `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>${how ? buildBodySectPr(how) : ''}</w:pPr></w:p>`;
 
   const bodyParas = [];
 
@@ -1238,7 +1241,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ms.chapters.forEach((ch, idx) => {
     if (idx > 0 && !runsOn) {
       // End the preceding chapter's section so Word restarts footnote numbering at 1 in each chapter.
-      bodyParas.push(`<w:p><w:pPr>${buildBodySectPr({ isFirstSection: idx === 1, continuous: idx > 1 })}</w:pPr></w:p>`);
+      bodyParas.push(endSection({ isFirstSection: idx === 1, continuous: idx > 1 }));
     }
     const chPlan = citePlan.chapterPlans.get(ch);
     ctx.setChapterCitations(chPlan ? chPlan.citationMap : null);
@@ -1325,6 +1328,11 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     bodyParas.push(renderParagraph('', { pStyle: 'FirstParagraph' }));
   }
 
+  // LibreOffice numbers the notes of all chapters at a section that begins its notes at another number than the one before
+  // it, and else calls every note after the first chapter 0. Two sections without notes, after the last one, make it count.
+  const counted = !runsOn && ms.chapters.length > 1 && ctx.footnotes.length > 0;
+  if (counted) bodyParas.push(endSection({ continuous: true }), endSection({ continuous: true, from: '<w:numStart w:val="2"/>' }));
+
   if (includeEndMark) {
     bodyParas.push(renderParagraph(renderTextRun('THE END'), {
       pStyle: 'SceneBreak',
@@ -1345,9 +1353,12 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     }
   }
 
+  if (counted && !includeEndMark && !(includeBibliography && citePlan.works.length)) bodyParas.push(endSection());
+
   const sectPr = buildBodySectPr({
     isFirstSection: runsOn || ms.chapters.length <= 1,
     continuous: !runsOn && ms.chapters.length > 1,
+    from: counted ? '<w:numStart w:val="1"/>' : '',
   });
 
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"${ctx.pictures.size ? ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"' : ''}>\n<w:body>\n${ctx.markReferred(bodyParas.join('\n'))}\n${sectPr}\n</w:body>\n</w:document>\n`;
