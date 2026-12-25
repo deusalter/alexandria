@@ -21,6 +21,7 @@ import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVers
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
+import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -2014,6 +2015,20 @@ async function noteNow(archiveDir, relPath) {
 async function thrownAway(archiveDir, relPath, since) {
   const { listTrash } = await import('../notes/store.mjs');
   return (await listTrash(archiveDir)).items.some((t) => t.trashedAt > since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`));
+}
+
+/** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
+export async function noteThatWas(archiveDir, notePath) {
+  const base = path.resolve(archiveDir), top = 'memory/notes/', was = normalizePosix(top + notePath);
+  const out = renamedOutside(base, was.slice(top.length)), [went] = await wentElsewhere(base, was);
+  // Many notes begin with the same name. The last one that had it is meant, whoever renamed it.
+  if (!out || (went && went.since > (out.to ? out.at : out.wrote))) {
+    const now = await noteNow(base, was);
+    return now === was ? null : now.slice(top.length);
+  }
+  if (!out.to || (await thrownAway(base, was, out.at))) return null;
+  const last = await noteNow(base, top + out.to); // the app may have renamed it since
+  return (await safeStat(safeResolve(base, ...last.split('/')))) ? last.slice(top.length) : null;
 }
 
 function parseTrashTimestampIso(tsStr) {
