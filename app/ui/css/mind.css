@@ -431,7 +431,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-body > :last-child { margin-bottom: 0; }
 .cv-img { max-width: 100%; display: block; object-fit: contain; }
 .cv-img:not([width][height]) { height: auto; }
-.cv-body.is-picture { overflow: hidden; } .cv-body.is-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; } /* whole, however the card is drawn */
+.cv-body.is-picture { overflow: hidden; } .cv-node .cv-body.is-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; } /* whole, however the card is drawn */
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
