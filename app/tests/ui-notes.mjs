@@ -65,6 +65,14 @@ try {
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
   });
 
+  await runner.check('names that have gone up in the list fade under the line, and none does at its beginning', async () => {
+    await at('/f/Cut');
+    const gone = (to) => page.evaluate((y) => { const l = document.querySelector('.nc-list'); l.style.maxHeight = '120px'; l.scrollTop = y; return parseFloat(getComputedStyle(l).getPropertyValue('--nc-gone')); }, to);
+    await page.waitForFunction(() => document.querySelectorAll('.nc-list a').length > 8);
+    await waitForCondition(async () => (await gone(200)) > 20, 'a name is cut under the line');
+    await waitForCondition(async () => (await gone(0)) === 0, 'the first name fades');
+  });
+
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
