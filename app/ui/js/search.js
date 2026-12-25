@@ -6,7 +6,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from '
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
-import { COMMON, bestIn, fold, holds, holdsWhole, marked, saysIt, seek, telling, termsOf } from './match.js';
+import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, marked, outgrown, saysIt, seek, telling, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
@@ -101,16 +101,20 @@ async function chapters(words, signal) {
   const terms = termsOf(words).map(t => ({ ...t, whole: false })), telling = terms.filter(t => !COMMON.has(t.s)), tells = telling.length ? telling : terms, { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ t, w, name }) => w.chapterCount > 1 && fold(t.title) !== fold(w.title) && tells.some(x => seek(fold(name), x) >= 0)) // not every chapter of a book that is called so, nor its title page
-    .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
-  all.sort((a, b) => !!a.work.guide - !!b.work.guide); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
+    .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: nameRank(fold(name), tells) }));
+  all.sort((a, b) => !!a.work.guide - !!b.work.guide || (a.rank < 1 ? 0 : 1) - (b.rank < 1 ? 0 : 1)); all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
+/** How well a name answers, the best first: where your words are whole in it before a longer one that begins so, and at its head before further in. "a" or
+    "the" at the end of what you typed is no word yet. */
+const nameRank = (name, loose) => { const whole = holdsWhole(name, loose); return (whole && !isSmall(loose.at(-1).s) ? 0 : 1) + (seek(name, loose[0]) ? .5 : 0) + (whole ? 0 : .25); };
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
   const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
   const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
+    const how = n.match && (n.match.how ?? saysIt([fold(n.match.text)], terms).how);
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holdsWhole(fold(name), loose) ? 1 : 1.5) : 2 + saysIt([fold(said)], terms).how / 4 }; // as your days are ranked beside them
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holds(fold(name), loose) ? nameRank(fold(name), loose) : 1.9) : 2 + how / 8, longer: !called && how >= HOW.rowGrows && outgrown(fold(said), terms) }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -120,11 +124,11 @@ async function readNote(x, was) {
   if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
-  const at = Math.max(0, saysIt(all.map(b => fold(asRead(src.slice(b.start, b.end)))), terms).at);
+  const folded = all.map(b => fold(asRead(src.slice(b.start, b.end)))), at = beginsAt(folded, terms), sure = grownIn(folded.slice(at, at + 2).join('\n'), terms);
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
-    const parts = text(n.data), at = n.parentElement;
+    const parts = text(n.data, Infinity, sure), at = n.parentElement;
     if (parts.some(p => p.nodeType)) for (let c = at.closest('.md-call-body'); c; c = c.parentElement.closest('.md-call-body')) c.parentElement.classList.remove('is-folded'); // what was found is not folded away
     if (!at.closest('[data-math], [data-lang=mermaid]')) n.replaceWith(...parts);
   }
@@ -202,16 +206,17 @@ function find(typed) {
   if (!things) things = gather();
   const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...studies(), ...doable(), ...inside()]) {
-    if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: (at === 0 ? 0 : 1) + (holdsWhole(x.folded, loose) ? 0 : .5) }); continue; }
+    if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
     const { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
-    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 4, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }); // yours: how many of its paragraphs are your note. own: how many are no book's
+    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: how >= HOW.rowGrows && outgrown(x.inside[i], terms), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }); // yours: how many of its paragraphs are your note. own: how many are no book's
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
   const { chapters, notes, words: all, total: every, why } = got;
   // A book found by its title stands under Books, once: not again among the words in it.
   const words = all.filter(x => x.chapter.id || !hits.books.some(b => b.work === x.work)), total = every - (all.length - words.length);
   hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
-  return { terms, hits, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
+  const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group !== 'words' || holdsWhole(fold(x.line), tells)))); // your words stand somewhere to the letter
+  return { terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && fold(x.name) === fold(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
@@ -283,6 +288,7 @@ let field, make, clear, chips, list, see, from = null;        // its parts, and 
 let typed = '', only = 'all', terms = [], rows = [], shown = 0, chosen = 0; // what it says; it says it again when it is opened again
 let moved = false; // you have moved among the rows since it was opened
 let soon = 0; // the list is a moment behind the typing
+let exact = false; // what you typed stands somewhere to the letter: a line that only has a longer word is kept for the list of its own kind
 /** Brings the list up to what is typed, now: a key pressed straight after typing is about the new list. */
 function upToDate() { if (!soon) return; clearTimeout(soon); soon = 0; if (!host.hidden) look(); }
 const painted = some => some.map(([t, is]) => (is ? h('mark', null, t) : t)), text = (s, most, by = terms) => painted(marked(s, by, most));
@@ -311,6 +317,7 @@ const lineOf = el => rows[el.closest('.fi-hit').dataset.i]?.line || '';
 
 function look(afresh = true) {
   const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), some = GROUPS.filter(([id]) => found.hits[id].length); terms = found.terms; sought = found.instead || typed;
+  if (found.exact || asked.get(typed) !== null) exact = found.exact; // while the books are asked it is as it was a letter ago
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   chips.replaceChildren(...[
     found.instead ? h('p', { class: 'fi-instead' }, h('span', runs(found.instead), found.instead),
@@ -319,9 +326,9 @@ function look(afresh = true) {
   ].filter(Boolean));
   const marks = new Set(); // the paragraphs that stand under Marked, so that they do not come again under In books
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => {
-    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id];
-    if (id === 'marked') for (const x of all.slice(0, few)) marks.add(x.block);
-    return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
+    const all = id === 'words' ? found.hits[id].filter(x => !marks.has(x.block)) : found.hits[id], first = (exact ? all.filter(x => !x.longer) : all).slice(0, few);
+    if (id === 'marked') for (const x of first) marks.add(x.block);
+    return !first.length || first.length === all.length ? first : [...first, { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
   });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
   const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
@@ -424,12 +431,13 @@ function excerpt(s, before, most = Infinity) {
   if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > (at < s.length ? at - from : 0) ? end : most); if (/[\uDC00-\uDFFF]/.test(s[to])) to++; } // where no space follows your words, as in Japanese, it ends anywhere
   return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
 }
-/* The other places in the chapter that say it, in their order. Each opens there. */
+/* The other places in the chapter that say it, in their order, and after them those that only have the beginning of a longer word. Each opens there. */
 const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, fold(b.text)), foldedOf.get(b));
 const FEW = 40; // as many are drawn at once, and more when you come near the last
 function places(read, chapter) {
-  const all = read.filter(b => holds(inFold(b), terms)), tell = telling(terms);
-  return (all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0))).map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+  const all = read.filter(b => holds(inFold(b), terms)), tell = telling(terms), some = all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0));
+  const sure = new Set(some.filter(b => (all.length ? holdsWhole(inFold(b), terms) : tell.some(t => holdsWhole(inFold(b), [t])))));
+  return [...sure, ...some.filter(b => !sure.has(b) && !(sure.size && outgrown(inFold(b), terms)))].map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
 }
 function listOf(some) {
   const el = h('div', { class: 'fi-places' });
@@ -514,14 +522,16 @@ function show(x, failed = false) {
     for (const old of [...see.childNodes]) if (old !== over) old.remove(); over.before(...all.slice(0, i)); over.after(...all.slice(i + 1));
   };
   if (x.kept) { lay(header(), over, asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
-  let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
+  const foot = read && x.block && chapter.footnotes?.find(f => f.id === x.block); // a note at the foot of the page is shown itself
+  let around = foot ? foot.paragraphs.map(text => ({ id: foot.id, text })) : x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
   if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 420); return fits; }); } // room for them
   const besides = others.filter(p => !around.includes(p.b));
   const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
   const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 200, 420) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
+  const sure = words.length ? grownIn(fold(words[0]), terms) : terms; // around a place that has the word itself, longer words that begin so are not marked
   lay(header(), over,
-    x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, text(p)); }),
+    x.drawn, ...(x.drawn ? [] : words).map((p, i) => { const quote = (x.from || 0) + i >= x.own; return h('p', { class: 'fi-text' + (!quote && x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': (!quote && x.agent) || null }, text(p, Infinity, sure)); }),
     ...(x.below || []).map(b => h('p', { class: 'fi-text' + (b.agent || b.quoted ? '' : ' mk-you'), 'data-agent': (!b.quoted && b.agent) || null }, text(b.words))),
     first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
     besides.length ? listOf(besides) : null);
