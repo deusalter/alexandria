@@ -56,8 +56,8 @@ try {
     assert.deepEqual(one.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['Written in the winter.']], ['2', ['Written later.']]]);
   });
   await check('the words of an index are one index, and not a chapter each', async () => {
-    const all = await bring({ 'one.xhtml': `<h2 id="a">One</h2><p>${LONG}</p><h2 id="i">INDEX.</h2><blockquote><h4 id="i1">Brine</h4>, what it is, 4.<br/><h4 id="i2">Bread</h4>, and salt, 7;<br/>, for whoever keeps the gate, 9.<br/></blockquote>` }, [['One', 'one.xhtml#a'], ['INDEX.', 'one.xhtml#i', [['Brine', 'one.xhtml#i1'], ['Bread', 'one.xhtml#i2']]]]);
-    assert.deepEqual(all.map((c) => c.title), ['One', 'INDEX']); assert.ok(['Brine', 'what it is, 4.', 'Bread', 'keeps the gate, 9.'].every((w) => said(all[1]).join('\n').includes(w)), said(all[1]).join('|'));
+    const all = await bring({ 'one.xhtml': `<h2 id="a">One</h2><p>${LONG}</p><h2 id="i">INDEX.</h2><blockquote><h4 id="i1">Brine</h4>, what it is, 4.<br/><h4 id="i2">Bread</h4>and salt, 7;<br/><i>for whoever</i> keeps the gate, 9.<br/></blockquote>` }, [['One', 'one.xhtml#a'], ['INDEX.', 'one.xhtml#i', [['Brine', 'one.xhtml#i1'], ['Bread', 'one.xhtml#i2']]]]);
+    assert.deepEqual(all.map((c) => c.title), ['One', 'INDEX']); assert.deepEqual(all[1].blocks.map((b) => [b.kind, b.text, b.lines.map((l) => l.indent || 0), (b.em || []).map(([s, e]) => b.text.slice(s, e))]), [['verse', 'Brine, what it is, 4.', [0], []], ['verse', 'Bread\nand salt, 7; for whoever keeps the gate, 9.', [0, 1], ['for whoever']]]);
     assert.deepEqual(contentsOf.map((e) => [e.label, e.children?.length || 0]), [['One', 0], ['INDEX', 0]]);
   });
   await check('one heap of text with empty lines in it is paragraphs, also where they are pushed in with hard spaces', async () => {

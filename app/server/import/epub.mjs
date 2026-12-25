@@ -1005,6 +1005,23 @@ function chaptersInBoldLines(docs, named) {
 /** What stands under an index in the contents of a file are the words of the index: they are no chapters of their own. */
 const INDEX_RE = /^(?:(?:general|analytical|subject|alphabetical) )?index(?: (?:of|to) .{1,60})?$/i;
 const inIndex = (sec) => (sec.tocAncestors || []).some((a) => INDEX_RE.test(cleanHeadingTitle(a)));
+const isIndex = (sec) => INDEX_RE.test(cleanHeadingTitle(sec.tocTitle || sec.leadingHeadings[0] || ''));
+/** The entries of an index as a printer sets them: the word, and under it, a little further in, a line for each thing said of it. */
+function entriesOf(items) {
+  const out = [], says = (it) => ['p', 'quote', 'verse'].includes(it?.kind) && !it.ruby?.length, isWord = (it) => says(it) && it.text.length < 80 && !it.text.includes('\n') && (it.strong || []).some(([s, e]) => s === 0 && e >= it.text.length);
+  for (let i = 0; i < items.length; i++) {
+    const word = items[i]; if (!isWord(word) || !says(items[i + 1]) || isWord(items[i + 1])) { out.push(word); continue; }
+    const all = { ...word, kind: 'verse', lines: [{ text: word.text, indent: 0 }], strong: [] };
+    while (says(items[i + 1]) && !isWord(items[i + 1])) {
+      const it = items[++i], own = it.lines || it.text.split('\n').map((text) => ({ text })), on = /^[,;:.]/.test(it.text) && all.lines.length === 1, at = all.text.length + !on;   // Brine, what it is, 4.
+      if (on) all.lines[0].text += own[0].text; all.lines.push(...own.slice(+on).map((l) => ({ ...l, indent: 1 + (l.indent || 0) }))); all.text += (on ? '' : '\n') + it.text;
+      for (const k of ['em', 'strong', 'sc']) all[k] = [...(all[k] || []), ...(it[k] || []).map(([s, e, ...more]) => [s + at, e + at, ...more])];
+      all.ids = [...(all.ids || []), ...(it.ids || [])]; all.fnHrefs = [...(all.fnHrefs || []), ...(it.fnHrefs || []).map((r) => ({ ...r, at: r.at + at, markerStart: r.markerStart + at, markerEnd: r.markerEnd + at }))];
+    }
+    out.push(all);
+  }
+  return out;
+}
 
 function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
   const { footnoteEntries, footnoteById } = docData, items = docData.items.map((it) => it.kind === 'h' && EDITIONS_RE.test(it.text) ? { ...it, kind: 'p' } : it);   // a notice set large is no title
@@ -1631,7 +1648,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       const sec = sections[si];
       sec.isBeforeBodymatter = !passedBodymatter;
       const index = rawSections.at(-1);
-      if (index && inIndex(sec) && (inIndex(index) || INDEX_RE.test(cleanHeadingTitle(index.tocTitle || index.leadingHeadings[0] || '')))) {
+      if (index && inIndex(sec) && (inIndex(index) || isIndex(index))) {
         index.bodyItems.push(...sec.leadingHeadings.map((text) => ({ kind: 'p', text, em: [], strong: [[0, text.length]], sc: [], ids: [], fnHrefs: [] })), ...sec.bodyItems);
         for (const id of sec.matchedFrags) index.matchedFrags.add(id);
       } else if (
@@ -1654,6 +1671,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
   }
 
+  for (const sec of rawSections) if (isIndex(sec)) sec.bodyItems = entriesOf(sec.bodyItems);
   if (rawSections.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this EPUB.');
   }
