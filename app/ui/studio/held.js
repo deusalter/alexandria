@@ -21,5 +21,5 @@ export function sheet(c, page, pictures) {
     if (l.picture) { const p = pictureIn(text.slice(l.at).split('\n', 1)[0]), img = p && h('img', { src: pictures(p.name), alt: '' }); img?.addEventListener('error', () => img.remove()); out.push(h('p', { class: 'held-picture' }, img)); skip = l.picture - 1; return; }
     out.push(h('p', { class: (l.head ? 'head ' : '') + (l.item ? 'item ' : '') + (l.goes ? 'goes' : ''), dir: l.right ? 'rtl' : 'ltr', style: `padding-inline: ${(l.in / 58 * 100).toFixed(1)}% ${l.quote ? '8.6%' : '0'}` }, ...runs(text, seen, l.at, l.to)));
   });
-  return h('div', { class: 'held', 'aria-hidden': 'true' }, ...out);
+  return h('div', { class: 'held-page', 'aria-hidden': 'true' }, ...out);
 }
