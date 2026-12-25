@@ -1637,6 +1637,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       const own = (x) => x?.isVerse && x.isQuote === p.isQuote;
       const oneLine = (x) => !x.tokens.some((t) => t.type === 'br');
       do {
+        if (poem.length && paras[i].afterGap) poem.push('');
         poem.push(...renderInlineTokens(paras[i].tokens, footnoteHandler, { escapeInline: true }).split('\n').map((l) => l.trimEnd()));
         i++;
       } while (own(paras[i]) && oneLine(paras[i]) && oneLine(paras[i - 1]));
@@ -1826,6 +1827,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // Propagate trailing page breaks, and section ends, onto the next non-empty paragraph.
   let pendingBreak = false;
   let pendingSection = false;
+  let gap = false; // an empty paragraph: between two lines of a poem it parts the stanzas
   let waiting = []; // pictures: they wait for the next words, so that chapters are found by the words alone
   const paras = [];
   for (const p of allParas) {
@@ -1835,11 +1837,14 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     const own = p.pictures.filter((x) => hasContent && !x.after).flatMap((x) => stand({ ...x, newPage: true }));
     const loose = p.pictures.filter((x) => !hasContent || x.after).flatMap((x) => stand({ ...x, newPage: !hasContent && (x.newPage || pendingBreak) }));
     if (!hasContent) {
+      gap = true;
       waiting.push(...loose);
       if (p.leadingPageBreak || p.trailingPageBreak) pendingBreak = true;
       pendingSection ||= Boolean(p.newSection);
       continue;
     }
+    p.afterGap = gap;
+    gap = false;
     if (pendingBreak) {
       p.leadingPageBreak = true;
       pendingBreak = false;

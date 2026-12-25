@@ -47,9 +47,9 @@ try {
   });
   await check('the poems of other Word files: a paragraph for each line is one poem', async () => {
     const styles = (n) => ({ 'word/styles.xml': `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="V1"><w:name w:val="${n}"/></w:style></w:styles>` });
-    const body = p(says('Before.')) + p(says('First line'), 'V1') + p(says('second line'), 'V1') + p(says('After.'));
-    assert.equal((await parseDraftBuffer(word(body, {}, styles('Poetry')), 'theirs.docx')).chapters[0].text, 'Before.\n\n| First line\n| second line\n\nAfter.');
-    assert.equal((await parseDraftBuffer(word(body, {}, styles('Universe')), 'theirs.docx')).chapters[0].text, 'Before.\n\nFirst line\n\nsecond line\n\nAfter.', 'and a style by another name is none');
+    const body = p(says('Before.')) + p(says('First line'), 'V1') + p(says('second line'), 'V1') + p('', 'V1') + p(says('Third.'), 'V1') + p(says('After.'));
+    assert.equal((await parseDraftBuffer(word(body, {}, styles('Poetry')), 'theirs.docx')).chapters[0].text, 'Before.\n\n| First line\n| second line\n|\n| Third.\n\nAfter.');
+    assert.equal((await parseDraftBuffer(word(body, {}, styles('Universe')), 'theirs.docx')).chapters[0].text, 'Before.\n\nFirst line\n\nsecond line\n\nThird.\n\nAfter.', 'and a style by another name is none');
   });
 } finally { await fs.rm(root, { recursive: true, force: true }); }
 console.log('failed: ' + failed);
