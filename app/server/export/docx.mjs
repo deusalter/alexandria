@@ -316,7 +316,7 @@ function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   return [air(true), `<w:tbl><w:tblPr>${block.dir === 'rtl' ? '<w:bidiVisual/>' : ''}<w:tblW w:w="${sum(widths)}" w:type="dxa"/><w:jc w:val="center"/><w:tblCellMar><w:left w:w="110" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>${all.map(row).join('')}</w:tbl>`, air(false)];
 }
 
-function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = 0, firstAfterHeading = false } = {}) {
+function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote = false, firstAfterHeading = false } = {}) {
   const out = [];
   let afterBreakOrHeading = firstAfterHeading;
 
@@ -349,7 +349,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     if (block.type === 'blockquote') {
       const nested = renderBlocks(block.blocks, ctx, chapterFootnotes, {
         sceneBreakGlyph,
-        isQuote: Math.min(4, isQuote + 1), // how many quotations it stands in
+        isQuote: Math.min(4, Number(isQuote) + 1), // how many quotations it stands in
         firstAfterHeading: false,
       });
       out.push(...nested);
