@@ -18,6 +18,7 @@ import {
 } from '../server/history/restore.mjs';
 import { restoreWork, trashWork } from '../server/import/works.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { isExcluded, setExclusion } from '../server/memory/privacy.mjs';
 import { isNoteAllowedForAgents, setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
 
@@ -102,6 +103,25 @@ try {
     const manifest = `history/days/${there.checkpointId}.json`;
     await forgetHistoryPaths(dir, { relPath: note('Diary') });
     assert.doesNotMatch(await read(dir, manifest), /Diary/, 'A forgotten note is not named by the checkpoint');
+  });
+
+  await check('a private mark in a book that had another id on that day comes back private under that one, the others as they were', async () => {
+    const marks = (...all) => all.map((m) => JSON.stringify({ workId: 'work-a', chapterId: 'work-a-01', quote: 'the lamp', createdAt: '2026-12-01T10:00:00Z', ...m })).join('\n') + '\n';
+    const secret = { uids: ['u-1'], note: 'Nobody knows' }, open = { id: 'a-2', uids: ['u-2'], note: 'For all' };
+    const dir = await archive('private-mark', { 'notes/work-a.jsonl': marks({ id: 'a-1', ...secret }, open), 'notes/work-b.jsonl': marks({ id: 'a-3', ...secret, uids: ['u-3'] }) });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, 'notes/work-a.jsonl', marks({ id: 'a-1', uids: ['u-9'], note: 'Of the other computer' }, { id: 'a-1-abcdef', ...secret }, open));
+    await setExclusion(dir, 'a-1-abcdef', true, { kind: 'note' });
+    await setExclusion(dir, 'a-3-abcdef', true, { kind: 'note' });
+    await fs.unlink(abs(dir, 'notes/work-b.jsonl')); // all its marks were taken out since
+    assert.equal(await isExcluded(dir, 'a-1'), false);
+    const seen = [];
+    await restoreArchiveToDaySafe(dir, day.id, { _beforeWrite: async (rel) => { if (rel.startsWith('notes/')) seen.push(await isExcluded(dir, rel.includes('work-a') ? 'a-1' : 'a-3')); } });
+    assert.match(await read(dir, 'notes/work-a.jsonl'), /"id":"a-1".*Nobody knows/);
+    assert.deepEqual(seen, [true, true], 'private before it is written');
+    assert.equal(await isExcluded(dir, 'a-1'), true);
+    assert.equal(await isExcluded(dir, 'a-3'), true, 'also where the file was gone');
+    assert.equal(await isExcluded(dir, 'a-2'), false);
   });
 
   await check('a note moved into a folder that was private already, and deleted there, does not come back open', async () => {
