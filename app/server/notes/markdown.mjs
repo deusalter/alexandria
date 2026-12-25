@@ -1155,11 +1155,11 @@ export function unlinkable(content) {
 /**
  * What a note is called, on its page and everywhere else: the `title` in its front matter, else the name of its file
  * (without the ending), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
- * behind that heading.
+ * behind that heading. `otherwise` is said of one that has neither.
  */
-export function nameOfNote(title, fileName, heading) {
+export function nameOfNote(title, fileName, heading, otherwise = fileName) {
   const given = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName);
-  return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || fileName || '';
+  return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || otherwise || '';
 }
 
 export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
@@ -1723,7 +1723,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
     });
   }
 
-  const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text) || fallbackTitle;
+  const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text, fallbackTitle);
 
   const bodyText = text.slice(frontMatter.bodyOffset);
   const words = (bodyText.match(/\S+/g) || []).length;
