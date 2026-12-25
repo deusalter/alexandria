@@ -192,4 +192,4 @@ html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
 html[data-theme=proof] .set-sheet { --keys: calc(104 * var(--u)); } html[data-theme=proof] .set-sheet dd { word-spacing: -.22em; }
 
 /* Nothing here yet (nothing.js): printed dot for dot. */
-.no-art .no-proof { image-rendering: pixelated; }
+.no-proof { image-rendering: pixelated; }

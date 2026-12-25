@@ -26,7 +26,6 @@ function note(w, W, H) {
   return g;
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'tacet',
   name: 'TACET',
@@ -49,7 +48,7 @@ kit.registerTheme({
   reading: 'In the Library every book is a note: higher the later it was written, filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The score: every book is a note, higher the later it was written and longer the more pages it has. It is filled
     // when you have read it and has a dot in it while you are reading; the swell below it is your notes, and its title is what is sung.
@@ -61,7 +60,7 @@ kit.registerTheme({
         title: w => ({ wide: w - 10, high: 45, leading: 1.14, lines: 2 }),
         draw(w, b, { u, size, name: nameOf }) {
           const name = nameOf(w), H = b.h - words * u;
-          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', 'data-name': true, style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
+          return [w.offered ? h('i', { class: 't-rest', style: { top: H / 2 + 'px' } }) : note(w, b.w, H), h('span', { class: 't-word', style: { top: H + 2 * u + 'px', fontSize: size(w) + 'px' } }, name)];
         },
         row(at, { u, floor, top, width, runs, last }) {
           const g = svg('svg', { class: 't-staff', width, height: floor, 'aria-hidden': 'true' }, at), high = floor - top - words * u, gap = high * .13, mid = top + high / 2;

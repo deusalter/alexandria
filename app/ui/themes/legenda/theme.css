@@ -55,7 +55,7 @@ html[data-theme=legenda] {
   --margin-w: 280px;
   --gutter: 44px;
   --title-size: 52px;
-  --title-weight: 400;
+  --title-weight: 400; --title-firm: .015em;
   --title-style: italic;
 
   --rule-w: 1px;
