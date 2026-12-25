@@ -631,6 +631,8 @@ html[data-theme=selvedge][data-light=night] .sv-iron-rod { background: var(--ink
 html[data-theme=selvedge] .st-book.yours .sv-title { font-family: var(--f-you); color: var(--p-you); }
 .sv-title span { display: inline-block; width: var(--wide); box-sizing: content-box; } html[data-theme=selvedge] .st-book[aria-selected=true] .sv-title span { margin: calc(-5 * var(--u)) 0; padding: calc(5 * var(--u)) calc(10 * var(--u)) calc(6 * var(--u)); background: var(--sv-marigold, #F2A71B); color: #1b1a2b; } /* its ticket */
 html[data-theme=selvedge] .st-book[aria-selected=true]::before { content: ""; position: absolute; z-index: 1; left: 50%; top: calc(3 * var(--u)); width: calc(34 * var(--u)); margin-left: calc(-17 * var(--u)); height: calc(14 * var(--u)); background: var(--sv-marigold, #F2A71B); border: 1px solid #1b1a2b; box-sizing: border-box; }
+/* Silk you may have is not dyed yet; it takes its colour when you choose it. */
+html[data-theme=selvedge] .st-book.offered .sv-silk { transition: transform var(--m-3), filter var(--m-2), opacity var(--m-2); } html[data-theme=selvedge] .st-book.offered:not([aria-selected=true], :hover) .sv-silk { filter: grayscale(1) brightness(1.25); opacity: .5; }
 .sv-empty { position: absolute; left: 22%; right: 22%; top: calc(12 * var(--u)); bottom: calc(74 * var(--u)); border: 1px dashed var(--ground-soft); border-radius: 0 0 50% 50% / 0 0 40% 40%; }
 html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 
