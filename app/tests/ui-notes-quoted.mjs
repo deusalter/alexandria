@@ -58,6 +58,14 @@ try {
     await page.goBack();
     await slip.waitFor();
   });
+  await runner.check('when the lines above it move and the page stays as high, it moves too', async () => {
+    const was = await level();
+    for (const [height, by] of [['1.1', 'closer'], ['2.6', 'wider']]) {
+      await page.addStyleTag({ content: `.sheet p { line-height: ${height} !important; }` });
+      await waitForCondition(async () => Math.abs((await level()) - was) < 24, 'left behind when they stand ' + by);
+    }
+    must(was != null, 'nothing to stand beside');
+  });
   await runner.check('two of one book after each other name it once, and it is said to a screen reader both times', async () => {
     fs.writeFileSync(file, NOTE + '\n> What is mended twice is loved\n');
     await page.reload();

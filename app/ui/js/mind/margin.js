@@ -238,14 +238,12 @@ export function margin(P, n, scroll, body, written = () => null) {
     quotations();
     sameName(body, P);
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
-    const grows = new ResizeObserver(later),
+    const grows = new ResizeObserver(() => (cancelAnimationFrame(frame), place())), // in the same frame, so that nothing is seen to lag behind
       drawn = new MutationObserver(later);
-    grows.observe(body);
-    grows.observe(P.side);
+    for (const el of [P.side, ...body.parentElement.children]) grows.observe(el); // the title above them can grow, and the words not
     drawn.observe(body, { childList: true });
-    document.fonts.addEventListener('loadingdone', later); // the title above them can grow, and the words not
     body.addEventListener('input', later);
-    P.stop.push(() => (grows.disconnect(), drawn.disconnect(), document.fonts.removeEventListener('loadingdone', later), cancelAnimationFrame(frame)));
+    P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
   }
   // When you press something here, the words you were writing in are drawn. What you pressed holds still until you let go.
   box.addEventListener('pointerdown', e => {
