@@ -859,7 +859,8 @@ function choose(page) {
     tie();
   };
   settle();
-  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  left.show();
+  right.show();
   keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], () => go('#discovery'));
 }

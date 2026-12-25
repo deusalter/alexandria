@@ -79,12 +79,12 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
       if (press) choose(id);
       mark();
       now().focus({ preventScroll: true });
-      now().scrollIntoView({ block: 'nearest' });
+      show();
       return;
     }
     mark();
     now().focus({ preventScroll: true });
-    now().scrollIntoView({ block: 'nearest' });
+    show();
     choose(id);
   }
   // The arrows go through the pile; the first letters of a name go straight to it.
@@ -104,16 +104,29 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
     if (to) take(to.id, false);
   });
   // Of hundreds of books only those in sight, and a pile's height above and below, are laid out (css/mind.css) and signed.
-  const near = again => {
-    const from = el.scrollTop - el.clientHeight, to = from + 3 * el.clientHeight,
-      come = rows.filter(r => !r.near && r.el.offsetTop + r.el.offsetHeight > from && r.el.offsetTop < to);
+  const layOut = (come, again) => {
     for (const r of come) { r.near = true; r.el.classList.add('near'); }
+    const top = el.scrollTop; // a pile is shorter while authors are tried, for their titles stand on one line, and then it moves
     signed(again ? rows.filter(r => r.near) : come);
+    if (el.scrollTop !== top) el.scrollTop = top;
   };
+  const near = again => {
+    const from = el.scrollTop - el.clientHeight, to = from + 3 * el.clientHeight;
+    layOut(rows.filter(r => !r.near && r.el.offsetTop + r.el.offsetHeight > from && r.el.offsetTop < to), again);
+  };
+  /** Brings the chosen one into sight. One far down is reached by laying out all above it: a title on two lines among them would push it out again. */
+  function show() {
+    const at = rows.findIndex(r => r.el.classList.contains('on'));
+    if (at < 0) return;
+    if (!rows[at].near) layOut(rows.slice(0, at + 1).filter(r => !r.near), false);
+    rows[at].el.scrollIntoView({ block: 'nearest' });
+    near(false);
+  }
   el.addEventListener('scroll', () => near(false), { passive: true });
   mark();
   return Object.assign(el, {
     chosen: () => (many ? rows.filter(r => r.cloth && many(r.id)).map(r => r.el) : on == null ? null : now()),
     settle: () => near(true),
+    show,
   });
 }

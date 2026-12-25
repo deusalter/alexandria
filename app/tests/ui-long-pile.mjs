@@ -14,11 +14,17 @@ try {
   await generateSyntheticArchive({ archiveDir: archive, books: 300, chapters: 1, notes: 0, manuscripts: 0, memories: 0, seed: 7, force: true });
   srv = await startRealServer({ archiveDir: archive, keepArchive: true });
   browser = await launchBrowser();
+  // A new archive's books come in parts, and the page is drawn again with each: what is looked at here is what comes after.
+  for (const end = Date.now() + 60000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
+    assert.ok(Date.now() < end, 'the new archive was still being indexed after a minute');
+    await new Promise((r) => setTimeout(r, 50));
+  }
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&fresh=1#discovery`);
   await page.waitForSelector('.pick.l .sp[data-by]');
+  assert.equal(await page.locator('.pick.l .sp').count(), 300);
 
   // In sight: laid out, and signed exactly where the author fits beside the title.
   const inSight = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -53,6 +59,25 @@ try {
     await page.keyboard.type(middle.toLowerCase());
     assert.equal(await page.evaluate(() => document.activeElement.textContent), middle);
     right(await inSight());
+  });
+  await runner.check('in a narrow window too, the chosen book is in sight, and when you come back', async () => {
+    const chosen = () => page.evaluate(() => { const on = document.querySelector('.pick.l .on'), box = on.closest('.pick').getBoundingClientRect(), r = on.getBoundingClientRect(); return { name: on.textContent, seen: r.top >= box.top - 1 && r.bottom <= box.bottom + 1, at: [r.top, r.bottom, box.top, box.bottom].map(Math.round) }; });
+    for (const width of [700, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('about:blank'); // nothing is laid out yet
+      await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&fresh=1#discovery`);
+      await page.waitForSelector('.pick.l .sp[data-by]');
+      await page.locator('.pick.l .any').focus();
+      await page.keyboard.press('ArrowUp');
+      const last = await chosen();
+      assert.ok(last.seen, `${width}: ${JSON.stringify(last)}`);
+      await page.evaluate(() => window.AX.go('#library'));
+      await page.waitForSelector('.page.library');
+      await page.evaluate(() => window.AX.go('#discovery'));
+      await page.waitForSelector('.pick.l .on.sp');
+      const back = await chosen();
+      assert.ok(back.seen && back.name === last.name, `${width}, back: ${JSON.stringify(back)}`);
+    }
   });
 } finally {
   await browser?.close();
