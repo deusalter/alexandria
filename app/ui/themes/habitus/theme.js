@@ -100,11 +100,16 @@ function drawRadiolarian(p) {
   const D = new Drawing(), R = p.R || 28, rnd = rng(p.seed || 1);
   const n = clamp(p.n || 5, 3, 12), shells = clamp(p.shells || 1, 1, 4);
   const complete = p.complete == null ? 1 : clamp(p.complete, 0.05, 1), gap = -0.8;
-  const phi0 = -PI / 2 + (rnd() - 0.5) * 0.35;
-  const spines = p.spines || Array.from({ length: n }, () => ({ len: p.spineLen == null ? 16 : p.spineLen }));
+  const phi0 = -PI / 2 + (p.turn ?? (rnd() - 0.5) * 0.35);
+  // Every ray alike, or the longest along one line, or towards three or four sides. The body may be drawn out the same way,
+  // and be scalloped, towards its rays or in between them.
+  const long = p.spineLen == null ? 16 : p.spineLen, sides = p.sides || 0, along = a => (sides ? Math.pow(Math.abs(Math.cos(sides * (a - phi0) / 2)), 3) : 1);
+  const spines = p.spines || Array.from({ length: n }, (_, i) => ({ len: long * lerp(p.rest ?? 1, 1, along(phi0 + (i / n) * TAU)) }));
+  const bulge = p.bulge || 0, drawn = sides ? p.drawn || 0 : 0, limb = a => 1 + bulge * Math.cos(n * (a - phi0)) + drawn * Math.cos(sides * (a - phi0)), at = (a, rr) => [Math.cos(a) * rr * limb(a), Math.sin(a) * rr * limb(a)];
+  const round = (cls, rr) => (bulge || drawn ? D.smooth(cls, Array.from({ length: 72 }, (_, i) => at((i / 72) * TAU, rr)), true) : D.circle(cls, 0, 0, rr));
 
   if (p.veil) D.circle('mf', 0, 0, R * 1.22);
-  D.circle('mg', 0, 0, R);
+  round('mg', R);
 
   // Tissue stain
   if (p.tissue > 0 || p.alive || p.humanMark) {
@@ -114,12 +119,13 @@ function drawRadiolarian(p) {
   }
 
   // Inner shells & radial beams
-  for (let s = shells - 1; s >= 1; s--) D.circle('mh', 0, 0, R * Math.pow(0.64, s));
+  const core = p.core || 0.64;
+  for (let s = shells - 1; s >= 1; s--) round('mh', R * Math.pow(core, s));
   if (shells > 1) {
-    const Ri = R * Math.pow(0.64, shells - 1);
+    const Ri = R * Math.pow(core, shells - 1);
     for (let i = 0; i < spines.length; i++) {
       const a = phi0 + (i / spines.length) * TAU;
-      if (!spines[i].dotted) D.line('mf', Math.cos(a) * Ri, Math.sin(a) * Ri, Math.cos(a) * R, Math.sin(a) * R);
+      if (!spines[i].dotted) D.poly('mf', [at(a, Ri), at(a, R)]);
     }
   }
 
@@ -128,18 +134,18 @@ function drawRadiolarian(p) {
   for (let k = 1; k <= rings; k++) {
     const rr = (k / (rings + 0.5)) * R * 0.9;
     const m = n * Math.max(1, Math.round((k * 4) / n));
-    const pr = clamp((R / (rings + 1)) * 0.34, 1.4, 4.2);
+    const pr = clamp((R / (rings + 1)) * 0.34 * (p.pore || 1), 1.2, 4.2);
     for (let j = 0; j < m; j++) {
-      const a = phi0 + ((j + (k % 2) * 0.5) / m) * TAU;
+      const a = phi0 + ((j + (k % 2) * 0.5 + k * (p.twist || 0)) / m) * TAU;
       if (!inkedAt(a, complete, gap)) continue;
-      D.circle(k === rings ? 'mf' : 'mh', Math.cos(a) * rr, Math.sin(a) * rr, pr);
+      D.circle(k === rings ? 'mf' : 'mh', ...at(a, rr), pr);
     }
   }
 
   // Outer limb: observed solid, unread/inferred dotted
-  const N = 64; let run = [], st = null;
+  const N = bulge || drawn ? 96 : 64; let run = [], st = null;
   for (let i = 0; i <= N; i++) {
-    const a = (i / N) * TAU, ink = inkedAt(a, complete, gap), pt = [Math.cos(a) * R, Math.sin(a) * R];
+    const a = (i / N) * TAU, ink = inkedAt(a, complete, gap), pt = at(a, R);
     if (st !== null && ink !== st) { run.push(pt); D.poly(st ? 'mk' : 'md', run); run = []; }
     st = ink; run.push(pt);
   }
@@ -149,13 +155,17 @@ function drawRadiolarian(p) {
   for (let i = 0; i < spines.length; i++) {
     const s = spines[i], a = phi0 + (i / spines.length) * TAU;
     const dot = s.dotted || !inkedAt(a, complete, gap);
-    blade(D, [Math.cos(a) * R, Math.sin(a) * R], [Math.cos(a) * (R + s.len), Math.sin(a) * (R + s.len)], 1.6, { dotted: dot, broken: s.broken });
+    const foot = R * limb(a), out = (b, rr) => [Math.cos(b) * rr, Math.sin(b) * rr], tip = foot + s.len, high = s.len > long * 0.7;
+    if (p.tips === 'tent') for (const side of [-1, 1]) D.poly(dot ? 'md' : 'mk', [out(a + side * Math.min(0.2, 0.3 * TAU / n), R), out(a, tip)]);
+    else blade(D, out(a, foot), out(a, tip), p.ray || 1.6, { dotted: dot, broken: s.broken });
+    if (p.tips === 'fork' && high) D.poly(dot ? 'md' : 'mk', [out(a - 4 / tip, tip + 2.6), out(a, tip - 1), out(a + 4 / tip, tip + 2.6)]);
+    if (p.tips === 'knob' && high) D.circle(dot ? 'mh' : 'mgk', ...out(a, tip + 1.8), 1.8);
   }
-  if (p.bySpines) {
-    for (let i = 0; i < n; i++) {
-      const a = phi0 + ((i + 0.5) / n) * TAU;
-      D.line(inkedAt(a, complete, gap) ? 'mh' : 'md', Math.cos(a) * R, Math.sin(a) * R, Math.cos(a) * (R + p.bySpines), Math.sin(a) * (R + p.bySpines));
-    }
+  // The short ones between two rays, the middle one the longest.
+  const between = p.bySpines ? p.between || 1 : 0;
+  for (let i = 0; i < n; i++) for (let k = 1; k <= between; k++) {
+    const a = phi0 + ((i + k / (between + 1)) / n) * TAU, foot = R * limb(a), tip = foot + p.bySpines * Math.sin((k / (between + 1)) * PI);
+    D.line(inkedAt(a, complete, gap) ? 'mh' : 'md', Math.cos(a) * foot, Math.sin(a) * foot, Math.cos(a) * tip, Math.sin(a) * tip);
   }
   if (p.broken) {
     const pts = [];
@@ -262,11 +272,11 @@ function drawPennate(p) {
     for (const sgn of [-1, 1]) {
       const cls = t > cut && complete < 0.995 ? 'md' : 'mh';
       if (cls === 'md' && i % 2 === 1) continue;
-      D.line(cls, bend(t) + sgn * w * 0.9, t * L, bend(t) + sgn * w * 0.22, t * L);
+      D.line(cls, bend(t) + sgn * w * 0.9, t * L, bend(t) + sgn * w * (p.reach || 0.22), t * L);
     }
   }
   const seam = (from, to) => D.poly('mk', Array.from({ length: 9 }, (_, i) => { const t = lerp(from, to, i / 8); return [bend(t), t * L]; }));
-  seam(-0.88, -0.08); seam(0.08, 0.88);
+  const eye = p.eye || 0.08; seam(-0.88, -eye); seam(eye, 0.88);
   if (complete >= 0.995) D.smooth('mk', outline, true);
   else {
     const up = q => q[2] <= cut + 0.05, down = q => q[2] >= cut - 0.05, a = right.filter(up), b = right.filter(down);
@@ -400,23 +410,27 @@ function workSVG(w, todayIso, size) {
 
   let D;
   if (RAD.includes(w.kind)) {
+    const sides = [0, 2, 2, 3, 4][Math.floor(own() * 5)], out = own(), n = clamp(Math.round(2.4 + parts * 1.15), 3, 12);
     D = drawRadiolarian({
-      n: clamp(Math.round(2.4 + parts * 1.15), 3, 12), shells: clamp(1 + Math.round(long * 2) + (w.timesRead || 0), 1, 4),
+      sides, rest: of(0.1, 0.5), turn: sides ? of(-0.7, 0.7) : of(-0.2, 0.2), drawn: sides && of(0.06, 0.3) / (sides * 0.8 - 0.6),
+      tips: ['', 'tent', 'fork', 'knob'][Math.floor(own() * 4)], ray: of(1, 2.8),
+      bulge: out < 0.34 ? 0 : (out < 0.67 ? 1 : -1) * Math.min(0.1, of(0.3, 0.55) / n), core: of(0.42, 0.76), pore: of(0.6, 1.25), twist: of(-0.5, 0.5),
+      n, shells: clamp(1 + Math.round(long * 2) + (w.timesRead || 0), 1, 4),
       spineLen: 6 + 5 * (1 - long) + 14 * ann, rings: 2 + Math.min(2, fine), complete: w.progress == null ? 1 : w.progress,
       veil: !!w.translator, broken: w.status === 'abandoned', tissue, alive,
-      bySpines: (w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0, seed, R: 19 + 9 * long,
+      between: 1 + Math.floor(own() * 3), bySpines: ((w.anchorTexts && w.anchorTexts.length) ? 8 : (w.passages && w.passages.length) ? 4 : 0) * of(0.4, 1.2), seed, R: 19 + 9 * long,
     });
   } else if (NAS.includes(w.kind)) {
     D = drawNassellarian({
       segs: clamp(Math.round(1 + long * 3 + seed % 2), 2, 5), n: clamp(Math.round(2 + parts), 3, 8),
       H: of(42, 62), W: of(15, 25), grow: of(-0.08, 0.5), close: own() < 0.4 ? of(0.3, 0.62) : of(0, 0.12), splay: own() < 0.3 ? -of(0.3, 0.9) : of(0.5, 1.9), horns: 1 + Math.floor(own() * 3), lean: of(-0.35, 0.35),
-      horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0) + 6 * own(), complete: w.progress == null ? 1 : w.progress, tissue, alive,
+      horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0) + 2.5 * own(), complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else if (PEN.includes(w.kind)) {
     D = drawPennate({
       striae: clamp(Math.round((w.pages || 120) / 12), 10, 26),
       shape: ['pinnularia', 'capitate', 'navicula', 'gomphonema'][era],
-      W: 6.5 + 4 * long + 3 * own() + Math.min(2, (w.timesRead || 0) * 0.9), L: 34 + 7 * long, bend: own() < 0.45 ? (own() < 0.5 ? -1 : 1) * of(5, 9) : 0,
+      W: 7 + 4 * long + 0.8 * own() + Math.min(2, (w.timesRead || 0) * 0.9), reach: of(0.12, 0.62), eye: of(0.06, 0.24), L: 34 + 7 * long, bend: own() < 0.45 ? (own() < 0.5 ? -1 : 1) * of(5, 9) : 0,
       complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else {
