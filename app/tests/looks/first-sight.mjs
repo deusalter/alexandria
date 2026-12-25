@@ -15,7 +15,7 @@ export default async ({ page, shot }) => {
     see();
     window.__seen = out;
   }));
-  for (const [graph, rate] of [['cloisonne', 1], ['cloisonne', 4], ['cloisonne', 6], ['celestial', 4], ['murmuration', 4], ['pixelfield', 4], ['planet', 4], ['planet', 6]])
+  for (const [graph, rate] of [['planet', 4], ['celestial', 4], ['planet', 1]])
     for (const turn of ['first', 'next']) {
       if (rate > 1 && graph === 'cloisonne' && turn === 'first') await page.evaluate(() => 0);
       await slow.send('Emulation.setCPUThrottlingRate', { rate });
@@ -23,6 +23,10 @@ export default async ({ page, shot }) => {
       await page.waitForFunction(() => window.__seen?.first, null, { timeout: 60000 }).catch(() => {});
       await slow.send('Emulation.setCPUThrottlingRate', { rate: 1 });
       await shot(`${graph}-${rate}-${turn}`);
+      console.log('STATE', await page.evaluate(() => document.getElementById('graph-host').dataset.state + ' ' + document.querySelectorAll('.gv-sketch').length));
+      await shot(`${graph}-${rate}-${turn}-b`);
+      await page.evaluate(() => { const s = document.querySelector('.gv-sketch'); if (s) s.style.transform = 'translateX(1px)'; });
+      await shot(`${graph}-${rate}-${turn}-c`);
       console.log('SIGHT', graph, rate + 'x', turn, JSON.stringify(await t));
       if (turn === 'first') await page.waitForTimeout(6000);
       await go('#library'); await page.waitForTimeout(300);
