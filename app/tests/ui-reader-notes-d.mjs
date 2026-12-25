@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok } from './helpers/reader.mjs';
-import { B, until, words, active, notesSuite } from './helpers/reader-notes.mjs';
+import { B, until, words, notesSuite } from './helpers/reader-notes.mjs';
 
 await notesSuite(({ t, check, open, kept }) => [
   () => check('when only the answer is lost, trying again does not make the note twice', async () => {

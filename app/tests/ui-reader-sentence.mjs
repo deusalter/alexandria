@@ -1,7 +1,7 @@
 // Reading and marking by keyboard alone: a sentence is chosen, said, marked, noted and asked about without a mouse.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { openReader, equal, ok } from './helpers/reader.mjs';
 import { until, chosen, press } from './helpers/reader-sentence.mjs';
 import { sentences, sentenceAt } from '../ui/reader/offsets.js';
 
