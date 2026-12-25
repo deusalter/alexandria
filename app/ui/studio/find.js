@@ -5,7 +5,7 @@ import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
-import { indexAt, places, section, sections } from './text.js';
+import { again, indexAt, onset, places, section, sections } from './text.js';
 import { footnotes } from './sides.js';
 import { hiddenIn, pictureIn } from './picture.js';
 import { pieces, shown, unseen } from './setting.js';
@@ -27,7 +27,8 @@ export function suited(old, now, exact) {
 // q, { exact, whole } -> every place, in order of reading.
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re) return out;
-  for (const s of sections(state)) for (const [a, b] of s.kind === 'chapter' ? [[s.name, s.head], [s.body, s.end]] : [[s.name, s.head]]) {
+  const parts = (s) => { if (s.kind !== 'chapter') return []; const l = again(state, s); return l ? [[s.body, l.from], [onset(state, s), s.end]] : [[s.body, s.end]]; };   // not the name said once more below itself: nobody sees it
+  for (const s of sections(state)) for (const [a, b] of [[s.name, s.head], ...parts(s)]) {
     if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = hiddenIn(text).concat(text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []); re.lastIndex = 0;
     for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x)) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
   }
@@ -59,11 +60,11 @@ export function makeFind(o) {
   const field = input('Find', { role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'find-list' }), into = input('Replace with', { 'aria-controls': 'find-list' }), count = h('span', { role: 'status' }), where = h('span', { 'aria-hidden': 'true' });   // a row is read as you come to it, so its number is only for the eye
   const flip = (word, name, get, set) => { const b = h('button', { type: 'button', 'aria-pressed': 'false', title: name, onclick: () => { set(!get()); b.setAttribute('aria-pressed', String(get())); look(); field.focus(); } }, word); return b; };
   const kinds = h('div', { class: 'pp-tabs pp-kinds' }, flip('Exactly', 'As typed: capitals and accents too', () => exact, (v) => { exact = v; }), flip('Whole words', 'Not inside longer words', () => whole, (v) => { whole = v; }), h('button', { type: 'button', class: 'pp-swap', title: keyLabel('Ctrl H'), onclick: () => swap() }, 'Replace'));
-  const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
-  const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, list, act); o.host.append(el);
+  const list = h('div', { class: 'pp-list', id: 'find-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Found' }), all = h('button', { type: 'button', class: 'pp-do', onclick: () => make() }), act = h('div', { class: 'pp-foot', hidden: true }, all), far = h('button', { type: 'button', class: 'pp-far', hidden: true, onclick: () => { const q = field.value.trim(); was = null; close(true); o.everywhere(q); } }, 'Search everywhere'), second = h('div', { class: 'pp-top pp-second', hidden: true }, into);
+  const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, far, list, act); o.host.append(el);
 
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
-  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
+  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
@@ -72,13 +73,13 @@ export function makeFind(o) {
       r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-label': now == null || !into.value || off ? null : `${tidy(x.was)} becomes ${now}: ${a}${tidy(x.was)}${b}`, 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(e.currentTarget.closest('.pp-row')._r)); if (!el.contains(document.activeElement)) into.focus({ preventScroll: true }); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
     }
     if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));
-    lay(list, out); if (on >= rows.length) on = rows.length - 1; if (!rows.length) where.textContent = ''; if (on >= 0) choose(on, null); const q = field.value.trim(); const many = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; if (count.firstChild?.data !== (many || undefined)) count.replaceChildren(many, ...(found.length ? [h('span', { class: 'sr-only' }, ' found')] : [])); act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
+    lay(list, out); if (on >= rows.length) on = rows.length - 1; if (!rows.length) where.textContent = ''; if (on >= 0) choose(on, null); const q = field.value.trim(); far.hidden = !q || found.length > 0 || !o.everywhere; const many = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; if (count.firstChild?.data !== (many || undefined)) count.replaceChildren(many, ...(found.length ? [h('span', { class: 'sr-only' }, ' found')] : [])); act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
   }
   function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); on = i; only(rows, on); where.textContent = o.num(on + 1) + ' of '; const r = rows[on].el; field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
   // Words in a footnote stand in the margin: the page goes to where its number is.
   function see(x, stay) { let { from, to } = x; const s = section(st(), indexAt(st(), from)); if (s?.kind === 'chapter' && from >= s.body) for (const [id, d] of footnotes(st(), s).defs) if (from >= d.from && from <= d.to) { const at = st().sliceDoc(s.body, s.end).indexOf(`[^${id}]`); if (at >= 0) { from = s.body + at; to = from; } } o.go(from, { to, focus: !!stay, y: stay ? undefined : view.scrollDOM.clientHeight * .34 }); }
   // The second field points at a change only while you go through them: not at each letter you write in it.
-  const step = (i) => { choose(i); if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { moved = true; see(rows[on].x); mark(); } }, 70); };
+  const step = (i) => { choose(i); moved = true; if (rows[on]) into.setAttribute('aria-activedescendant', rows[on].el.id); clearTimeout(wait); wait = setTimeout(() => { if (open && rows[on]) { see(rows[on].x); mark(); } }, 70); };
   function leave(i) { const r = rows[i]; if (!r) return; left.has(r.key) ? left.delete(r.key) : left.add(r.key); on = i; draw(); into.setAttribute('aria-activedescendant', rows[on].el.id); }
   function make() {
     const chosen = found.filter((x) => !left.has(x.from)); if (!chosen.length) return; const n = chosen.length; view.dispatch({ changes: chosen.map((x) => ({ from: x.from, to: x.to, insert: suited(x.was, into.value, exact) })), userEvent: 'input.replace' });

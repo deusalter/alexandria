@@ -531,7 +531,7 @@ function normalizeKindCodes(rawKind) {
   return codes.size > 0 ? codes : null;
 }
 
-function blockPlainText(b) {
+export function blockPlainText(b) {
   if (!b) return '';
   if (Array.isArray(b.lines)) return b.lines.map((l) => (l && l.text) || '').join('\n');
   if (typeof b.text === 'string' && b.text) return b.text;
@@ -667,7 +667,7 @@ function lineNumberAtOffset(text, offset) {
  * Uses < 1 MB for 40,000 chapters so FTS5 queries never touch the large `search_docs.content` B-tree
  * during ranking or archive-wide counting.
  */
-function getSearchMetaCache(idx) {
+export function getSearchMetaCache(idx) {
   const rev = idx.getRevision();
   if (idx._searchMetaCache && idx._searchMetaCache.db === idx.db && idx._searchMetaCache.revision === rev) {
     return idx._searchMetaCache;
@@ -756,7 +756,7 @@ function getSearchMetaCache(idx) {
   return cache;
 }
 
-async function readChaptersParallel(idx, textIds) {
+export async function readChaptersParallel(idx, textIds) {
   const uniqueIds = [...new Set(textIds.filter(Boolean))];
   const map = new Map();
   if (uniqueIds.length === 0) return map;
