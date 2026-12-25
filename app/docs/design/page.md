@@ -35,7 +35,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 ## The Reader
 
-**Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
+**Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. A book you have read to its end opens at its beginning, with the way back to where you were; until you have read on there, it stays a book you have read. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
 
 **The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words grow faint while you read, never gone, and come back when you move the pointer, press Tab, or stop at a chapter's end. While you write they do leave. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
 

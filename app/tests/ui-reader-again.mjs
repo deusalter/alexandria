@@ -1,0 +1,28 @@
+#!/usr/bin/env node
+// A book you have read to its end opens at its beginning, and is one you have read until you really read it again.
+import { at, equal, kept, ok, openReader } from './helpers/reader.mjs';
+
+const BOOK = 'w-heart-of-darkness', T = 't-heart-of-darkness-', t = await openReader([BOOK]), { check } = t.runner;
+const go = (p, hash) => p.evaluate((h) => AX.go(h), hash), active = (p, n) => p.waitForFunction((id) => AX.state.page?.id === id, T + n), way = (p) => p.locator('.lib-go .primary');
+const shelf = async (p) => { await go(p, '#library/' + BOOK); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); }, place = (p) => p.evaluate((b) => AX.store.get('place.' + b, null), BOOK), status = (p) => p.evaluate((b) => ALEXANDRIA.get(b).status, BOOK);
+const toEnd = async (p) => { await go(p, '#reader/' + T + '3'); await active(p, 3); await p.keyboard.press('End'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.book >= .97, BOOK); };
+const start = async (p) => { await active(p, 1); equal([(await at(p)).block, await p.evaluate(() => document.querySelector('.page-run').scrollTop < 40)], [null, true], 'at the head of the first chapter'); };
+
+await check('read to its end: Read again opens the beginning, leads back to the end, and nothing is forgotten by looking', async () => {
+  const p = await t.page('#reader/' + T + '1'); await toEnd(p); const end = await place(p);
+  equal(await shelf(p), 'Read again', 'the way in'); await way(p).click(); await start(p); await p.waitForSelector('.way-back'); equal(await p.textContent('.way-back'), 'Back to III', 'the way back');
+  equal([await place(p), await shelf(p), await status(p)], [end, 'Read again', 'read'], 'after a look');
+  await way(p).click(); await start(p); await p.click('.way-back'); await active(p, 3); await p.waitForFunction(() => !document.querySelector('.way-back')); ok((await at(p)).book >= .97, 'at the end again'); await p.close();
+});
+await check('read on from the beginning: it is being read, and goes on where you stop, also after a new start', async () => {
+  const p = await t.page('#library', { ready: '.lib-go .primary' }); await go(p, '#library/' + BOOK); equal(await way(p).innerText(), 'Read again', 'at a new start'); await way(p).click(); await start(p);
+  for (let i = 0; i < 12 && (await place(p)).book > .5; i++) { const was = (await at(p)).sheet; await p.keyboard.press('PageDown'); await p.waitForFunction((n) => AX.state.page.flow.place().sheet > n, was); }
+  const here = await place(p); ok(here.textId === T + '1' && here.book < .2, JSON.stringify(here)); equal([/^Continue/.test(await shelf(p)), await status(p)], [true, 'reading'], 'being read');
+  await way(p).click(); await active(p, 1); equal((await at(p)).block, here.block, 'where you stopped'); await kept(p, here.block); await p.close();
+});
+await check('said to be read in the middle of it: the same, until you read on', async () => {
+  const p = await t.page('#reader/' + T + '2'); await p.keyboard.press('PageDown'); await p.waitForFunction((b) => AX.store.get('place.' + b, null)?.textId.endsWith('-2'), BOOK);
+  await go(p, `#library/${BOOK}/details`); await p.getByRole('radio', { name: 'Read', exact: true }).or(p.getByRole('button', { name: 'Read', exact: true })).first().click(); await p.waitForFunction((b) => ALEXANDRIA.get(b).status === 'read', BOOK);
+  equal(await shelf(p), 'Read again', 'said so'); await way(p).click(); await start(p); equal(await p.textContent('.way-back'), 'Back to II', 'your place in the middle'); await p.close();
+});
+await t.finish();
