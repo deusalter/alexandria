@@ -140,6 +140,19 @@ await check('a citation set hard against a quotation in your own note has its sp
   assert.match(epub.replace(/<[^>]+>/g, ''), /unfinished\.\u201D Herman Melville/, 'in the EPUB');
 });
 
+await check('a long contents runs on to the next page, each chapter once and no part named at the foot', async () => {
+  const { manuscript: many } = await createManuscript(dir, { title: 'Many Short Ones', kind: 'novel' });
+  for (let i = 1; i <= 60; i++) await saveManuscriptChapter(dir, many.id, i, { title: `Watch number ${i}.`, text: 'A short watch.' });
+  const file = safeResolve(dir, 'manuscripts', many.id, 'manuscript.json'), m = JSON.parse(await fs.readFile(file, 'utf8'));
+  await atomicWriteJson(file, { ...m, parts: [1, 2, 3, 4, 5, 6].map((n) => ({ n, title: `Stretch ${n}` })), chapters: m.chapters.map((c) => ({ ...c, part: Math.ceil(c.n / 10) })) });
+  const set = await pagesOf((await exportManuscriptPdf(dir, many.id, { rectoChapters: false })).buffer);
+  const first = set.findIndex((p) => p.some((l) => l.trim() === 'Contents')), end = set.findIndex((p, i) => i > first && tight(p.join('')) === 'partistretch1');
+  const listed = set.slice(first, end).filter((p) => p.length);
+  assert.ok(listed.length > 1, 'more than one page');
+  for (let i = 1; i <= 60; i++) assert.equal(listed.flat().filter((l) => l.includes(`Watch number ${i}.`)).length, 1, `chapter ${i}`);
+  for (const p of listed) assert.ok(!/^part[ivx]+stretch\d$/.test(tight(p.at(-1))), 'a part is not left at the foot');
+});
+
 await closePdfWorkers();
 await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 if (failed) process.exitCode = 1;
