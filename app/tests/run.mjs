@@ -55,14 +55,17 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
+  'ui-studio-b': 62, 'ui-studio-c': 108, 'ui-graph-names-b': 65, 'ui-graph-names-c': 96, 'ui-library-b': 126, 'ui-library-c': 80,
+  'ui-live-changes-b': 39, 'ui-live-changes-c': 42, 'ui-live-changes-d': 81, 'ui-comes-back-c': 110, 'ui-comes-back-d': 135, 'ui-reader-page-c': 90,
+  'ui-reader-page-d': 62,
   'ui-pictures-wait': 110, 'ui-graph-pace-b': 110, 'ui-graph-hands-b': 105, 'ui-pictures-kept': 80, 'ui-reader-notes-e': 79, 'ui-reader-notes-d': 65,
   'ui-shelves-c': 61, 'ui-graph-hands-c': 60, 'ui-reader-notes-b': 60, 'ui-reader-notes-c': 60, 'ui-shelves-d': 60, 'ui-shelves-f': 57,
   'ui-reader-sentence-themes': 42, 'ui-shelves-e': 30,
-  'ui-graph-names': 255, 'ui-graph-pace': 80, 'ui-studio': 229, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 217, 'ui-reader-notes': 85,
-  'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 196, 'ui-live-changes': 196, 'ui-library': 171, 'ui-graph-hosted-b': 165,
-  'ui-pictures-again': 125, 'ui-frame': 135, 'ui-research-follows': 120, 'ui-desk-near': 117, 'ui-reader-page-a': 116, 'ui-graph-place': 115,
+  'ui-graph-names': 130, 'ui-graph-pace': 80, 'ui-studio': 75, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 70, 'ui-reader-notes': 85,
+  'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 130, 'ui-live-changes': 71, 'ui-library': 53, 'ui-graph-hosted-b': 165,
+  'ui-pictures-again': 125, 'ui-frame': 135, 'ui-research-follows': 120, 'ui-desk-near': 117, 'ui-reader-page-a': 105, 'ui-graph-place': 115,
   'ui-rearrange': 111, 'ui-morning': 109, 'ui-arrange': 108, 'ui-search': 107, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
-  'ui-still-themes': 101, 'ui-still': 99, 'ui-calibre': 98, 'ui-cloisonne-names': 98, 'ui-composed-whose': 97, 'ui-comes-back-a': 93, 'ui-evening-by-ear': 93,
+  'ui-still-themes': 101, 'ui-still': 99, 'ui-calibre': 98, 'ui-cloisonne-names': 98, 'ui-composed-whose': 97, 'ui-comes-back-a': 100, 'ui-evening-by-ear': 93,
   'ui-graph-planet-routes': 93, 'ui-proposed': 93, 'ui-check-list': 88, 'ui-notes-kept': 82, 'ui-walk-graph': 82, 'ui-aloud': 81, 'ui-writing-stays': 81,
   'import-security': 80, 'ui-adding': 80, 'ui-ask': 79, 'ui-graph-years': 78, 'ui-said-library': 78, 'ui-reader-sentence': 41, 'ui-graph-words': 73,
   'ui-obsidian-everything': 73, 'ui-pictures': 100, 'ui-templates': 73, 'ui-reader-visit': 70, 'ui-desk-citing': 68, 'ui-start': 66, 'ui-morning-marks': 65,
