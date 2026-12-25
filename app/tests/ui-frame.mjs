@@ -94,7 +94,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
   });
 
   await check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
-    await open(page, '#settings/look'); const wrong = [];
+    await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page, '#settings/look'); const wrong = []; // how a card grows is not what is looked at
     for (const width of [600, 800]) for (const t of themes) {
       await page.setViewportSize({ width, height: 800 });
       await page.evaluate((t) => window.AX.userSetTheme(t), t); await page.waitForFunction((t) => document.querySelector(`.look[data-id="${t}"][aria-checked=true]`), t); await page.evaluate(() => document.fonts.ready);
@@ -104,7 +104,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     }
     await page.setViewportSize({ width: 600, height: 800 }); await page.emulateMedia({ forcedColors: 'active' });
     const [line, system] = await page.evaluate(() => { const e = document.createElement('i'); e.style.cssText = 'background: Highlight; forced-color-adjust: none'; document.body.append(e); const c = getComputedStyle(e).backgroundColor; e.remove(); return [getComputedStyle(document.querySelector('.set-nav a.on'), '::after').backgroundColor, c]; }); if (line !== system) wrong.push(`in high contrast the open part is marked in ${line}, not ${system}`);
-    await page.emulateMedia({ forcedColors: null }); await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
+    await page.emulateMedia({ forcedColors: null, reducedMotion: null }); await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
   await check('in the smallest window the translator of a book is named whole or not at all', async () => {
@@ -300,12 +300,12 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
 
   await check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
     const wear = async (id) => { await page.locator(`.look[data-id=${id}]`).click(); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, id); return (await worn(page)).light; };
-    await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
+    await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
     for (const id of themes) ok(await wear(id) === 'night', `${id} opened by day`);
     await page.locator('.choice [data-id=day]').click(); ok(await wear('lucubration') === 'day', 'a theme that begins at night took the day away'); ok(await wear('glossa') === 'day', 'and after it');
     await page.locator('.choice [data-id=night]').click(); await open(page, '#library'); await pressShortcut(page, 't'); await page.waitForFunction(() => document.documentElement.dataset.theme !== 'glossa');
     ok((await worn(page)).light === 'night', 'T brought the day back'); await waitForCondition(async () => (await saved()).theme === await page.evaluate(() => document.documentElement.dataset.theme), 'not saved');
-    await open(page, '#library'); ok((await worn(page)).light === 'night', 'forgotten after a reload');
+    await open(page, '#library'); ok((await worn(page)).light === 'night', 'forgotten after a reload'); await page.emulateMedia({ reducedMotion: null });
   });
 
   await check('an archive that kept a light for each theme goes on in the light of the one you wear', async () => {
