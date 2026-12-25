@@ -15,7 +15,7 @@
 .mind .du-q.long { font-size: var(--t-5); line-height: 1.24; }
 .du-earlier, .mind .du-about { max-width: min(100%, 44em); padding: var(--s-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ground-soft); text-decoration: none; font-size: var(--t-3); line-height: 1.4; }
 .du-earlier { font-family: var(--f-you); }
-.mind .du-about { font-family: var(--f-text); }
+.mind .du-about { font-family: var(--f-text); } .mind .du-about.mk-you { font-family: var(--f-you); }
 .du-earlier:hover, .mind .du-about:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .mind .du-who { position: relative; grid-area: 2 / 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); font: 600 var(--t-3)/1.3 var(--f-label); padding: var(--s-3) 0; min-width: 0; }
 .mind .du-who.r { grid-column: 3; }
