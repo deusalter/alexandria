@@ -56,7 +56,7 @@ export async function notesNow(archiveDir) {
 /**
  * As of the last time, or null: `{ files, open, seen, folders, at }`. `files` are the private notes and `open` those of
  * them that you opened since, each `{ path: { size, time, file, hash } }`; `seen` and `folders` are the paths of all, `at` is
- * when that was. `former`, when there are any: what private notes held until another file took their place, for a day.
+ * when that was. `former`, when there are any: what private notes held until they went or another file took their place, for a day.
  */
 async function readPrints(archiveDir) {
   const raw = await readJsonIfExists(safeResolve(archiveDir, ...CACHE), null).catch(() => null);
@@ -299,9 +299,11 @@ export async function learnNoteRules(archiveDir) {
     const unread = new Set();
     const { at: atBefore, ...before } = prints || {};
     const lastAt = atBefore ?? (await fs.stat(cache).catch(() => null))?.mtimeMs ?? 0;
-    // The clock of the files is a little behind.
-    const at = Date.now() - 20;
-    const former = (Array.isArray(prints?.former) ? prints.former : []).filter((x) => Date.now() - x?.at < FORMER_MS);
+    // The clock of the files is a little behind. The first time nothing went before that could be missed.
+    const at = Date.now() - (prints ? 20 : 0);
+    const yours = Object.values(prints?.open || {}); // what you opened since is not private any more
+    const former = (Array.isArray(prints?.former) ? prints.former : []).filter((x) => Date.now() - x?.at < FORMER_MS && !yours.some((y) => same(x, y)));
+    const remember = (print) => { if (print.size >= SHORT && ![...former, ...yours].some((x) => same(x, print))) former.push({ ...print, at: Date.now() }); };
     if (prints) {
       const seen = new Set(prints.seen);
       // One that is only spelled another way now did not come, and is what it was.
@@ -312,13 +314,15 @@ export async function learnNoteRules(archiveDir) {
       // One, or a copy of it, can also have been laid over a note that was there already, or have changed places with it.
       const anyGone = prints.seen.some((rel) => !prints.files[rel] && gone(rel));
       const held = await each(Object.entries(prints.files), async ([rel, print]) => {
-        if (!here.has(rel)) return { rel, print, isLeft: true, isGone: gone(rel) };
+        if (!here.has(rel)) {
+          remember(print);
+          return { rel, print, isLeft: true, isGone: gone(rel) };
+        }
         const stamp = await stampOf(archiveDir, rel);
         const now = await printOf(archiveDir, rel, print, lastAt);
         if (now && same(now, print)) return { rel, print };
         // Written in, or another file: that was not there before, or has an older time than its place here, or an open one is gone.
-        const isAnother = !seen.has(rel) || stamp?.since - stamp?.time > 2000 || anyGone;
-        if (isAnother && print.size >= SHORT && !former.some((x) => same(x, print))) former.push({ ...print, at: Date.now() });
+        if (!seen.has(rel) || stamp?.since - stamp?.time > 2000 || anyGone) remember(print);
         return { rel, print, isLeft: true };
       });
       const bySize = groupsOf([...held, ...former.map((print) => ({ rel: null, print, isLeft: true }))], (x) => x.print.size);

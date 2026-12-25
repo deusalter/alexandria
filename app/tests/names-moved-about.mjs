@@ -53,6 +53,10 @@ async function run(way, n) {
   const rule = (ref) => ({ ref: way === 'files in two' ? ref.normalize('NFC') : ref.normalize('NFD'), kind: 'item', label: '', added: '2026-05-01' });
   await fs.mkdir(path.join(dir, 'privacy'), { recursive: true });
   await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [rule(`note:${file('Cafe.md')}`), rule(`note-folder:${file('Shut')}`)], allow: [] }));
+  // Notes that were written a while ago, each at its own time; most programs that copy one keep that too.
+  let old = Date.parse('2026-03-01');
+  const aged = (rel) => { old += 60_000; return fs.utimes(at(rel), new Date(old), new Date(old)); };
+  for (const rel of Object.keys(PLAIN)) await aged(file(rel));
   await learnNoteRules(dir);
 
   const all = async () => {
@@ -73,10 +77,10 @@ async function run(way, n) {
       if (what === 'move' || what === 'copy') {
         if (!(await free(to))) continue;
         await fs.mkdir(path.dirname(at(to)), { recursive: true });
-        if (what === 'move') await fs.rename(at(a), at(to)); else await fs.copyFile(at(a), at(to));
+        if (what === 'move') await fs.rename(at(a), at(to)); else { await fs.copyFile(at(a), at(to)); await aged(to); }
         said.push(`${what} ${a} > ${to}`);
       } else if (what === 'over' && a !== b) { await fs.rename(at(a), at(b)); said.push(`over ${a} > ${b}`); }
-      else if (what === 'lay' && a !== b) { await fs.copyFile(at(a), at(b)); said.push(`lay a copy of ${a} over ${b}`); }
+      else if (what === 'lay' && a !== b) { await fs.copyFile(at(a), at(b)); await aged(b); said.push(`lay a copy of ${a} over ${b}`); }
       else if (what === 'respell' && other(a) !== a && !files.includes(other(a))) { await fs.rename(at(a), at(other(a))); said.push(`respell ${a}`); }
       else if (what === 'swap' && a !== b) { await swap(a, b); said.push(`swap ${a} <> ${b}`); }
       else if (what === 'folder' && f) { const there = file(one(['Moved', 'Open/Cafe'])); if (there.startsWith(`${f}/`) || !(await free(there))) continue; await fs.mkdir(path.dirname(at(there)), { recursive: true }); await fs.rename(at(f), at(there)); said.push(`folder ${f} > ${there}`); }
@@ -158,13 +162,14 @@ try {
       await is(['beryl', 'onyx', 'topaz'], 'At first');
       await fs.copyFile(at('Café.md'), at('Harbour.md'));
       await is(['beryl', 'topaz'], 'Laid over');
-      await fs.copyFile(at('Café.md'), at('New.md'));
-      await swap('New.md', 'Sail.md');
-      await is(['beryl'], 'A new copy that changed places');
+      await fs.copyFile(at('Café.md'), at('../z.md'));
+      await fs.rename(at('Sail.md'), at('New.md'));
+      await fs.rename(at('../z.md'), at('Sail.md'));
+      await is(['beryl', 'topaz'], 'A copy in the place of one that moved');
       for (const rel of ['Plan.md', 'Shut.md']) await fs.utimes(at(rel), new Date('2026-03-01'), new Date('2026-03-01'));
-      await is(['beryl'], 'The same time');
+      await is(['beryl', 'topaz'], 'The same time');
       await swap('Shut.md', 'Plan.md');
-      await is([], 'And changed places');
+      await is(['topaz'], 'And changed places');
     }, { closed }));
     await check(`two folders that change places, ${when}`, () => made(`folders-${closed}`, { 'Été/Plan.md': long('agate'), 'Été/Deep/Oil.md': long('garnet'), 'Open/Plan.md': long('onyx'), 'Open/Sail.md': long('topaz'), 'Harbour.md': long('beryl') }, { items: ['note-folder:Été'] }, async ({ at, swap, is }) => {
       await is(['beryl', 'onyx', 'topaz'], 'At first');
