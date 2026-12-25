@@ -13,6 +13,7 @@ import { copyOfNote } from '../sync/pages.mjs';
 
 const SCHEMA_VERSION = 8;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
+const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico']);
@@ -670,7 +671,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     ftsBody: '',
   };
 
-  if (kind === 'markdown') {
+  if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
     const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
@@ -690,7 +691,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     return baseRecord;
   }
 
-  if (kind === 'text') {
+  if (kind === 'text' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const words = (raw.match(/\S+/g) || []).length;
     baseRecord.words = words;
@@ -699,7 +700,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     return baseRecord;
   }
 
-  if (kind === 'canvas') {
+  if (kind === 'canvas' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const info = extractCanvasText(raw);
     baseRecord.words = (info.text.match(/\S+/g) || []).length;
@@ -1278,7 +1279,16 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       try {
         return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
       } catch (err) {
-        if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+        if (
+          err &&
+          (err.code === 'ENOENT' ||
+            err.code === 'EBUSY' ||
+            err.code === 'EACCES' ||
+            err.code === 'EPERM' ||
+            err.code === 'ERR_FS_FILE_TOO_LARGE')
+        ) {
+          return null;
+        }
         throw err;
       }
     });
@@ -1365,7 +1375,7 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
- * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
+ * `upToDate` waits for that sync, and for one that is due: for what must know every note, not only those of the last time.
  */
 export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
@@ -1379,7 +1389,17 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
-  if (upToDate) await cached?.bgSync;
+  if (upToDate && cached) {
+    if (cached.watchTimer) {
+      // Files were written a moment ago: they are read now, and not when all has been quiet for a while.
+      clearTimeout(cached.watchTimer);
+      cached.watchTimer = null;
+      cached.pendingWatchFiles.clear();
+      cached.pendingWatchUnknown = false;
+      triggerWatcherSync(archiveDir, key, cached);
+    }
+    while (cached.bgSync) await cached.bgSync;
+  }
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
@@ -1818,7 +1838,10 @@ function exprsOf(rawQuery) {
   if (!asked.length) return [];
   const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
   const row = (grows) => forIndex(words.join(' '), grows && last), sought = tell.length > 1 ? tell : asked;
-  const near = (grows) => [nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE), ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND '); // the small words may stand anywhere, and are there
+  const near = (grows) => { // the small words may stand anywhere, and are there. Null where the others can be printed in too many ways to ask for
+    const close = nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE);
+    return close && [close, ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND ');
+  };
   const all = [[row(false), HOW.row], [isPhrase(words) && row(true), HOW.phrase], [near(false), HOW.near], [asked.map(([w]) => forIndex(w)).join(' AND '), HOW.apart],
     [row(true), HOW.rowGrows], [near(true), HOW.nearGrows], [buildFtsMatchExpr(rawQuery), HOW.apartGrows]];
   return all.filter(([expr], i) => expr && all.findIndex((x) => x[0] === expr) === i).map(([expr, how]) => ({ expr, how }));
@@ -2005,7 +2028,8 @@ export function queryListSearch(
       const most = combined.length + 500;
       for (const { expr, how } of exprsOf(q)) {
         if (combined.length >= most) break;
-        for (const r of ranked.all(expr, ...scopeParams)) { // one that is in two of them counts once
+        let rows = []; try { rows = ranked.all(expr, ...scopeParams); } catch { /* one that cannot be asked for does not take the others with it */ }
+        for (const r of rows) { // one that is in two of them counts once
           if (seen.has(r.path) || combined.length >= most) continue;
           seen.add(r.path);
           combined.push({ path: r.path, _ftsRowid: r.fts_rowid, _how: how });

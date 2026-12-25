@@ -14,7 +14,7 @@ html[data-theme=zwischenraum] {
   --text-size: 20px; --leading: 1.58; --measure: 68ch; --title-size: 62px;
   --dur: 500ms; --ease: cubic-bezier(.4, 0, .2, 1);
   --red-dark: #e5684d; --red-light: #9e2a16;
-  --accent-ink: color-mix(in oklab, var(--accent) 80%, currentColor); /* darker among the words on a print, lighter among those on the hessian */
+  --accent-ink: color-mix(in oklab, var(--accent) 65%, currentColor); /* darker among the words on a print, lighter among those on the hessian; so also among muted ones */
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;

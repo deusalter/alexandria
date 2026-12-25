@@ -1399,7 +1399,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     const lacking = new Set(), told = pageRows.map((row) => {
       const how = howOf(row.doc_id), form = how === HOW.row || how === HOW.near || how === HOW.apart ? whole?.half || parsed : parsed;
       const hit = hydrateHit(row, [HOW.row, HOW.phrase, HOW.rowGrows].includes(how) ? form : { ...form, asTyped: null }, chapterMap, lacking);
-      return { hit, how: !lacking.has(hit) ? how : how <= HOW.apart ? HOW.apart : HOW.apartGrows };
+      return { hit, how: !lacking.has(hit) ? how : (how <= HOW.apart ? HOW.apart : HOW.apartGrows) + .5 };
     });
     const hits = (one ? told : told.sort((a, b) => a.how - b.how)).map((x) => x.hit);
 
