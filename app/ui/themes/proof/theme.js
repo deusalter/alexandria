@@ -131,7 +131,6 @@ function colourBar() {
   return bar;
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
@@ -143,7 +142,7 @@ kit.registerTheme({
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {

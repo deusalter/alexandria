@@ -63,7 +63,7 @@ html[data-theme=habitus] {
   --leading: 1.58;
   --measure: 66ch;
   --title-size: 56px;
-  --title-weight: 400;
+  --title-weight: 400; --title-firm: .015em;
   --title-style: normal;
 
   /* Line & motion */

@@ -446,7 +446,6 @@ function cutOf(agent, key) {
 /* ==========================================================================
    THEME MANIFEST & SLOTS
    ========================================================================== */
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'habitus',
   name: 'Habitus',
@@ -470,7 +469,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
-    day: kit.later(() => morning().then((m) => m.day)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
