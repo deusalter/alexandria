@@ -7,7 +7,7 @@ import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
-import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
+import { add, bodyOf, indexAt, joinUp, places, propsEnd, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
 import { enter } from './keys.js';
 import { opened as begun } from './caret.js';
@@ -132,7 +132,9 @@ export function mount(host, route, ctx) {
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
   const air = () => Math.round(geo.line * 2.75);
-  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
+  function go(pos, { focus = true, to = pos, y } = {}) {
+    pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos ? propsEnd(st(), s) : 0; if (props && props < s.end) pos = to = props + 1;   // below the properties, which stay folded
+    const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
   let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
@@ -194,6 +196,14 @@ export function mount(host, route, ctx) {
   const leaf = { of: st, geo: () => geo, at: () => { const p = st().selection.main.head, r = view.coordsAtPos(p), b = page.getBoundingClientRect(); return r && r.top >= b.top && r.bottom <= b.bottom ? p : stood().from; }, go: (pos) => go(pos), name: (s) => nameOf(s), over: (s) => over(s.i, st()), within: (s) => { const e = s.kind === 'chapter' && sections(st()).findLast((x) => x.kind === 'part' && x.i < s.i); return e ? nameOf(e) : draft.meta.title || ms.title; }, set: { label: over, unnamed: generic, refs, picture: (...a) => desk?.pictures.draw(...a) }, lang: ms.lang || 'en', kept: 'second.' + ms.id, get essay() { return essay ? draft.meta.title || ms.title : ''; } };
   const beside = ctx.reader && makeBeside({ page: leaf, host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(...a) { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  // What a link in the page names stands beside it: your note, or the chapter it has become.
+  async function follow(target) {
+    let r; try { r = await ctx.api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })); } catch { return say('That note could not be looked for.'); }
+    if (dead) return; const path = r.resolvedPath, [id, n] = r.chapter?.id.split('/') || [];
+    if (!path && !id) return say(`No note is called ${target.split('#')[0].split('/').pop() || target}.`);
+    if (!beside || (!path && id !== ms.id)) return ctx.go(path ? '#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/') : '#studio/' + r.chapter.id);
+    shut(null); wake(); beside.bring(path ? { note: path } : { chapter: Number(n) }); press(buttons.beside, true); store.set('beside.' + ms.id, true);
+  }
   // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything. both: only
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
@@ -265,7 +275,7 @@ export function mount(host, route, ctx) {
   async function start() {
     measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: (t) => { hush(); if (!t) ctx.announce?.('Saved.'); }, onMeta: (m, others) => { named.textContent = m.title; if (draftVoice) draftVoice.title = m.title; ctx.kept?.(m); if (others) contents?.later(); }, onKept: () => ctx.unsaved?.(), onSaved: () => noteDay(1200), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, announce: ctx.announce, printed: () => sides?.soon(), width: leftRoom, see: (pos) => go(pos, { focus: false }), readAt, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), to: (pos) => go(pos), told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); await desk?.pictures.learn(draft.doc); if (dead) return;
-    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, onChange: update, extensions: [hits, clear, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
+    ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, newN: () => draft.newN(), curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs, cites: (state) => desk?.printed?.all(state), picture: desk?.pictures.draw, follow, onChange: update, extensions: [hits, clear, desk?.extensions || [], blank(() => draft.meta)] }); view = ed.view;
     aChapter();
     sides = makeSides({ printed: desk?.printed, press: desk?.press, seen: aside, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], letGo: () => ctx.letGo?.(), furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)), open = struck(st().sliceDoc(s?.pos ?? 0, section(st(), indexAt(st(), to))?.end ?? st().doc.length), NOTES), told = (a, b) => open.slice(a - (s?.pos ?? 0), b - (s?.pos ?? 0)); if (r.empty) { const l = st().doc.lineAt(from), t = told(l.from, l.to), a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node, own = told(from, to), nth = own ? open.slice(0, from - (s?.pos ?? 0)).split(own).length : 0; return { nth, el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(closed(own)), near: r.empty, block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };

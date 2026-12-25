@@ -2,7 +2,7 @@
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
-import { indexAt, places, section } from './text.js';
+import { indexAt, places, propsEnd, section } from './text.js';
 import { opened } from './caret.js';
 import { LEAD, lines, pieces } from './setting.js';
 import { shift } from './shift.js';
@@ -54,7 +54,8 @@ function nextItem(st, r) {
 }
 
 export function enter({ state: st, dispatch }) {
-  const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r); if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
+  const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r);
+  if (here.kind === 'props') { dispatch(st.update(st.replaceSelection('\n'), { userEvent: 'input', scrollIntoView: true })); return true; }   // another line of them if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
@@ -80,6 +81,7 @@ function back({ state: st, dispatch }) {
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (!before || here.e || before.e) return true;
+  if (before.kind === 'props') { dispatch(st.update(caret(before.line.to))); return true; }   // into them, never run on from their last line
   if (notes) { dispatch(st.update(caret(before.line.to))); return true; }
   dispatch(st.update({ changes: { from: before.kind === 'break' ? before.line.from : before.line.to, to: l.from }, userEvent: 'delete.backward', scrollIntoView: true })); return true;
 }
@@ -108,7 +110,7 @@ const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
   let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {
-    if (x.hidden || x.e || x.line.to < from || x.kind === 'blank' || x.kind === 'break') continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
+    if (x.hidden || x.e || x.line.to < from || ['blank', 'break', 'props'].includes(x.kind)) continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
     while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;
     const has = pieces(x.line.text, x.line.from).find((p) => (p.kind === want || p.kind === 'both') && p.from <= a && p.to >= b);
     if (has) specs.push({ from: has.from, to: has.from + n }, { from: has.to - n, to: has.to }); else { specs.push({ from: a, insert: sign }, { from: b, insert: sign }); sel ||= [a + n, b + n]; }
@@ -120,7 +122,7 @@ const emphasise = (n) => ({ state: st, dispatch }) => {
 // Straight quotes curl and two hyphens make a dash, as they are typed; one undo gives the plain sign back.
 export const curl = Facet.define({ combine: (v) => v[0] ?? true });
 const curly = EditorView.inputHandler.of((view, from, to, text) => {
-  const st = view.state; if (!st.facet(curl) || view.composing || !['"', "'", '-'].includes(text)) return false;
+  const st = view.state; if (!st.facet(curl) || view.composing || !['"', "'", '-'].includes(text) || from <= propsEnd(st, section(st, indexAt(st, from)))) return false;   // properties are written plain
   const before = st.doc.sliceString(Math.max(0, from - 1), from), open = (s) => (s.match(/“/g) || []).length > (s.match(/”/g) || []).length, closes = /[—–]/.test(before) && open(st.doc.sliceString(st.doc.lineAt(from).from, from)), opens = !closes && (!before || /[\s([{—–“‘\uE001]/.test(before) || (/[*_]/.test(before) && /(^|\s)$/.test(st.doc.sliceString(Math.max(0, from - 2), from - 1))));
   if (text === '-') { const typed = st.doc.sliceString(st.doc.lineAt(from).from, from); if (before !== '-' || /^\s*-+$|<!-$|<!--(?!.*-->)/.test(typed)) return false; }   // a rule, or a note to self written by hand
   const now = text === '"' ? (opens ? '“' : '”') : text === "'" ? (opens ? '‘' : '’') : '—';
