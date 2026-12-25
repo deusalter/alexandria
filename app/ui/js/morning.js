@@ -4,6 +4,7 @@ import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
+import { through } from './read.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
 import { calledOf } from './mind/dates.js';
@@ -285,12 +286,13 @@ const pictures = w => !!w.scanned && !w.machineReading;
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
-/** The book you were last in, or the last that came. */
+/** The book you were last in, or the last that came. One you have read to its end gives way to the next one you are in, or have not begun. */
 function inHand() {
   const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
   // One that is gone: then the book you were in before it.
-  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
-  return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
+  const pick = all => { const begun = (was && String(was.id).startsWith('w-') && all.includes(A.get(was.id)) && A.get(was.id)) || all.filter(been).sort((a, b) => been(b) - been(a))[0]; return { last, begun: !!begun, w: begun || all.sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] }; };
+  const all = [...new Set([...books(), ...A.works.filter(w => was && w.id === was.id)])], on = pick(all.filter(w => !through(w)));
+  return on.w ? on : pick(all);
 }
 /** The paragraph of a book you stopped in. */
 const placeIn = () => { const { w } = inHand(); return w ? store.get('place.' + w.id, null)?.block || null : null; };
@@ -303,7 +305,7 @@ function reading() {
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !through(w) && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
   return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
 }
 
