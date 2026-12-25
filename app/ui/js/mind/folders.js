@@ -554,7 +554,7 @@ export const asRead = s =>
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
-    .replace(/,?\s*!?\[\[?[^\]]*$/, '') // a link the opening was cut off in
+    .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
     .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
     .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
@@ -703,11 +703,12 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
+  if (!items.length) return P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'The trash is empty')));
   P.leaf.append(
     h(
       'div',
       { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, items.length ? 'Trash' : 'The trash is empty'),
+      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
       items.map(t =>
         h(
           'div',

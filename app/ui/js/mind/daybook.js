@@ -67,7 +67,7 @@ async function send(k) {
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
-    emit('notes:changed');
+    emit('notes:changed', { words: true });
   } catch (e) {
     if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
@@ -220,6 +220,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       from = here;
     }
   }
+  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
     scroll.append(
       h(
@@ -342,10 +343,11 @@ async function follow(target) {
     day = dayAt(target),
     place = target.split('#').slice(1).join('#');
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/') + (place ? '?at=' + encodeURIComponent(place) : ''));
+  else if (at?.chapter) go('#studio/' + at.chapter.id);
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-/** [her](../People/Ines%20M.md) is the note [[People/Ines M]]. */
+/** [them](../People/Ana%20M.md) is the note [[People/Ana M]]. */
 const written = u => {
   try {
     u = decodeURIComponent(u);
