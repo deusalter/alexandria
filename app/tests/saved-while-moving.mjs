@@ -148,13 +148,32 @@ try {
     assert.ok(content.includes(`Line ${saves}.`) && (await fs.readFile(place('Old', 'Leaf 1.md'), 'utf8')) === content, 'the words you wrote');
   });
 
+  await check('links lead where they should after that look, also to what you made, moved and removed while it lasted', async () => {
+    const links = async (dir) => (await openNoteIndex(dir)).prepare('SELECT source_path, target_path_raw, resolved_path, status FROM links ORDER BY 1, 2').all().map((r) => Object.values(r).join(' | '));
+    await fs.mkdir(place('Many'), { recursive: true });
+    await Promise.all(Array.from({ length: 900 }, (_, i) => fs.writeFile(place('Many', `Sheet ${i}.md`), `# Sheet ${i}\n\nTo [[Rock ${i % 30}]].\n`)));
+    let looking = true;
+    const look = syncNoteIndex(alone).finally(() => { looking = false; });
+    let made = 0;
+    while (looking && made < 30) { await createNote(alone, { path: `Old/Rock ${made}.md`, content: `To [[Sheet ${made}]].\n` }); if (made % 5 === 4) await trashPath(alone, `Old/Rock ${made - 1}.md`); made++; }
+    await look;
+    assert.ok(made >= 3, `only ${made} notes were made meanwhile`);
+    const anew = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-anew-'));
+    await fs.cp(path.join(alone, 'memory'), path.join(anew, 'memory'), { recursive: true, preserveTimestamps: true });
+    await syncNoteIndex(anew);
+    const should = await links(anew);
+    await closeNoteIndex(anew);
+    await fs.rm(anew, { recursive: true, force: true, maxRetries: 5 });
+    assert.deepEqual(await links(alone), should);
+  });
+
   await check('a folder that moves during that look leaves nothing behind in the index', async () => {
     await bring('Third');
     await Promise.all([syncNoteIndex(alone), moveNoteOrFolder(alone, 'New', 'Elsewhere')]);
     await syncNoteIndex(alone);
     assert.deepEqual(await sorted(), await onDisk());
     const folders = (await openNoteIndex(alone)).prepare('SELECT path FROM folders ORDER BY path').all().map((r) => r.path);
-    assert.deepEqual(folders.sort(), ['Elsewhere', 'More', 'Old', 'Third']);
+    assert.deepEqual(folders.sort(), ['Elsewhere', 'Many', 'More', 'Old', 'Third']);
   });
 } finally {
   await closeNoteIndex(alone);
