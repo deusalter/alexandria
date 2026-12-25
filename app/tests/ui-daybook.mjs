@@ -481,6 +481,9 @@ try {
     const found = page.locator('[role=option]', { hasText: 'gate was open' });
     await found.waitFor();
     must((await found.innerText()).replace(/\s+/g, ' ').trim().endsWith('4 May 2024') && !(await found.innerText()).includes('2024-05'), 'found, it says: ' + (await found.innerText()));
+    // Its file calls it 2024-05-04: it is found by that too.
+    await page.getByRole('combobox', { name: 'Search' }).fill('2024-05-04');
+    await page.locator('[role=option]', { hasText: '4 May 2024' }).first().waitFor();
     await page.keyboard.press('Escape');
     // Moved in from Obsidian it is called what its heading says. Between two paragraphs, and at the foot of the window, it is what you pressed that opens.
     const many = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the third.`);
@@ -511,6 +514,16 @@ try {
       return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));
     });
     must(told.join() === 'true,true,true,true,true,false,false,false,false,true,false', told.join());
+    // On every day of a year, also on 12 December, and a day whose file has no whole date is called what it says.
+    const twice = await page.evaluate(async () => {
+      const { calledOf, iso, longDate, onlyDate } = await import('/ui/js/mind/daybook.js'), out = [];
+      for (let d = new Date(2024, 0, 1, 12); d.getFullYear() === 2024; d.setDate(d.getDate() + 1)) {
+        const date = iso(d), [day, month, year] = longDate(date).split(' ');
+        for (const words of [date, longDate(date), `Sunday ${longDate(date)}`, `${month} ${day}, ${year}`, `${month.slice(0, 3)} ${day} ${year}`]) if (!onlyDate(words, date)) out.push(words);
+      }
+      return [out, calledOf({ title: 'Winter 2024', date: '2024' })];
+    });
+    must(JSON.stringify(twice) === '[[],"Winter 2024"]', JSON.stringify(twice).slice(0, 300));
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
