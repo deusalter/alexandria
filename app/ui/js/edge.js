@@ -64,9 +64,10 @@ export function edge(items, { chosen = null, choose = () => {}, now = null, labe
   const height = () => room / u, spot = mid => lay(days.length, mid, height(), gaps, i => (i === at ? low : 0) + (days[i].name && (i === mid || said.has(i)) ? NAME : 0));
   function put() {
     if (!room || !days.length) return;
-    below.style.maxHeight = Math.max(80, Math.min(height() * .45, height() - LEAST)) * u + 'px';
+    const bare = days.reduce((t, x, i) => t + (i === open ? BIG : ROW) + gaps(i) + (x.name ? NAME : 0), 0);
+    below.style.maxHeight = Math.max(80, Math.min(height() * .45, height() - LEAST), height() - bare) * u + 'px'; // what the lines leave free is the chosen day's
     low = below.hidden ? 0 : below.offsetHeight / u;
-    const whole = days.reduce((t, x, i) => t + (i === open ? BIG : ROW) + gaps(i) + (x.name ? NAME : 0), low) <= height(); // room for all there is
+    const whole = bare + low <= height(); // room for all there is
     const many = whole ? days.length : Math.floor(Math.max(0, Math.min(height() / 2, height() - LEAST - low - NAME)) / NAME);
     said = new Set(days.flatMap((x, i) => (x.name ? [i] : [])).slice(0, many));
     places = spot(open);

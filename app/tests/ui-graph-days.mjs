@@ -198,6 +198,23 @@ try {
     must(order.join() === 'w,m,n,h', `the order: ${order}`);
   });
 
+  await runner.check('a day has the room its strip leaves free, and none of its names is cut through', async () => {
+    for (const name of ['Rope', 'Tar', 'Rain', 'Gulls', 'Oars']) put(`memory/yours/2025-04-02-${name}.md`, `---\ntitle: ${name}\n---\n\nA line.\n`);
+    await srv.stop(false);
+    srv = await startRealServer({ archiveDir: dir });
+    const page = await open('graph/days?d=2025-04-02');
+    const said = count => page.waitForFunction(n => {
+      const box = document.querySelector('.gdays .eg-beneath'), names = box?.querySelectorAll('.gd-names button').length;
+      return (n ? names === n && !box.querySelector('.gd-more') : names && names < 6 && box.querySelector('.gd-more')?.textContent === `and ${6 - names} more`) && box.scrollHeight <= box.clientHeight + 1;
+    }, count);
+    await said(6);
+    await page.setViewportSize({ width: 1000, height: 460 });
+    await said(0);
+    await page.setViewportSize({ width: 1000, height: 640 });
+    await said(6);
+    await page.context().close();
+  });
+
   await runner.check('with no known day it says so, and there is nothing to play', async () => {
     fs.rmSync(path.join(dir, 'memory'), { recursive: true });
     for (const id of ['w-soundings', 'w-datums']) {
