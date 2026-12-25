@@ -23,7 +23,7 @@ export async function beginMove(archiveDir, { from, to, isDir, versions = [], ru
   return at;
 }
 /** Its earlier days are found under the name it had. Said twice of one move, with the time of that move, it counts once. */
-export const nameChanged = async (archiveDir, { from, to, at }) => wasRenamed(archiveDir, await getMachineHistoryTag(archiveDir), `memory/notes/${from}`, `memory/notes/${to}`, new Date(at));
+export const nameChanged = async (archiveDir, { from, to, at }) => wasRenamed(archiveDir, await getMachineHistoryTag(archiveDir), `memory/notes/${from}`, `memory/notes/${to}`, { at });
 export const endMove = (archiveDir) => fs.rm(planOf(archiveDir), { force: true });
 
 /** With `letGo` what cannot be done is left, a page with its old links or a version with its old name, so that it does not hold up the next move for ever. */
