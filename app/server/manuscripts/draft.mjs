@@ -279,9 +279,12 @@ async function readUndoCache(archiveDir, msId) {
   }
 }
 
+/** Gives a chapter's file other capitals. Only on a disk where that does nothing by itself does it go by way of a hidden name. */
 async function renameCaseOnly(msDir, oldFile, newFile) {
   const oldPath = safeResolve(msDir, oldFile);
   const newPath = safeResolve(msDir, newFile);
+  await renameWithRetry(oldPath, newPath);
+  if ((await fs.readdir(msDir)).includes(newFile)) return;
   const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
   await renameWithRetry(oldPath, tmpPath);
   try {

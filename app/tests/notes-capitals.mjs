@@ -67,27 +67,33 @@ try {
     const own = '01-LOW.md', { chapters: [{ file }] } = JSON.parse(await fs.readFile(list, 'utf8'));
     await rename(path.join(folder, file), path.join(folder, own));
     await fs.writeFile(list, (await fs.readFile(list, 'utf8')).replace(file, own));
-    fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && path.basename(to) !== own ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
-    try {
-      await save('Low!').catch((err) => assert.match(err.message, /locked by another program/)); // elsewhere it is another file, and nothing fails
-    } finally {
-      fs.rename = rename;
+    const busy = () => Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })), its = (p) => path.dirname(p) === folder && /^(?:\.case-.*)?01-low\.md$/i.test(path.basename(p));
+    const during = async (turn, work) => { fs.rename = (from, to) => (its(from) && turn(path.basename(from), path.basename(to))) || rename(from, to); try { return await work(); } finally { fs.rename = rename; } };
+    const chapter = async () => {
+      const { chapters: all } = JSON.parse(await fs.readFile(list, 'utf8')), there = (await fs.readdir(folder)).filter((n) => /low/i.test(n));
+      assert.equal(await fs.readFile(path.join(folder, all[0].file), 'utf8').catch(() => String(there)), 'High water.\n');
+      if (!apart) assert.deepEqual([all.length, there], [1, [all[0].file]]); // elsewhere your own file stays beside that of the draft
+      return all[0].file;
+    };
+    // Another program holds the file for good: it keeps its name, and you are told.
+    await during(busy, () => save('Low!')).catch((err) => assert.match(err.message, /locked by another program/));
+    const kept = await chapter();
+    if (!apart) assert.equal(kept, own);
+    // It lets go of it a moment later: then the file gets its name, and no other one on the way.
+    const seen = [];
+    await during((from, to) => (seen.push(to), seen.length < 5 && busy()), () => save('Low!'));
+    await chapter();
+    if (!apart) assert.deepEqual(seen, Array(5).fill('01-low.md'));
+    // On a disk where other capitals are no other name, it goes by way of a hidden one, and comes back when that fails.
+    if (!apart) {
+      await rename(path.join(folder, '01-low.md'), path.join(folder, own));
+      await fs.writeFile(list, (await fs.readFile(list, 'utf8')).replace('01-low.md', own));
+      const nothing = (from, to) => (from === own && to === '01-low.md' ? Promise.resolve() : null);
+      await assert.rejects(during((from, to) => nothing(from, to) || (from.startsWith('.case-') && to !== own && busy()), () => save('Low')), /locked by another program/);
+      assert.equal(await chapter(), own);
+      await during(nothing, () => save('Low'));
+      assert.equal(await chapter(), '01-low.md');
     }
-    const { chapters: [{ file: now }] } = JSON.parse(await fs.readFile(list, 'utf8'));
-    assert.equal(await fs.readFile(path.join(folder, now), 'utf8').catch(() => fs.readdir(folder).then(String)), 'High water.\n');
-    // Another program that reads it lets go of it a moment later: then it gets its name.
-    let held = 0;
-    fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && ++held < 5 ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
-    try {
-      await save('Low!');
-    } finally {
-      fs.rename = rename;
-    }
-    const { chapters } = await getDraft(dir, id).then((d) => d.manuscript || d);
-    assert.equal(chapters.length, 1);
-    assert.equal(await fs.readFile(path.join(folder, chapters[0].file), 'utf8'), 'High water.\n');
-    assert.deepEqual((await fs.readdir(folder)).filter((n) => n.startsWith('.case-')), []);
-    if (!apart) assert.deepEqual([held, chapters[0].file], [5, '01-low.md']);
   });
 
   if (apart) {
