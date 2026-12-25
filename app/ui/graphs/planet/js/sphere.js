@@ -203,7 +203,13 @@ export function analyse(W) {
   }
   for (const a of W.heads) for (const b of W.heads) if (a !== b && a.peak && b.peak && angle(a.top, b.top) < W.sig[2] * 1.5 && b.count < a.count) b.peak = false;
   W.massifs = [];
-  for (let c = 0; c < W.C; c++) { let top = W.headsOf[c][0]; for (const h of W.headsOf[c]) if (h.e > top.e) top = h; W.massifs.push({ c, top, name: W.g.clusters[c].name, count: W.size[c], dir: W.M[c], rho: W.rho[c] }); }
+  for (let c = 0; c < W.C; c++) {
+    const name = W.g.clusters[c].name, book = W.headsOf[c].find((h) => W.g.nodes[h.node].label === name);
+    let high = W.headsOf[c][0]; for (const h of W.headsOf[c]) if (h.e > high.e) high = h;
+    // where the land has the name of a book, its summit is that book, though a chapter of it may stand a little higher
+    if (book && !book.peak) { book.top = W.dir(book.node); book.e = eExact(W, book.top); book.peak = true; }
+    W.massifs.push({ c, top: book || high, book: !!book, several: W.headsOf[c].filter((h) => W.type[h.node] === 0).length > 1, high: high.e, name, count: W.size[c], dir: W.M[c], rho: W.rho[c] });
+  }
   // Ensure even tiny real-archive works (e.g. 3-node Phaedrus) stand cleanly above the sea as visible islands.
   if (W.massifs.length) {
     let minTop = Infinity;
@@ -214,7 +220,7 @@ export function analyse(W) {
   // the strata: hypsometric elevation strata so every continent shows crisp topographic relief
   const Sy = new Float32Array(W.C * NY);
   for (let c = 0; c < W.C; c++) {
-    const topE = W.massifs[c].top.e;
+    const topE = W.massifs[c].high;
     const eHi = Math.max(W.seaLevel + 0.14, topE * 0.65 + 0.35 * 1.02);
     for (let k = 0; k < NY; k++) {
       const frac = Math.pow((k + 1) / NY, 0.90);
