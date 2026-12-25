@@ -74,6 +74,11 @@ try {
     await page.keyboard.press('Enter'); await page.waitForFunction(() => /\/n\//.test(location.hash)); await page.goBack(); await page.waitForSelector('a.fp-row');
     await page.waitForSelector('.t-tied', { state: 'attached' }); await page.locator('a.fp-row', { hasText: 'Leads nowhere' }).focus(); await is('Mole,Quay'); assert.equal(await lit(), 'Mole,Quay');
   });
+  await runner.check('links that could not be had once are asked for again, and the note is not taken for one without any', async () => {
+    const ask = '**/api/notes/links?path=*Quay*', tied = () => page.waitForFunction(() => { const names = [...document.querySelectorAll('a.fp-row b')].map((b) => b.textContent); return [...document.querySelectorAll('[data-tie]')].some((p) => p.dataset.tie.split(' ').map((i) => names[i]).sort().join() === 'Mole,Quay'); });
+    await page.route(ask, (r) => r.abort()); await open('Harbour'); await page.waitForSelector('[data-head]', { state: 'attached' }); assert.ok(!(await drawn()).ties.includes('Mole – Quay'));
+    await page.unroute(ask); const lamp = path.join(notes, 'Harbour/Lamp.md'), before = fs.readFileSync(lamp, 'utf8'); fs.appendFileSync(lamp, 'Oil.\n'); await tied(); fs.writeFileSync(lamp, before);
+  });
   await runner.check('no tie lies on a word, and a narrow sheet has none', async () => {
     for (const width of [1920, 1280, 900]) {
       await page.setViewportSize({ width, height: 800 }); await open('Harbour');
