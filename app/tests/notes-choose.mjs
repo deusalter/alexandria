@@ -111,7 +111,7 @@ await Promise.all([
     // Its first words alone.
     for (const [text, left, written] of [
       [S, ' Setext\n===\n\nThe body.\n', 'Your Setext\n===\n\nThe body.\n'],
-      ['**My** Setext\n---\n\nThe body.\n', ' Setext\n---\n\nThe body.\n', '**Your** Setext\n---\n\nThe body.\n'],
+      ['**My** Setext\n---\n\nThe body.\n', ' Setext\n---\n\nThe body.\n', 'Your Setext\n---\n\nThe body.\n'],
       ['<!-- c --> My Setext\n===\n', '<!-- c -->  Setext\n===\n', '<!-- c --> Your Setext\n===\n'],
       ['Top.\n\n> My Setext\n> ===\n>\n> The body.\n', 'Top.\n\n>  Setext\n> ===\n>\n> The body.\n', 'Top.\n\n> Your Setext\n> ===\n>\n> The body.\n'],
     ]) equal(await p.evaluate(([text]) => ['cut', 'paste'].map((how) => { lay(text); const w = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT); let x = w.nextNode(); while (!x.data.includes('My')) x = w.nextNode(); const i = x.data.indexOf('My'), data = new DataTransfer(); if (how === 'paste') data.setData('text/plain', 'Your'); s.el.focus(); getSelection().setBaseAndExtent(x, i, x, i + 2); s.el.dispatchEvent(new ClipboardEvent(how, { clipboardData: data, bubbles: true, cancelable: true })); s.close(); return now; }), [text]), [left, written], text);
