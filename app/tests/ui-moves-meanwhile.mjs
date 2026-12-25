@@ -35,13 +35,15 @@ try {
       await p.evaluate(() => window.AX.toggleLight()); if (to === 'night') await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.mouse.click(x, y);
       assert.ok(await p.evaluate(() => !!document.documentElement.dataset.moves), 'it was over before the click'); await rests(p); const there = await p.evaluate(() => window.there); assert.ok(there, 'the click went to nobody'); assert.deepEqual([await p.getAttribute('[role=option][aria-selected=true]', 'id'), (await now())[1]], [there, to]);
     }
-    // A book is opened, and left again before its page has grown.
+    // A book is opened, and another place asked for in the same moment; then it is opened, and left again before its page has grown.
+    await p.evaluate(async (to) => { const { opens } = await import('/ui/js/mind/travel.js'); opens(document.querySelector('.shelf [role=option]'), () => window.AX.go(to)); window.AX.go('#human-memory'); }, `#reader/t-${work.id.slice(2)}-1`); await rests(p); assert.equal((await now())[0], 'human-memory'); await p.evaluate(() => window.AX.go('#library')); await p.waitForSelector('.shelf [role=option]'); await rests(p);
     await p.evaluate(async (to) => { const { opens } = await import('/ui/js/mind/travel.js'); opens(document.querySelector('.shelf [role=option]'), () => window.AX.go(to)); }, `#reader/t-${work.id.slice(2)}-1`); await p.waitForFunction(() => document.documentElement.dataset.surface === 'reader'); await p.evaluate(() => window.AX.go('#human-memory')); await rests(p); assert.equal((await now())[0], 'human-memory'); await p.context().close();
   });
 
   await runner.check('of a long private page nothing is left once it is over', async () => {
     const p = await open('#human-memory/n/Key.md'); await p.getByText(SECRET).first().waitFor(); await p.evaluate(() => { const s = [...document.querySelectorAll('#main *')].find((x) => x.scrollHeight > x.clientHeight + 400); if (s) s.scrollTop = 900; });
-    const shot = async () => { for (let was = '', now = (await p.screenshot()).toString('base64'); ; was = now, now = (await p.screenshot()).toString('base64')) if (was === now) return now; else await p.waitForTimeout(60); };
+    // Without the ornament, which Mordant paints a moment later, and the line that says which theme it is.
+    const take = async () => (await p.screenshot({ style: '#ornament, #toast { visibility: hidden !important; }' })).toString('base64'), shot = async () => { for (let was = '', now = await take(); ; was = now, now = await take()) if (was === now) return now; else await p.waitForTimeout(60); };
     for (const way of ['place', 'light and place', 'theme and place']) {
       await p.evaluate((way) => { if (way[0] === 'l') window.AX.toggleLight(); if (way[0] === 't') window.AX.commands.run('theme'); window.AX.go('#settings/look'); }, way); await p.waitForFunction(() => document.documentElement.dataset.surface === 'settings'); await rests(p);
       assert.ok(!(await p.evaluate(() => document.body.innerText)).includes(SECRET), way + ': its words are still in the page'); const after = await shot(); await p.evaluate(() => window.AX.render()); await rests(p); assert.equal(await shot() === after, true, way + ': something of it can be seen'); await p.evaluate(() => window.AX.go('#human-memory/n/Key.md')); await p.getByText(SECRET).first().waitFor(); await rests(p);

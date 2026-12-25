@@ -36,12 +36,12 @@ export function comes(...layers) {
     run.finished.catch(() => {}).then(() => { if (el._comes === run) el.classList.remove('comes'); });
   }
 }
-/** The page of a book you open grows out of the place where the book stands. */
+/** The page of a book you open grows out of the place where the book stands. If you ask for another place before it has begun, that is where you go. */
 export async function opens(book, change) {
   if (!book || graphHost.shown || !moves() || !seen(book)) return change();
   const r = book.getBoundingClientRect(), css = document.documentElement.style, px = (...all) => all.map(x => Math.round(x) + 'px').join(' ');
   css.setProperty('--book-at', px(r.left, r.top)); css.setProperty('--book-size', px(r.width, r.height)); css.setProperty('--book-mid', px(r.left + r.width / 2, r.top + r.height / 2));
-  return watched('book', change);
+  const from = location.hash; return watched('book', () => (location.hash === from ? change() : undefined));
 }
 
 let going = null;
