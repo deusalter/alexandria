@@ -136,8 +136,12 @@ kit.registerTheme({
       const day = kit.state.light === 'day';
       let books = [], chosen = null, lamp = null, soon = 0;
       function light() {
-        soon = 0;
-        const at = books.map(s => { const r = s.el.getBoundingClientRect(); return { s, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        soon = 0; if (!el.isConnected || !el.offsetWidth) return;
+        // Where each will stand: in one row the books glide to their places after this.
+        const glide = el.dataset.mode !== 'case' && !ctx.plate, at = books.map(s => {
+          const r = s.el.getBoundingClientRect(), to = glide && new DOMMatrix(s.el.style.transform), is = glide && new DOMMatrix(getComputedStyle(s.el).transform);
+          return { s, x: r.left + r.width / 2 + (glide ? to.e - is.e : 0), y: r.top + r.height / 2 + (glide ? to.f - is.f : 0) };
+        });
         const on = at.find(o => o.s.w.id === chosen), from = lamp || on || at[0]; if (!from) return;
         if (on && !ctx.plate) { lampAt = on; standLamp(); }
         for (const { s, x, y } of at) {
@@ -150,6 +154,7 @@ kit.registerTheme({
       const relight = () => { if (!soon) soon = requestAnimationFrame(light); };
       el.addEventListener('pointermove', e => { lamp = { x: e.clientX, y: e.clientY }; relight(); }, { passive: true });
       el.addEventListener('pointerleave', () => { lamp = null; relight(); });
+      el.addEventListener('scrollend', relight);
       kit.stand(el, ctx, {
         spine: { font: '420 "Literata"', track: .02 }, cover: { font: '400 "Cormorant Garamond"' }, air: 60,
         dress: (book, w) => { if (w.lastOpened && !ctx.plate && !w.id.startsWith('ms-')) book.append(kit.h('i', { class: 'luc-ember', style: { background: afterglow(w.lastOpened, day) } })); },

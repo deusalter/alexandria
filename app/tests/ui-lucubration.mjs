@@ -16,18 +16,20 @@ fs.rmSync(path.join(dir, 'notes', books[1] + '.jsonl'), { force: true });
 const other = JSON.parse(fs.readFileSync(meta(books[1]), 'utf8')).textIds[0];
 
 const srv = await startRealServer({ archiveDir: dir }), browser = await launchBrowser(), errors = [];
-const open = async (hash, light = 'night', width = 1280) => {
-  const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv);
+const open = async (hash, light = 'night', width = 1280, reducedMotion = 'reduce') => {
+  const c = await browser.newContext({ viewport: { width, height: 800 }, reducedMotion }); await authenticateContext(c, srv);
   const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=lucubration&light=${light}&nohint${hash}`); return p;
 };
 try {
   await Promise.all([
-    runner.check('the lamp of the Library stands before the chosen book, and goes with it', async () => {
-      const p = await open('#library'), before = () => p.waitForFunction(() => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; });
+    ...['reduce', 'no-preference'].map((motion) => runner.check(`the lamp of the Library stands before the chosen book, and goes with it (motion: ${motion})`, async () => {
+      const p = await open('#library', 'night', 1920, motion), before = () => p.waitForFunction(() => { const lamp = document.querySelector('.luc-lamp'), book = document.querySelector('.shelf [aria-selected=true]')?.getBoundingClientRect(); return lamp && book && Math.abs(new DOMMatrix(getComputedStyle(lamp).transform).e - book.left - book.width / 2) < 3; });
       await before(); const first = await p.locator('.shelf [aria-selected=true]').getAttribute('aria-label');
       await p.locator('.shelf').focus(); for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight');
-      await p.waitForFunction((was) => document.querySelector('.shelf [aria-selected=true]').getAttribute('aria-label') !== was, first); await before(); await p.context().close();
-    }),
+      await p.waitForFunction((was) => document.querySelector('.shelf [aria-selected=true]').getAttribute('aria-label') !== was, first); await before();
+      for (const key of ['Home', 'End']) { await p.keyboard.press(key); await p.waitForFunction(() => !document.getAnimations().some((a) => a.playState === 'running')); await before(); }
+      await p.context().close();
+    })),
     runner.check('an ember lies under the books you have opened, and under no other', async () => {
       const p = await open('#library'); await p.waitForSelector('.st-book .luc-ember', { state: 'attached' });
       const lit = await p.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); return [...document.querySelectorAll('.shelf .st-book')].map((b) => [b.dataset.id || b.id, !!b.querySelector('.luc-ember'), !!A.get((b.dataset.id || b.id).replace(/^.*?(?=w-|ms-)/, ''))?.lastOpened]); });
