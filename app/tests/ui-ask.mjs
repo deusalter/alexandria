@@ -1002,7 +1002,7 @@ try {
       { title: 'The Lamp', body: ['Ice lay on it.', 'At nine the lamp went out.</p><table><tr><td>Oil</td><td>two <em>jars</em></td></tr><tr><td>Wick</td><td>one</td></tr></table><p>No one came.'] },
       { title: 'The Tide', body: ['Then it was day, and the tide ran.', 'It was so. It was so. It was so.', 'It was so for a year.', 'He went home.'] },
     ];
-    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Weir.epub' }, body: createSampleEpub({ title: 'A Year at the Weir', author: 'Ada Wick', chapters }) });
+    const came = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Weir.epub' }, body: createSampleEpub({ title: 'A Year at the Weir', author: 'Ada Fenn', chapters }) });
     must(came.ok, 'the book did not come');
     await at('library');
     await page.waitForFunction(() => window.ALEXANDRIA?.works.some(w => w.title === 'A Year at the Weir'));

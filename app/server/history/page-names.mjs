@@ -99,7 +99,7 @@ const longDay = (day) => (/^\d{4}-\d{2}-\d{2}$/.test(day || '') ? new Date(`${da
 async function nameWithin(archiveDir, rel) {
   const file = path.posix.basename(rel).replace(/\.[^.]+$/, '');
   if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
-  if (/^memory\/(yours|her)\//.test(rel)) {
+  if (rel.startsWith('memory/yours/') || rel.startsWith('memory/her/')) {
     const [, day, slug] = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(file) || [];
     const { fm } = parseFrontMatter(await reader(path.resolve(archiveDir))(rel).then((t) => t.replace(/^\uFEFF/, ''), () => '')), title = word(fm.title);
     if (title) return longDay(title) || title;
