@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
-import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { brokenWords } from './narrow.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -32,6 +33,11 @@ try {
   put('Cut/space.md', 'The tides '.repeat(14) + 'turn.\n');
   put('Cut/run.md', '潮'.repeat(200) + '\n');
   put('Cut/whole.md', 'Out by noon\n');
+  put('Cut/said.md', 'The tide '.repeat(12) + 'is out. He said “Come down.” Then nobody spoke.\n');
+  put('Cut/comma.md', 'The tide '.repeat(14) + 'is so low, uncovering the bar.\n');
+  put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
+  put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
+  put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -61,7 +67,7 @@ try {
 
   await runner.check('how a note begins never stops inside a word', async () => {
     await at('/f/Cut');
-    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 6);
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 11);
     const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
     const whole = 'The tide '.repeat(15).trim();
     must((await says('word')) === whole + '…', await says('word'));
@@ -70,6 +76,11 @@ try {
     must((await says('space')) === 'The tides '.repeat(14).trim() + '…', await says('space'));
     must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
     must((await says('whole')) === 'Out by noon', await says('whole'));
+    must((await says('said')) === 'The tide '.repeat(12) + 'is out. He said “Come down.”', await says('said'));
+    must((await says('comma')) === 'The tide '.repeat(14) + 'is so low…', await says('comma'));
+    must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));
+    must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
+    must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
@@ -94,7 +105,7 @@ try {
     must((await page.textContent('.mg-to .mg-title')) === 'South wall', await page.textContent('.mg-to'));
     must((await page.textContent('.mg-to .mg-say')) === 'Warm by noon.', 'it does not say how that note begins');
     await page.waitForFunction(() => document.querySelector('.mg path'));
-    must(await level(), 'it is not level with its line');
+    await waitForCondition(level, 'it is not level with its line');
     await page.click('.sheet .md-block', { position: { x: 4, y: 8 } });
     await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Escape');
@@ -116,6 +127,16 @@ try {
     must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.ns');
+  });
+
+  await runner.check('in the smallest window a note and the daybook have room to be read', async () => {
+    await page.setViewportSize({ width: 600, height: 800 });
+    for (const [where, sel] of [['', '.nt-leaf .db'], ['/f/Garden', '.nt-leaf .fp'], ['/n/Garden/Diary.md', '.nt-leaf .ns']]) { // the note last: what follows goes on from it
+      await at(where); await page.waitForSelector(sel);
+      const wide = await page.locator('.nt-leaf').evaluate((el) => el.clientWidth), broken = await brokenWords(page, '.nts');
+      must(wide > 320 && !broken.length, `${sel}: ${wide} wide, ${broken.join(', ')}`);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
   });
 
   await runner.check('a new note has no file until it is written on, then takes its name and links', async () => {
@@ -153,7 +174,7 @@ try {
   await runner.check('a new name is followed by every link, and nothing else in those notes changes', async () => {
     await row('.nc-note', 'South wall').click();
     await open('Garden/South wall.md');
-    await page.click('.ns-title');
+    await page.click('textarea.ns-title'); // a note that is slow has its name there first, only to read
     await page.keyboard.press('Control+a');
     await page.keyboard.type('Sunny wall');
     await page.keyboard.press('Enter');
@@ -180,6 +201,32 @@ try {
     await page.click('.nc-foot >> text=Trash');
     await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
     await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+    // Another has its name by then: it stands beside that one, and you are told under what name.
+    const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
+    await post('/api/notes/trash', { path: 'Garden/Beds/Sunny wall.md' });
+    await post('/api/notes/file', { path: 'Garden/Beds/Sunny wall.md', content: 'Another wall.\n' });
+    await page.reload();
+    await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
+    await page.waitForSelector('#toast >> text=“Sunny wall” is back as “Sunny wall 2”.');
+    await waitForCondition(() => has('Garden/Beds/Sunny wall 2.md'), 'it did not come back beside the other');
+    must(read('Garden/Beds/Sunny wall.md') === 'Another wall.\n', 'the other was written over');
+  });
+
+  await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
+    await dressAll(page);
+    const broken = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js');
+      const { theme, light } = document.documentElement.dataset, out = [];
+      for (const id of themeOrder) {
+        wear(id, light);
+        const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
+        await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
+        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+      }
+      wear(theme, light);
+      return out;
+    });
+    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
@@ -331,17 +378,36 @@ try {
       const c = document.querySelector('.ns-page canvas');
       return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1;
     });
+    // A window too small to show any of it, and large again.
+    await page.evaluate(() => { document.querySelector('.ns-pdf').style.width = 0; });
+    await page.waitForFunction(() => !document.querySelector('.ns-pdf').clientWidth);
+    await page.waitForTimeout(300);
+    await page.evaluate(() => (document.querySelector('.ns-pdf').style.width = ''));
+    await page.waitForFunction(() => { const c = document.querySelector('.ns-page canvas'); return c && c.width >= Math.floor(c.parentElement.clientWidth) - 1; });
+    await inked(1);
     await page.setViewportSize({ width: 1280, height: 800 });
     must((await page.locator('.ns-page').count()) === count, 'pages are missing');
     await page.locator('.ns-page').last().scrollIntoViewIfNeeded();
     await inked(count);
     await page.waitForFunction(() => document.querySelectorAll('.ns-page canvas').length < 10);
+    // Files from elsewhere have names without a space.
+    put('Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf', pdf);
+    await at('/n/Garden/A_Survey_of_the_Northern_Shoals_between_the_Two_Lights_with_Soundings_Taken_at_Slack_Water_1899.pdf');
+    await page.waitForFunction(() => { const e = document.querySelector('.is-pdf .ns-title'); return e?.textContent.startsWith('A_Survey') && e.scrollWidth <= e.clientWidth; });
   });
 
   await runner.check('a file that is not plain text is never opened for writing', async () => {
     await at('/n/Garden/old.md');
     await page.waitForSelector('.nt-leaf .mind-empty');
     must((await page.locator('.nt-leaf .sheet').count()) === 0, 'it can be written on');
+  });
+
+  await runner.check('the name Obsidian gives a paragraph is not one of its words', async () => {
+    const said = await page.evaluate(async () => {
+      const { noteWords } = await import('/ui/js/mind/note-leaf.js');
+      return ['The pond froze. ^pond-1', '^pond-1\n\nThen it thawed.', 'Two ^mid words, 3^2'].map(x => noteWords(x).flat().map(w => w.textContent ?? w).join('').trim());
+    });
+    must(JSON.stringify(said) === JSON.stringify(['The pond froze.', 'Then it thawed.', 'Two ^mid words, 3^2']), JSON.stringify(said));
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

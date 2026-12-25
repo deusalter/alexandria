@@ -11,10 +11,12 @@ export const layoutMargins = P => P.lay?.();
 
 /** Asks the theme to draw around the page. */
 export function drawFurniture(P) {
-  P.furniture.innerHTML = '';
+  P.furniture.innerHTML = ''; P.onProgress = null;   // the last theme's marks went with it
   slot('furniture', P.furniture, { surface: state.route.surface, page: P, items: P.items, progress: P.progress, title: P.title, light: state.light });
 }
 
+/** All that a card in the margin says, also what it shows only once it is opened: two that say the same are the same. */
+export const said = (...words) => words.map(x => String(x ?? '').replace(/\s+/g, ' ').trim()).join('\n');
 /** An agent's words in the left margin: { kind, title, text, fullText, foot, inferred }. */
 export function agentGloss(agent, opts) {
   const gx = h('div', { class: 'gx', html: md(opts.text) });
@@ -40,6 +42,7 @@ export function agentGloss(agent, opts) {
     gx,
     toggle,
     opts.foot ? h('div', { class: 'gf label' }, opts.foot) : null);
+  el.says = said(agent, opts.title, opts.fullText || opts.text);
   return el;
 }
 

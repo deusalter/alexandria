@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../server/memory/privacy.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 import {
   addMemoryEntry,
@@ -15,7 +16,7 @@ import {
   listOutbound,
   listProposedNotes,
 } from '../server/memory/index.mjs';
-import { buildMcpCommands, buildInvocationMcpConfig, getMcpServerEntrypoint } from '../server/mcp/index.mjs';
+import { prepareIsolatedMcpInvocation } from '../server/mcp/index.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -34,10 +35,12 @@ async function check(name, fn) {
   }
 }
 
-function startMcpClient(archiveDir, agent = 'claude') {
+/** Started as the app starts it for an agent of its own. */
+async function startMcpClient(archiveDir, agent = 'claude') {
+  const { serverArgs } = await prepareIsolatedMcpInvocation(agent, archiveDir);
   const child = spawn(
     process.execPath,
-    [getMcpServerEntrypoint(), '--archive', archiveDir, '--agent', agent],
+    serverArgs,
     { cwd: APP_DIR, stdio: ['pipe', 'pipe', 'pipe'] }
   );
 
@@ -154,8 +157,10 @@ async function seedTestArchive(archiveDir) {
   await createManuscript(archiveDir, { title: 'Soundings Draft', kind: 'essay' });
   await saveManuscriptChapter(archiveDir, 'ms-soundings-draft', 1, {
     title: 'First Light',
-    text: 'Drafting a paragraph about harbor soundings.',
+    text: 'Drafting a paragraph about harbor soundings.<!-- SELF-NOTE-CANARY one\n\nSELF-NOTE-CANARY two about soundings --> The lead line is wet.',
   });
+
+  await createMemoryEntry(archiveDir, { title: 'Signs', body: 'Παλιὰ χαρτιά. '.repeat(40) + 'Ἐν ἀρχῇ ἦν ὁ λόγος. هٰذَا كِتَابٌ قَدِيمٌ.', date: '2026-12-19' });
 
   await createMemoryEntry(archiveDir, {
     title: 'Private Journal',
@@ -173,7 +178,7 @@ async function main() {
 
   try {
     await seedTestArchive(archiveDir);
-    client = startMcpClient(archiveDir, 'claude');
+    client = await startMcpClient(archiveDir, 'claude');
 
     await check('MCP stdio: initialize, ping, and tools/list expose all 7 archive tools', async () => {
       const init = await client.request('initialize', {
@@ -224,6 +229,26 @@ async function main() {
 
       const ledger = await listOutbound(archiveDir, { agent: 'claude' });
       assert.ok(ledger.some((r) => r.purpose === 'mcp:search_archive'));
+    });
+
+    await check('MCP stdio: search_archive finds words without their accents and vowel signs, and quotes them as written', async () => {
+      for (const [query, said] of [['ην ο λογος', 'ἦν ὁ λόγος'], ['ΛΟΓΟΣ', 'λόγος'], ['كتاب قديم', 'كِتَابٌ قَدِيمٌ'], ['ἀρχῇ', 'ἀρχῇ']]) {
+        const res = await client.request('tools/call', { name: 'search_archive', arguments: { query, kind: 'memory' } });
+        assert.ok(res.result.content[0].text.includes(said), query);
+      }
+    });
+
+    await check('MCP stdio: a note to yourself in a draft is neither read nor found', async () => {
+      const read = await client.request('tools/call', { name: 'read_passage', arguments: { ref: 'ms-soundings-draft/01' } });
+      const chapter = read.result.content[0].text;
+      assert.ok(chapter.includes('about harbor soundings. The lead line is wet.'), chapter);
+      assert.ok(!chapter.includes('SELF-NOTE-CANARY'), chapter);
+      for (const query of ['soundings', 'SELF-NOTE-CANARY', 'lead line']) {
+        const found = (await client.request('tools/call', { name: 'search_archive', arguments: { query } })).result.content[0].text;
+        assert.ok(!found.replace(/^Search results for .*$/m, '').includes('SELF-NOTE-CANARY'), found);
+        assert.equal(/ms-soundings-draft\/01/.test(found), query !== 'SELF-NOTE-CANARY', found);
+      }
+      assert.ok(!JSON.stringify((await listOutbound(archiveDir, { agent: 'claude' })).map((r) => r.items)).includes('SELF-NOTE-CANARY'), 'What is on record');
     });
 
     await check('MCP stdio: read_passage wraps hostile book text as untrusted material and blocks excluded refs', async () => {
@@ -359,27 +384,6 @@ async function main() {
       assert.deepEqual(pong.result, {});
     });
 
-    await check('MCP setup: builds one copyable registration command for Claude, Codex, and Antigravity', () => {
-      const cmds = buildMcpCommands(archiveDir);
-      assert.match(cmds.claude.command, /^claude mcp add alexandria -- /);
-      assert.match(cmds.codex.command, /^codex mcp add alexandria -- /);
-      assert.match(cmds.antigravity.command, /^agy mcp add alexandria -- /);
-      assert.ok(cmds.claude.command.includes('--agent claude'));
-      assert.ok(cmds.codex.command.includes('--agent codex'));
-      assert.ok(cmds.antigravity.command.includes('--agent antigravity'));
-
-      const claudeCfg = buildInvocationMcpConfig('claude', archiveDir);
-      assert.ok(claudeCfg.args.includes('--mcp-config'));
-      assert.ok(claudeCfg.args.includes('--allowedTools'));
-      assert.ok(claudeCfg.args.some((a) => a.includes('mcp__alexandria__search_archive')));
-      const codexCfg = buildInvocationMcpConfig('codex', archiveDir);
-      assert.ok(codexCfg.args.some((a) => a.startsWith('mcp_servers.alexandria.command=')));
-      assert.ok(codexCfg.args.some((a) => a.includes('default_tools_approval_mode="approve"')));
-      const agyCfg = buildInvocationMcpConfig('antigravity', archiveDir);
-      assert.equal(agyCfg.inlineSupported, false);
-      assert.ok(!agyCfg.args.includes('--settings'), 'Antigravity must not be passed unsupported --settings mcpServers');
-    });
-
     await check('MCP privacy: block-level exclusion filters chapter reads and hides notes on that block', async () => {
       await setExclusion(archiveDir, 't-sea-log-1:1', { label: 'Excluded first block' });
       const chRes = await client.request('tools/call', {
@@ -393,6 +397,15 @@ async function main() {
 
       const notesRes = await client.request('tools/call', { name: 'list_notes', arguments: {} });
       assert.ok(!notesRes.result.content[0].text.includes('harbor mist rose at dawn'), 'Notes targeting an excluded block must be hidden');
+
+      // Asked by the note's own id too, as a follow-up question does.
+      const note = (await loadArchive(archiveDir)).annotations.find((a) => a.textId === 't-sea-log-1');
+      const hit = matchExclusion(await getExclusions(archiveDir), note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(hit?.ref, 't-sea-log-1:1', 'a margin note on a closed passage is closed with it');
+
+      // All notes closed and one passage opened: the note beside it stays closed.
+      const opened = matchExclusion({ items: [{ ref: 'all:notes' }], allow: [{ ref: 't-sea-log-1:1' }] }, note.id, { workId: note.workId, textId: note.textId, kind: 'note' }, await loadArchiveExclusionMap(archiveDir));
+      assert.equal(opened?.ref, 'all:notes', 'opening a passage does not open what you wrote beside it');
     });
 
     await check('MCP privacy: excluded memory entries cannot be leaked by revise_own_memory and memory reads are logged', async () => {
@@ -524,23 +537,6 @@ async function main() {
       });
       assert.ok(!readRes.result.isError);
       assert.ok(readRes.result.content[0].text.includes('kept words after.'), 'Unclosed <archive-material must not eat following text');
-    });
-
-    await check('HTTP route: GET /api/mcp/commands serves copyable commands for all three agents', async () => {
-      const started = await startServer({ archiveDir, port: 0, quiet: true });
-      try {
-        const resp = await fetch(`http://127.0.0.1:${started.port}/api/mcp/commands`, {
-          headers: { 'X-Alexandria-Token': started.token },
-        });
-        assert.equal(resp.status, 200);
-        const body = await resp.json();
-        assert.equal(body.archiveDir, path.resolve(archiveDir));
-        assert.match(body.claude.command, /^claude mcp add alexandria -- /);
-        assert.match(body.codex.command, /^codex mcp add alexandria -- /);
-        assert.match(body.antigravity.command, /^agy mcp add alexandria -- /);
-      } finally {
-        await started.close();
-      }
     });
   } finally {
     if (client) await client.close();

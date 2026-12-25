@@ -402,12 +402,18 @@ function findIgnoredRanges(markdown) {
 /**
  * Find existing Markdown footnote definitions (`[^label]: ...`, including indented multi-paragraph
  * continuations), existing labels, and first body reference offset for each label so citations inside
- * user footnotes are processed in reading order rather than definition order.
+ * user footnotes are processed in reading order rather than definition order. What stands in a comment, in code
+ * or in an address is no footnote and refers to none.
  */
-function scanUserFootnotes(markdown) {
+function scanUserFootnotes(markdown, ignored = findIgnoredRanges(markdown)) {
+  let k = 0;
+  const from = (offset) => { // asked with growing offsets
+    while (k < ignored.length && ignored[k][1] <= offset) k += 1;
+    return k < ignored.length && ignored[k][0] <= offset;
+  };
   const existingLabels = new Set();
   const defRanges = []; // { label, start, end }
-  const firstRefOffset = new Map();
+  const refs = []; // { label, at }: every place that refers to a footnote
   const len = markdown.length;
 
   // Footnote definition blocks: `[^label]: ...` plus indented continuations (even after blank lines)
@@ -417,7 +423,7 @@ function scanUserFootnotes(markdown) {
     const nextPos = lineEnd === -1 ? len : lineEnd + 1;
     const line = markdown.slice(pos, lineEnd === -1 ? len : lineEnd);
     const defMatch = /^\s{0,3}\[\^([^\s\]]+)\]:/.exec(line);
-    if (defMatch) {
+    if (defMatch && !from(pos)) {
       const label = defMatch[1];
       existingLabels.add(label);
       let endPos = nextPos;
@@ -470,18 +476,38 @@ function scanUserFootnotes(markdown) {
   // Find all [^label] references outside definition headers
   const refRe = /\[\^([^\s\]\r\n]+)\]/g;
   let m;
+  k = 0;
   while ((m = refRe.exec(markdown)) !== null) {
     const label = m[1];
-    existingLabels.add(label);
+    existingLabels.add(label); // a new footnote never takes a name that is written anywhere
+    if (from(m.index)) continue;
     const afterChar = markdown[m.index + m[0].length];
     const lineStart = markdown.lastIndexOf('\n', m.index - 1) + 1;
-    const isDefHeader = afterChar === ':' && /^\s{0,3}$/.test(markdown.slice(lineStart, m.index));
-    if (!isDefHeader && !firstRefOffset.has(label)) {
-      firstRefOffset.set(label, m.index);
-    }
+    const isDefHeader = afterChar === ':' && /^(?:\s{0,3}>[ \t]?|\s*(?:[-*+]|\d{1,9}[.)])[ \t]+)*\s{0,3}$/.test(markdown.slice(lineStart, m.index));
+    if (!isDefHeader) refs.push({ label, at: m.index });
   }
 
-  return { existingLabels, defRanges, firstRefOffset };
+  return { existingLabels, defRanges, refs };
+}
+
+/**
+ * Where each footnote is read: { host, at, fold }. One referred to only from inside another is printed in that one, after
+ * its own words (`fold` counts them), as foldNestedNotes does for export. `own` has the footnotes with a number of their own.
+ */
+function readFootnotes({ defRanges, refs }) {
+  const own = new Map(), inside = new Map(), read = new Map();
+  for (const { label, at } of refs) {
+    const def = findContainingFootnoteDef(at, defRanges);
+    if (!def) { if (!own.has(label)) own.set(label, at); } else if (label !== def.label) inside.set(def.label, [...(inside.get(def.label) || []), label]);
+  }
+  for (const [host, at] of own) {
+    const all = [host];
+    for (let n = 0; n < all.length; n++) {
+      if (!read.has(all[n])) read.set(all[n], { host, at, fold: n });
+      for (const label of inside.get(all[n]) || []) if (!all.includes(label)) all.push(label);
+    }
+  }
+  return { own, read };
 }
 
 function findContainingFootnoteDef(offset, defRanges) {
@@ -494,20 +520,30 @@ function findContainingFootnoteDef(offset, defRanges) {
 /**
  * Order citation clusters in reading order: citations inside a user Markdown footnote (`[^label]: ...`,
  * including 1–3 space indented definitions and lazy wrapped continuation lines) are evaluated at the
- * position where `[^label]` is first referenced in the body text.
+ * position where `[^label]` is first referenced in the body text. A footnote nobody refers to is printed nowhere: what
+ * it cites comes last and is `unread`, so that no other note says "Ibid." of it. `prints` says of a citation whether it
+ * becomes a note at all: only then it has a number.
  */
-export function orderClustersInReadingOrder(markdown, clusters) {
+export function orderClustersInReadingOrder(markdown, clusters, { prints = () => true } = {}) {
   const text = String(markdown ?? '');
   const list = Array.isArray(clusters) ? clusters : [];
-  const { existingLabels, defRanges, firstRefOffset } = scanUserFootnotes(text);
+  const scanned = scanUserFootnotes(text), { existingLabels, defRanges } = scanned, { own, read } = readFootnotes(scanned);
   const ordered = list.map((cluster) => {
     const fnDef = findContainingFootnoteDef(cluster.start, defRanges);
-    const refPos = fnDef && firstRefOffset.has(fnDef.label) ? firstRefOffset.get(fnDef.label) : cluster.start;
+    const place = fnDef && read.get(fnDef.label), unread = Boolean(fnDef) && !place;
+    const refPos = !fnDef ? cluster.start : unread ? Infinity : place.at;
     const subOrder = fnDef ? (cluster.start - fnDef.start) : 0;
-    return { cluster, fnDef, inFootnote: Boolean(fnDef), readingPos: refPos, subOrder };
+    return { cluster, fnDef, inFootnote: Boolean(fnDef), unread, readingPos: refPos, fold: place?.fold || 0, subOrder };
   });
-  ordered.sort((a, b) => a.readingPos - b.readingPos || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
-  return { existingLabels, defRanges, firstRefOffset, ordered };
+  ordered.sort((a, b) => a.unread - b.unread || (a.unread ? 0 : a.readingPos - b.readingPos) || a.fold - b.fold || a.subOrder - b.subOrder || a.cluster.start - b.cluster.start);
+  // The number each note has in the chapter where citations print as notes: your own footnotes count with them.
+  const places = [...own].map(([label, pos]) => ({ pos, label }));
+  for (const entry of ordered) if (!entry.inFootnote && prints(entry.cluster)) places.push({ pos: entry.readingPos, entry });
+  places.sort((a, b) => a.pos - b.pos);
+  const ofLabel = new Map();
+  places.forEach(({ label, entry }, i) => { if (entry) entry.noteInChapter = i + 1; else ofLabel.set(label, i + 1); });
+  for (const entry of ordered) if (entry.inFootnote) entry.noteInChapter = ofLabel.get(read.get(entry.fnDef.label)?.host) ?? null;
+  return { existingLabels, defRanges, ordered, noteCount: places.length };
 }
 
 /**
@@ -626,8 +662,10 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
             let suffix = '';
 
             const afterSlice = text.slice(endPos, Math.min(len, endPos + 160));
-            const locBracket = /^(\s*)\[([^\[\]\n]+)\]/.exec(afterSlice);
-            if (locBracket && afterSlice[locBracket[0].length] !== '(') {
+            // The place in the work, "@key [274b]". A footnote "[^4]" or another citation "[@other]" behind the name is
+            // its own, and so is a bracket that begins the next paragraph.
+            const locBracket = /^([ \t]*(?:\r?\n[ \t]*)?)\[([^\[\]\n]+)\]/.exec(afterSlice);
+            if (locBracket && !/^\s*\^|(?:^|[^\p{L}\p{M}\p{N}_.])@[\p{L}\p{N}_{]/u.test(locBracket[2]) && afterSlice[locBracket[0].length] !== '(') {
               const parsedLoc = parseLocatorAndSuffix(locBracket[2]);
               locator = parsedLoc.locator;
               label = parsedLoc.label;
@@ -703,6 +741,8 @@ export function renderManuscriptCitationsSync(
     localeXml = null,
     firstNote = 1,
     priorClusters = [],
+    notesBefore = null, // how many notes come before this text where they are numbered through; else each chapter begins again
+    onlyKnown = false, // where a citation nobody can resolve stays as it is written, and is no note
     allManuscriptCitedIds = null,
     bibCacheScope = null,
   } = {}
@@ -772,15 +812,12 @@ export function renderManuscriptCitationsSync(
   });
 
   // Replay prior chapter citation history so subsequent / ibid / first-reference-note-number state carries across chapters
-  let priorNoteNum = 1;
-  for (const pc of priorClusters) {
-    const nNum = pc.inFootnote ? null : priorNoteNum++;
-    processor.recordClusterHistory(pc.items || [], { noteNumber: nNum });
-  }
+  for (const pc of priorClusters) processor.recordClusterHistory(pc.items || [], { noteNumber: notesBefore == null ? null : pc.noteNumber });
+  if (notesBefore == null) processor.startChapter();
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
-  const { existingLabels, ordered: clustersWithReadingOrder } = orderClustersInReadingOrder(text, parsedClusters);
+  const { existingLabels, ordered: clustersWithReadingOrder } = orderClustersInReadingOrder(text, parsedClusters, onlyKnown ? { prints: (c) => c.items.some((it) => sourceMap.has(it.key)) } : {});
   const useCitePrefix = existingLabels.size > 0;
 
   const renderedByIndex = new Array(parsedClusters.length);
@@ -788,7 +825,7 @@ export function renderManuscriptCitationsSync(
   const generatedNoteDefs = [];
   let noteCounter = startNote;
 
-  for (const { cluster, fnDef } of clustersWithReadingOrder) {
+  for (const { cluster, fnDef, unread, noteInChapter } of clustersWithReadingOrder) {
     const itemsWithStatus = cluster.items.map((it) => {
       const src = sourceMap.get(it.key);
       const missing = !src;
@@ -797,10 +834,10 @@ export function renderManuscriptCitationsSync(
     });
 
     const inUserFootnote = Boolean(fnDef);
-    const assignedNoteNumber = isNoteStyle && !inUserFootnote ? noteCounter : null;
     const formatted = processor.formatCitationCluster(itemsWithStatus, {
       inText: cluster.inText,
-      noteNumber: assignedNoteNumber,
+      noteNumber: noteInChapter == null ? null : noteInChapter + (notesBefore || 0),
+      unread,
     });
 
     if (isNoteStyle) {
@@ -1175,7 +1212,8 @@ export async function collectPriorChapterState(archiveDir, manuscriptId, chapter
     for (const k of parsed.citedKeys) allManuscriptCitedIds.add(k);
 
     if (targetIdx !== -1 && idx < targetIdx) {
-      for (const { cluster, inFootnote } of parsed.ordered) {
+      for (const { cluster, inFootnote, unread } of parsed.ordered) {
+        if (unread) continue;
         priorClusters.push({ ...cluster, inFootnote });
         if (!inFootnote) noteOffset += 1;
       }

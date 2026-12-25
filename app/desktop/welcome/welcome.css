@@ -189,7 +189,7 @@ html.desktop-mac .sheet {
   display: flex;
   align-items: flex-start;
   gap: var(--s-3);
-  margin-top: var(--s-4);
+  margin: var(--s-4) calc(var(--s-2) * -1) 0; /* the box stands on the line of the folder and the button */
   padding: var(--s-3) var(--s-2);
   min-height: var(--row-h);
   cursor: pointer;
@@ -207,7 +207,7 @@ html.desktop-mac .sheet {
 .starter-check {
   width: 18px;
   height: 18px;
-  margin-top: 3px;
+  margin: 3px 0 0;
   flex-shrink: 0;
   accent-color: var(--accent);
   cursor: pointer;

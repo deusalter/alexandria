@@ -1,30 +1,84 @@
 /* Adding books, papers and folders of them. The files wait in the archive's own queue, so you can go on reading,
    or close the window; what could not be added stays in a list until you have said what to do with it. */
-import { api, refresh } from './archive.js';
+import { A, api, refresh } from './archive.js';
+import { afterYou, emit, pressing } from './bus.js';
 import { h } from './dom.js';
+import { menuOpen, openMenu } from './menu.js';
 import { count, toast } from './pieces.js';
-import { redraw, replace } from './router.js';
+import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite'];
+const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
+/** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
+const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;
+async function belongs({ file }) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.lua')) return /^metadata\.[a-z0-9]+\.lua$/.test(name);
+  return name.endsWith('.json') ? file.slice(0, 65536).text().then(t => HIGHLIGHTS.test(t), () => false) : readable(name);
+}
+/** Marks come after the books they stand in, and Apple Books' names of its books after its marks. */
+const order = ({ file }) => (/^BKLibrary.*\.sqlite$/i.test(file.name) ? 2 : /\.(?:lua|json|mrexpt|calibre_\w+|sqlite|csv)$|clippings\.txt$/i.test(file.name) ? 1 : 0);
 const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
+const HTML_FILE_RE = /^(.+)\.(?:html?|xhtml)$/i;
+const SAVED_ASSETS_DIR_RE = /^(.+?)(?:_files|\.files|-dateien|_fichiers|_archivos|_arquivos|_bestanden|_pliki|_file)$/i;
+const isHtmlName = name => HTML_FILE_RE.test(name || '');
+const isSavedAssetsDir = (dirName, htmlStems) => {
+  if (!dirName || !htmlStems || !htmlStems.size) return false;
+  const m = SAVED_ASSETS_DIR_RE.exec(String(dirName).toLowerCase());
+  return Boolean(m && htmlStems.has(m[1]));
+};
+function withoutSavedPageFrames(files) {
+  const htmlByDir = new Map();
+  for (const file of files) {
+    const parts = (file.webkitRelativePath || file.name).split('/');
+    const m = HTML_FILE_RE.exec(parts[parts.length - 1]);
+    if (!m) continue;
+    const dirKey = parts.slice(0, -1).join('/').toLowerCase();
+    let stems = htmlByDir.get(dirKey);
+    if (!stems) htmlByDir.set(dirKey, (stems = new Set()));
+    stems.add(m[1].toLowerCase());
+  }
+  if (!htmlByDir.size) return files;
+  return files.filter(file => {
+    const parts = (file.webkitRelativePath || file.name).split('/');
+    if (!isHtmlName(parts[parts.length - 1])) return true;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const parentKey = parts.slice(0, i).join('/').toLowerCase();
+      if (isSavedAssetsDir(parts[i], htmlByDir.get(parentKey))) return false;
+    }
+    return true;
+  });
+}
 
 // ---------- the queue ----------
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
-let hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
+const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
+let hlSummary = noHighlights();
 let hlDirty = false;
+let away = [];            // [{ name, count, books }], the folders that are not there now, how many wait for each, and whether all are books
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 const tell = () => { if (line) line(); };
+const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
+/** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
+function named(name, most) { const all = [...name]; return `“${all.length > most ? all.slice(0, most - 13).join('').trimEnd() + '…' + all.slice(-12).join('').trimStart() : name}”`; }
+export const cannotBeFound = list => {
+  const n = list.reduce((sum, x) => sum + x.count, 0);
+  const where = list.length > 2 ? count(list.length, 'folder') : list.map(x => named(x.name, list.length > 1 ? 24 : 34)).join(' and ');
+  return `${where} cannot be found. ${count(n, list.every(x => x.books) ? 'book' : 'file')} ${n > 1 ? 'wait' : 'waits'} for ${list.length > 1 ? 'them' : 'it'}.`;
+};
+/** Said when nothing goes on until a disk is there again. */
+const awaited = () => (allAway() && allAway() >= waiting() ? cannotBeFound(away) : '');
+function hearAway(list) { const had = away.length; away = list || []; tell(); if (!had && !line && awaited()) toast(awaited(), 6000); }
 
 function hear(item) {
   if (over.has(item.id)) return;
@@ -34,12 +88,15 @@ function hear(item) {
       if (item.highlights) {
         hlSummary.files += 1;
         hlSummary.placed += Number(item.highlights.placed) || 0;
-        hlSummary.waiting += Number(item.highlights.waiting) || 0;
+        hlSummary.waiting = Math.max(0, hlSummary.waiting + (Number(item.highlights.waiting) || 0) - (Number(item.highlights.fromWaiting) || 0));
         hlSummary.duplicates += Number(item.highlights.duplicates) || 0;
+        for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
-        if (item.highlights.placed > 0) { hlDirty = true; soon(); }
+        if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
+        if (item.highlights.waiting > 0 || item.highlights.named > 0 || item.highlights.noted > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
+        if (item.marks) { again.moved += item.marks.moved; again.waiting += item.marks.waiting; again.works.push(item.work.id); }
       }
     }
   } else queue.set(item.id, item);
@@ -50,8 +107,9 @@ function listen() {
   if (events) return;
   events = new AbortController();
   hearServer('/api/import/events', events, (kind, said) => {
-    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); settle(); }
+    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
     else if (kind === 'item') hear(said.item);
+    else if (kind === 'away') hearAway(said.away);
     else if (kind === 'removed') { queue.delete(said.id); tell(); settle(); }
   });
 }
@@ -61,13 +119,23 @@ let shown = 0, newly = true; // newly: the next that comes is taken in hand, the
 async function show() {
   clearTimeout(fresh); fresh = 0;
   if (shown === added.length && !hlDirty) return;
-  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
+  const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
-  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
+  await bring(first);
+}
+/** Draws the shelf with what has come. first: the book that is taken in hand, if one is. */
+export async function bring(first) {
+  const from = state.route.arg, leaves = first && state.route.surface === 'library' && state.route.arg && !/details$|^calibre$/.test(state.route.arg); // to the book that came; a choice you are in the middle of stays
+  if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (leaves) replace('#library/' + first); }
+  // A menu that is open, or a press that is not over, is let finish. What you chose may have drawn the shelf by then, with the books that came.
+  const page = document.querySelector('#main .page');
+  while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
+  if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
+  if (document.activeElement?.classList.contains('adding-url-in')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
-  // What you were on is drawn again too: stay on the same word.
-  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead [aria-label^="Which books"]', '.lib-lead [aria-label^="Order"]'].find(x => on?.matches(x));
+  // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
   redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 function highlightsLine(h) {
@@ -79,8 +147,20 @@ function highlightsLine(h) {
       ? (h.waiting === 1 ? '1 waits for its book.' : `${h.waiting.toLocaleString()} wait for their book.`)
       : (h.waiting === 1 ? '1 highlight waits for its book.' : `${h.waiting.toLocaleString()} highlights wait for their book.`));
   }
-  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : 'No highlights found in that file.';
+  if (h.noted > 0) parts.push(h.noted === 1 ? '1 highlight has your note now.' : `${h.noted.toLocaleString()} highlights have your notes now.`);
+  if (!parts.length && h.named > 0) return h.named === 1 ? '1 waiting highlight has its book’s name now.' : `${h.named.toLocaleString()} waiting highlights have their book’s name now.`;
+  if (!parts.length && h.names > 0) return `The ${h.names === 1 ? 'name of 1 book is' : `names of ${h.names.toLocaleString()} books are`} kept for your highlights.`;
+  if (!parts.length) return h.duplicates > 0 ? 'Those highlights are already here.' : h.removed > 0 ? 'You removed those highlights.' : 'No highlights found in that file.';
   return parts.join(' ');
+}
+let again = { moved: 0, waiting: 0, works: [] }; // your marks, on books that were read in again
+const marksLine = m => [m.moved && `${count(m.moved, 'mark')} moved to ${m.moved === 1 ? 'its' : 'their'} words.`, m.waiting && (m.waiting === 1 ? '1 mark waits for its place.' : `${count(m.waiting, 'mark')} wait for their place.`)].filter(Boolean).join(' ');
+/** Your marks on these books go back to where they were ('back'), or to their words once more ('on'). */
+export async function marksGo(works, go) {
+  try {
+    for (const id of works) await api('POST', `/api/works/${encodeURIComponent(id)}/marks`, { go });
+    await refresh(); if (state.route.surface === 'library') redraw(); if (go === 'back') toast('Where they were.', 12000, { label: 'Undo', run: () => marksGo(works, 'on') });
+  } catch (e) { toast(e.message, 6000); }
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -89,13 +169,15 @@ function settle() {
   closing = setTimeout(async () => {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
-    await show();
-    const n = added.length, left = asked().length;
-    const hlNote = highlightsLine(hlSummary);
-    added = []; shown = 0;
-    hlSummary = { files: 0, placed: 0, waiting: 0, duplicates: 0, works: new Set() };
-    const msg = [(!line && n) ? `${count(n, 'book')} added.` : '', hlNote, (!line && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
-    if (msg) toast(msg, 6000);
+    // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
+    const there = !!line, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    added = []; shown = 0; again = { moved: 0, waiting: 0, works: [] };
+    hlSummary = noHighlights();
+    await drawn;
+    const elsewhere = !there && !line, left = asked().length;
+    const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
+    const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
+    if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
     tell();
   }, 200);
 }
@@ -122,39 +204,161 @@ export function add(files) {
   stopped = false; sending.push(...files); tell(); send();
   if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
 }
-function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true }).catch(e => toast(e.message)); tell(); }
+export async function addUrl(rawUrl) {
+  let url = String(rawUrl || '').trim();
+  if (!url) return;
+  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!waiting()) newly = true;
+  stopped = false;
+  listen();
+  try {
+    const { item } = await api('POST', '/api/import/url', { url });
+    if (item && !queue.has(item.id)) hear(item);
+  } catch (e) {
+    queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: url, state: 'failed', error: e.message, url });
+    tell();
+    settle();
+  }
+}
+function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
+  if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
     tell(); await api('POST', '/api/import/' + item.id, { action });
-  } catch (e) { over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
+    // What was heard meanwhile may be older than this answer, or newer: the queue is asked how it stands now.
+    if (action !== 'dismiss') { clearTimeout(closing); events?.abort(); events = null; listen(); }
+  } catch (e) {
+    if (action !== 'dismiss' && over.has(item.id)) return; // you have let it go meanwhile
+    over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle();
+  }
 }
 /** What was left when the window closed goes on, or is still asked. */
-export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
+export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
-const asks = folder => {
-  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: KINDS.join(',') }),
-    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden)).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
+const asks = (folder, kinds = KINDS) => {
+  const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: kinds.join(',') }),
+    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(withoutSavedPageFrames(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden))).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
 const one = asks(false), many = asks(true);
-export const chooseFiles = () => one.click(), chooseFolder = () => many.click();
-function fromFolder(all) {
-  const good = all.filter(x => readable(x.file.name));
+export const chooseFiles = () => one.click();
+
+/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
+export function addFrom(onUrl) {
+  let ask = null; // one for each kind of file a reader gives out
+  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
+  const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
+  const open = () => openMenu(word, [
+    { label: 'A folder', act: () => many.click() },
+    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
+    { label: 'A web page', act: () => onUrl(word) },
+  ], { label: 'Add from' });
+  word.addEventListener('click', open);
+  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
+  return word;
+}
+/** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */
+export const lost = () => A.annotations.filter(a => a.waits && A.get(a.workId));
+export const waitsFor = () => (lost().length && lost().length >= howMany.last ? 'Waiting for their place' : 'Waiting for their book');
+/** How many highlights wait, for their book or their place in it: the last that is known, and told(n) once the server has said. */
+export function howMany(told) {
+  api('GET', '/api/import/highlights/waiting').then(got => told(howMany.last = got.total + lost().length)).catch(() => {});
+  return howMany.last || 0;
+}
+
+let open = false, closeUrl = null;
+/** One line to write a web address in (like Find: no box, no dialogue). Enter adds it, Esc closes it. */
+export function urlLine(onToggle) {
+  let opener = null;
+  const input = h('input', {
+    type: 'url',
+    class: 'adding-url-in',
+    'aria-label': 'Web page address',
+    placeholder: 'https://',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const el = h('div', { class: 'adding-url', hidden: true }, input);
+  const close = (refocus = true) => {
+    if (el.hidden) return;
+    el.hidden = true;
+    input.value = '';
+    onToggle?.(false);
+    if (refocus && opener?.isConnected) opener.focus({ preventScroll: true });
+  };
+  const openLine = (btn) => {
+    opener = btn || opener;
+    const wasHidden = el.hidden;
+    el.hidden = false;
+    input.value = '';
+    if (wasHidden) onToggle?.(true);
+    if (open) { open = false; tell(); }
+    input.focus({ preventScroll: true });
+  };
+  closeUrl = () => close(false);
+  input.addEventListener('paste', e => {
+    const pasted = (e.clipboardData?.getData('text/plain') || '').trim();
+    const whole = !input.value || (input.selectionStart === 0 && input.selectionEnd === input.value.length);
+    if (whole && /^https?:\/\/\S+$/i.test(pasted)) {
+      e.preventDefault();
+      input.value = pasted;
+      input.select();
+    }
+  });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); return; }
+    if (e.key === 'Enter') {
+      e.preventDefault(); e.stopPropagation();
+      const val = input.value.trim();
+      close(true);
+      if (val) addUrl(val);
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
+  });
+  return { el, open: openLine, close };
+}
+async function fromFolder(all) {
+  const good = [];
+  for (const x of all) if (await belongs(x)) good.push(x);
+  good.sort((a, b) => order(a) - order(b));
   if (good.length) add(good); else toast('There is nothing to read in that folder.');
 }
 /** Everything in a drop, folders opened. */
 async function dropped(items) {
   const out = [], files = [];
-  const walk = async (entry, into) => {
-    if (entry.isFile) { out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into }); return; }
+  const walk = async (entry, into, insideSavedAssets = false) => {
+    if (entry.isFile) {
+      if (insideSavedAssets && isHtmlName(entry.name)) return;
+      out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
+      return;
+    }
     const reader = entry.createReader();
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of part) if (!hidden(x.name)) await walk(x, into);
+    const kids = [];
+    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part);
+    const htmlStems = new Set();
+    for (const x of kids) {
+      if (!x.isFile || hidden(x.name)) continue;
+      const m = HTML_FILE_RE.exec(x.name);
+      if (m) htmlStems.add(m[1].toLowerCase());
+    }
+    for (const x of kids) {
+      if (hidden(x.name)) continue;
+      await walk(x, into, insideSavedAssets || (x.isDirectory && isSavedAssetsDir(x.name, htmlStems)));
+    }
   };
   const entries = [...items].filter(x => x.kind === 'file').map(x => { const e = x.webkitGetAsEntry && x.webkitGetAsEntry(); if (!e) files.push(x.getAsFile()); return e; }).filter(Boolean); // all at once: they are gone after a pause
-  for (const e of entries) await walk(e, e.isDirectory ? e.name : '');
+  const topHtmlStems = new Set();
+  for (const e of entries) {
+    if (!e.isFile) continue;
+    const m = HTML_FILE_RE.exec(e.name);
+    if (m) topHtmlStems.add(m[1].toLowerCase());
+  }
+  for (const e of entries) await walk(e, e.isDirectory ? e.name : '', e.isDirectory && isSavedAssetsDir(e.name, topHtmlStems));
   return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory) };
 }
 /** Dropping files or folders anywhere on the place adds them. */
@@ -172,7 +376,6 @@ export function takeDrops(page) {
 }
 
 // ---------- the line above the shelf, and the list it opens to ----------
-let open = false;
 /** Stands where books are added. Empty while there is nothing to say. */
 export function addingLine() {
   const root = h('div', { class: 'adding' });
@@ -182,20 +385,32 @@ export function addingLine() {
   const rows = new Map(); // so that a row you are on stays when another changes
   const does = (item, label, action) => h('button', { type: 'button', class: 'word', onclick: () => act(item, action) }, label);
   function rowOf(item) {
-    const key = item.state + (item.error || ''), had = rows.get(item.id);
+    const changed = item.state === 'same' && item.sameReason === 'changed';
+    const title = changed ? (A.get(item.same)?.title || item.filename) : item.filename;
+    const said = changed
+      ? 'Changed since. Take the new one?'
+      : ({ waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error);
+    const key = item.state + '|' + (item.sameReason || '') + '|' + title + '|' + (item.error || ''), had = rows.get(item.id);
     if (had && had.key === key) return had.el;
     const el = h('div', { class: 'adding-row ' + item.state },
-      h('p', { class: 'adding-file' }, item.filename),
-      h('p', { class: 'adding-said' }, { waiting: 'Waiting', reading: 'Reading', same: 'You have this already.' }[item.state] || item.error),
-      item.state === 'same' ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both')) : item.state === 'failed' ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Try again', 'retry')) : null);
+      h('p', { class: 'adding-file' }, title),
+      h('p', { class: 'adding-said' }, said),
+      changed
+        ? h('div', null, does(item, 'Yes', 'replace'), does(item, 'No', 'dismiss'))
+        : item.state === 'same'
+          ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Replace', 'replace'), does(item, 'Keep both', 'keep-both'))
+          : item.state === 'failed'
+            ? h('div', null, does(item, 'Leave it', 'dismiss'), does(item, 'Try again', 'retry'))
+            : null);
     rows.set(item.id, { key, el }); return el;
   }
-  function turn(on) { open = on; draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
-  const away = e => { if (open && !root.contains(e.target)) turn(false); };
+  function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
+  const outside = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
     const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
-    word.textContent = left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
+    const gone = left ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
+    word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;
     if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
@@ -203,6 +418,6 @@ export function addingLine() {
     else if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
   }
   root.append(word, halt, list); line = draw; draw();
-  document.addEventListener('pointerdown', away, true);
-  return { el: root, leave: () => { document.removeEventListener('pointerdown', away, true); if (line === draw) line = null; } };
+  document.addEventListener('pointerdown', outside, true);
+  return { el: root, leave: () => { document.removeEventListener('pointerdown', outside, true); if (line === draw) line = null; } };
 }

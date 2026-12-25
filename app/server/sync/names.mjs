@@ -24,8 +24,13 @@ const GIT_TOOL_CONFLICT_RE = /^(.+?)(?:_(BACKUP|BASE|LOCAL|REMOTE)_(\d+)|\.(BASE
 const GIT_ORIG_RE = /^(.+)\.orig$/;
 // Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
 // Essay-winter, or Intro-Machine-Learning never match!).
-const ONEDRIVE_HOST_CONFLICT_RE =
-  /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16}|(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
+const ONEDRIVE_HOST_CONFLICT_RE = /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16})(\.[^.]+)?$/;
+// What Windows itself calls a computer. A name that somebody gave one (`Guide-LAPTOP-GAMING.md`) may be a title too,
+// so any other is ambiguous.
+const ONEDRIVE_WINDOWS_CONFLICT_RE = /^(.+?)-(DESKTOP-[A-Z0-9]{7}|LAPTOP-[A-Z0-9]{8}|WIN-[A-Z0-9]{11})(\.[^.]+)?$/;
+// The model of a Mac is also a word in titles (`Setup-iMac.md` beside `Setup.md`), so it is ambiguous.
+const ONEDRIVE_MAC_CONFLICT_RE =
+  /^(.+?)-((?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -103,7 +108,9 @@ export function detectCloudPlaceholder(fileName, stat = null) {
   return null;
 }
 
-function buildSiblingLookup(siblingNames) {
+/** The names beside a file, ready to be asked many times: `parseConflictFilename` takes it in place of a list. */
+export function buildSiblingLookup(siblingNames) {
+  if (siblingNames instanceof Map) return siblingNames;
   const map = new Map();
   if (!siblingNames) return map;
   for (const name of siblingNames) {
@@ -134,13 +141,32 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'notes' ||
     top === 'books' ||
     top === 'manuscripts' ||
-    norm === 'memory/yours' ||
     norm.startsWith('memory/agents') ||
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
     top === 'summons'
   );
+}
+
+/**
+ * The name a sync program's copy was made from, by its own name alone and whether or not that file is still
+ * there; null for any other name. For what must rather hold once too often, such as who may read a page.
+ */
+export function originalNameOf(fileName) {
+  const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
+  for (const [re, ext] of [
+    [SYNCTHING_CONFLICT_RE, 5],
+    [DROPBOX_CONFLICT_RE, 5],
+    [ALEXANDRIA_CONFLICT_RE, 5],
+    [GIT_TOOL_CONFLICT_RE, 6],
+    [ONEDRIVE_HOST_CONFLICT_RE, 3],
+    [ONEDRIVE_MAC_CONFLICT_RE, 3],
+  ]) {
+    const m = re.exec(base);
+    if (m) return `${m[1]}${m[ext] || ''}`;
+  }
+  return null;
 }
 
 /**
@@ -254,8 +280,9 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
   // are never mistaken for conflict copies.
   if (!siblingNames) return null;
 
-  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`, `<stem>-MacBook-Pro<ext>`
-  m = ONEDRIVE_HOST_CONFLICT_RE.exec(base);
+  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXXXXX<ext>`; any other computer's name, and a Mac's
+  // `<stem>-MacBook-Pro<ext>`, in structured archive directories only
+  m = ONEDRIVE_WINDOWS_CONFLICT_RE.exec(base) || (allowAmbiguous ? ONEDRIVE_HOST_CONFLICT_RE.exec(base) || ONEDRIVE_MAC_CONFLICT_RE.exec(base) : null);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
     const sib = findSibling(candidate);
@@ -266,7 +293,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
-        unambiguous: true,
+        unambiguous: ONEDRIVE_WINDOWS_CONFLICT_RE.test(base),
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
@@ -342,7 +369,7 @@ export function detectGitConflictMarkers(text) {
   if (typeof text !== 'string' || !text.includes('<<<<<<<') || !text.includes('>>>>>>>')) {
     return null;
   }
-  const normalized = text.replace(/\r\n/g, '\n');
+  const normalized = text.replace(/^\uFEFF(?=<{7})/, '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
   const oursOut = [];
   const theirsOut = [];
@@ -452,6 +479,9 @@ export function classifyArchiveFile(relPath) {
   if (top === 'manuscripts' && parts.length >= 3) {
     const msId = parts[1];
     const file = parts[2];
+    if (file.toLowerCase() === 'days' && rel.toLowerCase().endsWith('.jsonl')) {
+      return { domain: 'writing-days', isAppendOnlyJsonl: true, openRoute: `#studio/${msId}` };
+    }
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
@@ -479,7 +509,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -7,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import AdmZip from 'adm-zip';
 import { readJsonBody, readRawBody } from '../server/http.mjs';
 import { startServer } from '../server/index.mjs';
@@ -231,6 +233,25 @@ async function run() {
   try {
     srv = await bootServer(tmpArchive);
 
+    await check('--help prints the options and starts nothing', async () => {
+      for (const flag of ['--help', '-h']) {
+        // Were a server to start, this would not come back before the time runs out.
+        const { stdout } = await promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', flag], { timeout: 20000 });
+        assert.match(stdout, /--port[\s\S]*--archive/);
+        assert.doesNotMatch(stdout, /listening/);
+      }
+    });
+
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');
@@ -367,6 +388,22 @@ async function run() {
       await apiJson(srv, 'DELETE', `/api/annotations/${next.id}`);
     });
 
+    // A window sends a new note and is gone before the answer comes, and another window rewrites the note. What the first one
+    // left is sent again when a book is opened next.
+    await check('a note rewritten since its first save keeps its words when that save is sent again', async () => {
+      const body = { textId: annotation1.textId, block: annotation1.target, start: 0, end: 4, quote: 'Once', kind: 'note', key: 'w1 left behind' };
+      const post = async (note) => (await apiJson(srv, 'POST', '/api/annotations', { ...body, note })).json.annotation;
+      const first = await post('I think');
+      const { json } = await apiJson(srv, 'PATCH', `/api/annotations/${first.id}`, { note: 'Rewritten in the second window', rev: first.rev });
+      const mine = 'I think the tide had turned', again = await post(mine);
+      const notes = (await apiJson(srv, 'GET', '/api/corpus.json')).json.annotations;
+      assert.equal(notes.find((x) => x.id === first.id).note, 'Rewritten in the second window');
+      assert.notEqual(again.id, json.annotation.id, 'what was left behind is a note of its own');
+      assert.equal(notes.find((x) => x.id === again.id).note, mine);
+      assert.equal((await post(mine)).id, again.id, 'and that one is not made twice');
+      for (const x of [first, again]) await apiJson(srv, 'DELETE', `/api/annotations/${x.id}`);
+    });
+
     // 7. PATCH /api/annotations/:id
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');
@@ -417,6 +454,17 @@ async function run() {
       assert.ok(ids.includes(annotation2.id), 'Surviving annotation missing from JSONL');
     });
 
+    await check('a new mark never takes the number of a torn line', async () => {
+      const jsonlPath = path.join(tmpArchive, 'notes', `${importedWorkId}.jsonl`);
+      const before = await fs.readFile(jsonlPath, 'utf8');
+      const torn = '{"id":"a-941","note":"half of a ';
+      await fs.writeFile(jsonlPath, `${before.trimEnd()}\n${torn}\n`);
+      const made = await apiJson(srv, 'POST', '/api/annotations', { textId: importedTextId, block: 1, start: 0, end: blockQuote.length, quote: blockQuote, kind: 'mark', note: 'After the torn line.' });
+      assert.match(made.json?.annotation?.id, /^a-942-[0-9a-f]{8}$/);
+      assert.ok((await fs.readFile(jsonlPath, 'utf8')).includes(torn), 'the torn line is still there');
+      await fs.writeFile(jsonlPath, before);
+    });
+
     // 9. POST /api/manuscripts
     await check('POST /api/manuscripts creates manuscript', async () => {
       const { status, json, text } = await apiJson(srv, 'POST', '/api/manuscripts', {
@@ -461,6 +509,7 @@ async function run() {
         date: '2026-12-20',
         title: 'Winter Tide',
         body: memoryBody,
+        links: ['t-one: "two", three', 'w-three'],
       });
       assert.ok(status === 200 || status === 201, `Expected 200/201, got ${status}: ${text}`);
       assert.ok(json?.entry?.id?.startsWith('h-2026-12-20'), 'Unexpected memory entry id');
@@ -472,6 +521,7 @@ async function run() {
       assert.ok(await fileExists(memPath), 'Memory .md file missing on disk');
       const diskText = await fs.readFile(memPath, 'utf8');
       assert.ok(diskText.includes(memoryBody), 'Memory body not stored verbatim on disk');
+      assert.ok(diskText.includes('\nlinks:\n  - "t-one: \\"two\\", three"\n  - "w-three"\n'), 'What it links to is not in its file');
     });
 
     // 12. PUT /api/state and GET /api/state
@@ -518,6 +568,19 @@ async function run() {
       assert.equal(typeof rawState._rev?.theme?.at, 'number');
       assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
       assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // A list several windows change: what was put in and taken out counts by its time, however late or often it comes.
+      const did = async (...d) => { const r = await apiJson(srv, 'PUT', '/api/state', { key: 'bookmarks.w-x', did: d }); return r.status === 200 ? r.json.state['bookmarks.w-x'].map((x) => x.at).join('') : r.status; };
+      const s = baseSeq + 20, [a, b, c] = ['a', 'b', 'c'].map((at) => ({ at }));
+      assert.equal(await did({ s, put: a }, { s: s + 1, put: b }), 'ab');
+      assert.equal(await did({ s: s + 3, out: a }), 'b');
+      assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
+      assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
+      assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      assert.equal(await did({ s: 5, put: { at: 'd' } }), 'bcad', 'One that waited for months is not lost');
+      for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
+      assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
+      assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');
 
       // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
       const statePath = path.join(tmpArchive, 'state.json');
@@ -623,6 +686,30 @@ async function run() {
         closesMidBody.emit('data', Buffer.from('{"partial":'));
         closesMidBody.emit('close');
         await assert.rejects(() => pending, (e) => e && e.statusCode === 400);
+      }
+
+      // All of it had arrived before the sender went: it is read, however late.
+      for (const [reader, saved] of [[readJsonBody, (b) => b.words], [readRawBody, (b) => JSON.parse(b).words]]) {
+        for (const leave of ['end', 'destroy']) {
+          let read;
+          const got = new Promise((resolve) => { read = resolve; });
+          const late = http.createServer(async (req, res) => {
+            while (!req.destroyed) await new Promise((r) => setTimeout(r, 5));
+            read(await reader(req).then(saved, (e) => e.message));
+            res.end();
+          });
+          await new Promise((r) => late.listen(0, '127.0.0.1', r));
+          const body = JSON.stringify({ words: 'the last line' });
+          const sock = net.connect(late.address().port, '127.0.0.1', () => sock.write(`PUT / HTTP/1.1\r\nHost: a\r\nContent-Length: ${body.length}\r\n\r\n${body}`, () => setTimeout(() => sock[leave](), 30)));
+          sock.on('error', () => {});
+          try {
+            assert.equal(await got, 'the last line', `${reader.name} after ${leave}()`);
+          } finally {
+            sock.destroy();
+            late.closeAllConnections();
+            late.close();
+          }
+        }
       }
 
       const statePath = path.join(tmpArchive, 'state.json');

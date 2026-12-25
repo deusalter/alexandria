@@ -12,6 +12,7 @@ import {
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
+  markUnsent,
 } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import {
@@ -30,6 +31,9 @@ export const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
 // CONTEST_ANSWER_AGENT_IDS below across every CLI marked isolated in agents/cli.mjs
 // (all run with useMcp: false and zero file or shell tools).
 export const JUDGE_AGENT_IDS = ['claude'];
+// Who may be asked while you write, the first that is there before the others. Only those that were measured, find as
+// well and stay as silent (docs/quality-eval/while-writing.md).
+export const WHILE_WRITING_AGENT_IDS = ['claude', 'antigravity'];
 export const CONTEST_ANSWER_AGENT_IDS = VALID_AGENT_IDS.filter((id) => getAgentIsolation(id).isolated);
 export const VALID_DISCOVERY_KINDS = [
   'echo',
@@ -70,6 +74,12 @@ export function assertIsolatedJudgeAgent(agentId) {
     );
     err.statusCode = 400;
     throw err;
+  }
+}
+
+function assertWhileWritingAgent(agentId) {
+  if (!WHILE_WRITING_AGENT_IDS.includes(agentId) || !getAgentIsolation(agentId).isolated) {
+    throw Object.assign(new Error(`Agent ${agentId} is not asked while you write. Use ${WHILE_WRITING_AGENT_IDS.join(' or ')}.`), { statusCode: 400 });
   }
 }
 
@@ -158,6 +168,8 @@ export function discoveryPrivacyCheckItems(discovery, { archive = null } = {}) {
     if (!w.startsWith('w-')) return false;
     const slug = w.slice(2);
     return specificRefs.some((sr) => {
+      // A text the archive knows says which book it is: t-foo-2-1 may be of w-foo-2.
+      if (textToWork.has(sr.split(/[:#]/)[0])) return false;
       if (!sr.startsWith(`t-${slug}-`)) return false;
       const tail = sr.split(/[:#]/)[0].slice(`t-${slug}-`.length);
       return /^(?:pre-)?\d+(?:-\d+)*$/.test(tail);
@@ -384,6 +396,9 @@ export async function runIsolatedAgentPrompt({
   onDelta = null,
   allowContestAgents = false,
   model = null,
+  typed = '',
+  outboundId = null,
+  whileWriting = false,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -392,20 +407,18 @@ export async function runIsolatedAgentPrompt({
     throw err;
   }
   const activeRunner = getConversationRunner();
-  if (!activeRunner) {
-    if (allowContestAgents) assertIsolatedContestAgent(agentId);
-    else assertIsolatedJudgeAgent(agentId);
-  }
-  if (signal?.aborted) {
-    const err = new Error('Discovery check cancelled.');
-    err.aborted = true;
-    throw err;
-  }
-
-  const resolvedBin = activeRunner ? null : (bin || await resolveInstalledJudgeBin(agentId));
-  if (!activeRunner && !resolvedBin) {
-    const err = new Error(`Agent ${agentId} is not installed.`);
-    err.statusCode = 503;
+  let resolvedBin = null;
+  try {
+    if (!activeRunner) {
+      if (allowContestAgents) assertIsolatedContestAgent(agentId);
+      else if (whileWriting) assertWhileWritingAgent(agentId);
+      else assertIsolatedJudgeAgent(agentId);
+    }
+    if (signal?.aborted) throw Object.assign(new Error('Discovery check cancelled.'), { aborted: true });
+    if (!activeRunner) resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
+    if (!activeRunner && !resolvedBin) throw Object.assign(new Error(`Agent ${agentId} is not installed.`), { statusCode: 503 });
+  } catch (err) {
+    if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
     throw err;
   }
 
@@ -413,13 +426,16 @@ export async function runIsolatedAgentPrompt({
     const out = await streamAgentReply({
       agent: agentId,
       prompt,
+      typed,
       archiveDir,
       signal,
       onDelta,
       useMcp: false,
       timeoutMs,
+      outboundId,
       bin: resolvedBin,
       model,
+      quick: whileWriting,
     });
     return String(out || '').trim();
   } catch (err) {
@@ -1063,10 +1079,11 @@ export function validateJudgementOutput(parsed, candidate, archive, {
   return { accepted: true, malformed: false, discovery, reason: null };
 }
 
-async function invokeAgentWithAudit({
+export async function invokeAgentWithAudit({
   archiveDir,
   agentId,
   purpose,
+  place = 'discoveries',
   items,
   prompt,
   runner,
@@ -1075,6 +1092,7 @@ async function invokeAgentWithAudit({
   runnerMeta,
   onDelta = null,
   allowContestAgents = false,
+  typed = '',
 }) {
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
@@ -1110,7 +1128,7 @@ async function invokeAgentWithAudit({
       const rec = await recordOutbound(archiveDir, {
         agent: agentId,
         purpose,
-        place: 'discoveries',
+        place,
         items,
         excluded: [],
         promptChars: prompt.length,
@@ -1136,6 +1154,8 @@ async function invokeAgentWithAudit({
         useMcp: false,
         timeoutMs,
         runner: globalRunner,
+        outboundId,
+        typed,
       });
     } else {
       raw = await runIsolatedAgentPrompt({
@@ -1147,6 +1167,8 @@ async function invokeAgentWithAudit({
         bin: preResolvedBin,
         onDelta,
         allowContestAgents,
+        typed,
+        outboundId,
       });
     }
   } catch (err) {
@@ -1440,6 +1462,7 @@ export async function answerContestedDiscovery(
     agentId,
     purpose: 'discovery-contest-answer',
     prompt: built.prompt,
+    typed: verbatimObjection || '',
     runner,
     signal,
     timeoutMs,

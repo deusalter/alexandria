@@ -577,6 +577,7 @@ export async function readManifest(archiveDir) {
       } else if (rec.type === 'vaultMeta') {
         if (typeof rec.vaultPath === 'string') ve.vaultPath = rec.vaultPath;
         if (Array.isArray(rec.folderConfigs)) ve.folderConfigs = rec.folderConfigs;
+        if (rec.closedToCome === true) ve.closedToCome = true;
       }
     }
   }
@@ -835,7 +836,8 @@ export async function pickConflictSiblingPath(destAbs, dateStr = todayIso()) {
 
   let n = 2;
   while (true) {
-    candidate = path.join(dir, `${stem} (from Obsidian ${dateStr}) ${n}${ext}`);
+    // Inside the brackets: a name that ends in " 2" looks like a copy made by iCloud.
+    candidate = path.join(dir, `${stem} (from Obsidian ${dateStr}, ${n})${ext}`);
     if (!(await statIfExists(candidate))) return candidate;
     n += 1;
   }

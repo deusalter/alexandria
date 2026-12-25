@@ -1,28 +1,16 @@
-/* Settings, Agents: what one may be asked while you write, what they may read, what was sent to them, and the command that lets each read the archive. */
+/* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, date } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, pick, roam, toast } from '../pieces.js';
+import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
-import { keyLabel } from '../commands.js';
-import { ASKS, setWhileWriting, whileWriting } from '../while-writing.js';
+import * as looks from '../discoveries-yes.js';
+import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
+import { about, steps, visits } from './agents-visits.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
-
-// ---------- the command ----------
-/** The command an agent is given once, to read the archive from its own window. */
-export function command(text) {
-  const code = h('code', { class: 'see-command', title: text }, text);
-  const copy = word('Copy', () => {
-    // The desktop window grants no page the clipboard, but lets what is selected be copied.
-    getSelection().selectAllChildren(code);
-    const done = document.execCommand('copy');
-    if (!done) { toast(`It is selected. Press ${keyLabel('Ctrl C')}.`); return; }
-    getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
-  });
-  return h('div', { class: 'see-connect' }, code, copy);
-}
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';
@@ -50,7 +38,9 @@ function over(ref) {
 function reader(rules) {
   const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
   const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
-  return { may: ref => first([ref, ...over(ref)]), mayAbove: ref => first(over(ref)) };
+  const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
+  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
@@ -65,13 +55,15 @@ function named(ref, label, vaults) {
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
   return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
 }
-const LIMIT = 12;
+const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
-export function mayRead(host) {
+/** changed: called when something was made private, or opened. */
+export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
-  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'aria-label': 'Find a book, a folder or a note', oninput: () => draw() });
+  const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
-  let rules = null, vaults = new Set(), files = null, all = false;
+  let rules = null, vaults = new Set(), files = null;
+  const upTo = { all: LIMIT, found: LIMIT };
   const turned = new Set(); // what you changed here stays in the list, to be changed back
 
   const take = async () => { rules = await api('GET', '/api/privacy/exclusions'); };
@@ -83,7 +75,7 @@ export function mayRead(host) {
   }).catch(e => { files = null; toast(e.message); return []; }));
 
   let line = Promise.resolve(); // one after the other, in the order you chose them
-  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw)); };
+  const set = (x, may) => { turned.add(low(x.ref)); return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(draw).then(changed)); };
   async function put({ ref, name }, may) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
@@ -103,7 +95,7 @@ export function mayRead(host) {
     const chosen = choice(x.name, [['no', 'Private'], ['yes', 'Agents may read']], may ? 'yes' : 'no', id => {
       if ((id === 'yes') === !!chosen._may) return;
       chosen._may = id === 'yes'; markChoice(chosen, id); set(x, id === 'yes');
-    });
+    }, () => {}); // arrows only move along it: what agents may read is pressed, never passed over
     chosen._may = may;
     return h('div', { class: 'see-row', 'data-ref': x.ref }, h('div', { class: 'see-what' }, h('span', { class: 'see-name' }, x.name), x.under ? h('span', { class: 'see-under' }, x.under) : null), chosen);
   }
@@ -111,7 +103,7 @@ export function mayRead(host) {
   async function draw() {
     if (!rules) return;
     const mine = ++turn, words = find.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const said = new Map([...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
+    const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
       const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
@@ -128,16 +120,22 @@ export function mayRead(host) {
       refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
     }
     for (const x of refs) known.set(low(x.ref), x.ref);
-    const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.dataset.id];
-    const some = all && !words.length ? refs : refs.slice(0, LIMIT);
+    const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.matches('.see-row')];
+    // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
+    const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
+    const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
     list.replaceChildren(...some.map(x => row(x, is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
-      ...(!words.length && refs.length > some.length ? [word(`All ${refs.length}`, () => { all = true; draw(); })] : []));
-    if (held) [...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0])?.querySelector('[aria-checked=true]')?.focus({ preventScroll: true });
+      ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
+    if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
+  return on('elsewhere', ({ changes, own }) => {
+    if (!own && (!changes || changes.some(c => c.kind === 'rules'))) line = line.then(take).then(draw).catch(e => console.error(e));
+  });
 }
 
 // ---------- while you write ----------
@@ -146,16 +144,45 @@ export function writing(host) {
   const draw = (now, held) => {
     // Arrows only move along it: a yes that sends your words is pressed, never passed over.
     const answer = h('div', { class: 'choice' + (now.allowed === null ? ' open' : ''), role: 'radiogroup', 'aria-label': 'While you write' }, [[false, 'No'], [true, 'Yes']].map(([may, label]) =>
-      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (now.allowed !== may) set({ allowed: may }); } }, label)));
+      h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (wanted !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
-    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
+    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
   };
-  let last = null;
-  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); draw(last, held); }); };
-  whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+  // One after another, and only the newest is drawn: what you pressed last is what is said and kept.
+  let last = null, wanted = null, turn = 0, waiting = 0, going = Promise.resolve();
+  const set = change => {
+    const mine = ++turn, held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`, send = () => setWhileWriting(change);
+    const settle = now => { last = now; if (mine === turn) { wanted = now.allowed; draw(now, held); } };
+    if ('allowed' in change) wanted = change.allowed;
+    if (wanted === false) draw({ ...last, allowed: false }, held);   // a no is so at once; it goes back only when it could not be kept
+    if (change.allowed === false && waiting) send().catch(() => {});   // nor does it wait for what is slow; it is sent again after that
+    waiting++;
+    return going = going.then(send).then(settle).catch(e => { toast(e.message, 6000); return whileWriting().catch(() => last).then(settle).then(() => unread(host.querySelector('[data-id=yes]'))); }).finally(() => { waiting--; });   // another agent may have been chosen since
+  };
+  whileWriting().then(now => { last = now; wanted = now.allowed; draw(now); }).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
+// ---------- discoveries ----------
+const MODES = [['off', 'Off'], ['ask', 'When you ask'], ['daily', 'A few a day']];
+export function discoveries(host) {
+  let s = null;
+  const draw = held => {
+    const mode = looks.modeNow(s);
+    const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
+    roam(answer, () => {});
+    host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
+    if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
+  };
+  const read = () => api('GET', '/api/discoveries/settings').then(now => { s = now; });
+  const set = id => api('PUT', '/api/discoveries/settings', { mode: id, ...(id === 'off' ? {} : { yes: looks.yes(s) }) }).then(now => { s = now; draw(id); }, async e => {
+    toast(e.message, 6000); await read(); draw(id);
+    if (s.asks) host.querySelectorAll('[role=radio]:not([data-id=off])').forEach(unread);   // it may ask something else now
+  });
+  read().then(() => draw()).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------
@@ -167,24 +194,42 @@ export function sent(host) {
   const list = h('div', { class: 'see-list' }); host.append(list);
   const open = new Set();
   let ask = 50;
-  const load = () => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
+  const load = (from = -1) => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
     if (!records.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
-    list.replaceChildren(...records.map(entry), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(); })] : []));
-  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', load)); });
+    const rows = visits(records);
+    if (rows.length < 10 && records.length === ask && ask < 1000) { ask = Math.min(1000, ask * 5); return load(from); } // one long visit fills no page
+    list.replaceChildren(...rows.map(x => (x.calls ? visit(x.calls) : entry(x))), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(rows.length); })] : []));
+    if (from >= 0) (list.querySelectorAll('.see-open')[from] || [...list.querySelectorAll('.see-open')].at(-1)).focus(); // the first of those that came
+  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
-    const body = h('div', { class: 'see-sent', hidden: true });
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
+    return row(id, [r], what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages'), '', () =>
+      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
+  }
+  const under = text => h('p', { class: 'see-under' }, text);
+  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []);
+
+  /** An agent in its own window: what it asked for, one thing after another. */
+  function visit(calls) {
+    return row(agentOf(calls[0].agent), calls, about(calls, titled), calls[0].project || '', () => steps(calls).flatMap(s => [
+      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...s.items.map(x => (s.own ? h('div', { class: 'see-passage' }, h('p', null, x.text || '')) : passage(x))),
+      ...held(s.kept), ...(s.why.length || s.items.length || s.kept.length ? [] : [under('Nothing found')])]));
+  }
+
+  function row(id, records, what, place, fill) {
+    const r = records.at(-1), body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
-      h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
-      h('span', { class: 'see-name' }, names.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages')),
+      h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)), h('span', { class: 'see-name' }, what), place ? h('span', { class: 'see-under see-place' }, place) : null,
       h('span', { class: 'see-when' }, date(dayOf(r)) + '  ' + clock(r.at)));
     const show = on => {
-      body.hidden = !on; say.setAttribute('aria-expanded', String(on)); if (on) open.add(r.id); else open.delete(r.id);
-      if (on && !body.firstChild) body.append(...items.map(passage), ...((r.excluded || []).length ? [h('p', { class: 'see-under' }, 'Kept from it: ' + [...new Set(r.excluded.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []));
-      if (on && !body.firstChild) body.append(h('p', { class: 'see-under' }, 'No passages'));
+      body.hidden = !on; say.setAttribute('aria-expanded', String(on)); for (const x of records) if (on) open.add(x.id); else open.delete(x.id);
+      if (on && !body.firstChild) body.append(...fill());
+      if (on && !body.firstChild) body.append(under('No passages'));
     };
-    if (open.has(r.id)) show(true);
+    if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
   }
   function passage(x) {

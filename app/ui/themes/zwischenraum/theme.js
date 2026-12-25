@@ -22,6 +22,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
+    strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
       kit.stand(el, ctx, {
@@ -49,13 +50,13 @@ kit.registerTheme({
       const pageR = P.page.getBoundingClientRect(), colR = P.col.getBoundingClientRect(), rightR = P.right.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect();
       const leaf = document.createElement('div'); leaf.className = 'z-leaf';
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
-      const L = Math.max(10, colR.left - pageR.left - Math.round(48 * z));
+      const k = kit.scale, L = Math.max(10, P.left.getBoundingClientRect().right - pageR.left + Math.round((P.page.classList.contains('narrow') ? 2 : 13) * k));
       const R = Math.min(pageR.width - 10, (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
-      const T = bodyR.top - pageR.top + Math.round(22 * z);
+      const T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
       const H = Math.ceil(bodyR.height + 30 * z);
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
-      el.append(leaf);
-      [0.06, 0.94].forEach(f => { const p = document.createElement('i'); p.className = 'z-pin'; p.style.left = (L + (R - L) * f) + 'px'; p.style.top = (T - 4) + 'px'; el.append(p); });
+      el.append(leaf); P.page.style.setProperty('--z-l', L + 'px'); P.page.style.setProperty('--z-t', T + 'px'); P.page.style.setProperty('--z-b', Math.max(0, Math.floor(T + H - (bodyR.bottom - pageR.top))) + 'px'); P.page.style.setProperty('--z-w', R - L + 'px');
+      for (const x of [L + 13 * k, R - 18 * k]) { const p = document.createElement('i'); p.className = 'z-tack'; p.style.left = x + 'px'; p.style.top = T + 13 * k + 'px'; el.append(p); }
     },
   },
 });

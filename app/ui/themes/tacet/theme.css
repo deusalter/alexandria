@@ -172,7 +172,6 @@ html[data-theme=tacet] .place-title .ep {
 
 html[data-theme=tacet] .page.library .shelf {
   margin: 6px 0 0;
-  overflow: hidden;
 }
 
 /* The score: books as notes, their titles as words */
@@ -202,6 +201,21 @@ html[data-theme=tacet] .page.reader .column {
   box-shadow: -10px 0 0 0 var(--leaf), 12px 0 0 0 var(--leaf);
 }
 
+/* By night the page is the sheet itself, as it is by day: no box pressed against the letters. */
+html[data-theme=tacet][data-light=night] .page.reader .column {
+  background: var(--ground);
+  box-shadow: -10px 0 0 0 var(--ground), 12px 0 0 0 var(--ground);
+}
+
+/* The leaf you write on has a margin of its own on either side. */
+html[data-theme=tacet] .page.studio .desk-sides .column {
+  box-shadow: -38px 0 0 0 var(--t-studio-leaf), 38px 0 0 0 var(--t-studio-leaf);
+}
+/* Only the page: it runs to the edges of the window. */
+html[data-theme=tacet] body.only-page {
+  --leaf: var(--t-studio-leaf);
+}
+
 html[data-theme=tacet] .column {
   background: var(--leaf);
   font-family: var(--f-text);
@@ -224,6 +238,11 @@ html[data-theme=tacet] .page.studio .column {
   border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
+}
+
+/* Notes: by day the page is the paper of the Studio, or it would be a frame on its own ground */
+html[data-theme=tacet]:not([data-light=night]) .nt-leaf {
+  --leaf: var(--t-studio-leaf);
 }
 
 html[data-theme=tacet] .page.studio .text-title {
@@ -285,7 +304,8 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk {
+/* paragraphs only: verses, quotations, letters and pictures keep the space of the page */
+html[data-theme=tacet] p.blk {
   margin-bottom: 0.35em;
 }
 
@@ -333,10 +353,9 @@ html[data-theme=tacet] mark.hl.k-question {
   text-decoration-thickness: 2px;
 }
 
-html[data-theme=tacet] mark.hl.lit,
-html[data-theme=tacet] .flash {
-  outline: 2px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=tacet] mark.hl.lit {
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 3px;
 }
 
 /* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
@@ -429,6 +448,9 @@ html[data-theme=tacet] .tether.you {
   stroke-width: 1.3;
   opacity: 0.65;
 }
+
+html[data-theme=tacet] .book:not(.narrow, .turned) .margin.left > * { margin-right: 14px; }   /* room for the line to a number */
+html[data-theme=tacet] .writing-page .tethers { z-index: 2; }   /* over the sheet, which is wider than the text */
 
 html[data-theme=tacet] .tether.agent {
   stroke-dasharray: 2 4;
@@ -537,6 +559,11 @@ html[data-theme=tacet] .mk-agent.mk-inferred::after {
   border-left-width: 2.5px;
 }
 
+/* A claim's words stand under their heading, nearer than an answer's: its band and bracket are narrower, and keep clear of the first letter. */
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::before { width: 9px; }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent[data-agent=claude]::before { background-size: 9px calc(100% - 8px); }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::after { left: 11px; width: 2.5px; }
+
 html[data-theme=tacet] .mk-agent .who {
   padding-bottom: 4px;
   margin-bottom: 5px;
@@ -551,7 +578,7 @@ html[data-theme=tacet] .mk-agent.mk-inferred .who {
 }
 
 html[data-theme=tacet] .mk-agent .mk-name,
-html[data-theme=tacet] .mk-name[data-agent=claude] { color: var(--t-claude-t); }
+html[data-theme=tacet] :is(.mk-name[data-agent=claude], .desk-sides .said-spot:not([data-agent=codex], [data-agent=antigravity])) { color: var(--t-claude-t); }
 html[data-theme=tacet] .mk-name[data-agent=codex] { color: var(--t-codex-t); }
 html[data-theme=tacet] .mk-name[data-agent=antigravity] { color: var(--t-ag-t); }
 html[data-theme=tacet] .mk-agent .mk-name { color: var(--at); font-weight: 600; }
@@ -573,6 +600,14 @@ html[data-theme=tacet] .summon.answer[data-agent=codex] {
   font-size: 12.5px;
   line-height: 1.56;
 }
+
+/* Beside a page one mark is enough: the part's own articulation (a slur, dots, a glissando). The bracket, the band behind it
+   and the rule under the name are for the wider places. */
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under)::before { background-color: transparent; border-top: 0; }
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under)::after { display: none; }
+html[data-theme=tacet] .margin > .gloss { padding-left: 22px; }
+html[data-theme=tacet] .book.narrow .gloss.under { padding-inline-start: 26px; border-inline-start: 0; }
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under) .who { padding-bottom: 0; margin-bottom: 4px; border-bottom: 0; }
 
 html[data-theme=tacet] .glosses-folded .gloss {
   padding: 4px 4px 4px 28px;
@@ -955,6 +990,12 @@ html[data-theme=tacet] .t-orn {
   pointer-events: none;
 }
 
+/* an open list reaches as far as the numbers: they step aside for it */
+html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { visibility: hidden; }
+html[data-theme=tacet] .t-brace { opacity: .5; }
+html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); } html[data-theme=tacet] .book.spread .tethers .no.back { transform: translateX(calc(34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
+html[data-theme=tacet] .book .tethers .no.a-claude { fill: var(--t-claude-t); } html[data-theme=tacet] .book .tethers .no.a-codex { fill: var(--t-codex-t); } html[data-theme=tacet] .book .tethers .no.a-antigravity { fill: var(--t-ag-t); }
+html[data-theme=tacet][data-light=night] .t-brace { opacity: .4; }
 html[data-theme=tacet] .t-furn {
   position: absolute;
   left: 0;
@@ -966,20 +1007,6 @@ html[data-theme=tacet] .t-furn {
 html[data-theme=tacet] .t-barnum {
   font-family: "Bodoni Moda", Georgia, serif;
   font-weight: 700;
-  font-size: 12px;
-}
-
-html[data-theme=tacet] .t-part-lbl {
-  font-family: "IBM Plex Sans", sans-serif;
-  font-weight: 600;
-  font-size: 10.5px;
-  letter-spacing: 0;
-}
-
-html[data-theme=tacet] .t-part-lbl.is-you {
-  font-family: "Alegreya", Georgia, serif;
-  font-style: italic;
-  font-weight: 600;
   font-size: 12px;
 }
 

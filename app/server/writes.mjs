@@ -9,6 +9,7 @@ import {
   areSameFile,
   copyToTrash,
   moveToTrash,
+  trashNameStart,
   renameWithRetry,
   annotationRevision,
   contentRevision,
@@ -16,10 +17,19 @@ import {
   slugify,
   todayIso,
   wordCount,
+  stillHolds,
+  untilKept,
 } from './fs-atomic.mjs';
 import { getActiveArchiveIndex } from './archive.mjs';
+import { idBeside, noteIds } from './note-ids.mjs';
+import { formerFiles } from './manuscripts/former-files.mjs';
+import { lastNumberIn } from './manuscripts/paths.mjs';
 import { markUids } from './sync/merge.mjs';
 import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
+import { bringingBack, removedMarkName } from './sync/removed.mjs';
+import { isKeptFromObsidian } from './sync/pages.mjs';
+import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
+import { areDeeds, laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -84,13 +94,10 @@ function annotationConflictError(currentObj, currentRev, message = 'This note ch
   return err;
 }
 
-async function trashAnnotationLine(archiveDir, workId, id, rawLine) {
+async function trashAnnotationLine(archiveDir, workId, id, rawLine, { removed = false } = {}) {
   const trashDir = safeResolve(archiveDir, '.trash');
-  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
-  const unique = crypto.randomBytes(4).toString('hex');
-  const safeWork = slugify(workId, 'work').slice(0, 40);
-  const safeId = slugify(id, 'note').slice(0, 32);
-  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-notes__${safeWork}__${safeId}.jsonl`);
+  const { start, end } = removedMarkName(workId, id);
+  const trashPath = safeResolve(trashDir, `${trashNameStart(!removed)}${start}${removed ? end : end.replace('__removed', '')}`);
   await atomicWriteFile(trashPath, `${rawLine}\n`, 'utf8');
   return trashPath;
 }
@@ -291,8 +298,7 @@ const restoredTrash = new Map();
 async function nextAnnotationId(archiveDir) {
   const notesDir = safeResolve(archiveDir, 'notes');
   const entries = await listDirEntries(notesDir);
-  let maxNum = 0;
-  const seen = new Set();
+  const used = [];
 
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
@@ -304,24 +310,13 @@ async function nextAnnotationId(archiveDir) {
       if (err && err.code === 'ENOENT') continue;
       throw err;
     }
-    for (const { obj } of readJsonlLines(raw)) {
-      if (!obj || typeof obj.id !== 'string') continue;
-      seen.add(obj.id);
-      const m = /^a-(\d+)$/i.exec(obj.id);
-      if (m) {
-        const num = Number(m[1]);
-        if (Number.isFinite(num) && num > maxNum) maxNum = num;
-      }
+    for (const { raw: line, obj } of readJsonlLines(raw)) {
+      // A line that is torn keeps its number as well.
+      if (obj) used.push(obj.id);
+      else used.push(...[...line.matchAll(/"id"\s*:\s*"(a-[a-z0-9-]+)"/gi)].map((found) => found[1]));
     }
   }
-
-  let next = maxNum + 1;
-  let candidate = `a-${String(next).padStart(3, '0')}`;
-  while (seen.has(candidate)) {
-    next += 1;
-    candidate = `a-${String(next).padStart(3, '0')}`;
-  }
-  return candidate;
+  return noteIds(used)();
 }
 
 async function findAnnotationFile(archiveDir, id) {
@@ -351,21 +346,42 @@ async function findAnnotationFile(archiveDir, id) {
     const items = readJsonlLines(raw);
     const index = items.findIndex((x) => x.obj && x.obj.id === id);
     if (index !== -1) {
-      return { filePath, items, index };
+      return { filePath, raw, items, index };
     }
   }
   return null;
 }
 
-// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice.
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice: key -> { id, note },
+// the words as this sender last wrote them. One that has others is somebody's by now, and what is sent again is then a note
+// of its own beside it.
 const madeNotes = new Map();
 const MADE_NOTES_KEPT = 1000;
+const madeKeyOf = (archiveDir, { key }) => (typeof key === 'string' && key && key.length <= 128 ? `${path.resolve(archiveDir)}\n${key}` : null);
+
+/**
+ * The note that some words were in when they were sent the first time, when nobody remembers under which name: one on the
+ * very same words of the book. Of several, a private one, for it may have been that: first one that has a rule of its own,
+ * since this stays when the book is opened to agents again.
+ */
+async function sentAs(archiveDir, { workId, textId, target, start, end }, lines) {
+  const there = [];
+  for (const line of lines) {
+    try {
+      const a = JSON.parse(line);
+      if (/^a-[a-z0-9-]{1,120}$/i.test(a?.id) && (a.textId || null) === textId && (a.target ?? a.block) === target && a.start === start && a.end === end) there.push(a.id);
+    } catch {}
+  }
+  if (there.length < 2) return there[0] || null;
+  const exclusions = await getExclusions(archiveDir);
+  const own = { ...exclusions, items: exclusions.items.filter((x) => /^a-/i.test(x.ref)) };
+  const shut = (rules) => there.find((id) => matchExclusion(rules, id, { workId, textId, kind: 'note' }));
+  return shut(own) || shut(exclusions) || there[0];
+}
 
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
-  const madeKey = typeof body.key === 'string' && body.key && body.key.length <= 128
-    ? `${path.resolve(archiveDir)}\n${body.key}`
-    : null;
+  const madeKey = madeKeyOf(archiveDir, body);
 
   const textId = body.textId !== undefined && body.textId !== null && body.textId !== ''
     ? String(body.textId).trim()
@@ -381,10 +397,11 @@ export async function createAnnotation(archiveDir, body) {
     throw httpError(400, 'Invalid annotation kind.');
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
-    if (already) {
-      const existing = already.items[already.index].obj;
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
+    const made = madeKey && madeNotes.get(madeKey);
+    const already = made ? await findAnnotationFile(archiveDir, made.id) : null;
+    const existing = already?.items[already.index].obj;
+    if (existing && [made.note, String(body.note ?? '')].includes(String(existing.note ?? ''))) {
       const fallbackWork = path.basename(already.filePath, '.jsonl');
       return { annotation: { ...existing, rev: annotationRevision(existing, fallbackWork) } };
     }
@@ -408,10 +425,8 @@ export async function createAnnotation(archiveDir, body) {
     const quote = String(body.quote);
     const start = typeof body.start === 'number' && Number.isFinite(body.start) ? body.start : 0;
     const end = typeof body.end === 'number' && Number.isFinite(body.end) ? body.end : quote.length;
-    const id = await nextAnnotationId(archiveDir);
-
     const annotation = {
-      id,
+      id: await nextAnnotationId(archiveDir),
       date: todayIso(),
       kind: rawKind,
       workId,
@@ -424,31 +439,29 @@ export async function createAnnotation(archiveDir, body) {
       note: body.note != null ? String(body.note) : '',
       motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
       links: Array.isArray(body.links) ? body.links.map(String) : [],
-      // The id is given again after a note is removed, and may change in a sync. This never does.
+      // The id may change in a sync. This never does.
       uids: [crypto.randomUUID()],
     };
 
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-    let existingLines = [];
-    try {
-      const raw = await fs.readFile(notesPath, 'utf8');
-      existingLines = raw
-        .replace(/\r\n/g, '\n')
-        .split('\n')
-        .filter((line) => line.trim().length > 0);
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
+    const raw = await readTextIfExists(notesPath);
+    const existingLines = (raw || '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .filter((line) => line.trim().length > 0);
 
+    // Beside a note that these words were in, it is named after that one, so that it is private when that is.
+    const beside = made?.id || (body.again === true ? await sentAs(archiveDir, annotation, existingLines) : null);
+    if (beside) do annotation.id = idBeside(beside, crypto.randomUUID()); while (await findAnnotationFile(archiveDir, annotation.id));
     existingLines.push(JSON.stringify(annotation));
-    await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
+    await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(notesPath, raw) });
     if (madeKey) {
-      madeNotes.set(madeKey, id);
+      madeNotes.set(madeKey, { id: annotation.id, note: annotation.note });
       if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
     }
 
     return { annotation: { ...annotation, rev: annotationRevision(annotation) } };
-  });
+  }));
 }
 
 export async function updateAnnotation(archiveDir, id, body) {
@@ -479,13 +492,13 @@ export async function updateAnnotation(archiveDir, id, body) {
     expectedRev = rawExpected.trim();
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
     const found = await findAnnotationFile(archiveDir, id);
     if (!found) {
       throw httpError(404, 'Annotation not found.');
     }
 
-    const { filePath, items, index } = found;
+    const { filePath, raw, items, index } = found;
     const workKey = path.basename(filePath, '.jsonl');
     const current = items[index].obj;
     const currentRev = annotationRevision(current, workKey);
@@ -512,14 +525,16 @@ export async function updateAnnotation(archiveDir, id, body) {
     items[index] = { raw: nextRaw, obj: updated };
     const output = items.map((x) => x.raw).join('\n') + '\n';
     try {
-      await atomicWriteFile(filePath, output, 'utf8');
+      await atomicWriteFile(filePath, output, 'utf8', { beforeRename: () => stillHolds(filePath, raw) });
     } catch (writeErr) {
       await safeUnlink(trashBackupPath);
       throw writeErr;
     }
+    const made = madeNotes.get(madeKeyOf(archiveDir, body));
+    if (made?.id === id) made.note = String(updated.note ?? '');
 
     return { annotation: { ...updated, rev: annotationRevision(updated, workKey) } };
-  });
+  }));
 }
 
 export async function deleteAnnotation(archiveDir, id, opts = {}) {
@@ -545,13 +560,13 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
     expectedRev = rawExpected.trim();
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
     const found = await findAnnotationFile(archiveDir, id);
     if (!found) {
       throw httpError(404, 'Annotation not found.');
     }
 
-    const { filePath, items, index } = found;
+    const { filePath, raw, items, index } = found;
     const workKey = path.basename(filePath, '.jsonl');
     const current = items[index].obj;
     const currentRev = annotationRevision(current, workKey);
@@ -561,22 +576,17 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
 
     const removedRaw = items[index].raw;
     items.splice(index, 1);
-    // The next note may be given this id.
-    const here = `${path.resolve(archiveDir)}\n`;
-    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
-    let trashPath = null;
-    if (items.length === 0) {
-      trashPath = await moveToTrash(archiveDir, filePath);
-    } else {
-      trashPath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw);
-      const output = items.map((x) => x.raw).join('\n') + '\n';
-      try {
-        await atomicWriteFile(filePath, output, 'utf8');
-      } catch (writeErr) {
-        await safeUnlink(trashPath);
-        throw writeErr;
-      }
+    const linePath = await trashAnnotationLine(archiveDir, workKey, id, removedRaw, { removed: true });
+    let trashPath = linePath;
+    try {
+      if (items.length === 0) {
+        await stillHolds(filePath, raw);
+        trashPath = (await moveToTrash(archiveDir, filePath)) || linePath;
+      } else await atomicWriteFile(filePath, items.map((x) => x.raw).join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(filePath, raw) });
+    } catch (writeErr) {
+      await safeUnlink(linePath);
+      throw writeErr;
     }
 
     return {
@@ -584,7 +594,7 @@ export async function deleteAnnotation(archiveDir, id, opts = {}) {
       trash: trashPath ? path.basename(trashPath) : null,
       workId: workKey,
     };
-  });
+  }));
 }
 
 export async function restoreAnnotation(archiveDir, id, opts = {}) {
@@ -612,7 +622,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     }
   };
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), () => untilKept(async () => {
     const prevId = restoredTrash.get(restoreKey);
     if (prevId) {
       const prev = await findAnnotationFile(archiveDir, prevId);
@@ -642,6 +652,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     const parsed = entry.obj;
     const existing = await findAnnotationFile(archiveDir, id);
     if (existing && existing.items[existing.index].raw === entry.raw) {
+      await bringingBack(archiveDir, parsed); // another program put it back: it is yours again all the same, and a sync leaves it
       const existingWork = path.basename(existing.filePath, '.jsonl');
       const cur = existing.items[existing.index].obj;
       rememberRestore(id);
@@ -654,24 +665,30 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
     await ensureDir(notesDir);
     const filePath = safeResolve(notesDir, `${workKey}.jsonl`);
 
-    let curRaw = '';
-    try {
-      curRaw = await fs.readFile(filePath, 'utf8');
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
-    const existingItems = readJsonlLines(curRaw);
+    const curRaw = await readTextIfExists(filePath);
+    const existingItems = readJsonlLines(curRaw || '');
     const lines = existingItems.map((x) => x.raw);
 
     let restoredObj = parsed;
     let restoredRaw = entry.raw;
-    if (existing) {
-      const freshId = await nextAnnotationId(archiveDir);
+    const its = idBeside(id, entry.raw);
+    // Its old id may have been opened to agents for another note since, which is gone now.
+    const marked = !existing && (await getExclusions(archiveDir).catch(() => ({ items: [] }))).items.some((x) => x.ref === its);
+    if (existing || marked) {
+      // It is named after the id it had, so that it stays private when it was.
+      let freshId = its;
+      while (await findAnnotationFile(archiveDir, freshId)) freshId = `${its}-${crypto.randomBytes(3).toString('hex')}`;
       restoredObj = { ...parsed, id: freshId, uids: markUids(parsed) };
       restoredRaw = JSON.stringify(restoredObj);
     }
     lines.push(restoredRaw);
-    await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    const said = await bringingBack(archiveDir, restoredObj); // or a sync would take the line for one still removed
+    try {
+      await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(filePath, curRaw) });
+    } catch (writeErr) {
+      await safeUnlink(said);
+      throw writeErr;
+    }
     rememberRestore(restoredObj.id);
 
     return {
@@ -681,7 +698,7 @@ export async function restoreAnnotation(archiveDir, id, opts = {}) {
         rev: annotationRevision(restoredObj, workKey),
       },
     };
-  });
+  }));
 }
 
 export async function createManuscript(archiveDir, body) {
@@ -761,6 +778,7 @@ async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
         e.isFile() &&
         e.name.toLowerCase().endsWith('.md') &&
         !isSyncTempFile(e.name) &&
+        !isKeptFromObsidian(e.name) &&
         parseConflictFilename(e.name, msFileNames, { allowAmbiguous: true }) === null
     )
     .map((e) => e.name)
@@ -895,6 +913,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: targetFile,
+      ...formerFiles(existing || { file: existingFile }, targetFile),
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,
@@ -915,7 +934,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     const updatedMeta = {
       ...meta,
       chapters,
-      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(meta.nextN, chNum + 1) } : {}),
+      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(lastNumberIn(meta), chNum) + 1 } : {}),
       words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
     };
 
@@ -1127,33 +1146,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   });
 }
 
-async function scanExistingMemoryIds(yourDir) {
-  const entries = await listDirEntries(yourDir);
-  const existingIds = new Set();
-  const existingFiles = new Set();
-
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-    existingFiles.add(entry.name);
-    const filePath = safeResolve(yourDir, entry.name);
-    try {
-      const raw = await fs.readFile(filePath, 'utf8');
-      const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
-      if (fmMatch) {
-        const idMatch = /^id:\s*(.+)$/m.exec(fmMatch[1]);
-        if (idMatch) {
-          let val = idMatch[1].trim();
-          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-          }
-          if (val) existingIds.add(val);
-        }
-      }
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
-  }
-  return { existingIds, existingFiles };
+async function scanExistingMemoryIds(archiveDir, yourDir) {
+  const existingFiles = new Set((await listDirEntries(yourDir)).filter((e) => e.isFile() && e.name.endsWith('.md')).map((e) => e.name));
+  return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
 export async function createMemoryEntry(archiveDir, body) {
@@ -1180,10 +1175,12 @@ export async function createMemoryEntry(archiveDir, body) {
     typeof body.kind === 'string' && body.kind.trim()
       ? body.kind.trim()
       : 'journal';
+  const links = Array.isArray(body.links) ? body.links.map(String) : [];
+  const motifs = Array.isArray(body.motifs) ? body.motifs.map(String) : [];
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
     const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-    const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
+    const { existingIds, existingFiles } = await scanExistingMemoryIds(archiveDir, yourDir);
 
     const slug = slugify(title, 'entry');
 
@@ -1217,6 +1214,8 @@ export async function createMemoryEntry(archiveDir, body) {
       `date: ${date}`,
       `title: ${yamlScalar(title)}`,
       `kind: ${yamlScalar(kind)}`,
+      ...(links.length ? ['links:', ...links.map((x) => `  - ${JSON.stringify(x)}`)] : []),
+      ...(motifs.length ? ['motifs:', ...motifs.map((x) => `  - ${JSON.stringify(x)}`)] : []),
       '---',
       '',
       '',
@@ -1236,8 +1235,8 @@ export async function createMemoryEntry(archiveDir, body) {
       text: paragraphs,
       source: filename,
       voice: 'human',
-      links: Array.isArray(body.links) ? body.links.map(String) : [],
-      motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
+      links,
+      motifs,
       words,
     };
 
@@ -1269,6 +1268,7 @@ function splitStateAndRev(raw) {
         const at = typeof entry.at === 'number' && Number.isFinite(entry.at) && entry.at >= 0 ? Math.trunc(entry.at) : 0;
         const clean = { seq, at };
         if (entry.deleted === true) clean.deleted = true;
+        if (entry.last && typeof entry.last === 'object' && !Array.isArray(entry.last)) clean.last = entry.last;   // of a list several windows change
         rev[k] = clean;
         if (seq > maxSeq) maxSeq = seq;
       }
@@ -1310,9 +1310,10 @@ export async function getStateWithMeta(archiveDir) {
   const statePath = safeResolve(archiveDir, 'state.json');
   const { data } = await readStateJson(statePath);
   const { state, rev, maxSeq } = splitStateAndRev(data);
-  const keys = Object.create(null);
+  const keys = Object.create(null), lists = {};
   for (const [k, entry] of Object.entries(rev)) {
     if (entry.seq > 0) keys[k] = entry.seq;
+    if (entry.last) lists[k] = entry.last;
   }
   return {
     state: Object.fromEntries(Object.entries(state)),
@@ -1320,6 +1321,7 @@ export async function getStateWithMeta(archiveDir) {
       archive: archiveStateId(archiveDir),
       seq: maxSeq,
       keys: Object.fromEntries(Object.entries(keys)),
+      lists,
     },
   };
 }
@@ -1346,6 +1348,9 @@ export async function putState(archiveDir, body) {
     }
     clientSeq = body.seq;
   }
+  if (body.did !== undefined && !areDeeds(body.did)) {
+    throw httpError(400, 'What was done to a list must be a list of { s, put } or { s, out }.');
+  }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
@@ -1355,15 +1360,24 @@ export async function putState(archiveDir, body) {
     const prevEntry = rev[body.key] || null;
     const prevSeq = prevEntry ? prevEntry.seq : 0;
     const prevAt = prevEntry ? prevEntry.at : 0;
+    let value = body.value, last = prevEntry?.last;
+    if (body.did) {
+      // It is never too late for these: each counts unless something later was done to the same thing.
+      if (body.key in nextState && !Array.isArray(nextState[body.key])) throw httpError(400, 'This is not a list.');
+      const now = laid(nextState[body.key], last, body.did);
+      if (jsonValueEqual(now.last, last) && jsonValueEqual(now.list, nextState[body.key] || [])) return { state: Object.fromEntries(Object.entries(nextState)), seq: prevSeq };
+      value = now.list; last = now.last;
+      clientSeq = Math.max(prevSeq + 1, ...body.did.map((d) => d.s));
+    }
 
     if (clientSeq !== null) {
       if (clientSeq < prevSeq) {
         return { state: Object.fromEntries(Object.entries(nextState)) };
       }
       const sameVal =
-        body.value === undefined
+        value === undefined
           ? !(body.key in nextState)
-          : body.key in nextState && jsonValueEqual(nextState[body.key], body.value);
+          : body.key in nextState && jsonValueEqual(nextState[body.key], value);
       if (clientSeq === prevSeq && sameVal) {
         return { state: Object.fromEntries(Object.entries(nextState)) };
       }
@@ -1373,12 +1387,12 @@ export async function putState(archiveDir, body) {
     const nextSeq = clientSeq !== null ? clientSeq : Math.max(nowMs * 1000, maxSeq + 1);
     const nextAt = Math.max(nowMs, prevAt);
 
-    if (body.value === undefined) {
+    if (value === undefined) {
       delete nextState[body.key];
       rev[body.key] = { seq: nextSeq, at: nextAt, deleted: true };
     } else {
-      nextState[body.key] = body.value;
-      rev[body.key] = { seq: nextSeq, at: nextAt };
+      nextState[body.key] = value;
+      rev[body.key] = { seq: nextSeq, at: nextAt, ...(last && { last }) };
     }
 
     const plainState = Object.fromEntries(Object.entries(nextState));
@@ -1399,6 +1413,6 @@ export async function putState(archiveDir, body) {
       throw writeErr;
     }
 
-    return { state: plainState };
+    return { state: plainState, ...(body.did && { seq: nextSeq }) };
   });
 }

@@ -1,14 +1,49 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
+import { address as webAddress, detailsEnd, entity, HTML } from './html.js';
+import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/,
+const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
   HEAD = /^#{1,6}(\s|$)/,
   RULE = /^ {0,3}([-*_])( *\1){2,} *$/,
-  ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/,
   QUOTE = /^ {0,3}>/;
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
+export const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+|$)/;
+export const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/,
   NOTE_DEF = /^\[\^([^\]]+)\]:[ \t]?/;
+/** How a callout begins: its kind, whether it folds, and its name. What stands after a line in the brackets is for its look. */
+export const CALL = /^\[!([^\]|\n]+)(?:\|[^\]\n]*)?\]([+-])?[ \t]*(.*)(?:\n|$)/;
+const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a heading, unless they are a sign of something else
+  SIGN = /^\s*(?:[#>|]|[*+-](?:\s|$)|\d+\.)/,
+  LINK_DEF = /^ {0,3}\[([^\]^\n][^\]\n]*)\]:[ \t]+(<[^>\n]*>|\S+).*$/;
+
+/** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
+export function headOf(b, src) {
+  const text = src.slice(b.start, b.end).replaceAll('\r', ''),
+    m = /^(#{1,6}\s*)(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
+  if (m) return { level: m[1].trim().length, words: m[2], at: m[1].length };
+  const [line, under] = text.split('\n');
+  return { level: under?.includes('=') ? 1 : 2, words: line.trim(), at: line.length - line.trimStart().length };
+}
+
+/** Where the links by a name lead that a note has at its end: [name]: address */
+let read = ['', new Map()];
+export function linksByName(src) {
+  if (read[0] !== src) {
+    const all = new Map();
+    let code = null; // one written in code is an example
+    if (src.includes(']:')) for (const l of src.split(/\r?\n/)) {
+      if (code ? shuts(l, code) : FENCE.test(l)) {
+        code = code ? null : FENCE.exec(l)[1];
+        continue;
+      }
+      const m = !code && LINK_DEF.exec(l);
+      if (m && !all.has(m[1].toLowerCase())) all.set(m[1].toLowerCase(), m[2].replace(/^<(.*)>$/, '$1'));
+    }
+    read = [src, all];
+  }
+  return read[1];
+}
 
 const CALLOUT_ALIASES = {
   note: 'note',
@@ -56,7 +91,7 @@ const CALLOUT_TONES = {
   quote: 'quote',
 };
 
-const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
+export const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
 const TASK_LABELS = {
   ' ': 'Not done',
   x: 'Done',
@@ -69,13 +104,21 @@ const TASK_LABELS = {
   '!': 'Important',
 };
 
+/** Whether a line ends the code that a fence of these signs began. */
+export const shuts = (line, fence) => line.trim().startsWith(fence) && !line.trim().slice(fence.length).replaceAll(fence[0], '').trim();
+/** The fence that begins code inside an item of a list: set in, or right after its sign. */
+export const fenceIn = line => /^(?:\s+|\s*(?:[-*+]|\d{1,9}[.)])\s+)(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+
 const footSlug = id => String(id).toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 const jumpBehavior = () => (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
 
-/** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none. */
-export function blocksOf(src) {
+const INDENTED = /^(?: {4}|\t)\s*\S/;
+/** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
+    part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
+export function blocksOf(src, part) {
   const lines = [];
-  for (let i = 0; i <= src.length;) {
+  // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
+  for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
     let j = src.indexOf('\n', i);
     if (j < 0) j = src.length;
     lines.push({ at: i, end: j, text: src.slice(i, j).replace(/\r$/, '') });
@@ -85,7 +128,7 @@ export function blocksOf(src) {
     blank = l => !l || !l.text.trim(),
     push = (kind, a, z) => out.push({ kind, start: lines[a].at, end: lines[z].at + lines[z].text.length });
   let i = 0;
-  if (lines[0] && lines[0].text === '---') {
+  if (!part && lines[0] && lines[0].text === '---') {
     const z = lines.findIndex((l, k) => k > 0 && /^(---|\.\.\.)\s*$/.test(l.text));
     if (z > 0) {
       push('front', 0, z);
@@ -110,11 +153,7 @@ export function blocksOf(src) {
       m;
     if ((m = FENCE.exec(l.text))) {
       z = i + 1;
-      while (
-        z < lines.length &&
-        !(lines[z].text.trim().startsWith(m[1]) && !lines[z].text.trim().slice(m[1].length).replaceAll(m[1][0], '').trim())
-      )
-        z++;
+      while (z < lines.length && !shuts(lines[z].text, m[1])) z++;
       z = Math.min(z, lines.length - 1);
       push('code', i, z);
     } else if (/^\s*\$\$/.test(l.text)) {
@@ -123,7 +162,9 @@ export function blocksOf(src) {
         while (z < lines.length - 1 && !lines[z].text.includes('$$')) z++;
       }
       push('math', i, z);
-    } else if (/^\s*%%/.test(l.text)) {
+    } else if (/^ {0,3}<!--/.test(l.text) && (z = lines.findIndex((x, k) => k >= i && x.text.includes('-->'))) >= 0 && /^(?:(?!-->).)*-->\s*$/.test(lines[z].text)) push('comment', i, z);
+    else if ((z = detailsEnd(lines, i)) >= 0) push('details', i, z);
+    else if ((z = i) >= 0 && /^\s*%%/.test(l.text)) {
       if (!/%%.*%%/.test(l.text)) {
         z = Math.min(i + 1, lines.length - 1);
         while (z < lines.length - 1 && !lines[z].text.includes('%%')) z++;
@@ -139,15 +180,19 @@ export function blocksOf(src) {
       push('table', i, z);
     } else if (ITEM.test(l.text)) {
       for (;;) {
+        // Code in an item goes on to its end, also over empty lines. Without an end it is read like other lines.
+        const fence = fenceIn(lines[z].text),
+          shut = fence ? lines.findIndex((x, k) => k > z && shuts(x.text, fence)) : -1;
+        if (shut > 0) z = shut;
         const n = lines[z + 1];
         if (!n) break;
         if (!blank(n)) {
-          if (HEAD.test(n.text) || (FENCE.test(n.text) && !/^\s/.test(n.text))) break;
+          if (HEAD.test(n.text) || /^(?:`{3}|~{3}|>)/.test(n.text) || (RULE.test(n.text) && !/^\s/.test(n.text))) break;
           z++;
           continue;
         }
         const after = lines[z + 2];
-        if (after && !blank(after) && (ITEM.test(after.text) || /^\s{2,}/.test(after.text))) z += 2;
+        if (after && !blank(after) && (ITEM.test(after.text) || /^(?:\s{2,}|\t)/.test(after.text))) z += 2;
         else break;
       }
       push('list', i, z);
@@ -165,26 +210,35 @@ export function blocksOf(src) {
         else break;
       }
       push('footnote', i, z);
+    } else if (INDENTED.test(l.text)) {
+      for (let k = i + 1; k < lines.length && (blank(lines[k]) || INDENTED.test(lines[k].text)); k++) if (!blank(lines[k])) z = k;
+      push('indented', i, z);
     } else {
-      while (!blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
-      push('text', i, z);
+      const under = () => lines[z + 1] && UNDER.test(lines[z + 1].text) && !SIGN.test(lines[z].text);
+      while (!under() && !blank(lines[z + 1]) && !NOTE_DEF.test(lines[z + 1].text) && !opens(lines[z + 1], lines[z + 2])) z++;
+      if (under()) {
+        if (z > i) push('text', i, z - 1);
+        push('head', z, ++z);
+      } else push('text', i, z);
     }
     i = z + 1;
   }
   return out;
 }
 
-const INLINE = new RegExp(
+export const INLINE = new RegExp(
   [
-    /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%>])/,
+    /(?<esc>\\[\\`*_{}[\]()#+\-.!|~=$%<>&])/,
     /(?<tick>`+)(?<code>[^`]|[^`][\s\S]*?[^`])\k<tick>(?!`)/,
     /!\[\[(?<embed>[^\]\n]+)\]\]/,
     /\[\[(?<wiki>[^\]\n]+)\]\]/,
-    /!\[(?<alt>[^\]\n]*)\]\((?<img>[^)\n]+)\)/,
-    /\[(?<text>[^\]\n]+)\]\((?<href>[^)\n]+)\)/,
+    /!\[(?<alt>[^\]\n]*)\]\((?<img>(?:[^()\n]|\([^()\n]*\))+|[^)\n]+)\)/,
+    /\[(?<text>[^\]\n]+)\]\((?<href>(?:[^()\n]|\([^()\n]*\))+|[^)\n]+)\)/,
+    /\[(?<named>[^[\]^\n][^[\]\n]*)\]\[(?<name>[^[\]\n]*)\]/,
     /\[\^(?<foot>[^\]\n]+)\]/,
-    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|[^\]\n])+)\]/,
+    /\^\[(?<ifoot>(?:\\[\[\]]|\[\[[^\]\n]+\]\]|\[[^\]\n]*\]\([^)\n]*\)|\[[^[\]\n]*\]|[^\]\n])+)\]/,
     /%%(?<hidden>[\s\S]*?)%%/,
+    ...HTML,
     /(?<!\\)\$\$(?<dmath>[^$\n]+?)\$\$/,
     /(?<!\\|\$)\$(?!\s)(?<math>(?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/,
     /\*\*(?=\S)(?<b1>[\s\S]*?\S)\*\*(?!\*)/,
@@ -193,8 +247,8 @@ const INLINE = new RegExp(
     /==(?=\S)(?<mark>[\s\S]*?\S)==/,
     /\*(?=\S)(?<i1>[^*]*?[^\s*])\*(?!\*)/,
     /(?<![\p{L}\p{N}_])_(?=\S)(?<i2>[^_]*?[^\s_])_(?![\p{L}\p{N}_])/,
-    /(?<url>https?:\/\/[^\s<>)\]]+[^\s<>)\].,;:!?'"”’])/,
-    /(?<=^|\s)#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
+    /(?<url>https?:\/\/(?:[^\s<>()\]]|\([^\s<>()\]]*\))*(?:[^\s<>()\].,;:!?'"”’]|\([^\s<>()\]]*\)))/,
+    /(?<=^|[\s([{"'“‘.,;:!?])#(?<tag>[\p{L}\p{N}_/-]*\p{L}[\p{L}\p{N}_/-]*)/,
     /(?<id>\s\^[A-Za-z0-9-]+)(?=$|\n)/,
     /(?<br>\n)/,
   ]
@@ -210,6 +264,9 @@ export const opensPage = address => {
   return /^(https?|mailto):/i.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u);
 };
 
+/** Where an address in a link leads, without its angles and its title. */
+const led = to => to.split(/\s+["']/)[0].trim().replace(/^<(.*)>$/, '$1');
+
 /** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element }. */
 export function inline(text, ctx) {
   const out = [];
@@ -224,11 +281,18 @@ export function inline(text, ctx) {
     else if (g.wiki) {
       const [target, ...shown] = g.wiki.split('|');
       out.push(ctx.link(target.trim(), shown.join('|') || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')));
-    } else if (g.img != null) out.push(ctx.embed(g.img.split(/\s+"/)[0], g.alt));
+    } else if (g.img != null) out.push(ctx.embed(led(g.img), g.alt));
     else if (g.href) {
-      const to = g.href.split(/\s+"/)[0];
+      const to = led(g.href);
       out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
-    } else if (g.foot) {
+    } else if (g.named) {
+      const to = ctx.links?.get((g.name || g.named).toLowerCase());
+      if (to && opensPage(to)) out.push(ctx.address(to, inline(g.named, ctx)));
+      else out.push('[', ...inline(m[0].slice(1), ctx));
+    } else if (g.html) out.push(h(g.html.toLowerCase(), null, inline(g.within, ctx)));
+    else if (g.angle) out.push(ctx.address(webAddress(g.angle), [g.angle.replace(/^(https?:\/\/(www\.)?|mailto:)/, '')]));
+    else if (g.entity) out.push(entity(g.entity) ?? m[0]);
+    else if (g.foot) {
       const id = g.foot;
       out.push(
         h(
@@ -278,82 +342,140 @@ export function inline(text, ctx) {
     else if (g.mark) out.push(h('mark', null, inline(g.mark, ctx)));
     else if (g.url) out.push(ctx.address(g.url, [g.url.replace(/^https?:\/\/(www\.)?/, '')]));
     else if (g.tag) out.push(ctx.tag(g.tag));
-    else if (g.br) out.push(h('br'));
+    else if (g.br || g.brk) out.push(h('br'));
   }
   if (at < text.length) out.push(text.slice(at));
   return out;
 }
 
+/** The words of a line as they are said: without its footnotes, and a space where it breaks. */
+function plain(line) {
+  const words = line.cloneNode(true);
+  for (const x of words.querySelectorAll('.md-fn-ref, .md-fn-inline-wrap')) x.remove();
+  for (const x of words.querySelectorAll('br')) x.replaceWith(' ');
+  return words.textContent.replace(/\s+/g, ' ').trim();
+}
+/* A list. What stands in an item is drawn as it would be on the page: words, code, a table, a quotation, a list. */
 function list(src, ctx, base) {
-  const root = { depth: -1, el: null, kids: [] };
-  const stack = [root];
-  let at = 0;
-  for (const whole of src.split('\n')) {
-    const line = whole.replace(/\r$/, ''),
-      m = ITEM.exec(line),
-      start = at;
-    at += whole.length + 1;
-    if (!m) {
-      const last = stack.at(-1);
-      if (line.trim() && last !== root) last.body.push('\n' + line.trim());
-      continue;
-    }
-    const depth = m[1].replaceAll('\t', '    ').length;
-    while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
-    let text = line.slice(m[0].length),
-      box = null;
-    const t = TASK_MARK.exec(text);
-    if (t) {
-      const mark = t[1];
-      box = { on: /[xX]/.test(mark), mark, at: base + start + m[0].length + 1 };
-      text = text.slice(t[0].length);
-    }
-    const item = { depth, ordered: /\d/.test(m[2]), n: parseInt(m[2], 10), box, body: [text], kids: [] };
-    stack.at(-1).kids.push(item);
-    stack.push(item);
-  }
-  // Bullets after numbers are a list of their own.
-  const draw = kids => {
-    const runs = [];
-    for (const k of kids) (runs.length && runs.at(-1)[0].ordered === k.ordered ? runs.at(-1) : (runs.push([]), runs.at(-1))).push(k);
-    return runs.length > 1 ? h('div', null, runs.map(one)) : one(runs[0]);
+  const root = { depth: -1, parts: [] };
+  let stack = [root],
+    at = 0,
+    code = null, // the fence that is open, and how far it is set in
+    gap = false; // the line before is empty
+  /** A line of an item, and where its words stand in the source. */
+  const say = (item, text, from) => {
+    if (!item.parts.at(-1)?.lines) item.parts.push({ lines: [] });
+    item.parts.at(-1).lines.push({ text, from });
   };
-  const one = kids => {
-    const ordered = kids[0].ordered;
+  const rows = src.split('\n').map(x => x.replace(/\r$/, ''));
+  const opens = (i, text, deep) => {
+    const m = FENCE.exec(text);
+    if (m && rows.slice(i + 1).some(x => shuts(x, m[1]))) code = { fence: m[1], deep };
+  };
+  src.split('\n').forEach((whole, i) => {
+    const line = rows[i],
+      from = base + at,
+      last = stack.at(-1),
+      m = !code && ITEM.exec(line);
+    at += whole.length + 1;
+    if (m) {
+      const depth = m[1].replaceAll('\t', '    ').length;
+      while (stack.length > 1 && stack.at(-1).depth >= depth) stack.pop();
+      let text = line.slice(m[0].length),
+        box = null;
+      const t = TASK_MARK.exec(text);
+      if (t) {
+        box = { on: /[xX]/.test(t[1]), mark: t[1], at: from + m[0].length + 1 };
+        text = text.slice(t[0].length);
+      }
+      const over = stack.at(-1),
+        item = { depth, sign: /\d/.test(m[2]) ? m[2].at(-1) : '', n: parseInt(m[2], 10), box, parts: [] };
+      say(item, text, from + line.length - text.length);
+      if (!over.parts.at(-1)?.items) over.parts.push({ items: [] });
+      over.parts.at(-1).items.push(item);
+      stack.push(item);
+      gap = false;
+      return opens(i, text, m[0].length);
+    }
+    if (last === root) return;
+    if (code) {
+      const text = line.slice(Math.min(code.deep, /^\s*/.exec(line)[0].length));
+      if (shuts(line, code.fence)) code = null;
+      return say(last, text, from + line.length - text.length);
+    }
+    const text = line.trimStart(),
+      deep = line.length - text.length;
+    if (gap && text) {
+      // After an empty line it belongs to the item it is set in under.
+      const far = line.slice(0, deep).replaceAll('\t', '    ').length,
+        k = stack.findLastIndex(x => x !== root && x.depth < far);
+      if (k > 0) stack = stack.slice(0, k + 1);
+    }
+    gap = !text;
+    say(stack.at(-1), text, from + deep);
+    opens(i, text, deep);
+  });
+  // Bullets after numbers are a list of their own, and so are numbers with another sign after them.
+  const draw = items => {
+    const parts = [];
+    for (const k of items) (parts.length && parts.at(-1)[0].sign === k.sign ? parts.at(-1) : (parts.push([]), parts.at(-1))).push(k);
+    return parts.length > 1 ? h('div', null, parts.map(one)) : one(parts[0]);
+  };
+  const one = items => h(items[0].sign ? 'ol' : 'ul', { start: items[0].sign && items[0].n !== 1 ? items[0].n : null }, items.map(item));
+  const item = k => {
+    const parts = k.parts.flatMap((p, i) => (p.items ? draw(p.items) : said(p.lines, !i))),
+      is = k.box && (TASK_LABELS[k.box.mark] || 'Task ' + k.box.mark), // done or not is heard from the box itself
+      task = k.box && parts[0] ? plain(parts[0]) : '';
     return h(
-      ordered ? 'ol' : 'ul',
-      { start: ordered && kids[0].n !== 1 ? kids[0].n : null },
-      kids.map(k =>
-        h(
-          'li',
-          {
-            class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
-            'data-task': k.box ? k.box.mark : null,
-          },
-          k.box
-            ? h('button', {
-                type: 'button',
-                class: 'md-box',
-                role: 'checkbox',
-                'aria-checked': String(k.box.on),
-                'aria-label': TASK_LABELS[k.box.mark] || 'Task',
-                'data-task': k.box.mark,
-                onclick: e => {
-                  e.stopPropagation();
-                  ctx.tick(k.box.at, !k.box.on);
-                },
-              })
-            : null,
-          h('span', null, inline(k.body.join(''), ctx)),
-          k.kids.length ? draw(k.kids) : null,
-        ),
-      ),
+      'li',
+      {
+        class: k.box ? 'md-task' + (k.box.on ? ' done' : '') + (k.box.mark === '-' ? ' cancelled' : '') : null,
+        'data-task': k.box ? k.box.mark : null,
+      },
+      k.box
+        ? h('button', {
+            type: 'button',
+            class: 'md-box',
+            role: 'checkbox',
+            'aria-checked': String(k.box.on),
+            'aria-label': !task ? is : /[ xX]/.test(k.box.mark) ? task : `${task}, ${is}`,
+            'data-task': k.box.mark,
+            onclick: e => {
+              e.stopPropagation();
+              ctx.tick(k.box.at, !k.box.on);
+            },
+          })
+        : null,
+      parts,
     );
   };
-  return root.kids.length ? draw(root.kids) : h('p', null, src);
+  /** The lines of an item: its first words stand beside its sign, whatever follows stands under them. */
+  const said = (lines, first) => {
+    const body = lines.map(l => l.text).join('\n'),
+      blocks = blocksOf(first && ITEM.test(lines[0].text) ? 'x'.repeat(lines[0].text.length) + body.slice(lines[0].text.length) : body, true),
+      starts = [];
+    let to = 0;
+    for (const l of lines) {
+      starts.push([to, l.from]);
+      to += l.text.length + 1;
+    }
+    const tick = (at, on) => {
+      const [a, z] = starts.findLast(([a]) => a <= at);
+      ctx.tick(z + at - a, on);
+    };
+    const beside = first && (!blocks[0] || (blocks[0].kind === 'text' && blocks[0].start === 0)) ? body.slice(0, blocks.shift()?.end || 0) : null;
+    return [beside === null ? null : h('span', runs(beside), inline(beside, ctx)), ...inside(blocks, body, { ...ctx, tick })];
+  };
+  return root.parts.length ? draw(root.parts.flatMap(p => p.items || [])) : h('p', null, src);
 }
 function table(src, ctx) {
+  // A line of a cell's own ends it, also between two backticks. Only a row that would have too many cells then is read
+  // with the lines inside its code as part of the code.
   const cells = l => {
+    const plain = split(l, false);
+    return plain.length > cols ? split(l, true) : plain;
+  };
+  const split = (l, code) => {
     const trimmed = l.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
     const out = [];
     let cur = '',
@@ -365,7 +487,7 @@ function table(src, ctx) {
         i++;
         continue;
       }
-      if (ch === '`') {
+      if (code && ch === '`') {
         if (inCode || trimmed.indexOf('`', i + 1) >= 0) inCode = !inCode;
         cur += ch;
         continue;
@@ -381,17 +503,18 @@ function table(src, ctx) {
     return out;
   };
   const [top, rule, ...rows] = src.split('\n');
+  let cols = split(rule, false).length;
   const headCells = cells(top);
   const bodyRows = rows.map(cells);
-  const cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const align = cells(rule).map(c => (/^:.*:$/.test(c) ? 'center' : /:$/.test(c) ? 'right' : null));
+  cols = Math.max(headCells.length, ...bodyRows.map(r => r.length));
   const row = (tag, pre) => l => {
     const list = pre || l;
     const padded = Array.from({ length: cols }, (_, i) => (i < list.length ? list[i] : ''));
     return h(
       'tr',
       null,
-      padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, inline(c, ctx))),
+      padded.map((c, i) => h(tag, { style: align[i] ? { textAlign: align[i] } : null }, h('span', runs(c), inline(c, ctx)))),
     );
   };
   return h('div', { class: 'md-table' }, h('table', null, h('thead', null, row('th', headCells)(top)), h('tbody', null, bodyRows.map(r => row('td', r)(r)))));
@@ -427,8 +550,8 @@ function splitYamlInlineList(raw) {
         if (ch === quote) quote = null;
         cur += ch;
       }
-    } else if (ch === "'" || ch === '"') {
-      quote = ch;
+    } else if ((ch === "'" || ch === '"') && /(^|[{:,])\s*$/.test(cur)) {
+      quote = ch; // one inside an item is an apostrophe
       cur += ch;
     } else if (ch === ',') {
       const val = unquoteYaml(cur);
@@ -440,6 +563,56 @@ function splitYamlInlineList(raw) {
   }
   const last = unquoteYaml(cur);
   if (last) out.push(last);
+  return out;
+}
+
+/** Front matter in which a list in brackets that goes on over several lines is on one. (The server reads it the same way.) */
+function wholeLists(lines) {
+  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
+  const read = (s, [depth, quote, starts]) => {
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quote) {
+        if (quote === '"' && c === '\\') i++;
+        else if (c === quote) quote = null;
+        continue;
+      }
+      if (/\s/.test(c)) continue;
+      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
+      else if (c === '[') depth++;
+      else if (c === ']') depth--;
+      starts = '[,{:'.includes(c);
+    }
+    return [depth, quote, starts];
+  };
+  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
+  const deep = s => s.length - s.trimStart().length;
+  const out = [];
+  let prose = -1; // how far in the property stands whose lines are prose
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
+      out.push(line);
+      continue;
+    }
+    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
+    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
+      const first = bare(line);
+      let z = i,
+        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
+      const pieces = [first],
+        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
+      // As far as the next property, and never so far that a list that has no end costs time.
+      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
+        const more = lines[++z].trim();
+        if (!more || more.startsWith('# ')) continue;
+        pieces.push(bare(more));
+        at = read(pieces.at(-1), at);
+      }
+      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
+    }
+    out.push(line);
+  }
   return out;
 }
 
@@ -458,13 +631,12 @@ function propTypeOf(key, item) {
 
 /** Front matter as structured properties: tags, scalars, dates, booleans, lists, links, and nested mappings. */
 function front(src, ctx) {
-  const lines = src.split('\n').slice(1, -1);
+  const lines = wholeLists(src.split('\n').slice(1, -1).map(l => l.replace(/\r$/, '')));
   const props = [];
   let cur = null;
   let blockMode = null;
 
-  for (const raw of lines) {
-    const line = raw.replace(/\r$/, '');
+  for (const line of lines) {
     if (blockMode && cur) {
       if (!line.trim()) {
         cur.blockLines.push('');
@@ -483,8 +655,9 @@ function front(src, ctx) {
     // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
     const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
     if (seq) {
-      const val = unquoteYaml(seq[1]);
-      if (val) cur.list.push(val);
+      const val = unquoteYaml(seq[1]),
+        under = cur.nested.at(-1); // a list inside a property inside this one
+      if (val) (under && !under.value ? under.list : cur.list).push(val);
       continue;
     }
 
@@ -506,13 +679,19 @@ function front(src, ctx) {
     }
 
     if (!cur) continue;
-    const sub = /^[ \t]+([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
+    const sub = /^([ \t]+)([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (sub) {
+      const [, { length: deep }, key, rest] = sub,
+        under = cur.nested.at(-1),
+        more = `, ${unquoteYaml(key)}: ${unquoteYaml(rest)}`;
       if (cur.list.length > 0) {
         // Continuation property of the last object inside a list (e.g. `- name: Ada\n  role: lead`)
-        cur.list[cur.list.length - 1] += `, ${unquoteYaml(sub[1])}: ${unquoteYaml(sub[2])}`;
+        cur.list[cur.list.length - 1] += more;
+      } else if (under?.list.length && deep > under.deep) {
+        under.list[under.list.length - 1] += more;
       } else {
-        cur.nested.push({ key: unquoteYaml(sub[1]), value: unquoteYaml(sub[2]) });
+        const inline = /^\[(?!\[).*\]$/.test(rest.trim());
+        cur.nested.push({ key: unquoteYaml(key), deep, value: inline ? '' : unquoteYaml(rest), list: inline ? splitYamlInlineList(rest.trim()) : [] });
       }
     }
   }
@@ -551,7 +730,7 @@ function front(src, ctx) {
             { class: 'md-prop-val' },
             item.nested.flatMap((n, idx) => [
               idx > 0 ? ', ' : null,
-              h('span', { class: 'md-prop-sub' }, h('i', null, n.key), ': ', inline(n.value, ctx)),
+              h('span', { class: 'md-prop-sub' }, h('i', null, n.key), ': ', inline(n.list.join(', ') || n.value, ctx)),
             ]),
           ),
         );
@@ -562,7 +741,7 @@ function front(src, ctx) {
         'span',
         { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': type },
         h('i', { class: 'md-prop-key' }, item.key),
-        h('span', { class: 'md-prop-val' }, inline(text, ctx)),
+        h('span', { class: 'md-prop-val', ...runs(text) }, inline(text, ctx)),
       );
     })
     .filter(Boolean);
@@ -570,29 +749,87 @@ function front(src, ctx) {
   return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
 }
 
-/** Draws one block. */
+/** Draws one block, running the way of its first letter. What has none runs as what is before or around it. */
 export function draw(b, src, ctx) {
+  if (!ctx.links) ctx = { ...ctx, links: linksByName(src) };
+  const el = drawn(b, src, ctx),
+    way = NOT_WORDS.has(b.kind) ? 'ltr' : directionOf(src.slice(b.start, b.end));
+  el.runs = b.kind === 'rule' || b.kind === 'front' ? null : way;
+  if (el.runs) el.dir = el.runs;
+  if (b.kind === 'text') el.classList.toggle('both', bothWays(src.slice(b.start, b.end)));
+  if (!NOT_WORDS.has(b.kind)) speak(el, languageOf(src.slice(b.start, b.end)));
+  // Latin letters inside a list or a quotation of another language are not of that language.
+  if (el.lang) for (const x of el.querySelectorAll('*')) if (x.runs && !x.lang) x.lang = '';
+  return el;
+}
+const NOT_WORDS = new Set(['code', 'math', 'indented']);
+const inside = (blocks, src, ctx) => {
+  const els = blocks.map(k => draw(k, src, ctx));
+  direct(els);
+  return els;
+};
+
+/** The name of something that folds, to press. */
+function folder(el, name) {
+  const toggle = h(
+    'button',
+    {
+      type: 'button',
+      class: 'md-call-toggle',
+      'aria-expanded': String(!el.classList.contains('is-folded')),
+      onclick: e => {
+        e.stopPropagation();
+        const folded = el.classList.toggle('is-folded');
+        toggle.setAttribute('aria-expanded', String(!folded));
+      },
+    },
+    h('span', { class: 'md-call-name' }, name),
+    h('span', { class: 'md-call-chev', 'aria-hidden': 'true' }),
+  );
+  return h('div', { class: 'md-call-head' }, toggle);
+}
+
+/** <details> with a <summary>: it folds, and holds what a page holds. */
+function details(src, ctx, base) {
+  const [, open, more, within] = /^(\s*<details([^<>]*)>)([\s\S]*)<\/details\s*>\s*$/i.exec(src),
+    name = /^\s*<summary[^<>]*>([\s\S]*?)<\/summary\s*>/i.exec(within),
+    from = name ? name[0].length : 0,
+    body = within.slice(from),
+    shown = /\sopen\b/i.test(more),
+    el = h('div', { class: 'md-details' + (shown ? '' : ' is-folded'), 'data-fold': shown ? '+' : '-' });
+  el.append(
+    folder(el, name ? inline(name[1].trim(), ctx) : 'Details'),
+    h('div', { class: 'md-call-body' }, inside(blocksOf(body, true), body, { ...ctx, tick: (at, on) => ctx.tick(base + open.length + from + at, on) })),
+  );
+  return el;
+}
+
+function drawn(b, src, ctx) {
   const text = src.slice(b.start, b.end).replaceAll('\r', '');
   switch (b.kind) {
     case 'front':
       return front(text, ctx);
     case 'head': {
-      const m = /^(#{1,6})\s*(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
-      return h('h' + Math.min(6, m[1].length + 1), { id: 'h-' + m[2].toLowerCase() }, inline(m[2], ctx));
+      const { level, words } = headOf(b, src);
+      return h('h' + Math.min(6, level + 1), { id: 'h-' + words.toLowerCase() }, inline(words, ctx));
     }
     case 'code': {
       const lines = text.split('\n'),
-        closed = lines.length > 1 && FENCE.test(lines.at(-1)),
         fenceMatch = FENCE.exec(lines[0]),
+        closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
     }
+    case 'indented':
+      return h('pre', null, h('code', null, text.replace(/^(?: {1,4}|\t)/gm, '')));
+    case 'details':
+      return details(src.slice(b.start, b.end), ctx, b.start);
     case 'math': {
       const expr = text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
       return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
     }
     case 'comment':
-      return h('p', { class: 'md-aside' }, text.replace(/^\s*%%|%%\s*$/g, '').trim());
+      return h('p', { class: 'md-aside' }, text.replace(/^\s*(?:%%|<!--)|(?:%%|-->)\s*$/g, '').trim());
     case 'rule':
       return h('hr');
     case 'table':
@@ -623,7 +860,7 @@ export function draw(b, src, ctx) {
         const hit = starts.findLast(([a]) => a <= at);
         if (hit) ctx.tick(hit[1] + at - hit[0], on);
       };
-      const bodyBlocks = blocksOf(bodySrc);
+      const bodyBlocks = blocksOf(bodySrc, true);
       const back = h(
         'a',
         {
@@ -651,7 +888,7 @@ export function draw(b, src, ctx) {
           h('div', { class: 'md-foot-body' }, inline(bodySrc, ctx), ' ', back),
         );
       }
-      const rendered = bodyBlocks.map(k => draw(k, bodySrc, { ...ctx, tick }));
+      const rendered = inside(bodyBlocks, bodySrc, { ...ctx, tick });
       const last = rendered.at(-1);
       if (last && last.tagName === 'P') last.append(' ', back);
       else rendered.push(back);
@@ -670,7 +907,7 @@ export function draw(b, src, ctx) {
           .map(l => l.replace(/\r$/, ''))
           .map(l => l.replace(/^ {0,3}> ?/, ''))
           .join('\n'),
-        call = /^\[!([\w-]+)\]([+-])?[ \t]*(.*)(?:\n|$)/.exec(inner),
+        call = CALL.exec(inner),
         body = call ? inner.slice(call[0].length) : inner;
       let from = b.start,
         to = 0;
@@ -685,7 +922,7 @@ export function draw(b, src, ctx) {
           [a, z] = starts.findLast(([a]) => a <= here);
         ctx.tick(z + here - a, on);
       };
-      const kids = blocksOf(body).map(k => draw(k, body, { ...ctx, tick }));
+      const kids = inside(blocksOf(body, true), body, { ...ctx, tick });
       if (!call) {
         return h('blockquote', null, kids);
       }
@@ -703,23 +940,7 @@ export function draw(b, src, ctx) {
         'data-fold': fold || null,
       });
       if (fold) {
-        const chev = h('span', { class: 'md-call-chev', 'aria-hidden': 'true' });
-        const toggle = h(
-          'button',
-          {
-            type: 'button',
-            class: 'md-call-toggle',
-            'aria-expanded': String(fold !== '-'),
-            onclick: e => {
-              e.stopPropagation();
-              const folded = quoteEl.classList.toggle('is-folded');
-              toggle.setAttribute('aria-expanded', String(!folded));
-            },
-          },
-          h('span', { class: 'md-call-name' }, labelNodes),
-          chev,
-        );
-        quoteEl.append(h('div', { class: 'md-call-head' }, toggle));
+        quoteEl.append(folder(quoteEl, labelNodes));
       } else {
         quoteEl.append(h('p', { class: 'md-call-name' }, labelNodes));
       }
@@ -727,7 +948,7 @@ export function draw(b, src, ctx) {
       return quoteEl;
     }
     default:
-      return h('p', null, inline(text, ctx));
+      return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx));
   }
 }
 
