@@ -827,7 +827,7 @@ export async function trash(P) {
             } catch (e) {
               failed(e);
             }
-          }, '', { 'aria-label': `Put back ${t.name}` }),
+          }, '', { 'aria-label': `Put back ${t.title || t.name}` }),
         );
       }),
     ),
