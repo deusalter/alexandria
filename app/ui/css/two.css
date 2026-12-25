@@ -5,7 +5,8 @@
 .du-head { display: contents; }
 .du-ask { grid-column: 1 / -1; display: grid; justify-items: center; padding: calc(28 * var(--u)) 0 var(--s-2); }
 .mind .du-q { font: 400 var(--t-6)/1.14 var(--f-you); color: var(--ground-ink); text-align: center; text-wrap: balance; overflow-wrap: anywhere; margin: 0; max-width: 30em; }
-.mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Room below the last line for the tails of its letters, which in some faces reach past the line. */
+.mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-bottom: .16em; margin-bottom: -.16em; }
 .mind .du-q.all { display: block; max-height: 36vh; overflow: hidden auto; padding-bottom: 1em; mask-image: linear-gradient(#000 calc(100% - 1.2em), transparent); }
 .mind .du-q:focus { outline: none; }
 .mind .du-q.all:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 4px; }
