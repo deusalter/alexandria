@@ -154,6 +154,16 @@ await check('a long contents runs on to the next page, each chapter once and no 
   for (const p of listed) assert.ok(!/^part[ivx]+stretch\d$/.test(tight(p.at(-1))), 'a part is not left at the foot');
 });
 
+await check('a column of a Word table is wide enough for its longest word', async () => {
+  const { manuscript: table } = await createManuscript(dir, { title: 'A Table', kind: 'essay' });
+  await saveManuscriptChapter(dir, table.id, 1, { title: 'A Table', text: '| Kept in | Answers |\n| --- | --- |\n| Memory | yes |\n| Writing | MMMMMMMM |' });
+  const xml = new AdmZip((await exportManuscriptDocx(dir, table.id, { preset: 'manuscript' })).buffer).readAsText('word/document.xml');
+  const [first, second] = [...xml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+  // Times at 12 points: "Writing" is 40 points wide and "MMMMMMMM" 85; a cell keeps 11 points for its margins.
+  assert.ok(first >= (40 + 11) * 20, `first column ${first}`);
+  assert.ok(second >= (85 + 11) * 20, `second column ${second}`);
+});
+
 await check('a chapter number in the EPUB is not in the small figures that read as roman', async () => {
   const css = new AdmZip((await exportManuscriptEpub(dir, novel.id)).buffer).readAsText('OEBPS/styles/book.css');
   for (const rule of ['p.chapter-num {', 'section.part-page p.part-num {']) assert.match(css.slice(css.indexOf(rule)).split('}')[0], /font-variant-numeric: lining-nums/, rule);

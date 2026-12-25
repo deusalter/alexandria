@@ -288,11 +288,15 @@ function renderPicture({ picture, alt }, ctx) {
   return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${escapeXml(alt)}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${file}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
 }
 
+/** How wide words stand in a table cell, in twips: by the kind of each letter, so that no word is cut to fit its column. */
+const cellWide = (text, em) => [...text].reduce((w, c) => w + (/[MW@%\u2E80-\u{3FFFF}]/u.test(c) ? 1 : /[A-Zmw0-9]/.test(c) ? 0.68 : /[ilIjtfr.,:;'!| ()]/.test(c) ? 0.34 : 0.52), 0) * em + 300;
+
 /** A table: a rule above and below it and one under its head, each column as wide as its words ask, the whole no wider than the page. */
 function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   const all = [...(block.head ? [block.head] : []), ...block.rows], room = Math.round(ctx.space.wide * 1440);
   const texts = block.aligns.map((_, c) => all.map((r) => inlinesToPlainText(r[c].inlines)));
-  const wants = texts.map((t) => Math.max(...t.map((x) => x.length)) * 110 + 260), needs = texts.map((t) => Math.max(...t.flatMap((x) => x.split(/\s+/)).map((x) => x.length)) * 110 + 260);
+  const em = ctx.preset === 'manuscript' ? 240 : 200, widest = (list) => Math.max(...list.map((x) => cellWide(x, em)));
+  const wants = texts.map(widest), needs = texts.map((t) => widest(t.flatMap((x) => x.split(/\s+/))));
   const sum = (list) => list.reduce((a, b) => a + b, 0);
   let widths = wants;
   if (sum(wants) > room) {
