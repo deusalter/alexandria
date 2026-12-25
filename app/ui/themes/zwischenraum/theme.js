@@ -21,11 +21,6 @@ kit.registerTheme({
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
-  // Under the chapters of a book lie their strips of film (strip.js): fetched when the contents are opened for the first time.
-  decorate(main) {
-    if (kit.state.route?.surface !== 'reader' || main.zStrips) return; main.zStrips = true;
-    main.addEventListener('focusin', (e) => { const panel = kit.state.theme === 'zwischenraum' && e.target.closest?.('.reading-host > .page-panel'); if (panel) import('./strip.js').then((m) => m.strip(panel), (x) => console.error('strip', x)); });
-  },
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
@@ -70,4 +65,10 @@ kit.registerTheme({
       for (const x of [L + 13 * k, R - 18 * k]) { const p = document.createElement('i'); p.className = 'z-tack'; p.style.left = x + 'px'; p.style.top = T + 13 * k + 'px'; el.append(p); }
     },
   },
+});
+
+// Under the chapters of a book lie their strips of film (strip.js): fetched when its contents are opened for the first time.
+document.addEventListener('focusin', (e) => {
+  const panel = kit.state.theme === 'zwischenraum' && e.target.closest?.('.reading-host > .page-panel');
+  if (panel) import('./strip.js').then((m) => m.strip(panel), (x) => console.error('strip', x));
 });
