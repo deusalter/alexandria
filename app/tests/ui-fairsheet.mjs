@@ -59,12 +59,13 @@ try {
       equal(bad, [], 'Minutes of another length');
       equal(await page.evaluate(() => getComputedStyle(document.getElementById('head'), '::after').content), 'none', 'A second line over the frame');
     })),
-    runner.check('the line of the book ends before the coasts', async () => {
+    runner.check('the coasts end at the line of the book, which leads from the first page to the last over its whole width', async () => {
       const page = await open(full, 'library', 1280, 800); await page.waitForSelector('.st-book'); await page.keyboard.press('2'); await page.waitForSelector('.read-thread');
-      equal(await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), t = box('.read-thread'); return [box('.fs-coast-l').right <= t.left, t.right <= box('.fs-coast-r').left]; }), [true, true], 'clear at the left and the right');
+      equal(await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), t = box('.read-thread'), host = box('.reading-host'); return [Math.max(box('.fs-coast-l').bottom, box('.fs-coast-r').bottom) <= t.top + 1, t.left === host.left && t.right === host.right]; }), [true, true], 'above the line, and as wide as the page');
     }),
     runner.check('where the days of a draft or a book beside it stand before a coast, nothing of that coast is left over', async () => {
-      const page = await open(full, 'studio/ms-tide', 1280, 800); await page.locator('#main button:text-is("Days")').click(); await page.waitForSelector('.desk-days');
+      const page = await open(full, 'studio/ms-tide', 1280, 800); await page.getByText('The water went out.').first().waitFor();
+      for (let i = 0; i < 5 && !await page.locator('.desk-days').isVisible(); i++) { await page.locator('#main button:text-is("Days")').click(); await page.locator('.desk-days').waitFor({ timeout: 2000 }).catch(() => {}); }
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['hidden', 'hidden'], 'The coasts');
       await page.locator('#main button:text-is("Days")').click(); await page.locator('#main button:text-is("Beside")').click(); await page.waitForSelector('.desk-beside');
       equal(await page.evaluate(() => [...document.querySelectorAll('.fs-coast')].map((c) => getComputedStyle(c).visibility)), ['visible', 'hidden'], 'The coasts with a book beside the draft');

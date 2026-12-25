@@ -209,8 +209,7 @@ html[data-theme=fairsheet] .place-title .ep {
 .fs-coast {
   position: absolute;
   top: 10px;
-  bottom: 10px;
-  height: calc(100% - 20px);
+  height: calc(100% - 36px); /* down to the line of the book, which is as wide as the chart: where you press on it is where you come to */
   pointer-events: none;
 }
 /* clear of the words at the foot, which begin and end 72px from the edge */
@@ -225,11 +224,6 @@ body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
   html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
 }
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
-/* The line of the book runs on the water, from one coast to the other */
-@media (min-width: 1181px) {
-  html[data-theme=fairsheet] .reading-host:not(.desk-beside *) > .read-thread { left: calc(52px * var(--ax-scale, 1)); right: calc(52px * var(--ax-scale, 1)); }
-  html[data-theme=fairsheet] .reading-host.tight:not(.desk-beside *) > .read-thread { left: calc(26px * var(--ax-scale, 1)); right: calc(26px * var(--ax-scale, 1)); }
-}
 body:has(.desk-host.dayed) .fs-coast, body:has(.desk-beside:not([hidden])) .fs-coast-r { visibility: hidden; }   /* the days lie over it, or a book stands before it: no stubs of it above and below */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
