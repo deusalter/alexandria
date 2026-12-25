@@ -263,7 +263,8 @@ export function addFrom(onUrl) {
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
   const open = () => openMenu(word, [
     { label: 'A folder', act: () => many.click() },
-    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) },
+    ...(state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), null,
     marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
     { label: 'A web page', act: () => onUrl(word) },
   ], { label: 'Add from' });
