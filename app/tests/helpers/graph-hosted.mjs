@@ -296,6 +296,136 @@ async function behaves(name) {
     await page.evaluate(() => graph().focus());
     await page.keyboard.press('Enter');
     await until(id => last('graph.open')?.id === id, mine.id);
+
+    // Nothing of the page's own that can be pressed is there: the app has all of that.
+    const pressed = await page.evaluate(() =>
+      [...graph().document.querySelectorAll('button, input, a[href]')]
+        .filter(b => b.getClientRects().length && graph().getComputedStyle(b).visibility !== 'hidden' && !b.closest('#legend, #labels'))
+        .map(b => b.id || b.textContent.trim()),
+    );
+    must(!pressed.length, `the page shows its own: ${pressed}`);
+
+    // The legend ends above what the app shows at the foot. The keyboard is on it.
+    await ask({ op: 'clear', back: false });
+    await ask({ op: 'room', ...ROOM, bottom: 64 }); // for which Cloisonné moves
+    await still();
+    const before = await view();
+    must(await ask({ op: 'legend', on: true }), 'the legend was refused');
+    await until(() => graph().graph.legend() && graph().document.activeElement?.id === 'legend');
+    const legend = await page.evaluate(() => {
+      const l = graph().document.getElementById('legend');
+      return {
+        ends: l.getBoundingClientRect().bottom,
+        names: [...l.querySelectorAll('li')].map(x => x.innerText.trim()),
+        letters: Math.min(...[...l.querySelectorAll('li')].map(x => parseFloat(getComputedStyle(x).fontSize))),
+        blank: [...l.querySelectorAll('canvas')].filter(c => {
+          const d = c.width && c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          return !d || d.every((v, i) => v === d[i % 4]);
+        }).length,
+      };
+    });
+    must(legend.ends <= SIZE.height - 64 + 0.5, `the legend ends at ${legend.ends} of ${SIZE.height}`);
+    // It is a key and not a text: signs, each with its name.
+    must(legend.names.length > 4, `the legend names ${legend.names.length} signs`);
+    const long = legend.names.filter(x => !x || x.replace(/,/g, '').split(/\s+/).length > 4);
+    must(!long.length, `more than four words, or none: ${JSON.stringify(long)}`);
+    must(legend.letters >= 15, `its letters are ${legend.letters} px`);
+    must(!legend.blank, `${legend.blank} signs are not drawn`);
+    must(legend.names.includes('your notes'), `it does not name your notes: ${legend.names}`);
+    must(name === 'cloisonne' || legend.names.includes('ties of your notes'), `it does not name their ties: ${legend.names}`);
+    const red = ['discoveries in a book', 'discoveries between books'].filter(x => !legend.names.includes(x)); // its squares and its lines
+    must(name !== 'pixelfield' || !red.length, `it does not name ${red}`);
+    must(near(await view(), before), 'the legend moved the graph');
+    // Beside the card of what you chose, all of it can be read and closed.
+    await ask({ op: 'go', id: mine.id });
+    const reaches = await page.evaluate(() => graph().document.getElementById('legend').getBoundingClientRect().right);
+    must(reaches <= SIZE.width - ROOM.right, `the legend reaches ${reaches}, under the card at ${SIZE.width - ROOM.right}`);
+    await ask({ op: 'clear', back: true });
+    // By night it is dark, and as easy to read. Murmuration's goes by its own sky; the others are dark always, or drawn anew.
+    if (name === 'planet' || name === 'murmuration')
+      for (const night of [true, false]) {
+        await ask({ op: 'room', ...ROOM, bottom: 64, night });
+        const [paper, ink, lost] = await page.evaluate(night => {
+          const { document: d, getComputedStyle: style } = graph(),
+            l = d.getElementById('legend');
+          if (graph().MURM) d.body.classList.toggle('night', night);
+          const light = colour => {
+            const part = v => (v /= 255) && (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+            const [r, g, b] = colour.match(/[\d.]+/g).map(Number);
+            return 0.2126 * part(r) + 0.7152 * part(g) + 0.0722 * part(b);
+          };
+          const paper = light(style(l).backgroundColor),
+            seen = c => c !== 'none' && Math.abs(light(c) - paper) > 0.15,
+            lost = [...l.querySelectorAll('.ms')].filter(
+              s => ![...s.querySelectorAll('*')].some(x => seen(style(x).fill) || seen(style(x).stroke)),
+            );
+          return [paper, light(style(l.querySelector('li')).color), lost.map(s => s.closest('li').innerText)];
+        }, night);
+        must(night ? paper < 0.03 : paper > 0.6, `its paper by ${night ? 'night' : 'day'}: ${paper.toFixed(3)}`);
+        const apart = (Math.max(paper, ink) + 0.05) / (Math.min(paper, ink) + 0.05);
+        must(!lost.length, `by ${night ? 'night' : 'day'} these signs cannot be seen: ${lost}`);
+        must(apart >= 7, `by ${night ? 'night' : 'day'} its letters stand out ${apart.toFixed(1)} to 1`);
+      }
+    if (name === 'planet')
+      await until(() => {
+        const l = graph().document.getElementById('legend').getBoundingClientRect(); // its names stand beside it
+        return [...graph().document.querySelectorAll('#labels .lb')]
+          .filter(n => +getComputedStyle(n).opacity > 0.05 && getComputedStyle(n).visibility !== 'hidden')
+          .map(n => n.getBoundingClientRect())
+          .every(n => n.left >= l.right || n.top >= l.bottom || n.bottom <= l.top);
+      });
+    const over = await page.evaluate(async () => {
+      const frame = document.getElementById('g'),
+        l = graph().document.getElementById('legend');
+      Object.assign(frame.style, { width: '1280px', height: '736px' }); // what the app's bar leaves of 1280×800
+      while (graph().innerWidth !== 1280) await new Promise(requestAnimationFrame);
+      const px = l.scrollHeight - l.clientHeight;
+      Object.assign(frame.style, { width: '100vw', height: '100vh' });
+      return px;
+    });
+    must(over <= 0, `at 1280×800 the legend is ${over} px too long`);
+    await page.frameLocator('#g').locator('#legend .shut').click();
+    await until(() => !graph().graph.legend());
+    // The keyboard is with the graph again, not on something that cannot be seen, and does not come back to it.
+    const inLegend = () => page.evaluate(() => !!graph().document.activeElement?.closest('#legend'));
+    must(!(await inLegend()), 'the keyboard is still on the closed legend');
+    await page.keyboard.press('Tab');
+    must(!(await inLegend()), 'Tab goes into the closed legend');
+    await ask({ op: 'room', ...ROOM });
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
+/** Notes and no book yet: the drawing is made of them, and they are found, followed and let go as they are beside books. */
+async function alone(name) {
+  const { page, context, errors, until, still, ask } = await open(name);
+  const seen = ids => page.evaluate(({ ids, size }) => (ids || G.nodes.map(n => n.id)).filter(id => {
+    const at = graph().graph.at(G.nodes.findIndex(n => n.id === id));
+    return !!at && at[0] > 0 && at[0] < size.width && at[1] > 0 && at[1] < size.height;
+  }).length, { ids, size: SIZE });
+  try {
+    await still();
+    const all = await page.evaluate(() => (G.nodes.every(n => n.id.startsWith('note:')) ? G.nodes.length : 0)), there = await seen();
+    must(all > 20, 'this archive has more than notes');
+    must(there > all / 2, `${there} of ${all} notes are in sight`);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-alone.png` });
+    const start = await page.evaluate(() => graph().graph.view());
+    await ask({ op: 'find', text: 'soundings' });
+    const { id } = await page.evaluate(() => last('graph.found').nodes[0]);
+    await ask({ op: 'find', text: '' });
+    must(await ask({ op: 'go', id }), 'a note was refused');
+    const tie = (await page.evaluate(() => last('graph.select').node)).ties.find(t => t.kind === 'links');
+    await still();
+    must(await ask({ op: 'link', id: tie.id }), 'a link between two notes was refused');
+    await still();
+    must((await seen([id, tie.to.id])) === 2, 'both notes of a link should be in sight');
+    await page.evaluate(() => { heard.length = 0; graph().focus(); });
+    await page.keyboard.press('Escape');
+    await until(() => last('graph.select')?.node === null);
+    await still();
+    must(near(await page.evaluate(() => graph().graph.view()), start), 'not back where you were');
     must(!errors.length, errors.join(' | '));
   } finally {
     await context.close();
@@ -459,6 +589,8 @@ export async function hostedSuite(graphs) {
       path.join(srv.archiveDir, 'memory', 'notes', 'Fieldnotes', 'Benchmarks.md'),
       '# Benchmarks\n\nThe hydrographer cut a benchmark into the stone above the highest tide. A conscientious one draws no shoal he has not sounded, and leaves the doubt visible.\n',
     );
+    browser = await launchBrowser();
+    for (const name of graphs) await runner.check(`${name}: notes and no book yet`, () => alone(name));
     const second = {
       title: 'Letters from the Salt Marsh',
       author: 'Thomas Aldridge',
@@ -485,7 +617,6 @@ export async function hostedSuite(graphs) {
       });
       if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
     }
-    browser = await launchBrowser();
     await runner.check('what a note lights among the books goes out with it', letsGo);
     if (graphs.includes('pixelfield')) await runner.check('the name of a folder stands over its own notes alone', folderNames);
     // One at a time where the processor draws: two would only keep each other waiting.

@@ -21,9 +21,9 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
-import { closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
-import { takenEntryIds } from '../memory/privacy.mjs';
+import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -317,9 +317,10 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
 
   if (hasUnresolvedCollision) return;
 
-  // Update manuscript.json file pointers ONLY if it was not already updated for this reorgId
+  // Update manuscript.json file pointers ONLY if it was not already updated for this reorgId. A plan that waits for the next
+  // import (below) says so itself: an earlier manuscript.json that you go back to has the earlier files beside it.
   const meta = await readJsonIfExists(metaPath, null).catch(() => null);
-  const metaAlreadyApplied = Boolean(reorgId && meta && meta.lastReorgId === reorgId);
+  const metaAlreadyApplied = plan.metaApplied === true || Boolean(reorgId && meta && meta.lastReorgId === reorgId);
   if (meta && Array.isArray(meta.chapters) && !metaAlreadyApplied) {
     const byOld = new Map(
       plan.renames
@@ -344,8 +345,10 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
     }
   }
 
-  // Update manifest pointers for any tracked vault chapters whose journal update hadn't run before crash
-  if (vaultFiles && planMsId) {
+  // Update manifest pointers for any tracked vault chapters whose journal update hadn't run before crash. Not once you went
+  // back to a day before that import: the chapters have their earlier files, and the manifest names these.
+  const wentBack = plan.metaApplied === true && reorgId && meta && meta.lastReorgId !== reorgId;
+  if (vaultFiles && planMsId && !wentBack) {
     if (Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) {
       for (const je of plan.journalEntries) {
         if (!je || !je.relPath || !je.record || typeof je.record !== 'object') continue;
@@ -393,8 +396,9 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
     (Boolean(Array.isArray(plan.journalEntries) && plan.journalEntries.length > 0) ||
       plan.renames.some((r) => r && r.relPath));
   if (hasPendingManifestPointers) {
-    if (phase !== 'done') {
-      await atomicWriteJson(planPath, { ...plan, phase: 'done' });
+    const metaApplied = metaAlreadyApplied || Array.isArray(meta?.chapters);
+    if (phase !== 'done' || metaApplied !== (plan.metaApplied === true)) {
+      await atomicWriteJson(planPath, { ...plan, phase: 'done', metaApplied });
     }
     return;
   }
@@ -2835,6 +2839,33 @@ export async function importObsidianVault(
       if (copy) syncCopies.push({ path: file.relPath, of: file.folder ? `${file.folder}/${copy.matchedSibling}` : copy.matchedSibling });
     }
 
+    // What you said agents may read, and what stays private all the same: a move only ever closes, so what was closed
+    // before is yours to open. It is named, for you to know. `ref`: what became of it, when that is not a note.
+    const staysPrivate = [];
+    const rules = await getExclusions(archiveDir).catch(() => null); // not to be read: then nobody can say, and `errors` has it
+    if (rules?.items.length) {
+      const mayRead = agentAccess(rules);
+      const leftOut = new Set(syncCopies.map((c) => c.path));
+      let map = null;
+      for (const file of discoveredFiles) {
+        const rec = vaultEntry.files[file.relPath];
+        if (!rec || leftOut.has(file.relPath)) continue;
+        const choice = resolveChoice(file.folder);
+        if (!choice.allowAgents || choice.action === 'exclude') continue;
+        if (rec.action === 'notes') {
+          const at = file.isNote && rec.destRelPath?.startsWith('memory/notes/') && rec.destRelPath.slice('memory/notes/'.length);
+          if (!at || mayRead(at).allowed || !(await statIfExists(safeResolve(notesRoot, ...at.split('/'))))) continue;
+          staysPrivate.push({ path: file.relPath });
+          continue;
+        }
+        const ref = rec.memoryId || rec.chapterId || rec.workId;
+        if (!ref) continue;
+        map ||= await loadArchiveExclusionMap(archiveDir);
+        if (matchExclusion(rules, ref, { manuscriptId: rec.manuscriptId }, map)) staysPrivate.push({ path: file.relPath, ref });
+      }
+      staysPrivate.sort((a, b) => naturalCompare(a.path, b.path));
+    }
+
     const processed = copied + updated + unchanged + conflicts.length + excluded + errors.length;
     const remaining = Math.max(0, totalWork - processed);
     const stopped = Boolean(isStopping() && remaining > 0);
@@ -2864,6 +2895,7 @@ export async function importObsidianVault(
       notUnderstood,
       conflicts,
       syncCopies,
+      staysPrivate,
       skipped,
       errors,
       privacy: privacySummary,
