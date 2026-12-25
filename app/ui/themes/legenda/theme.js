@@ -1,5 +1,6 @@
 /* Legenda — theme manifest, graph registration, and slots. Ported from design/directions/06-codex. */
 import * as kit from '../../js/theme-kit.js';
+import { H, skin, W } from './skins.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -13,15 +14,15 @@ const svgEl = (tag, attrs) => {
 };
 
 const GENERA = [
-  { id: 'novel', latin: 'Piscis fabularis', col: 'var(--lg-tomato)', kinds: ['novel'] },
-  { id: 'verse', latin: 'Vermis versificus', col: 'var(--lg-cerulean)', kinds: ['poetry', 'drama', 'scripture'] },
-  { id: 'essay', latin: 'Concha epistolaris', col: 'var(--lg-yolk-deep)', kinds: ['essays', 'criticism', 'letters', 'journal'] },
-  { id: 'phil', latin: 'Nux dubitans', col: 'var(--lg-lilac)', kinds: ['philosophy', 'theology'] },
-  { id: 'nat', latin: 'Scarabaeus annotatus', col: 'var(--lg-leaf)', kinds: ['natural history', 'travel'] },
-  { id: 'chart', latin: 'Raia cartographica', col: 'var(--lg-sepia)', kinds: ['history of science', 'cartography', 'reference', 'archive'] },
-  { id: 'mem', latin: 'Nautilus memoriae', col: 'var(--lg-pink)', kinds: ['memory arts', 'art'] },
+  { id: 'novel', latin: 'Piscis fabularis', col: 'var(--lg-tomato)', over: '--lg-yolk', kinds: ['novel'] },
+  { id: 'verse', latin: 'Vermis versificus', col: 'var(--lg-cerulean)', over: '--lg-lilac', kinds: ['poetry', 'drama', 'scripture'] },
+  { id: 'essay', latin: 'Concha epistolaris', col: 'var(--lg-yolk-deep)', over: '--lg-yolk', kinds: ['essays', 'criticism', 'letters', 'journal'] },
+  { id: 'phil', latin: 'Nux dubitans', col: 'var(--lg-lilac)', over: '--lg-cerulean', kinds: ['philosophy', 'theology'] },
+  { id: 'nat', latin: 'Scarabaeus annotatus', col: 'var(--lg-leaf)', over: '--lg-yolk', kinds: ['natural history', 'travel'] },
+  { id: 'chart', latin: 'Raia cartographica', col: 'var(--lg-sepia)', over: '--lg-yolk', kinds: ['history of science', 'cartography', 'reference', 'archive'] },
+  { id: 'mem', latin: 'Nautilus memoriae', col: 'var(--lg-pink)', over: '--lg-tomato', kinds: ['memory arts', 'art'] },
 ];
-const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-you)' };
+const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-you)', over: '--lg-cerulean' };
 // A book of no known kind draws a beast by its name.
 const genusOf = w => w.id.startsWith('ms-') ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[hashStr(w.id) % GENERA.length]);
 
@@ -31,8 +32,11 @@ function hashStr(s) {
   return h >>> 0;
 }
 
+// Pencil does not stop on a line: each stroke ends where the hand lifted.
+const ragged = seed => { let top = ''; for (let i = 0; i <= 8; i++) top += `${i * 12.5}% ${((seed >> i) & 7) * .9 + (i % 2) * 5}px,`; return `polygon(${top} 100% 100%, 0 100%)`; };
+
 // Deterministic inline SVG specimen for Corpus Libri, coloured left-to-right strictly to progress.
-function specimenSVG(w, g) {
+function specimenSVG(w, g, dyed) {
   const prog = Math.max(0, Math.min(1, w.progress || 0));
   const seed = hashStr(w.id || 'w');
   const cid = 'lg-clip-' + (seed % 999999);
@@ -40,12 +44,9 @@ function specimenSVG(w, g) {
   const s = svgEl('svg', { viewBox: '0 0 220 132', 'aria-hidden': 'true' });
   const defs = svgEl('defs');
 
-  // Coloured-pencil hatch pattern
-  const pat = svgEl('pattern', { id: pid, width: '6', height: '6', patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(-48)' });
-  pat.append(
-    svgEl('line', { x1: '0', y1: '0', x2: '0', y2: '6', stroke: g.col, 'stroke-width': '2.1', 'stroke-opacity': '0.78' }),
-    svgEl('line', { x1: '3.2', y1: '0', x2: '3.2', y2: '6', stroke: g.col, 'stroke-width': '1', 'stroke-opacity': '0.32' })
-  );
+  // The pencil of its kind, laid finer
+  const pat = svgEl('pattern', { id: pid, width: W / 2, height: H / 2, patternUnits: 'userSpaceOnUse' }), wax = svgEl('image', { width: W / 2, height: H / 2 });
+  pat.append(wax); dyed(s => wax.setAttribute('href', s.pencil.slice(4, -1)));
   defs.append(pat);
 
   // Clip path up to progress along horizontal specimen axis (x = 18..202)
@@ -190,27 +191,42 @@ kit.registerTheme({
   swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },
   outlines: true,
   graph: 'cloisonne',
-  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, a short one in Zeyada and a long one in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
+  reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, a short one in Zeyada and a long one in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness; each wears the skin of its beast in pen, and coloured pencil only as far up as you have read. The colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read.',
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
-    // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
+    // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
+    // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
     shelf(el, ctx) {
       const { h } = kit, far = w => Math.max(0, Math.min(1, w.progress || 0));
+      const worn = new Map(), dyed = (g, night, give) => skin(g.id, [g.col.slice(4, -1), g.over], night, give);
+      const wear = (g, night) => {
+        const now = night + ',' + kit.scale; if (worn.get(g.id) === now) return; worn.set(g.id, now); el.style.setProperty('--lg-tile', `${W * kit.scale}px ${H * kit.scale}px`);
+        dyed(g, night, s => { if (worn.get(g.id) === now) for (const k of ['pen', 'pencil']) el.style.setProperty(`--lg-${k}-${g.id}`, s[k]); });
+      };
       kit.stand(el, ctx, {
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
-        dress(book, w, b, { u }) {
-          const g = genusOf(w); book.style.setProperty('--genus', g.col);
-          if (kit.unknown(w)) return;
-          book.prepend(h('i', { class: 'lg-hatch', style: { height: Math.round(far(w) * 100) + '%' } }));
-          if (b.face && !kit.hasPicture(w) && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g)));
+        dress(book, w, b, { u, night }) {
+          const g = genusOf(w), outline = kit.unknown(w), seed = hashStr(w.id);
+          wear(g, night);
+          const own = b.face && kit.hasPicture(w), part = (name, side) => h('i', { class: name, style: { [side]: Math.round(far(w) * 100) + '%' } });
+          for (const [k, v] of [['--genus', g.col], ['--pen', `var(--lg-pen-${g.id}, none)`], ['--pencil', `var(--lg-pencil-${g.id}, none)`], ['--at', `${seed % 60}px ${(seed >> 8) % 66}px`]]) book.style.setProperty(k, v);
+          if (own) { if (far(w)) book.append(part('lg-far', 'width')); }
+          else {
+            const hatch = part('lg-hatch', 'height'); if (far(w) < 1) hatch.style.clipPath = ragged(seed);
+            book.prepend(...(outline ? [] : [hatch, h('i', { class: 'lg-head' })]), ...(b.face ? [h('i', { class: 'lg-leaf' })] : []));
+            if (!b.face && far(w)) book.append(part('lg-wash', 'height'));
+            if (b.face && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g, give => dyed(g, night, give))));
+          }
+          if (outline) return;
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
-          if (n) book.append(h('span', { class: 'lg-tabs' }, ...Array.from({ length: n }, () => h('i'))));
+          if (n && !ctx.plate) book.append(h('span', { class: 'lg-tabs' }, ...Array.from({ length: n }, () => h('i'))));
           if (/reading/i.test(w.status || '')) book.append(h('i', { class: 'lg-ribbon' }));
         },
-        row: (at, { floor }) => at.append(h('i', { class: 'lg-line', style: { top: floor + 'px' } })),
+        // One book beside its details, or on the morning page, stands on nothing.
+        row: (at, { floor }) => { if (!ctx.plate && !ctx.alone) at.append(h('i', { class: 'lg-line', style: { top: floor + 'px' } })); },
       });
     },
 
