@@ -3183,7 +3183,7 @@ function between(x, y) {
     const p1 = toScreen(...s.pts[k]), vx = p1[0] - p0[0], vy = p1[1] - p0[1], t = Math.max(0, Math.min(1, ((x - p0[0]) * vx + (y - p0[1]) * vy) / (vx * vx + vy * vy || 1e-9))), d2 = (p0[0] + vx * t - x) ** 2 + (p0[1] + vy * t - y) ** 2;
     if (d2 < bd) { bd = d2; best = s.agg; } p0 = p1;
   }
-  const out = []; if (best) W.g.edges.forEach((e, k) => { const a = of[e.source], b = of[e.target]; if ((a === best.a && b === best.b) || (a === best.b && b === best.a)) out.push(k); });
+  const out = []; if (best) W.g.edges.forEach((e, k) => { const a = of[e.source], b = of[e.target]; if (((a === best.a && b === best.b) || (a === best.b && b === best.a)) && !(came?.on && came.tieThere(k) < 0.5)) out.push(k); });
   return out;
 }
 function pickLink(x, y) {

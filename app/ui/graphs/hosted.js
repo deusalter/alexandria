@@ -194,6 +194,7 @@ export function hosted(g) {
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
 
   function choose(i, seek = false) {
+    noMore();
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     g.choose((chosen = i));
     beside();
@@ -204,6 +205,7 @@ export function hosted(g) {
     say({ type: 'graph.select', node: { ...about(i), tied: ties.length, ties: ties.slice(0, TIES).map(tie) } });
   }
   function chooseLink(k) {
+    noMore();
     if (chosen >= 0) g.choose((chosen = -1));
     g.chooseLink((chosenLink = k));
     beside();
@@ -212,6 +214,7 @@ export function hosted(g) {
   }
   /** Lets go of what is chosen. True if something was. */
   function clear({ back = false, quiet = false } = {}) {
+    noMore();
     const had = chosen >= 0 || chosenLink >= 0;
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
@@ -319,7 +322,7 @@ export function hosted(g) {
     },
     rest(m) {
       const k = m.id == null ? -1 : Number(m.id);
-      if (k >= 0 && !tells(k)) return noMore(), false;
+      if (k >= 0 && (!tells(k) || chosenLink >= 0)) return noMore(), false;
       rest(k, k >= 0 ? middleOf(k) : null);
     },
     says(m) {
@@ -344,6 +347,7 @@ export function hosted(g) {
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
+    noMore();
     if (STEPS[e.key]) g.move(...STEPS[e.key]);
     else if (e.key === '+' || e.key === '=') g.zoom(1.35);
     else if (e.key === '-') g.zoom(1 / 1.35);
@@ -368,7 +372,6 @@ export function hosted(g) {
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
     pressed(i, x, y) {
-      noMore();
       if (i >= 0) return choose(i);
       const k = lineAt(x, y);
       if (k >= 0) chooseLink(k);

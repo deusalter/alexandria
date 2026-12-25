@@ -3301,7 +3301,7 @@ function between(x, y) {
     const [a, b] = [o.verts[i - 1], o.verts[i]].map((q) => toBuf(v, ...q).map((c) => bufToCss(v, c))), d = segDist(x, y, ...a, ...b);
     if (d < near) { near = d; best = o; }
   }
-  return best ? best.edges : [];
+  return best ? best.edges.filter((e) => !came.on || came.tieThere(e) >= 0.5) : [];
 }
 const joinApp = () => mine.join({
   graph: g, sched, pickLink, between, ink: () => made && [made.ink, made.paper],
