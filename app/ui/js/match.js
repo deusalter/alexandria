@@ -93,10 +93,10 @@ export function bestIn(text, terms) {
 }
 
 const TOGETHER = 350, MANY = 8; // letters from the first word to the last, and as many words are looked for
-/** The words to look for where nothing holds all that was typed: those that tell, without the s of a plural, as the beginnings of longer words. */
+/** The words to look for where nothing holds all that was typed: those that tell, without the s of a plural, as the beginnings of longer words. None for one word. */
 export function nearTerms(typed) {
-  const out = new Map();
-  for (const { s, whole } of telling(termsOf(String(typed || '').replace(/["“”]/g, ' ')))) { const stem = s.length > 3 ? s.replace(/(?<=[^s])s$/, '') : s; out.set(stem, { s: stem, whole: whole && s.length < 4 }); }
+  const out = new Map(), said = termsOf(String(typed || '').replace(/["“”]/g, ' ')); if (said.length < 2) return [];
+  for (const { s, whole } of telling(said)) { const stem = s.length > 3 ? s.replace(/(?<=[^s])s$/, '') : s; out.set(stem, { s: stem, whole: whole && s.length < 4 }); }
   const all = [...out.values()], long = [...all].sort((a, b) => b.s.length - a.s.length).slice(0, MANY);
   return all.filter(t => long.includes(t));
 }

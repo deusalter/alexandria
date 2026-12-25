@@ -41,6 +41,7 @@ try {
   await runner.check('at most five, and none where something holds all the words, or nothing holds more than half', async () => {
     const many = await type('kiln juniper zebra'); ok(many.filter((x) => /^Kiln/.test(x)).length === 5, many.join(' / '));
     const full = await type('kiln juniper'); ok(!full.some((x) => /Nearest|Nothing found/.test(x)), full.join(' / '));
+    const one = await type('compasses '); ok(!one.some((x) => /Nearest/.test(x)), 'for one word: ' + one.join(' / '));
     const half = await type('smith zebra'); ok(half.join(' / ') === 'Nothing found / # New note / smith zebra', half.join(' / '));
   });
   await runner.check('an Enter pressed before they are here opens none of them, and makes no note', async () => {

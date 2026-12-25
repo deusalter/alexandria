@@ -147,7 +147,8 @@ async function earlier(words, signal) {
 }
 /** Where nothing holds all your words: at most five places that hold most of those that tell, near one another. Books and notes are the server's to look through. */
 async function nearest(words, signal) {
-  const terms = nearTerms(words), { hits } = await api('GET', '/api/search/nearest?q=' + encodeURIComponent(words), null, { signal });
+  const terms = nearTerms(words); if (!terms.length) return [];
+  const { hits } = await api('GET', '/api/search/nearest?q=' + encodeURIComponent(words), null, { signal });
   const here = [...things, ...studies()].flatMap(x => { const inside = x.quiet ? [] : x.inside, best = mostOf([x.folded, ...inside], terms), i = best && best.at - 1; return best ? [{ ...x, ...best, ...(i >= 0 && { line: x.text[i], from: i }), ...(i >= 0 && i < x.yours && { you: true, under: joined(['Your note', x.under]) }), ...(i >= x.own && { you: false, agent: null, by: x.agent }) }] : []; });
   const there = hits.map(x => ({ n: x.n, wide: x.wide, last: x.guide, ...(x.kind === 'passage' ? hitOf({ ...x, snippet: [[x.text]] })
     : { group: 'notes', name: x.title || stem(x.path), under: x.subtitle, hash: toNote(x.path), note: isNote(x.path) ? x.path : null, you: true, text: isNote(x.path) ? paras(asRead(x.text)) : [], line: isNote(x.path) ? asRead(x.text) : '' }) }));
