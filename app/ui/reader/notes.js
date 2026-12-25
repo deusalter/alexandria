@@ -221,7 +221,8 @@ export function makeNotes(o) {
     o.hush?.();
     await (entry.pending || null);
     if (entry.failed || dead) return false;
-    const its = () => { const p = flow()?.pageOf?.(entry.kept.textId) || entry.page; return p?.col?.isConnected ? p : null; };   // its page, if it is open: it may come or go while the archive is asked
+    // Its page, if it is held: it may come or go while the archive is asked. One you have turned past is held a while, out of sight, and comes back as it is.
+    const its = () => flow()?.pageOf?.(entry.kept.textId) || null;
     const again = () => { entry.done = false; removed.push(entry); o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) }); return false; };
     if (entry.trash && entry.id) {
       let annotation, both = false;
@@ -237,18 +238,18 @@ export function makeNotes(o) {
         }
       } catch { return again(); }
       ctx.remember?.('add', annotation);
-      const page = its(), now = { kind: annotation.kind, note: annotation.note || '', rev: annotation.rev || null };
-      if (!page) {
-        if (!both) return true;
+      const page = its(), away = !page?.col.isConnected, now = { kind: annotation.kind, note: annotation.note || '', rev: annotation.rev || null };
+      if (both && away) {
         safe.put(annotation.id, { ...entry.kept, note: entry.note, ...(now.rev ? { rev: now.rev } : {}), conflict: true });   // yours wait beside it until you come to its page
         if (safe.words(annotation.id, entry.kept) !== entry.note) return again();   // there was no room for them: only this entry has them
-        o.say('This note changed elsewhere. Both versions are kept.'); return true;
+        o.say('This note changed elsewhere. Both versions are kept.');
       }
+      if (!page) return true;
       const here = page.chapter.marks?.find((x) => x.id === annotation.id);   // it may have come by itself meanwhile
       const back = here || add(page, { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, date: annotation.date, ...now });
       if (both) {   // shown from here, not from where they are kept: there may be no room for them
         if (!back._words) flow().add(page, 'right', item(page, back));
-        back.baseRev = now.rev; back._words.textContent = entry.note; showConflict(page, back, now, { mine: entry.note });
+        back.baseRev = now.rev; back._words.textContent = entry.note; showConflict(page, back, now, { mine: entry.note, quiet: away });
       } else if (here) follow(page, page.chapter.marks.map((x) => x === here ? { ...x, ...now } : x));
       else stand(page, back);
       flow().settle(page);
@@ -258,7 +259,10 @@ export function makeNotes(o) {
     const page = its(), back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote };
     if (page) add(page, back);
     try { await create(page || { id: entry.kept.textId }, back, entry.note); } catch { if (page) discard(page, back); return again(); }
-    if (page) { if (entry.note) flow().add(page, 'right', item(page, back)); flow().settle(page); }
+    const there = its(); if (!there) return true;
+    if (there === page) { if (entry.note) flow().add(page, 'right', item(page, back)); }
+    else if (!there.chapter.marks?.some((x) => x.id === back.id)) stand(there, add(there, { ...back, kind: entry.note ? 'note' : 'mark' }));   // it came while this was on its way
+    flow().settle(there);
     return true;
   }
 
@@ -276,7 +280,7 @@ export function makeNotes(o) {
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
     m.gone = true; leaving.add(m); discard(page, m); if (!page.col.contains(document.activeElement)) page.land(m.block);
-    const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
+    const entry = had ? { kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
       try {

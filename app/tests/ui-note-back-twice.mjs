@@ -106,4 +106,48 @@ await check('when it had come to your page by itself, your words show there too'
   await until(async () => (await nt.allInnerTexts()).sort().join() === 'One and two,Other', 'on the page'); equal(await p.locator('.note-conflict').count(), 0, 'nothing changed elsewhere');
 });
 
+// A chapter you have turned past is taken off the page and kept a while: it comes back as it was, and is not drawn again.
+const put = async (p, n, gone) => { await go(p, n, gone); if (!await p.evaluate((g) => !!AX.state.page.flow.pageOf('t-moby-dick-' + g), gone)) throw new Error('it is not held any more'); };
+
+await check('two chapters on, both stand in the chapter when you come back to it', async () => {
+  const { p, nt, id } = await broughtBackOnce(27);
+  rewrite('One', 'Theirs'); await until(async () => (await nt.allInnerTexts()).join() === 'Theirs', 'it comes by itself');
+  await put(p, 29, 27); await room(p, false); await undo(p); await said(p, 'could not be brought back');
+  await room(p, true); await undo(p); await said(p, 'Both versions are kept'); await go(p, 27);
+  equal([await nt.allInnerTexts(), await p.locator(`.book[data-text="${id}"] .nc-body`).allInnerTexts()], [['One and two'], ['Theirs']], 'both on the page');
+  const at = await nt.boundingBox(), said27 = await p.locator(`.book[data-text="${id}"] mark.hl`).first().boundingBox(); if (!(at?.x > said27.x)) throw new Error('not beside its words: ' + JSON.stringify([at, said27]));
+  await p.click('.note-conflict button:text-is("Keep both")'); await until(() => kept(27).join() === 'One and two,Theirs', 'both kept');
+});
+
+await check('nor are they missed when you turn on while the archive is asked', async () => {
+  const { p, nt, id, again } = await broughtBackOnce(28);
+  await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await p.waitForSelector('.book.turned');
+  rewrite('One', 'Theirs'); await until(async () => (await nt.allTextContents()).join() === 'Theirs', 'it comes by itself');
+  let begun = null; const asked = new Promise((r) => { begun = r; }); let answer = null; const held = new Promise((r) => { answer = r; });
+  await p.route(LOST, async (r) => { const got = await r.fetch(); begun(); await held; await r.fulfill({ response: got }); });
+  await again(); await asked; await put(p, 29, 28); answer(); await said(p, 'Both versions are kept'); await p.unroute(LOST);
+  await go(p, 28); equal([await nt.allTextContents(), await p.locator(`.book[data-text="${id}"] .nc-body`).allTextContents()], [['One and two'], ['Theirs']], 'both on the page');
+});
+
+await check('a note that comes back while its chapter is put away stands in it when you return', async () => {
+  const id = 't-moby-dick-30', p = await t.page('#reader/' + id), nt = p.locator(`.book[data-text="${id}"] .nt`), note = p.locator(`.book[data-text="${id}"] .note`);
+  const write = async (words) => {
+    const quote = await p.evaluate((b) => document.querySelector(`[data-block="${b}"]`)._text.slice(4, 24).trim(), `${id}:2`);
+    await select(p, `${id}:2`, quote); await p.waitForSelector('.selbar:not([hidden])');
+    await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type(words); await p.keyboard.press('Escape');
+  };
+  const remove = async () => { for (let i = 0; i < 12; i++) { await note.hover(); if (await note.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } };
+  await write('Ordinary'); await until(() => kept(30)[0] === 'Ordinary', 'kept'); await remove(); await until(() => !kept(30).length, 'removed');
+  await put(p, 32, 30); await undo(p); await until(() => kept(30)[0] === 'Ordinary', 'back in the archive');
+  await go(p, 30); equal([await nt.allInnerTexts(), await p.locator(`.book[data-text="${id}"] mark.hl`).count() > 0], [['Ordinary'], true], 'on the page');
+  // One that the archive never had, while you are on your way back to it.
+  await remove(); await until(() => !kept(30).length, 'removed again');
+  const NEW = (u) => u.pathname === '/api/annotations';
+  await p.route(NEW, (r) => r.request().method() === 'POST' ? r.abort() : r.continue()); await write('Never kept'); await said(p, 'could not be saved'); await remove(); await p.unroute(NEW);
+  await go(p, 40, 30); let answer = null; const held = new Promise((r) => { answer = r; });
+  await p.route(NEW, async (r) => { if (r.request().method() !== 'POST') return r.continue(); await held; await r.continue(); });
+  await undo(p); await go(p, 30); equal(await nt.count(), 0, 'not yet'); answer();
+  await until(async () => (await nt.allInnerTexts()).join() === 'Never kept', 'on the page'); equal(kept(30), ['Never kept'], 'in the archive');
+});
+
 await t.finish();
