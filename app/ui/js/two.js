@@ -1,5 +1,6 @@
 /* One page with two versions, from two computers: where they agree and where they part, and one page out of both.
    Nothing here touches the screen, so it can be tested by itself. */
+import { cut } from './cut.js';
 
 /** The lines both have, and the places they part: [{ same: 'text' } | { mine: 'text' | null, theirs: 'text' | null }], in order.
     diff is the server's, line by line. null is "nothing here", which is not the same as an empty line. */
@@ -21,14 +22,15 @@ export function forks(diff) {
   return out.map(x => (x.same ? { same: joined(x.same) } : { mine: joined(x.mine), theirs: joined(x.theirs) }));
 }
 
-const POINT = /^\s*([-*+>|]|\d+[.)])/, cutter = new Intl.Segmenter('en', { granularity: 'sentence' });
-/** The sentences of a line, without the sign of a list, a quote or a heading before it: [[the sentence, as it stands there], …]. */
-const sentences = line => [...cutter.segment(line.replace(/^\s*(?:(?:[-*+>]|\d+[.)]|#{1,6})\s+)+/, ''))].map(s => [s.segment.trim(), s.segment]).filter(([s]) => /[\p{L}\p{N}]/u.test(s));
+const POINT = /^\s*([-*+>|]|\d+[.)])/;
 function count(texts) {
   const n = new Map();
-  for (const t of texts) if (t) for (const line of t.split('\n')) for (const [s] of sentences(line)) n.set(s, (n.get(s) || 0) + 1);
+  for (const t of texts) if (t) for (const line of t.split('\n')) for (const { key: s } of cut(line).all) n.set(s, (n.get(s) || 0) + 1);
   return n;
 }
+
+/** Sentences that follow one another are one piece: [[from, to], …]. */
+const runs = its => its.reduce((all, s) => { const last = all.at(-1); if (last?.[1] === s.from) last[1] = s.to; else all.push([s.from, s.to]); return all; }, []);
 
 /** One page: what both have, and at each fork what you took. picks[i] is { mine, theirs }, for the i-th fork.
     Where you took nothing yet both are kept, so that nothing is lost without your saying so. Nor is a sentence that both
@@ -49,8 +51,8 @@ export function together(parts, picks = []) {
   const kept = text => {
     const out = [];
     for (const line of text.split('\n')) {
-      const its = sentences(line), stay = its.filter(([s]) => lost.get(s) > 0 && lost.set(s, lost.get(s) - 1));
-      if (stay.length) out.push(stay.length === its.length ? line : stay.map(s => s[1]).join('').trimEnd()); else if (!line.trim() && out.length && out.at(-1).trim()) out.push('');
+      const { all: its, words } = cut(line), stay = its.filter(({ key }) => lost.get(key) > 0 && lost.set(key, lost.get(key) - 1));
+      if (stay.length) out.push(stay.length === its.length ? line : runs(stay).map(([from, to]) => words(from, to)).join(' ')); else if (!line.trim() && out.length && out.at(-1).trim()) out.push('');
     }
     return out.join('\n').trimEnd();
   };
