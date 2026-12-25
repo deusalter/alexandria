@@ -1177,6 +1177,8 @@ export async function importObsidianVault(
           } else {
             await atomicWriteFile(targetAbs, buf);
           }
+          // It keeps the day you last wrote in it: your notes stand in that order, and not as they happened to be copied.
+          if (file.mtimeMs > 0) await fsp.utimes(targetAbs, new Date(), new Date(file.mtimeMs)).catch(() => {});
         };
 
         if (cls.status === 'same') {
