@@ -186,6 +186,12 @@ try {
       await page.waitForFunction((was) => document.documentElement.dataset.surface !== 'settings' && (!was || document.documentElement.dataset.surface === was), place);
       await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
     }
+    const book = await page.evaluate(() => ALEXANDRIA.works[0].id); await page.route('**/api/guide', (r) => r.fulfill({ json: { work: { id: book }, chapters: {} } })); // a book that is here: the others count what the archive holds
+    for (const [key, surface] of [['Control+,', 'settings'], ['?', 'settings'], ['F1', 'reader']]) {
+      await open(page, '#library'); await page.locator('#ask').focus(); await page.keyboard.press(key); await page.waitForFunction((s) => document.documentElement.dataset.surface === s, surface);
+      await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `with ${key} the keyboard is still in the bar`);
+    }
+    await page.unroute('**/api/guide');
   });
   await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');

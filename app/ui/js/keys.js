@@ -48,8 +48,10 @@ function closeOne() {
   return true;
 }
 
+/** The key of a place, pressed in the bar: the keyboard goes there with you. */
+const leaveBar = () => { if (document.activeElement?.closest('#head')) document.activeElement.blur(); };
 // F1 is heard wherever you are, also in a field that keeps its keys to itself.
-addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) c.run(); } }, true);
+addEventListener('keydown', e => { const c = keyName(e) === 'F1' && commandFor('F1'); if (c) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) { leaveBar(); c.run(); } } }, true);
 
 const pressable = 'a[href], button, input, select, textarea, summary, [role="button"], [role="link"], [role="menuitem"], [role="menuitemradio"], [role="option"], [role="radio"], [role="tab"]';
 document.addEventListener('keydown', e => {
@@ -65,7 +67,7 @@ document.addEventListener('keydown', e => {
   if (name === 'Esc' && closeOne()) return; // else it is the open place's
   if (name === 'Shift D' && graphHost.shown) { e.preventDefault(); graphHost.forwardD(); return; }
   const c = commandOf(name);
-  if (c) { e.preventDefault(); if (number) since = 0; if (c.id.startsWith('go.') && document.activeElement?.closest('#head')) document.activeElement.blur(); /* the keyboard goes there with you */ if (c.slow && !held) later(c.run); else c.run(); return; }
+  if (c) { e.preventDefault(); if (number) since = 0; if (/^(go\.|settings$|keys$)/.test(c.id)) leaveBar(); if (c.slow && !held) later(c.run); else c.run(); return; }
   if (e.ctrlKey || e.metaKey) return;
   for (const k of placeKeys) if (k.keys.includes(e.key)) {
     const at = document.activeElement;
