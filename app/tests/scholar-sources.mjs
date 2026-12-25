@@ -349,6 +349,14 @@ await check('BibTeX: an address is whole, the words before it are no publisher, 
   assert.deepEqual([by.own.issued, by.theirs.issued], [{ 'date-parts': [[1972]] }, { 'date-parts': [[1971, 5]] }]);
 });
 
+await check('BibTeX: the field for an address is kept as it stands, and a publisher keeps its first word', async () => {
+  const one = (fields) => parseBibtex(`@misc{x, title = {T}, year = {2020}, ${fields}}`).items[0];
+  for (const url of ['https://en.wikipedia.org/wiki/Apple_Inc.', 'www.a.org/go?u=https://b.org/x', 'https://a.org/my file.pdf', 'https://a.org/a)']) assert.equal(one(`url = {${url}}`).URL, url);
+  for (const publisher of ['Online Press', 'URL Books', 'Online Computer Library Center']) assert.equal(one(`howpublished = {${publisher}}`).publisher, publisher);
+  assert.equal(one(String.raw`howpublished = {NASA (\url{https://a.org/n})}`).publisher, 'NASA');
+  const from = Date.now(); assert.equal(one(`howpublished = {https://a.org/x${')'.repeat(50000)}}`).URL, 'https://a.org/x'); assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+});
+
 await check('RIS import & export handles multi-record files, ISBN vs ISSN, editors, translators, pages', async () => {
   const ris = [
     'TY  - JOUR',
