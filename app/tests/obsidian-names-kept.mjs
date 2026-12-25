@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { closeArchiveIndex } from '../server/index-db.mjs';
+import { closeArchiveIndex, withArchiveIndex } from '../server/index-db.mjs';
 import { getExclusions } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { dryRunObsidianVault } from '../server/notes/obsidian-scan.mjs';
@@ -81,6 +81,13 @@ try {
       put('Nothing: here.md', 'Here now.\n');
       await move();
       assert.equal((await getOutgoingLinks(archive, 'Links.md')).links.at(-1).resolvedPath, 'Nothing here.md');
+    });
+    await check('the Graph draws those links too', async () => {
+      const seen = await withArchiveIndex(archive, async (index) => {
+        await index.sync();
+        return index.db.prepare("SELECT target_id FROM note_links WHERE src_id = 'note:Links.md' AND status = 'resolved'").all().map((r) => r.target_id);
+      });
+      for (const id of ['note:Ideas old/On being one.md', 'note:Open/A star.md', 'note:Lists/aux_.md', 'note:Nothing here.md']) assert.ok(seen.includes(id), `${id} is not in ${seen}`);
     });
     await check('what was to stay private is private under its new name, and what you opened is open', async () => {
       const refs = new Set((await getExclusions(archive)).items.map((x) => x.ref));
