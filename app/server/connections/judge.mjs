@@ -6,7 +6,7 @@
 
 import crypto from 'node:crypto';
 import { todayIso } from '../fs-atomic.mjs';
-import { getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
+import { classifyCliError, getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
 import {
   getExclusions,
   loadArchiveExclusionMap,
@@ -374,6 +374,11 @@ export async function checkRefsPrivacy(archiveDir, entries = [], { archive = nul
 
 // ---------- Isolated CLI execution (delegated to the single launcher in agents/cli.mjs) ----------
 
+/** An answer nobody can read says nothing of the passages, and what was wrong with it is of no use to you. */
+export const UNREADABLE = 'The agent’s answer could not be read.';
+/** The agent's trouble and not that of the passages: they can be looked at again as soon as it is over. */
+export const isAgentsTrouble = (err) => ['quota', 'signed_out', 'not_installed', 'outdated', 'offline', 'busy'].includes(err?.errorCode);
+
 async function resolveInstalledJudgeBin(agentId) {
   let info = await probeSingleAgent(agentId, false);
   if (!info || !info.installed || !info.bin) {
@@ -416,7 +421,10 @@ export async function runIsolatedAgentPrompt({
     }
     if (signal?.aborted) throw Object.assign(new Error('Discovery check cancelled.'), { aborted: true });
     if (!activeRunner) resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
-    if (!activeRunner && !resolvedBin) throw Object.assign(new Error(`Agent ${agentId} is not installed.`), { statusCode: 503 });
+    if (!activeRunner && !resolvedBin) {
+      const { message, code } = classifyCliError(agentId, { installed: false });
+      throw Object.assign(new Error(message), { errorCode: code, statusCode: 503 });
+    }
   } catch (err) {
     if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
     throw err;
