@@ -118,9 +118,8 @@ export async function getQuotedPassages(archiveDir, path) {
   if (!all.length) return { passages };
   return withArchiveIndex(archiveDir, async (idx) => {
     const cache = getIndexCache(idx),
-      ask = idx.db.prepare(
-        "SELECT d.doc_id AS id FROM search_fts f JOIN search_docs d ON d.doc_id = f.rowid WHERE search_fts MATCH ? AND d.kind = 'book' ORDER BY d.doc_id LIMIT ?",
-      ),
+      ask = idx.db.prepare('SELECT rowid AS id FROM search_fts WHERE search_fts MATCH ? LIMIT 200'), // your notes have them too
+      books = (phrase) => ask.all(`content : "${phrase}"`).map(({ id }) => cache.docs.get(id)).filter((d) => d?.kind === 'book').slice(0, CHAPTERS),
       note = lettersOf(content.slice(0, 200000)).s;
     /** Of several books that have it, the one the note speaks of. */
     const meant = (work) => [work.short, work.author.split(/[\s,]+/).pop()].filter((s) => lettersOf(s).s.length > 3 && note.includes(lettersOf(s).s)).length;
@@ -131,9 +130,8 @@ export async function getQuotedPassages(archiveDir, path) {
         found = [];
       if (want.length < 18) return null;
       for (const some of list.length > PHRASE ? tried : tried.slice(0, 1)) {
-        for (const { id } of ask.all(`content : "${some.join(' ')}"`, CHAPTERS)) {
-          const doc = cache.docs.get(id),
-            text = doc && cache.textsById.get(doc.text_id),
+        for (const doc of books(some.join(' '))) {
+          const text = cache.textsById.get(doc.text_id),
             chapter = text && (await readChapterCached(archiveDir, cache, text));
           if (!chapter) continue;
           const row = rowOf(chapter),
