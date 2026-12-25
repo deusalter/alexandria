@@ -42,11 +42,11 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     const s = at[i], e = at[i + 1];
     const on = spans.filter((q) => q.tag && !q.holds && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
     // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
-    let node = document.createTextNode(on.some((x) => x.cls === 'sc' || x.cls === 'says') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    let node = document.createTextNode(small(on) && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
-    if (text.includes(SHY) && on.some((x) => x.cls === 'sc' || x.cls === 'says')) entire(node, Infinity, true);
+    if (text.includes(SHY) && small(on)) entire(node, Infinity, true);
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     const d = spans.find((q) => q.holds && q.s === s); if (d) (over?.el || parent).append((held = { el: h(d.tag, { class: d.cls }), d }).el);
     (held?.el || over?.el || parent).append(node); if (held?.d.e === e) held = null; if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
@@ -104,13 +104,22 @@ const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(
 const DASH = /(?<=\s\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’]\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
 
+// Words that a plain file has in capitals for want of small ones (BACON, or SACRED TO THE MEMORY OF JOHN TALBOT) are set in small capitals, so
+// that they do not shout out of the line. Not a number (XVIII), and not a short name made of first letters (USA, EPUB).
+const CRIED = /(?<![\p{L}\p{M}\p{N}@/_-])\p{Lu}[\p{Lu}’']*(?:(?:\.?[,;:]? |[-.])\p{Lu}[\p{Lu}’']*)*(?![\p{L}\p{M}\p{N}@/_-])/gu, ROMAN = /^[IVXLCDM]+$/, SMALL = ['sc', 'says', 'cried'], small = (on) => on.some((x) => SMALL.includes(x.cls));
+export const cried = (text) => [...text.matchAll(CRIED)].flatMap((m) => {
+  // A letter that stands alone at either end is a word of the sentence round it (am I HONEST, THE WHALE I saw), and not of CHAPTER I.
+  const lead = /\p{Ll}\P{L}*$/u.test(text.slice(0, m.index)) ? /^(?:\p{Lu} )*/u.exec(m[0])[0].length : 0, at = m.index + lead, run = text[m.index + m[0].length] === ' ' ? m[0].slice(lead).replace(/(?:[,;:.]? \p{Lu})+$/u, '') : m[0].slice(lead), words = (run.match(/\p{L}+/gu) || []).filter((w) => !ROMAN.test(w)), letters = run.replace(/\P{L}/gu, ''); if (!/^\p{Script=Latin}+$/u.test(letters)) return [];
+  return words.some((w) => w.length > 4) || (words.length && letters.length > 4 && / /.test(run) && !/[,;:.-]/.test(run)) ? [{ s: at, e: at + run.length, tag: 'span', cls: 'cried', rank: 3 }] : [];
+});
+
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
-  spans.push(...dashes(shown));
+  if (kind !== 'h') spans.push(...cried(text).filter((x) => !spans.some((q) => SMALL.includes(q.cls) && q.s < x.e && q.e > x.s))); spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
@@ -240,7 +249,7 @@ export function begins(text) {
   const from = /\p{Lu}/u.test(text[a]) ? a + 1 : a; return to > from ? [from, to] : null;
 }
 function lead(el) {
-  const text = el._text || '', [from, to] = begins(text) || []; if (!to || el.querySelector('.says')) return; entire(el, to); const cls = 'led' + (led(text) ? ' caps' : '');
+  const text = el._text || '', [from, to] = begins(text) || []; if (!to || el.querySelector('.says')) return; const own = led(text), over = own && el.querySelector('.cried'); if (over && el._text.indexOf(over.textContent) < to) over.replaceWith(...over.childNodes); entire(el, to); const cls = 'led' + (own ? ' caps' : '');   // the capitals it begins with keep a large one at their head
   const walk = lettersOf(el), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
   for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: cls }); own.replaceWith(s); s.append(own); }
 }
@@ -276,7 +285,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...(pick('sc').length ? [] : cried(p)), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 

@@ -36,7 +36,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
 .book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
 .book .dash { white-space: nowrap; }
-.book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
+.book :is(.says, .cried) { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
 .book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .04em; line-height: 0; } .book .led.caps { font-variant-caps: all-small-caps; }
 .book.turned p.drop { orphans: 3; }   /* no page ends beside the large letter */
