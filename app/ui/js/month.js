@@ -9,6 +9,9 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { coming, currentTheme, slot } from './themes.js';
 
+// The drawing as it was last laid, for the way back: it is the same all day.
+let kept = null;
+
 const two = n => String(n).padStart(2, '0');
 /** The days of a month on which you wrote in a manuscript or a note, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
@@ -36,8 +39,8 @@ export function month(page, sheet, now, side) {
     const letters = (all) => { const r = document.createRange(), b = all.flatMap(x => { r.selectNodeContents(x); return [...r.getClientRects()]; }).filter(q => q.width); if (!b.length) return null; const x = Math.min(...b.map(q => q.left)) - from.left, y = Math.min(...b.map(q => q.top)) - from.top + sheet.scrollTop; return { x, y, w: Math.max(...b.map(q => q.right)) - from.left - x, h: Math.max(...b.map(q => q.bottom)) - from.top + sheet.scrollTop - y }; };
     const left = side === 'l', free = left ? { x: head.x + head.w, y: 0, w: w - head.x - head.w, h: height } : { x: 0, y: 0, w: head.x, h: height };
     const ctx = { w, h: height, u: scale, night: state.light === 'night', seed: now.getFullYear() * 12 + now.getMonth(), day, days, month: now.getMonth(), year: now.getFullYear(), left, free, head, lead: letters([sheet.querySelector('.mn-lead')]) || lead, rule: rest ? rest.y : null, wrote: written };
-    const key = state.theme + JSON.stringify(ctx); if (key === drawn) return;
-    drawn = key; el.replaceChildren(); slot('month', el, ctx); el.classList.add('is-drawn');
+    const worn = getComputedStyle(el), key = state.theme + ['--ground', '--ink', '--accent'].map(c => worn.getPropertyValue(c)) + JSON.stringify(ctx); if (key === drawn) return;
+    drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn');
     if (store.get('month.seen', '') !== now.toDateString()) { store.set('month.seen', now.toDateString()); el.classList.add('is-new'); } // today's piece comes to it before your eyes, once
   };
   const again = () => requestAnimationFrame(() => document.fonts.ready.then(draw)), stop = on('theme', () => { if (el.isConnected) again(); else stop(); });

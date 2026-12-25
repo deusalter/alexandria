@@ -16,7 +16,7 @@ async function open(day, o = {}) {
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=${o.theme || 'mordant'}&light=${o.light || 'day'}&nohint${o.hash || '#morning'}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
 /** Drawn, and drawn again if the letters came after it. dry: Mordant's colours too, which a machine without a graphics card lays slowly. */
-const drawn = async (p, dry) => { await p.waitForSelector('.morning.is-set .mn-month.is-drawn canvas'); await p.evaluate(async () => { await document.fonts.ready; for (let i = 0; i < 4; i++) await new Promise((go) => { requestAnimationFrame(go); }); }); if (dry) await p.waitForFunction(() => [...document.querySelectorAll('.mn-month .no-colour')].every((x) => x.classList.contains('is-dry')), null, { timeout: 60000 }); };
+const drawn = async (p, dry) => { await p.waitForSelector('.morning.is-set .mn-month.is-drawn canvas', { state: 'attached', timeout: patient(40000) }); await p.evaluate(async () => { await document.fonts.ready; for (let i = 0; i < 4; i++) await new Promise((go) => { requestAnimationFrame(go); }); }); if (dry) await p.waitForFunction(() => [...document.querySelectorAll('.mn-month .no-colour')].every((x) => x.classList.contains('is-dry')), null, { timeout: 60000 }); };
 /** Another theme, light, side or thing that leads, on the same day. */
 async function wear(p, theme, light, side = 'l', lead = 'reading', dry = false) {
   await p.evaluate(async ([theme, light, side, lead]) => { const t = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'), { store } = await import('/ui/js/store.js'); go('#library'); t.setTheme(theme, { quiet: true }); t.setLight(light, { quiet: true }); const d = new Date(), day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, '0')).join('-'); store.set('morning', { page: { day, lead, side, order: ['reading', 'found', 'question'].filter((x) => x !== lead), found: 'd-001' }, past: [] }); go('#morning'); }, [theme, light, side, lead]);
@@ -70,7 +70,7 @@ try {
     }),
     () => runner.check("today's piece comes before your eyes once a day, and never where things are to keep still", async () => {
       const moves = (p) => p.evaluate(() => { const x = document.querySelector('.mn-month .is-today'); return getComputedStyle(x).animationName; }); let p = await open('2027-03-11', { motion: true }); await drawn(p); assert.equal(await moves(p), 'mn-today');
-      await p.evaluate(() => { window.AX.go('#library'); window.AX.go('#morning'); }); await drawn(p); assert.equal(await moves(p), 'none', 'it comes again'); await p.context().close(); p = await open('2027-03-12'); await drawn(p); assert.equal(await moves(p), 'none'); await p.context().close();
+      await p.evaluate(() => { document.querySelector('.mn-month .is-today').first = true; window.AX.go('#library'); window.AX.go('#morning'); }); await drawn(p); assert.equal(await moves(p), 'none', 'it comes again'); assert.ok(await p.evaluate(() => document.querySelector('.mn-month .is-today').first), 'the drawing of the day was made anew on the way back'); await p.context().close(); p = await open('2027-03-12'); await drawn(p); assert.equal(await moves(p), 'none'); await p.context().close();
     }),
   ], lane = async (checks) => { for (const go of checks) await go(); };
   // Two at a time and no more: eleven drawings each.
