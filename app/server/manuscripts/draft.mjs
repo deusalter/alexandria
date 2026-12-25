@@ -283,7 +283,12 @@ async function renameCaseOnly(msDir, oldFile, newFile) {
   const newPath = safeResolve(msDir, newFile);
   const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
   await fs.rename(oldPath, tmpPath);
-  await fs.rename(tmpPath, newPath);
+  try {
+    await fs.rename(tmpPath, newPath);
+  } catch (err) {
+    await fs.rename(tmpPath, oldPath); // or nobody would see it any more
+    throw err;
+  }
 }
 
 /**

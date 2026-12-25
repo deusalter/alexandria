@@ -1507,8 +1507,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       fromPath.toLowerCase() === toPath.toLowerCase() &&
       path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
 
+    // Where capitals make another name (Linux), the one that is there may be another note.
     const destStat = await pathStat(destAbs);
-    if (destStat && !isCaseOnlyRename) {
+    if (destStat && !(isCaseOnlyRename && destStat.ino === srcStat.ino && destStat.dev === srcStat.dev)) {
       const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
       const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
       const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
@@ -1608,7 +1609,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
-      await moveFileOrDirAtomic(tmpAbs, destAbs);
+      try {
+        await moveFileOrDirAtomic(tmpAbs, destAbs);
+      } catch (err) {
+        await moveFileOrDirAtomic(tmpAbs, srcAbs); // or nobody would see it any more
+        throw err;
+      }
     } else {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
