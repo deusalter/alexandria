@@ -1,4 +1,5 @@
 // What the keys do while you write. Enter makes a paragraph; the edges of paragraphs and chapters behave as they look.
+import { ended } from '../js/mind/markdown.js';
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
@@ -77,9 +78,12 @@ function sign({ state: st, dispatch }, side) {
   const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
   dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
 }
-// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, a footnote, or a heading that is not shown.
+// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, a footnote, or a heading
+// that is not shown. The
+// number of an item goes whole, as a dash does, and those below count back.
 function back({ state: st, dispatch }) {
   if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, unseen, lead } = around(st, r.head), l = here.line;
+  const it = here.li && inList(st, r.head)?.it; if (it?.n && it.x.line.from === l.from && r.head === l.from + it.m[0].length) { dispatch(st.update({ changes: [{ from: l.from, to: r.head }, ...countOn(st, it, l, it.n - 1)], userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (!before || here.e || before.e || unseen) return true;
@@ -109,7 +113,10 @@ function all({ state: st, dispatch }) {
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.
 const emphasise = (n) => ({ state: st, dispatch }) => {
   const sign = '*'.repeat(n), want = n === 1 ? 'em' : 'strong', specs = []; let sel = null;
-  let { from, to } = st.selection.main; if (from === to) { const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
+  let { from, to } = st.selection.main; if (from === to) {
+    const l = st.doc.lineAt(from), e = !around(st, from).here.e && ended(l.text.slice(0, from - l.from), l.text.slice(from - l.from), n);
+    if (e) { const changes = { from: from - e.back, to: from + e.ahead, insert: e.insert }; dispatch(st.update({ ...(e.back && { changes }), selection: { anchor: from + e.caret }, scrollIntoView: true, userEvent: e.back ? 'input' : 'select' })); return true; }
+    const w = st.wordAt(from); if (w) ({ from, to } = w); else { const { here, lead } = around(st, from); if (here.e || here.kind === 'break' || from < here.line.from + lead) return true; dispatch(st.update({ changes: { from, insert: sign + sign }, selection: { anchor: from + n }, userEvent: 'input' })); return true; } }
   for (const x of lines(st, from, to)) {
     if (x.hidden || x.e || x.line.to < from || x.kind === 'blank' || x.kind === 'break') continue; let a = Math.max(from, x.line.from + (LEAD[x.kind]?.exec(x.line.text)?.[0].length || 0)), b = Math.min(to, x.line.to); const t = (p) => st.doc.sliceString(p, p + 1);
     while (a < b && t(a) === ' ') a++; while (b > a && t(b - 1) === ' ') b--; if (a >= b) continue;

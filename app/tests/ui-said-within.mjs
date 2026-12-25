@@ -41,7 +41,7 @@ try {
   });
 
   await runner.check('Every other page of Notes, a part of Settings and the details of a book are said by their names', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.det-fields', 'Library · The Northern Soundings']]) {
+    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *:visible, .nothing h1', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *:visible, .nothing h1', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.det-fields', 'Library · The Northern Soundings']]) {
       const lines = await go(hash, sel); ok(lines.includes('¶ ' + name) && !twice(lines).length, `${hash} says ${JSON.stringify(lines)}`);
     }
   });

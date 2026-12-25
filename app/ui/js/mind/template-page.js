@@ -1,17 +1,35 @@
 /* Your templates (#human-memory/templates), and one of them as the page it is, written like any other. */
 import { api } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
 import { comeBack, keeps, leaves, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
-import { KINDS, TEMPLATES, toTemplate } from './templates.js';
+import { KINDS, TEMPLATES, toTemplate, useAsTemplate } from './templates.js';
 import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
+
+/** An empty sheet of each kind: one you press becomes a template, its name ready to be typed. */
+function sheets() {
+  const marks = { day: String(new Date().getDate()), chapter: '1' };
+  const el = h('div', { class: 'tp-sheets', role: 'group', 'aria-label': 'New template' },
+    KINDS.map(([kind, name]) => h('button', {
+      type: 'button',
+      'data-kind': kind,
+      onclick: async () => {
+        if (el.ariaBusy) return;
+        el.ariaBusy = 'true';
+        await useAsTemplate(kind, { name: '', content: '' });
+        el.ariaBusy = null;
+      },
+    }, h('span', { class: 'tp-sheet', 'aria-hidden': 'true' }, marks[kind] || null), name)));
+  return el;
+}
 
 export async function templates(P, path, naming) {
   if (path) return one(P, path, naming);
@@ -29,17 +47,33 @@ export async function templates(P, path, naming) {
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
-  P.leaf.append(
-    h(
-      'div',
-      { class: 'fp scroller' },
-      h('h1', { class: 'ns-title' }, all.length ? 'Templates' : 'No templates yet'),
-      KINDS.map(([kind, name, every]) => {
+  const make = sheets();
+  const list = h('div');
+  const draw = () => {
+    list.className = all.length ? 'fp scroller' : 'mind-empty';
+    list.replaceChildren(
+      h('h1', { class: all.length ? 'ns-title' : null }, all.length ? 'Templates' : 'No templates yet'),
+      ...KINDS.flatMap(([kind, name, every]) => {
         const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
-        return some.length ? [h('h2', { class: 'tp-kind' }, name), some.map(t => row(t, every))] : null;
+        return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
       }),
-    ),
-  );
+      make,
+    );
+  };
+  draw();
+  P.leaf.append(list);
+  // One came, went or has another name since.
+  const again = async () => {
+    const now = await api('GET', '/api/templates').catch(() => null);
+    if (!now || !list.isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
+    all = now.templates;
+    const was = list.contains(document.activeElement) && document.activeElement;
+    draw();
+    if (!was) return;
+    const at = was.getAttribute('href');
+    (at ? [...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a, button') : was).focus({ preventScroll: true });
+  };
+  P.stop.push(onFiles('template', again));
 }
 
 async function one(P, path, naming) {
@@ -48,9 +82,7 @@ async function one(P, path, naming) {
     [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
   } catch (e) {
     if (!P.page.isConnected) return;
-    P.leaf.append(
-      h('div', { class: 'mind-empty' }, h('p', null, e.status === 404 ? 'This template is not here any more.' : 'This template could not be read.'), h('a', { class: 'mbt main big', href: TEMPLATES }, 'Templates')),
-    );
+    P.page.append(nothing(e.status === 404 ? 'This template is not here any more' : 'This template could not be read', h('a', { class: 'primary', href: TEMPLATES }, 'Templates')));
     return;
   }
   if (!P.page.isConnected) return;
@@ -101,6 +133,24 @@ async function one(P, path, naming) {
       if (left && safe()) finish();
     }
   }
+  // It was written elsewhere. While all you wrote is saved, the page follows; what is not saved yet meets it in write().
+  let waits = false;
+  const wait = () => {
+    if (waits) return;
+    waits = true;
+    afterYou(700, () => ((waits = false), inTurn(catchUp)));
+  };
+  async function catchUp() {
+    if (left || !P.page.isConnected || body.text() !== saved) return;
+    const now = (await api('GET', file(t.id)).catch(() => null))?.template; // gone: yours stays on the page, and is kept when you write in it
+    if (!now || left || body.text() !== saved || now.rev === t.rev) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.page !== saved && (chosen || !body.follow(now.page))) return wait();
+    t = now;
+    saved = body.text();
+  }
+  P.stop.push(onFiles('template', () => inTurn(catchUp)));
   const rename = () =>
     inTurn(async () => {
       const name = title.value.trim();
@@ -156,6 +206,8 @@ async function one(P, path, naming) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This template',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e =>
         openMenu(
           e.currentTarget,

@@ -85,15 +85,15 @@ await check('the library and a book: found, opened and read by ear', async () =>
   await rest();
   // With motion on the page slides, and where you are is said once it has come to rest.
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  const from = await page.locator('.read-n').textContent(), turned = await press('Space', /\d+% of the book/, /% of the book/);
+  const from = await page.locator('.read-n').textContent(), turned = await press('Space', /Page \d+ of \d+/, /Page \d+ of/);
   await rest();
   const now = await page.locator('.read-n').textContent();
-  if (now === from || !turned.some((l) => new RegExp(`(^|\\D)${now} of the book`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
+  if (now === from || !turned.some((l) => new RegExp(`Page ${now}(\\D|$)`).test(l))) throw new Error(`turned from ${from} to ${now}, and heard ${turned.join(' | ')}`);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await press('Alt+c', /Contents, complementary › .*combobox/);
   await press('ArrowDown', /PHAEDRUS, option/);
   await press('Enter', /PHAEDRUS, heading/);
-  await press('Space', /Page \d+ of \d+|\d+% of the book/);
+  await press('Space', /Page \d+ of \d+/);
   await press('Alt+[', /INTRODUCTION, heading/i);
 });
 
@@ -148,8 +148,9 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
 });
 
 await check('a note that links to the page, a search, another theme, and the draft as Word', async () => {
-  await press('Alt+4', /Notes/);
+  await press('Alt+4', /Today, textbox/); // you can write in today at once
   await rest();
+  await press('Escape'); // out of it, and the letters are keys again
   if ((await press('n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
   await type('Forgetting and writing');
   await press('Enter', /Your words, textbox/);

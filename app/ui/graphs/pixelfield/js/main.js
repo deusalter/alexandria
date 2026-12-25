@@ -5,10 +5,12 @@ import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, facts, lettering, moments, hexOf } from '../../composed.js';
+import { wornAs, facts, lettering, moments, hexOf } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
+import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
+import { crossed, pieces, stepAside } from './aside.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
 let notesAt = null;   // where that page lies in the window
@@ -317,10 +319,16 @@ function splatCurrents() {
   AGG.flowArr = new Float32Array(pts); R.setFlow(AGG.flowArr);
 }
 function buildTraces(station) {
+  const made = traces(station, (p) => p.n, () => 1);
+  AGG.routeArr = made.routes; R.setRoutes(AGG.routeArr); AGG.termArr = made.terms; R.setTerms(AGG.termArr);
+}
+// how many bridges a pair has, and how much of its trace is laid (looking back, not all of either)
+function traces(station, count, laid) {
   // red traces: one orthogonal staircase per bridged pair, with its elbow at a hashed point along the way
   const rv = [];
   for (const p of AGG.red) {
-    const thick = p.n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
+    const n = count(p); if (!n) continue;
+    const thick = n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
     const hh = (n) => { const x = Math.sin((p.a * 31 + p.b * 17 + n * 7.3) * 12.9898) * 43758.5453; return x - Math.floor(x); };
     const f1 = 0.3 + 0.4 * hh(1), mx = p.ax + (p.bx - p.ax) * f1, my = p.ay + (p.by - p.ay) * f1;
     const knots = [[p.ax, p.ay], [mx, my], [p.bx, p.by]];
@@ -330,19 +338,18 @@ function buildTraces(station) {
       if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) { vs.push([x1, y0]); } else { vs.push([x0, y1]); }
       vs.push([x1, y1]);
     }
-    let arc = 0;
+    let arc = 0; const whole = vs.reduce((s, q, i) => s + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), part = laid(p) * whole, from = dir ? 0 : whole - part, to = dir ? part : whole;
     for (let i = 0; i + 1 < vs.length; i++) {
       const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
-      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(p.n, 255);
-      rv.push(x0, y0, arc, pk, p.ax, p.ay, p.bx, p.by, x1, y1, arc + len, pk, p.ax, p.ay, p.bx, p.by); arc += len;
+      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(n, 255), a = clamp((from - arc) / len, 0, 1), b = clamp((to - arc) / len, 0, 1);
+      if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk, p.ax, p.ay, p.bx, p.by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk, p.ax, p.ay, p.bx, p.by); arc += len;
     }
     p.verts = vs;
   }
-  AGG.routeArr = new Float32Array(rv); R.setRoutes(AGG.routeArr);
   // stations: a red square on each motif that sends or receives bridges; its side grows with the count
   const tv = [];
   for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, station[c] <= 6 ? 3 : 5, 4);
-  AGG.termArr = new Float32Array(tv); R.setTerms(AGG.termArr);
+  return { routes: new Float32Array(rv), terms: new Float32Array(tv) };
 }
 
 // ------------------------------------------------------------------ renderer
@@ -356,6 +363,31 @@ catch (err) {
   throw err;
 }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
+
+// ------------------------------------------------------------------ looking back (../../came.js)
+// The land, the currents and the red traces are printed again for the moment that is shown, twenty times a second while
+// it moves; the things and their lines are found by the card.
+const came = createCame(g, { wake: () => sched.wake() });
+const isThere = (i) => !came.on || came.there(i) >= 0.5;
+const past = { at: came.at, version: 0, flow: null, routes: null, printed: 0, first: new Float32Array(C).fill(-9) };
+const begun = (c) => (came.on ? clamp((came.at - past.first[c]) / 0.35, 0, 1) : 1);   // of a shape's title
+function lookBack(now) {
+  if (!state.loaded || AGG.gen || state.original || (!came.on && past.at === came.at)) return;
+  if (past.version !== came.version) {
+    past.version = came.version; R.setCame(came); past.first.fill(EVER);
+    for (let i = 0; i < N; i++) past.first[comm[i]] = Math.min(past.first[comm[i]], came.things[i]);
+    for (const p of [...AGG.pairs, ...AGG.red]) p.came = came.tieList(p.edges);
+  } else if (past.at === came.at && past.flow === AGG.flowArr && past.routes === AGG.routeArr) return;
+  if (came.on && past.at !== came.at && now - past.printed < 48) return;
+  past.printed = now; past.at = R.back = came.at; past.flow = AGG.flowArr; past.routes = AGG.routeArr;
+  if (!came.on) { R.setFlow(AGG.flowArr); R.setRoutes(AGG.routeArr); R.setTerms(AGG.termArr); R.computeField(bounds, FS1, FS2, false); return; }
+  for (const p of AGG.pairs) p.came ??= came.tieList(p.edges); for (const p of AGG.red) p.came ??= came.tieList(p.edges);
+  const flow = AGG.flowArr.slice(), each = AGG.pairs.length ? flow.length / AGG.pairs.length : 0;
+  AGG.pairs.forEach((p, k) => { const share = came.upTo(p.came) / p.n; if (share < 1) for (let q = k * each + 3, end = (k + 1) * each; q < end; q += 4) flow[q] *= share; });
+  const station = new Float32Array(C); for (const p of AGG.red) { const n = came.upTo(p.came); station[p.a] += n; station[p.b] += n; }
+  const made = traces(station, (p) => came.upTo(p.came), (p) => clamp((came.at - p.came[0]) / 0.7, 0, 1));
+  R.setFlow(flow); R.setRoutes(made.routes); R.setTerms(made.terms); R.computeField(bounds, FS1, FS2, false);
+}
 
 // ------------------------------------------------------------------ view state
 let Wc = innerWidth, Hc = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
@@ -440,12 +472,13 @@ function semantics(r, P) {
   return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeMinN, routeCull };
 }
 function sizeOf(i, sem, focusOn) {
-  const f = focus[i] / 255, focused = focusOn && f > 0.6;
-  if (rank[i] >= sem.showCount && !focused) return 0;
-  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK);
+  const f = focus[i] / 255, focused = focusOn && f > 0.6, fresh = came.on ? came.isNew(i) : 0;
+  if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
+  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
   if (focused) s = Math.max(s, 3);
-  return Math.min(s, 13);
+  // In a composition what you have chosen shows by its filling whose it is: about as large on the glass at 1:1, 1:2 and from afar.
+  return made && focusOn && f > 0.99 ? Math.max(s, sem.sizeMin > 1 ? 17 : sem.sizeK > 3 ? 11 : 7) : Math.min(s, 13);
 }
 function viewFor(P) {
   const pd = Pdev(P), z = zoom(), scale = (z * dpr) / pd;
@@ -478,7 +511,7 @@ function syncFocus() {
     focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
@@ -489,7 +522,7 @@ function setFocusNode(i) { if (hasAlone() || i !== focusNode) syncFocus(); }
 
 // ------------------------------------------------------------------ dust (decoration)
 const noise = createNoise3D(mulberry(SEED * 7919));
-const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600));
+const DUSTN = Math.round(clamp(Wc * Hc / 2200, 500, 1600)) * (N ? 1 : 6);   // with no book yet it is all there is, and lies in clouds
 const dust = new Float32Array(DUSTN * 3), drand = mulberry(4242);
 // dust gathers in slow clouds (a low-frequency noise mask) so the sea has weather, not dirt
 function respawn(k, t = 0) {
@@ -498,7 +531,7 @@ function respawn(k, t = 0) {
   for (let tries = 0; tries < 12; tries++) {
     x = cam.x + (drand() * 2 - 1) * hw; y = cam.y + (drand() * 2 - 1) * hh;
     const m = noise(x / 520, y / 520, 50 + t * 0.006) * 0.75 + noise(x / 170, y / 170, 90) * 0.25;
-    if (m > 0.18 + drand() * 0.35) break;
+    if (m > (N ? 0.18 : 0.44) + drand() * (N ? 0.35 : 0.16)) break;
   }
   dust[3 * k] = x; dust[3 * k + 1] = y; dust[3 * k + 2] = drand();
 }
@@ -535,14 +568,12 @@ function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI
 /* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
 let made = null, wears = 0;
 async function wear(composition) {
-  const on = (thing) => composeFor('pixelfield', composition, { plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: thing } });
-  let c = composition && on('#ece6d6');
+  const c = composition && wornAs('pixelfield', composition);
   let look = null, lines = null;
   if (c) {
     const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
     const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
     const l = lettering(plate(0));
-    if (!l.dark) c = on('#2a2218');   // on a light plate the things it says nothing about are dark
     const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
     const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
     const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
@@ -629,27 +660,10 @@ function drawFaded(b, x, y, f, v, k = 1, sc = 1) {
 const TITLE_FONT = '"Redaction 35", "Redaction"';
 const LABEL_FONT = '"Departure Mono"';
 let shownLabels = new Set(), lastDeclutter = 0, labelPlan = [];
-const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : tracesUnder(q, v, sem)[0]);
-// the red traces under a box: how many of their pieces touch it, and how long they are in it. Each is one print wide.
-function tracesUnder(q, v, sem) {
-  if (!sem || !(sem.routes > 0) || arrQuiet() || !AGG.red || !AGG.red.length) return [0, 0];
-  const minN = sem.routeMinN || 2, pad = v.P >= 4 ? 1 : 2;
-  const rx0 = q[0] - pad, ry0 = q[1] - pad, rx1 = q[2] + pad, ry1 = q[3] + pad;
-  let hits = 0, long = 0;
-  for (const p of AGG.red) {
-    if (p.n < minN || !p.verts || p.verts.length < 2) continue;
-    for (let i = 0; i + 1 < p.verts.length; i++) {
-      const [ax, ay] = toBuf(v, p.verts[i][0], p.verts[i][1]);
-      const [bx, by] = toBuf(v, p.verts[i + 1][0], p.verts[i + 1][1]);
-      const lx0 = Math.min(ax, bx), lx1 = Math.max(ax, bx);
-      const ly0 = Math.min(ay, by), ly1 = Math.max(ay, by);
-      if (lx1 >= rx0 && lx0 <= rx1 && ly1 >= ry0 && ly0 <= ry1) hits++;
-      const ox = Math.min(lx1, q[2]) - Math.max(lx0, q[0]), oy = Math.min(ly1, q[3]) - Math.max(ly0, q[1]);
-      if (ox >= 0 && oy >= 0) long += Math.max(ox, oy, 1);
-    }
-  }
-  return [hits, long];
-}
+let red = null;   // the red traces of this picture, once something is laid on it
+const redOn = (v, sem) => (red ??= !sem || !(sem.routes > 0) || arrQuiet() || !AGG.red ? new Float64Array(0) : pieces(AGG.red, sem.routeMinN || 2, v.w, v.h, ([x, y]) => toBuf(v, x, y)));
+const redNear = (v) => (v.P >= 4 ? 1 : 2);
+const traceOverlap = (q, v, sem) => (selected >= 0 ? 0 : crossed(redOn(v, sem), q, redNear(v)));
 // Where land is, as the shader draws it, so that a title can step off its own shore: the density on a coarse grid, made once for a
 // layout, and from it how much land there is above and to the left of each place, so that any box is asked with four numbers.
 let shore = { of: -1 }, stepped = { of: '', to: [] };
@@ -698,19 +712,6 @@ function landAt(sem) {
   return L;
 }
 const flowGain = () => FGF * (Wc > 1800 ? 0.56 : 0.72);
-// the ways a title may go from the middle of its shape: below it first, then above, beside, and between these
-const WAYS = [4, 12, 0, 8, 2, 6, 14, 10, 3, 5, 13, 11, 1, 7, 15, 9].map((k) => [Math.cos(k * Math.PI / 8), Math.sin(k * Math.PI / 8)]);
-// how much land lies under a box on the sheet
-const landUnder = (q, v, L) => under(q, v, L, L.sum)[0];
-// the part of a box that a road covers
-const roadUnder = (q, v, L) => { const [much, cells] = under(q, v, L, L.ways); return much / cells; };
-function under(q, v, L, sum) {
-  const at = (n, mid, half, from) => clamp(Math.round((mid + (n - half) / v.scale - from) / L.cell), 0, L.side), w = L.side + 1;
-  const x0 = at(q[0], v.cx, v.hx, bounds[0]), x1 = Math.max(x0 + 1, at(q[2], v.cx, v.hx, bounds[0]) + 1), y0 = at(q[1], v.cy, v.hy, bounds[1]), y1 = Math.max(y0 + 1, at(q[3], v.cy, v.hy, bounds[1]) + 1);
-  if (x0 >= L.side || y0 >= L.side) return [0, 1];
-  const X1 = Math.min(L.side, x1), Y1 = Math.min(L.side, y1);
-  return [sum[Y1 * w + X1] - sum[y0 * w + X1] - sum[Y1 * w + x0] + sum[y0 * w + x0], (X1 - x0) * (Y1 - y0)];
-}
 function drawOverlay(v, sem, now) {
   // Overlay canvas runs at 1 CSS pixel per overlay pixel (K = v.P) regardless of dpr so title sizes
   // scale predictably with the viewport at both --scale 1 and --scale 2 while keeping crisp 1-bit pixel type.
@@ -720,6 +721,7 @@ function drawOverlay(v, sem, now) {
   octx.setTransform(1, 0, 0, 1, 0, 0); octx.imageSmoothingEnabled = false;
   octx.clearRect(0, 0, ov.width, ov.height);
   octx.setTransform(K, 0, 0, K, 0, 0);
+  red = null;
   if (!state.loaded) return;
   const occ = [];
   // the chrome is part of the sheet: type never runs underneath it (including the 1:1 reading glass)
@@ -844,7 +846,7 @@ function drawOverlay(v, sem, now) {
       options.push(() => ({ ...minorBmp(c), tag: 'm' }));
       let placed = null;
       const tryOne = (b, ci, relax = false) => {
-        const list = cands(rr, b.w, b.h);
+        const list = (b.places ||= cands(rr, b.w, b.h));
         if (ci >= list.length) return null;
         const [ox, oy] = list[ci];
         const x = Math.round(bx + ox - b.w / 2), y = Math.round(by + oy - b.h / 2), q = [x, y, x + b.w, y + b.h];
@@ -904,82 +906,17 @@ function drawOverlay(v, sem, now) {
     });
     // Once all have their place, a title that lies on land or across a road steps straight off it to free paper, or else to the nearest there is around
     // its shape. No other title moves, and it never comes nearer to the middle of another shape than to its own.
-    const away = (r, x, y) => Math.hypot(Math.max(r[0] - x, 0, x - r[2]), Math.max(r[1] - y, 0, y - r[3]));
     const land = ARR.anim ? null : landAt(sem), settled = land ? [v.P, v.scale, v.cx, v.cy, land.tone, land.strong, land.gain, R.fields, ...occ].join(' ') : '';   // the same sheet has the same answer
-    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : laid.map(({ c, placed: { q }, bx, by }) => {
-      const w = q[2] - q[0], h = q[3] - q[1], ROAD = 0.02, BARE = 0.04;
-      const covered = (r) => roadUnder(r, v, land) + tracesUnder(r, v, sem)[1] / (w * h);   // across one trace is bare enough, along one is not
-      const ashore = landUnder(q, v, land) > 0;
-      if (!ashore && roadUnder(q, v, land) <= ROAD && covered(q) <= BARE) return null;
-      const dx = (q[0] + q[2]) / 2 - bx, dy = (q[1] + q[3]) / 2 - by, red = tracesUnder(q, v, sem)[0], others = occ.filter((o) => o !== q);
-      const open = (r) => r[0] >= 2 && r[1] >= 2 && r[2] <= v.w - 2 && r[3] <= v.h - 2 && !hit([r[0] - 3, r[1] - 2, r[2] + 3, r[3] + 2], others) && !hitCore(r);
-      const beside = 120 / bufToCss(v, 1);   // of the window’s pixels, not of the drawing’s
-      let little = 0;   // how much of a road it may cover, where there is no bare paper near its shape
-      let roads = true, loose = false;   // whether it keeps off the roads, and whether, close to its shape, it may stand about as near to the edge of another as to its own
-      const edge = (k, d) => Math.max(0, d - Math.max(CL[k].r * 1.12, CL[k].core * 1.55, 28) * v.scale);
-      const nearest = (r) => { const own = away(r, bx, by); return centers.every(([x, y], k) => { const d = k === c.k ? Infinity : away(r, x, y); return d > own || (loose && own <= beside && edge(k, d) * 1.3 > edge(c.k, own)); }); };
-      const free = (r, most) => { const o = [r[0] - 1, r[1] - 1, r[2] + 1, r[3] + 1]; return open(r) && !landUnder(o, v, land) && !(roads && (roadUnder(o, v, land) > (little || ROAD) || covered(o) > (little || BARE))) && nearest(r) && (most === Infinity || tracesUnder(r, v, sem)[0] <= most); };
-      // The nearest free place, going outward, as far as the sheet goes. Those that come after it see where it went.
-      const far = ashore ? Math.max(v.w, v.h) : h * 5, off = (step, places, most = red) => {
-        for (let s = step; s <= far; s += step) for (const [x, y] of places(s)) {
-          const r = [x, y, x + w, y + h];
-          if (free(r, most)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-        }
-        return null;
-      };
-      // Bare paper can lie between those ways: then everywhere around it, in squares, a little farther than where its own shape ends.
-      const between = () => {
-        loose = true;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 2, on = true, end = far; on && s <= end; s += 2) {
-          on = false;
-          for (let d = 0; d <= s; d = d > 0 ? -d : 2 - d) for (const [x, y] of [[x0 + s, y0 + d], [x0 - s, y0 + d], [x0 + d, y0 + s], [x0 + d, y0 - s]]) {
-            const r = [x, y, x + w, y + h];
-            if (!nearest(r)) continue;
-            on = true;
-            if (landUnder(r, v, land)) continue;
-            end = Math.min(end, s + h * 6);
-            if (free(r, Infinity)) { r.forEach((n, k) => { q[k] = n; }); return r; }
-          }
-        }
-        loose = false;
-        return null;
-      };
-      // One large shape can leave no paper of that size: then where the least of it is covered, if that is little, looking outward in
-      // squares for as long as its own shape is the nearest. Among many shapes that is soon over, and the title stays where it was.
-      const least = () => {
-        let most = landUnder(q, v, land) / 4, to = null;
-        const x0 = Math.round(bx - w / 2), y0 = Math.round(by - h / 2);
-        for (let s = 0, on = true; on && s <= far; s += 4) {
-          on = false;
-          for (let d = -s; d <= s; d += 4) for (const [x, y] of [[x0 + d, y0 - s], [x0 + d, y0 + s], [x0 - s, y0 + d], [x0 + s, y0 + d]]) {
-            const r = [x, y, x + w, y + h];
-            if (r[0] < 2 || r[1] < 2 || r[2] > v.w - 2 || r[3] > v.h - 2 || !nearest(r)) continue;
-            on = true;
-            const much = landUnder(r, v, land);
-            if (much < most && open(r)) { most = much; to = r; }
-          }
-        }
-        if (to) to.forEach((n, k) => { q[k] = n; });
-        return to;
-      };
-      const ahead = [...(Math.abs(dy) > h / 2 ? [[0, Math.sign(dy)]] : []), ...(Math.abs(dx) > w / 2 ? [[Math.sign(dx), 0]] : [])];
-      const around = (s) => WAYS.map(([ux, uy]) => [Math.round(bx + ux * (s + w / 2) - w / 2), Math.round(by + uy * (s + h / 2) - h / 2)]);
-      const straight = () => off(1, (s) => ahead.map(([ux, uy]) => [q[0] + ux * s, q[1] + uy * s]));
-      if (!ashore) {   // off a trace it lies along: a little up or down, still beside its shape. Without free paper the road goes on behind it.
-        const aside = () => roadUnder(q, v, land) <= ROAD && off(1, (s) => [[q[0], q[1] - s], [q[0], q[1] + s]]), to = aside() || straight();
-        loose = true;
-        return to || aside() || straight() || off(2, around);
-      }
-      const steps = () => straight() || off(2, around) || off(2, around, Infinity);   // over a red trace rather than over its own shape
-      const to = straight() || off(2, around) || between() || (little = 0.08, between()); roads = false;
-      return to || steps() || least();
+    const cell = (mid, half, from) => (n) => clamp(Math.round((mid + (n - half) / v.scale - from) / land.cell), 0, land.side);
+    if (settled !== stepped.of) stepped = { of: settled, to: !land ? [] : stepAside(laid.map(({ c, placed: { q }, bx, by }) => ({ of: c.k, q, x: bx, y: by })), {
+      sheet: { wide: v.w, high: v.h, atX: cell(v.cx, v.hx, bounds[0]), atY: cell(v.cy, v.hy, bounds[1]) }, land, taken: occ, cores, centers,
+      reach: CL.map((c) => Math.max(c.r * 1.12, c.core * 1.55, 28) * v.scale), red: redOn(v, sem), pad: redNear(v), beside: 120 / bufToCss(v, 1),   // of the window’s pixels, not of the drawing’s
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
+      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
-      const tf = sem.titleFade;
+      const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
       if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
@@ -1000,7 +937,7 @@ function drawOverlay(v, sem, now) {
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
-    if (ctxC >= 0) {
+    if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
       const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
@@ -1035,9 +972,13 @@ function drawOverlay(v, sem, now) {
       const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
-      const x = Math.round(clamp(ex - bw / 2, x0, x1 - bw)), y = Math.round(clamp(ey - bh / 2, y0, y1 - bh));
-      const q = [x - 1, y - 1, x + bw + 1, y + bh + 1];
-      if (hit(q)) continue;
+      const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
+      // beside the page of your notes, where it would lie on that
+      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
+      const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
+        .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
+      if (!q) continue;
+      const x = q[0] + 1, y = q[1] + 1;
       occ.push(q); letterOcc.push(q); state.atEdge.push(q);
       if (K > 1) {
         octx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1321,7 +1262,7 @@ function pickNode(sx, sy) {
 }
 function clusterAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy); let best = -1, bd = Infinity;
-  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd) { bd = d; best = c.k; } }
+  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd && begun(c.k) > 0.5) { bd = d; best = c.k; } }
   return best;
 }
 function titleAt(sx, sy) {
@@ -2022,7 +1963,7 @@ function frame(now, dt, wind) {
     }
   }
 
-  stepArrangement(now);
+  stepArrangement(now); lookBack(now);
   // camera, ambient
   if (state.ambient) ambientTick(now);
   const moving = updateCamera(dt, now); state.camMoving = moving;
@@ -2081,7 +2022,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -3133,12 +3074,14 @@ window.graph = {
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
+  ...mine.through(came.door),
 };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   const v = state.view, sem = state.sem; if (!v || !sem || !state.loaded) return -1;
   let best = -1, near = 7;
   const test = (e, stub) => {
+    if (came.on && came.tieThere(e) < 0.5) return;
     const [ax, ay] = toBuf(v, X[src[e]], Y[src[e]]), [bx, by] = toBuf(v, X[dst[e]], Y[dst[e]]);
     const x0 = bufToCss(v, ax), y0 = bufToCss(v, ay), x1 = bufToCss(v, bx), y1 = bufToCss(v, by);
     if (x < Math.min(x0, x1) - 8 || x > Math.max(x0, x1) + 8 || y < Math.min(y0, y1) - 8 || y > Math.max(y0, y1) + 8) return;
@@ -3165,11 +3108,11 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
+  graph: g, sched, pickLink, ink: () => made && [made.ink, made.paper],
   choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
-  at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3261,7 +3204,7 @@ applyPalette(null);
 function isBusy() {
   if (mine.busy()) return true;
   const now = performance.now();
-  if (!loadDone || AGG.gen) return true;
+  if (!loadDone || AGG.gen || past.at !== came.at) return true;
   if (ARR.anim || ARR.proposal) return true;
   if (ARR.st.develop && !state.original && !REDUCED) {
     const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;
@@ -3279,7 +3222,7 @@ function isBusy() {
 
 const sched = createRest({
   busy: isBusy,
-  hasDecor: () => state.deco && !REDUCED && N > 0,
+  hasDecor: () => state.deco && !REDUCED,
   keepWind: () => state.ambient,
   onResize: handleResize,
   onShow: () => { labelPlan = []; lastDeclutter = 0; },

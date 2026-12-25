@@ -29,7 +29,7 @@ export function makeVersions(o) {
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
   const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
   // As the archive counts, so that the line of today and that of a version kept a moment ago are of one length.
-  const long = () => sections(st()).filter((s) => s.kind === 'chapter').reduce((n, s) => n + (bodyOf(st(), s).match(/\S+/g) || []).length, 0);
+  const long = () => sections(st()).filter((s) => s.kind === 'chapter').reduce((n, s) => n + wordsIn(bodyOf(st(), s)), 0);
   // A day chosen elsewhere: the version it began with, or the last one before it.
   const ofDay = (d) => { const key = (v) => { const x = new Date(v.at); return `${x.getFullYear()}-${nn(x.getMonth() + 1)}-${nn(x.getDate())}`; }; return (list.findLast((x) => key(x) === d) || list.find((x) => key(x) < d) || list.at(-1)).id; };
   async function load(key) {

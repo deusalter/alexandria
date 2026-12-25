@@ -2,7 +2,7 @@
 // Starting: the app opens where you left it, in your theme from the first paint, with nothing in the address.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const stateOf = async srv => (await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json()).state;
@@ -88,6 +88,7 @@ try {
     await page.waitForFunction(() => document.querySelector('.page.reader .flash'));
     await scrollTo(page, 1200); const there = await reading(page);
     await until('the server has the new position', async () => await keptPlace(srv) === there);
+    await page.waitForFunction(() => !location.hash.includes('?at=')); // the address follows when you have rested for a moment
     const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForFunction(() => AX.state.page?.flow?.place()); await page.waitForTimeout(700); expect(await reading(page), there, how); };
     await page.reload(); await back('the position after a reload');
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
@@ -133,6 +134,7 @@ try {
   await runner.check('every theme opens in its own first light when you have chosen none', async () => {
     const page = await visit('/ui/index.html');
     await page.waitForSelector('#main .page');
+    await dressAll(page);
     const wrong = await page.evaluate(async () => {
       const { themes } = await import('/ui/js/themes.js'), html = document.documentElement, out = [];
       const look = () => { const s = getComputedStyle(html), b = getComputedStyle(document.body); return [s.getPropertyValue('--ground'), s.getPropertyValue('--ink'), s.backgroundColor, b.backgroundColor, s.colorScheme].join('|'); };

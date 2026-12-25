@@ -173,7 +173,8 @@ function parsePdfMetadata(metaObj, filename) {
   };
 
   const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
-  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s);
+  const STANDARD_TITLE_RE = /^(?:ISO|IEC|IEEE|RFC|ANSI|ASTM|DIN|NIST|FIPS|BS|EN|JIS)-\d/i;
+  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s) && !STANDARD_TITLE_RE.test(s);
   const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
   const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
   const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
@@ -2057,9 +2058,13 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const endsAParagraph = (line) => {
     const text = line.text;
     if (/[.!?:]["'”’)\]]*$/.test(text)) return true;
-    if (/(?<!\d)[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
+    if (/(?:(?<!\d)|\b(?:1[4-9]\d\d|20\d\d))[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
+    if (/(?:(?:\b(?:1[4-9]\d\d|20\d\d)|(?<!\b(?:pp|ch|cf|eq|pt|bk|vs|dr|mr|ms|st|no|ed|id|op|vol|fig|sec|art|par|nos|mrs|eds|ser|rev|num|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|al))\b\p{L}{2,})[.!?]["'”’)\]]*|[!?]["'”’)\]]*) \d{1,3}$/u.test(text)) return true;
     const margin = colMargins.get(`${line.page}:${line.col}`);
-    return Boolean(margin) && line.x1 - margin.left < margin.width * 0.6 && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
+    if (!margin) return false;
+    const shortFromLeft = line.x1 - margin.left < margin.width * 0.6;
+    const shortShifted = line.x0 - margin.left > margin.width * 0.15 && line.x1 - line.x0 < margin.width * 0.6;
+    return (shortFromLeft || shortShifted) && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
   };
 
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
@@ -2096,11 +2101,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         nextLine.y - line.y <= normalLeading * 1.6 &&
         TOC_DOT_LEADER_RE.test(nextLine.text)
     );
-    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/i.test(text);
+    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/.test(text);
     if (
       text.length <= (line.allBold ? 120 : 70) &&
       line.height >= bodyFontSize * 0.95 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       !TOC_DOT_LEADER_RE.test(text) &&
       !nextIsTocDots &&
       !endsDanglingWord &&
@@ -2116,7 +2121,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);

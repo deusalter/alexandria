@@ -9,6 +9,8 @@
  *   callouts, footnotes, tables, comments, custom plugin blocks, and trailing bytes.
  */
 
+import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
+
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
   'js', 'javascript', 'mjs', 'cjs', 'ts', 'typescript', 'jsx', 'tsx',
@@ -63,7 +65,7 @@ function lineSlice(text, lineOffsets, lineNum) {
   return text.slice(start, end).replace(/\r?\n$/, '');
 }
 
-const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+)?)?\^[A-Za-z0-9-]+$/.test(s);
+const isStandaloneBlockId = (s) => /^(?:(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[^\]]\][ \t]+)?)?)?\^[A-Za-z0-9-]+$/.test(s);
 function stripTrailingBlockId(s) {
   let i = s.length - 1;
   while (i >= 0) {
@@ -85,6 +87,8 @@ function stripTrailingBlockId(s) {
 export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const text = String(content || '').slice(bodyOffset);
   const lines = text.split(/\r?\n/);
+  // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
+  const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -117,6 +121,17 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
     if (isStandaloneBlockId(trimmed)) continue;
+    if (wordless(trimmed)) continue;
+    // A comment is not read on the page: %% … %%, on one line or over several.
+    if (trimmed.startsWith('%%')) {
+      const ends = trimmed.indexOf('%%', 2);
+      if (ends === trimmed.length - 2) continue;
+      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : -1;
+      if (last > 0) {
+        i = last;
+        continue;
+      }
+    }
     const first = stripTrailingBlockId(trimmed);
     if (!first) continue;
 
@@ -127,7 +142,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (!nextRaw) break;
       if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
-      if (isStandaloneBlockId(nextRaw)) break;
+      if (isStandaloneBlockId(nextRaw) || wordless(nextRaw)) break;
       const next = stripTrailingBlockId(nextRaw);
       if (!next) break;
       collected.push(next);
@@ -205,90 +220,9 @@ function parseYamlScalar(raw) {
       : inner.replace(/''/g, "'");
   }
   if (v.startsWith('[') && v.endsWith(']')) {
-    const inner = v.slice(1, -1).trim();
-    if (!inner) return [];
-    const items = [];
-    let cur = '';
-    let quote = null;
-    for (let i = 0; i < inner.length; i++) {
-      const ch = inner[i];
-      if (quote) {
-        if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
-          cur += ch + inner[++i];
-        } else if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
-          cur += ch + inner[++i]; // two of them are one apostrophe
-        } else if (ch === quote) {
-          cur += ch;
-          quote = null;
-        } else {
-          cur += ch;
-        }
-      } else if ((ch === '"' || ch === "'") && /(^|[{:,])\s*$/.test(cur)) {
-        quote = ch; // one inside an item is an apostrophe
-        cur += ch;
-      } else if (ch === ',') {
-        const parsed = parseYamlScalar(cur);
-        if (parsed !== null && parsed !== '') items.push(parsed);
-        cur = '';
-      } else {
-        cur += ch;
-      }
-    }
-    const last = parseYamlScalar(cur);
-    if (last !== null && last !== '') items.push(last);
-    return items;
+    return itemsOf(v.slice(1, -1)).map(parseYamlScalar).filter(item => item !== null && item !== '');
   }
   return v;
-}
-
-/** A list in brackets that goes on over several lines, brought onto one. (The page reads it the same way: ui/js/mind/markdown.js) */
-function wholeLists(lines) {
-  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
-  const read = (s, [depth, quote, starts]) => {
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (quote) {
-        if (quote === '"' && c === '\\') i++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (/\s/.test(c)) continue;
-      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
-      else if (c === '[') depth++;
-      else if (c === ']') depth--;
-      starts = '[,{:'.includes(c);
-    }
-    return [depth, quote, starts];
-  };
-  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
-  const deep = s => s.length - s.trimStart().length;
-  const out = [];
-  let prose = -1; // how far in the property stands whose lines are prose
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
-      out.push(line);
-      continue;
-    }
-    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
-    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
-      const first = bare(line);
-      let z = i,
-        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
-      const pieces = [first],
-        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
-      // As far as the next property, and never so far that a list that has no end costs time.
-      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
-        const more = lines[++z].trim();
-        if (!more || more.startsWith('# ')) continue;
-        pieces.push(bare(more));
-        at = read(pieces.at(-1), at);
-      }
-      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
-    }
-    out.push(line);
-  }
-  return out;
 }
 
 /**
@@ -328,6 +262,7 @@ export function parseFrontMatter(text) {
   let currentListKey = null;
   let nestedKey = null;
   let nestedAt = 0;
+  let hangs = null; // how far in an item stands that has a list of its own
   let currentBlockKey = null;
   let currentBlockLines = [];
   let blockIndent = 0;
@@ -360,9 +295,12 @@ export function parseFrontMatter(text) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
 
-    const listMatch = /^\s*-\s+(.*)$/.exec(line);
+    const listMatch = /^(\s*)-\s+(.*)$/.exec(line);
     if (listMatch && currentListKey) {
-      const val = parseYamlScalar(listMatch[1]);
+      const deep = listMatch[1].length;
+      if (hangs !== null && deep > hangs) continue; // it is that item's, not one of this list
+      hangs = /:$/.test(listMatch[2].trim()) ? deep : null;
+      const val = parseYamlScalar(listMatch[2]);
       const held = data[currentListKey];
       if (held && !Array.isArray(held) && nestedKey) {
         // A list inside a property inside this one
@@ -375,10 +313,11 @@ export function parseFrontMatter(text) {
       continue;
     }
 
-    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line) || /^([^\s:#"'[\]{},&*!|>%@`-][^:]*?|"[^"]+"|'[^']+')\s*:(?:\s+(.*))?$/.exec(line); // a name can have spaces and any letters
     if (kvMatch) {
-      const key = kvMatch[1];
-      const rest = kvMatch[2].trim();
+      hangs = null;
+      const key = kvMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+      const rest = (kvMatch[2] || '').trim();
       if (rest === '' || rest === '|' || rest === '>' || rest === '|-' || rest === '>-') {
         if (rest === '') {
           data[key] = [];
@@ -404,6 +343,7 @@ export function parseFrontMatter(text) {
         const deep = line.length - line.trimStart().length;
         if (subKv && !(Array.isArray(data[currentListKey][nestedKey]) && deep > nestedAt)) { // not what goes on under an item of its list
           nestedAt = deep;
+          hangs = null;
           data[currentListKey][subKv[1]] = parseYamlScalar(subKv[2]);
           nestedKey = subKv[2].trim() ? null : subKv[1];
         }
@@ -1206,7 +1146,7 @@ export function unlinkable(content) {
   return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
 }
 
-export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
+export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
   const text = String(content || '');
   const lineOffsets = buildLineOffsets(text);
   const frontMatter = parseFrontMatter(text);
@@ -1767,10 +1707,14 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
     });
   }
 
-  // Title resolution: front matter `title`, else first H1 heading, else filename stem
+  // Title resolution: front matter `title`, else first H1 heading, else filename stem.
+  // A note (fileName given) is called what its page is called, by its file, whatever its first heading says; only a name
+  // nobody gave (Untitled, a row of digits) stands back behind that heading.
+  const named = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName) ? fileName : '';
   const firstH1 = headings.find((h) => h.level === 1);
   const title =
     (typeof fm.title === 'string' && fm.title.trim()) ||
+    named ||
     (firstH1 && firstH1.text) ||
     fallbackTitle;
 
@@ -1791,6 +1735,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
       data: fm,
       startOffset: frontMatter.startOffset,
       endOffset: frontMatter.endOffset,
+      bodyOffset: frontMatter.bodyOffset,
     },
     aliases,
     tags: [...tagMap.values()],

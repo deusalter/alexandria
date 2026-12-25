@@ -31,7 +31,8 @@ function oneOf(a, b, files) {
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
 function isOne(a, b) {
   const [mine, theirs] = [filesOf(a), filesOf(b)];
-  return (mine && theirs ? mine.some((f) => theirs.includes(f)) : !mine && !theirs) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key]);
+  return (mine && theirs ? mine.some((f) => theirs.includes(f)) : !mine && !theirs) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key])
+    && textOf(a.shared || null) === textOf(b.shared || null);
 }
 
 /** A rule about an entry whose id another one has on the other computer: it waits for its file (`learnFiles`). */

@@ -13,7 +13,7 @@ import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
 import { newest } from '../newest.js';
-import { count, toast } from '../pieces.js';
+import { count, nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { store } from '../store.js';
 
@@ -39,7 +39,7 @@ export function mount(main, r) {
   };
 }
 const failed = (page, again) =>
-  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, 'Your errands could not be read.'), b('Try again', again, 'main big')));
+  page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, 'Your errands could not be read.'), b('Try again', again, 'main big')));
 
 /** "Walden, chapters 3 and 7; Emerson, Essays, chapter 2": what a claim rests on, for who cannot see its strokes. */
 function restsOn(evidence) {
@@ -86,7 +86,7 @@ function all(page) {
     if (now === was) return;
     was = now;
     if (!errands.list.length) {
-      page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#errands/new' }, 'Send an agent off')));
+      page.replaceChildren(nothing('Errands', h('a', { class: 'primary', href: '#errands/new' }, 'Send an agent off')));
       return;
     }
     const held = document.activeElement?.closest?.('.ea-row')?.dataset.id,
@@ -141,7 +141,7 @@ function one(page, id, chosenId, note) {
       r => page.isConnected && take(r),
       err => {
         if (!page.isConnected) return;
-        if (err.status === 404) page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, err.message), err.data?.removed ? b('Bring it back', bringBack, 'main big') : h('a', { class: 'mbt main big', href: '#errands' }, 'Errands')));
+        if (err.status === 404) page.replaceChildren(nothing(err.message.replace(/\.$/, ''), err.data?.removed ? h('button', { type: 'button', class: 'primary', onclick: bringBack }, 'Bring it back') : h('a', { class: 'primary', href: '#errands' }, 'Errands')));
         else if (!e) failed(page, fetchIt);
       },
     );
@@ -223,7 +223,7 @@ function one(page, id, chosenId, note) {
         { type: 'button', class: 'ec-say ' + (isOn ? 'mk-agent' + (n ? '' : ' mk-inferred') : 'voice'), 'data-agent': e.agent, 'aria-pressed': String(isOn), 'aria-describedby': n ? 'on-' + x.id : null, onclick: () => choose(x, { scroll: false }) },
         h('span', null, x.text),
       ),
-      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : h('p', { class: 'ec-none' }, 'No passage'),
+      n ? h('span', { id: 'on-' + x.id, hidden: true }, `Rests on ${restsOn(x.evidence)}. ${isOn ? whichPassage() + '.' : ''}`) : null,
       isOn && x.state
         ? h(
             'div',
@@ -253,7 +253,7 @@ function one(page, id, chosenId, note) {
       out ? h('p', null, `The answer holds ${e.findings.length - out} of its ${e.findings.length} notes.`) : null,
       e.problem ? h('p', null, e.problem) : null,
       open.length ? h('p', null, 'Not read: ', few(open.map(stretch), 4)) : null,
-      never.length ? h('p', null, 'Kept from it or gone: ', few(never.map(stretch), 4)) : null,
+      never.length ? h('p', null, 'Not sent, or gone: ', few(never.map(stretch), 4)) : null,
       calls
         ? h(
             'div',
@@ -361,7 +361,7 @@ function compose(page) {
   const books = A.works.filter(w => (w.anchorTexts || []).length),
     sets = shelves();
   if (!books.length) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Errands'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')));
+    page.append(nothing('Errands', h('a', { class: 'primary', href: '#library' }, 'Add a book')));
     return;
   }
   carried.works = carried.works.filter(id => books.some(w => w.id === id));
@@ -432,7 +432,7 @@ function compose(page) {
   const about = h('p', { class: 'en-about' });
   if (carried.anchor) about.append(aboutWords(carried.anchor), b('×', () => ((carried.anchor = null), about.replaceChildren(), line.look(), q.focus(), tie()), '', { 'aria-label': 'Without these words' }));
   drawWho();
-  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
+  const spread = h('section', { class: 'join choosing en', 'data-agent': carried.agent }, h('h1', { class: 'sr-only' }, 'New errand'), stack, h('div', { class: 'en-ask' }, q, about, line, h('div', { class: 'en-acts' }, send, who)), canvas);
   page.append(spread);
   function tie() {
     canvas.replaceChildren();

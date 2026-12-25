@@ -6,7 +6,7 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, headOf, linksByName, sourceOffset } from './markdown.js';
+import { blocksOf, draw, ended, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
@@ -156,6 +156,27 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   function put(box, text, from, to) {
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
+  }
+  // Italics and bold: for the words chosen or the word at the caret, and off again when they have it.
+  function emphasise(box, n) {
+    const s = box.value, m = '*'.repeat(n), a = s.lastIndexOf('\n', box.selectionStart - 1) + 1, at = box.selectionStart, z = /[^\n]*/.exec(s.slice(at))[0].length + at;
+    let [from, to] = [at, box.selectionEnd];
+    if (from === to) {
+      const e = ended(s.slice(a, at), s.slice(at, z), n);
+      if (e) {
+        if (e.back) put(box, e.insert, at - e.back, at + e.ahead);
+        return box.setSelectionRange(at + e.caret, at + e.caret);
+      }
+      from -= /[\p{L}\p{N}\p{M}'’]*$/u.exec(s.slice(a, at))[0].length;
+      to += /^[\p{L}\p{N}\p{M}'’]*/u.exec(s.slice(at, z))[0].length;
+    }
+    const run = (t, end) => (end ? /\*+$/ : /^\*+/).exec(t)?.[0].length || 0, k = Math.min(run(s.slice(0, from), true), run(s.slice(to), false));
+    if (from < to && (k === n || k === 3)) {
+      put(box, s.slice(from, to), from - n, to + n);
+      return box.setSelectionRange(from - n, to - n);
+    }
+    put(box, m + s.slice(from, to) + m, from, to);
+    box.setSelectionRange(from + n, to + n);
   }
   const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
@@ -386,10 +407,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       box.setSelectionRange(to.a, to.b);
     } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
-      const m = /b/i.test(e.key) ? '**' : '*',
-        z = box.selectionEnd;
-      put(box, m + box.value.slice(at, z) + m, at, z);
-      box.setSelectionRange(at + m.length, z + m.length);
+      emphasise(box, /b/i.test(e.key) ? 2 : 1);
     } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
       // nothing left to take back here: on to what was done before it
       const back = /z/i.test(e.key) && !e.shiftKey;
@@ -814,9 +832,14 @@ const onEdgeLine = (box, at, dir) => {
     r.setEnd(m.firstChild, i + 1);
     here = r.getBoundingClientRect();
   }
-  const all = m.getBoundingClientRect();
+  // By the middle of the letters: in a large heading they are higher than their line.
+  const all = m.getBoundingClientRect(),
+    c = getComputedStyle(m),
+    line = parseFloat(c.lineHeight) || here.height,
+    mid = here.top + here.height / 2,
+    off = dir < 0 ? mid - all.top - parseFloat(c.paddingTop) : all.bottom - parseFloat(c.paddingBottom) - mid;
   m.remove();
-  return dir < 0 ? here.top - all.top < here.height : here.top - all.top + here.height * 1.6 > all.height;
+  return off < line;
 };
 function seeCaret(box) {
   const s = box.closest('.scroller');

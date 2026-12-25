@@ -235,7 +235,7 @@ async function main() {
         firstDeltaIdx < doneIdx,
         `Expected deltas to stream before runner finished, got: ${events.join(', ')}`
       );
-      assert.equal(first.thread.id, 's-01');
+      assert.match(first.thread.id, /^s-\d+$/);
       assert.equal(first.thread.turns.length, 2);
       assert.equal(first.thread.turns[0].by, 'you');
       assert.equal(first.thread.turns[1].by, 'claude');
@@ -261,7 +261,7 @@ async function main() {
       assert.equal(reloaded.turns.length, 4);
       const listed = await listConversations(archiveDir, { anchorRef: 't-sea-log-1' });
       assert.equal(listed.length, 1);
-      assert.equal(listed[0].id, 's-01');
+      assert.equal(listed[0].id, first.thread.id);
     });
 
     await check('Conversations: inviting a second agent produces crux, and blind mode hides first answer', async () => {
@@ -643,6 +643,28 @@ async function main() {
       }
     });
 
+    await check('an answer that broke off is not a whole one, and what came of it is kept', async () => {
+      const program = path.join(path.dirname(archiveDir), `breaks-${path.basename(archiveDir)}.mjs`), text = { type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'The sea is' } } };
+      const run = async (script, agent = 'claude', more = {}) => {
+        await fs.writeFile(program, script);
+        return streamAgentReply({ ...more, agent, prompt: 'Why?', useMcp: false, bin: { executable: process.execPath, prefixArgs: [program] } }).then((said) => ['done', said], (err) => [err.errorCode, err.partialText, err.message]);
+      };
+      const says = (l) => `console.log(${JSON.stringify(JSON.stringify(l))});`, ends = (lines, code, agent) => run(`${lines.map(says).join('')}process.exitCode = ${code};`, agent);
+      try {
+        assert.deepEqual(await ends([text], 1), ['broke_off', 'The sea is', 'Claude Code broke off before it had finished. Try again.']);
+        assert.deepEqual((await ends([text, { type: 'result', is_error: true, result: "You've hit your limit · resets 8pm" }], 0)).slice(0, 2), ['quota', 'The sea is']);
+        assert.deepEqual(await ends([text, { type: 'result', result: 'The sea is' }], 1), ['done', 'The sea is'], 'it said itself that it had finished');
+        const delta = { type: 'item.delta', item_id: 'i', delta: 'The sea is' }, again = { type: 'error', message: 'Reconnecting... 1/5' };
+        assert.deepEqual(await ends([again, delta, { type: 'turn.completed' }], 0, 'codex'), ['done', 'The sea is'], 'it found the way again');
+        assert.equal((await ends([again, { type: 'error', message: 'unexpected status 401 Unauthorized' }], 1, 'codex'))[0], 'signed_out', 'the last says why');
+        const slowly = `let n = 0; const t = setInterval(() => { ${says(text)} if (++n === 8) clearInterval(t); }, 500);`;
+        assert.deepEqual(await run(slowly, 'claude', { quietMs: 2500 }), ['done', 'The sea is'.repeat(8)], 'a slow answer is waited for as long as it goes on');
+        assert.deepEqual((await run(`${says(text)}setInterval(() => {}, 1000);`, 'claude', { quietMs: 2500 })).slice(0, 2), ['timeout', 'The sea is'], 'one that falls silent is not');
+      } finally {
+        await fs.rm(program, { force: true });
+      }
+    });
+
     await check('CLI error classification: plain-English actionable messages for all failure modes', () => {
       const notInstalled = classifyCliError('claude', { installed: false });
       assert.equal(notInstalled.code, 'not_installed');
@@ -654,7 +676,21 @@ async function main() {
 
       const quota = classifyCliError('claude', { stderr: 'HTTP 429 rate limit exceeded' });
       assert.equal(quota.code, 'quota');
-      assert.match(quota.message, /quota|rate-limited/i);
+      assert.equal(quota.message, 'Claude Code has reached the limit of your plan. Try again later, or ask another agent.');
+      for (const [said, back] of [
+        ["You've hit your limit · resets 8pm (America/Los_Angeles)", 'at 8pm'],
+        ["You've hit your weekly limit · resets Dec 27, 3am (Europe/London)", 'on Dec 27, 3am'],
+        ["You've hit your usage limit. Upgrade to Pro (https://example.org) or try again at 8:05 PM.", 'at 8:05 PM'],
+        ['RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 3h12m5s.', 'in 3 h 12 min'],
+      ]) assert.equal(classifyCliError('codex', { cliError: said }).message, `Codex has reached the limit of your plan. It is back ${back}. Try again then, or ask another agent.`);
+
+      const busy = classifyCliError('claude', { cliError: 'API Error: 529 {"type":"error","error":{"type":"overloaded_error"}}' });
+      assert.equal(busy.code, 'busy');
+      assert.match(busy.message, /^Claude Code has too much to do at the moment\./);
+
+      const crash = classifyCliError('codex', { code: 1, stderr: 'C:\\x\\codex.js:12\n  throw new Error("boom")\nTypeError: Cannot read properties of undefined\n    at x (C:\\x\\codex.js:12:3)' });
+      assert.equal(crash.message, 'Codex stopped with an error. Try again, or ask another agent.');
+      assert.equal(classifyCliError('codex', { code: 1, cliError: 'That model is not in your plan.' }).message, 'That model is not in your plan.');
 
       const offline = classifyCliError('antigravity', { stderr: 'getaddrinfo ENOTFOUND api.example.com' });
       assert.equal(offline.code, 'offline');
