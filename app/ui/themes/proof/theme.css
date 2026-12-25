@@ -168,7 +168,7 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true]) .p-plate { out
 .p-bar i { width: var(--patch-w); height: var(--patch-w); background: color-mix(in srgb, var(--patch) 32%, var(--leaf)); transition: background-color 200ms; }
 .p-bar i.on { background: var(--patch); }
 @media (prefers-reduced-motion: reduce) { .p-bar i { transition: none; } }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
   html[data-theme=proof] .page.memory .yr, html[data-theme=proof] .page.memory .mi,
@@ -176,7 +176,7 @@ html[data-theme=proof] .st-book.offered:not([aria-selected=true]) .p-plate { out
   html[data-theme=proof] .page.discovery .disc-pane { padding: 24px 32px 72px; }
   .p-reg.b { display: none; }
 }
-@media (max-width: 1500px) { .p-bar { --patch-w: 8px; right: 8px; gap: 2px; } }
+@media (max-width: 93.75em) { .p-bar { --patch-w: 8px; right: 8px; gap: 2px; } }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }

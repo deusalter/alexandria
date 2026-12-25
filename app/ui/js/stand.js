@@ -16,10 +16,11 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
+import { scale, textZoom } from './scale.js';
 import { beside, layGrid, linesOf, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
-const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+const units = () => scale * textZoom();
 /** Measures words in a face. A canvas knows neither `even` nor a face's optical sizes, so a line of the page at three sizes says how far it is off;
     where letters are set to whole pixels, the smallest are the widest. */
 export function ruler({ font, caps = false, track = 0 }, el) {

@@ -100,7 +100,7 @@ html[data-theme=engine][data-light=night] {
   --pe-wght: 455;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] {
     --margin-w: 242px;
     --gutter: 32px;
@@ -232,10 +232,10 @@ html[data-theme=engine] .place-title .ep {
 html[data-theme=engine] .shelf {
   margin-top: 4px;
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=engine] .where { padding: 14px 40px 0; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .shelf { margin-top: 2px; }
 }
 
@@ -445,7 +445,7 @@ html[data-theme=engine] .studio .chl.st-unwritten {
 html[data-theme=engine] .studio .chl.st-unwritten {
   border-bottom-style: dashed;
 }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] .studio .chl {
     font-size: 13.8px;
     line-height: 1.32;
@@ -931,7 +931,7 @@ html[data-theme=engine] .your-verdict .label {
   font-style: normal;
   color: var(--ink-you);
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .yr,
   html[data-theme=engine] .dl-h { padding-left: 24px; padding-right: 14px; }
   html[data-theme=engine] .mi,

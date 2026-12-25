@@ -4,7 +4,7 @@
 .lib-lead h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; white-space: nowrap; }
 .lib-lead h1 button { font: inherit; letter-spacing: inherit; } .lib-lead .menu-word + .menu-word { margin-left: var(--s-3); }
 .lib-do { margin-left: auto; display: flex; gap: var(--s-5); }
-@media (max-width: 859px) { .lib-lead, .lib-do { gap: var(--s-4); } } @media (max-width: 699px) { .lib-lead h1 { font-size: var(--t-4); } }
+@media (max-width: 53.6875em) { .lib-lead, .lib-do { gap: var(--s-4); } } @media (max-width: 43.6875em) { .lib-lead h1 { font-size: var(--t-4); } }
 .page.library > .shelf { flex: 1; min-height: 0; margin: var(--s-3) 0 0; position: relative; outline-offset: calc(-3 * var(--u)) !important; }
 
 /* The letters or years beside a shelf that scrolls. An agent may name a group as long as it likes: the name is cut, and the shelf keeps its room. */
@@ -72,7 +72,7 @@
 .plain-shelf button { display: block; width: 100%; padding: var(--s-1) var(--s-2); text-align: left; break-inside: avoid; } .plain-shelf button:hover { background: var(--wash-1); }
 .plain-shelf .on { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); } .plain-shelf .dim { color: var(--ground-soft); }
 /* In a very narrow window what can be done stands under what is on the shelf, and the strip closes up. */
-@media (max-width: 559px) {
+@media (max-width: 34.9375em) {
   .lib-lead { flex-wrap: wrap; height: auto; gap: 0 var(--s-4); } .lib-lead > :is(h1, .lib-do) { min-height: var(--row-h); display: flex; align-items: center; } .lib-do { margin-left: 0; }
   .page.library { overflow: hidden auto; } .page.library:not(:has(> .det-body)) > .shelf { min-height: calc(140 * var(--u)); } /* a shelf in a low window keeps its height, and the page scrolls */
   .lib-hand { gap: var(--s-4); } .page.library[data-shelf=case] .lib-go { gap: var(--s-3); } .lib-go .primary { padding-inline: var(--s-3); }

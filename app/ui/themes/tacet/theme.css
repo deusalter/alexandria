@@ -995,17 +995,17 @@ html[data-theme=tacet] .t-playhead-line::before {
   border-left: 4px solid var(--p-you);
 }
 
-@media (max-width: 1360px), (max-height: 860px) {
+@media (max-width: 85em), (max-height: 53.75em) {
   html[data-theme=tacet] .page.library .shelf { margin: 2px 0 0; }
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=tacet] { --margin-w: 224px; --gutter: 48px; }
   html[data-theme=tacet] .where { padding: 20px 36px 0; }
 }
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
 
   html[data-theme=tacet] .page.memory .place-title,
   html[data-theme=tacet] .page.discovery .place-title { font-size: calc(54px * var(--ax-scale, 1)); }

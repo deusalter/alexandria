@@ -97,7 +97,7 @@ time.ea-do { color: var(--ground-soft); }
 .en-acts .mbt:disabled { opacity: .45; }
 
 
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; }
   .eo > .threads { display: none; }
   /* The books above, the question under them. The books give way first, down to a few of them; then the question scrolls. */

@@ -24,6 +24,7 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.picture(address, attrs)`, `kit.hasPicture(work)` | a picture out of the archive, as an `img`; its address wants the secret of this run, so never write it into a `src` yourself. Whether a book wears one |
 | `kit.state` | `theme`, `light`, `route`: read only |
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
+| `kit.textZoom()` | how much larger you have set the letters in the browser: 1, or 2 at 200%. A shelf's unit is `kit.scale * kit.textZoom()` |
 | `kit.store`, `kit.go(hash)`, `kit.openLabel(work)`, `kit.lastText(place)`, `kit.currentTheme()` | what the interface remembers; going somewhere; what Open says; the text last open |
 
 ## Sizes, spaces and times

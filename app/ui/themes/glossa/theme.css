@@ -104,10 +104,10 @@ html[data-theme=glossa][data-light=night] {
   html[data-theme=glossa] { --dur: 0ms; }
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: 19px; --measure: 62ch; }
 }
-@media (max-width: 1320px) {
+@media (max-width: 82.5em) {
   html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
 }
 
@@ -172,10 +172,10 @@ html[data-theme=glossa] .selbar .k {
   opacity: .85;
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=glossa] .where { padding: 16px 32px 0; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=glossa] .where { padding: 14px 24px 0; gap: 16px; }
   html[data-theme=glossa] .place-title { font-size: 40px; }
 }
@@ -720,7 +720,7 @@ html[data-theme=glossa] .page.you .entry {
   background: var(--gl-you-ground);
 }
 /* When backlinks (.appears) exist, lift them into the Right Gloss Ring flanking your text */
-@media (min-width: 1180px) {
+@media (min-width: 73.75em) {
   html[data-theme=glossa] .page.you .entry:has(.appears) {
     max-width: 960px;
     display: grid;
@@ -805,7 +805,7 @@ html[data-theme=glossa] .hn {
   border-bottom: 1px solid var(--gl-faint);
   margin-bottom: 0;
 }
-@media (min-width: 1160px) {
+@media (min-width: 72.5em) {
   html[data-theme=glossa] .hn {
     display: grid;
     grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
@@ -1000,7 +1000,7 @@ html[data-theme=glossa] .explain {
   padding: 12px 0 12px 16px;
   margin-bottom: 20px;
 }
-@media (min-width: 1240px) {
+@media (min-width: 77.5em) {
   html[data-theme=glossa] .explain p {
     column-count: 2;
     column-gap: 28px;
@@ -1060,14 +1060,14 @@ html[data-theme=glossa] #toast {
 }
 
 /* ---------- RESPONSIVE REFINEMENTS (1360px & 1024px) ---------- */
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=glossa] .page.you .yr,
   html[data-theme=glossa] .disc-list .dl-h { padding-left: 36px; }
   html[data-theme=glossa] .page.you .mi { padding-left: 36px; }
   html[data-theme=glossa] .page.you .mi.on::before { left: 11px; }
   html[data-theme=glossa] .disc-pane { padding: 20px 28px 64px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=glossa] .page.you .yr,
   html[data-theme=glossa] .disc-list .dl-h { padding-left: 32px; }
   html[data-theme=glossa] .page.you .mi { padding-left: 32px; }

@@ -201,7 +201,7 @@ html[data-theme=habitus] .st-book.offered .hb-body { margin: calc(6 * var(--u)) 
 html[data-theme=habitus] .reading-body {
   padding-top: 44px;
 }
-@media (min-width: 1121px) and (max-width: 1500px) {
+@media (min-width: 70.0625em) and (max-width: 93.75em) {
   html[data-theme=habitus] .reading-body {
     --gutter: 48px;
   }
@@ -258,7 +258,7 @@ html[data-theme=habitus] .pn {
   left: -2.4em;
   width: 1.85em;
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .pn {
     left: -2.15em;
     width: 1.65em;
@@ -341,7 +341,7 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
   overflow: visible;
   z-index: 2;
 }
-@media (max-width: 1400px) {
+@media (max-width: 87.5em) {
   .hb-chain { right: 6px; width: 28px; }
   .hb-chain text { font-size: 10px; }
 }
@@ -380,7 +380,7 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
   fill: var(--ground-soft);
   text-anchor: end;
 }
-@media (max-width: 1260px) {
+@media (max-width: 78.75em) {
   .hb-chain { display: none; }
 }
 
@@ -520,7 +520,7 @@ html[data-theme=habitus] .margin.left > .dlg {
   left: 8px;
   right: 20px;
 }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg {
@@ -528,7 +528,7 @@ html[data-theme=habitus] .margin.left > .dlg {
     right: 18px;
   }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg { right: 12px; }
@@ -1064,7 +1064,7 @@ html[data-theme=habitus] .verdicts .vb:hover {
 /* ==========================================================================
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
    ========================================================================== */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
   html[data-theme=habitus] .disc-list .dl-h {
     font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
   }
