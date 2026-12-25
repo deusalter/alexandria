@@ -187,7 +187,6 @@ try {
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
     ['human-memory/notes', '#human-memory/notes', '.page.nts'],
-    ['agent-memory', '#agent-memory', '.page.minds h1'],
     ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
     ['graph', '#graph', '.page.graph'],
     ['settings', '#settings', '.page.settings'],
@@ -230,13 +229,14 @@ try {
   await runner.check('Words in the accent colour can be read in every theme, on its leaf and on its ground', async () => {
     const dir = path.join(import.meta.dirname, '../ui/css'), plain = [];
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (/::first-letter|\.pl-line\.is-threads$/.test(sel.trim())) continue; // a letter three lines high, and a thread that is drawn
+      if (/::first-letter|\.pl-line\.is-threads$|\.read-thread \.read$/.test(sel.trim())) continue; // a letter three lines high, a thread that is drawn, and the line of what you have read
       if (/(?:^|;)\s*color:\s*var\(--accent\)/.test(body)) plain.push(`${f}: ${sel.trim()}`);
     }
     ok(!plain.length, 'words in --accent, which is for lines, and not in --accent-ink: ' + plain.join('; '));
     const faint = await page.evaluate(async (list) => {
       const { wear } = await import('/ui/js/themes.js'), html = document.documentElement, was = [html.dataset.theme, html.dataset.light], card = document.createElement('div'), out = [], words = '<b style="color: var(--accent-ink)">a</b>';
-      const SAMPLES = { 'words on the leaf': ['leaf', words], 'words on the ground': ['ground', words], 'the small words of a chosen row': ['leaf', '<div class="pp-row" aria-selected="true"><b class="pp-leave">a</b></div>'], 'the author of a chosen book': ['ground', '<div class="beside-choose"><div class="beside-book" aria-selected="true"><b class="begin-n">a</b></div></div>'], 'the found word you are at': ['leaf', '<div class="writing-page"><b class="ed-hit here">a</b></div>'], 'the line under a field, on the leaf': ['leaf', '<b style="color: var(--focus, var(--accent))">a</b>', 3], 'the line under a field, on the ground': ['ground', '<b style="color: var(--focus, var(--accent))">a</b>', 3] };
+      const SAMPLES = { 'words on the leaf': ['leaf', words], 'words on the ground': ['ground', words], 'the small words of a chosen row': ['leaf', '<div class="pp-row" aria-selected="true"><b class="pp-leave">a</b></div>'], 'the author of a chosen book': ['ground', '<div class="beside-choose"><div class="beside-book" aria-selected="true"><b class="begin-n">a</b></div></div>'], 'the small words of a chosen source': ['ground', '<div class="sources"><div class="src" aria-selected="true"><b class="src-when">a</b></div></div>'], 'the small words of a chosen hit': ['ground', '<div class="fi-hit" aria-selected="true"><b class="fi-under">a</b></div>'],
+        'a key in a small line on the leaf': ['leaf', '<div style="color: var(--ink-soft)"><b class="k">a</b></div>'], 'a key in a small line on the ground': ['ground', '<div style="color: var(--ground-soft)"><b class="k">a</b></div>'], 'the found word you are at': ['leaf', '<div class="writing-page"><b class="ed-hit here">a</b></div>'], 'the line under a field, on the leaf': ['leaf', '<b style="color: var(--focus, var(--accent))">a</b>', 3], 'the line under a field, on the ground': ['ground', '<b style="color: var(--focus, var(--accent))">a</b>', 3] };
       for (const [where, inside] of Object.values(SAMPLES)) { const p = document.createElement('section'); p.style.cssText = where === 'leaf' ? 'background: var(--leaf); color: var(--ink)' : 'background: var(--ground); color: var(--ground-ink)'; p.innerHTML = inside; card.append(p); } document.body.append(card);
       const x = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
       const over = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
@@ -247,7 +247,13 @@ try {
           const back = under.map(over).at(-1), ink = over(getComputedStyle(b).color), r = (Math.max(back, ink) + .05) / (Math.min(back, ink) + .05); if (r < least) out.push(`${name} in ${t} by ${l}: ${r.toFixed(1)}`);
         }
       }
-      card.remove(); wear(...was); return out;
+      card.remove(); wear(...was);
+      const unsent = document.getElementById('unsent'), hid = unsent.hidden; unsent.hidden = false; // in the bar itself, which has a ground of its own
+      for (const t of list) for (const l of ['day', 'night']) {
+        wear(t, l); const head = getComputedStyle(document.getElementById('head')).backgroundColor, back = [getComputedStyle(html).getPropertyValue('--ground'), head].map(over).at(-1), ink = over(getComputedStyle(unsent).color), r = (Math.max(back, ink) + .05) / (Math.min(back, ink) + .05);
+        if (r < 4.5) out.push(`Not saved, in the bar of ${t} by ${l}: ${r.toFixed(1)}`);
+      }
+      unsent.hidden = hid; wear(...was); return out;
     }, ALL_THEMES);
     ok(!faint.length, 'too faint: ' + faint.join('; '));
   });

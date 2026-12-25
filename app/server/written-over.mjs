@@ -1,0 +1,57 @@
+// Notes and days are saved while you write, so what you delete or write over is gone from the file a moment later, and the
+// copy of the day is from its first minutes. Before a save that takes away much, what stood there goes to `.trash/`, where
+// the earlier days of a page find it: as the Studio keeps a version before a large deletion.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { copyToTrash } from './fs-atomic.mjs';
+
+const MUCH = 200;  // letters: about a paragraph
+const SOME = 20;   // or more than half of a page that has at least so many
+const PAGES = 40;  // as many are remembered as you may be writing on in turn
+const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*|[\p{L}\p{M}\p{N}]+/gu;
+const weight = (word) => (word.length < 3 && /[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u.test(word) ? 3 : word.length);   // where one sign is a word
+
+const letters = (text) => { let n = 0; for (const [w] of text.matchAll(WORD)) n += weight(w); return n; };
+
+/** How many letters of the words in `was` are not in `now` any more. A word that moved is still there. */
+export function takenAway(was, now) {
+  let a = 0, z = 0; const most = Math.min(was.length, now.length), inWord = (s, i) => i > 0 && i < s.length && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i - 1]) && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i]);
+  while (a < most && was[a] === now[a]) a++;
+  while (a > 0 && (inWord(was, a) || inWord(now, a))) a--;
+  while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
+  while (z > 0 && (inWord(was, was.length - z) || inWord(now, now.length - z))) z--;
+  const there = new Map(); let gone = 0;
+  for (const [w] of now.slice(a, now.length - z).matchAll(WORD)) there.set(w, (there.get(w) || 0) + 1);
+  for (const [w] of was.slice(a, was.length - z).matchAll(WORD)) { const n = there.get(w); if (n) there.set(w, n - 1); else gone += weight(w); }
+  return gone;
+}
+const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;   // the first lines of a day, which you do not write: a short page is short without them
+const page = (text) => text.replace(HEAD, '');
+const much = (was, now) => { if (takenAway(was, now) >= MUCH) return true; const gone = takenAway(page(was), page(now)); return gone >= SOME && gone * 2 > letters(page(was)); };
+
+/**
+ * file → { said, most }: what the last save wrote there, and what the page said when it said most since a copy was kept,
+ * for a page can also be taken away a few letters at a time.
+ */
+const known = new Map();
+function remember(file, what) { known.delete(file); known.set(file, what); if (known.size > PAGES) known.delete(known.keys().next().value); }
+
+/** A page or a folder has another name now, or (without `to`) is gone or to be forgotten: another page may get its name. */
+export function wentTo(from, to = null) {
+  const was = path.resolve(from), low = was.toLowerCase();
+  for (const [file, what] of [...known]) if (file.toLowerCase() === low || file.toLowerCase().startsWith(low + path.sep)) { known.delete(file); if (to) known.set(path.resolve(to) + file.slice(was.length), what); }
+}
+
+/**
+ * Saves with `write`, which puts `now` in the place of `was` in a file, and keeps a copy first if much of the page goes. When it is
+ * not written, no copy stays. Your new words are saved also when there is no room for a copy.
+ */
+export async function keepWhatGoes(archiveDir, file, was, now, write) {
+  const key = path.resolve(file), before = known.get(key), most = before?.said === was ? before.most : was;   // when it says something else now, another program or an earlier day wrote it, or it is another page
+  const atOnce = much(was, now), goes = atOnce || much(most, now), copies = [];
+  // What stood there last, what stood there when it said most, or both when each has words the other has not.
+  const texts = !goes ? [] : !atOnce || !takenAway(was, `${most}\n${now}`) ? [most] : takenAway(most, `${was}\n${now}`) < SOME ? [was] : [most, was];
+  for (const text of texts) { const copy = await copyToTrash(archiveDir, file, { text }).catch(() => null); if (copy) copies.push(copy); }
+  try { await write(); } catch (err) { for (const copy of copies) await fs.rm(copy, { force: true }).catch(() => {}); throw err; }
+  remember(key, { said: now, most: goes || known.get(key) !== before || letters(now) >= letters(most) ? now : most });
+}

@@ -22,6 +22,7 @@ import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, pr
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { wentTo } from '../written-over.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -479,7 +480,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'memory' && parts[1] === 'agents' && parts.length >= 3) {
-    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: `#agent-memory/${encodeURIComponent(parts[2])}` };
+    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
     const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
@@ -776,7 +777,7 @@ function wordPages(files) {
     if (!f || !f.words || f.referenceOnly) continue;
     const base = path.posix.basename(String(f.path || '')).toLowerCase();
     const isPage =
-      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      ['note', 'memory', 'annotations', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
       (f.domain === 'manuscript' && base.endsWith('.md')) ||
       (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
     if (isPage) pages.set(f.path, f.sha256);
@@ -1201,7 +1202,7 @@ export async function captureArchiveSnapshotUnlocked(
       return;
     }
 
-    if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
+    if (st.size > MAX_SINGLE_OBJECT_BYTES && (!isTextFileName(item.path) || st.size > 32 * 1024 * 1024)) {
       const sha256 = await sha256FileStreaming(item.abs);
       filesHashed += 1;
       bytesRead += st.size;
@@ -1365,29 +1366,31 @@ async function pruneHistoryUnlocked(
   }
 
   const keepSet = new Set();
-  const seenDays = new Set();
+  const seenDays = new Set(); // as many as are kept one by one
+  const seenCopies = new Set(); // whose own copy is kept: a day you saved in the evening does not have what its morning had
   const seenWeeks = new Set();
   const seenMonths = new Set();
 
   for (let i = 0; i < manifests.length; i++) {
     const m = manifests[i];
     const mKey = m._fileName || `${m.id}.json`;
+    const dayKey = `${m.day}|${m.machineTag || ''}`;
     if (i === 0 || !m.auto || m.name) {
       keepSet.add(mKey);
-      seenDays.add(`${m.day}|${m.machineTag || ''}`);
+      if (i === 0 || seenDays.size < keepDaily) seenDays.add(m.day);
+      if (m.auto && !m.name) seenCopies.add(dayKey);
       seenWeeks.add(isoWeekKey(m.day));
       seenMonths.add(m.day.slice(0, 7));
       continue;
     }
-    const dayKey = `${m.day}|${m.machineTag || ''}`;
     const weekKey = isoWeekKey(m.day);
     const monthKey = m.day.slice(0, 7);
 
     // Keep per-computer day snapshots within the daily window; thin by ISO week and month beyond that.
-    const uniqueDayDates = new Set([...seenDays].map((k) => k.split('|')[0]));
-    if (uniqueDayDates.size < keepDaily || uniqueDayDates.has(m.day)) {
-      if (!seenDays.has(dayKey)) {
-        seenDays.add(dayKey);
+    if (seenDays.size < keepDaily || seenDays.has(m.day)) {
+      if (!seenCopies.has(dayKey)) {
+        seenCopies.add(dayKey);
+        seenDays.add(m.day);
         seenWeeks.add(weekKey);
         seenMonths.add(monthKey);
         keepSet.add(mKey);
@@ -1543,6 +1546,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
 
     const targetList = [...targets];
+    for (const t of targetList) wentTo(safeResolve(base, ...t.split('/'))); // nor may a copy be made from what is remembered of it
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
     await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
