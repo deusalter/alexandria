@@ -115,7 +115,9 @@ function passage() {
   const inSight = b => [...b.getClientRects()].some(r => r.bottom > top + 64 && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
   const blocks = [...P.col.querySelectorAll('[data-block]')], long = blocks.filter(b => b.textContent.trim().length > 20);
   const pool = long.length ? long : blocks, seen = pool.filter(inSight);
-  const el = seen.find(b => !b.matches('.shut')) || seen[0] || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
+  // Of one that is cut off at the top, with less than half of it in sight, the next one is meant if you see more of that.
+  const shows = b => [...b.getClientRects()].reduce((n, r) => n + (r.right > side.left + 1 && r.left < side.right - 1 ? Math.max(0, Math.min(r.bottom, scroller ? box.bottom : innerHeight) - Math.max(r.top, top)) : 0), 0), whole = b => [...b.getClientRects()].reduce((n, r) => n + r.height, 0);
+  const [first, next] = seen.filter(b => !b.matches('.shut')), el = (next && shows(first) < whole(first) / 2 && shows(next) > shows(first) ? next : first) || seen[0] || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const phrase = openingPhrase(el);
   return about(el, phrase, rangeOf(el, phrase));
