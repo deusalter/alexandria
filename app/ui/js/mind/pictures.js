@@ -55,7 +55,7 @@ function draws(graph) {
   if (!now.has(key))
     now.set(
       key,
-      pictures(graph, null, [{ width: 1600 }, { width: 1280, names: false }]).then(
+      pictures(graph, null, [{ width: 1600 }, { width: 1280, names: false }], { hangs: true }).then(
         async ([whole, bare]) => {
           const img = await createImageBitmap(bare, { resizeWidth: 8, resizeHeight: 5 }),
             at = new OffscreenCanvas(8, 5).getContext('2d');
@@ -233,7 +233,7 @@ export function picturesPlace(main, graph) {
     if (at !== c.id || now.has(c.id)) return;
     let src;
     try {
-      const [is] = await pictures(c.graph, c, [{ width: 1600 }]);
+      const [is] = await pictures(c.graph, c, [{ width: 1600 }], { hangs: true });
       src = URL.createObjectURL(is);
       await Object.assign(new Image(), { src }).decode();
     } catch {
