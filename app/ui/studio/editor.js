@@ -2,7 +2,7 @@
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, ViewPlugin } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, fresh, indexAt, manuscript, named, section } from './text.js';
+import { copied, fresh, indexAt, manuscript, named, section, structural } from './text.js';
 import { markdownOf } from '../js/from-html.js';
 import { beginIn } from './blank.js';
 import { beginning, ending, renamed, standing } from './caret.js';
@@ -53,15 +53,25 @@ const airs = EditorView.mouseSelectionStyle.of((view, e) => {
 
 export const presses = [clicks, beside, stays, airs];
 
+// Words that become the name of a chapter. A name is printed wherever the book goes, so what somebody said beside it in the
+// other program never goes into it: it stands at the first words of the chapter.
+const beforeWords = (said, rest) => said + (/^(#|>|---|\s*(-|\d+\.) |\||\*\s?\*\s?\*)/.test(rest) ? '\n\n' : '');
+function name(view, s, text) {
+  const NOTE = /<!--[\s\S]*?-->/g, st = view.state, { from, to } = st.selection.main, gap = /\n\s*\n/.exec(text), first = gap ? text.slice(0, gap.index) : text, said = (first.match(NOTE) || []).join(''), bare = first.replace(NOTE, ''), how = { userEvent: 'input.paste', scrollIntoView: true };
+  const at = !said || gap || s.kind === 'chapter' ? s : section(st, s.i + 1), rest = gap ? text.slice(gap.index + gap[0].length) : at ? st.sliceDoc(at.body, at.end) : '';
+  if (!said || gap || to > s.head || at?.kind !== 'chapter' || at.body <= at.head) return view.dispatch(st.replaceSelection(st.toText(!said ? text : gap ? bare + '\n\n' + beforeWords(said, rest) + rest : bare + '\n\n' + said)), how);
+  const now = bare.replace(/\s*\n\s*/g, ' ').trim(); view.dispatch({ changes: [{ from, to, insert: now }, { from: at.body, insert: st.toText(beforeWords(said, rest)) }], selection: { anchor: from + now.length }, annotations: structural.of(true), ...how });
+}
 // What you paste out of another program keeps its italics, headings, quotations and footnotes. Ctrl Shift V brings the words alone.
 const pasted = Prec.high(EditorView.domEventHandlers({ paste(e, view) {
   const data = e.clipboardData, st = view.state, html = data?.getData('text/html') || '', text = !st.readOnly && !html.includes(OURS) && markdownOf(html, data?.getData('text/plain')); if (!text) return false; const { from, to } = st.selection.main, s = section(st, indexAt(st, from));
   // What becomes the name of a chapter has no sign of a heading: a single line, or the first where there is no name yet.
   const names = s && from <= s.head && (!/\n\s*\n/.test(text) || (to <= s.head && !(st.sliceDoc(s.name, Math.max(s.name, from)) + st.sliceDoc(Math.max(s.name, to), s.head)).trim()));
+  if (names) return e.preventDefault(), name(view, s, text.replace(/^#{1,3} /, '')), true;
   // A heading, a quotation, a list, a table or a break has lines of its own, also where it comes into the middle of a paragraph.
-  const OWN = /^(#{1,3} |> |\s*(-|\d+\.) |\| |\*\*\*$)/, all = text.split('\n'), body = !s || from > s.head, line = st.doc.lineAt(to);
+  const OWN = /<li\b|mso-list:/i.test(html) ? /^(#{1,3} |> |\s*(-|\d+\.) |\| |\*\s?\*\s?\*$)/ : /^(#{1,3} |> |\| |\*\s?\*\s?\*$)/, all = text.replace(/(\n+\[\^\d+\]: .*(\n+    .*)*)+$/, '').split('\n'), body = !s || from > s.head, line = st.doc.lineAt(to);
   const before = body && OWN.test(all[0]) && st.sliceDoc(st.doc.lineAt(from).from, from).trim() ? '\n\n' : '', behind = body && OWN.test(all.at(-1)) && st.sliceDoc(to, line.to).trim() ? '\n\n' : '';
-  e.preventDefault(); view.dispatch(st.replaceSelection(st.toText(names ? text.replace(/^#{1,3} /, '') : before + text + behind)), { userEvent: 'input.paste', scrollIntoView: true }); return true;
+  e.preventDefault(); view.dispatch(st.replaceSelection(st.toText(before + text + behind)), { userEvent: 'input.paste', scrollIntoView: true }); return true;
 } }));
 
 // What you copy, cut or drag out is Markdown, as before, and beside it the same set in type for programs that take that.

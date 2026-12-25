@@ -7,7 +7,7 @@ const BREAK = /^(\*\s?\*\s?\*|#)$/, MARKDOWN = /^#{1,6} \S|<!--|\[(?:[^[\]\n]*\s
 // The plain text is Markdown when signs stand in it that nobody sees in the other: a star that is seen there is a star.
 const flat = (t) => t.replace(/\s+/g, ' '), signed = (plain, body) => { let seen = null; for (const [m] of plain.matchAll(MARKDOWN)) if (!(seen ??= flat(body.textContent)).includes(flat(m))) return true; return false; };
 // What other programs put between two scenes. In a manuscript it is three stars, however the page then prints it.
-const SCENE = /^(⁂|❦|\*(\s*\*){2,}|~(\s*~){2,}|•(\s*•){2,}|#(\s*#){2,}|-{3,}|_{3,})$/;
+const SCENE = /^(⁂|❦|\*(\s*\*){2,}|~(\s*~){2,}|•(\s*•){2,}|#(\s*#){2,}|-{3,})$/;
 const style = (el, name) => el.style?.getPropertyValue(name) || '', raw = (el) => el.getAttribute('style') || '';
 const px = (v) => { const m = /^(-?[\d.]+)(pt|px|in|cm|mm|em|rem)?/.exec(v); return m ? m[1] * ({ pt: 4 / 3, in: 96, cm: 37.8, mm: 3.78, em: 16, rem: 16 }[m[2]] || 1) : 0; };
 // Word says how a style of your own looks at the head of what it copies, not where it is used: class -> what it says of slant,
@@ -47,7 +47,7 @@ export function markdownOf(html, plain = '', { links = false } = {}) {
   for (const a of body.querySelectorAll('a[href*="#"]')) {
     const to = named.get(hash(a)); if (!to || !follows(a, to) || !SIGN.test(a.textContent)) continue;
     const home = to.closest('[style*="mso-element:footnote"], [style*="mso-element:endnote"], [id^="sdfootnote"]:not(a), [id^="sdendnote"]:not(a), li') || to.closest('p, dd, div') || to; if (home === body || home.contains(a)) continue;
-    if (home.querySelector('h1, h2, h3, h4, h5, h6')) continue; let n = notes.find((x) => x.home === home); const near = a.closest(PLACE), back = [...home.querySelectorAll('a[href*="#"]')].filter((x) => { const up = named.get(hash(x)); return up && !follows(x, up) && !home.contains(up) && (n || up.contains(a) || a.contains(up) || (near && up.closest(PLACE) === near)); }); if (!back.length) continue;
+    if (home.querySelector('h1, h2, h3, h4, h5, h6')) continue; if (a.closest('del[datetime]')) { gone.add(home); continue; } let n = notes.find((x) => x.home === home); const near = a.closest(PLACE), back = [...home.querySelectorAll('a[href*="#"]')].filter((x) => { const up = named.get(hash(x)); return up && !follows(x, up) && !home.contains(up) && (n || up.contains(a) || a.contains(up) || (near && up.closest(PLACE) === near)); }); if (!back.length) continue;
     if (!n) { notes.push(n = { home }); gone.add(home); for (const x of back) gone.add(x); } numbers.set(a, notes.indexOf(n) + 1);
   }
 
@@ -58,7 +58,7 @@ export function markdownOf(html, plain = '', { links = false } = {}) {
     remarks.set(a, text ? `<!-- ${[(who?.[1] || who?.[2] || '').trim(), text].filter(Boolean).join(': ').replace(/-->/g, '-- >').replace(/^ax-/, 'ax -')} -->` : '');
   }
 
-  let blocks = [], runs = [], rich = notes.length > 0 || remarks.size > 0; const airy = [...body.querySelectorAll('div')].some((d) => d.childNodes.length === 1 && d.firstChild.nodeName === 'BR'), edge = [...body.querySelectorAll('p')].filter((p) => p.textContent.trim()).map((p) => Math.max(0, left(p))), least = edge.length > 1 ? Math.min(...edge) : Infinity;
+  let blocks = [], runs = [], rich = notes.length > 0 || remarks.size > 0; const airy = [...body.querySelectorAll('div')].some((d) => d.childNodes.length === 1 && d.firstChild.nodeName === 'BR'), edge = [...body.querySelectorAll('p')].filter((p) => p.textContent.trim() && !p.closest('[style*="mso-element"]') && ![...gone].some((x) => x.contains(p))).map((p) => Math.max(0, left(p))), least = edge.length > 1 ? Math.min(...edge) : Infinity;
   let item = null; const flush = (kind, tight) => { const now = runs; runs = []; if (!now.some((r) => r.t.trim())) { if (blocks.length && now.some((r) => r.t.includes('\n'))) blocks.at(-1).shut = true; return; } const parts = [[]]; for (const r of now) r.t.split(/\n[ \t]*\n\s*/).forEach((t, i) => { if (i) parts.push([]); if (t) parts.at(-1).push({ ...r, t }); }); for (const p of parts) { const text = written(p, kind[0] === 'h'); if (!text) continue; if (kind[0] !== 'l' || !item) blocks.push({ kind, text, tight }); else if (!item.b) blocks.push(item.b = { kind, text }); else if (item.b === blocks.at(-1)) item.b.text += ' ' + text; else blocks.push({ kind: kind.replace(/(\d+\.|-) $/, '  '), text }); } };   // an item has one sign, however many paragraphs it has
   function walk(node, c) {
     for (const el of node.childNodes) {
@@ -76,7 +76,7 @@ export function markdownOf(html, plain = '', { links = false } = {}) {
       if (tag === 'UL' || tag === 'OL') { flush(c.kind); rich = true; walk(el, { ...next, list: { deep: (c.list?.deep ?? -1) + 1, n: tag === 'OL' ? Number(el.getAttribute('start')) || 1 : 0 } }); flush(c.kind); continue; }
       if (tag === 'LI' || /mso-list:\s*l\d/i.test(css)) { flush(c.kind); rich = true; const own = tag === 'LI' ? c.list || { deep: 0, n: 0 } : { deep: Number(/level(\d)/i.exec(css)?.[1] || 1) - 1, n: parseInt(/\d+/.exec([...el.querySelectorAll('[style*="Ignore" i]')][0]?.textContent)?.[0] || 0, 10) }, kind = 'l' + '  '.repeat(own.deep) + (own.n ? own.n + '. ' : '- '); if (own.n) own.n++; const was = item; item = {}; walk(el, { ...next, kind, list: own }); flush(kind); item = was; continue; }
       if (tag === 'TABLE') { const rows = [...el.rows], wide = Math.max(0, ...rows.map((r) => r.cells.length)); if (rows.length > 1 && wide > 1 && !el.querySelector('table')) { flush(c.kind); const keep = blocks, line = (cells) => '| ' + cells.map((t) => t.replace(/\|/g, '\\|')).join(' | ') + ' |', all = rows.map((r) => [...Array(wide)].map((_, i) => { if (!r.cells[i]) return ''; blocks = []; walk(r.cells[i], { ...next, kind: 'p', list: null }); flush('p'); return blocks.map((b) => b.text.replace(/\n/g, ' ')).join(' '); })); blocks = keep; blocks.push({ kind: 'p', text: [line(all[0]), line(all[0].map(() => '---')), ...all.slice(1).map(line)].join('\n') }); rich = true; continue; } }
-      if (tag === 'P' && c.kind === 'p' && blocks.length && !runs.some((r) => r.t.trim()) && !el.textContent.trim()) blocks.at(-1).gap = true;
+      if (tag === 'P' && c.kind === 'p' && blocks.length && !runs.some((r) => r.t.trim()) && !el.textContent.trim() && !el.querySelector('img, object, svg')) blocks.at(-1).gap = true;
       if (quote || (tag === 'P' && c.kind === 'p' && left(el) - least >= 30)) { flush(c.kind); rich = true; walk(el, { ...next, kind: 'q' }); flush('q'); continue; }
       if (BLOCK.test(tag) || tag === 'TABLE') { flush(c.kind); walk(el, next); flush(c.kind, tag === 'DIV' && airy); continue; }
       const link = links && tag === 'A' && /^https?:/.test(el.getAttribute('href') || '') && el.textContent.trim(); if (link) { runs.push({ t: '[', sign: true, em: false, strong: false }); rich = true; }

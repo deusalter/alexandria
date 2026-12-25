@@ -35,18 +35,20 @@ await Promise.all([
     equal(await of(`<p class=MsoNormal>He <a style='mso-comment-reference:X_1'>went home</a>${anchor(1)} at noon${anchor(2)}.</p><p class=MsoNormal>Nobody saw.</p><div style='mso-element:comment-list'><hr class=msocomoff>${said(1, 'Ada Holm', 'Is this <b>right</b>?</p><p class=MsoCommentText>Which --&gt; home?')}${said(2, 'Ada Holm', '')}</div>`),
       'He went home<!-- Ada Holm: Is this right? Which -- > home? --> at noon.\n\nNobody saw.', 'comments');
     equal(await of('<p class=MsoNormal>He <del cite="mailto:Ada" datetime="2026-01-02T10:00"><span>went</span></del><ins cite="mailto:Ada" datetime="2026-01-02T10:00">ran</ins> home.</p>'), 'He ran home.', 'taken out');
+    equal(await of(`<p>Dark<del datetime="2026"> sea<a href="#_ftn1" name="_ftnref1">[1]</a></del> <i>was</i>.</p><div style='mso-element:footnote' id=ftn1><p><a href="#_ftnref1" name="_ftn1">[1]</a> Of old.</p></div>`), 'Dark *was*.', 'with its footnote');
     equal(await of('<p>He <del>went</del> <i>ran</i>.</p>'), 'He went *ran*.', 'words struck through on a page are words');
   }),
   t.runner.check('Word: a style of your own is what it looks like, and one of Word’s own is what it is called', async () => {
     const css = '<style><!-- p.MsoNormal, li.MsoNormal {margin:0cm; font-size:12pt} p.MsoQuote {margin-left:43pt; font-style:italic} p.MsoListParagraph {margin-left:36pt} span.Thought {mso-style-name:Thought; font-style:italic} span.Loud {font-weight:bold} p.Letter {margin-left:36pt} @import url("https://example.org/x.css"); --></style>';
     equal(await of(`<html><head>${css}</head><body><p class=MsoNormal>It was <span class=Thought>hers</span>, <span class=Loud>all</span> <span class=Thought>of <span style='font-style:normal'>it</span></span>.</p><p class=Letter>Dear you.</p><p class=MsoQuote>Said once.</p><p class=MsoListParagraph>On.</p></body></html>`), 'It was *hers*, **all** *of* it.\n\n> Dear you.\n\n> Said once.\n\nOn.', 'styles');
+    equal(await of("<style>p.Mine {margin-left:36pt}</style><p class=Mine>One<a href='#_ftn1' name='_ftnref1'>[1]</a>.</p><p class=Mine>Two.</p><div style='mso-element:footnote' id=ftn1><p class=MsoFootnoteText><a href='#_ftnref1' name='_ftn1'>[1]</a> Of old.</p></div>"), 'One[^1].\n\nTwo.\n\n[^1]: Of old.', 'set in throughout is no quotation, also with a footnote');
   }),
   t.runner.check('scenes stay parted: by an ornament, and by an empty line where paragraphs have none between them', async () => {
     const line = 'The light went round and nobody counted it that night, not even she.', p1 = `<p class=MsoNormal>${line}</p>`, gap = '<p class=MsoNormal><o:p>&nbsp;</o:p></p>', all = (md) => md.split('\n\n').map((x) => (x === line ? 'p' : x)).join(' ');
     for (const sign of ['⁂', '* * * *', '~ ~ ~', '---', '# # #']) equal(await of(`<p>One</p><p align=center>${sign}</p><p>Two</p>`), 'One\n\n***\n\nTwo', sign);
     equal(all(await of(p1.repeat(4) + gap + p1.repeat(3) + gap + gap)), 'p p p p *** p p p', 'Word'); equal(all(await of(`<b style="font-weight:normal" id="docs-internal-guid-1">${p1.repeat(3)}<br>${p1.repeat(4)}</b>`)), 'p p p *** p p p p', 'Google Docs');
     equal(all(await of((p1 + gap).repeat(8))), 'p p p p p p p p', 'an empty line after every one is only room'); equal(all(await of(p1.repeat(6) + gap + '<h2>Next</h2>' + p1)), 'p p p p p p ## Next p', 'and so it is before a heading');
-    equal(await of(`${'<p>A short line</p>'.repeat(6)}${gap}<p>Another</p>`), 'A short line\n\n'.repeat(6) + 'Another', 'verses have no scenes');
+    equal(await of(`${'<p>A short line</p>'.repeat(6)}${gap}<p>Another</p>`), 'A short line\n\n'.repeat(6) + 'Another', 'verses have no scenes'); equal(all(await of(p1.repeat(4) + '<p><img src="x.png"></p>' + p1.repeat(4))), 'p p p p p p p p', 'nor has a picture');
   }),
   t.runner.check('LibreOffice, Google Docs and the web', async () => {
     equal(await of('<p>Dark<a class="sdfootnoteanc" name="sdfootnote1anc" href="#sdfootnote1sym"><sup>1</sup></a>.</p><div id="sdfootnote1"><p class="sdfootnote"><a class="sdfootnotesym" name="sdfootnote1sym" href="#sdfootnote1anc">1</a>Of the moon.</p></div>'), 'Dark[^1].\n\n[^1]: Of the moon.', 'LibreOffice');
@@ -82,11 +84,22 @@ await Promise.all([
   t.runner.check('a heading, a quotation or a list pasted into a paragraph stands on lines of its own, and one undo takes it back', async () => {
     const p2 = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' }), got = await p2.evaluate(async () => {
       const M = await import('/ui/studio/text.js'), E = await import('/ui/studio/editor.js'), K = await import('/ui/vendor/codemirror/commands.js'), out = [];
-      for (const [at, html] of [[10, '<h2>Low</h2><p>It <i>was</i>.</p>'], [4, '<blockquote>Said.</blockquote>'], [4, '<ul><li>oil</li><li>wick</li></ul>'], [0, '<h2>Low</h2><p>On</p>'], [4, '<p>a <i>b</i></p>']]) {
+      for (const [at, html] of [[10, '<h2>Low</h2><p>It <i>was</i>.</p>'], [4, '<blockquote>Said.</blockquote>'], [4, '<ul><li>oil</li><li>wick</li></ul>'], [0, '<h2>Low</h2><p>On</p>'], [4, '<p>a <i>b</i></p>'], [4, '<p>* * *</p><p>x</p>'], [4, '<p>- said <i>he</i></p>'], [4, '<blockquote>Said<a href="#n1" id="r1"><sup>1</sup></a>.</blockquote><ol><li id="n1">Never. <a href="#r1">↩</a></li></ol>']]) {
         const { view: v } = E.makeEditor({ parent: document.getElementById('d'), doc: M.join([{ kind: 'chapter', n: 1, title: 'C' }], { '01': 'Was  here.' }) }), body = () => M.bodyOf(v.state, M.section(v.state, 0)); v.dispatch({ selection: { anchor: M.section(v.state, 0).body + at } });
         const c = new DataTransfer(); c.setData('text/html', html); c.setData('text/plain', 'x'); v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: c, bubbles: true, cancelable: true })); out.push(body()); K.undo(v); if (body() !== 'Was  here.') out.push('not undone'); v.destroy();
       } return out; });
-    equal(got, ['Was  here.\n\n## Low\n\nIt *was*.', 'Was \n\n> Said.\n\n here.', 'Was \n\n- oil\n- wick\n\n here.', '## Low\n\nOnWas  here.', 'Was a *b* here.'], 'in the text');
+    equal(got, ['Was  here.\n\n## Low\n\nIt *was*.', 'Was \n\n> Said.\n\n here.', 'Was \n\n- oil\n- wick\n\n here.', '## Low\n\nOnWas  here.', 'Was a *b* here.', 'Was \n\n* * *\n\nx here.', 'Was - said *he* here.', 'Was \n\n> Said[^1].\n\n here.\n\n[^1]: Never.'], 'in the text');
+  }),
+  t.runner.check('what was said beside the name of a chapter stands at its first words, and never in the name', async () => {
+    const p2 = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' }), got = await p2.evaluate(async () => {
+      const M = await import('/ui/studio/text.js'), E = await import('/ui/studio/editor.js'), K = await import('/ui/vendor/codemirror/commands.js'), out = [];
+      const said = `<a class=msocomanchor href="#_msocom_1" name="_msoanchor_1">[A1]</a>`, end = `<div style='mso-element:comment-list'><div style='mso-element:comment'><div id="_com_1"><span style='mso-comment-author:"Ada"'><a name="_msocom_1"></a></span><p class=MsoCommentText>Dull.</p></div></div></div>`;
+      for (const [title, was, html, all] of [['', '', `<h1>The Lamp${said}</h1><p>It <i>was</i>.</p>`], ['', '', `<h1>The Lamp${said}</h1><h2>One</h2><p>On.</p>`], ['', 'Was here.', `<p>The <i>Lamp</i>${said}</p>`], ['Old', '## Was', `<h1>The Lamp${said}</h1>`, true], ['Old', 'Was here.', `<h1>The Lamp${said}</h1><p>On.</p>`]]) {
+        const { view: v } = E.makeEditor({ parent: document.getElementById('d'), doc: M.join([{ kind: 'chapter', n: 1, title }, { kind: 'chapter', n: 2, title: 'Next' }], { '01': was, '02': 'Then.' }) }), s = () => M.section(v.state, 0), now = () => [s().title, M.bodyOf(v.state, s())], first = JSON.stringify(now());
+        v.dispatch({ selection: { anchor: all ? s().name : s().head, head: s().head } }); const c = new DataTransfer(); c.setData('text/html', html + end); c.setData('text/plain', 'x'); v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: c, bubbles: true, cancelable: true }));
+        out.push(now()); K.undo(v); if (JSON.stringify(now()) !== first) out.push('not undone'); v.destroy();
+      } return out; }), note = '<!-- Ada: Dull. -->';
+    equal(got, [['The Lamp', note + 'It *was*.'], ['The Lamp', note + '\n\n## One\n\nOn.'], ['The *Lamp*', note + 'Was here.'], ['The Lamp', note + '\n\n## Was'], ['Old', '# The Lamp' + note + '\n\nOn.\n\nWas here.']], 'name and words');
   }),
   t.runner.check('a whole book out of Word is there at once', async () => {
     const ms = await p.evaluate(() => { const one = '<p class=MsoNormal><span lang=EN-US>' + 'The light went round and <i>nobody</i> counted it that night. '.repeat(12) + '<o:p></o:p></span></p>', html = one.repeat(1000); fresh({ '01': '' }); v.dispatch({ selection: { anchor: v.state.doc.length } }); const from = performance.now(); paste(html, 'x\ny'); const n = all()['01'].split('\n\n').length; if (n !== 1000) throw new Error(n + ' paragraphs'); return performance.now() - from; }); if (ms > 4000) throw new Error(`${Math.round(ms)} ms for 130,000 words`);
