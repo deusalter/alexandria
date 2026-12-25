@@ -305,7 +305,7 @@ export function mount(host, route, ctx) {
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
+  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   return {
