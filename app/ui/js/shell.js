@@ -2,7 +2,6 @@
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
 import { askOnRedraw, askOpen } from './ask.js';
-import { startHeard } from './aloud.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
@@ -12,8 +11,9 @@ import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
+import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { drawFurniture } from './page.js';
-import { announce } from './pieces.js';
+import { announce, breathing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -34,8 +34,10 @@ function fitHead() {
   html.style.removeProperty('--bar-h');
   const ends = el => !el || el.getBoundingClientRect().right - room(el) <= head.clientWidth - room(head) + 1;
   const fits = () => ends(last) && ends(document.getElementById('places').lastElementChild);
+  // Where you can go and what you can do stand further from each other than any two words of either.
+  const near = () => document.getElementById('stamp').hidden && !html.dataset.lines && document.getElementById('tools').getBoundingClientRect().left - document.getElementById('places').getBoundingClientRect().right < 2 * parseFloat(getComputedStyle(document.querySelector('.place.apart')).marginLeft);
   const some = () => {
-    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return true; }
+    for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits() && (step || !near())) return true; }
     if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; return fits(); }
   };
   if (innerWidth < 800 * textZoom()) html.dataset.lines = 2;
@@ -51,13 +53,13 @@ function fitHead() {
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
 const DAYS_OF = { notes: 'reader', manuscripts: 'studio' }; // an earlier day of a page is marked as the place of that page
-const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
+const FOUND = 'discovery'; // a space before it: what you read, write and note, and what is found in it
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back'), bar = document.getElementById('places');
   const here = (el, on) => { if (on === el.hasAttribute('aria-current')) return; el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); };
   // The places stand there for good, so the keyboard stays on the one it is on, whatever is drawn.
-  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
+  if (!bar.firstElementChild) bar.append(...PLACES.map(p => h('a', { href: '#' + p.id, class: 'place' + (p.id === FOUND ? ' apart' : ''), ...keyed(p.key, p.name) }, p.name)));
   PLACES.forEach((p, i) => here(bar.children[i], p.id === (surface === 'days' && !state.route.arg ? null : (surface === 'days' && DAYS_OF[state.route.arg.split('/')[0]]) || WITHIN[surface] || surface)));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
@@ -84,27 +86,76 @@ function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
   slot('ornament', ornament, { surface: state.route.surface, light: state.light });
 }
+function leave(main) {
+  if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
+  state.place = null;
+  state.about = null;
+  clearPlaceKeys();
+  for (const x of [...main.childNodes]) if (!x.matches?.('.dl-dock')) x.remove();
+}
+let drawing = 0, rested = false, drawn = null; // drawn: the screen that stands now
+/** A screen or a theme that is not here yet. The screen you left goes at once; the one you are on stays as it is.
+    Gives the moment everything has been drawn, the screen's own words too. */
+function whenHere(main, name, coming, options) {
+  const mine = drawing, from = options.from || document.activeElement; // what had the keyboard when the place was asked for
+  // Said now, with what is being said (an answer and the page it opens): later it would cut that off.
+  const said = options.said || (breathing() && !options.keepScroll);
+  if (said && !options.said) announce(placeName(state.route));
+  const done = coming.then(() => {
+    if (mine !== drawing) return;
+    render({ ...options, waited: true, from, said });
+    return state.place.arriving;
+  }, e => {
+    console.error(e);
+    if (mine !== drawing) return;
+    const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
+    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+    main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
+    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from, said }); }, 2000); // the server may only have been away; what it says stays meanwhile
+  });
+  if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
+  return done;
+}
 /** A field of yours has the keyboard, or you are pressing something, or words stand in a field that nothing keeps until you send them
     (data-unsent). A question stands beside the place, and is seen to in ask.js. */
 const FIELD = ':is(textarea, input:is(:not([type]), [type=text], [type=search], [type=url], [type=number], [type=date], [type=time]), [contenteditable]:not([contenteditable=false]))';
 const unsent = () => [...document.querySelectorAll('#main [data-unsent]')].some(x => x.value.trim() && x.checkVisibility());
-const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg') || unsent(); };
+const atWork = () => { const at = document.activeElement; return !!document.querySelector('#main :active') || !!at?.matches('#main ' + FIELD) && !at.closest('.dlg, [data-ready]') || unsent(); };
 let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
 function drawAgain({ keepScroll = true } = {}) {
-  const was = document.activeElement;
-  render({ keepScroll, waits: true });
-  if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
+  const at = document.activeElement, was = at === document.body && lost ? lost.was : at;
+  lost?.stop();
+  const later = render({ keepScroll, waits: true });
+  if (later) later.then(() => keepKeyboard(was)); else keepKeyboard(was);
 }
-function render({ restore = null, keepScroll = false, waits = false } = {}) {
-  const waited = !!waiting; clearTimeout(waiting); waiting = 0;
-  const r = state.route, main = document.getElementById('main');
+/** Gives the keyboard back to what had it before the place was drawn again. */
+function keepKeyboard(was) {
+  if (!was || was.isConnected) return;
+  const back = late => { if (document.activeElement === document.body) twin(was)?.focus({ preventScroll: !late }); return document.activeElement !== document.body; };
+  if (back()) return;
+  // A list that comes a moment after its place is waited for, unless you go somewhere yourself.
+  lost?.stop();
+  const watch = new MutationObserver(() => { if (back(true)) lost?.stop(); }), enough = setTimeout(() => lost?.stop(), 5000);
+  lost = { was, stop() { watch.disconnect(); clearTimeout(enough); lost = null; } };
+  watch.observe(document.getElementById('main'), { childList: true, subtree: true });
+}
+let lost = null; // what had the keyboard, while what stands there now has not come
+function render(options = {}) {
+  const { restore = null, keepScroll = false, waits = false, waited = false } = options;
+  const asked = !!waiting; clearTimeout(waiting); waiting = 0;
+  const r = state.route, main = document.getElementById('main'), name = places[r.surface] ? r.surface : 'library';
+  drawing++;
+  const dressing = waited ? null : dress(state.theme); // once: a sheet that will not come does not hold the screen
+  if (dressing || !screen(name)) return whenHere(main, name, Promise.all([dressing, fetchScreen(name)]), options);
+  drawn = name;
+  ctx.from = options.from || null; // a place that has waited for its files is told, since you may have gone on meanwhile
   // A page of words draws itself again where it stands, and the keyboard stays in it.
   const stays = keepScroll && Boolean(state.place?.again?.());
   if (!stays && waits && atWork()) {
     waiting = setTimeout(drawAgain, 400, { keepScroll });
-    if (!waited) { drawOrnament(); fitHead(); hand.applyLayout(); }
+    if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
   const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
@@ -117,7 +168,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
     state.about = null;
     clearPlaceKeys();
     for (const x of [...main.childNodes]) if (x !== asking) x.remove();
-    try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
+    try { state.place = screen(name).mount(main, r, ctx) || {}; }
     catch (e) { console.error(e); state.place = {}; main.append(h('p', { class: 'err' }, 'This place failed to draw: ' + e.message)); }
     if (asking) move(main, asking);
   }
@@ -145,7 +196,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       const name = placeName(r);
-      if (!told && !(name === named && at && at !== main && main.contains(at))) announce(name);
+      if (!told && !options.said && !(name === named && at && at !== main && main.contains(at))) announce(name);
       named = name;
       // A place that puts you into a part of it in a moment does that at once: stopping here first, all of the page would be read on the way.
       const stand = () => { if (lost()) main.focus({ preventScroll: true }); };
@@ -154,6 +205,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       booted = true; named = placeName(r);
     }
   }
+  if (!rested) { rested = true; setTimeout(fetchRest, 1500); }
 }
 
 function rememberPlace() {
@@ -194,7 +246,6 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  startHeard();
   // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
   let lastTypingPing = 0;
   const noteTyping = () => {
@@ -245,7 +296,8 @@ export async function start() {
   wireHead();
   on('route', o => {
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
-    if (o.waits) drawAgain(o); else render(o);
+    if (o.waits) return drawAgain(o);
+    lost?.stop(); render(o);
   });
   on('route', rememberPlace);
   on('archive:named', drawHead);
