@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { keeps, patience } from './keeping.js';
+import { amidst, keeps, patience } from './keeping.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -28,7 +28,7 @@ export const longDate = s => {
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
-/* id → { id, was: what its file has, text: what you have written, timer, since, busy, late }. Outlives the page. */
+/* id → { id, was: what its file has, text: what you have written, timer, since, last, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
@@ -52,14 +52,16 @@ function write(id, text) {
   k.text = text;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, patience((k.since ||= Date.now())), k);
+  k.timer = setTimeout(send, patience(k), k, true);
 }
-async function send(k) {
+/** going: you may be in the middle of writing. */
+async function send(k, going) {
   clearTimeout(k.timer);
+  k.since = 0;
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
-  k.since = 0;
-  let again = 0;
+  let again = 0,
+    pause = false;
   const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
@@ -69,15 +71,18 @@ async function send(k) {
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed');
   } catch (e) {
-    if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
-    else again = 4000;
+    const other = e.status === 409 || e.status === 404;
+    if (other && going && amidst(k)) pause = true;
+    else again = other ? await beside(k, e.status === 404).catch(() => 4000) : 4000;
     if (again) {
       if (!k.late) toast('Not saved yet. Trying again.');
       k.late = true;
     }
   }
   k.busy = false;
-  if (unsaved(k)) k.timer = setTimeout(send, again || 300, k);
+  if (!unsaved(k)) return;
+  clearTimeout(k.timer);
+  k.timer = setTimeout(send, again || (pause ? 700 : 300), k, true);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
 async function beside(k, gone) {
@@ -100,14 +105,14 @@ async function beside(k, gone) {
   return 0;
 }
 
-let fresh = null; // today before it has a file: { date, text, making, timer, late }
+let fresh = null; // today before it has a file: { date, text, making, timer, since, last, late }
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
+  f.since = 0;
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
-  f.since = 0;
   const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
@@ -150,7 +155,7 @@ keeps(async () => {
   for (let i = 0; i < 3 && loose(); i++) {
     while ((fresh && fresh.making) || all().some(k => k.busy)) await new Promise(r => setTimeout(r, 25));
     if (fresh && !fresh.id) await begin();
-    await Promise.all(all().map(send));
+    await Promise.all(all().map(k => send(k)));
     if ((fresh && !fresh.id && fresh.late) || all().some(k => k.late)) break; // it could not be saved: you are asked
   }
   return !loose();
@@ -545,7 +550,7 @@ function writeToday(P, has) {
       return write(f.id, f.text);
     }
     clearTimeout(f.timer);
-    f.timer = setTimeout(begin, patience((f.since ||= Date.now())));
+    f.timer = setTimeout(begin, patience(f));
   });
   return h('div', { class: 'db-new' }, box, names);
 }
