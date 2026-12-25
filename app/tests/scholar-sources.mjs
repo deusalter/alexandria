@@ -375,6 +375,20 @@ await check('CSL-JSON import handles duplicates (rename/skip/overwrite) and stri
   });
 });
 
+await check('a list imported again gives a source that is here what it lacks, and changes nothing that stands there', async () => {
+  await withTempDir(async (archiveDir) => {
+    const first = '@book{assmann, author={Assmann, Jan}, title={Cultural Memory}, publisher={My Own Press}, year={2011}}\n@book{smith, author={Smith, Ada}, title={One}, year={2001}}\n@book{whole, author={Ong, Walter}, title={Orality}, publisher={Methuen}, address={London}, year={1982}}';
+    await importSourcesFromText(archiveDir, { content: first, filename: 'a.bib' }); await updateSource(archiveDir, 'assmann', { note: 'Mine.', workId: 'w-one' });
+    const again = first.replace('publisher={My Own Press}', 'publisher={Cambridge University Press}, address={Cambridge}, isbn={9780521188029}, abstract={Long}').replace('title={One}', 'title={Another}, address={Leeds}') + '\n@book{fresh, author={New, Ann}, title={A New Book}, year={2020}}';
+    const r = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' });
+    assert.deepEqual(r.imported.map((s) => s.id), ['fresh']); assert.deepEqual(r.completed, [{ id: 'assmann', title: 'Cultural Memory', added: { 'publisher-place': 'Cambridge', ISBN: '9780521188029' } }]); assert.deepEqual(r.skipped.map((s) => s.id), ['smith', 'whole']);
+    const s = await getSource(archiveDir, 'assmann'); assert.deepEqual([s.publisher, s['publisher-place'], s.note, s.abstract, s['x-alexandria'].workId], ['My Own Press', 'Cambridge', 'Mine.', undefined, 'w-one']);
+    assert.equal((await getSource(archiveDir, 'smith'))['publisher-place'], undefined, 'another work under the same key is left alone');
+    const third = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' }); assert.deepEqual([third.imported, third.completed, third.skipped.length], [[], [], 4], 'and nothing the next time');
+    const skip = await importSourcesFromText(archiveDir, { content: again.replace('year={1982}', 'year={1982}, doi={10.1/x}'), filename: 'a.bib', onDuplicate: 'skip' }); assert.equal(skip.completed.length, 0); assert.equal((await getSource(archiveDir, 'whole')).DOI, undefined);
+  });
+});
+
 await check('Zotero directory export (RDF + files/) imports sources and copies attached files safely', async () => {
   await withTempDir(async (tmpRoot) => {
     const archiveDir = path.join(tmpRoot, 'archive');

@@ -1472,6 +1472,21 @@ export async function createSource(archiveDir, input, options = {}) {
  * identity (DOI, ISBN, or full title + first author + year) rather than colliding unrelated works
  * that happen to share a generated key. Items in `batchCreatedIds` never overwrite each other.
  */
+// What tells how a source is found and printed. Your own notes on it, its keywords and its abstract are left as they are.
+const NOT_COMPLETED = new Set(['title', 'title-short', 'citation-key', 'note', 'annote', 'abstract', 'keyword', 'language', 'accessed']);
+
+/** What the same work says in a list that `existing` lacks. Nothing that stands there is changed. */
+function whatIsMissing(existing, candidate) {
+  if (existing.type !== candidate.type || normField(existing.title) !== normField(candidate.title)) return {};
+  if (existing.author?.length && candidate.author?.length && firstAuthorKey(existing) !== firstAuthorKey(candidate)) return {};
+  const before = extractYear(existing.issued), now = extractYear(candidate.issued);
+  if (before != null && now != null && before !== now) return {};
+  const numbers = ['issue', 'number', 'collection-number'], told = new Set(numbers.map((k) => normField(existing[k])).filter(Boolean));
+  return Object.fromEntries([...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => !NOT_COMPLETED.has(k)
+    && candidate[k] != null && candidate[k].length !== 0 && (existing[k] == null || existing[k].length === 0)
+    && !(numbers.includes(k) && told.has(normField(candidate[k])))).map((k) => [k, candidate[k]]));
+}
+
 export async function importSingleSource(
   archiveDir,
   input,
@@ -1500,7 +1515,19 @@ export async function importSingleSource(
     let replacedId = null;
 
     if (matchedExisting) {
-      if (onDuplicate === 'skip') {
+      if (onDuplicate === 'complete') {
+        const more = whatIsMissing(matchedExisting, normalized);
+        if (Object.keys(more).length) {
+          const saved = normalizeSource(more, { existingId: matchedExisting.id, existing: matchedExisting });
+          await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
+          const newGen = bumpArchiveGeneration(archiveDir);
+          idx.recordWrite(saved, null, newGen);
+          await syncCacheAfterWrite(archiveDir, { saved, newGen, preDirStat });
+          if (batchCreatedIds) batchCreatedIds.add(saved.id.toLowerCase());
+          return { source: saved, replacedId: null, added: Object.fromEntries(Object.keys(more).map((k) => [k, saved[k]])) };
+        }
+      }
+      if (onDuplicate === 'skip' || onDuplicate === 'complete') {
         throw httpError(409, `A source matching "${matchedExisting.id}" already exists.`);
       }
       if (onDuplicate === 'overwrite') {

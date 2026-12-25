@@ -106,10 +106,10 @@ curl "http://127.0.0.1:4180/api/scholar/sources?q=plato"
 ### 2. Import & export
 
 - `POST /api/scholar/import`
-  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"overwrite" }`
+  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"complete"|"overwrite" }` (`complete` leaves a source that is there as it is, and gives it only the details it lacks)
   - **Local Zotero export folder**: `{ dirPath, onDuplicate? }` (reads `.rdf`/`.bib`/`.ris`/`.json` and copies referenced files under `scholar/files/<id>/`)
-  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|overwrite`).
-  - Returns `200 { format, imported, skipped, errors, warnings }`.
+  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|complete|overwrite`).
+  - Returns `200 { format, imported, completed: [{ id, title, added }], skipped, errors, warnings }`.
 - `GET /api/scholar/export?format=bibtex|ris|csl-json&ids=&download=1`
   - Without `download=1`: returns `200 { format, mimeType, extension, count, content }`.
   - With `download=1`: streams the exported bibliography file as an attachment.
