@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: each of the five graphs looks back (ui/graphs/came.js). On an early day only what had come by then is drawn,
 // later there is more, and when nobody looks back any more the graph is exactly as it was.
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, inTwoBrowsers, startRealServer, twoBrowsers } from './ui-harness.mjs';
 
 const SIZE = { width: 420, height: 280 };
 const runner = createRunner();
@@ -30,8 +30,8 @@ const apart = (a, b) =>
   );
 
 /** A graph by itself, at rest: f(page, rests, picture). */
-async function alone(name, reducedMotion, f) {
-  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion });
+async function alone(name, reducedMotion, f, own = browser) {
+  const context = await own.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
@@ -75,7 +75,7 @@ const tellDays = (page, things = null, ties = null) =>
     [srv.headers, things, ties],
   );
 
-const looksBack = name =>
+const looksBack = (name, own) =>
   alone(name, 'reduce', async (page, rests, picture) => {
     const at = async day => (await page.evaluate(day => window.graph.moment(day), day), picture());
     const whole = await picture();
@@ -91,47 +91,48 @@ const looksBack = name =>
     must(all > begun, `no more came than on the first day: ${all}, ${begun}`);
     const again = await apart(whole, await at(null));
     must(again < 0.5, `afterwards it is not as it was: ${again}`);
-  });
+  }, own);
 
 try {
   srv = await startRealServer();
   for (const [i, title] of ['The Northern Soundings', 'Harbour Datums', 'Notes on Fog'].entries())
     await importEpubApi(srv.baseUrl, createSampleEpub({ title, author: `Pilot ${i}`, year: `${1890 + i}` }), `${i}.epub`);
-  browser = await launchBrowser();
+  browser = await twoBrowsers();
   desk = await (await browser.newContext()).newPage();
-  for (const name of ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'])
-    await runner.check(`${name}: what had come by a day, and all of it again afterwards`, () => looksBack(name));
-  await runner.check('celestial: a tie is not drawn before its own day, though both its ends are there', () =>
-    alone('celestial', 'reduce', async (page, rests, picture) => {
-      const at = async (ties, day) => (await tellDays(page, 0, ties), await page.evaluate(d => window.graph.moment(d), day), picture());
-      const [tied, not, later] = [await at(0, 1), await at(2, 1), await at(2, 3)];
-      const [without, come] = [await apart(tied, not), await apart(not, later)];
-      must(without > 0.01, `the ties of a later day are drawn: ${without}`);
-      must(come > 0.01, `they never come: ${come}`);
-    }),
-  );
-  await runner.check('cloisonne: nothing is written on a pane before its glass is in', () =>
-    alone('cloisonne', 'reduce', async (page, rests) => {
-      await page.evaluate(() => [1, 2, 3, 4].forEach(() => window.postMessage({ type: 'graph.control', op: 'nearer' }, location.origin)));
-      const written = () => page.locator('.ins.on').count();
-      await page.waitForFunction(() => document.querySelector('.ins.on'));
-      await tellDays(page);
-      await page.evaluate(() => window.graph.moment(0));
-      await page.waitForTimeout(300);
-      await rests();
-      must((await written()) === 0, `${await written()} are`);
-      await page.evaluate(() => window.graph.moment(null));
-      await page.waitForFunction(() => document.querySelector('.ins.on'));
-    }),
-  );
-  await runner.check('murmuration: it comes to rest on a day before the last flock has come', () =>
-    alone('murmuration', 'no-preference', async (page, rests) => {
-      await tellDays(page);
-      await page.evaluate(() => window.graph.moment(1));
-      await page.waitForTimeout(300);
-      await rests();
-    }),
-  );
+  await inTwoBrowsers(browser.both, ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'], (name, own) => runner.check(`${name}: what had come by a day, and all of it again afterwards`, () => looksBack(name, own)));
+  await Promise.all([
+    runner.check('celestial: a tie is not drawn before its own day, though both its ends are there', () =>
+      alone('celestial', 'reduce', async (page, rests, picture) => {
+        const at = async (ties, day) => (await tellDays(page, 0, ties), await page.evaluate(d => window.graph.moment(d), day), picture());
+        const [tied, not, later] = [await at(0, 1), await at(2, 1), await at(2, 3)];
+        const [without, come] = [await apart(tied, not), await apart(not, later)];
+        must(without > 0.01, `the ties of a later day are drawn: ${without}`);
+        must(come > 0.01, `they never come: ${come}`);
+      }),
+    ),
+    runner.check('cloisonne: nothing is written on a pane before its glass is in', () =>
+      alone('cloisonne', 'reduce', async (page, rests) => {
+        await page.evaluate(() => [1, 2, 3, 4].forEach(() => window.postMessage({ type: 'graph.control', op: 'nearer' }, location.origin)));
+        const written = () => page.locator('.ins.on').count();
+        await page.waitForFunction(() => document.querySelector('.ins.on'));
+        await tellDays(page);
+        await page.evaluate(() => window.graph.moment(0));
+        await page.waitForTimeout(300);
+        await rests();
+        must((await written()) === 0, `${await written()} are`);
+        await page.evaluate(() => window.graph.moment(null));
+        await page.waitForFunction(() => document.querySelector('.ins.on'));
+      }),
+    ),
+    runner.check('murmuration: it comes to rest on a day before the last flock has come', () =>
+      alone('murmuration', 'no-preference', async (page, rests) => {
+        await tellDays(page);
+        await page.evaluate(() => window.graph.moment(1));
+        await page.waitForTimeout(300);
+        await rests();
+      }),
+    ),
+  ]);
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

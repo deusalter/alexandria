@@ -330,6 +330,20 @@ export async function launchBrowser({ args = [] } = {}) {
   return process.env.CI ? bePatient(browser) : browser;
 }
 
+/** The same thing for each of these, in two browsers side by side. Where the processor draws, a browser draws all its pages
+    one after the other, on one core: two pages of the same one only keep each other waiting. do_(item, browser) */
+export async function inTwoBrowsers(browsers, items, do_) {
+  const queue = [...items];
+  await Promise.all(browsers.map(async (browser) => { while (queue.length) await do_(queue.shift(), browser); }));
+}
+
+/** Two browsers that take turns: every new context goes to the next one. */
+export async function twoBrowsers() {
+  const both = await Promise.all([launchBrowser(), launchBrowser()]);
+  let turn = 0;
+  return { both, newContext: (o) => both[turn++ % 2].newContext(o), close: () => Promise.all(both.map((b) => b.close())) };
+}
+
 export function createRunner() {
   let failed = 0;
   const open = new Set(); // the checks begun and not ended
