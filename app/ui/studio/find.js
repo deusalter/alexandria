@@ -5,7 +5,7 @@ import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
-import { indexAt, places, section, sections } from './text.js';
+import { again, indexAt, onset, places, section, sections } from './text.js';
 import { footnotes } from './sides.js';
 import { hiddenIn, pictureIn } from './picture.js';
 import { pieces, shown, unseen } from './setting.js';
@@ -27,7 +27,8 @@ export function suited(old, now, exact) {
 // q, { exact, whole } -> every place, in order of reading.
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re) return out;
-  for (const s of sections(state)) for (const [a, b] of s.kind === 'chapter' ? [[s.name, s.head], [s.body, s.end]] : [[s.name, s.head]]) {
+  const parts = (s) => { if (s.kind !== 'chapter') return []; const l = again(state, s); return l ? [[s.body, l.from], [onset(state, s), s.end]] : [[s.body, s.end]]; };   // not the name said once more below itself: nobody sees it
+  for (const s of sections(state)) for (const [a, b] of [[s.name, s.head], ...parts(s)]) {
     if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = hiddenIn(text).concat(text.includes('<!--') ? [...text.matchAll(/<!--( ax-)?[\s\S]*?-->/g)].flatMap((m) => { const x = m.index, y = x + m[0].length; return m[1] ? [[x, y]] : [[x, x + 4], [y - 3, y]]; }) : []); re.lastIndex = 0;
     for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x)) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
   }
