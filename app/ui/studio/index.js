@@ -144,8 +144,8 @@ export function mount(host, route, ctx) {
 
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
-  const air = () => Math.round(geo.line * 2.75);
-  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
+  const air = (s) => s?.pos > sections(st()).find((x) => x.kind === 'chapter')?.pos ? Math.round(geo.line * 2.75) : Math.round(geo.H * .7);   // the first page is seen from its upper edge, and a part's name over it
+  function go(pos, { focus = true, to = pos, y } = {}) { pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air(s) : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }
   let kept = null; const spot = () => (kept = { sel: st().selection, top: view.scrollDOM.scrollTop });   // it follows what changes meanwhile
@@ -303,7 +303,7 @@ export function mount(host, route, ctx) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
     if (words && s) { const i = bodyOf(st(), s).indexOf(words); if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
-    const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
+    const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
   const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && geo) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces); const going = () => contents?.commit(); addEventListener('pagehide', going, true);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
