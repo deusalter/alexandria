@@ -6,7 +6,7 @@
 .writing-page .ed-cite.missing { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
 .desk-host .fnote.cited { cursor: pointer; } .desk-host .fnote.cited .nt { min-width: 0; overflow-wrap: anywhere; } .desk-host .fnote.missing .nt { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
 
-.cite-offer { position: absolute; z-index: 24; width: min(calc(540 * var(--u)), calc(100% - 24px)); background: var(--leaf); color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 38%, transparent); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
+.cite-offer { position: absolute; z-index: 24; box-sizing: border-box; width: min(calc(540 * var(--u)), calc(100% - 24px)); background: var(--leaf); color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 38%, transparent); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
 .cite-offer[hidden] { display: none; }
 .cite-rows { max-height: calc(var(--row-h) * 6); overflow: hidden auto; scrollbar-width: thin; }
 .cite-row { display: grid; grid-template-columns: calc(132 * var(--u)) minmax(0, 1fr) auto; gap: var(--s-3); align-items: baseline; padding: calc(9 * var(--u)) var(--s-3); cursor: pointer; }
