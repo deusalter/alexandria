@@ -4893,7 +4893,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const toUpdate = [];
     const toRemove = [];
-    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file'; // an older index called them by their first heading
+    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file, 2'; // an older index called some of them otherwise
     for (const item of statted) {
       if (item.skippedSyncArtifact) continue;
       if (!item.st || !item.st.isFile()) {
@@ -4918,7 +4918,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (toUpdate.length === 0 && toRemove.length === 0) {
-      if (anew) this.setMeta('notes_called_by', 'file');
+      if (anew) this.setMeta('notes_called_by', 'file, 2');
       return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
     }
 
@@ -5027,7 +5027,7 @@ export class ArchiveIndex extends EventEmitter {
         this._resolveAllNoteLinks();
       });
     }
-    if (anew) this.setMeta('notes_called_by', 'file');
+    if (anew) this.setMeta('notes_called_by', 'file, 2');
 
     return { scanned: statted.length, updated, removed, changes };
   }
