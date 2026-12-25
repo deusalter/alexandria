@@ -37,7 +37,7 @@ try {
     if (first) { const whole = await text(p, '.mn-lead .mn-words'); assert.ok(one.text.replace(/\s+/g, ' ').includes(whole) && whole.length > said.length, 'not as it stands in the book: ' + whole); assert.equal(await text(p, '.mn-lead .mn-note'), note.replaceAll('*', '')); assert.equal(await text(p, '.mn-lead .mn-note em'), 'this');
       const far = await p.evaluate(() => Math.abs(document.querySelector('mark.hl').getClientRects()[0].top - document.querySelector('.mn-note').getBoundingClientRect().top)); assert.ok(far < 60, `your note stands ${far} away from the mark`); }
     assert.ok(!/Marked in|Echoes|ago|due/.test(await text(p, '.mn-sheet')), 'it explains itself'); await waitForCondition(() => log().some((e) => e.type === 'shown' && e.surface === 'today'), 'it was not said that it was seen');
-    await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
+    await kept((s) => s.morning.page.marked?.[0]?.seen, 'it is not kept that it was seen'); await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
     await p.locator('.mn-leaf .mn-it').click(); await p.waitForFunction(() => /^#reader\/.*a-90/.test(location.hash) && document.querySelector('.reader mark.hl')); await p.context().close();
   });
 
@@ -79,6 +79,8 @@ try {
       const r = await p.evaluate(() => { const at = (s) => document.querySelector(s).getBoundingClientRect(), b = at('.mn-acts button'), line = at('.mn-line'); return { hit: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.textContent, over: line.bottom > b.top + 1, down: b.bottom > at('.mn-rest').top, note: at('.mn-note').bottom > line.top + 1, scrolls: document.querySelector('.mn-sheet').scrollHeight - document.querySelector('.mn-sheet').clientHeight, lines: line.height > 60 }; });
       assert.deepEqual(r, { hit: 'Answer', over: false, down: false, note: false, scrolls: 0, lines: true }, side); if (side === 'l') { await act(p, 'Cancel').click(); await p.waitForSelector('.mn-line', { state: 'detached' }); }
     }
+    // In a low window it scrolls in its line, and the words you marked stay where they are.
+    await p.setViewportSize({ width: 1280, height: 640 }); await p.waitForFunction(() => { const s = document.querySelector('.mn-sheet'), l = document.querySelector('.mn-line'); return s.clientHeight < 600 && l.scrollHeight > l.clientHeight + 20 && s.scrollHeight - s.clientHeight < 160; }); await p.setViewportSize({ width: 1280, height: 800 });
     await act(p, 'Answer').click(); await p.waitForSelector('a.mn-note'); assert.ok(await p.evaluate(() => { const n = document.querySelector('a.mn-note'); return n.getBoundingClientRect().bottom <= document.querySelector('.mn-rest').getBoundingClientRect().top; }), 'your answer stands on the rule');
     assert.ok(fs.readdirSync(path.join(dir, 'memory/yours')).some((f) => fs.readFileSync(path.join(dir, 'memory/yours', f), 'utf8').includes(words)), 'not your words'); await p.context().close();
   });
