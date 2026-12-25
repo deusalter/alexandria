@@ -122,7 +122,7 @@ try {
     // How far from its middle the body and the dotted or the inked lines of a creature reach: the same however it is turned.
     const reach = (svg, cls) => [...svg.matchAll(/<path class="(\w+)" d="([^"]+)"/g)].filter((m) => cls.includes(m[1])).flatMap(([, , d]) => [...d.matchAll(/[ML](-?[\d.]+) (-?[\d.]+)(?:a([\d.]+))?|C(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+)/g)].map((m) => m[4] ? Math.hypot(m[4], m[5]) : Math.hypot(Number(m[1]) + Number(m[3] || 0), m[2])));
     const same = (x, y) => [[x, y], [y, x]].every(([p, q]) => p.every((r) => q.some((o) => Math.abs(o - r) < .3))), kinds = (list, cls) => { const met = []; for (const x of list) { const r = reach(x, cls); if (!met.some((m) => same(m, r))) met.push(r); } return met.length; };
-    for (const [now, name, cls] of [[0, 'unread', ['mg', 'md']], [1, 'read', ['mg', 'mk', 'mgk']]]) { progress = now; const first = await drawn(), again = await drawn(); ok(first.length === 18, first.length + ' books are drawn'); const n = kinds(first, cls); ok(n === 18, `${name}: 18 books, and ${n} creatures`); ok(first.join() === again.join(), 'another one on another day'); }
+    for (const [now, name, cls] of [[0, 'unread', ['mg', 'md']], [1, 'read', ['mg', 'mk', 'mgk', 'mh']]]) { progress = now; const first = await drawn(), again = await drawn(); ok(first.length === 18, first.length + ' books are drawn'); const n = kinds(first, cls); ok(n === 18, `${name}: 18 books, and ${n} creatures`); ok(first.join() === again.join(), 'another one on another day'); }
     await page.close();
   });
   await runner.check('no page threw an error', async () => ok(!pageErrors.length, [...new Set(pageErrors)].slice(0, 5).join('; ')));

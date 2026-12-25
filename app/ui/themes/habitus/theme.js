@@ -254,7 +254,7 @@ function drawPennate(p) {
     if (shape === 'capitate') return W * (Math.pow(1 - Math.pow(a, 2.2), 0.7) * 0.88 + 0.22 * Math.exp(-Math.pow((a - 0.85) / 0.11, 2)));
     return W * Math.pow(1 - Math.pow(a, 2.1), 0.72);
   };
-  const bend = t => (p.bend || 0) * Math.sin(t * PI * 0.5) * (1 - Math.abs(t) * 0.35);   // some are drawn out into an S
+  const bend = t => (p.bend || 0) * Math.sin(t * PI * 0.5) * (1 - Math.abs(t) * 0.35) + (p.arc || 0) * (0.5 - t * t);   // some are drawn out into an S, some into a crescent
   const right = [], left = [];
   for (let i = 0; i <= 32; i++) { const t = -1 + (2 * i) / 32, h = half(t); right.push([bend(t) + h, t * L, t]); left.push([bend(t) - h, t * L, t]); }
   const outline = right.map(q => [q[0], q[1]]).concat(left.slice().reverse().map(q => [q[0], q[1]]));
@@ -277,6 +277,10 @@ function drawPennate(p) {
   }
   const seam = (from, to) => D.poly('mk', Array.from({ length: 9 }, (_, i) => { const t = lerp(from, to, i / 8); return [bend(t), t * L]; }));
   const eye = p.eye || 0.08; seam(-0.88, -eye); seam(eye, 0.88);
+  for (const end of [-1, 1]) for (let i = 0; i < (p.bristles || 0); i++) {   // and some have bristles at both ends
+    const a = p.bristles === 1 ? 0 : (i / (p.bristles - 1) - 0.5) * 1.3;
+    D.line(end > cut && complete < 0.995 ? 'md' : 'mk', bend(end), end * L, bend(end) + Math.sin(a) * p.bristle, end * (L + Math.cos(a) * p.bristle));
+  }
   if (complete >= 0.995) D.smooth('mk', outline, true);
   else {
     const up = q => q[2] <= cut + 0.05, down = q => q[2] >= cut - 0.05, a = right.filter(up), b = right.filter(down);
@@ -427,10 +431,12 @@ function workSVG(w, todayIso, size) {
       horn: 6 + 18 * ann, feet: 10 + 3 * (w.timesRead || 0) + 2.5 * own(), complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else if (PEN.includes(w.kind)) {
+    const way = own();
     D = drawPennate({
       striae: clamp(Math.round((w.pages || 120) / 12), 10, 26),
       shape: ['pinnularia', 'capitate', 'navicula', 'gomphonema'][era],
-      W: 7 + 4 * long + 0.8 * own() + Math.min(2, (w.timesRead || 0) * 0.9), reach: of(0.12, 0.62), eye: of(0.06, 0.24), L: 34 + 7 * long, bend: own() < 0.45 ? (own() < 0.5 ? -1 : 1) * of(5, 9) : 0,
+      W: 7 + 4 * long + 0.8 * own() + Math.min(2, (w.timesRead || 0) * 0.9), reach: of(0.12, 0.62), eye: of(0.06, 0.24), L: 34 + 7 * long,
+      bend: way > 0.35 && way < 0.68 ? (own() < 0.5 ? -1 : 1) * of(4, 9) : 0, arc: way >= 0.68 ? (own() < 0.5 ? -1 : 1) * of(6, 15) : 0, bristles: Math.floor(own() * 4), bristle: of(4, 11),
       complete: w.progress == null ? 1 : w.progress, tissue, alive,
     });
   } else {
