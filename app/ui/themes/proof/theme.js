@@ -162,7 +162,8 @@ kit.registerTheme({
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
     },
-    ornament(el) {
+    ornament(el, { surface }) {
+      if (surface === 'discovery') import('./overprint.js').then((m) => m.overprint(document.getElementById('main')), () => {}); // the two books of each discovery in the lists
       [['l', 't', 't'], ['r', 't', 't'], ['l', 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
         m.style[x === 'r' ? 'right' : 'left'] = '20px'; // clear of the bar that scrolls
@@ -178,9 +179,7 @@ kit.registerTheme({
       P.onProgress = print;
     },
   },
-  // The two books of each discovery in the lists of them.
   decorate(main) {
-    if (kit.state.route?.surface === 'discovery') import('./overprint.js').then((m) => m.overprint(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
   },
 });
