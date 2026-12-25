@@ -32,7 +32,7 @@ export function focusQuestion(msId, qId, cId = null) { if (msId && qId) memory.s
 const tables = new Map(); // where you were in the table, for each piece
 const queues = new Map(), unsent = new Map(), refused = new Set(), tries = new Map(); // what is still being kept; what waits for its line, when you have already left it; which of that was tried and could not be kept; and how often each line was tried
 
-// o: { host, api, ms?: { id, title }, projectId?: string, bookOf(textId or workId) -> name, draftTitle?(msId) -> title|null, store, works, chapter(textId), agentName, go(hash), toast(text, undo) }
+// o: { host, api, ms?: { id, title }, projectId?: string, at?: the line to begin at, bookOf(textId or workId) -> name, draftTitle?(msId) -> title|null, store, works, chapter(textId), agentName, go(hash), toast(text, undo) }
 export async function makeQuestions(o) {
   const base = '/api/scholar/projects'; let scopeId = o.ms?.id || o.projectId || 'research';
   const placeOf = (p) => p.manuscriptId || p.id;
@@ -250,7 +250,9 @@ export async function makeQuestions(o) {
     await queues.get(scopeId); let now = await found();
     if (now[0] && placeOf(now[0]) !== scopeId) { own(now[0]); await queues.get(scopeId); open = memory.get(scopeId) || open; now = await found(); }
     [project, others, notes] = now; own(project); await named();
-    if (!dead) draw(); if (!dead && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
+    const by = (id) => notes.find((n) => n.id === id), asked = by(o.at), at = asked?.kind === 'evidence' ? by(asked.parentId) || asked : asked;
+    if (at) choose(at.kind === 'question' ? { q: at.id, c: null } : { q: by(at.parentId)?.id || '', c: at.kind === 'claim' ? at.id : '' });
+    if (!dead) draw(); if (!dead && !at && o.store?.get('table.' + scopeId, false) && notes.some((n) => n.kind === 'question')) await over();
   }
   catch (e) { if (!dead) { root.classList.add('empty'); main.replaceChildren(h('div', { class: 'ask-none' }, h('h1', null, heading()), say)); say.textContent = 'The questions could not be read. ' + e.message; } }
   return { focus: () => table ? table.root.querySelector('[data-r][tabindex="0"]') : root.querySelector('.on, .ask-new'), look() { table?.look(); if (beam) beam.draw(); for (const x of main.querySelectorAll('.ask-small')) x._draw(); }, destroy() { heard(); beam?.stop(); table?.destroy(); const at = document.activeElement; if (root.contains(at)) at.blur(); wait(); dead = true; root.remove(); } };

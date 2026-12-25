@@ -16,7 +16,7 @@ import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { announce, nowhere, toast, unread } from '../pieces.js';
+import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -332,7 +332,7 @@ function show(main, r) {
     return;
   }
   if (known.absent) {
-    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'No discoveries yet')));
+    page.append(nothing('No discoveries yet'));
     return;
   }
   // A few a day, for an agent you haven't said yes to: nothing is sent, and you are asked once.
