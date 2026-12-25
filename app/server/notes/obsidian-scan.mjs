@@ -979,9 +979,10 @@ export async function nameDays(vaultPath, files) {
     }
   }
   for (const [f, way, days] of open) {
-    const order = [seen.get(f.folder), seen.get(null)].find((s) => s?.size === 1);
+    // With dots the day is first nearly everywhere: only its own folder can say otherwise.
+    const order = [seen.get(f.folder), days.length > 1 ? seen.get(null) : null].find((s) => s?.size === 1);
     if (order) f.day = daysNamed(way, [...order][0])[0];
-    else if (days.length === 1) f.day = days[0]; // with dots the day is first, unless the others say otherwise
+    else if (days.length === 1) f.day = days[0];
   }
 }
 
