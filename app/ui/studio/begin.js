@@ -23,7 +23,7 @@ export function begin(host, { ctx, all }) {
     clearTimeout(rest); if (!c) { rest = setTimeout(drop, 90); return; }
     rest = setTimeout(() => {
       const box = root.getBoundingClientRect(), high = Math.min(root.clientHeight - 32 * ctx.scale(), 820 * ctx.scale(), root.clientWidth * .43 * TALL); drop(); if (high < 380) return;
-      held = sheet(c, page, (name) => `/api/manuscripts/${encodeURIComponent(m.id)}/pictures/${encodeURIComponent(name)}`); held.style.setProperty('--high', Math.floor(high) + 'px'); held.classList.add(x < box.left + root.clientWidth / 2 ? 'right' : 'left'); root.append(held); level(); let wide = 1; for (const l of held.querySelectorAll('.goes, .held-name')) wide = Math.max(wide, l.scrollWidth / l.clientWidth); held.style.setProperty('--fit', (1 / wide).toFixed(3));   // in every typeface the longest line has room
+      held = sheet(c, page, (name) => `/api/manuscripts/${encodeURIComponent(m.id)}/pictures/${encodeURIComponent(name)}`); held.style.setProperty('--high', Math.floor(high) + 'px'); held.classList.add(x < box.left + root.clientWidth / 2 ? 'right' : 'left'); root.append(held); level(); let wide = 1; for (const l of held.querySelectorAll('.goes, .held-name')) if (l.scrollWidth > l.clientWidth) { const { paddingLeft: a, paddingRight: b } = getComputedStyle(l), side = parseFloat(a) + parseFloat(b); wide = Math.max(wide, (l.scrollWidth - side) / (l.clientWidth - side)); } held.style.setProperty('--fit', (1 / wide).toFixed(3));   // in every typeface the longest line has room
     }, held || now ? 0 : 160);
   }
   const row = (m, i) => {
