@@ -15,7 +15,7 @@ import { choice, toast } from './pieces.js';
 import { PLACES, go, lastText, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { wholeLine } from './whole.js';
+import { handLine, wholeLine } from './whole.js';
 
 const host = document.getElementById('finder');
 const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['marked', 'Marked', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
@@ -330,7 +330,13 @@ function mark(into = true) {
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was && was !== now) was.setAttribute('aria-selected', 'false');
   if (now) { if (now !== was) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); } if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
-  aside = null; show(rows[chosen]);
+  underline(now); aside = null; show(rows[chosen]);
+}
+/** The chosen row has a line under it in the hand of the theme, thick under what was found. */
+function underline(row, afresh = false) {
+  for (const old of list.querySelectorAll('.fi-hand')) if (afresh || old.parentNode !== row) old.remove();
+  if (!row || row.lastChild?.matches?.('.fi-hand')) return;
+  const el = h('i', { class: 'fi-hand', 'aria-hidden': 'true' }), marks = [...row.querySelectorAll('.fi-line mark, .fi-name mark')]; row.append(el); handLine(el, row.id, marks);
 }
 /** The chapter a book begins with, past the title page and the thanks. */
 function firstChapter(book) {
@@ -411,7 +417,8 @@ function wholeOf(x) {
 }
 function lineOver(x) {
   const w = wholeOf(x); if (!w) return null;
-  const key = w.of.id + ' ' + typed, room = h('div', { class: 'fi-whole' }), known = w.piece ? inPiece(w.of) : whereOf.get(key);
+  const key = w.of.id + ' ' + typed; if (line?.key === key && line.it.el.isConnected) { line.it.at(w.here); return line.it.el.parentNode; }
+  const room = h('div', { class: 'fi-whole' }), known = w.piece ? inPiece(w.of) : whereOf.get(key);
   const put = got => {
     if (!got.at.length) { room.hidden = true; return; }
     if (line?.key === key) line.it.at(w.here); else {
@@ -454,23 +461,26 @@ function show(x, failed = false) {
   else if (x.note && !x.drawn) coming = () => readNote(x, was);
   if (coming && !failed) { const then = no => { if (searching() && (aside || rows[chosen]) === x) show(x, no); }; coming().then(() => then(false), () => was && then(true)).catch(() => {}); if (was) return; }
   const keys = () => [...see.querySelectorAll('button, a[href], .whole')], held = was ? keys().indexOf(document.activeElement) : -1, hold = () => { const to = keys()[held]; if (!to) return; if (to.matches('.fi-place')) for (const x of to.parentNode.children) x.tabIndex = x === to ? 0 : -1; to.focus({ preventScroll: true }); }; // the keyboard stays on Open, or where it was
-  standing = { x, typed }; see.replaceChildren();
+  standing = { x, typed };
   const named = (name) => h('h2', { class: 'fi-title' + (String(name).length > 26 ? ' long' : '') + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null, ...capitals(name) }, name); // a question is yours, whoever answered it
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
-  const over = lineOver(x);
-  if (x.kept) { see.append(...[header(), over, ...asKept(x.kept, read)].filter(Boolean)); see.scrollTop = at; if (still) inSight(); hold(); return; }
+  const over = lineOver(x), lay = (...parts) => { // the line of the same book stays in the page, and so does the keyboard on it
+    const all = parts.flat().filter(Boolean), i = over?.parentNode === see ? all.indexOf(over) : -1; if (i < 0) { see.replaceChildren(...all); return; }
+    for (const old of [...see.childNodes]) if (old !== over) old.remove(); over.before(...all.slice(0, i)); over.after(...all.slice(i + 1));
+  };
+  if (x.kept) { lay(header(), over, asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];
-  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 700); return fits; }); } // room for them
+  if (others.length) { let long = 0; around = around.filter((b, i) => { const fits = !i || long < 400; long += Math.min(b.text.length, 420); return fits; }); } // room for them
   const besides = others.filter(p => !around.includes(p.b));
   const first = x.piece ? firstWords(x.piece) : begins && read && (read.find(b => b.text.length > 160) || read[0])?.text; // its first long paragraph
-  const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 300, 700) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
-  see.append(...[header(), over,
+  const words = around ? around.map((b, i) => (others.length ? excerpt(b.text, 200, 420) : i || !x.block ? b.text : excerpt(b.text, 300))) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
+  lay(header(), over,
     x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' + (x.you ? ' mk-you' : '') }, first) : null,
-    besides.length ? listOf(besides) : null].filter(Boolean));
+    besides.length ? listOf(besides) : null);
   see.scrollTop = at; const rest = see.querySelector('.fi-places'); // as many of the other places as you had come past
   for (let n = 0; rest && see.scrollTop < at - 1 && rest.children.length > n;) { n = rest.children.length; rest.more(); see.scrollTop = at; }
   if (still) inSight();
@@ -516,7 +526,7 @@ export function searchFor(show = host.hidden, keepFocus = false) {
     else look();
   });
   see.addEventListener('scroll', () => { if (see.scrollTop + 2 * see.clientHeight > see.scrollHeight) see.querySelector('.fi-places')?.more(); });
-  new ResizeObserver(() => { if (!list.clientWidth || list.clientWidth === wide) return; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...inLine(lineOf(el))); cutLines(lines); }).observe(list);
+  new ResizeObserver(() => { if (!list.clientWidth || list.clientWidth === wide) return; const lines = [...list.querySelectorAll('.fi-line')]; for (const el of lines) el.replaceChildren(...inLine(lineOf(el))); cutLines(lines); underline(list.querySelector('[aria-selected=true]'), true); }).observe(list);
   list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
