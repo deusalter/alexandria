@@ -8,12 +8,18 @@
 .fi-field .word[hidden] { display: none; }
 .fi-field input::placeholder { color: var(--ground-soft); opacity: 1; }
 .fi-chips { margin: 0 var(--edge); font-size: var(--t-3); line-height: var(--l-3); } .fi-chips > * { padding-top: var(--s-3); flex-wrap: wrap; }
-.fi-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
+.fi-instead { display: flex; align-items: baseline; gap: var(--s-4); margin: 0; overflow-wrap: anywhere; }
+/* What you came for is a page, and the list stands beside it. */
+.fi-body { --page: calc((100vw - 2 * var(--edge) - var(--s-5)) * .64); display: grid; grid-template-columns: minmax(0, 1fr) var(--page); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
 
-.fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-2) 0 var(--s-5); scrollbar-width: thin; }
-.fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); } .fi-group:first-child { padding-top: var(--s-2); }
-.fi-hit { display: flex; align-items: center; gap: var(--s-3); min-height: var(--row-h); padding: var(--s-1) var(--s-3); box-sizing: border-box; cursor: pointer; }
-.fi-hit:hover { background: var(--wash-1); } .fi-hit[aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+/* Before you type and where you have been nowhere yet: a page of names. */
+.fi-body.alone { display: block; overflow-y: auto; scrollbar-width: thin; -webkit-mask-image: linear-gradient(transparent, #000 var(--s-3)); mask-image: linear-gradient(transparent, #000 var(--s-3)); } .alone > .fi-see { display: none; } .alone > .fi-list { overflow: visible; -webkit-mask-image: none; mask-image: none; columns: calc(300 * var(--u)); column-gap: var(--s-6); padding-top: var(--s-4); }
+.alone .fi-group { display: none; } .alone .fi-hit { break-inside: avoid; min-height: calc(50 * var(--u)); } .alone .fi-name { font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); }
+.fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-3) 0 var(--s-5); scrollbar-width: thin; scroll-padding: var(--s-3) 0 var(--s-4); --m: linear-gradient(transparent, #000 var(--s-3), #000 calc(100% - var(--s-4)), transparent); -webkit-mask-image: var(--m); mask-image: var(--m); } /* a row that is half past the edge fades, and is not cut */
+.fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); } .fi-group:first-child { padding-top: var(--s-2); }
+.fi-hit { display: flex; align-items: center; gap: var(--s-3); min-height: calc(var(--row-h) + 6 * var(--u)); padding: var(--s-1) var(--s-3) calc(10 * var(--u)); box-sizing: border-box; cursor: pointer; position: relative; scroll-margin: var(--s-3) 0; }
+.fi-hit:hover { background: var(--wash-1); } /* The chosen one is underlined in the hand of the theme. */
+.fi-hand { position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(-3 * var(--u)); height: calc(12 * var(--u)); color: var(--accent); pointer-events: none; z-index: 1; } .fi-hand svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .fi-cloth { flex: none; width: calc(11 * var(--u)); height: calc(30 * var(--u)); background: var(--ground-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 22%, transparent); }
 .fi-what { flex: 1; min-width: 0; } .fi-name, .fi-line, .fi-under { display: block; }
 .fi-name { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-hit.more .fi-name { font-family: var(--f-label); font-style: var(--bar-style, normal); color: var(--ground-soft); }
@@ -27,27 +33,36 @@
 #finder mark:not(.hl) { background: var(--find, color-mix(in srgb, var(--accent) 26%, transparent)); color: inherit; padding: 0 .06em; margin: 0 -.06em; }
 .fi-text.fi-beside { padding-left: var(--s-4); margin-bottom: var(--s-4); border-left: 1px solid currentColor; }
 .fi-none { margin: 0; padding: var(--s-5) var(--s-3); font-size: var(--t-4); color: var(--ground-soft); }
+/* Nothing is called so yet: the name stands as it will on its page. */
+.fi-body:has(.fi-none) { grid-template-columns: minmax(0, 1fr); } .fi-body:has(.fi-none) > .fi-see { display: none; } .fi-none ~ .fi-hit { width: fit-content; min-width: min(100%, calc(340 * var(--u))); max-width: 100%; } .fi-none ~ .fi-hit .fi-name { font: var(--title-style) var(--title-weight) var(--t-6)/1.16 var(--f-display); overflow-wrap: anywhere; }
 
 /* Its bar stands in the margin of the window, and what is in it ends where the bar above ends, with a bar or without. */
-.fi-see { overflow: hidden auto; min-height: 0; margin: var(--s-3) calc(var(--edge) * -1) 0 0; padding: var(--s-4) var(--edge) var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
-.fi-see:empty { border-color: transparent; }
-.fi-see header { width: calc(50vw - var(--edge) - var(--s-5) / 2 - var(--s-6) - 1px); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s-3) var(--s-5); padding-bottom: var(--s-4); }
+.fi-see { --ground: var(--leaf); --ground-ink: var(--ink); --ground-soft: var(--ink-soft); overflow: hidden auto; min-height: 0; margin: var(--s-3) calc(var(--edge) * -1) 0 0; padding: var(--s-5) var(--edge) var(--s-6) var(--s-6); background: var(--leaf); color: var(--ink); outline: 0 !important; scrollbar-width: thin; }
+.fi-see:empty { background: none; }
+.fi-see header, .fi-whole { width: calc(var(--page) - var(--s-6)); } .fi-see header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: var(--s-3) var(--s-5); padding-bottom: var(--s-4); }
 .fi-see header > :first-child { flex: 1 0 min-content; max-width: 100%; overflow-wrap: break-word; } /* where a word of its name has no room beside the buttons, they stand below it */
 /* In a narrow window the chosen one stands below the hits, as wide as the page; in one that is low as well, beside them and closer. */
-@media (max-width: 859px) { .fi-body { gap: var(--s-4); } .fi-see { padding-left: var(--s-4); } .fi-see header { width: calc(50vw - var(--edge) - var(--s-4) * 1.5 - 1px); gap: var(--s-3); } }
+@media (max-width: 859px) { .fi-body { --page: calc((100vw - 2 * var(--edge) - var(--s-4)) * .58); gap: var(--s-4); } .fi-see { padding-left: var(--s-4); } .fi-see header, .fi-whole { width: calc(var(--page) - var(--s-4)); } .fi-see header { gap: var(--s-3); } }
 @media (max-width: 759px) and (min-height: 640px) {
-  .fi-body { grid-template: fit-content(42%) minmax(0, 1fr) / minmax(0, 1fr); gap: 0; } .fi-see header { width: calc(100vw - 2 * var(--edge)); }
-  .fi-see { margin-top: 0; padding-left: 0; border-left: 0; } .fi-see:not(:empty) { background: linear-gradient(var(--rule), var(--rule)) 0 0 / calc(100vw - 2 * var(--edge)) 1px no-repeat; }
+  .fi-body { grid-template: fit-content(42%) minmax(0, 1fr) / minmax(0, 1fr); gap: 0; } .fi-see header, .fi-whole { width: calc(100vw - 2 * var(--edge)); }
+  .fi-see { margin-top: 0; padding-left: 0; border-left: 0; } .fi-see:not(:empty) { margin-left: calc(var(--edge) * -1); padding-left: var(--edge); }
 }
 .fi-over { margin: 0; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }
-.fi-title { width: fit-content; max-width: 100%; margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-5)/var(--l-5) var(--f-display); letter-spacing: -.012em; text-wrap: balance; }
-@media (max-width: 759px) and (max-height: 639.9px) { .fi-title { font-size: var(--t-4); line-height: var(--l-4); } }
+.fi-title { width: fit-content; max-width: 100%; margin: calc(2 * var(--u)) 0 0; font: var(--title-style) var(--title-weight) var(--t-7)/1.06 var(--f-display); letter-spacing: -.018em; text-wrap: balance; } .fi-title.long { font-size: var(--t-6); line-height: 1.12; }
+/* The whole book, from its first page to its last. */
+.fi-whole { min-height: calc(72 * var(--u)); padding-bottom: var(--s-4); } .fi-whole[hidden] { display: none; }
+.whole-book { position: relative; height: calc(72 * var(--u)); cursor: pointer; touch-action: manipulation; } .whole-line { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .whole-own { color: var(--ink-soft); } .whole-here { color: var(--accent); } html[data-theme=mordant] .whole-own { opacity: .5; } /* its leaves have colours of their own: the others step back */
+.whole-at { position: absolute; top: calc(-4 * var(--u)); bottom: calc(-4 * var(--u)); width: calc(1.5 * var(--u)); margin-left: calc(-.75 * var(--u)); background: var(--accent); } .whole-at[hidden] { display: none; }
+@media (max-width: 1099px) { .fi-title { font-size: var(--t-6); line-height: 1.12; } .fi-title.long { font-size: var(--t-5); } .fi-text, .fi-places { font-size: calc(18.5 * var(--u)); } }
+@media (max-width: 859px) { .fi-title, .fi-title.long { font-size: var(--t-5); line-height: var(--l-5); } .fi-whole { min-height: calc(48 * var(--u)); padding-bottom: var(--s-3); } .whole-book { height: calc(48 * var(--u)); } }
+@media (max-width: 759px) and (max-height: 639.9px) { .fi-title, .fi-title.long { font-size: var(--t-4); line-height: var(--l-4); } }
 .fi-go { flex: none; margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-2); }
-.fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
+.fi-text { margin: 0; max-width: 62ch; white-space: pre-line; font: 400 calc(21 * var(--u))/1.56 var(--f-text); } p.fi-text + p.fi-text { margin-top: var(--s-3); }
 .fi-text.mk-you, .fi-title.mk-you { font-family: var(--f-you); }
 /* The other places in the same chapter, as wide as the passage above. */
-.fi-places { font: 400 calc(18.5 * var(--u))/1.56 var(--f-text); max-width: 62ch; margin-top: var(--s-5); padding-top: var(--s-3); border-top: 1px solid var(--rule); }
+.fi-places { font: 400 calc(21 * var(--u))/1.56 var(--f-text); max-width: 62ch; margin-top: var(--s-5); padding-top: var(--s-3); border-top: 1px solid var(--rule); }
 .fi-place { display: block; width: calc(100% + var(--s-3)); margin-inline-start: calc(-1 * var(--s-3)); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-3); font: 400 var(--t-3)/var(--l-3) var(--f-text); color: inherit; text-align: start; }
 .fi-place > span { display: block; } .fi-place:hover { background: var(--wash-1); } .fi-place:focus-visible { outline-offset: -2px !important; } /* the edge of the page is just beside it */
 
 .fi-text[data-agent=claude], .fi-title[data-agent=claude] { font-family: var(--f-claude); } .fi-text[data-agent=codex], .fi-title[data-agent=codex] { font-family: var(--f-codex); } .fi-text[data-agent=antigravity], .fi-title[data-agent=antigravity] { font-family: var(--f-antigravity); }
+@media (forced-colors: active) { .fi-hit[aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; } .fi-hand { color: Highlight; } .whole-own { color: CanvasText; } .whole-here { color: Highlight; } .whole-at { background: Highlight; forced-color-adjust: none; } }

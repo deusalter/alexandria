@@ -97,8 +97,30 @@ try {
     await answer(409, { error: 'Cannot restore day "x": historical content for "memory/notes/It stopped halfway.md" is missing or damaged.' });
     await button('Bring this day back').press('Enter'); await said('A page of that day is damaged');
     await page.waitForSelector('.page.all:not([aria-busy])'); await page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }); await page.route('**/api/history/restore-status', r => r.abort(), { times: 1 });
+    await page.route('**/api/history/days', r => r.abort(), { times: 1 });
     await button('Bring this day back').press('Enter'); await said('Alexandria did not answer. Some pages may have come back.');
+    await page.waitForSelector('.page.all:not([aria-busy])'); must(await page.evaluate(() => document.activeElement.textContent) === 'Bring this day back', 'the keyboard is nowhere when nothing answers');
+    // An Undo that could not be done says why.
+    await answer(200, { ok: true, checkpointId: 'x' });
+    await button('Bring this day back').press('Enter'); await page.waitForSelector('#toast button'); await page.waitForSelector('.page.all:not([aria-busy])');
+    await answer(409, { error: 'Your privacy choices cannot be read, so going back could show agents a private page.' });
+    await button('Undo').press('Enter'); await said('It could not be undone: what you keep from agents cannot be read. What was there is kept as a day of its own.');
     await page.waitForSelector('.page.all:not([aria-busy])');
+  });
+  await runner.check('a day that did not come back is not said to be back, and one that only has to be finished is finished', async () => {
+    const answer = (url, status, body) => page.route(url, r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }), { times: 1 }), ready = () => page.waitForSelector('.page.all:not([aria-busy])');
+    const id = await page.evaluate(() => location.hash.split('v=')[1]), lastReport = () => ({ ok: true, endedIn: 'new', snapshotId: id, day: '2024-02-03', at: new Date(Date.now() + 500).toISOString() });
+    // The last report is of this day, for its end was still to be tidied. The answer is a no all the same.
+    await answer('**/api/history/days/*/restore', 409, { error: 'Cannot restore day "x": historical content for "y" is missing or damaged.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: false, elsewhere: [], lastReport: lastReport() });
+    await button('Bring this day back').press('Enter'); await said('A page of that day is damaged'); await ready();
+    // It is back and its answer was lost, and something is left to tidy.
+    await page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
+    await button('Bring this day back').press('Enter'); await said(' is back.'); await ready();
+    // The one before is still to be tidied: that brings nothing back to what it was.
+    await answer('**/api/history/days/*/restore', 409, { error: 'An earlier restore has not finished.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
+    await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.'); await ready(); must(!(await button('Put everything back').count()), 'nothing is put back by this');
+    await answer('**/api/history/recover', 200, { interrupted: false, recovered: false, endedIn: 'new', lastReport: lastReport() }); // another window was first
+    await button('Finish').press('Enter'); await said('3 February 2024 is back.'); await ready();
   });
   await runner.check('a day that stopped halfway says what is not as it was, and is put back there', async () => {
     const answer = (url, status, body) => page.route(url, r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }), { times: 1 }), notPutBack = ['manuscripts/ms-a/01-one.md', 'memory/notes/a.md'];
@@ -122,6 +144,15 @@ try {
     await page.route('**/api/history/days/*', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ files: [of('manuscripts/ms-a/manuscript.json'), of('manuscripts/ms-a/01-opening.md'), of('manuscripts/ms-b/manuscript.json')] }) }));
     await page.reload(); await page.waitForSelector('.ad-row');
     must((await rows()).join() === 'ms-b:Changed,Opening:Changed' || (await rows()).join() === 'Opening:Changed,ms-b:Changed', (await rows()).join());
+    // A chapter you have is called what you call it: its file cannot have every sign that its title has.
+    const draft = path.join(srv.archiveDir, 'manuscripts', 'ms-a');
+    fs.mkdirSync(draft, { recursive: true });
+    fs.writeFileSync(path.join(draft, '01-opening.md'), 'It began at the weir.\n');
+    fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id: 'ms-a', title: 'The Weir', chapters: [{ n: 1, title: 'Why? The Opening', file: '01-opening.md' }] }));
+    await page.waitForFunction(() => window.ALEXANDRIA.manuscripts.some(m => m.id === 'ms-a'));
+    await page.reload(); await page.waitForSelector('.ad-row');
+    must((await rows()).includes('Why? The Opening:Changed'), (await rows()).join());
+    fs.rmSync(draft, { recursive: true });
     await page.unroute('**/api/history/days/*');
   });
   await runner.check('many pages of one place are not all drawn at once', async () => {

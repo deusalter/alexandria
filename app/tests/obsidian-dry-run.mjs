@@ -4,11 +4,13 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
+import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import {
   dryRunObsidianVault,
   listObsidianReports,
+  manuscriptTitles,
   validateFolderChoices,
 } from '../server/notes/obsidian-scan.mjs';
 
@@ -124,6 +126,19 @@ async function run() {
       assert.throws(() => validateFolderChoices([{ path: 'Research', action: 'bogus' }]), (e) => e?.statusCode === 400);
       assert.throws(() => validateFolderChoices([{ path: 'Research', allowAgents: 'yes' }]), (e) => e?.statusCode === 400);
       assert.throws(() => validateFolderChoices([{ path: '../escape', action: 'notes' }]), (e) => e?.statusCode === 400);
+    });
+
+    await check('a manuscript is called after the novel, not after the folder its chapters are in', async () => {
+      const called = (folders, vault) => [...manuscriptTitles(folders, vault).values()];
+      assert.deepEqual(called(['The Drowned Bell/Chapters', 'Salt/02 Manuscript/Draft 3', 'Essays on Fog'], 'Undercroft'), ['The Drowned Bell', 'Salt', 'Essays on Fog']);
+      assert.deepEqual(called(['Bell/Draft 1', 'Bell/Draft 2'], 'Undercroft'), ['Bell, Draft 1', 'Bell, Draft 2'], 'two out of one folder');
+      assert.deepEqual([called(['Chapters'], 'The Drowned Bell'), called(['Chapters'], 'Obsidian Vault'), called([''], 'The Drowned Bell')].flat(), ['The Drowned Bell', 'Chapters', 'The Drowned Bell'], 'the vault itself');
+      const vault = path.join(tmpRoot, 'novel-vault'), archive = path.join(tmpRoot, 'novel-archive'), was = '# Low Water\n\nThe tide went out.\n'; await fsp.mkdir(archive, { recursive: true });
+      for (const n of ['01 Low Water', '02 Slack', '03 Flood']) await writeFixture(vault, `The Drowned Bell/Chapters/${n}.md`, n.startsWith('01') ? was : 'Words.\n');
+      await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'The Drowned Bell/Chapters', action: 'manuscript' }] });
+      const [id] = await fsp.readdir(path.join(archive, 'manuscripts')), dir = path.join(archive, 'manuscripts', id), meta = JSON.parse(await fsp.readFile(path.join(dir, 'manuscript.json'), 'utf8'));
+      assert.deepEqual([meta.title, meta.chapters.map((c) => c.title)], ['The Drowned Bell', ['Low Water', 'Slack', 'Flood']]);
+      assert.equal(await fsp.readFile(path.join(dir, meta.chapters[0].file), 'utf8'), was, 'the file is as it was');
     });
 
     await check('dryRunObsidianVault suggests actions, orders chapters, classifies same/conflict/new, and skips noise', async () => {

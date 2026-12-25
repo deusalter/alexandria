@@ -37,7 +37,7 @@ async function over(archive) {
 const marksOf = async (archive) => (await Promise.all((await fs.readdir(path.join(archive, 'notes')).catch(() => [])).map((n) => fs.readFile(path.join(archive, 'notes', n), 'utf8')))).join('').split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 const archive = path.join(root, 'archive'), library = path.join(root, 'library');
-await calibreLibrary(library, [book('Harbour Light', { marks: MARKS }), book('Tide Bell'), { title: 'Only Kindle', author: 'Ben Tester', files: { mobi: 'x' }, marks: [{ text: 'It cannot be read here.' }] }]);
+await calibreLibrary(library, [book('Harbour Light', { marks: MARKS }), book('Tide Bell'), { title: 'Only for the old Reader', author: 'Ben Tester', files: { lit: 'x' }, marks: [{ text: 'It cannot be read here.' }] }]);
 
 await check('they are counted before, and stand in the book after, with your notes', async () => {
   const plan = await dryRunCalibreLibrary(archive, { folder: library });

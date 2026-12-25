@@ -9,7 +9,7 @@ import { createRest, FAST } from '../../rest.js';
 import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, spots, ON_LIGHT } from '../../composed.js';
+import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
@@ -98,8 +98,7 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  let c = composition && composeFor('celestial', composition), look = c ? letter(c.parts) : null;
-  if (look && !look.letters.dark) look = letter((c = composeFor('celestial', composition, ON_LIGHT.celestial)).parts);
+  const c = composition && wornAs('celestial', composition), look = c ? letter(c.parts) : null;
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }
@@ -2243,14 +2242,10 @@ function drawOverlay() {
     if (mine.count) return drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     const emptyA = grow * 0.88;
     const hFs = Math.round(18 * us);
-    const sFs = Math.round(14 * us);
     const hFont = `${hFs}px "IM Fell English SC"`;
-    const sFont = `italic ${sFs}px "IM Fell English"`;
     const hTxt = 'AN UNCHARTED SKY';
-    const sTxt = 'Add a book, a note, or a manuscript to set the first stars.';
-    const hw = measure(hFont, hTxt), sw = measure(sFont, sTxt);
-    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 - 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
-    drawLabelSprite(sTxt, cx0 - sw / 2, cy0 + 18 * us, sFont, sFs, cl.grid + '0.95)', cl.halo + '0.88)', emptyA * 0.9, 3.6);
+    const hw = measure(hFont, hTxt);
+    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 + 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
     drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     return;
   }

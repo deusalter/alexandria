@@ -186,6 +186,7 @@ export const EXPORT_OPTIONS = {
         { id: 'smallCapsLeadIn', label: 'Small capitals opening', type: 'boolean', default: true },
         { id: 'oldStyleFigures', label: 'Old-style figures', type: 'boolean', default: true },
         { id: 'includeHalfTitle', label: 'Half-title and title pages', type: 'boolean', default: true },
+        { id: 'includeTocPage', label: 'Contents page', type: 'boolean', default: true },
         { id: 'includeBibliography', label: 'Bibliography', type: 'boolean', default: true },
         { id: 'smartTypography', label: 'Curly quotes and dashes', type: 'boolean', default: true },
       ],

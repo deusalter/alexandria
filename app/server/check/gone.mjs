@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { canonicalPathKey as keyOf, numberInName } from '../sync/names.mjs';
 import { removedFrom, removedMarkName } from '../sync/removed.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
 import { marksIn } from './spoiled.mjs';
@@ -240,8 +240,8 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
     const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
-    const numberOf = (f) => Number(/^\d{1,3}(?!\d)/.exec(path.posix.basename(f))?.[0]);   // more digits are a year or a date
-    if (top === 'manuscripts' && numberOf(rel) >= 0 && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
+    const numberOf = (f) => numberInName(path.posix.basename(f));
+    if (top === 'manuscripts' && numberOf(rel) !== null && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
     if (!beside.length) return false;
     const words = await wordsOf(was);
     if (!words) return false;
