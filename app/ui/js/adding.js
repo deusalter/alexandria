@@ -93,7 +93,7 @@ function hear(item) {
         for (const k of ['names', 'named', 'noted', 'removed']) hlSummary[k] += Number(item.highlights[k]) || 0;
         for (const wid of item.highlights.works || []) hlSummary.works.add(wid);
         if (item.highlights.placed > 0 || item.highlights.noted > 0) { hlDirty = true; soon(); }
-        if (item.highlights.waiting > 0 || item.highlights.named > 0) emit('highlights:wait');
+        if (item.highlights.waiting > 0 || item.highlights.named > 0 || item.highlights.noted > 0) emit('highlights:wait');
       } else if (item.work && item.work.id) {
         added.push(item.work.id); soon();
         if (item.marks) { again.moved += item.marks.moved; again.waiting += item.marks.waiting; again.works.push(item.work.id); }
@@ -119,7 +119,7 @@ let shown = 0, newly = true; // newly: the next that comes is taken in hand, the
 async function show() {
   clearTimeout(fresh); fresh = 0;
   if (shown === added.length && !hlDirty) return;
-  const first = newly && added[shown]; newly = false; shown = added.length; hlDirty = false;
+  const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   await bring(first);
 }
@@ -207,7 +207,7 @@ export function add(files) {
 export async function addUrl(rawUrl) {
   let url = String(rawUrl || '').trim();
   if (!url) return;
-  if (!/[a-z][a-z0-9+.-]*:/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
+  if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
   stopped = false;
   listen();
