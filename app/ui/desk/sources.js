@@ -1,6 +1,7 @@
 // The sources: a page of their own, or beside a piece of writing, where those it cites come first. One line finds them, and
 // takes a DOI, an ISBN, or references pasted from another program. The one chosen opens into its own printed entry, and is
 // mended there. Another service is asked only when you press the line that names it.
+import { afterYou } from '../js/bus.js';
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
@@ -44,9 +45,10 @@ export function makeSources(given) {
   const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
   // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
+  let quoted = null; // draws the quotations of the source that is open
   const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
   const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
-  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
   const cells = (r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
   function tally() { const n = list.filter((s) => (s !== draft || s.touched) && missingIn(s).length).length; lacking.hidden = !n && !unfinished; lacking.replaceChildren(h('span', null, n + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished)); taking.hidden = !list.some((s) => s !== draft); return n; }
@@ -81,6 +83,18 @@ export function makeSources(given) {
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
   function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
+  let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
+  let later = false; const quotes = () => { if (!open || dead || !chosen) return; if (!rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.(); else if (!later) { later = true; afterYou(700, () => { later = false; quotes(); }); } };
+  async function follow() {
+    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ } quotes();
+    if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
+  }
+  function catchUp() {
+    if (!open || dead) return; if (!held()) { const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); return; }
+    for (const s of list) { const it = shown.find((x) => x.r && x.id === s.id); if (it && it.r.s !== s && JSON.stringify(it.r.s) !== JSON.stringify(s)) settle(s.id, s); }
+    if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; catchUp(); }); }
+  }
   // What was missing and no longer is goes, also while you are writing in another one.
   function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
@@ -93,30 +107,34 @@ export function makeSources(given) {
     let own = null;
     own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
     it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+    quoted = null;
     if (s !== draft) {
-      const mine = turn;
-      loadSourceQuotations(o.api, s).then((qs) => {
-        if (dead || mine !== turn || chosen !== it.id || !box.isConnected) return;
-        const listEl = renderSourceQuotations(qs, { source: s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
-        if (listEl) { box.append(listEl); near(it.el); }
+      const mine = turn; let listEl = null, was = '[]';
+      quoted = () => loadSourceQuotations(o.api, it.r.s).then((qs) => {
+        if (dead || mine !== turn || chosen !== it.id || !box.isConnected || JSON.stringify(qs) === was) return; const first = was === '[]'; was = JSON.stringify(qs);
+        const now = renderSourceQuotations(qs, { source: it.r.s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
+        listEl?.remove(); listEl = now; if (now) { box.append(now); if (first) near(it.el); }
       });
+      quoted();
     }
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
   async function mend(id, what, urgent = false, owner = null) {
-    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id); let made = null;
+    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id), was = one() || shown.find((x) => x.r && x.id === id)?.r.s; let made = null, back = false;
     if (draft?.id === id) { Object.assign(draft, what, { touched: true }); if (!draft.title) { settle(id, draft); return true; } }
     try {
       const r = await keep(async () => {
-        if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what));
+        if (draft?.id !== id) try { return await o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what)); } catch (e) {
+          if (e.status !== 404 || !was) throw e; const all = { ...was, ...what }, r = await o.api('POST', STORE, all, alive(all)); back = true; return r; // taken away elsewhere while you wrote in it: it is there again, with your words
+        }
         const { touched, id: own, wanted, ...rest } = draft, body = { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true };
         made = await o.api('POST', STORE, body, alive(body)); renamed.set(id, made.source.id); draft = null; return made;
       }, urgent && (draft?.id !== id || !busy));
-      settle(id, r.source); if (!dead) await o.changed(); return true;
+      if (back) list = [...list.filter((x) => x.id !== r.source.id), r.source]; settle(id, r.source); if (back && !shown.some((x) => x.id === r.source.id)) catchUp(); if (!dead) await o.changed(); return true;
     } catch (e) {
       if ((dead || (owner && entry !== owner)) && f !== 'type') {
         const text = wordsOf({ ...one(), [f]: v }, f);
@@ -178,5 +196,5 @@ export function makeSources(given) {
     if (!id && chosen) { tally(); return; }   // you have opened one of them meanwhile
     id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); const was = shown[on]?.id; draw(id); if (id) entry?.open(); else { const i = was ? shown.findIndex((x) => x.id === was) : -1; if (i >= 0) select(i); } }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
+  return { el, show, close, commit, resize, focus: () => field, draw: renew, follow, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }

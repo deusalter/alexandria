@@ -54,7 +54,7 @@ export function marked(text, terms, most = Infinity, ahead = 0) {
   let from = 0, to = text.length;
   if (to > most || ahead) {
     const near = ahead || Math.round(most / 4);
-    if (at.length && at[0][0] > near) { const cut = text.indexOf(' ', at[0][0] - near); from = cut >= 0 ? cut + 1 : at[0][0] - near; }
+    if (at.length && at[0][0] > near) { const start = at[0][0] - near, cut = CJK.test(text[start]) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(text[start]) ? -1 : text.indexOf(' ', start); from = cut >= 0 ? cut + 1 : start; while (/[\uDC00-\uDFFF]|\p{M}/u.test(text[from])) from++; } // where words have no spaces, it begins anywhere
     if (from > (at[0] || [0])[0]) from = at[0][0];
     if (from + most < to) { const cut = text.lastIndexOf(' ', from + most); to = cut > from ? cut : from + most; }
   }

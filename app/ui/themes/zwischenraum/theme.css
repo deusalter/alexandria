@@ -14,10 +14,11 @@ html[data-theme=zwischenraum] {
   --text-size: 20px; --leading: 1.58; --measure: 68ch; --title-size: 62px;
   --dur: 500ms; --ease: cubic-bezier(.4, 0, .2, 1);
   --red-dark: #e5684d; --red-light: #9e2a16;
+  --accent-ink: color-mix(in oklab, var(--accent) 80%, currentColor); /* darker among the words on a print, lighter among those on the hessian */
 }
 html[data-theme=zwischenraum][data-light=night] {
   --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
-  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark);
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e; --focus: var(--red-dark); --accent-ink: var(--red-dark);
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -70,6 +71,7 @@ html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /*
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
 html[data-theme=zwischenraum] mark.hl.k-objection { text-decoration-color: var(--accent); text-decoration-style: wavy; }
+html[data-theme=zwischenraum] mark.hl.lit { text-decoration-color: var(--p-you); text-decoration-thickness: 2px; }
 html[data-theme=zwischenraum] .text-title { font-family: "Instrument Serif"; font-size: 60px; }
 html[data-theme=zwischenraum] .running { font-size: 10.5px; }
 html[data-theme=zwischenraum] .fnref, html[data-theme=zwischenraum] .fnmark { color: var(--red-light); }

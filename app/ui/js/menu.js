@@ -1,6 +1,6 @@
 /* The one menu: a short list at the button that opened it, the same by hand and by key in every place.
    Its look is in css/pieces.css. */
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { h } from './dom.js';
 
 let open = null; // { el, button }
@@ -14,6 +14,7 @@ export function closeMenu(focus = true) {
   button.setAttribute('aria-expanded', 'false');
   if (focus && button.isConnected) button.focus({ preventScroll: true });
   el.remove();
+  emit('menu:shut');
   return true;
 }
 
