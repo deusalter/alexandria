@@ -34,7 +34,8 @@ await check('you go to a mark and come back: what you looked for and where you w
 });
 await check('a note you change is found by its new words, and no longer by the old', async () => {
   const p = await t.page('#human-memory/marks', { ready: '.db-note' }), say = (note) => p.evaluate(async ([id, note]) => { const { changeNote } = await import('/ui/js/notes.js'); await changeNote(id, { note, rev: ALEXANDRIA.get(id).rev }); }, [moby[12].id, note]);
-  await find(p, 'asleep'); await many(p, 1); await say('He dreams at the helm'); await find(p, 'helm'); await many(p, 1); await find(p, 'asleep'); await many(p, 0); await say('He steers asleep'); await find(p, 'steers'); await many(p, 1); await p.close();
+  const only = (words) => p.waitForFunction((words) => { const all = [...document.querySelectorAll('.db-note')]; return all.length === 1 && all[0].textContent.includes(words); }, words);
+  await find(p, 'asleep'); await only('steers asleep'); await say('He dreams at the helm'); await find(p, 'helm'); await only('dreams at the helm'); await find(p, 'asleep'); await many(p, 0); await say('He steers asleep'); await find(p, 'steers'); await only('steers asleep'); await p.close();
 });
 await check('elsewhere in Notes, Find has your marks too, and leads to all of them when there are many', async () => {
   const p = await t.page('#human-memory', { ready: '.nc-find' }), M1 = await name(p, MOBY); await find(p, 'steers asleep'); await p.waitForSelector('.nc-mark'); equal(await p.locator('.nc-mark').evaluateAll((all) => all.map((a) => [...a.children].map((x) => x.textContent))), [[M1, 'He steers asleep']], 'your note');
