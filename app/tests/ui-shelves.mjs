@@ -46,11 +46,11 @@ const wrong = (page) => page.evaluate(() => {
 
 /** Groups as an agent may name them: long, without a space, with slashes. A name stands just above its own books, runs into nothing, and has three lines at most. */
 const PLATES = ['proof', 'habitus', 'glossa', 'fairsheet', 'selvedge', 'tacet'];
-const names = (page) => page.evaluate(async () => {
+const names = (page, plates = true) => page.evaluate(async (plates) => {
   const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Weather الطقس والبحر والجبال والأنهار والمدن القديمة كلها في كتاب واحد', 'Natur\u00adwissen\u00adschaft\u00adliche Be\u00adob\u00adach\u00adtungen', 'Everything that is left'];
   let at = 0; const groups = [1, 1, 1, 2, 1, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
   await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups }, reason: 'Because.' }]);
-  for (const end = Date.now() + 8000; !document.querySelector('.st-group') && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+  for (const end = Date.now() + 8000; plates && !document.querySelector('.st-group') && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (el) => el.getBoundingClientRect(), all = [...document.querySelectorAll('.st-group')].map((el) => { const r = document.createRange(); r.selectNodeContents(el); const [T, E] = [box(r), box(el)]; return { name: el.textContent.slice(0, 24), left: T.left, right: Math.min(T.right, E.right + 2), top: E.top, bottom: E.bottom, lines: Math.round(E.height / parseFloat(getComputedStyle(el).lineHeight)) }; });
   if (all.length < 3) out.push('only ' + all.length + ' names'); const books = [...document.querySelectorAll('.st-book')].map(box), over = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
@@ -59,7 +59,7 @@ const names = (page) => page.evaluate(async () => {
     for (const b of all) { if (a === b) continue; if (over(a, b)) out.push(`${a.name} runs into ${b.name}`); if (Math.abs(a.bottom - b.bottom) > 2 && Math.abs(a.bottom - b.bottom) < 30) out.push(`${a.name} does not stand on the line of ${b.name}`); }
   }
   return out;
-});
+}, plates);
 
 // On a busy machine the browser that is steered loses a turn of the wheel now and then, before the page hears of it: it is turned again.
 const turn = async (page, by) => {
@@ -111,7 +111,7 @@ try {
       }
       if ((n === 10 || n === 80) && PLATES.includes(theme)) { const said = await names(page); ok(!said.length, 'names of groups: ' + said.slice(0, 5).join('; ')); }
       if (n === 80 && width === 1280) { // the list of names beside a shelf that scrolls leaves the shelf its room, in the smallest window too
-        await names(page); await page.setViewportSize({ width: 600, height: 480 }); await page.waitForSelector('.lib-index:not([hidden]) button');
+        await names(page, PLATES.includes(theme)); await page.setViewportSize({ width: 600, height: 480 }); await page.waitForSelector('.lib-index:not([hidden]) button');
         let list; await waitForCondition(async () => { list = await page.evaluate(() => { const i = document.querySelector('.lib-index').getBoundingClientRect(), s = document.querySelector('.shelf').getBoundingClientRect(); return [i.left, i.width, innerWidth, s.width].map(Math.round); }); return list[2] === 600 && list[1] < 190 && list[0] > 360; }, '').catch(() => { throw new Error('the list of names takes ' + list); });
         await page.setViewportSize({ width: 1280, height: 800 });
       }

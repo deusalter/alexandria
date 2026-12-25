@@ -32,6 +32,7 @@ async function paces(name, strong) {
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
+          if (t !== seen) window.pictures = (window.pictures || 0) + 1;
           if (t !== seen)
             [seen, clock, window.points, window.kinds, window.drawing, window.steps, sheets, window.birds, birds] = [
               t,
@@ -86,9 +87,12 @@ async function paces(name, strong) {
     must(all === 840 || (all === 420 && name === 'planet'), `at first it is ${all} wide`);
     let least = all;
     await page.mouse.move(210, 140);
+    // A strong computer goes on for thirty pictures: after eleven of a journey it is decided how finely the next are drawn, and after eleven more again (ui/graphs/pace.js).
+    const drawn = () => page.evaluate(() => window.pictures);
     const travel = async () => {
       await page.mouse.down();
-      for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
+      const before = await drawn();
+      for (let i = 0; i < 400 && least > all / 1.5 && !(strong && (await drawn()) > before + 30); i++) {
         await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
         least = Math.min(least, await wide());
       }
