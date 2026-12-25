@@ -22,7 +22,7 @@ const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-rare-names-'));
 await ensureArchiveLayout(dir);
 const page = async (rel, text) => { const at = path.join(dir, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(at), { recursive: true }); await fsp.writeFile(at, text); };
 for (const file of ['Shut/Zinnia sums (old).xlsx', 'Shut/Teasel, 2025.xlsx', 'Open/Teasel, Alice.xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt',
-  'Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Open/Quillwort 2025.rc1', 'Open/Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Shut/list.xlsx', 'Open/Harbour list.xlsx']) await page(file, 'x');
+  'Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Open/Quillwort 2025.rc1', 'Open/Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Shut/list.xlsx', 'Open/Harbour list.xlsx', 'Shut/Config.json', 'Shut/_draft.md', 'Open/shut_draft.md']) await page(file, 'x');
 await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); for (const file of ['Shut/Sorrel.md', 'Shut/Sorrel leaf.md']) await page(file, 'You let this one be read.');
 
 /** Pages by way: what stands in each, and what an agent gets of it. */
@@ -51,16 +51,26 @@ const ways = {
     [`Kept.\ncover:: ${at}\n> **seen**:: ${at}\n> up: ${at}`, 'Kept.\ncover:: …\n> **seen**:: …\n> up: …'],
     [`- [ ] Kept [cover:: ${at}] and (seen::${at}) today\n1. all:: ${at}, Open/Harbour.md`, '- [ ] Kept [cover:: …] and (seen::…) today\n1. all:: …, Open/Harbour.md'],
   ]),
+  // Not written yet, and the end of its name is that of an open page: "Plans and Harbour.md" may be one page.
+  ending: ['Shut/secret harbour.md', 'Shut/Next year harbour.md', 'Shut/Plans and Harbour.md'].flatMap((at) => [
+    [`---\ncover: ${at}\nall: ["${at}", Open/Harbour.md, '${at}']\nurl: ['https://example.org','Shut/Unwritten']\n---\nKept.`, `---\ncover: …\nall: ["…", Open/Harbour.md, '…']\nurl: ['https://example.org','…']\n---\nKept.`],
+    [`See "${at}" and ${at}.\ncover:: ${at}\ncover:: "${at}"\n- ${at}`, 'See "…" and ….\ncover:: …\ncover:: "…"\n- …'],
+    [`\`\`\`dataview\nLIST FROM "Shut" OR "Shut/Seen"\nWHERE file.path = "${at}"\n\`\`\``, '```dataview\nLIST FROM "…" OR "Shut/Seen"\nWHERE file.path = "…"\n```'],
+  ]),
 };
 /** Where a list of pages shows how each begins, it breaks off within the name. */
 const begun = 'a '.repeat(60), cut = ['cover:: Zinnia list.xlsx', '(cover:: Zinnia list.xlsx)', '> cover: Zinnia list.xlsx', '- up: "Zinnia list.xlsx"', 'cover:: "Zinnia list.xlsx"'];
 /** What is open, or only looks like it, stays as it is. */
 const open = {
   Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.', 'said:: "he kept Zinnia", and more, or less\n[mood:: "calm, and still"]\nup:: "Open/Harbour.md", Harbour.md', `Home/Shut/Play, and ${begun}: a - b`,
-    'On 2024/01/02 and/or later, v1.25 of it.\nZinnia. Sums (old), and Zinnia... See https://example.org/Shut/Zinnia.txt?a=Zinnia.txt or Harbour list.xlsx.', '[ME]: https://example.org/Zinnia.txt "Zinnia"\nZinnia.txtual and notZinnia.txt are other words.'],
+    'On 2024/01/02 and/or later, v1.25 of it.\nZinnia. Sums (old), and Zinnia... See https://example.org/Shut/Zinnia.txt?a=Zinnia.txt or Harbour list.xlsx.', '[ME]: https://example.org/Zinnia.txt "Zinnia"\nZinnia.txtual and notZinnia.txt are other words.',
+    // In a private folder one that you let be read, by its name and for a page in it that is not written yet.
+    '---\nfolder: Shut/Seen\nfile: Shut/Seen/New.md\nall: [Shut/Seen/New page.md, Open/Harbour.md]\nsays: Shut/open doors in Open/Harbour.md\n---\nfiles: [Shut/Seen/New.md]\n```dataview\nLIST FROM "Shut/Seen"\nWHERE file.path = "Shut/Seen/New.md"\n```\n```base\nfilters: file.inFolder("Shut/Seen")\n```\n```query\npath:"Shut/Seen/New.md"\npath:Shut/Seen tag:#new\n```',
+    // An address in the web as HTML has it.
+    '<a href="https://example.org/a?v=1&amp;file=config.json">Config</a> and [Config](https://example.org/a?v=1&#38;file=config.json)\nSee https://example.org/a?a=1&amp;ref=Shut/page.html or https://example.org/Mercury_(planet)/config.json, and shut_draft.md.'],
   'Shut/Seen': [`---\ncover: '../Sorrel.md'\nall: ['../Sorrel.md', '../../Open/Harbour.md']\nsays: 'It''s ../ up'\n---\nBody text.`, `Kept.\ncover:: '../Sorrel.md'\n> up: '../Sorrel.md'\nall:: "../Sorrel.md", "../Sorrel leaf.md"`,'Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
-const pages = { space: [], endings: [], unwritten: [], fields: [] };
+const pages = { space: [], endings: [], unwritten: [], fields: [], ending: [] };
 for (const [way, all] of Object.entries(ways)) for (const [i, [text, sent]] of all.entries()) { const rel = `${way === 'unwritten' ? 'Shut/Seen' : 'Open'}/${way}-${i}.md`; await page(rel, text); pages[way].push([rel, sent]); }
 const stays = [];
 for (const [folder, all] of Object.entries(open)) for (const [i, text] of all.entries()) { const rel = `${folder}/stays-${i}.md`; await page(rel, text); stays.push([rel, text]); }
@@ -83,14 +93,14 @@ const around = [(text) => `${text}\nMore.`, (text) => `Files to check:\n${text}`
 const written = ['Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", "Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Shut/Deep/Quillwort Ébène', 'Quillwort 2025.rc1', 'Open/Quillwort 2025.rc1'];
 const private_ = [...written, ...written.slice(0, 5).map((at) => at.toUpperCase()), 'Deep/Quillwort Ébène.md'.normalize('NFD'), 'Shut/Deep/Quillwort Ebene.md', 'Quillwort’s list, (new) &amp; co.7z', 'Shut//Deep/./Quillwort%20%C3%89b%C3%A8ne.md', '../Shut/Quillwort [old].xlsx', './Quillwort 2025.rc1'];
 /** Words that begin like a path in a private folder, and files called almost like a private one. */
-const words = ['Shut/life balance in Open/Harbour.md', '- Shut/Open notes in Harbour.md', 'We talked about Shut/open doors and read README.md today.', 'Check "Shut/open doors, see Open/Harbour.md" later.', 'See Shut/Seen/New page.md for it.', 'cover:: Shut/Seen/NewPage.md', '- Shut/Seen/NewPage.md',
+const words = ['Shut/life balance in Open/Harbour.md', 'We talked about Shut/open doors and read README.md today.', 'Check "Shut/open doors, see Open/Harbour.md" later.', 'See Shut/Seen/New page.md for it.', 'cover:: Shut/Seen/NewPage.md', '- Shut/Seen/NewPage.md',
   'Marigold: see "list.xls" and "zinnia.tx" for it.', 'He said "Home/Shut/Te" and left.', 'Look at list.xls... and Home/Shut/Te... now.'];
 /** Two lines, and what stands before a tab. */
 const lines = ['The door was Shut\nHarbour.md', 'It is Shut\tHarbour.md', 'He said "Shut\nHarbour.md" so', 'Now Shut\nnewpage.md'];
 await page('Open/lines.canvas', JSON.stringify({ nodes: lines.map((text, i) => ({ id: `l${i}`, type: 'text', text })), edges: [] }));
 await page('Aside/words.md', words.join('\n')); await page('Aside/Home-Shut-Te.md', '# Home/Shut/Te\n\nWords.');
-const labels = [['Shut/Open and Harbour.md', 'Shut/Open and Harbour.md'],['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
-await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i === 1 ? { background: '../Foxglove.png' } : {}) })), edges: [] }));
+const labels = [['Shut/Open doors in Open/Harbour.md', 'Shut/Open doors in Open/Harbour.md'], ['Shut/Open and Harbour.md', '…'],['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
+await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i === 2 ? { background: '../Foxglove.png' } : {}) })), edges: [] }));
 await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }, { id: 'c', type: 'group', label: 'Shut/Zinnia sums (old).xlsx' }, { id: 'd', type: 'group', label: 'Sorrel and Zinnia' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
@@ -139,7 +149,7 @@ try {
     assert.deepEqual(await wrongIn(pages.fields), []);
     assert.deepEqual(JSON.parse(await read('Shut/Seen/board.canvas')).nodes.slice(2).map((node) => node.label), ['…', 'Sorrel and Zinnia']);
     const { nodes } = JSON.parse(await read('Shut/Seen/labels.canvas'));
-    assert.deepEqual([nodes.map((node) => node.label), nodes[1].background], [labels.map(([, sent]) => sent), undefined]);
+    assert.deepEqual([nodes.map((node) => node.label), nodes[2].background], [labels.map(([, sent]) => sent), undefined]);
     for (const word of ['teasel', 'alice', '2025']) await sameAsNowhere(word);
   });
   await check('how a page begins, in a list of them, where that breaks off within the name', async () => {
@@ -213,6 +223,12 @@ try {
     let prompt = ''; const asked = `Context: ${words.join('\n')}\n{"claim":${JSON.stringify(lines[0])}}`;
     await streamAgentReply({ agent: 'claude', prompt: asked, archiveDir: dir, runner: async (one) => { prompt = one.prompt; return 'Read.'; } });
     assert.ok(prompt.includes(asked), prompt);
+  });
+  await check('a page that is not written yet, with a name that ends like that of an open one', async () => {
+    assert.deepEqual(await wrongIn(pages.ending), []);
+    const list = await call('list_notes', { folder: 'Open', limit: 100 });
+    assert.ok(!/secret|next year|plans and|unwritten/i.test(list), list.split('\n').find((line) => /secret|next year|plans and|unwritten/i.test(line)));
+    for (const word of ['secret', 'next year', 'plans']) await sameAsNowhere(word);
   });
   await check('all else stays as you wrote it', async () => {
     assert.deepEqual(await wrongIn(stays), []);

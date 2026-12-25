@@ -374,6 +374,8 @@ export const namesClosed = (names, target, folder = null) => Boolean(closedTarge
 /** The words that closed and open names begin with, and how long a name may be as it is written. */
 const known = new WeakMap();
 const TWO = /^([^\p{L}\p{N}]*[\p{L}\p{N}]+)[^\p{L}\p{N}]+[\p{L}\p{N}]+/u;
+/** The next step of a path. A \ before a sign belongs to the sign. */
+const GOES_ON_AT = /^(?:\/+[^\s\\/,;:|)\]}'"`]|\\+[\p{L}\p{N}])/u;
 function beginnings(names) {
   let got = known.get(names);
   if (!got) {
@@ -497,7 +499,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
     return out + all.slice(done);
 
     function tryAt(i) {
-      const web = /^(?!obsidian|file)[a-z][a-z0-9+.-]*:\/\/[^\s"<>]*/i.exec(all.slice(i, i + 600));
+      const web = /^(?!obsidian|file)[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/i.exec(all.slice(i, i + 600));
       // Web addresses are no names, and a link has its own rules.
       const link = web || (all[i] === '[' && /^(?:!?\[\[[^[\]]{1,600}\]\]|\[[^[\]]{0,600}\]\([^()]{1,600}\))/.exec(all.slice(i, i + 1300)));
       if (link) return void (starts.lastIndex = i + link[0].length);
@@ -508,18 +510,20 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(fold(all.slice(i, i + 80)))?.[0];
       const known = word && first.has(word), goesOn = cut && end - i <= longest && /^(?:$|"\s*(?:[,}\]]|$))/.test(all.slice(end, end + 20));
       if (!known && !goesOn) return;
-      let found = null, lies = false;
+      let found = null, lies = false, ends = null;
       const start = TWO.exec(asPath(plain(i, Math.min(end, i + 160)))), others = !start || two.has(start[0]) || names.inside(start[1] + '/x');
       for (let j = i + 1; known && j <= Math.min(end, i + longest) && (others || !found && j <= i + start[1].length + 20); j += 1) {
         if ((j < end && letter(all[j - 1]) && letter(all[j])) || /\s/.test(all[j - 1])) continue;
         const part = plain(i, j), t = asPath(part);
-        if (!t) continue;
+        // The step of a path that goes on is no name by itself: Shut/Seen may be open.
+        if (!t || (j < end && GOES_ON_AT.test(all.slice(j - (/[\\/]/.test(all[j - 1]) ? 1 : 0), Math.min(end, j + 8))))) continue;
         if (names.is(t) || names.is(bare(t))) found = { to: j, shut: !(names.open(t) && names.page(part) === 'open') };
         else if (names.open(t)) found = { to: j, shut: false };
-        else if (names.inside(t)) lies = true;
+        else if (names.inside(t)) lies ||= j <= (ends ??= valueEnd(i, end)); // not what stands behind a comma
+        else if (!found && names.letIn(t) && /^(?:$|["'`,|)\]}\\]|\s+[\w-]+:)/.test(all.slice(j, Math.min(end, j + 40)))) found = { to: j, shut: false }; // path:Shut/Seen tag:#new
       }
       // In a closed folder the rest of the path is told by nothing but the end of the value.
-      if (lies && !(found && !found.shut)) { const to = Math.max(valueEnd(i, end), found?.to || 0); if (!paths || !leadToOpen(plain(i, to).trim(), (name) => names.open(asPath(name)))) found = { to, shut: true }; }
+      if (lies && !(found && !found.shut)) { const to = Math.max(valueEnd(i, end), found?.to || 0); if (!paths || !leadToOpen(plain(i, to).trim(), names.page)) found = { to, shut: true }; }
       if (goesOn && !found?.shut) {
         const t = asPath(plain(i, end));
         if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
@@ -755,6 +759,7 @@ export async function closedNames(archiveDir) {
     has: (name) => names.has(name) || (!open.has(name) && inside(name)),
     /** Whether it lies in a closed folder, by its path alone. */
     inside,
+    letIn,
     shut,
     /** Every name, the open ones too. */
     each(tell) { names.forEach(tell); open.forEach(tell); },
