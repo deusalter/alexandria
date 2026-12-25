@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, date } from '../archive.js';
+import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
@@ -7,14 +7,14 @@ import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
-import { about, steps, visits } from './agents-visits.js';
+import { about, isIts, ITS_OWN, steps, visits, yoursIn } from './agents-visits.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
 
 // ---------- what they may read ----------
 const FOLDER = 'note-folder:', NOTE = 'note:';
-const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts', 'all:agent-memory': 'All that agents remember' };
+const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts' };
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
@@ -117,7 +117,7 @@ export function mayRead(host, changed = () => {}) {
     } else {
       // What stands in a private folder is private with it, and is not said again.
       const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) seen.add(r);
-      refs = [...seen].filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
+      refs = [...seen].filter(r => !isIts({ ref: r })).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
       const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
       refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
     }
@@ -192,6 +192,13 @@ const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const titled = x => { const t = A.get(x.ref), w = x.workId && A.get(x.workId); return x.title && x.title !== x.ref ? x.title : (t && t.title) || (w && w.title) || x.ref || ''; };
 
+/** The same for one of which only its place was written down: the book, the chapter and the paragraph. */
+function placed(x) {
+  if (!x.ref || (x.title && x.title !== x.ref)) return titled(x);
+  const id = chapterOf(x.ref); if (!id) return named(x.ref, '', new Set()).name;
+  const t = knownOf(id), n = x.ref.split(':')[1]; return t ? [A.get(t.workId)?.title, t.title, /^\d+$/.test(n) ? '¶' + n : ''].filter(Boolean).join(' · ') : 'A book';
+}
+
 export function sent(host) {
   const list = h('div', { class: 'see-list see-fills' }); host.append(list);
   const open = new Set();
@@ -221,7 +228,7 @@ export function sent(host) {
 
   function draw(now, earlier) {
     records = now;
-    if (!now.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
+    if (!visits(now).length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
     const was = shown, at = document.activeElement, held = list.contains(at) && at.closest('.see-entry'), which = held && [...held.querySelectorAll('button, a')].indexOf(at);
     const scroller = list.closest('.scroller'), top = scroller?.getBoundingClientRect().top;
     // What you look at stays where it is on the screen. At the top of the list there is nothing to hold: what came is seen to come.
@@ -244,19 +251,20 @@ export function sent(host) {
   const stop = on('elsewhere', ({ changes }) => { if (waits || (changes && !changes.some(c => c.kind === 'sent'))) return; waits = true; inTurn(() => { waits = false; return more(); }); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '') && !isIts(x)).map(titled).filter(Boolean))];
     const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
-    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...names].filter(Boolean);
+    const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...(names.length || !items.some(isIts) ? names : [ITS_OWN])].filter(Boolean);
     return row(id, [r], what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages'), '', () =>
-      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
+      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...passages(items), ...(items.some(isIts) && names.length ? [under(ITS_OWN)] : []), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptAs))].join(', '))] : []);
+  const passages = items => items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])).map(passage);
+  const held = all => { const kept = all.filter(x => !isIts(x)); return kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptAs))].join(', '))] : []; };
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
     return row(agentOf(calls[0].agent), calls, about(calls, titled), calls[0].project || '', () => steps(calls).flatMap(s => [
-      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...s.items.map(x => (s.own ? h('div', { class: 'see-passage' }, h('p', null, x.text || '')) : passage(x))),
+      h('p', { class: 'see-did' }, s.did), ...s.why.map(under), ...passages(s.items),
       ...held(s.kept), ...(s.why.length || s.items.length || s.kept.length ? [] : [under('Nothing found')])]));
   }
 
@@ -280,8 +288,9 @@ export function sent(host) {
     return name === id && !isFiled(id) ? 'A passage' : name;
   }
   function passage(x) {
-    const href = x.ref && hrefFor(x.ref), name = titled(x);
-    return h('div', { class: 'see-passage' }, h(href ? 'a' : 'span', { class: 'see-of', href }, name), h('p', null, x.text || x.excerpt || ''));
+    const href = x.ref && hrefFor(x.ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
+    const chapter = chapterOf(x.ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
+    return h('div', { class: 'see-passage' }, of, h('p', null, x.text || x.excerpt || ''));
   }
   going = load();
   return stop;
