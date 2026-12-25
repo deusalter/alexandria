@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UI test: in Glossa every chapter in the contents of a book ends in a rule as long as the chapter is beside the longest, and red
-// as far as you have read. It moves no row, nobody hears it, and it goes when the theme does.
+// as far as you have read. It stands nearer to its own name than to the next, drawing it moves no row, nobody hears it, and it goes when the theme does.
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), must = (ok, what) => { if (!ok) throw new Error(what); }, near = (a, b, by, what) => must(Math.abs(a - b) <= by, `${what}: ${a}, not ${b}`);
@@ -18,13 +18,13 @@ try {
   // How far you are, as the Reader keeps it.
   const at = (title, book) => page.evaluate(async ([key, book]) => { const { store } = await import('/ui/js/store.js'); store.set(key, { ...store.get(key, {}), book }); }, ['place.' + id(title), book]);
   const press = () => page.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click();
-  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.page-panel .pp-row.chapter')].map((r) => { const x = r.querySelector('.gl-long'); if (!x) return null; const b = x.getBoundingClientRect(); return { wide: b.width, high: b.height, read: parseFloat(getComputedStyle(x).getPropertyValue('--read')) / 100, off: Math.abs(b.top + b.height / 2 - r.getBoundingClientRect().bottom), hidden: x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none' }; }));
+  const drawn = () => page.evaluate(() => [...document.querySelectorAll('.page-panel .pp-row.chapter')].map((r) => { const x = r.querySelector('.gl-long'); if (!x) return null; const b = x.getBoundingClientRect(); return { wide: b.width, high: b.height, read: parseFloat(getComputedStyle(x).getPropertyValue('--read')) / 100, inside: b.top >= r.querySelector('.pp-t').getBoundingClientRect().bottom && b.bottom < r.getBoundingClientRect().bottom, own: b.top - r.querySelector('.pp-t').getBoundingClientRect().bottom, next: (r.nextElementSibling?.querySelector('.pp-t').getBoundingClientRect().top ?? 1e6) - b.bottom, hidden: x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none' }; }));
   const rows = () => page.evaluate(() => [...document.querySelectorAll('.page-panel .pp-row')].map((r) => Math.round(r.getBoundingClientRect().height * 10)).join());
   const shown = () => page.waitForSelector('.page-panel .gl-long', { state: 'attached' });
 
   await runner.check('each rule is as long as its chapter beside the longest, and the longer the heavier', async () => {
     await open('Soundings'); await at('Soundings', 6 / SUM); await press(); await shown(); const x = await drawn(); must(x.length === 4 && x.every(Boolean), 'a chapter has none');
-    x.forEach((r, i) => { near(r.wide / x[1].wide, LONG[i] / 8, .02, 'length of chapter ' + (i + 1)); must(r.off < 3, 'it is not at the foot of its chapter'); must(r.hidden, 'it is heard or in the way'); });
+    x.forEach((r, i) => { near(r.wide / x[1].wide, LONG[i] / 8, .02, 'length of chapter ' + (i + 1)); must(r.inside, 'it leaves the row of its chapter, or stands in its name'); must(r.own * 2 < r.next, `${r.own} from its own name, ${r.next} from the next`); must(r.high <= 6.5, r.high + ' high'); must(r.hidden, 'it is heard or in the way'); });
     must(x[1].high > x[2].high && x[2].high > x[0].high && x[0].high > x[3].high, 'the longer is not heavier');
   });
   await runner.check('it is red as far as you have read', async () => {
