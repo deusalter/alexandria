@@ -58,7 +58,7 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 const heard = new Set();  // ids of all that were ever heard of
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
-let added = [], stopped = false, events = null, closing = 0, fresh = 0;
+let added = [], stops = 0, events = null, closing = 0, fresh = 0;
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
@@ -107,17 +107,19 @@ function hear(item) {
 }
 const letGo = id => { over.add(id); queue.delete(id); tell(); settle(); };
 /** What the server answers to one that was sent. It can come after the queue has told of it, and of its end when you
-    pressed Stop: then it says nothing new. One that comes only now is let go too. */
-function sent(item) {
+    pressed Stop: then it says nothing new. One that comes only now is let go too, whatever you have added since.
+    before: how often Stop had been pressed when it was sent. */
+function sent(item, before) {
   if (!heard.has(item.id)) hear(item);
-  if (stopped) api('POST', '/api/import/' + item.id, { action: 'cancel' }).catch(e => { if (e.status === 404) letGo(item.id); });
+  listen(); // an answer that takes long finds nobody listening
+  if (stops > before) api('POST', '/api/import/' + item.id, { action: 'cancel' }).catch(e => { if (e.status === 404) letGo(item.id); });
 }
 /** The queue tells us how it goes on for as long as something is in it. */
 function listen() {
   if (events) return;
   events = new AbortController();
   hearServer('/api/import/events', events, (kind, said) => {
-    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
+    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const id of queue.keys()) if (!there.has(id) && !id.startsWith('unsent-')) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
     else if (kind === 'item') hear(said.item);
     else if (kind === 'away') hearAway(said.away);
     else if (kind === 'removed') letGo(said.id);
@@ -142,7 +144,7 @@ export async function bring(first) {
   while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
-  if (document.activeElement?.classList.contains('adding-url-in')) return;
+  if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
@@ -198,10 +200,10 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const { file, into } = onWay;
+    const { file, into } = onWay, before = stops;
     try {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream' } });
-      sent(item);
+      sent(item, before);
     } catch (e) { queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into }); }
     tell();
   }
@@ -212,7 +214,7 @@ let fails = 0;
 export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
-  stopped = false; sending.push(...files); tell(); send();
+  sending.push(...files); tell(); send();
   const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
   if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
 }
@@ -221,18 +223,18 @@ export async function addUrl(rawUrl) {
   if (!url) return;
   if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
-  stopped = false;
+  const before = stops;
   listen();
   try {
     const { item } = await api('POST', '/api/import/url', { url });
-    if (item) sent(item);
+    if (item) sent(item, before);
   } catch (e) {
     queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: url, state: 'failed', error: e.message, url });
     tell();
     settle();
   }
 }
-function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stops += 1; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
@@ -259,18 +261,20 @@ const asks = (folder, kinds = KINDS) => {
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
 
-/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
+let ask = null; // one for each kind of file a reader gives out
+const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
+/** Where books and highlights come from, besides files. */
+export const SOURCES = [
+  { label: 'A folder', act: () => many.click() },
+  { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+  marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
+];
+/** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. */
 export function addFrom(onUrl) {
-  let ask = null; // one for each kind of file a reader gives out
-  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
-  const open = () => openMenu(word, [
-    { label: 'A folder', act: () => many.click() },
-    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) },
-    ...(state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), null,
-    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
-    { label: 'A web page', act: () => onUrl(word) },
-  ], { label: 'Add from' });
+  // Where the shelf is before you, the ten that come with Alexandria stand among them.
+  const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
+  const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
@@ -291,6 +295,7 @@ export function urlLine(onToggle) {
   const input = h('input', {
     type: 'url',
     class: 'adding-url-in',
+    'data-unsent': '',
     'aria-label': 'Web page address',
     placeholder: 'https://',
     autocomplete: 'off',
