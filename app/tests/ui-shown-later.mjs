@@ -70,7 +70,10 @@ try {
   await runner.check('pictures that come in a whole folder at once appear, also one whose name has a space written the way of the web', async () => {
     put('Whole.md', 'One ![My chart](Voyage/My%20Chart.png) and ![[Voyage/Reef.png]]\n'); const { p } = await open('Whole.md', '.sheet [data-awaits]'); is(await p.locator('.sheet [data-awaits]').count(), 2, 'waiting');
     const aside = fs.mkdtempSync(srv.archiveDir + '-aside-'); try { fs.mkdirSync(path.join(aside, 'Voyage')); for (const n of ['My Chart.png', 'Reef.png']) fs.writeFileSync(path.join(aside, 'Voyage', n), PNG); fs.renameSync(path.join(aside, 'Voyage'), file('Voyage')); } finally { fs.rmSync(aside, { recursive: true, force: true }); }
-    await p.waitForFunction(() => document.querySelectorAll('.sheet .md-embed[data-kind="image"] img').length === 2); await p.close();
+    await p.waitForFunction(() => document.querySelectorAll('.sheet .md-embed[data-kind="image"] img').length === 2);
+    // One you take away is not shown again from what the window kept of it.
+    put('Reef.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Voyage/Reef.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); fs.rmSync(file('Voyage/Reef.png')); await p.waitForFunction(() => window.heard.filter((n) => n === 'Voyage/Reef.png').length > 0);
+    await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas')); await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); is(await p.locator('.cv-node img').count(), 0, 'pictures that are gone'); await p.close();
   });
 
   await runner.check('No errors in the page', async () => is(errors, [], 'errors'));
