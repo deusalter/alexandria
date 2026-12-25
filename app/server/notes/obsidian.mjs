@@ -22,6 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { sameName } from './same-name.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -1053,16 +1054,16 @@ export async function importObsidianVault(
       // Re-read live privacy/exclusions.json so exclusions set manually via API mid-import
       // are recognised as already present and never rolled back if Stop fires mid-chunk.
       const livePriv = await readPrivacyDoc(archiveDir);
-      const liveExcluded = new Set(livePriv.items.map((x) => x.ref.toLowerCase()));
-      const liveAllow = new Set(livePriv.allow.map((x) => x.ref.toLowerCase()));
+      const liveExcluded = new Set(livePriv.items.map((x) => sameName(x.ref)));
+      const liveAllow = new Set(livePriv.allow.map((x) => sameName(x.ref)));
       const needed = [];
       const seen = new Set();
       for (const item of items) {
         if (!item || item.allowAgents || typeof item.ref !== 'string' || !item.ref.trim()) continue;
-        const refLower = item.ref.trim().toLowerCase();
-        if (seen.has(refLower)) continue;
-        if (liveExcluded.has(refLower) && !liveAllow.has(refLower)) continue;
-        seen.add(refLower);
+        const name = sameName(item.ref.trim());
+        if (seen.has(name)) continue;
+        if (liveExcluded.has(name) && !liveAllow.has(name)) continue;
+        seen.add(name);
         needed.push(item);
       }
       if (needed.length === 0) return [];
@@ -1094,7 +1095,7 @@ export async function importObsidianVault(
     };
 
     const existingPriv = await readPrivacyDoc(archiveDir);
-    const existingExcludedRefs = new Set(existingPriv.items.map((x) => x.ref.toLowerCase()));
+    const existingExcludedRefs = new Set(existingPriv.items.map((x) => sameName(x.ref)));
 
     const notesPrivacyEntries = [...importedNotesFolders.entries()]
       .sort(([a], [b]) => {
@@ -1107,7 +1108,7 @@ export async function importObsidianVault(
     const notesPrivacyToApply = notesPrivacyEntries.filter(
       (e) =>
         !e.allowAgents ||
-        (explicitAllowFolders.has(e.folder) && !existingExcludedRefs.has(`note-folder:${e.folder}`.toLowerCase()))
+        (explicitAllowFolders.has(e.folder) && !existingExcludedRefs.has(sameName(`note-folder:${e.folder}`)))
     );
 
     if (notesPrivacyToApply.length > 0) {
