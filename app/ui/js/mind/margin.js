@@ -2,6 +2,7 @@
 import { A, api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
+import { draftsOf } from './drafts.js';
 import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -26,6 +27,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
+      comesIn();
     }
     const seen = new Map();
     out = [];
@@ -92,6 +94,7 @@ export function margin(P, n, scroll, body, written = () => null) {
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
+    into.unshift(...drafts);
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
     const had = document.activeElement,
       at = [...box.querySelectorAll('a, button')].indexOf(had),
@@ -110,6 +113,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   }
   const whatIs = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let pages = [], // where in your books its quotations stand
+    drafts = [], // the chapters of your drafts in which the one it is about comes
     more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -122,6 +126,13 @@ export function margin(P, n, scroll, body, written = () => null) {
       got = path && (await ask('/api/notes/passages', { path }).catch(() => null));
     if (!got || path !== P.path || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
     pages = got.passages;
+    say(last);
+  }
+  async function comesIn() {
+    const path = P.path,
+      got = path ? await draftsOf(path) : [];
+    if (path !== P.path || (!got.length && !drafts.length)) return;
+    drafts = got;
     say(last);
   }
   async function mentions() {
