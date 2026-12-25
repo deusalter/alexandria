@@ -99,7 +99,7 @@ check('a book whose folder is gone comes back whole, and Undo takes it away', as
 
 check('a whole book comes from the newest backup that all of it can be read from', async () => {
   const { dir, book, files } = await shelf('sound');
-  const whole = await backUp(dir, 9);
+  const whole = await backUp(dir, 11);
   const at = (rel) => path.join(dir, book, rel);
   const broken = async (days, change) => {
     await change();
@@ -116,10 +116,12 @@ check('a whole book comes from the newest backup that all of it can be read from
   await broken(5, () => fs.rm(at('assets'), { recursive: true }));
   await broken(4, async () => { await fs.rm(at('text'), { recursive: true }); await edit(at('meta.json'), { textIds: undefined }); });
   await broken(3, () => fs.copyFile(at('text/001.json'), at('text/002.json')));
+  await broken(10, async () => { await fs.rename(at('text/001.json'), at('text/x')); await fs.rename(at('text/002.json'), at('text/001.json')); await fs.rename(at('text/x'), at('text/002.json')); });
   await spoil(await backUp(dir, 2), `${book}/text/003.json`);
   await run(dir);
   await lose(dir, book);
   const item = await one(dir);
+  assert.equal((await fs.readdir(path.dirname(whole))).filter((n) => n.endsWith('.zip')).length, 9);
   assert.equal(path.basename(item.fix.whole), path.basename(whole));
   assert.equal((await resolveCheck(dir, { id: item.id })).done, 'It is back.');
   assert.deepEqual(await all(path.join(dir, book)), files);
@@ -139,9 +141,58 @@ check('when no backup has all of it, the one that lacks least gives what it has,
   const done = await resolveCheck(dir, { id: item.id });
   assert.equal(done.done, 'Part of it is back; the rest is still listed.');
   item = await one(dir);
-  assert.equal(item.problem, 'The file it came from is gone.');
+  assert.equal(item.problem, 'The file it came from is gone. No copy was found.');
   const { 'source.epub': _, ...rest } = files;
   assert.deepEqual(await all(path.join(dir, book)), rest);
+  await close(dir);
+});
+
+check('a whole book has the newest details, from the backup or from the history', async () => {
+  const { dir, book } = await shelf('details');
+  const meta = path.join(dir, book, 'meta.json');
+  await backUp(dir, 4);
+  await edit(meta, { tags: ['sea'] });
+  await captureArchiveSnapshot(dir, { auto: true, now: Date.now(), day: todayIso() });
+  const files = await all(path.join(dir, book));
+  await run(dir);
+  await lose(dir, book);
+  let item = await one(dir);
+  const done = await resolveCheck(dir, { id: item.id });
+  assert.equal(done.done, 'It is back.');
+  assert.deepEqual(await all(path.join(dir, book)), files);
+  assert.deepEqual((await run(dir)).items, []);
+  await resolveCheck(dir, { undo: done.undo });
+  await assert.rejects(fs.access(path.join(dir, book)));
+  await resolveCheck(dir, { id: item.id });
+  await fs.rm(path.join(root, 'details-backups'), { recursive: true });
+  await fs.mkdir(path.join(root, 'details-backups'));
+  await lose(dir, `${book}/text`);
+  await edit(meta, { textIds: undefined });
+  await backUp(dir, 1); // made when the details had lost their chapters
+  await lose(dir, book);
+  item = await one(dir);
+  const part = await resolveCheck(dir, { id: item.id });
+  assert.equal(part.done, 'Part of it is back; the rest is still listed.');
+  item = await one(dir);
+  assert.equal(item.problem, 'None of its chapters are there.');
+  const taken = await resolveCheck(dir, { undo: part.undo });
+  assert.deepEqual(taken.items.map((i) => i.file), [book], 'only the book itself, taken back');
+  await resolveCheck(dir, { id: taken.items[0].id });
+  await resolveCheck(dir, { id: (await one(dir)).id });
+  assert.deepEqual(await all(path.join(dir, book)), files);
+  await close(dir);
+});
+
+check('details that had lost their chapters are not put into a whole book', async () => {
+  const { dir, book } = await shelf('chapters');
+  await backUp(dir, 4);
+  const files = await all(path.join(dir, book));
+  await edit(path.join(dir, book, 'meta.json'), { textIds: undefined });
+  await captureArchiveSnapshot(dir, { auto: true, now: Date.now(), day: todayIso() });
+  await run(dir);
+  await lose(dir, book);
+  await resolveCheck(dir, { id: (await one(dir)).id });
+  assert.deepEqual(await all(path.join(dir, book)), files);
   await close(dir);
 });
 
@@ -157,7 +208,7 @@ check('a source that was damaged before the backup was made comes along, and is 
   const done = await resolveCheck(dir, { id: (await one(dir)).id });
   assert.equal(done.done, 'Part of it is back; the rest is still listed.');
   assert.deepEqual(await fs.readFile(file), bytes);
-  assert.equal((await one(dir)).problem, 'The file it came from is damaged.');
+  assert.equal((await one(dir)).problem, 'The file it came from is damaged. No copy was found.');
   await close(dir);
 });
 

@@ -1,5 +1,6 @@
 // Who and what a manuscript names, each a line through the whole of it: from where it enters to where it is last seen, thick
 // where it is much on the page. Found in the text; what you say of it stands. Choosing one opens it and shows the place.
+import { afterYou, onFiles } from '../js/bus.js';
 import { shape } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { bodyOf, section, sectionOf, sections } from './text.js';
@@ -21,6 +22,14 @@ export function makePeople(o) {
   async function load() {
     const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say(d.unread === 'part' ? 'Part of people.json could not be read.' : 'people.json could not be read.'); } if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url), all = odd.load().then(() => { if (open && data && data.lines.some((l) => odd.of(l).length)) draw(); }); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); await all; } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
+  }
+  // people.json was written elsewhere: it is read again, but not while you write in a line here or press something.
+  let down = false, waits = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
+  const heard = onFiles('people', follow, o.id);
+  function follow() {
+    if (!open || waits) return; const at = document.activeElement;
+    if (down || making || (el.contains(at) && at.value)) { waits = true; afterYou(700, () => { waits = false; follow(); }); return; }
+    turn = turn.then(() => (open ? load() : null));
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
   // back: when people.json has been changed since by another hand, that stands.
@@ -166,5 +175,5 @@ export function makePeople(o) {
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; odd.destroy(); clearTimeout(typing); el.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }

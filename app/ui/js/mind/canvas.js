@@ -24,7 +24,7 @@ const written = new Map(); // relPath -> rev of what was saved last from here
 const unsaved = new Map(); // relPath -> hands over the moves of a canvas you left before they could be saved
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const svgEl = (tag, attrs) => {
+export const svgEl = (tag, attrs) => {
   const el = document.createElementNS(SVG_NS, tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
@@ -197,7 +197,7 @@ export function patchCanvasPositions(rawText, movedMap) {
   }
 }
 
-const readCanvas = text => {
+export const readCanvas = text => {
   try {
     const it = JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
     return it && typeof it === 'object' && !Array.isArray(it) ? it : null;
@@ -213,14 +213,14 @@ function withMoves(text, moves) {
   return patchCanvasPositions(text, new Map([...moves].filter(([id]) => there.has(id))));
 }
 
-function parseColor(c) {
+export function parseColor(c) {
   const s = String(c ?? '').trim();
   if (COLOR_PRESET_RE.test(s)) return { attr: s, hex: null };
   if (COLOR_HEX_RE.test(s)) return { attr: 'custom', hex: s };
   return { attr: null, hex: null };
 }
 
-function applyCustomColor(el, color) {
+export function applyCustomColor(el, color) {
   if (color && color.hex) {
     el.style.setProperty('--cv', `color-mix(in oklab, var(--ink) 34%, ${color.hex})`);
   }
@@ -247,7 +247,7 @@ function anchorOf(node, side) {
   }
 }
 
-function edgeGeometry(from, to, edge) {
+export function edgeGeometry(from, to, edge) {
   const fSide = edge.fromSide || chooseSide(from, to);
   const tSide = edge.toSide || chooseSide(to, from);
   const a = anchorOf(from, fSide);
@@ -265,7 +265,7 @@ function edgeGeometry(from, to, edge) {
 }
 
 /** currentPath: the file the words are written in, which its links are meant from: the canvas, or the note a card shows. */
-function makeReadOnlyCtx(P, currentPath, picture) {
+export function makeReadOnlyCtx(P, currentPath, picture) {
   const web = s => /^\s*(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -335,7 +335,7 @@ function makeReadOnlyCtx(P, currentPath, picture) {
   return ctx;
 }
 
-function renderMarkdownInto(container, src, ctx) {
+export function renderMarkdownInto(container, src, ctx) {
   const blocks = blocksOf(src);
   const nodes = [];
   for (const blk of blocks) {
