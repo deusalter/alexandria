@@ -131,6 +131,50 @@ try {
     await ready();
   });
 
+  await runner.check('a note you write, and a link in it, are in the graph you come back to; a word you mend leaves it as you left it', async () => {
+    const goTo = hash => page.evaluate(x => { location.hash = x; }, hash), sheet = '#human-memory/n/Garden/Frost.md';
+    const leave = async to => {
+      await page.evaluate(() => { document.querySelector('.graph-frame').dataset.was = 'yes'; });
+      await goTo(to);
+      await page.waitForSelector('#main .page.mind');
+    };
+    const same = () => page.evaluate(() => !!document.querySelector('.graph-frame[data-was]'));
+    const write = async words => {
+      await page.locator('.sheet').click();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(words);
+      await page.waitForFunction(async w => (await (await import('/ui/js/archive.js')).api('GET', '/api/notes/file?path=Garden%2FFrost.md')).note.content.includes(w), words, { polling: 200 });
+    };
+    await leave('#human-memory');
+    await page.evaluate(async () => {
+      await (await import('/ui/js/archive.js')).api('POST', '/api/notes/file', { folder: 'Garden', title: 'Frost', content: 'It came early.\n' });
+      (await import('/ui/js/mind/folders.js')).forget('Garden'); // as the page of a note does
+    });
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    await leave(sheet);
+    await write(' And it stayed.');
+    await goTo('#graph');
+    await page.waitForSelector('.gfoot');
+    await ready();
+    must(await same(), 'a word was mended, and the graph begins again');
+    await leave(sheet);
+    await write(' See [[The pear]].');
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+    // The archive is as it was, for the checks that follow.
+    await leave('#human-memory');
+    await page.evaluate(async () => {
+      await (await import('/ui/js/archive.js')).api('DELETE', '/api/notes/file?path=Garden%2FFrost.md');
+      (await import('/ui/js/mind/folders.js')).forget('Garden');
+    });
+    await goTo('#graph');
+    await page.waitForSelector('.graph-frame:not([data-was])', { state: 'attached' });
+    await ready();
+  });
+
   await runner.check('a long word stands whole in the card, and a year before Christ is said as one', async () => {
     const said = await page.evaluate(async () => {
       const { graphHost } = await import('/ui/js/places/graph.js');

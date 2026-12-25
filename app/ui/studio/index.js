@@ -210,8 +210,8 @@ export function mount(host, route, ctx) {
   // Opened or closed by another hand than yours: you go on typing where you were. True if that changed anything. both: only
   // where there is room for the book and the page, as when the Studio opens. The room is measured around the Studio: what the
   // book comes back for still takes some of it.
-  function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
-  function next(by) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The book is closed.'); } shut(null); wake(); beside.show(by); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
+  function stand(yes, both = false) { if (!view || !beside || beside.open === yes || (yes && both && host.parentElement.clientWidth < 1000 * (ctx.scale?.() || 1))) return false; const held = document.activeElement, there = beside.el.contains(held); if (yes) next(null, there); else beside.close(); if (!there) held?.focus?.({ preventScroll: true }); return true; }
+  function next(by, to) { if (!view) return; if (beside.open) { beside.close(); return ctx.announce?.('The book is closed.'); } shut(null); wake(); beside.show(by, to); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
   // A quotation goes in where the caret is: within the line when it is short, on its own when it is long or verse.
   function take({ text }) {
     const long = /\n/.test(text) || text.split(/\s+/).length > 40; let at = st().selection.main.to; const s = section(st(), indexAt(st(), at)); if (s.kind !== 'chapter') return say('A part has no text of its own.'); let gap = ''; if (at < s.body) ({ at, gap } = begun(st(), s)); let insert = '“' + text + '”';
