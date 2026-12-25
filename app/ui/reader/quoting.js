@@ -13,7 +13,7 @@ export function makeQuoting(o) {
 
   function item(P, q) {
     // The words in each paragraph they go through. The name stands at the first of them, also when that paragraph is set again.
-    const parts = () => { const ids = [...P.blocks.keys()], from = ids.indexOf(q.block); return ids.slice(from, q.to ? ids.indexOf(q.to) + 1 : from + 1).map((id, i, all) => { const el = P.blocks.get(id)?.el; return el && rangeOf(el, i ? 0 : q.start, i < all.length - 1 || (q.to && !P.blocks.has(q.to)) ? el.textContent.length : q.stop); }).filter(Boolean); }, words = () => parts()[0] || P.blocks.get(q.block)?.el || null;
+    const parts = () => { const ids = [...P.blocks.keys()], from = ids.indexOf(q.block); return ids.slice(from, Math.max(ids.indexOf(q.to), from) + 1).map((id, i, all) => { const el = P.blocks.get(id)?.el; return el && rangeOf(el, i ? 0 : q.start, i < all.length - 1 || (q.to && !P.blocks.has(q.to)) ? el.textContent.length : q.stop); }).filter(Boolean); }, words = () => parts()[0] || P.blocks.get(q.block)?.el || null;
     const el = h('div', { class: 'cf quoting', role: 'note', 'aria-label': 'You quote this in ' + q.notes.map((n) => n.title).join(', ') },
       ...q.notes.map((n) => h('a', { class: 'cf-from', href: '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/') }, n.title)));
     const light = (yes) => { if (!lit) return; lit.clear(); if (yes) for (const r of parts()) lit.add(r); };
