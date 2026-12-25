@@ -58,7 +58,7 @@ export function makeBringIn(o) {
   /** Each chapter's line is as long as its words, and thick where its paragraphs are short. Drawn when it comes into sight. */
   let spun = new WeakMap(); const near = new IntersectionObserver((seen) => { for (const { target: el, isIntersecting } of seen) if (isIntersecting) { near.unobserve(el); const p = el._piece, gaps = gapsOf(p.text), few = Math.ceil(gaps.length / Math.max(1, el.clientWidth / 14)); handLine(el, 'c' + p.text.length, { at: gaps.filter((_, i) => i % few === 0).map(([x]) => x / p.text.length), size: 1.5 }); } }, { root: list });
   function lineOf(p, long) { const was = spun.get(p); if (was?._long === long) return was; const el = h('i', { class: 'bring-long', 'aria-hidden': 'true', style: { width: long } }); el._piece = p; el._long = long; spun.set(p, el); near.observe(el); return el; }
-  /** Another theme, or another width of the list. */
+  /** Another theme. */
   const respin = () => { spun = new WeakMap(); for (const el of list.querySelectorAll('.bring-long')) { spun.set(el._piece, el); near.unobserve(el); near.observe(el); } };
   function draw() {
     if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), thread, h('div', { class: 'bring-ways' }, h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), h('button', { type: 'button', class: 'word', onclick: chooseProject }, 'Choose a Scrivener project')), said), file); lay(); return; }
@@ -89,7 +89,7 @@ export function makeBringIn(o) {
 
   // ---- the line that cuts: under the pointer, or moved with the arrows ----
   const hide = () => { line = null; mark.hidden = true; };
-  function rule(p) { if (!p?._gap) return hide(); line = p; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(), before = p.previousElementSibling.getBoundingClientRect(); mark.hidden = false; mark.style.top = (before.bottom + r.top) / 2 - v.top + 'px'; mark.style.left = r.left - v.left + 'px'; mark.style.width = r.width + 'px'; if (knife.parentNode !== mark) mark.prepend(knife); if (knife._wide !== r.width) { knife._wide = r.width; handLine(knife, 'cut', { size: 1.8 }); } }
+  function rule(p) { if (!p?._gap) return hide(); line = p; const r = p.getBoundingClientRect(), v = text.getBoundingClientRect(), before = p.previousElementSibling.getBoundingClientRect(); mark.hidden = false; mark.style.top = (before.bottom + r.top) / 2 - v.top + 'px'; mark.style.left = r.left - v.left + 'px'; mark.style.width = r.width + 'px'; if (knife.parentNode !== mark) mark.prepend(knife); if (!knife.firstChild) handLine(knife, 'cut', { size: 1.8 }); }
   const make = (p) => { const s = p.closest('section'), i = d.pieces.indexOf(s._piece), y = p.getBoundingClientRect().top, had = document.activeElement === text; if (i < 0) return; change(cut(d.pieces, i, p._gap), i + 1); const el = text.children[i + 1]; to(text.scrollTop + el.getBoundingClientRect().top - y + 40); if (had) text.focus({ preventScroll: true }); };
   text.addEventListener('pointermove', (e) => { const p = e.target.closest?.('.bring-piece p') || document.elementFromPoint(text.getBoundingClientRect().left + text.clientWidth / 2, e.clientY)?.closest('.bring-piece p'); if (!p) return; const r = p.getBoundingClientRect(), up = e.clientY < r.top + r.height / 2; rule(up ? p : p.nextElementSibling); });
   root.addEventListener('pointerleave', hide); text.addEventListener('scroll', () => { if (dead || !root.isConnected) return; if (document.activeElement !== text) hide(); else if (line) rule(line); if (resized() || Math.abs(text.scrollTop - put) < 1) return; put = -1; const i = [...text.children].findLastIndex((s) => s.offsetTop - text.scrollTop < 60); if (i >= 0 && i !== at) { at = i; list.querySelectorAll('.bring-row').forEach((r) => { const is = +r.dataset.i === i; r.classList.toggle('on', is); if (is) r.scrollIntoView({ block: 'nearest' }); }); } }, { passive: true });
@@ -100,8 +100,8 @@ export function makeBringIn(o) {
   const toName = (i) => { const next = list.querySelector(`[data-i="${i}"] input`); if (next && i === at) show(i); next?.focus({ preventScroll: true }); return next; };
   // Another size of the window moves the words, and you have not. Its scroll may be told before the observer is.
   let size = ''; const resized = () => { const now = text.clientWidth + ' ' + text.clientHeight; if (now === size) return false; size = now; put = text.scrollTop; return true; };
-  const sized = new ResizeObserver(resized); sized.observe(text); let wide = 0, broad = 0; const laid = new ResizeObserver(() => { if (thread.clientWidth !== wide) { wide = thread.clientWidth; lay(); } if (list.clientWidth !== broad) { broad = list.clientWidth; respin(); } }); laid.observe(thread); laid.observe(list);
-  const unlined = on('theme', () => { knife._wide = 0; if (line) rule(line); lay(); respin(); });
+  const sized = new ResizeObserver(resized); sized.observe(text);
+  const unlined = on('theme', () => { knife.replaceChildren(); if (line) rule(line); lay(); respin(); });
   list.addEventListener('keydown', (e) => {
     const row = e.target.closest('.bring-row'); if (!row) return; const i = +row.dataset.i, by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (by && !e.altKey) { e.preventDefault(); toName(i + by)?.select(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); toName(i + 1); } else if (e.key === 'Escape' && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); text.focus({ preventScroll: true }); }
@@ -116,5 +116,5 @@ export function makeBringIn(o) {
     try { const { manuscript } = await o.api('POST', '/api/drafts/import', { title: d.title.trim() || 'Untitled', subtitle: d.subtitle, byline: d.byline, kind: d.kind, parts: d.parts, chapters }); kept = null; back = []; at = 0; await o.done(manuscript); }
     catch (e) { root.inert = false; said.textContent = 'It could not be brought in. ' + e.message; go.disabled = false; if (!dead) go.focus({ preventScroll: true }); } finally { busy = false; root.classList.remove('reading'); }
   }
-  draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; unlined(); for (const o of [sized, laid, near]) o.disconnect(); root.remove(); } };
+  draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; unlined(); sized.disconnect(); near.disconnect(); root.remove(); } };
 }

@@ -15,7 +15,7 @@ let nth = 0;
     here: { block, chapter }; go(hit): one of them was chosen. */
 export function wholeLine({ name, words, hits, chapters, here, go }) {
   const id = 'whole-' + ++nth, svg = shape('svg', { class: 'whole-line', 'aria-hidden': 'true' }), mark = h('i', { class: 'whole-at' });
-  const el = h('div', { class: 'whole', role: 'slider', tabindex: '0', 'aria-label': `${words} in ${name}`, 'aria-valuemin': '1', 'aria-valuemax': String(hits.length) }, svg, mark);
+  const el = h('div', { class: 'whole-book', role: 'slider', tabindex: '0', 'aria-label': `${words} in ${name}`, 'aria-valuemin': '1', 'aria-valuemax': String(hits.length) }, svg, mark);
   let at = 0, wide = 0, drawn = null; // drawn: { X, pad, u, H, own, lit, cuts }, for the width it was drawn in
   const chapterOf = hit => chapters.findIndex(c => c.id === hit?.chapter);
   function draw(plain = false) {
@@ -38,7 +38,7 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
     mark.hidden = i < 0; mark.style.left = (at >= 0 ? X(hits[at].f) : from) + 'px';
   }
   function tell() {
-    at = here ? hits.findIndex(x => x.block === here.block) : -1; const c = chapters[chapterOf(here || hits[0])];
+    at = here ? hits.findIndex(x => x.chapter === here.chapter && x.block === here.block) : -1; /* a paragraph of a piece is known by its number, in its chapter */ const c = chapters[chapterOf(here || hits[0])];
     el.setAttribute('aria-valuenow', String(Math.max(0, at) + 1)); el.setAttribute('aria-valuetext', [c?.title, `${Math.max(0, at) + 1} of ${hits.length}`].filter(Boolean).join(', '));
   }
   const to = i => { const hit = hits[Math.max(0, Math.min(hits.length - 1, i))]; if (hit) go(hit); };
@@ -53,11 +53,18 @@ export function wholeLine({ name, words, hits, chapters, here, go }) {
   return { el, again: () => draw(), at(next) { here = next; tell(); place(); } };
 }
 
+const laid = new WeakMap(); let sized = null; // a line is drawn for one width: where it stands gets another, it is drawn again
+function follows(el, again) {
+  sized ||= new ResizeObserver(all => { for (const { target: x } of all) { const was = laid.get(x), wide = x.getBoundingClientRect().width; if (wide && Math.abs(wide - was.wide) > 1) was.again(); } }); // hidden, it stays as it is
+  laid.set(el, { wide: el.getBoundingClientRect().width, again }); sized.observe(el);
+}
 /** A line in the same hand under what is chosen: a thread, a stem, a rule. It swells under the words of `under`, or at the places `at` (parts of its length), or where the line ends. size: how large the hand is. */
 export function handLine(el, name, { under = [], at: places = null, size = 2.1 } = {}, plain = false) {
-  const wait = toCome(plain); if (wait) { const same = { under, at: places, size }; wait.then(() => el.isConnected && handLine(el, name, same, plain), () => hand && handLine(el, name, same, true)); return; }
+  const how = { under, at: places, size };
+  const wait = toCome(plain); if (wait) { wait.then(() => el.isConnected && handLine(el, name, how, plain), () => hand && handLine(el, name, how, true)); return; }
+  follows(el, () => handLine(el, name, how));
   const svg = shape('svg', { 'aria-hidden': 'true' }), g = shape('g'); el.querySelector('svg')?.remove(); el.append(svg); const { left, width: W, height: H } = svg.getBoundingClientRect(); if (!W) return;
-  const scale = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => a >= 0 && b <= W),
+  const scale = parseFloat(getComputedStyle(el).getPropertyValue('--ax-scale')) || 1, u = Math.min(size, Math.max(1.1, W / scale / 70)) * scale, at = W - 16 * u, said = under.map(m => m.getBoundingClientRect()).map(r => [r.left - left, r.right - left]).filter(([a, b]) => b > 0 && a < W).map(([a, b]) => [Math.max(0, a), Math.min(W, b)]), // a mark stands a little out of its word
     hits = places ? places.map(f => f * W) : said.length ? said.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / (5 * u))); return Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); }).sort((a, b) => a - b) : [at - 7 * u, at, at, at + 5 * u], dens = hand.thickness(hits, 4 * u);
   g.setAttribute('transform', `translate(0 ${H / 2})`); svg.append(g);
   slot('strand', g, { from: 0, to: W, hits, half: x => Math.min(size > 2 ? 5 * u : 3.4 * u, 2.6 * u * Math.pow(dens(x), .62)), seed: seedOf(name), unit: u, kind: 'words', scale: u }, hand.yarn);
