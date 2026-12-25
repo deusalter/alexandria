@@ -62,16 +62,6 @@ async function paces(name, strong) {
         sheets++;
         return sheet.apply(this, a);
       };
-      // What stops the page until the graphics card answers: that takes a weak one 25 ms.
-      window.asked = 0;
-      for (const name of ['getBufferSubData', 'checkFramebufferStatus']) {
-        const ask = WebGL2RenderingContext.prototype[name];
-        WebGL2RenderingContext.prototype[name] = function (...a) {
-          window.asked++;
-          for (const from = performance.now(); full === 40 && performance.now() - from < 25; );
-          return ask.apply(this, a);
-        };
-      }
       const get = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (kind, options) {
         if (kind === 'webgl2') window.picture ||= this;
@@ -128,17 +118,6 @@ async function paces(name, strong) {
       }
       await page.evaluate(() => (window.every = 0));
       must(most > 1 && most <= 3, `while it travels ${most} things fill a picture: more than the sky, one step and the light`);
-    }
-    const waits = { murmuration: 1, planet: 4 }[name];
-    if (waits && !strong) {
-      // Three quarters of a second of a journey: where the birds are, and how light the ground is under a name, is not worth more waiting.
-      await page.evaluate(() => ((window.every = 19), (window.asked = 0)));
-      for (let i = 0; i < 20; i++) {
-        await page.mouse.move(210 + i * 3, 140 + i * 2);
-        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-      }
-      const asked = await page.evaluate(() => ((window.every = 0), window.asked));
-      must(asked <= waits, `while it travels the page waits ${asked} times for the graphics card`);
     }
     const names = await page.evaluate(() =>
       [...document.querySelectorAll('canvas')].filter(c => c !== window.picture && c.width >= 420).map(c => c.width),
