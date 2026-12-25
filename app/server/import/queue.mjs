@@ -28,6 +28,7 @@ import {
 import { isHighlightFormat } from './highlights.mjs';
 import { isSavedPageAssetsDir } from './folder.mjs';
 import { belongsInFolder, orderInFolder } from './readers.mjs';
+import { heldIn, isWithin, sealFor, standsIn } from './own-queue.mjs';
 
 const SUPPORTED_EXT_SET = new Set(SUPPORTED_IMPORT_EXTENSIONS);
 const HTML_SAVED_PAGE_EXTS = new Set(['.html', '.htm', '.xhtml']);
@@ -232,6 +233,7 @@ export class ImportQueue extends EventEmitter {
     this.stagingDir = path.join(this.archiveDir, STAGING_REL);
     this.records = [];
     this.loaded = false;
+    this.notOurs = new Set();
     this.loadPromise = null;
     this.processing = false;
     this.activeAbort = null;
@@ -321,6 +323,8 @@ export class ImportQueue extends EventEmitter {
         }
       }
     }
+    await ensureDir(this.archiveDir); // a folder that is made only later could not be told from another one
+    this.sealOf = await sealFor(this.archiveDir);
     const items = raw && Array.isArray(raw.items) ? raw.items : [];
     const validStates = new Set(['waiting', 'reading', 'done', 'same', 'failed', 'cancelled']);
     let dirty = false;
@@ -337,7 +341,7 @@ export class ImportQueue extends EventEmitter {
         same: typeof r.same === 'string' ? r.same : undefined,
         sameReason: typeof r.sameReason === 'string' ? r.sameReason : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
-        stagedPath: this._fromStoredPath(r.stagedPath),
+        stagedPath: await heldIn(this.archiveDir, this.stagingDir, this._fromStoredPath(r.stagedPath)),
         sourcePath: this._fromStoredPath(r.sourcePath),
         sourceDir: this._fromStoredPath(r.sourceDir),
         sourceRoot: this._fromStoredPath(r.sourceRoot),
@@ -349,6 +353,12 @@ export class ImportQueue extends EventEmitter {
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
+      if (!(typeof r.seal === 'string' && r.seal === this.sealOf(rec)) && !(await isWithin(this.archiveDir, rec))) {
+        Object.assign(rec, { sourcePath: null, sourceDir: null, sourceRoot: null, otherFormats: undefined });
+        if (rec.calibreMeta) rec.calibreMeta = { ...rec.calibreMeta, coverPath: null };
+        if (!rec.stagedPath) this.notOurs.add(rec.id); // said when its turn comes: its book may be here already
+        dirty = true;
+      }
       // Never auto-fetch a web URL on restart: a web fetch only starts when the person asks.
       if (rec.sourceUrl && (rec.state === 'reading' || rec.state === 'waiting')) {
         rec.state = 'failed';
@@ -376,6 +386,7 @@ export class ImportQueue extends EventEmitter {
   }
 
   async _sweepOrphanedStaging() {
+    if (!(await standsIn(this.archiveDir, this.stagingDir))) return;
     let entries;
     try {
       entries = await fs.readdir(this.stagingDir, { withFileTypes: true });
@@ -424,6 +435,7 @@ export class ImportQueue extends EventEmitter {
         sourcePath: this._toStoredPath(r.sourcePath),
         sourceDir: this._toStoredPath(r.sourceDir),
         sourceRoot: this._toStoredPath(r.sourceRoot),
+        seal: this.sealOf?.(r) ?? undefined,
       })),
     };
     const write = async () => {
@@ -1180,6 +1192,7 @@ export class ImportQueue extends EventEmitter {
 
       const readTarget = rec.stagedPath || rec.sourcePath;
       if (!readTarget) {
+        if (this.notOurs.has(rec.id)) throw httpError(404, 'This file is not in your archive. Add it again if you still want it.');
         throw httpError(404, 'File could not be found. Check that it was not moved.');
       }
       let buf;
