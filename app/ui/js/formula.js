@@ -14,14 +14,15 @@ const BETWEEN = table(`le=≤ leq=≤ leqslant=⩽ ge=≥ geq=≥ geqslant=⩾ n
 const OVER = { hat: '\u0302', widehat: '\u0302', bar: '\u0304', overline: '\u0304', tilde: '\u0303', widetilde: '\u0303', vec: '\u20d7', dot: '\u0307', ddot: '\u0308', check: '\u030c', breve: '\u0306', acute: '\u0301', grave: '\u0300', underline: '\u0332' };
 const HELD = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };   // the open letters that are older than the others
 const both = (from, to) => { const a = [...from], b = [...to]; return new Map(a.map((c, i) => [c, b[i]])); };
-const HIGH = both('0123456789+−=()abcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUVWβγδθφχ′∗⊤ ', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵝᵞᵟᶿᵠᵡ′*ᵀ ');
+const HIGH = both('0123456789+−=()abcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUVWβγδθφχ′∗⊤ ', '⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁⱽᵂᵝᵞᵟᶿᵠᵡ′∗ᵀ ');
 const LOW = both('0123456789+−=()aehijklmnoprstuvxβγρφχ ', '₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ ');
 const WORDS = /^(?:text|textrm|textit|textbf|textsf|texttt|mbox|hbox|mathrm|mathbf|mathit|mathsf|mathtt|mathcal|mathscr|mathfrak|boldsymbol|bm|operatorname|pmb|overbrace|underbrace|boxed|cancel|phantom|label|tag)$/;
 const QUIET = /^(?:left|right|middle|[bB]igg?[lrm]?|displaystyle|textstyle|scriptstyle|limits|nolimits|nonumber|notag|hfill|rm|bf|it|cal)$/;
+const BEFORE = /^(?:forall|exists|nexists|neg|lnot|partial|nabla|square|Box|Diamond)$/;   // what these stand before stands close
 const CLOSE = /[\s+−=<>·×/,∈≤≥→]/;
 
 /** What stands in the place of one that was found. */
-export const read = ([whole, code, wide, own]) => (code ? whole : formula(wide ?? own) || whole);
+export const read = ([whole, code, wide, own]) => (code || PRICE.test(own) ? whole : formula(wide ?? own) || whole), PRICE = /^\d[\d.,]*\s+\p{L}{2,}/u;   // $6 more, while 5$
 
 /** What a formula says, on one line. */
 export function formula(tex) {
@@ -49,7 +50,7 @@ export function formula(tex) {
     if (OVER[word]) { const x = one(); return [...x].length === 1 ? x + OVER[word] : x; }
     if (QUIET.test(word)) { space(); if (/^(?:left|right|middle)$/.test(word) && at[i] === '.') i++; return ''; }
     if (/^q?quad$/.test(word)) return ' '; if (WORDS.test(word)) { space(); if (at[i] !== '{') return one(); const from = ++i, x = run('}'), own = at.slice(from, i++); return /^(?:text|mbox|hbox)/.test(word) && !/[\\${}]/.test(own) ? own : x; }
-    if (BETWEEN.has(word)) return ` ${BETWEEN.get(word)} `; if (SIGN.has(word)) { space(); return SIGN.get(word); }
+    if (BETWEEN.has(word)) return ` ${BETWEEN.get(word)} `; if (SIGN.has(word)) { if (BEFORE.test(word)) space(); return SIGN.get(word); }
     space(); return /^[a-zA-Z0-9\\{]/.test(at[i] || '') ? name + ' ' : name;   // sin x
   }
   function run(end) {
@@ -59,16 +60,24 @@ export function formula(tex) {
     }
     deep--; return out.replace(/\s+/g, ' ').replace(/([([{⟨]) | (?=[)\]}⟩,;])/g, '$1').trim();
   }
-  return run();
+  return run().replace(/\*/g, '∗');   // no star is a mark of the text
 }
 
+/** The rest of a formula that was cut through: signs, commands and single letters, and nothing that is a word. */
+const TEX = /^(?:\\(?:[a-zA-Z]+(?![a-zA-Z])|[^a-zA-Z])|[a-zA-Z](?![a-zA-Z])|[\s\d()[\]{}+\-=<>|,.'*/^_&:;!])+$/, torn = (x) => x.length < 600 && /[\\^_{}]/.test(x) && TEX.test(x);
+/** Words that were cut, at their end or after the sign that something stood before, without the piece of a formula there. */
+function trimmed(words, cut) {
+  let s = words; const more = /…$/.test(s), i = s.lastIndexOf('$'), from = s[i - 1] === '$' ? i - 1 : i;
+  if ((cut || more) && i >= 0 && s[from - 1] !== '\\' && torn(s.slice(i + 1).replace(/…$|\\$/, ''))) s = s.slice(0, from) + (more ? '…' : '');
+  const first = s.indexOf('$'), to = s[first + 1] === '$' ? first + 2 : first + 1; if (first > 0 && s[0] === '…' && torn(s.slice(1, first))) s = '…' + s.slice(to).trimStart();
+  return s;
+}
 /** Words with the formulas in them put away, so that nothing takes their signs for marks of the text; and back, as read.
-    One that was cut off, at the end or after the sign that something stood before, is left out. */
-export function putAway(words) {
+    cut: they may end in the middle of one. */
+export function putAway(words, cut = false) {
   if (!words.includes('$')) return [words, (x) => x];
-  const kept = [], away = words.replace(FORMULA, (...m) => (m[1] || kept.length > 6000 ? m[0] : '\ue0f0' + String.fromCharCode(0xe100 + kept.push(read(m)) - 1)))
-    .replace(/(?<!\\)\$(?=\S)(?=[^$]*[\\^_{}])[^$]*$/, '').replace(/^…[^$\n]*?[\\^_{}][^$\n]*?(?<!\s)\$(?!\d)\s*/, '…');
-  return [away, (x) => x.replace(/\ue0f0([\ue100-\uf8ff])/g, (it, c) => kept[c.charCodeAt(0) - 0xe100] ?? it)];
+  const kept = [], away = words.replace(FORMULA, (...m) => (m[1] || kept.length > 6000 || read(m) === m[0] ? m[0] : '\ue0f0' + String.fromCharCode(0xe100 + kept.push(read(m)) - 1)));
+  return [trimmed(away, cut), (x) => x.replace(/\ue0f0([\ue100-\uf8ff])/g, (it, c) => kept[c.charCodeAt(0) - 0xe100] ?? it)];
 }
 /** The same words with their formulas as they are read. */
 export const formulas = (words) => { const [away, back] = putAway(words); return back(away); };

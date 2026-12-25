@@ -544,7 +544,7 @@ const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』�
 /** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
-  const [away, back] = putAway(s),
+  const [away, back] = putAway(s, true),
     whole = back(withoutMarks(away.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, ''))).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
