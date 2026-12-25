@@ -97,6 +97,7 @@ await Promise.all([
       [Q, 'Setext', 'Quoted', '\n>\n> Quoted', '> My Setext words.\n> ===\n# Next heading\n\nBody.\n', '> My Setextmy\n> ===\nneighbour words.\n# Next heading\n\nBody.\n'],
       ['One two\n===\n\nThree four\n---\n\nEnd.\n', 'One', 'Three', ' two\n===\n\nThree', 'One four\n===\n\nEnd.\n', 'Onemy\n===\nneighbour four\n\nEnd.\n'],
       ['> One two\n> ===\n>\n> Three four\n> ---\n>\n> End.\n', 'One', 'Three', ' two\n>\n> Three', '> One four\n> ===\n>\n> End.\n', '> Onemy\n> ===\nneighbour four\n>\n> End.\n'],
+      ['My Setext <!-- mine -->\n===\n\nThe body. ^name\n', 'Setext', 'The', '\n\nThe', 'My Setext body. <!-- mine --> ^name\n===\n', 'My Setextmy <!-- mine -->\n===\nneighbour body. ^name\n'],
       ['Top.\n\n> My Setext\n> ===\n>\n> Quoted words.\n', 'To', 'Setext', 'p.\n\n> My Setext\n> ===', 'To\n\n>\n> Quoted words.\n', 'Tomy\nneighbour\n\n>\n> Quoted words.\n'],
     ]) equal(await all(text, from, to), [copied, copied, left, written], JSON.stringify([text, from, to]));
     for (const text of ['My Setext <!-- mine -->\n===\n', 'Some words <!-- mine -->\n\nMore.\n']) equal(await p.evaluate((text) => { lay(text); const x = document.createTreeWalker(document.querySelector('.sheet'), NodeFilter.SHOW_TEXT).nextNode(); s.el.focus(); getSelection().setBaseAndExtent(x, x.data.trimEnd().length, x, x.length); s.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })); s.close(); return now.includes('<!-- mine -->'); }, text), true, 'a remark that is not seen stays: ' + text);
