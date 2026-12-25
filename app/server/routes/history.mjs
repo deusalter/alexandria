@@ -13,8 +13,10 @@ import {
   getPageVersionDetail,
   listHistoryDays,
   listPageHistory,
+  resolveRefToArchivePath,
   restorePageVersion,
 } from '../history/engine.mjs';
+import { nameOfPage, withNames } from '../history/page-names.mjs';
 import { keepWritten } from '../check/index.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -51,7 +53,7 @@ export const routes = [
         q: query.get('q'),
         domain: query.get('domain'),
       });
-      sendJson(res, 200, result);
+      sendJson(res, 200, { ...result, files: await withNames(archiveDir, params.id, result.files) });
     },
   },
   {
@@ -71,7 +73,7 @@ export const routes = [
         relPath: query.get('path'),
         ref: query.get('ref'),
       });
-      sendJson(res, 200, result);
+      sendJson(res, 200, { ...result, ...(await nameOfPage(archiveDir, result.path).catch(() => null)) });
     },
   },
   {
@@ -110,7 +112,7 @@ export const routes = [
       };
       let result;
       try {
-        result = await (/^[\\/]*notes[\\/]/i.test(body?.path || '') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks).finally(() => keepWritten(archiveDir).catch(() => {})) /* the marks that are gone with it did not go by themselves, also when the app stops here */ : restore());
+        result = await ((await resolveRefToArchivePath(archiveDir, page)).toLowerCase().startsWith('notes/') ? enqueueWrite(archiveQueueKey(archiveDir, 'notes'), marks).finally(() => keepWritten(archiveDir).catch(() => {})) /* the marks that are gone with it did not go by themselves, also when the app stops here */ : restore());
       } catch (err) {
         if (err && err.statusCode === 409 && 'currentRev' in err) {
           sendJson(res, 409, { error: err.message, currentRev: err.currentRev });

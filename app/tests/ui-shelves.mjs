@@ -21,7 +21,7 @@ const wrong = (page) => page.evaluate(() => {
   if (!books.length) return ['no books'];
   if (S.bottom > hand.top + 1 || hand.bottom > innerHeight + 1) out.push('the shelf runs into the book in hand');
   if (document.documentElement.scrollWidth > innerWidth || shelf.scrollWidth > shelf.clientWidth + 1) out.push('wider than the window');
-  const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight');
+  const it = shelf.querySelector('[aria-selected=true]'), chosen = it && box(it); if (!it || chosen.top < S.top - 2 || chosen.bottom > S.bottom + 2) out.push('the chosen book is out of sight' + (it ? '' : ', and not drawn'));
   // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit; the frame of the keyboard lies over the first pixels.
   for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 5, S.top + 5], [B.bottom > S.bottom + 3 && B.top < S.bottom - 5, S.bottom - 5]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   const words = (el) => { const r = document.createRange(); r.selectNodeContents(el); return box(r); }, places = [];
@@ -58,6 +58,13 @@ const names = (page) => page.evaluate(async () => {
   return out;
 });
 
+// On a busy machine the browser that is steered loses a turn of the wheel now and then, before the page hears of it: it is turned again.
+const turn = async (page, by) => {
+  const heard = () => page.evaluate(() => { if (window.turns === undefined) { window.turns = 0; addEventListener('wheel', () => { window.turns++; }, { capture: true, passive: true }); } return window.turns; });
+  for (let i = 0, was = await heard(); i < 5; i++) { await page.mouse.wheel(0, by); try { await waitForCondition(async () => await heard() > was, '', 2000); return; } catch { /* once more */ } }
+  throw new Error('the browser never passed the wheel on');
+};
+
 try {
   const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
   for (const n of [3, 10, 80, 500]) {
@@ -80,16 +87,22 @@ try {
         const top = () => page.locator('.shelf').evaluate((e) => e.scrollTop); let bad = [], was = 0;
         await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top'); await page.mouse.move(200, 420);
         for (const by of [100, 100, -100]) {
-          let now = was, still = 0; await page.mouse.wheel(0, by);
+          let now = was, still = 0; await turn(page, by);
           await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });
           was = now;
         }
         // A window of another size, after you have scrolled and chosen a book there: whole rows again, and the book you chose.
-        await page.mouse.wheel(0, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
+        await turn(page, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
         const full = page.viewportSize(), chosen = await page.evaluate(() => { const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect(), mid = [...shelf.querySelectorAll('[role=option]')].map((b) => [b, Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().bottom - S.top - S.bottom) / 2)]).sort((a, b) => a[1] - b[1])[0][0]; mid.click(); return mid.id; });
+        const windowAt = async (size) => { await page.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await page.setViewportSize(size); await page.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 }); };
         for (const size of [{ ...full, height: full.height - 80 }, { width: full.width - 140, height: full.height - 30 }, full]) {
-          await page.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await page.setViewportSize(size); await page.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 });
-          bad = await wrong(page); ok(!bad.length, `the window at ${size.width}×${size.height}: ${bad.slice(0, 3).join('; ')}`); ok(await id() === chosen, 'another book is chosen');
+          await windowAt(size); bad = await wrong(page); ok(!bad.length, `the window at ${size.width}×${size.height}: ${bad.slice(0, 3).join('; ')}`); ok(await id() === chosen, 'another book is chosen');
+        }
+        // From the end of the shelf too, where a larger window has no room below for where it stood.
+        for (const by of [100, 280]) {
+          await windowAt({ ...full, height: full.height - by }); await page.locator('.shelf').focus(); await page.keyboard.press('Home'); await page.keyboard.press('End');
+          await waitForCondition(async () => !(bad = await wrong(page)).length, '', 5000).catch(() => { throw new Error(`the end, ${by} lower: ${bad.slice(0, 3).join('; ')}`); });
+          const last = await id(); await windowAt(full); bad = await wrong(page); ok(!bad.length, `from the end, ${by} higher: ${bad.slice(0, 3).join('; ')}`); ok(await id() === last, 'another book is chosen at the end');
         }
       }
       if ((n === 10 || n === 80) && PLATES.includes(theme)) { const said = await names(page); ok(!said.length, 'names of groups: ' + said.slice(0, 5).join('; ')); }

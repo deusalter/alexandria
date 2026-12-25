@@ -590,8 +590,8 @@ html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
 html[data-theme=habitus] .node blockquote.mk-agent::after,
-html[data-theme=habitus] :is(.dk, .pa-why, .ec-say).mk-agent::before,
-html[data-theme=habitus] :is(.dk, .pa-why, .ec-say).mk-agent::after {
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -850,8 +850,7 @@ html[data-theme=habitus] .page.memory.you .entry {
   padding: 36px 50px 48px;
   position: relative;
 }
-/* Night Your memory: warm lamp-lit mahogany-sepia herbarium cabinet so it remains an unmistakably
-   different room from the ice-cold obsidian optical dark field of Agents' memory even at night. */
+/* Night Your memory: warm lamp-lit mahogany-sepia herbarium cabinet */
 html[data-theme=habitus][data-light=night] .page.memory.you {
   --ground: #2D211B;
   --ground-2: #241A15;
@@ -958,75 +957,6 @@ html[data-theme=habitus] .hn p.mk-you {
 
 /* Decorated specimen figure inside Core / Dark field headers */
 
-/* ==========================================================================
-   AGENTS' MEMORY — THE DARK FIELD (Fixed #07090B plate, #D2CEC0 silica lines)
-   Local tokens inside .page.memory.agents leave html baseTokens intact!
-   ========================================================================== */
-html[data-theme=habitus] .page.memory.agents {
-  --ground: #07090B;
-  --ground-2: #0C0F12;
-  --leaf: #0C0F12;
-  --ink: #D2CEC0;
-  --ink-soft: #9D998C;
-  --ground-ink: #D2CEC0;
-  --ground-soft: #9D998C;
-  --rule: #3A3B38;
-  --hair2: #242628;
-  --accent: #FF4F6E;
-  --p-you: #FF4F6E;
-  --ink-you: #D2CEC0;
-  --p-claude: #7EA2FF;
-  --p-codex: #7EA2FF;
-  --p-antigravity: #7EA2FF;
-  --g-claude: #15191F;
-  --g-codex: #12161B;
-  --g-antigravity: #142F80;
-  --on-agent: #D2CEC0;
-  --hb-slip-edge: #000000;
-  background: var(--ground);
-  color: var(--ground-ink);
-  --soft: var(--ground-soft);
-}
-html[data-theme=habitus] .page.memory.agents .place-title {
-  color: #D2CEC0;
-}
-html[data-theme=habitus] .page.memory.agents .place-title .ep {
-  color: #9D998C;
-  border-left-color: #3A3B38;
-}
-html[data-theme=habitus] .page.memory.agents .yr {
-  color: #7EA2FF;
-  border-top-color: #242628;
-}
-html[data-theme=habitus] .page.memory.agents .mi {
-  color: #D2CEC0;
-}
-html[data-theme=habitus] .page.memory.agents .mi .md {
-  font-family: var(--f-mono);
-  color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .mi:hover {
-  background: rgba(126, 162, 255, 0.08);
-}
-html[data-theme=habitus] .page.memory.agents .mi.on {
-  background: #0C0F12;
-  color: #D2CEC0;
-  border-left-color: #7EA2FF;
-}
-/* Distinct physical stock per agent in Dark Field (not colour alone):
-   Claude Code: diagonal hatched left band; Codex: punched vertical perforation;
-   Antigravity: clipped Prussian-cyanotype plate. */
-html[data-theme=habitus] .page.memory.agents .conf {
-  color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .xref {
-  color: #9D998C;
-  border-bottom-color: #3A3B38;
-}
-html[data-theme=habitus] .page.memory.agents .xref:hover {
-  color: #D2CEC0;
-  border-bottom-color: #FF4F6E;
-}
 
 /* ==========================================================================
    DISCOVERIES — LIEFERUNG (Specimen-plate fascicle dossier)

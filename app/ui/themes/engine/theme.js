@@ -57,7 +57,6 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Fair sheet',
     'human-memory': 'Loci',
-    'agent-memory': 'Intelligences',
     discovery: 'Table',
     graph: 'Planisphere',
   },
@@ -94,7 +93,7 @@ kit.registerTheme({
       const H = Math.max(200, window.innerHeight - 52);
       const svg = el('svg', { class: 'pe-orn', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
       const m1 = 8, m2 = 12;
-      const isSplit = ctx.surface === 'human-memory' || ctx.surface === 'agent-memory' || ctx.surface === 'discovery';
+      const isSplit = ctx.surface === 'human-memory' || ctx.surface === 'discovery';
 
       if (!isSplit) {
         svg.append(

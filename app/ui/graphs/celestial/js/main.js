@@ -6,9 +6,10 @@ import { FIRST_YEAR } from '../../years.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
+import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
+import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
@@ -97,9 +98,7 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  const on = (star) => composeFor('celestial', composition, { star: { colour: star }, sky: { colour: '#161b28' } });
-  let c = composition && on('#e8e2d2'), look = c ? letter(c.parts) : null;
-  if (look && !look.letters.dark) look = letter((c = on('#2a2218')).parts);   // on a light sky the stars it says nothing about are dark
+  const c = composition && wornAs('celestial', composition), look = c ? letter(c.parts) : null;
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }
@@ -142,7 +141,8 @@ function edgeVAO(list, strip) {
   attr(gl, { buf: strip.buf, loc: 0, size: 2 });
   attr(gl, { buf: buffer(gl, ends), loc: 1, size: 2, int: true, divisor: 1 });
   attr(gl, { buf: buffer(gl, info), loc: 2, size: 4, divisor: 1 });
-  return { vao, count: list.length, strip };
+  const came = buffer(gl, new Float32Array(list.length).fill(-1e6)); attr(gl, { buf: came, loc: 3, size: 1, divisor: 1 });
+  return { vao, count: list.length, list, came, strip };
 }
 // bundles: all real relations between each pair of constellations (drawn as one engraved band at the opera glass)
 const bundles = (() => {
@@ -773,7 +773,28 @@ function projectAll() {
     sx[i] = cx + vx * f * m; sy[i] = cy - vy * f; sth[i] = th;
   }
 }
-const epochVis = (i) => st.epochShown - year[i] + 0.05 > 0.5;
+const epochVis = (i) => st.epochShown - when[i] + 0.05 > 0.5, tieVis = (e) => !came?.on || came.tieThere(e) >= 0.5;
+// ------------------------------------------------------------------ looking back (../../came.js)
+// While somebody does, the sky stands by days instead of years: the stars, the figures (from their first star) and the bands
+// between them. DAY of the epoch make one day, so that a star comes in the time a thing takes to come.
+const DAY = 1 / 0.3;
+let came = null, when = year, stands = -1;
+const sinceNow = Array.from({ length: C }, (_, c) => (c === sky.pole ? -1 : Math.max(0, sky.since[c])));
+function lookBack() {
+  const now = came?.on ? came.version : -1;
+  if (stands !== now) {
+    stands = now; when = now < 0 ? year : came.things.map((d) => d * DAY);
+    for (let i = 0; i < n; i++) posData[4 * i + 3] = when[i];
+    gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
+    for (let c = 0; c < C; c++) sinceNow[c] = now < 0 ? (c === sky.pole ? -1 : Math.max(0, sky.since[c])) : sky.members[c].reduce((d, i) => Math.min(d, when[i]), EVER) + 0.3;
+    for (const v of [vE, vB, vC]) { gl.bindBuffer(gl.ARRAY_BUFFER, v.came); gl.bufferSubData(gl.ARRAY_BUFFER, 0, Float32Array.from(v.list, (e) => (now < 0 ? -1e6 : came.ties[e] * DAY))); }
+    const ties = new Map();
+    if (now >= 0) for (let e = 0; e < E; e++) { const a = comm[sky.src[e]], b = comm[sky.dst[e]], k = Math.min(a, b) * 256 + Math.max(a, b); if (a !== b && !(ties.get(k) <= came.ties[e] * DAY)) ties.set(k, came.ties[e] * DAY); }
+    for (const bd of bundles) bd.when = now < 0 ? bd.year - 0.5 : ties.get(bd.a * 256 + bd.b);
+    st.epochShown = st.epoch;
+  }
+  if (now >= 0) st.epochShown = came.at * DAY - 0.05;   // by years a star is there a little before its own
+}
 const thetaMax = () => THETA_CHART + (THETA_DOME - THETA_CHART) * cam.k;
 const starR = (i, zf) => 3.5 * Math.pow(0.68, sky.mag[i] - 1) * zf;
 const ZMAX = 40;
@@ -1804,7 +1825,9 @@ function figAt(c, w, useBase = false) {
 // constellation names along the parallels: placed by score against star discs, the figures and each other,
 // computed in a pole-centred frame (canonical opening orientation when clean so the resting chart is identical
 // across idle rotation, panel resizes, reduced motion, stepBack, revert, and Hold U).
-const NAME_COST_MAX = 2.6;     // a name that cannot find clear sky at the naked eye waits for the opera glass
+// Where an agent has painted the figures they are no lines but colour, and a name across one cannot be read: it looks further round, and
+// one that finds no quiet ground waits for the opera glass.
+const ACROSS_MAX = 0.08;     // the part of its letters that may touch a painted figure
 function nameTrack(text, fs, isPole = false) {
   if (text.length > 18) return fs * 0.14;
   if (text.length > 13) return fs * 0.20;
@@ -1901,7 +1924,8 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     }
     return false;
   };
-  const byRho = Array.from({ length: C }, (_, c) => c).filter((c) => c !== sky.pole).sort((a, b) => sky.rho[b] - sky.rho[a]);
+  const own = (c) => made && /^c-(memory|manuscripts|notes)$/.test(g.clusters[c].id);   // some names have to wait there: yours come first
+  const byRho = Array.from({ length: C }, (_, c) => c).filter((c) => c !== sky.pole).sort((a, b) => own(b) - own(a) || sky.rho[b] - sky.rho[a]);
   for (const c of byRho) {
     const cc = centres[c], p = projP(cc[0], cc[1], cc[2]);
     if (p.th > tm) continue;
@@ -1910,8 +1934,8 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     const dist = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x);
     const flip = Math.sin(ang) > 0.05, { font, fs } = fontOf(c), text = canonical ? clusterName[c].toUpperCase() : nameText(c);
     const m = arcMeasure(text, font, nameTrack(text, fs, false));
-    const krList = [0.92, 1.12, 1.32, 1.55, 0.78];
-    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27];
+    const krList = [0.92, 1.12, 1.32, 1.55, 0.78, ...(made ? [1.8, 2.1] : [])];
+    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27, ...(made ? [0.36, -0.36] : [])];
     const spanMax = 1.78;
     const searchSlot = (padBox) => {
       let best = null;
@@ -1924,7 +1948,7 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
         if (L.span > spanMax) continue;
         const gbs = arcGlyphBoxes(L, fs, padBox, true);
         if (hitsPlaced(gbs)) continue;
-        let cost = 0;
+        let cost = 0, across = 0;
         for (const [, x, y, rot] of L.out) {
           const gx = x + Math.sin(rot) * fs * 0.35;
           const gy = y - Math.cos(rot) * fs * 0.35;
@@ -1933,8 +1957,10 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
           const eclZ = Math.abs(eqToEcl(w)[2]);
           const eclLim = 0.048;
           if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
-          for (const k of near(w)) { const f = figAt(k, w, canonical); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
+          let on = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
+          if (on > 0.2) across++;
         }
+        if (made && across > L.out.length * ACROSS_MAX) continue;
         cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
         if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
       }
@@ -2144,7 +2170,7 @@ function drawOverlay() {
     // the years along the ecliptic: collected now, drawn after titles only where free
     ctx.font = `italic ${Math.round(12 * us)}px "Old Standard TT"`;
     const firstOfYear = new Map(); yearLabs.length = 0;
-    for (let c = 0; c < C; c++) if (c !== sky.pole) {
+    for (let c = 0; c < C; c++) if (c !== sky.pole && st.epochShown > sinceNow[c]) {
       const v = eqToEcl(sky.centre[c]); const l = Math.atan2(v[1], v[0]);
       const key = ((l - 0.35) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
       const f = firstOfYear.get(sky.since[c]);
@@ -2216,14 +2242,10 @@ function drawOverlay() {
     if (mine.count) return drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     const emptyA = grow * 0.88;
     const hFs = Math.round(18 * us);
-    const sFs = Math.round(14 * us);
     const hFont = `${hFs}px "IM Fell English SC"`;
-    const sFont = `italic ${sFs}px "IM Fell English"`;
     const hTxt = 'AN UNCHARTED SKY';
-    const sTxt = 'Add a book, a note, or a manuscript to set the first stars.';
-    const hw = measure(hFont, hTxt), sw = measure(sFont, sTxt);
-    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 - 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
-    drawLabelSprite(sTxt, cx0 - sw / 2, cy0 + 18 * us, sFont, sFs, cl.grid + '0.95)', cl.halo + '0.88)', emptyA * 0.9, 3.6);
+    const hw = measure(hFont, hTxt);
+    drawLabelSprite(hTxt, cx0 - hw / 2, cy0 + 6 * us, hFont, hFs, cl.name + '0.92)', cl.halo + '0.88)', emptyA, 4.0);
     drawHandChrome(cl, tm, plateR, cx0, cy0, plateA);
     return;
   }
@@ -2236,8 +2258,8 @@ function drawOverlay() {
     const flatK = cam.k < 1e-3 ? 0 : 1;
     const isCleanFlat = flatK === 0 && stereoShown < 1e-3 && !rimInfo && !orderBy && !nameKey() && st.epochShown > (TODAY_EPOCH - 0.95) && B.F[2] > 0.995;
     const key = isCleanFlat
-      ? ['clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
-      : [Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
+      ? [made ? 'painted' : 'clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
+      : [made ? 'painted' : '', Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
     if (isCleanFlat && cleanPlanCache.has(key)) {
       if (!namePlan || namePlan.key !== key) namePlan = { key, ver: orderVersion, plan: cleanPlanCache.get(key) };
     } else {
@@ -2277,7 +2299,7 @@ function drawOverlay() {
     if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
     else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
-    if (c !== sky.pole) alpha *= Math.max(0, Math.min(1, (st.epochShown - Math.max(0, sky.since[c]) + 0.1) / 0.6));
+    alpha *= Math.max(0, Math.min(1, (st.epochShown - sinceNow[c] + 0.1) / 0.6));
     if (alpha < 0.02) continue;
     const font = `${fs}px "IM Fell English SC"`;
     const arN = aCur.names[c];
@@ -2408,7 +2430,7 @@ function drawOverlay() {
     for (const bd of bundles) {
       if (drawnB >= 24) break;
       if (bd.n < Math.max(1, maxN * 0.05)) continue;
-      if (st.epochShown < bd.year - 0.5) continue;
+      if (st.epochShown < (bd.when ?? bd.year - 0.5)) continue;
       const inV = (c) => { const q = project(...sky.centre[c], {}); return q.th < tm && q.x > 0 && q.x < W && q.y > 0 && q.y < H; };
       if (!(inV(bd.a) && inV(bd.b))) continue;
       const A_ = sky.centre[bd.a], B_ = sky.centre[bd.b];
@@ -2471,14 +2493,15 @@ function drawOverlay() {
 
   // ---- Priority 4: star names (brightest/real first, 6 candidate positions, unified occ + star disc avoidance)
   const fN = focusNode(), labelWeight = smooth(1.1, 2.0, zl), eligible = Math.min(n, Math.floor(40 * Math.pow(4, Math.max(0, zl - 1.2))));
-  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
+  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontCaps = `${fsName}px "IM Fell English SC"`, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
   const max = Math.round(32 + 64 * smooth(1.5, 4.5, zl) + 38 * smooth(5, 6.5, zl)), next = new Map();
   let nLab = 0;
   const lim = hostFree && (st.sel >= 0 || st.link >= 0) ? [Math.max(6, hostFree.x + 6), Math.max(6, hostFree.y + 6), Math.min(W - 6, hostFree.x + hostFree.w - 6), Math.min(H - 6, hostFree.y + hostFree.h - 6)] : [6, 6, W - 6, H - 6];
   const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };
+  // Whose it is can be read without colour: a book's name is upright, yours is written, an agent's is in small capitals.
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = fitName((alone() ? nodeLabel(i) : ownName(nodeLabel(i), clusterName[comm[i]])).replace(/\*/g, ''), st.link >= 0 ? 60 : zl > 3.8 || st.lit ? 48 : 38);
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = !g.nodes[i].ref || provIdx[i] === 1 ? fontIt : provIdx[i] ? fontCaps : fontName, txt = fitName((alone() ? nodeLabel(i) : ownName(nodeLabel(i), clusterName[comm[i]])).replace(/\*/g, ''), st.link >= 0 ? 60 : zl > 3.8 || st.lit ? 48 : 38);
     const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
     const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
     const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;
@@ -2767,7 +2790,7 @@ function render() {
           const sk = agentSkel[c];
           if (!sk || sk.plan !== 'comet' || show.figA[c] <= 0.002) continue;
           const ag = (arrNow().fig[c] || {}).agent || sk.agent || 'antigravity';
-          const epA = c === sky.pole ? 1 : smooth(-0.1, 0.7, st.epochShown - Math.max(0, sky.since[c]));
+          const epA = smooth(-0.1, 0.7, st.epochShown - sinceNow[c]);
           const focusK = st.focusClusterOn > 0.5 ? (c === st.focusCluster ? 1.15 : 0.45) : 1.0;
           const al = figA * show.figA[c] * show.cg[c] * focusK * epA;
           if (al <= 0.002) continue;
@@ -2822,7 +2845,7 @@ function render() {
   const St = P.star;
   gl.useProgram(St.p); setProj(St); if (made) dress(gl, P, St, mt, reduceMotion, 5);
   gl.uniform1i(St.u.uPos, 0); gl.uniform1i(St.u.uAttr, 1); gl.uniform1i(St.u.uFocus, 2); gl.uniform1i(St.u.uTexW, texW);
-  gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown);
+  gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown); gl.uniform1f(St.u.uBack, came?.on ? DAY : 0);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
   gl.uniform1f(St.u.uGlyph, smooth(1.6, 3.0, zl)); gl.uniform1f(St.u.uDpr, dpr); gl.uniform1f(St.u.uFocusOn, st.focusOn);
   const starThin = n > 5000 ? Math.min(1, Math.pow(5000 / n, 0.55) + (1 - Math.pow(5000 / n, 0.55)) * wNear) : 1;
@@ -3047,7 +3070,7 @@ function updateArrangement(dt, instant = false) {
   applyOrder();
   for (let c = 0; c < Math.min(C, 48); c++) {
     cg48[c] = show.cg[c];
-    cl48.set([c === sky.pole ? -1 : Math.max(0, sky.since[c]), show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
+    cl48.set([sinceNow[c], show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
   }
 }
 const viewCentreCluster = () => {
@@ -3336,7 +3359,7 @@ function drawCompass(cl, tm, bundA, occ, avoidRects = []) {
   const q = project(cc[0] * Math.cos(rr) + e[0] * Math.sin(rr), cc[1] * Math.cos(rr) + e[1] * Math.sin(rr), cc[2] * Math.cos(rr) + e[2] * Math.sin(rr), {});
   const R = Math.min(Math.max(W, H) * 0.42, Math.hypot(q.x - p.x, q.y - p.y));
   const inV = (c) => { const z = project(...sky.centre[c], {}); return z.th < tm && z.x > 0 && z.x < W && z.y > 0 && z.y < H; };
-  const list = bundles.filter((bd) => (bd.a === fc || bd.b === fc) && st.epochShown >= bd.year - 0.5).map((bd) => ({ o: bd.a === fc ? bd.b : bd.a, n: bd.n, inf: bd.inf })).filter((x) => !inV(x.o));
+  const list = bundles.filter((bd) => (bd.a === fc || bd.b === fc) && st.epochShown >= (bd.when ?? bd.year - 0.5)).map((bd) => ({ o: bd.a === fc ? bd.b : bd.a, n: bd.n, inf: bd.inf })).filter((x) => !inV(x.o));
   if (!list.length) return;
   const maxN = Math.max(...list.map((x) => x.n));
   const ink = st.theme ? 'rgba(70,52,34,' : 'rgba(214,198,150,';
@@ -3414,7 +3437,7 @@ function localToSphere(c, u, v) {
 // bright coma hoods + fine double-burin reticle at the alpha star, straight narrow ion tail, gently curved
 // copperplate dust striae and fading stipple dust, plus the agent's seal beside the leading edge of the coma.
 function drawComet(c, sk, ag, al, tm) {
-  const epA = c === sky.pole ? 1 : smooth(-0.1, 0.7, st.epochShown - Math.max(0, sky.since[c]));
+  const epA = smooth(-0.1, 0.7, st.epochShown - sinceNow[c]);
   const zoomFade = 0.85 * wFar + 1.0 * wMid + 0.42 * wNear;
   const A = al * st.decoShown * show.cg[c] * epA * zoomFade;
   if (A < 0.015) return;
@@ -3938,7 +3961,9 @@ function showProposal(p) {
   proposalEl.hidden = false;
   amb.propAge = 0;
 }
+came = createCame(g, { wake: () => sched.wake() });
 window.graph = {
+  ...mine.through(came.door),
   wear: async (composition) => { const worn = await wear(composition); if (sched) sched.wake(); return worn; },
   direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
@@ -4034,6 +4059,7 @@ function frame(now, dt, wind) {
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
   else if (Math.abs(epochT - st.epochShown) < 0.002) st.epochShown = epochT;
+  lookBack();
   if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 2.6 || EMBED || reduceMotion) ld.hidden = true; } }
 
   applyHover();
@@ -4135,7 +4161,7 @@ function frame(now, dt, wind) {
 function isBusy() {
   if (!reduceMotion && st.growT < 3.45) return true;
   if (Math.abs(st.deco - st.decoShown) > 0.001) return true;
-  if (Math.abs(st.epoch - st.epochShown) > 0.002) return true;
+  if (!came?.on && Math.abs(st.epoch - st.epochShown) > 0.002) return true;
   if (cam.fly || cam.dragging || cam.omega || keys.size > 0) return true;
   if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
   if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
@@ -4169,7 +4195,7 @@ function edgeArcPts(e, steps = 48) {
   return out;
 }
 function drawChosenLink(cl, tm, us) {
-  const e = st.link; if (e < 0 || e >= E) return null;
+  const e = st.link; if (e < 0 || e >= E || !tieVis(e)) return null;
   const a = sky.src[e], b = sky.dst[e], pts = edgeArcPts(e, 64).filter((p) => p.th < tm - 0.02);
   if (pts.length >= 2) {
     const kn = KINDS[T.edgeKind[e]], pv = T.edgeProvenance[e], cf = T.edgeConfidence[e];
@@ -4191,7 +4217,7 @@ function drawChosenLink(cl, tm, us) {
 function pickLink(x, y) {
   const tm = thetaMax() - 0.04; let best = -1, bd = 49;
   const test = (e, steps) => {
-    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || (sth[a] > tm && sth[b] > tm)) return;
+    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || !tieVis(e) || (sth[a] > tm && sth[b] > tm)) return;
     const pts = edgeArcPts(e, steps);
     for (let k = 1; k < pts.length; k++) if (pts[k - 1].th <= tm && pts[k].th <= tm) { const d2 = ptSegD2(x, y, pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y); if (d2 < bd) { bd = d2; best = e; } }
   };
@@ -4226,7 +4252,7 @@ function bringPoints(pts, free, around = 0.25) {
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
+  graph: g, sched, pickLink, ink: () => made && [made.letters.ink, made.letters.halo],
   choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
   chooseLink: (e) => { st.link = e; st.focusCluster = -1; setFocus(-1); },
   light: (set) => { st.lit = set; setFocus(-1); },

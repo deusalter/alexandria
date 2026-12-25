@@ -51,7 +51,6 @@ kit.registerTheme({
     reader: 'Folio',
     studio: 'Draft',
     'human-memory': 'Chronicle',
-    'agent-memory': 'Disputation',
     discovery: 'Conjectures',
     graph: 'Plain',
   },

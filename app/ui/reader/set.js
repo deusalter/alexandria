@@ -153,7 +153,7 @@ export function setBlock(b, o = {}) {
     const room = b.width > 0 && b.height > 0 ? `--pic-w:${b.width}px;--pic-form:${(b.width / b.height).toFixed(4)}` : null;
     // There is more of it to see than the column shows: it can be brought nearer (plate.js). An ornament stays an ornament.
     const drawn = /\.svgz?$/i.test(b.src || '');
-    pic.addEventListener('load', () => { if (drawn ? !(b.width < 200) : Math.max(pic.naturalWidth, pic.naturalHeight) > 640) { if (drawn) pic.dataset.drawn = ''; pic.tabIndex = 0; pic.setAttribute('role', 'button'); pic.setAttribute('aria-haspopup', 'dialog'); if (!b.alt) pic.setAttribute('aria-label', b.caption || 'Picture'); } });
+    pic.addEventListener('load', () => { if (drawn ? !(b.width > 0 && b.width < 200) : Math.max(pic.naturalWidth, pic.naturalHeight) > 640) { if (drawn) pic.dataset.drawn = ''; pic.tabIndex = 0; pic.setAttribute('role', 'button'); pic.setAttribute('aria-haspopup', 'dialog'); if (!b.alt) pic.setAttribute('aria-label', b.caption || 'Picture'); } });
     el = h('figure', { class: 'blk plate' + (room ? ' sized' : ''), style: room }, pic, b.caption ? h('figcaption', { 'data-x': '' }, as(b.caption)) : null);
   } else if (kind === 'table') {
     const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, { dir: directionOf(String(c)) }, typeof c === 'string' ? as(c) : c)));

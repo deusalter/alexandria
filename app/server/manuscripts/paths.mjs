@@ -3,10 +3,12 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { joinShared } from './shared-numbers.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
-import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
+import { detectCloudPlaceholder, isSyncTempFile, numberInName, originalNameOf } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 
+export { numberInName };
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
 
@@ -51,15 +53,18 @@ export function lastNumberIn(meta) {
 
 /**
  * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
- * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them. Nor does it know
+ * which numbers were shared since, and what is closed to agents by that stays closed.
  */
 export function asPutBack(relPath, older, now) {
   if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
   try {
     const meta = JSON.parse(older.toString('utf8'));
-    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
-    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
-    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+    const current = JSON.parse(now.toString('utf8'));
+    if (!meta || typeof meta !== 'object') return older;
+    const last = Math.max(lastNumberIn(current), lastNumberIn(meta)), shared = joinShared(meta.shared, current?.shared);
+    if (last === lastNumberIn(meta) && JSON.stringify(shared) === JSON.stringify(joinShared(meta.shared))) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1, ...(Object.keys(shared).length ? { shared } : {}) }, null, 2)}\n`, 'utf8');
   } catch {
     return older;
   }
@@ -190,13 +195,13 @@ export async function listDirSafe(dirPath) {
 }
 
 export function isSameFileName(a, b) {
-  if (!a || !b) return false;
-  if (a === b) return true;
-  if (a.normalize('NFC') === b.normalize('NFC')) return true;
-  if (process.platform === 'win32' || process.platform === 'darwin') {
-    return a.normalize('NFC').toLowerCase() === b.normalize('NFC').toLowerCase();
-  }
-  return false;
+  return Boolean(a && b) && fileNameKey(a) === fileNameKey(b);
+}
+
+/** Two names of one file have the same key: accents written in two ways, and capitals where the system makes no difference. */
+export function fileNameKey(name) {
+  const nfc = name.normalize('NFC');
+  return process.platform === 'win32' || process.platform === 'darwin' ? nfc.toLowerCase() : nfc;
 }
 
 /**
@@ -231,7 +236,7 @@ export async function cacheChapterStat(fullPath, rev, words) {
  * metadata to skip re-reading unchanged files while immediately catching external edits
  * or `PUT /chapters/:n` updates.
  */
-export async function readChapterRevFresh(msDir, chapter) {
+export async function readChapterRevFresh(msDir, chapter, chapters) {
   const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
   if (declaredFile) {
     const fullPath = safeResolve(msDir, declaredFile);
@@ -268,7 +273,7 @@ export async function readChapterRevFresh(msDir, chapter) {
     }
   }
 
-  const read = await readChapterBytes(msDir, chapter);
+  const read = await readChapterBytes(msDir, chapter, null, chapters);
   const words = wordCount(read.text);
   if (read.exists && read.fullPath) {
     await cacheChapterStat(read.fullPath, read.rev, words);
@@ -278,9 +283,10 @@ export async function readChapterRevFresh(msDir, chapter) {
 
 /**
  * Locate the on-disk Markdown file for a chapter metadata record.
- * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback.
+ * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback (see `numberInName`).
+ * `chapters` are all those of the draft: a file that another of them has is not taken for its number.
  */
-export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
+export async function findChapterFileOnDisk(msDir, chapter, dirEntries, chapters) {
   const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
   if (declaredFile) {
     const directPath = safeResolve(msDir, declaredFile);
@@ -310,12 +316,11 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
 
   const chNum = chapter && Number.isInteger(Number(chapter.n)) ? Number(chapter.n) : null;
   if (chNum != null) {
-    for (const fileName of mdFiles) {
-      const m = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-      if (m && parseInt(m[1], 10) === chNum && !isKeptFromObsidian(fileName)) {
-        return { file: fileName, fullPath: safeResolve(msDir, fileName) };
-      }
-    }
+    const owners = fileOwners(chapters);
+    const its = mdFiles.filter((name) => numberInName(name) === chNum && !isKeptFromObsidian(name) && !owners.anothers(name, chNum));
+    // Yours before what a sync program copied, which sorts first; that is only for when nothing else is left.
+    const file = its.length > 1 ? its.find((name) => copyOfChapter(name, mdFiles) === null) || its[0] : its[0];
+    if (file) return { file, fullPath: safeResolve(msDir, file) };
   }
 
   return null;
@@ -324,8 +329,8 @@ export async function findChapterFileOnDisk(msDir, chapter, dirEntries = null) {
 /**
  * Read a chapter's raw bytes from disk without altering a single byte.
  */
-export async function readChapterBytes(msDir, chapter, dirEntries = null) {
-  const found = await findChapterFileOnDisk(msDir, chapter, dirEntries);
+export async function readChapterBytes(msDir, chapter, dirEntries, chapters) {
+  const found = await findChapterFileOnDisk(msDir, chapter, dirEntries, chapters);
   if (!found) {
     return {
       exists: false,
@@ -360,12 +365,6 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
   return ns;
 }
 
-/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
-export function numberInName(fileName) {
-  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
-  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
-}
-
 /** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
 export function readChapterName(fileName) {
   const whole = fileName.replace(/\.md$/i, '');
@@ -396,17 +395,17 @@ export async function discoverUnlistedChapters(
   nextNHint = 1
 ) {
   const declaredNs = new Set();
-  const usedFileNamesNfc = new Set();
+  const usedKeys = new Set();
   for (const ch of declaredChapters) {
     if (ch && Number.isInteger(Number(ch.n))) declaredNs.add(Number(ch.n));
   }
   for (const f of usedMdFiles) {
-    usedFileNamesNfc.add(f.normalize('NFC'));
+    usedKeys.add(fileNameKey(f));
   }
 
   const candidates = [];
   for (const fileName of mdFiles) {
-    if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
+    if (usedKeys.has(fileNameKey(fileName))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
     if (copyOfChapter(fileName, mdFiles) !== null) continue;
@@ -469,11 +468,42 @@ export async function discoverUnlistedChapters(
   return discovered;
 }
 
-/** Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. */
+/**
+ * Which file a chapter has: `chapters` are those of the draft now, and `give` tells of a name that one gets. `another` says
+ * whether a name is that of another chapter, and `anothers` whether a file that is there belongs to one: it is its file, or has
+ * a name that only others had before, or is another computer's version of such a file.
+ */
 export function fileOwners(chapters) {
-  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map();
-  for (const c of chapters) if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
-  return { give: (name, n) => owners.set(key(name), Number(n)), another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n) };
+  const key = (name) => name.normalize('NFC').toLowerCase(), owners = new Map(), had = new Map(), names = [];
+  const list = Array.isArray(chapters) ? chapters : [];
+  for (const c of list) {
+    if (typeof c?.file === 'string' && c.file && !owners.has(key(c.file))) owners.set(key(c.file), Number(c.n));
+    for (const name of [c?.file, ...(Array.isArray(c?.formerFiles) ? c.formerFiles : [])]) {
+      if (typeof name !== 'string' || !name) continue;
+      names.push(name);
+      had.set(key(name), [...(had.get(key(name)) || []), Number(c.n)]);
+    }
+  }
+  const whose = (name) => {
+    if (owners.has(key(name))) return [owners.get(key(name))];
+    if (had.has(key(name))) return had.get(key(name));
+    const from = isKeptFromObsidian(name) ? null : originalNameOf(name) || copyOfChapter(name, names)?.originalName;
+    return from && from !== name ? whose(from) : [];
+  };
+  return {
+    give: (name, n) => owners.set(key(name), Number(n)),
+    another: (name, n) => (owners.get(key(name)) ?? Number(n)) !== Number(n),
+    anothers: (name, n) => { const its = whose(name); return its.length > 0 && !its.includes(Number(n)); },
+  };
+}
+
+/**
+ * What a file is called that is kept beside the chapter file `stem`: without the number of that chapter, so that it is one by
+ * itself. A title may begin with a number too: under that of another chapter it would not be shown, so `word` goes before it.
+ */
+export function stemBesideChapter(stem, word) {
+  const own = stem.replace(/^\d{1,3}(?:[\s._-]+|$)/, '').trim() || 'chapter';
+  return readChapterName(own).n === null ? own : `${word}-${own}`;
 }
 
 /**
@@ -542,7 +572,7 @@ export async function chapterFilesOf(archiveDir, msId, meta) {
   const chapters = [];
   for (const ch of Array.isArray(meta?.chapters) ? meta.chapters : []) {
     if (!ch || typeof ch !== 'object') continue;
-    const found = await findChapterFileOnDisk(msDir, ch, entries);
+    const found = await findChapterFileOnDisk(msDir, ch, entries, meta.chapters);
     if (found) used.add(found.file);
     const n = Number(ch.n) >= 1 ? Number(ch.n) : null;
     chapters.push({ id: ch.id || (Number.isInteger(n) ? formatChapterId(msId, n) : null), n, title: ch.title || '', file: found?.file || null });

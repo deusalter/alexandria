@@ -687,12 +687,10 @@ html[data-theme=legenda] .mi .mk {
 @media (max-width: 1120px) {
   html[data-theme=legenda] .yr,
   html[data-theme=legenda] .mi,
-  html[data-theme=legenda] .page.agents .yr.am-g,
   html[data-theme=legenda] .dl-h,
   html[data-theme=legenda] .dl { padding-left: 28px; }
   html[data-theme=legenda] .disc-pane { padding: 24px 28px 80px; }
   html[data-theme=legenda] .dl.st-new::before { left: 12px; }
-  html[data-theme=legenda] .page.agents .where { padding: 18px 24px 14px; }
 }
 html[data-theme=legenda] .mi.on {
   background: color-mix(in srgb, var(--p-you) 7%, transparent);
@@ -759,77 +757,6 @@ html[data-theme=legenda] .go {
   border-bottom: 1px dotted var(--rule);
 }
 html[data-theme=legenda] .go:hover { color: var(--accent); border-bottom-color: var(--accent); }
-
-/* ------------------------------------------------------------------ Agents' memory (Book V — Scriptorium & Specimen Folio) */
-/* Distinct room from Your memory in both day (aubergine scriptorium + ochre drafting table + framed cream plate)
-   and night (Prussian-verdigris cabinet + slate drafting table + lifted mineral-slate plate). */
-html[data-theme=legenda] .page.agents {
-  --am-a: var(--p-claude);
-  --am-a-lit: #FF7DB0;
-  --am-head-bg: #261F2B;
-  --am-head-ink: #EDE6D8;
-  --am-idx-bg: #1E1822;
-  --am-idx-ink: #E3DCD0;
-  --am-idx-soft: #B5ABC0;
-  --am-idx-rule: #352D3D;
-  --am-desk-bg: #E3DCCB;
-  --am-desk-dot: rgba(38, 31, 43, .17);
-  --am-plate-bg: #F8F4E9;
-  --am-plate-border: #968E80;
-  --am-plate-inner: #C8C0B0;
-  --am-plate-ink: #2C212A;
-  --am-plate-soft: #564F5C;
-  --am-plate-rule: #D6CEBF;
-  --am-you-bg: #F0EDE3;
-  background: var(--am-desk-bg);
-}
-html[data-theme=legenda] .page.agents[data-agent=codex] {
-  --am-a: var(--p-codex);
-  --am-a-lit: #48D3A3;
-}
-html[data-theme=legenda] .page.agents[data-agent=antigravity] {
-  --am-a: var(--p-antigravity);
-  --am-a-lit: #FFA955;
-}
-html[data-theme=legenda][data-light=night] .page.agents {
-  --am-head-bg: #102028;
-  --am-head-ink: #E6ECEF;
-  --am-idx-bg: #0C181F;
-  --am-idx-ink: #DCE5E9;
-  --am-idx-soft: #92AAB8;
-  --am-idx-rule: #1E333F;
-  --am-desk-bg: #0B1318;
-  --am-desk-dot: rgba(164, 198, 214, .19);
-  --am-plate-bg: #192730;
-  --am-plate-border: #4E6A7A;
-  --am-plate-inner: #314754;
-  --am-plate-ink: #E4E8E6;
-  --am-plate-soft: #A3B7C3;
-  --am-plate-rule: #2D424F;
-  --am-you-bg: #142029;
-}
-
-html[data-theme=legenda] .page.agents .where {
-  background: var(--am-head-bg);
-  color: var(--am-head-ink);
-  padding: calc(20px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1));
-  border-bottom: 2px solid var(--am-a-lit);
-}
-html[data-theme=legenda] .page.agents .place-title {
-  color: var(--am-head-ink);
-}
-
-html[data-theme=legenda] .page.agents .yr.am-g {
-  margin-top: 0;
-  font: 500 calc(10px * var(--ax-scale, 1))/1.2 var(--f-label);
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  color: var(--am-idx-soft);
-  border-bottom: 1px solid var(--am-idx-rule);
-  padding: calc(16px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
-}
-
-/* Right reading room: pricked drafting board holding a double-bordered botanical specimen folio */
 
 /* Botanical seed-capsule specimen diagram (06-codex Book V) */
 

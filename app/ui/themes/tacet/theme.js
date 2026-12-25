@@ -39,7 +39,6 @@ kit.registerTheme({
     reader: 'Score',
     studio: 'Your part',
     'human-memory': 'Line',
-    'agent-memory': 'Parts',
     discovery: 'Ties',
     graph: 'Full score',
   },
