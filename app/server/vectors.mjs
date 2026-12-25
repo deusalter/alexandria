@@ -60,6 +60,7 @@ function isFileSync(p, existsSync = fsSync.existsSync) {
 export function resolveVectorModelPath({
   archiveDir = null,
   modelId = DEFAULT_VECTOR_MODEL_ID,
+  ending = '.alxvec',
   modelPath = null,
   envPath = process.env.ALEXANDRIA_VECTOR_MODEL,
   resourcesPath = process.resourcesPath,
@@ -67,12 +68,12 @@ export function resolveVectorModelPath({
   existsSync = fsSync.existsSync,
 } = {}) {
   const safeId = sanitizeModelId(modelId);
-  const fileName = `${safeId}.alxvec`;
+  const fileName = safeId + ending;
 
   const tryExplicit = (candidate) => {
     if (typeof candidate !== 'string' || !candidate.trim()) return null;
     const resolved = path.resolve(candidate.trim());
-    if (resolved.toLowerCase().endsWith('.alxvec')) {
+    if (resolved.toLowerCase().endsWith(ending)) {
       return isFileSync(resolved, existsSync) ? resolved : null;
     }
     const nested = path.join(resolved, fileName);
@@ -510,6 +511,7 @@ export function parseStaticVectorTable(buf, { fileSha256 = null } = {}) {
     license: meta.license,
     languages: meta.languages,
     tokenize,
+    row: (id) => Float32Array.from(weights.subarray(id * dim, (id + 1) * dim), (x) => x * scales[id]),
     encode,
     encodeInt8,
     compare,
