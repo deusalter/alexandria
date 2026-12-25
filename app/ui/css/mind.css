@@ -679,6 +679,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .pick { --out: calc(32 * var(--u)); align-self: end; justify-self: end; box-sizing: border-box; width: min(100%, calc(540 * var(--u))); max-height: 100%; margin-bottom: var(--s-5); padding: var(--s-5) var(--out) 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; border-bottom: 2px solid color-mix(in srgb, var(--ground-ink) 60%, transparent); }
 .pick.r { justify-self: start; --out-by: -1; }
 .pick :is(button, a) { position: relative; flex: none; display: flex; align-items: center; min-height: calc(var(--thick, 27) * var(--u)); margin: 0 calc(var(--to, 0) * var(--u)) 0 calc(var(--from, 0) * var(--u)); padding: calc(3 * var(--u)) calc(24 * var(--u)); font: var(--t-2)/1.25 var(--f-text); text-align: start; }
+.pick button:not(.near, .any) { content-visibility: auto; }
 .pick :is(button, a).on:not(.any) { z-index: 1; transform: translateX(calc(var(--out) * var(--out-by, 1))); }
 .pick .sp[data-by] { padding-inline-end: 0; }
 .pick a { text-decoration: none; }
