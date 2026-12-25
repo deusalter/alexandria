@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { todayIso } from './fs-atomic.mjs';
-import { cachedAgentWork, cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
+import { cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
@@ -20,7 +20,7 @@ const LARGE_SAMPLE_PER_WORK = 5;
 const LARGE_MAX_TERMS_PER_CHAPTER = 50;
 const MAX_NOTE_TERM_DOCS = 800;
 const MAX_LINKS_PER_NOTE_TERM = 3;
-const GRAPH_CACHE_VERSION = 9;
+const GRAPH_CACHE_VERSION = 11;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
 const GRAPH_OPENING_CHARS = 400;
@@ -925,17 +925,6 @@ function loadGraphArchiveInputs(idx, discoveries) {
     } catch {}
   }
 
-  const agentMemory = {
-    claude: { understanding: [], interpretations: [], hypotheses: [], research: [] },
-    codex: { understanding: [], interpretations: [], hypotheses: [], research: [] },
-    antigravity: { understanding: [], interpretations: [], hypotheses: [], research: [] },
-  };
-  for (const r of db.prepare('SELECT agent_id, bucket, data_json FROM agent_memory ORDER BY file_name ASC, seq ASC').all()) {
-    if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-      try { agentMemory[r.agent_id][r.bucket].push(cachedAgentWork(r.data_json)); } catch {}
-    }
-  }
-
   const summons = [];
   for (const r of db.prepare('SELECT data_json FROM summons ORDER BY date ASC, id ASC').all()) {
     try { summons.push(cachedQuestion(r.data_json)); } catch {}
@@ -947,18 +936,12 @@ function loadGraphArchiveInputs(idx, discoveries) {
     annotations,
     manuscripts,
     memories,
-    agentMemory,
     summons,
     discoveries: discoveries || [],
   };
 }
 
 function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = []) {
-  const agents = ['claude', 'codex', 'antigravity'].map((id) => ({
-    id,
-    name: id === 'claude' ? 'Claude Code' : id === 'codex' ? 'Codex' : 'Antigravity',
-    memory: (archiveData.agentMemory && archiveData.agentMemory[id]) || {},
-  }));
   return {
     meta: { today: todayIso() },
     motifs: [],
@@ -969,7 +952,6 @@ function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = [
     manuscripts: archiveData.manuscripts || [],
     annotations: archiveData.annotations || [],
     memories: archiveData.memories || [],
-    agents,
     summons: archiveData.summons || [],
     discoveries: archiveData.discoveries || [],
   };
