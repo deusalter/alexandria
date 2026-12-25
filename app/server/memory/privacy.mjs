@@ -456,9 +456,9 @@ function rulesBesideChapter(chapters, current, ref, marking) {
 async function rulesBeside(archiveDir, current, ref, marking) {
   if (isChapterRef(ref)) return rulesBesideChapter(await chaptersOfTwo(archiveDir), current, ref, marking);
   if (!ref.startsWith('h-')) {
-    const name = /^note(-folder)?:/.test(ref) ? sameName : (x) => x;
-    const others = (rules) => rules.filter((x) => name(x.ref) !== name(ref));
-    const items = others(current.items);
+    const same = (x) => x, isFiled = /^note(-folder)?:/.test(ref);
+    const others = (rules, name) => rules.filter((x) => name(x.ref) !== name(ref));
+    const items = others(current.items, isFiled ? sameName : same);
     if (!marking && ref.startsWith('a-') && items.length < current.items.length) {
       // A note named after this one was private with it, and may be the one you meant: from now on by itself.
       const { annotationToWork } = await loadArchiveExclusionMap(archiveDir);
@@ -473,7 +473,7 @@ async function rulesBeside(archiveDir, current, ref, marking) {
     }
     return {
       items,
-      allow: others(current.allow),
+      allow: others(current.allow, !isFiled ? same : marking ? sameName : openedName),
       its: () => ({}),
       held: noteIdsBefore(ref).some((old) => items.some((x) => x.ref === old)) && {},
     };

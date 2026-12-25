@@ -456,15 +456,15 @@ export function copiesLeft({ items, allow }, from, rels) {
     .map((rel) => ({ ref: `note:${rel}`, kind: 'linked-note', label: rel, added: todayIso() }));
 }
 
-const isWithin = (rel, isFolder) => {
-  const own = sameName(isFolder ? folderRef(rel) : noteRef(rel)), inside = [`note:${rel}/`, `note-folder:${rel}/`].map(sameName);
-  return (ref) => sameName(ref) === own || (isFolder && inside.some((x) => sameName(ref).startsWith(x)));
+const isWithin = (rel, isFolder, name) => {
+  const own = name(isFolder ? folderRef(rel) : noteRef(rel)), inside = [`note:${rel}/`, `note-folder:${rel}/`].map(name);
+  return (ref) => name(ref) === own || (isFolder && inside.some((x) => name(ref).startsWith(x)));
 };
 
 /** What agents may see of a note or a folder. closed: not the thing itself, by whatever rule; items and allow: the refs of the rules for it and for what is in it. */
 export function rulesIn(doc, rel, isFolder) {
-  const refs = (list) => list.map((x) => x.ref).filter(isWithin(rel, isFolder));
-  return { closed: !evaluateAgentAccess(doc, rel, { isFolder }).allowed, items: refs(doc.items), allow: refs(doc.allow) };
+  const refs = (list, name) => list.map((x) => x.ref).filter(isWithin(rel, isFolder, name));
+  return { closed: !evaluateAgentAccess(doc, rel, { isFolder }).allowed, items: refs(doc.items, sameName), allow: refs(doc.allow, openedName) };
 }
 
 /** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
@@ -474,8 +474,8 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
   const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = sameName(fromRel) === sameName(toRel);
   if (back && !was) return;
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir), about = isWithin(toRel, isFolder), now = rulesIn(doc, fromRel, isFolder);
-    const then = new Set(back ? known(was.allow).map(sameName) : []), allow = doc.allow.filter((x) => !about(x.ref) || then.has(sameName(x.ref))), items = [...doc.items];
+    const doc = await readPrivacyDoc(archiveDir), now = rulesIn(doc, fromRel, isFolder), [about, opens] = [sameName, openedName].map((name) => isWithin(toRel, isFolder, name));
+    const then = new Set(back ? known(was.allow).map(openedName) : []), allow = doc.allow.filter((x) => !opens(x.ref) || then.has(openedName(x.ref))), items = [...doc.items];
     const close = (ref) => {
       if (!items.some((x) => sameName(x.ref) === sameName(ref))) items.push({ ref, kind: ref.startsWith('note-folder:') ? 'note-folder' : 'linked-note', label: ref.slice(ref.indexOf(':') + 1), added: todayIso() });
     };
@@ -515,9 +515,11 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     // The rule goes with the note; copies a sync program made of it stay behind, and stay private.
     const from = sameName(`note:${fromRel}`);
     if (!isFolder && doc.items.some((x) => sameName(x.ref) === from)) {
-      const folder = path.posix.dirname(fromRel);
-      const names = await fs.readdir(safeResolve(archiveDir, 'memory', 'notes', folder)).catch(() => []);
-      items.push(...copiesLeft({ items, allow }, fromRel, names.map((name) => (folder === '.' ? name : `${folder}/${name}`))));
+      const root = safeResolve(archiveDir, 'memory', 'notes');
+      for (const folder of await onDisk(root, path.posix.dirname(fromRel))) {
+        const names = await fs.readdir(path.join(root, folder)).catch(() => []);
+        items.push(...copiesLeft({ items, allow }, fromRel, names.map((name) => (folder ? `${folder}/${name}` : name))));
+      }
     }
 
     items.sort((a, b) => a.ref.localeCompare(b.ref));

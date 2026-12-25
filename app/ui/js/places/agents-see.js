@@ -18,7 +18,7 @@ const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const small = text => text.normalize('NFC').toLowerCase(), low = ref => (isFiled(ref) ? small(ref) : ref); // é can be one sign or two
-const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
+const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) && /win/i.test(navigator.platform) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
 

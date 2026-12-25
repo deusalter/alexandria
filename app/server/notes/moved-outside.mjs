@@ -9,7 +9,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, withoutHidden } from './privacy.mjs';
-import { restOf, sameName } from './same-name.mjs';
+import { openedName, restOf, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -187,7 +187,7 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
   await withArchiveLock(archiveDir, 'privacy', async () => {
     const prints = await readPrints(archiveDir);
     if (!prints) return;
-    const now = (rel) => (sameName(rel) === sameName(from) ? to : isFolder && sameName(rel).startsWith(`${sameName(from)}/`) ? `${to}/${restOf(rel, from)}` : null);
+    const now = (rel) => (openedName(rel) === openedName(from) ? to : isFolder && openedName(rel).startsWith(`${openedName(from)}/`) ? `${to}/${restOf(rel, from)}` : null);
     const without = (list) => Object.fromEntries(Object.entries(list).filter(([rel]) => !now(rel)));
     const also = (list) => [...new Set([...list, ...list.map(now).filter(Boolean)])];
     await atomicWriteJson(safeResolve(archiveDir, ...CACHE), { files: without(prints.files), open: without(prints.open), seen: also(prints.seen), folders: also(prints.folders) });

@@ -16,7 +16,7 @@ const NAME = path.posix.basename(RULES_REL);
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:');
 const keyOf = (ref) => (isFiled(ref) ? sameName(ref) : ref);
-const openOf = (ref) => (isFiled(ref) ? ref.toLowerCase() : ref);
+const openOf = (ref) => (isFiled(ref) && /^(win32|darwin)$/.test(process.platform) ? ref.toLowerCase() : ref);
 const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
 const textOf = (x) => JSON.stringify(x);

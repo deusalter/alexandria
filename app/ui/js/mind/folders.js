@@ -393,14 +393,17 @@ export function column(P) {
   };
   draw();
 }
+const alike = s => s.normalize('NFC').toLowerCase(), // é can be one sign or two
+  within = (path, folder) => alike(path).startsWith(alike(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
 async function mayRead(P, allowAgents, all) {
   try {
-    const { folders } = await api('GET', '/api/notes/privacy'),
+    const { folders, notes } = await api('GET', '/api/notes/privacy'),
       inside = folders
-        .filter(f => f.folder.startsWith(P.folder + '/') && (allowAgents ? all && !f.allowAgents : f.allowAgents))
+        .filter(f => within(f.folder, P.folder) && (allowAgents ? all && !f.allowAgents : f.allowAgents))
         .sort((x, y) => x.folder.length - y.folder.length);
     await api('PUT', '/api/notes/privacy', { folders: [P.folder, ...inside.map(f => f.folder)].map(folder => ({ folder, allowAgents })) });
+    if (!allowAgents) for (const n of notes) if (n.allowAgents && within(n.path, P.folder)) await api('DELETE', '/api/privacy/exclusions?' + new URLSearchParams({ ref: n.ref, allow: '1' }));
     forget();
     await P.redrawColumn();
   } catch (e) {
@@ -415,7 +418,7 @@ const newFolder = P =>
 async function folderMenu(P, button) {
   const at = P.at,
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: at.folders.map(f => ({ folder: f.path, ...f })) })),
-    shut = folders.some(f => f.folder.startsWith(P.folder + '/') && !f.allowAgents);
+    shut = folders.some(f => within(f.folder, P.folder) && !f.allowAgents);
   if (!button.isConnected) return;
   openMenu(button, [
     {

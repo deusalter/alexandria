@@ -859,7 +859,7 @@ export async function importObsidianVault(
         : validatedChoices;
 
     const explicitAllowFolders = new Set(
-      effectiveChoices.filter((c) => c.allowAgents === true).map((c) => c.path)
+      effectiveChoices.filter((c) => c.allowAgents === true).map((c) => sameName(c.path))
     );
 
     // Clean up any abandoned `.alexandria/.epub-stage-*` directories left by a previously interrupted import
@@ -1124,7 +1124,7 @@ export async function importObsidianVault(
     const notesPrivacyToApply = notesPrivacyEntries.filter(
       (e) =>
         !e.allowAgents ||
-        (explicitAllowFolders.has(e.folder) && !existingExcludedRefs.has(sameName(`note-folder:${e.folder}`)))
+        (explicitAllowFolders.has(sameName(e.folder)) && !existingExcludedRefs.has(sameName(`note-folder:${e.folder}`)))
     );
 
     if (notesPrivacyToApply.length > 0) {

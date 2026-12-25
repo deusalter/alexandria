@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
@@ -60,8 +61,13 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const broughtByRestore = new Set((record.addedByRestore || []).map((x) => x.path));
   const inRecord = new Set(record.files.map((f) => f?.path));
 
-  const tracked = await collectTrackedArchiveFiles(base);
-  const live = tracked.filter((f) => isNote(f.path) && isPrivate(now, f.path));
+  // A day keeps every name in one spelling. A rule is asked by the one on the disk, where two notes can lie side by side.
+  const here = (await collectTrackedArchiveFiles(base)).filter((f) => isNote(f.path)).map((f) => {
+    const rel = path.relative(path.resolve(base), f.abs).split(path.sep).join('/');
+    return { ...f, rel, shut: isPrivate(now, rel) };
+  });
+  const live = here.filter((f) => f.shut);
+  const timesIn = (files) => files.reduce((all, f) => all.set(f?.path, (all.get(f?.path) || 0) + 1), new Map());
   let then = { items: [], allow: [] };
   let doubt = false;
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
@@ -83,14 +89,15 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     if (itemsNow.size === 0) return false;
     if ([...itemsNow].some((ref) => !itemsThen.has(ref) && !byRestore.has(ref))) return true;
     if ([...allowThen].some((ref) => !allowedByName.has(ref))) return true;
-    if (live.some((f) => !inRecord.has(f.path) && !broughtByRestore.has(f.path))) return true;
+    const [timesNow, timesThen] = [timesIn(here), timesIn(record.files)];
+    if (live.some((f) => timesNow.get(f.path) > (timesThen.get(f.path) || 0) && !broughtByRestore.has(f.path))) return true;
     // Moved into a private folder since, and no longer there.
     const since = new Set();
     for (const m of await readAllSnapshotManifests(base)) {
       if (!(m.at > record.at)) continue;
       for (const f of m.files) if (f && typeof f.path === 'string' && isNote(f.path)) since.add(f.path);
     }
-    return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && isPrivate(now, p));
+    return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && (isPrivate(now, p) || isPrivate(now, p.normalize('NFD'))));
   };
 
   let answer = null;
@@ -98,12 +105,12 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   for (const x of open) {
     if (!keep.has(x.path) && !x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
   }
-  const read = async (rel) => linesOf(await fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)));
+  const read = async (file) => linesOf(await fs.readFile(file).catch(() => Buffer.alloc(0)));
   const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
     if (keep.has(x.path)) continue;
     const thatDay = [...linesOf(x.buf)];
-    const today = x.existedBefore ? await read(x.path) : new Set();
+    const today = x.existedBefore ? await read(safeResolve(base, ...x.path.split('/'))) : new Set();
     const lines = thatDay.filter((l) => !today.has(l));
     if (lines.length > 0) opened.push({ path: x.path, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
@@ -111,16 +118,16 @@ export async function notesToKeepPrivate(base, record, comingBack) {
 
   // The private notes as they are now, whatever their kind. The open ones only tell the lines of a template.
   const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
-  const isOpenText = (f) => isNote(f.path) && !isPrivate(now, f.path) && /\.(md|markdown|txt)$/i.test(f.path);
-  const notes = comparePages ? [...live, ...tracked.filter(isOpenText)] : live;
+  const isOpenText = (f) => !f.shut && /\.(md|markdown|txt)$/i.test(f.path);
+  const notes = comparePages ? [...live, ...here.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
   const privateNotes = new Map(); // path -> its lines
   await eachAtOnce(notes, async (f) => {
-    const lines = await read(f.path);
-    if (isPrivate(now, f.path)) privateNotes.set(f.path, lines);
+    const lines = await read(f.abs), name = f.shut ? f.rel : f.path;
+    if (f.shut) privateNotes.set(name, lines);
     for (const line of lines) {
       if (!standsIn.has(line)) standsIn.set(line, []);
-      standsIn.get(line).push(f.path);
+      standsIn.get(line).push(name);
     }
   });
   const isLong = (l) => l.length >= LONG;

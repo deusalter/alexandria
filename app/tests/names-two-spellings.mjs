@@ -9,7 +9,7 @@ import path from 'node:path';
 import { startServer } from '../server/index.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
-import { getExclusions, matchExclusion } from '../server/memory/privacy.mjs';
+import { getExclusions, matchExclusion, setAllowance } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { filterPriorTurnsForPrivacy } from '../server/agents/threads.mjs';
 import { forgetRestoreRules, notesToKeepPrivate } from '../server/history/restore-privacy.mjs';
@@ -17,6 +17,7 @@ import { learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { evaluateAgentAccess, movedRules, readPrivacyDoc, setEntityAgentAccess, setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
 import { onDisk, openedName, sameName } from '../server/notes/same-name.mjs';
+import { restoreTrash, trashPath } from '../server/notes/store.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
 
 let failed = 0;
@@ -182,6 +183,23 @@ try {
       closeNoteIndex(dir); closeArchiveIndex(dir);
     });
 
+    await check(`files in ${name}: a folder in a private folder of a vault is opened as it was chosen`, async () => {
+      const { dir, may } = await plain(`${name}-vault-open`, {}, {}), vault = path.join(tmp, `${name}-from-open`);
+      for (const [rel, word] of [['Été/Plan.md', 'plan'], ['Été/Süd/Öl.md', 'oil']]) { const at = path.join(vault, file(rel)); await fs.mkdir(path.dirname(at), { recursive: true }); await fs.writeFile(at, LINE(word)); }
+      await importObsidianVault(dir, { vaultPath: vault, folders: [{ path: written('Été'), action: 'notes', allowAgents: false }, { path: written('Été/Süd'), action: 'notes', allowAgents: true }] });
+      const at = (await fs.readdir(path.join(dir, 'memory', 'notes'), { recursive: true })).map((x) => x.replaceAll('\\', '/')).filter((x) => x.endsWith('.md'));
+      assert.deepEqual((await Promise.all(at.map(may))).sort(), [false, true]);
+      closeNoteIndex(dir); closeArchiveIndex(dir);
+    });
+
+    await check(`files in ${name}: a day that is brought back is held against the words of the notes as they are here`, async () => {
+      const rest = ['cup', 'plan', 'oil', 'map'].map(LINE).join(''), items = [written('note:Café.md')];
+      const { dir } = await plain(`${name}-line`, { 'Draft.md': rest, [file('Café.md')]: LINE('bell') }, { items });
+      const back = [{ path: 'memory/notes/Draft.md', existedBefore: true, buf: Buffer.from(rest + LINE('bell')) }];
+      const then = { at: '2026-05-01T10:00:00Z', files: [{ path: 'privacy/exclusions.json', buf: Buffer.from(JSON.stringify({ items: items.map(rule) })) }, { path: one('memory/notes/Café.md') }, ...back] };
+      assert.deepEqual(await notesToKeepPrivate(dir, then, back), [back[0].path]);
+    });
+
     await check(`files in ${name}: a day that is brought back is asked by the same names`, async () => {
       const { dir, refs } = await plain(`${name}-back`, { 'Harbour.md': LINE('ship') }, { items: ['note:Café.md', 'note:Señal.md'].map(written) });
       const back = [{ path: `memory/notes/${file('Blé.md')}`, existedBefore: false, buf: Buffer.from(LINE('corn')) }];
@@ -215,6 +233,31 @@ try {
     await fs.rename(path.join(root, one('Été')), path.join(root, 'Summer'));
     await updatePrivacyForMove(dir, one('Été'), 'Summer', true);
     assert.deepEqual((await refs()).items, [one('note-folder:Été'), 'note-folder:Summer', one('note:Café.md'), 'note:Tavern.md'].sort());
+  });
+
+  if (beside) await check('of two side by side a day that is brought back asks about the one that is here', async () => {
+    const rest = ['cup', 'plan', 'oil', 'map'].map(LINE).join(''), items = ['note-folder:.'], allow = ['note-folder:Open', one('note:Café.md')];
+    const { dir } = await plain('side-line', { 'Open/Draft.md': rest, [two('Café.md')]: LINE('bell') }, { items, allow });
+    const back = [{ path: 'memory/notes/Open/Draft.md', existedBefore: true, buf: Buffer.from(rest + LINE('bell')) }], rules = { path: 'privacy/exclusions.json', buf: Buffer.from(JSON.stringify({ items: items.map(rule), allow: allow.map(rule) })) };
+    assert.deepEqual(await notesToKeepPrivate(dir, { at: '2026-05-01T10:00:00Z', files: [rules, { path: one('memory/notes/Café.md') }, ...back] }, back), [back[0].path]);
+  });
+
+  if (beside) await check('of two side by side a copy that a sync program left in the other folder stays private', async () => {
+    const copy = one('Été/Plan.sync-conflict-20260501-120000-ABCDEFG.md'), { dir, root, may } = await plain('side-copy', { [two('Été/Plan.md')]: LINE('plan'), [copy]: LINE('map') }, { items: [one('note:Été/Plan.md')] });
+    assert.equal(await may(copy), false);
+    await fs.rename(path.join(root, two('Été/Plan.md')), path.join(root, 'Tavern.md'));
+    await updatePrivacyForMove(dir, two('Été/Plan.md'), 'Tavern.md', false);
+    for (const rel of ['Tavern.md', copy]) assert.equal(await may(rel), false, rel);
+  });
+
+  if (beside) await check('of two side by side the one that comes out of the trash is as it went in, and the other as it is', async () => {
+    const [mine, other] = [two('Été/Plan.md'), one('Été/Plan.md')], { dir, refs, may } = await plain('side-trash', { [mine]: LINE('plan'), [other]: LINE('map') }, { items: [one('note-folder:Été')], allow: [`note:${other}`] });
+    const { trashed: { id } } = await trashPath(dir, two('Été'));
+    await setAllowance(dir, `note:${mine}`);
+    assert.deepEqual((await refs()).allow, [`note:${mine}`, `note:${other}`].sort(), 'each has a permission of its own');
+    await restoreTrash(dir, id);
+    assert.deepEqual([await may(mine), await may(other)], [false, true]);
+    closeNoteIndex(dir); closeArchiveIndex(dir);
   });
 
   if (beside) for (const [name, gone, stays] of [['one', one, two], ['two', two, one]]) await check(`of two side by side another program moves the one spelled in ${name}`, async () => {
