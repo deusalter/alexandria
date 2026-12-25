@@ -239,6 +239,7 @@ header.chapter-head {
 
 p.chapter-num {
   margin: 0 0 0.55em 0;
+  font-variant-numeric: lining-nums; /* a small old-style 11 reads as II */
   text-indent: 0;
   font-size: 0.85em;
   letter-spacing: 0.16em;
@@ -521,6 +522,7 @@ section.part-page {
 
 section.part-page p.part-num {
   text-indent: 0;
+  font-variant-numeric: lining-nums;
   font-size: 0.9em;
   letter-spacing: 0.18em;
   text-transform: uppercase;

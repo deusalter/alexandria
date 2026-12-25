@@ -154,6 +154,11 @@ await check('a long contents runs on to the next page, each chapter once and no 
   for (const p of listed) assert.ok(!/^part[ivx]+stretch\d$/.test(tight(p.at(-1))), 'a part is not left at the foot');
 });
 
+await check('a chapter number in the EPUB is not in the small figures that read as roman', async () => {
+  const css = new AdmZip((await exportManuscriptEpub(dir, novel.id)).buffer).readAsText('OEBPS/styles/book.css');
+  for (const rule of ['p.chapter-num {', 'section.part-page p.part-num {']) assert.match(css.slice(css.indexOf(rule)).split('}')[0], /font-variant-numeric: lining-nums/, rule);
+});
+
 await closePdfWorkers();
 await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 if (failed) process.exitCode = 1;
