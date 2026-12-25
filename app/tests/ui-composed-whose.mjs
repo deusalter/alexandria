@@ -3,7 +3,7 @@
 // out, also where the agent gave it the colour it lies on and said that it is not there. And a book's, yours and an agent's
 // can be told apart in a grey picture, by how the thing is drawn or by how its name is written. The ring around what you
 // have chosen lies over your notes too.
-import { createSampleEpub, startRealServer, twoBrowsers, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
 import { seedNotesGraphFixture } from './helpers/notes-graph-fixture.mjs';
 
 const SIZE = { width: 560, height: 360 };
@@ -155,7 +155,7 @@ try {
     'one.epub',
   );
   await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Harbour Datums', author: 'Arthur Venn', year: '1902' }), 'two.epub');
-  browser = await twoBrowsers();
+  browser = await launchBrowser();
   desk = await (await browser.newContext()).newPage();
   for (const name of Object.keys(HIDDEN)) {
     await runner.check(`${name}: what you have chosen stands out, whatever it wears`, () => standsOut(name));
