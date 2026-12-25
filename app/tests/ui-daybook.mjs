@@ -453,6 +453,29 @@ try {
     must(again.length === 1 && read(again[0]).includes('One. Two.'), 'your words went with the file');
   });
 
+  await runner.check('a day whose words begin with its date says it once; the heading is there when you write, and stays in the file', async () => {
+    const file = '---\nid: h-2024-05-04\ndate: 2024-05-04\ntitle: 2024-05-04\n---\n\n# 2024-05-04\n\nThe gate was open.\n';
+    put('2024-05-04.md', file);
+    await heard(m => m.id === 'h-2024-05-04');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+    await page.reload();
+    const words = page.locator('.db-text', { hasText: 'The gate was open.' }), heading = words.locator('h1, h2, h3');
+    await words.first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
+    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    const open = page.locator('.db-text', { has: page.locator('textarea') });
+    await open.waitFor();
+    must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
+    await page.keyboard.press('Escape');
+    must(read('2024-05-04.md') === file, 'the file was changed');
+    const told = await page.evaluate(async () => {
+      const { onlyDate } = await import('/ui/js/mind/daybook.js');
+      return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04'));
+    });
+    must(told.join() === 'true,true,true,true,true,false,false,false,false', told.join());
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

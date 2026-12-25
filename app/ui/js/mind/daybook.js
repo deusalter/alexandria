@@ -315,6 +315,13 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
+/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
+export function onlyDate(words, date) {
+  const [y, m, d] = date.split('-').map(Number), month = new Date(y, m - 1, d).toLocaleDateString('en', { month: 'long' }).toLowerCase();
+  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
+  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
+  return take(w => +w === y) && take(w => w === month || w === month.slice(0, 3) || +w === m) && take(w => +w === d) && !left.length;
+}
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
 /** Opens the note a day links to. */
@@ -360,17 +367,20 @@ function yours(P, m) {
       s.close();
       s.destroy();
     });
+    // What you pressed may stand lower now, under a heading that was not shown: it is still what you pressed.
+    const pressed = at ? [...still.children].findIndex(x => x.contains(at.target)) : -1, top = still.children[pressed]?.getBoundingClientRect().top;
     still.replaceWith(s.el);
+    const y = at && at.clientY + (s.el.children[pressed] ? s.el.children[pressed].getBoundingClientRect().top - top : 0);
     if (box >= 0) {
       const it = s.el.querySelectorAll('.md-box')[box];
       it?.focus({ preventScroll: true });
       return it?.click();
     }
     if (!at) return s.el.lastChild.click();
-    let under = document.elementFromPoint(at.clientX, at.clientY);
-    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
+    let under = document.elementFromPoint(at.clientX, y);
+    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
     (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }),
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: y }),
     );
   };
   // A box is ticked where it stands, open or not.
@@ -392,6 +402,9 @@ function yours(P, m) {
     e.preventDefault();
     open();
   });
+  // The date stands beside the day already. A heading that says it once more is there when you write.
+  const head = still.firstElementChild;
+  if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   return h('div', { class: 'db-text' }, titleOf(m), still);
 }
 /** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */
