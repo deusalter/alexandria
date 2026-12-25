@@ -141,6 +141,40 @@ try {
     await withArchiveLock(dir, 'privacy', async () => {});
     assert.ok(Date.now() - from < 2000, `${Date.now() - from} ms`);
   });
+
+  await check('of several programs that find such a lock only one has it at a time', async () => {
+    const { spawn, spawnSync } = await import('node:child_process');
+    const lock = new URL('../server/memory/lock.mjs', import.meta.url).href;
+    const { pid } = spawnSync(process.execPath, ['-e', '']);
+    // Each adds one to a number that it has read a moment before.
+    const work = `const { withArchiveLock } = await import(${JSON.stringify(lock)}); const fs = await import('node:fs/promises');
+      const [dir] = process.argv.slice(-1), at = dir + '/n'; process.stdout.write('.'); await new Promise((go) => process.stdin.once('data', go));
+      await withArchiveLock(dir, 'privacy', async () => { const n = Number(await fs.readFile(at, 'utf8')); await new Promise((r) => setTimeout(r, 25)); await fs.writeFile(at, String(n + 1)); }); process.exit(0);`;
+    const rounds = Array.from({ length: 6 }, async (_, i) => {
+      const dir = path.join(tmp, `locks-${i}`);
+      await fs.mkdir(path.join(dir, '.alexandria', 'locks'), { recursive: true });
+      await fs.writeFile(path.join(dir, '.alexandria', 'locks', 'privacy.lock'), `${pid}\n${Date.now()}\n`);
+      await fs.writeFile(path.join(dir, 'n'), '0');
+      const all = Array.from({ length: 3 }, () => spawn(process.execPath, ['--input-type=module', '-e', work, dir], { stdio: ['pipe', 'pipe', 'inherit'] }));
+      const ends = all.map((c) => new Promise((done) => c.once('exit', done)));
+      await Promise.all(all.map((c) => new Promise((ready) => c.stdout.once('data', ready))));
+      for (const c of all) c.stdin.write('go');
+      assert.deepEqual(await Promise.all(ends), [0, 0, 0]);
+      return Number(await fs.readFile(path.join(dir, 'n'), 'utf8'));
+    });
+    assert.deepEqual(await Promise.all(rounds), rounds.map(() => 3));
+  });
+
+  await check('a move that broke off is ended before the next one', async () => {
+    const dir = path.join(tmp, 'two-moves');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Letters'), at(dir, 'Family'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    await beginMove(dir, { from: 'Letters', to: 'Family', isDir: true, writes: [] });
+    await moveNoteOrFolder(dir, 'Quay.md', 'Harbour.md');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
+    closeAllNoteIndexes();
+  });
 } finally {
   closeAllNoteIndexes();
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});

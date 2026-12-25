@@ -48,7 +48,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
-import { beginMove, endMove } from './half-moved.mjs';
+import { beginMove, endMove, finishMove } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -1468,6 +1468,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const requestedTo = validateRelPath(toRaw);
 
   return enqueueWrite(archiveDir, async () => {
+    await finishMove(archiveDir); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);

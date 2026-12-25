@@ -13,6 +13,32 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** Whether the process that made this lock is gone. */
+async function isLeft(lockPath) {
+  const [stat, said] = await Promise.all([fs.stat(lockPath), fs.readFile(lockPath, 'utf8')]);
+  const age = Date.now() - stat.mtimeMs;
+  return age > STALE_LOCK_MS || (said ? processIsGone(Number.parseInt(said, 10)) : age > NAMELESS_LOCK_MS);
+}
+
+/** One at a time, and looked at once more: another may have taken it away already, and have made its own. */
+async function takeAway(lockPath) {
+  const turn = `${lockPath}.left`;
+  try {
+    await (await fs.open(turn, 'wx')).close();
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+    const since = Date.now() - (await fs.stat(turn).then((s) => s.mtimeMs, () => Date.now()));
+    if (since > NAMELESS_LOCK_MS) await fs.unlink(turn).catch(() => {}); // whoever took this turn stopped in it
+    await sleep(10);
+    return;
+  }
+  try {
+    if (await isLeft(lockPath)) await fs.unlink(lockPath);
+  } finally {
+    await fs.unlink(turn).catch(() => {});
+  }
+}
+
 async function acquireFileLock(lockPath, timeoutMs = LOCK_TIMEOUT_MS) {
   await ensureDir(path.dirname(lockPath));
   const deadline = Date.now() + timeoutMs;
@@ -42,10 +68,8 @@ async function acquireFileLock(lockPath, timeoutMs = LOCK_TIMEOUT_MS) {
 
       // Check for a stale lock left behind by a crashed process.
       try {
-        const [stat, said] = await Promise.all([fs.stat(lockPath), fs.readFile(lockPath, 'utf8')]);
-        const age = Date.now() - stat.mtimeMs;
-        if (age > STALE_LOCK_MS || (said ? processIsGone(Number.parseInt(said, 10)) : age > NAMELESS_LOCK_MS)) {
-          await fs.unlink(lockPath).catch(() => {});
+        if (await isLeft(lockPath)) {
+          await takeAway(lockPath);
           continue;
         }
       } catch (gone) {
