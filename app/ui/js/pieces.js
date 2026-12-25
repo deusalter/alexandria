@@ -21,6 +21,8 @@ export function announce(msg) {
     el.textContent = text;
   }
 }
+/** Whether what is said now is being gathered, to be heard together (inOneBreath). */
+export const breathing = () => Boolean(breath);
 /** Says first, and everything that is said until work is done, together and once it is: an answer, the page it opened,
     and what was arranged there. One after the other, only the last would be heard. Work that takes long is not waited for. */
 export async function inOneBreath(first, work) {
@@ -130,14 +132,19 @@ export function confMeter(c) {
   return h('div', { class: 'conf', style: { '--c': c } }, h('span', { class: 'bar' }, h('i')), h('span', { class: 'cn label' }, 'confidence ' + c.toFixed(2)));
 }
 
+let picked = null, pickedOf = null, pickedFor = null; // the choice you have just made something of, by its name, and how long it may take to be drawn
+/** Whether the keyboard is in no part of the page, only at its beginning. */
+export const nowhere = () => { const at = document.activeElement; return !at || at === document.body || at.id === 'main'; };
 /** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
+  const again = picked === name; // it is drawn again because you chose from it: the keyboard stays with it
   const label = (options.find(o => o[0] === chosen) || options[0])[1];
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
   const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, h('span', { class: 'sr-only' }, name + ': '), label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
   const root = h('span', { class: 'menu-word' }, button);
-  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => choose(id) })), { within: root, label: name });
+  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
+  if (again) requestAnimationFrame(() => { if (!button.isConnected || picked !== name) return; if (nowhere()) button.focus({ preventScroll: true }); if (chosen === pickedOf) picked = null; }); // once it shows what you chose, that is done
   button.addEventListener('click', open);
   button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;

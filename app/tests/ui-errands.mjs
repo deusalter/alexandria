@@ -12,6 +12,7 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { setErrandPartChars } from '../server/agents/errands.mjs';
 import { listProposedNotes, proposeNote, updateProposedNoteStatus } from '../server/memory/index.mjs';
 import { inkOn } from '../ui/js/mind/pile.js';
+import { marksOnWords } from './helpers/marks.mjs';
 import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -63,7 +64,7 @@ try {
   page.setDefaultNavigationTimeout(20_000);
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }, { id: 'codex', installed: true, version: '1' }, { id: 'antigravity', installed: false }] }));
-  const open = async hash => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
+  const open = async (hash, theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`); await page.waitForSelector('#main .page', { timeout: 20_000 }); };   // the whole app again, on a busy machine
   const said = () => page.locator('.ec').evaluateAll(all => all.map(x => x.querySelector('.ec-say').textContent));
   const chosen = () => page.locator('.ec.on .ec-say').textContent();
   const text = async sel => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
@@ -178,10 +179,11 @@ try {
     await page.getByRole('button', { name: 'Go on' }).click();
     await page.locator('.ec-acts').getByRole('button', { name: 'Take' }).waitFor();
     equal(await said(), ['The keeper put the lamp out on night 1.', 'The keeper put the lamp out on night 2.', 'The keeper put the lamp out on night 3.', 'It was the smugglers.'], 'The claims');
+    equal(await page.locator('.eo-spoken').textContent(), 'Claude Code answered.', 'What is said when it is there');
     equal((await errandsNow())[0].calls.made, 6, 'Calls: three, and three more');
   });
 
-  await check('each claim opens its passage; one without a passage says so and cannot be taken', async () => {
+  await check('each claim opens its passage; one without a passage cannot be taken', async () => {
     await page.locator('.leaf .lf-words', { hasText: 'On night 1 the lamp was put out by the keeper’s own hand' }).waitFor();
     ok(await page.locator('.eo .threads path').count() === 1, 'No thread runs from the claim to its words');
     equal(await page.evaluate(() => { const c = document.querySelector('.ec.on .ec-say'); return document.getElementById(c.getAttribute('aria-describedby')).textContent; }), 'Rests on The Harbour, chapters 1 and 2. Passage 1 of 2, The Harbour, Night 1.', 'What the claim says of its passages');
@@ -196,7 +198,7 @@ try {
     await page.locator('.leaf .lf-words', { hasText: 'On night 2' }).waitFor();
     equal(await page.evaluate(() => location.hash), `#errands/${id}?claim=c2`, 'Its address');
     await page.locator('.ec-say', { hasText: 'smugglers' }).click();
-    equal(await page.locator('.ec.on .ec-none').innerText(), 'No passage', 'What stands under it');
+    ok(!(await page.locator('.ec.on').innerText()).includes('passage'), 'Nothing is said of a passage that is not there');
     equal(await page.locator('.ec.on .ec-acts .mbt').allInnerTexts(), ['Leave'], 'What can be done');
     await key('k');
     await key('x'); // the next key was heard, so the one before it was too
@@ -211,6 +213,13 @@ try {
     const [claim, room] = await page.evaluate(() => ['.ec.on .ec-say', '.eo-said'].map(x => document.querySelector(x).getBoundingClientRect()).map(x => [x.top, x.bottom]));
     ok(claim[0] >= room[0] && claim[1] <= room[1], `It lies at ${claim}, the page shows ${room}`);
     await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
+  await check('in every theme the marks before the chosen claim keep clear of its words', async () => {
+    const marks = await marksOnWords(theme => open(`#errands/${id}?claim=c4`, theme), page, '.ec.on .ec-say.mk-agent');
+    await open(`#errands/${id}?claim=c4`);
+    await page.locator('.ec.on', { hasText: 'smugglers' }).waitFor();
+    equal(marks, [], 'Marks that reach the words');
   });
 
   await check('a claim you take stands signed in the margin of the book, and one step takes it back', async () => {
@@ -398,12 +407,14 @@ try {
   });
 
   await check('its looks lie in the same order when they come at the second try', async () => {
-    let refused = 0;
-    await page.route('**/css/errands.css', r => (refused++ ? r.continue() : r.abort()));
-    await open('#errands/' + id).catch(() => {});
+    let down = true; // as long as it is, the place says so: it is asked for again by itself (js/shell.js)
+    await page.route('**/css/errands.css', r => (down ? r.abort() : r.continue()));
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#errands/${id}`);
     await page.locator('#main .err').waitFor();
     await page.evaluate(() => { location.hash = '#library'; });
     await page.locator('#main .page').waitFor();
+    down = false;
     await page.evaluate(x => { location.hash = '#errands/' + x; }, id);
     await page.locator('.eo-q').waitFor();
     equal(await page.locator('link[rel=stylesheet]').evaluateAll(all => all.map(x => x.getAttribute('href')).filter(x => /css.(errands|two|search|mind).css/.test(x))), ['css/mind.css', 'css/errands.css', 'css/two.css', 'css/search.css'], 'Their order');

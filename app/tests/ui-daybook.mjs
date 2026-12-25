@@ -96,6 +96,60 @@ try {
     must((await page.locator('.db-day[data-id="h-2025-03-05"] .sheet').count()) === 0, 'a letter you were sent can be written on');
   });
 
+  await runner.check('what you take out of today while its file is being made does not come back', async () => {
+    let go, asked;
+    const until = new Promise(r => (go = r)),
+      there = new Promise(r => (asked = r));
+    await page.route('**/api/memory', async r => (r.request().method() === 'POST' && (asked(), await until), r.continue()));
+    const closes = () => page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.locator('.today .db-write').click();
+    await page.keyboard.type('Never mind.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    must(!(await closes()), 'the window may close, and the words come back');
+    go();
+    for (let i = 0; i < 80 && !newest().length; i++) await new Promise(r => setTimeout(r, 100));
+    await file(newest()[0], t => !t.includes('Never mind.'));
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory');
+    fs.unlinkSync(path.join(yours, newest()[0]));
+    for (let i = 0; i < 100 && (await call('GET', '/api/corpus.json')).body.memories.some(m => !/^2025/.test(m.date)); i++) await new Promise(r => setTimeout(r, 100));
+    await at();
+  });
+
+  await runner.check('what you take back on a day while it is on its way goes after it when the window closes', async () => {
+    let written, answer;
+    const there = new Promise(r => (written = r)),
+      answered = new Promise(r => (answer = r)),
+      sent = [];
+    await page.route('**/api/memory/h-2025-03-04', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      sent.push(r.request().postDataJSON().body);
+      if (sent.length > 1) return r.continue();
+      const res = await r.fetch();
+      written();
+      await answered;
+      await r.fulfill({ response: res });
+    });
+    await page.locator('.db-day[data-id="h-2025-03-04"] .sheet p', { hasText: 'The ferry did not run.' }).click();
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' Ghost.');
+    await there;
+    for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
+    await page.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    for (let i = 0; i < 40 && sent.length < 2; i++) await new Promise(r => setTimeout(r, 50));
+    must(sent.length === 2 && sent[0].includes('Ghost') && !sent[1].includes('Ghost'), 'it closes, and the words you took back are in the file: ' + JSON.stringify(sent));
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    answer();
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/memory/h-2025-03-04');
+    await file('2025-03-04-the-estuary.md', t => t === HEAD + BODY);
+    await at();
+  });
+
   await runner.check('the first words of today make its file, and it goes on in the same one', async () => {
     await page.waitForFunction(() => document.querySelectorAll('.fe i').length === 3); // a line for each day with words, and none for today yet
     let fail = 1;
@@ -275,14 +329,17 @@ try {
     const [edit, del] = await page.locator('.db-note').first().locator('.live-note-act').evaluateAll(all => all.map(e => e.getBoundingClientRect()).map(r => [r.left, r.right]));
     must(del[0] - edit[1] >= 10, `Edit and Delete stand ${del[0] - edit[1]} apart`);
     // However long the name of the book is, they stay beside its first line.
-    const [name, act, two] = await page.locator('.db-note').first().evaluate(row => {
-      const from = row.querySelector('.db-from'), was = from.textContent;
-      from.textContent = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
-      const line = from.getClientRects()[0], it = row.querySelector('.live-note-act').getBoundingClientRect(), high = from.offsetHeight > parseFloat(getComputedStyle(from).lineHeight) * 1.5;
-      from.textContent = was;
-      return [[line.top, line.right], [it.top, it.left], high];
-    });
-    must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
+    const long = 'The Life and Strange Surprizing Adventures of Robinson Crusoe, of York, Mariner, Who Lived Eight and Twenty Years All Alone in an Un-inhabited Island · I Go to Sea';
+    for (const called of [long, long.replace(/ /g, '_')]) {
+      const [name, act, two] = await page.locator('.db-note').first().evaluate((row, called) => {
+        const from = row.querySelector('.db-from'), was = from.textContent, words = document.createRange();
+        from.textContent = called; words.selectNodeContents(from);
+        const lines = [...words.getClientRects()], it = row.querySelector('.live-note-act').getBoundingClientRect();
+        from.textContent = was;
+        return [[lines[0].top, Math.max(...lines.map(r => r.right))], [it.top, it.left], lines.length > 1];
+      }, called);
+      must(two && act[1] > name[1] && Math.abs(act[0] - name[0]) < 12, `beside a long name: ${JSON.stringify([name, act, two])}`);
+    }
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
@@ -394,6 +451,54 @@ try {
     must((await call('PUT', '/api/memory/h-2024-03-02', { body: 'One. Two.\n', was: 'One.\n', beside: '2024-03-02' })).status === 200, 'refused');
     const again = fs.readdirSync(yours).filter(n => n.startsWith('2024-03-02'));
     must(again.length === 1 && read(again[0]).includes('One. Two.'), 'your words went with the file');
+  });
+
+  await runner.check('a day whose words begin with its date says it once; the heading is there when you write, and stays in the file', async () => {
+    const file = '---\nid: h-2024-05-04\ndate: 2024-05-04\ntitle: 2024-05-04\n---\n\n# 2024-05-04\n\nThe gate was open.\n';
+    put('2024-05-04.md', file);
+    await heard(m => m.id === 'h-2024-05-04');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+    await page.reload();
+    const words = page.locator('.db-text', { hasText: 'The gate was open.' }), heading = words.locator('h1, h2, h3');
+    await words.first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
+    must(await words.locator('p').first().evaluate(p => Math.abs(p.getBoundingClientRect().top - p.closest('.db-text').getBoundingClientRect().top) < 1), 'its first words stand lower than those of other days');
+    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    const open = page.locator('.db-text', { has: page.locator('textarea') });
+    await open.waitFor();
+    must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
+    await page.keyboard.press('Escape');
+    must(read('2024-05-04.md') === file, 'the file was changed');
+    // Moved in from Obsidian it is called what its heading says. Between two paragraphs, and at the foot of the window, it is what you pressed that opens.
+    const many = Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of the third.`);
+    put('2024-05-03.md', `---\nid: h-2024-05-03\ndate: 2024-05-03\ntitle: Friday 3 May 2024\n---\n\n# Friday 3 May 2024\n\n${many.join('\n\n')}\n`);
+    await heard(m => m.id === 'h-2024-05-03');
+    for (const [what, where] of [['between two', 'gap'], ['at the foot', 'foot']]) {
+      await page.reload();
+      const day = page.locator('.db-text', { hasText: 'Line 2 of the third.' }), line = n => day.locator('p', { hasText: `Line ${n} of the third.` });
+      await line(2).waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      must(!(await day.innerText()).includes('May'), 'it says its date twice: ' + (await day.innerText()).slice(0, 80));
+      if (where === 'gap') {
+        await line(2).scrollIntoViewIfNeeded();
+        const a = await line(2).boundingBox(), b = await line(3).boundingBox();
+        await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
+      } else {
+        await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
+        const a = await line(2).boundingBox();
+        await page.mouse.click(a.x + 40, a.y + 6);
+      }
+      const box = page.locator('.db-text textarea');
+      await box.waitFor();
+      must(/^Line [23] of the third\.$/.test(await box.inputValue()), what + ': ' + JSON.stringify(await box.inputValue()));
+      await page.keyboard.press('Escape');
+    }
+    const told = await page.evaluate(async () => {
+      const { onlyDate } = await import('/ui/js/mind/daybook.js');
+      return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));
+    });
+    must(told.join() === 'true,true,true,true,true,false,false,false,false,true,false', told.join());
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

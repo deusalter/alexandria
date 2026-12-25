@@ -72,7 +72,8 @@ try {
   });
   await check('every key in it is a key, and does what it says', () => {
     const keys = read('ui/js/everywhere.js') + read('ui/js/commands.js') + read('ui/js/places/reader.js') + read('ui/studio/keys.js'); const said = [...all.matchAll(/`([^`]+)`/g)].map((m) => m[1]); assert.ok(said.length > 25);
-    const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]); for (const k of new Set(said)) assert.ok(known.includes(k) || /^(Alt )?[1-7]$/.test(k), `${k} is no key`);
+    const known = [...keys.matchAll(/'([^'\n]*)'/g)].flatMap((m) => [m[1], ...m[1].split(' ')]), reader = [.../^  reader: .*$/m.exec(keys)[0].matchAll(/\['([^']*)'/g)].flatMap((m) => m[1].split(' ')); // the Reader's letters are keys with Alt too
+    for (const k of new Set(said)) assert.ok(known.includes(k) || /^(Alt )?[1-6]$/.test(k) || /^Alt [A-Z]$/.test(k) && reader.includes(k.slice(4)), `${k} is no key`);
   });
   await check('on a Mac every key in it is a key too, and is written as a Mac has it', async () => {
     const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator'); Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { platform: 'MacIntel' } });
