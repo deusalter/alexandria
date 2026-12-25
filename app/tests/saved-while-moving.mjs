@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { beginArchiveMutation, endArchiveMutation, getActiveArchiveIndex } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { closeNoteIndex, enqueueArchiveOp, openNoteIndex, syncNoteIndex, walkNotesRoot } from '../server/notes/index-db.mjs';
+import { closeNoteIndex, enqueueArchiveOp, ensureNoteIndexReady, openNoteIndex, syncNoteIndex, walkNotesRoot } from '../server/notes/index-db.mjs';
 import { createNote, getNote, moveNoteOrFolder, saveNote, trashPath } from '../server/notes/store.mjs';
 
 let failed = 0;
@@ -200,11 +200,56 @@ try {
     assert.deepEqual(await sorted(), await onDisk());
   });
 
+  await check('a big folder that is renamed only in its capitals stands there once, whoever does it', async () => {
+    const folders = async () => (await openNoteIndex(alone)).prepare('SELECT path FROM folders ORDER BY path').all().map((r) => r.path).filter((p) => /^fifth$/i.test(p));
+    await moveNoteOrFolder(alone, 'Fifth', 'fifth'); // 300 notes
+    assert.deepEqual(await sorted(), await onDisk());
+    assert.deepEqual(await folders(), ['fifth']);
+    await fs.rename(place('fifth'), place('Fifth')); // another program
+    await syncNoteIndex(alone);
+    assert.deepEqual(await sorted(), await onDisk());
+    assert.deepEqual(await folders(), ['Fifth']);
+    await Promise.all(Array.from({ length: 180 }, (_, i) => fs.rm(place('Fifth', `Page ${i + 100}.md`)))); // fewer: no worker
+    await syncNoteIndex(alone);
+    await moveNoteOrFolder(alone, 'Fifth', 'fifth');
+    assert.deepEqual(await sorted(), await onDisk());
+    await moveNoteOrFolder(alone, 'fifth', 'Fifth');
+    assert.deepEqual(await folders(), ['Fifth']);
+  });
+
+  await check('a big folder that is renamed while many notes come: what leads there follows', async () => {
+    await fs.mkdir(place('Harbour'), { recursive: true });
+    await Promise.all(Array.from({ length: 250 }, (_, i) => fs.writeFile(place('Harbour', `Boat ${i}.md`), `# Boat ${i}\n`)));
+    await Promise.all(Array.from({ length: 300 }, (_, i) => fs.writeFile(place('Many', `Crew ${i}.md`), `To [[Boat ${i % 250}]].\n`)));
+    await syncNoteIndex(alone);
+    const move = moveNoteOrFolder(alone, 'Harbour', 'Port');
+    await fs.mkdir(place('Seventh'), { recursive: true });
+    await Promise.all(Array.from({ length: 300 }, (_, i) => fs.writeFile(place('Seventh', `Late ${i}.md`), `To [[Boat ${i % 250}]].\n`)));
+    await Promise.all([move, syncNoteIndex(alone)]);
+    await syncNoteIndex(alone);
+    const there = (await openNoteIndex(alone)).prepare("SELECT resolved_path FROM links WHERE target_path_raw LIKE '%Boat %'").all().map((r) => r.resolved_path);
+    assert.equal(there.length, 600);
+    assert.deepEqual(there.filter((p) => !p?.startsWith('Port/')), []);
+    assert.deepEqual(await sorted(), await onDisk());
+  });
+
+  await check('who waits for a look goes on when the index is closed meanwhile', async () => {
+    await bring('Eighth');
+    const { db } = await ensureNoteIndexReady(alone);
+    assert.ok(db);
+    const waits = [ensureNoteIndexReady(alone, { upToDate: true }), moveNoteOrFolder(alone, 'Old/Leaf 6.md', 'Old/Leaf 66.md')].map((x) => x.catch(() => null));
+    await new Promise((go) => setTimeout(go, 40));
+    await closeNoteIndex(alone);
+    await Promise.race([Promise.all(waits), new Promise((_, no) => setTimeout(no, 20_000, new Error('it still waits')))]);
+    await syncNoteIndex(alone);
+    assert.deepEqual(await sorted(), await onDisk());
+  });
+
   await check('a folder can be moved while a note in it is being read', async () => {
     const open = await fs.open(place('Fifth', 'Page 1.md'));
     setTimeout(() => open.close(), 1200);
     await moveNoteOrFolder(alone, 'Fifth', 'Sixth');
-    assert.equal((await fs.readdir(place('Sixth'))).length, 300);
+    assert.equal((await fs.readdir(place('Sixth'))).length, 120);
   });
 } finally {
   await closeNoteIndex(alone);

@@ -383,11 +383,10 @@ function triggerWatcherSync(archiveDir, key, entry, files = null) {
   })()
     .catch(() => {})
     .finally(() => {
-      const c = dbCache.get(key);
-      if (!c || c !== entry) return;
-      c.bgSync = null;
-      if (c.watchDirty) {
-        c.watchDirty = false;
+      entry.bgSync = null; // also when the index was closed meanwhile: somebody may be waiting for this
+      if (dbCache.get(key) !== entry) return;
+      if (entry.watchDirty) {
+        entry.watchDirty = false;
         triggerWatcherSync(archiveDir, key, entry);
       }
     });
@@ -1238,9 +1237,11 @@ export async function readMany(archiveDir, turn) {
   const lookup = lookupOf([...staying, ...parsed]);
 
   const root = notesRootDir(archiveDir);
-  const onDisk = (rel) => {
+  const onDisk = (rel, known) => {
     try {
-      return fs.lstatSync(safeResolve(root, rel));
+      const at = safeResolve(root, rel);
+      const st = fs.lstatSync(at);
+      return known || isCalled(fs.realpathSync.native(at), rel) ? st : null;
     } catch {
       return null;
     }
@@ -1252,7 +1253,7 @@ export async function readMany(archiveDir, turn) {
     const now = rowOf.get(rel);
     const was = existing.get(rel);
     if (now?.mtime_ms === was?.mtimeMs && now?.size === was?.size) {
-      const st = onDisk(rel);
+      const st = onDisk(rel, rec);
       if (rec ? st && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st) return true;
     }
     left.resolvedPaths.push(rel);
@@ -1311,6 +1312,7 @@ async function readApart(archiveDir, inLine) {
     worker.on('exit', () => {
       gone = true;
       apart.delete(one);
+      for (const other of apart) other.meanwhile.push({ all: true }); // one that reads beside the line does not know what this one wrote in it
       ends();
       resolve(result);
     });
@@ -1403,6 +1405,9 @@ async function parseAll(files, readers) {
   return parsed.filter(Boolean);
 }
 
+/** Whether the file or folder found there has exactly this name: Windows and macOS find `Town` under `town` too. */
+const isCalled = (real, rel) => real.split(path.sep).join('/').endsWith('/' + rel);
+
 async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
   const inLine = alreadyQueued ? async (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
   const db = await openNoteIndex(archiveDir);
@@ -1423,13 +1428,18 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
 
   const root = notesRootDir(archiveDir);
   const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
+  const onDisk = async (rel, known) => {
+    const at = safeResolve(root, rel);
+    const st = await fsp.lstat(at).catch(() => null);
+    return st && (known || isCalled(await fsp.realpath(at).catch(() => ''), rel)) ? st : null;
+  };
   /** What the app wrote, moved or removed since the look is in the index already, and stays as it is there. */
-  const isStill = async (path, rec) => {
-    const now = rowOf(path);
-    const was = existing.get(path);
+  const isStill = async (rel, rec) => {
+    const now = rowOf(rel);
+    const was = existing.get(rel);
     if (now?.mtime_ms !== was?.mtimeMs || now?.size !== was?.size) return false;
     if (gen === getArchiveWriteGen(archiveDir)) return true;
-    const st = await fsp.lstat(safeResolve(root, path)).catch(() => null);
+    const st = await onDisk(rel, rec);
     return rec ? Boolean(st) && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st;
   };
   const all = existing.size === 0 ? parsed.length || 1 : TAKEN_AT_ONCE;
@@ -1449,11 +1459,11 @@ async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
     for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
   }
 
-  const onDisk = new Set(folders);
+  const seen = new Set(folders);
   const done = await inLine(async () => {
     const entry = indexOf(archiveDir);
     if (entry.db !== db) return false;
-    const isFolder = async (p) => gen === getArchiveWriteGen(archiveDir) ? onDisk.has(p) : Boolean((await fsp.lstat(safeResolve(root, p)).catch(() => null))?.isDirectory());
+    const isFolder = async (p) => gen === getArchiveWriteGen(archiveDir) ? seen.has(p) : Boolean((await onDisk(p))?.isDirectory());
     const came = [];
     const went = [];
     for (const p of foldersCame) if (await isFolder(p)) came.push(p);
