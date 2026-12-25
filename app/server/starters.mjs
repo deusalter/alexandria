@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importEpubBuffer } from './epub.mjs';
-import { atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
+import { readJsonIfExists } from './fs-atomic.mjs';
 import { httpError } from './http.mjs';
 
 const DEV_SHELF = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'starter-library');
@@ -79,9 +79,6 @@ async function add(archiveDir, name) {
   if (!Object.hasOwn(all, file)) throw httpError(404, 'There is no such book here.');
   const have = (await added(archiveDir)).get(file);
   if (have) return { work: await readJsonIfExists(path.join(archiveDir, 'books', have, 'meta.json'), null), texts: [] };
-  const { work, texts } = await importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file);
-  const metaPath = path.join(archiveDir, 'books', work.id, 'meta.json');
-  const meta = { ...await readJsonIfExists(metaPath, {}), ...all[file], starter: file };
-  await atomicWriteJson(metaPath, meta);
-  return { work: meta, texts };
+  // The corrections are written with the book, so that one is never there without them, whenever the app is closed.
+  return importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file, { onBeforeWrite: (meta) => { Object.assign(meta, all[file], { starter: file }); } });
 }

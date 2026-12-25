@@ -24,14 +24,22 @@ await check('one is added with its corrections, and says so', async () => {
   const meta = JSON.parse(await fs.readFile(path.join(dir, 'books', body.work.id, 'meta.json'), 'utf8')); assert.equal(meta.spineColor, '#D0AE45');
   assert.equal((await get('/api/starters')).body.books.find((b) => b.name === 'phaedrus').workId, body.work.id);
 });
+await check('it is never there without its corrections, whenever the app is closed', async () => {
+  let done = false; const seen = new Set(), coming = add('urn-burial').finally(() => { done = true; });
+  while (!done) {
+    for (const d of await fs.readdir(path.join(dir, 'books'))) { const m = await fs.readFile(path.join(dir, 'books', d, 'meta.json'), 'utf8').then(JSON.parse, () => null); if (m) seen.add(m.starter || 'without'); }
+    await new Promise(setImmediate);
+  }
+  assert.equal((await coming).body.work.starter, 'urn-burial.epub'); assert.ok(!seen.has('without'), 'it stood there without them for a while');
+});
 await check('asking twice, even at once, adds it once', async () => {
   const two = await Promise.all([add('heart-of-darkness'), add('heart-of-darkness')]); assert.equal(two[0].body.work.id, two[1].body.work.id); await add('phaedrus');
-  assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 2);
+  assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 3);
 });
 await check('one that came another way, as the desktop app adds them, is known too', async () => {
   const { work } = await importEpubBuffer(dir, await fs.readFile(new URL('../starter-library/walden.epub', import.meta.url)), 'my copy.epub');
   assert.equal((await get('/api/starters')).body.books.find((b) => b.name === 'walden').workId, work.id); assert.equal((await add('walden')).body.work.id, work.id);
-  assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 3);
+  assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 4);
 });
 await check('only these ten can be asked for', async () => { for (const n of ['nobody', '..%2F..%2Fpackage', 'library', '__proto__', 'constructor']) { const { status } = await add(n); assert.ok(status === 404 || status === 400, `${n}: ${status}`); } });
 

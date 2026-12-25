@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // An empty archive: the Library offers the guide, ten classics in outline, and your own books and writing beside them.
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -51,6 +54,26 @@ try {
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);
+  });
+  await runner.check('Add all goes on after the window was closed, once and at the next start only', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-the-rest-')); let one = null, asked = 0;
+    // A window of its own, as after closing the app: nothing is kept in the browser. answers: how many of the ten the server is let answer, then what becomes of the next.
+    const start = async (answers, then, hash = '#library') => {
+      one = await startRealServer({ archiveDir: dir }); asked = 0;
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } }), window = await context.newPage(); await authenticateContext(context, one); window.on('pageerror', (e) => pageErrors.push(e.message));
+      await window.route('**/api/starters/*', (r) => (asked++ < answers ? r.continue() : then(r)));
+      await window.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`); return window;
+    };
+    const close = async (window) => { await window.context().close(); await one.stop(); one = null; }, there = async () => (await fs.readdir(path.join(dir, 'books'))).length;
+    try {
+      let window = await start(2, () => {}); await ten(window); await window.getByRole('button', { name: 'Add all' }).click();
+      await waitForCondition(() => asked === 3, 'it does not come to the third', 30000); await close(window); ok(await there() === 2, `${await there()} are there`);
+      window = await start(1, (r) => r.abort(), '#graph'); await waitForCondition(async () => /^7 not added\./.test(await window.locator('#toast').innerText()), 'it does not go on, or does not say what is missing', 30000); ok(asked === 2 && await there() === 3, `asked ${asked} times, ${await there()} are there`);
+      await window.evaluate(() => { location.hash = '#library/classics'; }); await ten(window); ok(await window.locator('.shelf .offered').count() === 8, 'the missing ones are not offered'); // seven and the guide
+      ok(await window.getByRole('button', { name: 'Add the rest' }).getAttribute('aria-disabled') === 'false', 'they cannot be added by hand'); await close(window);
+      window = await start(Infinity, null); await waitForCondition(async () => await window.locator('.shelf [role=option]').count() === 10, 'the rest is not on the shelf', 60000); ok(asked === 7 && await there() === 10, `asked ${asked} times, ${await there()} are there`); await close(window);
+      window = await start(Infinity, null); await window.waitForSelector('.shelf [role=option]'); await window.waitForLoadState('networkidle'); ok(asked === 0, 'it asks for them again'); await close(window);
+    } finally { if (one) await one.stop(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }); }
   });
   await runner.check('those words are the book\'s own', async () => {
     const get = async (at) => (await fetch(srv.baseUrl + at, { headers: srv.headers })).json(), { workId } = (await get('/api/starters')).books.find((b) => b.title === 'The Divine Comedy');

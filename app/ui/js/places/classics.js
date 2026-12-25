@@ -16,6 +16,7 @@ import { currentTheme, slot } from '../themes.js';
 const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
 const adding = new Set(); // their names; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
+const COMING = 'ten.coming'; // remembered: the names of those you asked for that have not come yet
 let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
 
@@ -26,19 +27,35 @@ async function add(books) {
   const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
   if (!wanted.length) return;
   wanted.forEach(b => adding.add(b.name));
+  store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
   if (changed) changed();
   tell(wanted, `Adding ${what}.`);
   let failed = 0, why = '';
-  for (const b of wanted) {
-    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) { failed++; why = e.message; adding.delete(b.name); }
+  for (const [i, b] of wanted.entries()) {
+    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) {
+      why = e.message;
+      if (!e.status) { failed += wanted.length - i; break; } // nobody answered: the archive is closing, and the rest comes when it is open again
+      failed++; adding.delete(b.name);
+    }
+    store.change(COMING, old => old.filter(name => name !== b.name));
     if (changed) changed();
   }
   if (failed < wanted.length) try { await refresh(); } catch (e) { toast(e.message); }
   wanted.forEach(b => adding.delete(b.name));
   if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
   if (changed) { changed(); if (!failed) tell(wanted, `${what} added to your books.`); }
-  else if (state.route.surface === 'library') redraw();
+  else if (state.route.surface === 'library') redraw({ waits: true }); // you may be writing there
   else if (!failed) toast(`${wanted.length} added to your books.`);
+}
+/** Those that had not come when the window closed come now. */
+export async function goOnWithTheTen() {
+  const names = store.get(COMING, []);
+  if (!names.length) return;
+  try {
+    const { books } = await api('GET', '/api/starters'), left = books.filter(b => names.includes(b.name) && !b.workId);
+    store.change(COMING, old => old.filter(name => left.some(b => b.name === name)));
+    await add(left);
+  } catch { /* they are asked for again at the next start */ }
 }
 
 /** For a theme that cannot draw a book in outline: ten covers standing on a line. */
