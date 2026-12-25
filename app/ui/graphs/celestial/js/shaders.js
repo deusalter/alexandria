@@ -30,8 +30,14 @@ export const STAR_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
 uniform float uTime, uDeco, uEpoch, uZoomF, uGain, uTheme, uGlyph, uDpr, uFocusOn, uStarThin;
+uniform float uBack;   // above 0: somebody looks back (../../came.js), and this many of uEpoch make a day
 uniform vec3 uProv[5]; uniform float uCG[48];
 out vec2 vUv; out vec3 vCol; out float vR, vQ, vType, vSpike, vLight, vSeed, vReal;
+#ifdef MADE
+MADE_TOOLS
+out vec2 vMade;   // how much of it is there, and how much light it gives
+flat out float vWhose;   // 0 a book's, 1 yours, more an agent's
+#endif
 void main(){
   int id = gl_InstanceID;
   ivec2 tc = ivec2(id % uTexW, id / uTexW);
@@ -41,8 +47,19 @@ void main(){
   vec3 pr = projP(P.xyz);
   float mag = At.x;
   float r = 3.5 * pow(0.68, mag - 1.0) * uZoomF * uDpr;
+#ifdef MADE
+  // an agent's composition (../../composed.js): the star is painted in its colour, or gives that light
+  int who = id; vec2 here = pr.xy / (0.5 * uVP.y); vec3 madeFar = P.xyz, madeColour = vec3(0.9, 0.0, 0.0);
+  float madeBright = clamp((6.0 - mag) / 5.0, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0, madeRays = mag < 2.5 ? 0.8 : (mag < 3.5 ? 0.35 : 0.0);
+  MADE_STAR
+  if (uFocusOn > 0.5 && focus > 0.97){ madeSeen = 1.0; madeSize = max(madeSize, 1.0); }   // what you have chosen is there, whatever the agent thinks of it
+  r *= madeSize;
+#endif
   float lit = smoothstep(0.55, 0.8, focus);
   r *= mix(1.0, 1.45, lit);
+  // a star that comes is a nova for part of a day, and what came last shines a little longer
+  float nova = 0.0, old = uEpoch - P.w;
+  if (uBack > 0.0){ nova = smoothstep(0.0, 0.5, old) * (1.0 - smoothstep(0.6, uBack, old)); r *= 1.0 + 1.5 * nova + 0.18 * (1.0 - smoothstep(uBack, 1.7 * uBack, old)); }
   float energy = min(1.0, r * r / (0.85 * uDpr * uDpr));
   r = max(r, 0.85 * uDpr);
   float vis = visTheta(pr.z) * clamp(uEpoch - P.w + 0.05, 0.0, 1.0);
@@ -58,7 +75,14 @@ void main(){
   float inten = uTheme > 0.5 ? 1.0 : (0.55 + 0.75 * pow((6.0 - mag) / 5.0, 2.0));
   float faintThin = mix(1.0, uStarThin, smoothstep(3.2, 5.2, mag));
   float provI = mod(At.y + 0.25, 8.0); int clI = int((At.y + 0.25) / 8.0);
-  vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit) * uGain;
+  vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit + (uTheme > 0.5 ? 0.0 : 1.1 * nova)) * uGain;
+#ifdef MADE
+  vSpike = uDeco * madeRays; vLight = 0.0;
+  vWhose = floor(provI);
+  vQ = Q = r * max(vSpike > 0.02 ? 7.5 : (uGlyph > 0.0 || r > 2.0 * uDpr ? 2.8 : 1.6), madeLight > 0.02 ? 3.0 + 1.6 * madeLight : 1.6) + 1.5 * uDpr;
+  vCol = f_light(madeColour) * (1.0 + 0.35 * lit);
+  vMade = vec2(min(1.0, energy * 1.25) * faintThin * uCG[clI] * vis * dim * madeSeen, madeLight * tw);
+#endif
   if (vis <= 0.001) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = toClip(pr.xy + aCorner * Q);
 }`;
@@ -67,6 +91,9 @@ export const STAR_FS = HEAD + `
 in vec2 vUv; in vec3 vCol; in float vR, vQ, vType, vSpike, vLight, vSeed, vReal;
 uniform float uGlyph, uDpr;
 out vec4 o;
+#ifdef MADE
+in vec2 vMade; flat in float vWhose;
+#endif
 float ring(float d, float rad, float w){ return clamp(w * 0.5 - abs(d - rad) + 0.5, 0.0, 1.0); }
 void main(){
   vec2 p = vUv * vQ;                     // device px from the star's centre
@@ -98,6 +125,28 @@ void main(){
     float dotp = 1.0 - smoothstep(0.26, 0.36, length(cell));
     mark *= mix(1.0, 0.25 + 0.75 * dotp, gs);
   }
+#ifdef MADE
+  // An agent may give all of them one colour. Whose it is can be seen without: its own are open, and yours are circled with a pen.
+  float wide = smoothstep(2.0 * uDpr, 3.2 * uDpr, R);
+  if (vWhose > 1.5) mark *= 1.0 - wide * clamp(R * 0.56 - d + 0.5, 0.0, 1.0);
+  else if (vWhose > 0.5) {
+    float t = fract(atan(p.y, p.x) / 6.2831853 + 0.38);
+    mark = max(mark, wide * ring(d, R * (1.75 + 0.3 * t), lw * 1.1 * smoothstep(0.0, 0.25, t) * (1.0 - smoothstep(0.7, 1.0, t))));
+  }
+  {
+    float x = d / (R * 1.5), end = 1.0 - smoothstep(0.7, 1.0, d / vQ), rays = 0.0, lamp = vMade.y;
+    float halo = (0.30 * exp(-x * x) + 0.16 * R * R / (R * R + d * d)) * end;
+    if (vSpike > 0.02) {
+      vec2 q = abs(p); float L = R * mix(3.5, 7.0, vSpike);
+      float s1 = max(0.0, 1.0 - q.x / L) * exp(-q.y / (0.55 * uDpr)), s2 = max(0.0, 1.0 - q.y / L) * exp(-q.x / (0.55 * uDpr));
+      rays = 0.75 * min(1.0, vSpike * 1.4) * (s1 * s1 + s2 * s2) * end;
+    }
+    float there = max(mark, rays * (1.0 - min(lamp, 1.0))) * vMade.x;
+    vec3 c = vCol * (there * (1.0 + 1.4 * lamp) + (halo * lamp + rays * min(lamp, 1.0)) * vMade.x);
+    if (there < 1e-3 && max(c.r, max(c.g, c.b)) < 1e-4) discard;
+    o = vec4(c, there); return;
+  }
+#endif
   vec3 c;
   if (vLight < 0.5) {
     float x = d / (R * 1.7);
@@ -132,11 +181,15 @@ export const EDGE_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aTS;          // t along the edge, side −1|+1
 layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aInfo;        // kind, provenance, confidence, flags (1 constellation, 2 bridge, 4 between constellations)
+layout(location=3) in float aCame;       // while somebody looks back, when it came itself
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
 uniform float uZoomF, uDpr, uEpoch, uTheme, uFocusOn, uCon, uAster, uInfer, uBridge, uTime, uDeco, uZoomL, uSeg, uHotGain, uKindOn, uMetT, uThin;
 uniform ivec2 uMet; uniform float uCG[48]; uniform float uKG[12];
 uniform vec3 uProvE[5]; uniform vec3 uConCol, uBridgeCol;
 out float vAcross, vHalf, vT, vLen, vStyle, vConf, vGlint, vTh, vMet; out vec3 vColor; flat out int vKind;
+#ifdef MADE
+uniform vec4 uTie[6]; flat out vec4 vTie;   // what an agent composed for them: those that draw a figure, those between two, the others; then the same for what an agent supposed
+#endif
 vec3 slerpP(vec3 a, vec3 b, float om, float t){
   if (om < 1e-4) return normalize(mix(a, b, t));
   return (sin((1.0 - t) * om) * a + sin(t * om) * b) / sin(om);
@@ -161,16 +214,6 @@ void main(){
   float chord = length(b2.xy - a2.xy);
   // stop short of the star discs (the atlas convention)
   float ga = (starR(ma) + 2.5 * uDpr), gb = (starR(mb) + 2.5 * uDpr);
-  float t0 = clamp(ga / max(chord, 1e-3), 0.0, 0.45), t1 = 1.0 - clamp(gb / max(chord, 1e-3), 0.0, 0.45);
-  float t = mix(t0, t1, aTS.x);
-  float dt = 0.002;
-  vec3 p = projP(slerpP(PA.xyz, PB.xyz, om, t));
-  vec3 q = projP(slerpP(PA.xyz, PB.xyz, om, min(t + dt, 1.0)));
-  vec3 q0 = projP(slerpP(PA.xyz, PB.xyz, om, max(t - dt, 0.0)));
-  vec2 tan2 = q.xy - q0.xy; float tl = length(tan2);
-  vec2 n = tl > 1e-6 ? vec2(-tan2.y, tan2.x) / tl : vec2(0.0, 1.0);
-  float stp = (t1 - t0) / uSeg;
-  float thN = max(projP(slerpP(PA.xyz, PB.xyz, om, min(t + stp, 1.0))).z, projP(slerpP(PA.xyz, PB.xyz, om, max(t - stp, 0.0))).z);
   float focusBoth = min(fa, fb);
   float hot = uFocusOn * smoothstep(0.62, 0.78, focusBoth) * uHotGain;
   float cls = con ? uCon : (bridge ? uBridge : (dotted ? uInfer : uAster));
@@ -182,17 +225,31 @@ void main(){
   else if (!con && !bridge) cls *= 1.0 - smoothstep(0.35, 0.9, chord / uVP.y);
   // in a crowded constellation the relations between two faint stars wait for the telescope: no haze at the opera glass
   if (!con && !bridge) cls *= uThin * mix(1.0, smoothstep(2.8, 4.0, uZoomL), step(3.5, min(ma, mb)));
-  float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
-  w *= mix(1.0, 1.35, hot);
-  if (bridge) w *= mix(0.35, 1.6, t);
-  float vis = visTheta(p.z) * clamp(uEpoch - max(PA.w, PB.w) + 0.05, 0.0, 1.0);
   float recede = mix(1.0, mix(0.08, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
   float alpha = max(cls * recede, hot * 0.95);
   alpha *= mix(cg * (con ? 1.0 : uKG[kind]), 1.0, step(0.05, hot));
   if (met) alpha = max(alpha, 1.0);
-  alpha *= vis;
+  // what cannot be seen is left out before its curve is worked out
+  if (alpha <= 0.002 || chord < ga + gb) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float t0 = clamp(ga / max(chord, 1e-3), 0.0, 0.45), t1 = 1.0 - clamp(gb / max(chord, 1e-3), 0.0, 0.45);
+  float t = mix(t0, t1, aTS.x);
+  float dt = 0.002;
+  vec3 p = projP(slerpP(PA.xyz, PB.xyz, om, t));
+  vec3 q = projP(slerpP(PA.xyz, PB.xyz, om, min(t + dt, 1.0)));
+  vec3 q0 = projP(slerpP(PA.xyz, PB.xyz, om, max(t - dt, 0.0)));
+  vec2 tan2 = q.xy - q0.xy; float tl = length(tan2);
+  vec2 n = tl > 1e-6 ? vec2(-tan2.y, tan2.x) / tl : vec2(0.0, 1.0);
+  float stp = (t1 - t0) / uSeg;
+  float thN = max(projP(slerpP(PA.xyz, PB.xyz, om, min(t + stp, 1.0))).z, projP(slerpP(PA.xyz, PB.xyz, om, max(t - stp, 0.0))).z);
+  float w = (con ? 1.25 : (bridge ? 1.5 : (dotted ? 1.15 : 0.85))) * uDpr;
+  w *= mix(1.0, 1.35, hot);
+  if (bridge) w *= mix(0.35, 1.6, t);
+  alpha *= visTheta(p.z) * clamp(uEpoch - max(aCame, max(PA.w, PB.w)) + 0.05, 0.0, 1.0);
   vec3 col = con ? uConCol : (bridge ? uBridgeCol : uProvE[int(aInfo.y + 0.5)]);
   if (!con && !bridge && !dotted) col *= 0.75;
+#ifdef MADE
+  col = vec3(1.0); vTie = uTie[(con ? 0 : (bridge ? 1 : 2)) + (aInfo.y > 1.5 || aInfo.z < 0.999 ? 3 : 0)];
+#endif
   float fade = min(1.0, w / uDpr);
   w = max(w, uDpr);
   float halfW = 0.5 * w;
@@ -205,7 +262,7 @@ void main(){
   vMet = met ? 1.0 : 0.0;
   vKind = int(mix(-1.0, float(kind), step(0.02, styled)));
   vColor = col * alpha * fade * (vKind >= 0 && con ? mix(1.0, 1.2, styled) : 1.0);
-  if (alpha <= 0.002 || chord < ga + gb) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (alpha <= 0.002) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   gl_Position = toClip(pp);
 }`;
 
@@ -213,6 +270,9 @@ export const EDGE_FS = HEAD + `
 in float vAcross, vHalf, vT, vLen, vStyle, vConf, vGlint, vTh, vMet; in vec3 vColor; flat in int vKind;
 uniform float uDpr, uTime, uDeco, uTheme, uThetaMax, uScale, uK, uKindOn, uMetT; uniform vec2 uVP, uOff;
 out vec4 o;
+#ifdef MADE
+flat in vec4 vTie;
+#endif
 float ln(float d, float w){ return clamp(w * 0.5 - abs(d) + 0.5, 0.0, 1.0); }
 // each relation kind has its own engraved line (data); widths in device px, s in css px along the arc
 float kindLine(int k, float acr, float s){
@@ -273,6 +333,9 @@ void main(){
     c = vColor * (core * trail * 3.5 + a * 0.35 * step(s, head));
   }
   if (max(c.r, max(c.g, c.b)) < 1e-5) discard;
+#ifdef MADE
+  float there = min(c.r, 1.0) * vTie.a; o = vec4(vTie.rgb * there, there); return;
+#endif
   o = vec4(c, 1.0);
 }`;
 
@@ -303,10 +366,16 @@ void main(){
 export const LINE_FS = HEAD + `
 in float vAcross, vHalf, vDash, vS, vTh; in vec3 vColor; out vec4 o;
 uniform float uThetaMax, uScale, uK; uniform vec2 uVP, uOff;
+#ifdef MADE
+uniform vec4 uChart;
+#endif
 void main(){
   float rr = length(gl_FragCoord.xy - 0.5 * uVP - uOff) / uScale;
   float rMax = mix(uThetaMax, tan(min(uThetaMax, 1.42)), uK);
   float a = clamp(vHalf + 0.5 - abs(vAcross), 0.0, 1.0) * (1.0 - smoothstep(uThetaMax - 0.03, uThetaMax, vTh)) * (1.0 - smoothstep(rMax * 0.985, rMax, rr));
+#ifdef MADE
+  a *= min(vColor.r, 1.0) * uChart.a; o = vec4(uChart.rgb * a, a); return;
+#endif
   o = vec4(vColor * a, 1.0);
 }`;
 
@@ -319,6 +388,9 @@ layout(location=3) in vec3 aE2;
 layout(location=4) in vec4 aTile;        // atlas offset (uv), atlas scale (uv), cluster index
 layout(location=5) in float aIdx;
 out vec2 vTex; out vec2 vLocal; out float vVis; flat out int vC;
+#ifdef MADE
+out vec3 vFar;
+#endif
 void main(){
   vec3 t = aUV.x * aE1 + aUV.y * aE2;
   float a = length(t);
@@ -327,6 +399,9 @@ void main(){
   vTex = aTile.xy + (aUV * 0.5 + 0.5) * aTile.zw;
   vLocal = aUV;
   vVis = visTheta(pr.z);
+#ifdef MADE
+  vFar = w;
+#endif
   vC = int(aIdx + 0.5);
   gl_Position = toClip(pr.xy);
 }`;
@@ -336,6 +411,10 @@ uniform sampler2D uField; uniform vec2 uFieldTexel;
 uniform float uFig, uTheme, uZoomL, uDpr, uFocusC, uFocusOn, uEpochF; uniform vec4 uCl[48]; uniform int uMode; uniform vec3 uAgentInk[3];
 uniform vec3 uInk, uWash[8];
 out vec4 o;
+#ifdef MADE
+uniform vec2 uVP; in vec3 vFar;
+MADE_TOOLS
+#endif
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -381,6 +460,20 @@ void main(){
   float ink = clamp(outline * 1.0 + (form * 0.5 + hat * 0.38) * mix(0.25, 1.0, detail), 0.0, 1.3);
   float focusK = uFocusOn > 0.5 ? (vC == int(uFocusC + 0.5) ? 1.25 : 0.45) : 1.0;
   vec4 cl = uCl[vC];   // since, agent figure alpha, agent index, arrangement gain
+#ifdef MADE
+  {
+    // an agent's composition (../../composed.js): its ink on the engraver's lines, and its wash under them
+    int who = (textureSize(uFacts, 0).y - 1) * 512 + vC; vec2 here = (gl_FragCoord.xy - 0.5 * uVP) / (0.5 * uVP.y); vec3 madeFar = normalize(vFar);
+    vec3 madeColour = vec3(0.7, 0.0, 0.0), madeWash = vec3(-1.0, 0.0, 0.0); float madeSeen = 0.5, madeFill = 0.3, madeHeart = smoothstep(0.5, 1.7, F);
+    MADE_FIGURE
+    if (madeWash.x < 0.0) madeWash = madeColour;
+    float there = min(1.0, sqrt(uFig) * vVis * focusK * cl.w * (uMode == 1 ? cl.y : 1.0 - cl.y) * smoothstep(-0.1, 0.7, uEpochF - cl.x) * 1.05);
+    float body = smoothstep(0.42, 0.62, F) * min(1.0, 0.80 + 0.35 * vn(vLocal * 22.0) - 0.15 * vn(vLocal * 70.0)) * madeFill * mix(1.0, 0.4, detail) * there;
+    float lines = min(ink, 1.0) * madeSeen * mix(1.0, 0.7, detail) * there;
+    if (body + lines < 2e-3) discard;
+    o = vec4(f_light(madeWash) * body * (1.0 - lines) + f_light(madeColour) * lines, body * (1.0 - lines) + lines); return;
+  }
+#endif
   vec3 c;
   if (uMode == 1) {
     vec3 ai = uAgentInk[int(cl.z + 0.5)];
@@ -544,6 +637,10 @@ uniform float uFolio, uAstrolabe, uAurora, uDepth;
 uniform int uOne;   // always 1 (../../programs.js)
 uniform vec3 uPaper, uRimInk, uRimCol, uPlateTint, uSkyA, uSkyB, uMilkCol;
 uniform mat3 uViewT; uniform float uScaleD, uK, uDome; uniform vec3 uZen, uHN, uHE;
+#ifdef MADE
+uniform float uStereo; uniform vec4 uChart;
+MADE_TOOLS
+#endif
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -595,6 +692,23 @@ void main(){
     ground = (1.0 - smoothstep(-fwa, fwa, a2)) * uDome;
     horizon = (1.0 - smoothstep(0.6, 1.6, abs(alt) / max(fwidth(alt), 1e-5))) * uDome;
   }
+#ifdef MADE
+  {
+    // an agent's composition (../../composed.js): its sky, with what is painted laid over it and what shines added to it
+    vec2 here = px / (0.5 * uVP.y); float madeEdge = min(d / max(uPlateR, 1.0), 4.0), madeOutside = 1.0 - inPlate;
+    float madeStarry = (1.0 - exp(-dens * 1.8)) * min(1.0, uMilky * 1.2) * inPlate;
+    vec2 qq = vec2(q.x * uMirror, q.y) / uScaleD; float rr = length(qq), th = mix(mix(rr, 2.0 * atan(rr / 1.23746552), uStereo), atan(rr), uK);
+    vec3 madeFar = uViewT * (rr > 1e-6 ? vec3(qq / rr * sin(th), cos(th)) : vec3(0.0, 0.0, 1.0)), madeColour = vec3(0.2, 0.0, 0.0);
+    MADE_SKY
+    vec4 over = texture(uScene, vUv);
+    vec3 c = f_light(madeColour) * (1.0 - min(over.a, 1.0)) + over.rgb + texture(uBloom, vUv).rgb * uBloomAmt;
+    c = f_screen(f_knee(c, 0.3, 0.35, 1.0));
+    c = mix(c, f_screen(uChart.rgb), min(rim, 1.0) * 0.85 * uChart.a);
+    if (uScope > 0.0) { float e = smoothstep(uScopeR, uScopeR + 40.0 * uDpr, length(px - uOff)); c *= mix(1.0, 0.12, e * uScope); c = mix(c, f_screen(uChart.rgb), lineAt(length(px - uOff), uScopeR, 1.2 * uDpr) * 0.55 * uScope); }
+    if (uDome > 0.001) { c *= 1.0 - 0.8 * ground; c = mix(c, f_screen(uChart.rgb), horizon * 0.55); }
+    o = vec4(c + (ign(gl_FragCoord.xy) - 0.5) / 255.0, 1.0); return;
+  }
+#endif
   vec3 col;
   if (uTheme < 0.5) {
     // deep night

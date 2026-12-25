@@ -46,7 +46,7 @@ export async function comesBackIn(...names) {
     const lanes = {
       'Books and Settings': [['A book’s details', `#library/${works[0]}/details`], ['The classics', '#library/classics'], ['Reader', (app, n) => app.go(`#reader/${works[n % 3]}`)], ['Settings', '#settings'], ['Settings, archive', '#settings/archive'], ['Settings, keys', '#settings/keys']],
       'Writing': [['Studio', `#studio/${ms}`], ['Export', `#export/${ms}`], ['Questions', `#questions/${ms}`], ['Sources', '#sources'], ['Your draft', '#bring-in'], ['Earlier days', '#days'], ['Discoveries', '#discovery']],
-      'Notes, Ask and Search': [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['Agents’ memory', '#agent-memory'], ['The morning page', '#morning'],
+      'Notes, Ask and Search': [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['The morning page', '#morning'],
         ['Ask', async ({ page }) => { await page.keyboard.press('@'); await page.locator('.dlg').first().waitFor(); await page.keyboard.press('Escape'); }],
         ['Search', async (app) => { await app.page.keyboard.press('/'); await app.page.waitForFunction(() => document.activeElement?.matches('input')); await app.page.keyboard.type('sea'); await app.quiet('Search', drawn); await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape'); }]],
       'The Graph and every theme': [
@@ -55,7 +55,10 @@ export async function comesBackIn(...names) {
     };
     const searched = names.includes('Searches') && runner.check('what you searched for all day does not pile up', async () => {
       const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json();
-      const { blocks } = await get('/api/texts/' + (await get('/api/corpus.json')).works[0].anchorTexts[0]);
+      let first; // a new archive is still being read at the start: its first book is there before its chapters are
+      for (const end = Date.now() + 30000; !(first = (await get('/api/corpus.json')).works[0]?.anchorTexts?.[0]) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(first, 'the first book never had a chapter');
+      const { blocks } = await get('/api/texts/' + first);
       const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
       assert.ok(words.length >= 200, `${words.length} words to search for`);
       const app = await openWatched(browser, srv, { named: false });

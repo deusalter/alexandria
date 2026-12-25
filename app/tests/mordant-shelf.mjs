@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Where the books stand on Mordant's shelf, for no books, a few, a row, a case and a case that scrolls.
-import { plan, layGrid, linesOf, beside, standAt } from '../ui/js/shelf-plan.js';
+import { plan, layGrid, linesIn, linesOf, beside, standAt } from '../ui/js/shelf-plan.js';
 import { createRunner } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (c, m) => { if (!c) throw new Error(m); };
@@ -39,11 +39,12 @@ await runner.check('a shelf or a grid that scrolls has whole rows in its window,
   for (const make of [plan, cells, low]) for (const n of [150, 500]) for (const [W, H, u] of [[960, 370, 1], [1176, 450, 1], [1800, 640, 1.167], [2400, 900, 1.5]]) for (const sets of [1, 9]) {
     const books = shelf(n), caseH = H + 90 * u, groups = Array.from({ length: sets }, (_, g) => ({ name: sets > 1 ? 'G' + g : '', ids: books.filter((_, i) => i % sets === g).map((b) => b.id) }));
     const p = make({ books, groups, W, H, caseH, u, chosen: 'w0', measure }), at = `${make.name || 'grid'}, ${n} books at ${W}, ${sets} groups`; if (!p.scrolls) continue;
-    ok(Math.abs(p.shown * p.rowH - caseH) < .01, `${at}: ${p.shown} rows of ${p.rowH} in ${caseH}`); ok(p.over <= Math.max(0, p.rowH - p.growth - Math.max(...p.rows[0].books.map((b) => b.h))) + .01, `${at}: at the top the last row is cut`);
+    ok(Math.abs(p.shown * p.rowH - caseH) < p.shown / 64 + .01 && Number.isInteger(p.rowH * 64), `${at}: ${p.shown} rows of ${p.rowH} in ${caseH}`); ok(p.over <= Math.max(0, p.rowH - p.growth - Math.max(...p.rows[0].books.map((b) => b.h))) + .01, `${at}: at the top the last row is cut`);
     let s = 0; for (const i of [0, p.shown, p.rows.length - 1, 3, p.rows.length >> 1, 1, 0]) {
       const to = standAt(p, i, s); if (to != null) s = to; const first = s ? (s - p.over) / p.rowH : 0;
       ok(Math.abs(first - Math.round(first)) < .001, `${at}: stands at row ${first}`); ok(i >= first - .001 && i < first + p.shown, `${at}: row ${i} is not in sight`); ok(standAt(p, i, s) === null, `${at}: moves again for the same book`);
     }
+    const last = p.rows.length - 1; ok(standAt(p, last, standAt(p, last, 0) - 1.9) === null, `${at}: a window of whole pixels stops short of the last row, and that counts as out of sight`);
   }
 });
 await runner.check('the last of several rows does not stand on the line below it, while there is room', () => {
@@ -76,10 +77,14 @@ await runner.check('group names never run into each other', () => {
   const groups = Array.from({ length: 26 }, (_, i) => ({ name: 'A long name ' + i, ids: ['w' + i] })), p = lay(26, { groups });
   for (const r of p.rows) r.names.forEach((n, i) => { if (i) ok(n.x >= r.names[i - 1].x + measure(r.names[i - 1].name, 13), n.name); });
 });
+await runner.check('a name takes a new line only where it may break, and a part without such a place is broken at the edge', () => {
+  const parts = (...long) => { let at = 0; return long.map((n) => { const part = Array.from({ length: n }, (_, i) => [at + i * 10, at + i * 10 + 10]); at += n * 10 + 5; return part; }); }; // letters of 10, and 5 between two parts
+  for (const [long, room, want] of [[[3], 30, 1], [[3], 29, 2], [[3, 3], 65, 1], [[3, 3], 64, 2], [[3, 3, 3], 65, 2], [[3, 12], 40, 4], [[12, 1], 50, 3], [[1, 1, 1, 1], 10, 4], [[2], 5, 2]]) ok(linesIn(parts(...long), room) === want, `${long} in ${room}: ${linesIn(parts(...long), room)}, not ${want}`);
+});
 await runner.check('in a grid a long name stands over its own books: not over the edge, not in the next one, and no book moves for it', () => {
-  const nameWide = (t) => measure(t, 15), long = 'Natural things, and weather', short = 'A';
+  const nameWide = (t) => measure(t, 15), long = 'Natural things, and weather', short = 'A', partsOf = (t) => { let i = 0; return t.split(' ').map((word) => { const part = [...word].map((_, k) => [nameWide(t.slice(0, i + k)), nameWide(t.slice(0, i + k + 1))]); i += word.length + 1; return part; }); };
   for (const [least, most] of [[136, 720], [260, 1184]]) for (const [W, H, u] of [[560, 300, 1], [836, 370, 1], [1176, 450, 1], [1800, 640, 1.167]]) for (const n of [4, 11, 40, 200]) for (const each of [1, 2, 5]) {
-    const books = shelf(n), made = (name) => { const groups = Array.from({ length: Math.ceil(n / each) }, (_, g) => ({ name: name + g, ids: books.slice(g * each, g * each + each).map((b) => b.id) })); return layGrid({ books, groups, W, H, caseH: H + 90 * u, u, least, most, across: 12, down: 8, tall: (w) => w * .62 + 66, nameWide }); };
+    const books = shelf(n), made = (name) => { const groups = Array.from({ length: Math.ceil(n / each) }, (_, g) => ({ name: name + g, ids: books.slice(g * each, g * each + each).map((b) => b.id) })); return layGrid({ books, groups, W, H, caseH: H + 90 * u, u, least, most, across: 12, down: 8, tall: (w) => w * .62 + 66, partsOf }); };
     const p = made(long), at = `${n} books, ${each} to a group, at ${W}`; ok(all(p).map((b) => b.id).join() === books.map((b) => b.id).join(), at + ': the books are not all there, in their order'); ok(p.rows.every((r, i) => i === p.rows.length - 1 || r.books.length === p.rows[0].books.length), at + ': an empty place in a row');
     ok(p.rows.flatMap((r) => r.names).length === Math.ceil(n / each), at + ': a name is missing'); ok(p.scrolls || p.rows.length * p.rowH + p.over <= H + 98 * u + .5, `${at}: ${p.rows.length} rows of ${p.rowH.toFixed()}, and it does not scroll`);
     for (const r of p.rows) r.names.forEach((x, i) => { const end = x.x + (x.w || nameWide(x.name)), next = r.names[i + 1]; ok(end <= W + 10 * u + .5 && (!next || end < next.x), `${at}: “${x.name}” ends at ${end.toFixed()}`); ok(!x.w || x.y + 40 * u <= p.growth, at + ': two lines have no room'); ok(x.name.split(' ').every((w) => nameWide(w) <= (x.w || Infinity)), `${at}: a word is wider than ${x.w}`); });

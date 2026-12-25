@@ -22,7 +22,7 @@ function kelvin(k) {
   return [r, g, b].map(v => clamp(v, 0, 255));
 }
 function afterglow(iso, day) {
-  const today = (kit.A.meta && kit.A.meta.today) || new Date().toISOString().slice(0, 10);
+  const today = (kit.A.meta && kit.A.meta.today) || new Date().toLocaleDateString('sv');
   const yrs = iso ? (Date.parse(today) - Date.parse(iso)) / 3.15576e10 : 8;
   const y = clamp(isNaN(yrs) ? 0.5 : yrs / 16, 0, 1);
   const [r, g, b] = kelvin(4200 - y * 2900);
@@ -88,7 +88,6 @@ kit.registerTheme({
     reader: 'Desk',
     studio: 'Desk',
     'human-memory': 'Exposure',
-    'agent-memory': 'Borrowed',
     discovery: 'Rays',
     graph: 'Night',
   },
@@ -225,7 +224,7 @@ kit.registerTheme({
     },
   },
 
-  /* Presentation-only pass: blackbody date temperatures & agent-memory plate hue */
+  /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
     if (ctx.surface === 'reader') {

@@ -24,7 +24,7 @@ try {
     runner.check('F1 puts it on the shelf, opens it at the chapter about the place you are in, and takes you back', async () => {
       const p = await open(srv, '#discovery'); await p.waitForTimeout(400); await p.keyboard.press('F1'); await at(p, chapter(8)); await p.waitForSelector('.page.reader .blk'); assert.ok((await api(srv, 'GET', '/api/starters')).guide.workId);
       await p.keyboard.press('F1'); await at(p, /^#discovery/, 'not back');
-      for (const [place, n] of [['#human-memory', 6], ['#settings/look', 12], ['#settings/archive', 13], ['#graph', 8]]) { await p.evaluate((h) => { location.hash = h; }, place); await p.waitForTimeout(500); await p.keyboard.press('F1'); await at(p, chapter(n), `${place} opens another chapter`); await p.keyboard.press('F1'); await at(p, new RegExp('^' + place), 'not back at ' + place); }
+      for (const [place, n] of [['#human-memory', 6], ['#settings/look', 11], ['#settings/archive', 12], ['#graph', 8]]) { await p.evaluate((h) => { location.hash = h; }, place); await p.waitForTimeout(500); await p.keyboard.press('F1'); await at(p, chapter(n), `${place} opens another chapter`); await p.keyboard.press('F1'); await at(p, new RegExp('^' + place), 'not back at ' + place); }
       await p.context().close();
     }),
     runner.check('from the middle of a sentence, a search or a question it opens as well, and nothing of them is lost', async () => {
@@ -47,7 +47,7 @@ try {
   });
 
   await runner.check('a picture above has its room before it comes: the chapter you go to stays where it is', async () => {
-    const p = await open(srv, '#reader/t-the-guide-13', { init: () => { window.tops = []; const look = () => { const x = [...document.querySelectorAll('.page.reader .text-head')].find((e) => /Where it is kept/.test(e.textContent)); if (x) window.tops.push(Math.round(x.getBoundingClientRect().top)); requestAnimationFrame(look); }; look(); } });
+    const p = await open(srv, '#reader/t-the-guide-12', { init: () => { window.tops = []; const look = () => { const x = [...document.querySelectorAll('.page.reader .text-head')].find((e) => /Where it is kept/.test(e.textContent)); if (x) window.tops.push(Math.round(x.getBoundingClientRect().top)); requestAnimationFrame(look); }; look(); } });
     await p.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth)); await p.waitForTimeout(500); const tops = await p.evaluate(() => window.tops); assert.ok(tops.length > 5 && Math.max(...tops) - Math.min(...tops) < 80, 'it moved: ' + [...new Set(tops)].join()); await p.context().close();
   });
 
@@ -63,6 +63,12 @@ try {
     for (const [key, label] of [['Alt C', '⌃⌘ C'], ['Ctrl Alt M', '⌘ ⌥ M'], ['Alt V', '⌃⌘ V'], ['Ctrl E', '⌘ E']]) assert.deepEqual(seen.find(([x]) => x === key), [key, `"${label}"`, 0, true], key); assert.ok(seen.every(([x, label]) => label || !/Alt|Ctrl/.test(x)), 'a key of a PC is left: ' + JSON.stringify(seen));
     const quote = 'Alt C opens'; await mac.evaluate((q) => { const el = [...document.querySelectorAll('.page.reader .blk')].find((x) => x._text.startsWith(q)), after = [...el.childNodes].find((n) => n.nodeType === 3 && n.data.includes('opens')), r = document.createRange(); el.scrollIntoView({ block: 'center' }); r.setStart(el, 0); r.setEnd(after, after.data.indexOf('opens') + 5); getSelection().removeAllRanges(); getSelection().addRange(r); }, quote);
     await mac.keyboard.press('m'); await mac.waitForSelector('.page.reader mark.hl .key'); await waitForCondition(() => fs.existsSync(path.join(own.archiveDir, 'notes', work.id + '.jsonl')), 'the mark is not kept'); const kept = JSON.parse(fs.readFileSync(path.join(own.archiveDir, 'notes', work.id + '.jsonl'), 'utf8').trim().split('\n')[0]); assert.equal(kept.quote, quote); assert.equal(kept.start, 0); assert.equal(kept.end, quote.length); await mac.context().close();
+  });
+
+  await runner.check('on a Mac the sentence you choose is said with the keys of a Mac', async () => {
+    const own = await server(); await api(own, 'POST', '/api/guide'); const mac = await open(own, '#reader/t-the-guide-3', { init: "Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })" }); await mac.waitForSelector('.page.reader .key'); let said = '';
+    for (let i = 0; i < 12 && !/screen reader/.test(said); i++) { const was = said; await mac.keyboard.press('j'); await waitForCondition(async () => { said = await mac.evaluate(() => document.getElementById('say').textContent); return said && said !== was; }, 'nothing is said after ' + was, 8000); }
+    assert.equal(said, 'If a screen reader keeps the letters for itself, ⌃⌘ J, ⌃⌘ K, ⌃⌘ M and ⌃⌘ N do the same.'); await mac.context().close();
   });
 
   await runner.check('after the app itself is new the guide is new too: your bookmark and your place go along with the words', async () => {

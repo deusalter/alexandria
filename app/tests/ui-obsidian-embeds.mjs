@@ -298,7 +298,7 @@ try {
 
   await runner.check('what is shown and where its name leads are one place, however callouts and headings stand in each other', async () => {
     const long = Array.from({ length: 30 }, (_, i) => `The tide table of day ${i + 1} is kept here.`).join('\n\n');
-    fs.writeFileSync(path.join(root, 'Calls.md'), `# Calls\n\n## Naples\n\n### Food\n\nPizza.\n\n${long}\n\n> [!note]- Other box\n> ### Food\n> Bread.\n\n> [!note]- Rome box\n> ## Rome\n> ### Food\n> Pasta.\n>\n> ### C#\n> Sharp in Rome.\n\n${long}\n\n## Harbour\n\n### Middle\n\n#### Issue #4\n\nFour in between.\n\n> [!tip]- Store\n> ### Ropes\n> Hemp.\n\n> [!note]- Outer\n> > [!info]- Inner\n> > Under two lids.\n>\n> ^lids\n`, 'utf8');
+    fs.writeFileSync(path.join(root, 'Calls.md'), `# Calls\n\n## Naples\n\n### Food\n\nPizza.\n\n${long}\n\n> [!note]- Other box\n> ### Food\n> Bread.\n\n> [!note]- Rome box\n> ## Rome\n> ### Food\n> Pasta.\n>\n> ### C\n> Plain in Rome.\n>\n> ### C#\n> Sharp in Rome.\n\n${long}\n\n## Harbour\n\n### Middle\n\n#### Issue #4\n\nFour in between.\n\n> [!tip]- Store\n> ### Ropes\n> Hemp.\n\n> [!note]- Outer\n> > [!info]- Inner\n> > Under two lids.\n>\n> ^lids\n`, 'utf8');
     const wanted = [['Rome#Food', 'Pasta.', 'Food'], ['Rome#C#', 'Sharp in Rome.', 'C#'], ['Harbour#Ropes', 'Hemp.', 'Ropes'], ['Harbour#Issue #4', 'Four in between.', 'Issue #4']];
     fs.writeFileSync(path.join(root, 'To calls.md'), wanted.map(([to]) => `![[Calls#${to}]]`).join('\n\n') + '\n\n[[Calls#^lids|the lids]]\n', 'utf8');
     const at = '#human-memory/n/To%20calls.md';
@@ -339,6 +339,45 @@ try {
     }
   });
 
+  await runner.check('a link written into an open note is the one you wrote, before it is kept and after', async () => {
+    const one = async (name, text, words, press) => {
+      fs.writeFileSync(path.join(root, 'Sub', 'Deep', name + '.md'), text + '\n', 'utf8');
+      await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/notes/file?path=' + encodeURIComponent('Sub/Deep/' + name + '.md'), { headers: srv.headers })).json()).note?.outgoingLinks?.length, 'the new file is not known yet');
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Sub/Deep/${name}.md`);
+      await page.locator('.sheet p').first().click({ position: { x: 2, y: 5 } });
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.insertText(words);
+      await page.locator('.md-edit').evaluate(x => x.blur());
+      return page.locator('.sheet a.wl', { hasText: press });
+    };
+    const here = await one('Live', 'See [[Tides]]', ' and [here](./Tides.md)', 'here');
+    await page.waitForFunction(() => [...document.querySelectorAll('.sheet a.wl')].find(a => a.textContent === 'here')?.classList.contains('new'));
+    must((await here.getAttribute('href')) === '#', 'here leads to the other Tides');
+    await (await one('Live too', 'See [here](./Tides.md)', ' and [[Tides]]', 'Tides')).click();
+    await page.waitForFunction(() => location.hash.endsWith('/n/Tides.md'));
+    must(!fs.existsSync(path.join(root, 'Sub', 'Deep', 'Tides.md')), 'an empty note was made');
+    await (await one('Live three', 'See [[Tides]]', ' and [[Marks#C#]]', 'Marks')).click();
+    await page.waitForFunction(() => decodeURIComponent(location.hash).endsWith('/n/Marks.md?at=C#'));
+  });
+
+  await runner.check('a link to a heading of the note you are in goes there each time, and the note stays as it is', async () => {
+    fs.writeFileSync(path.join(root, 'Within.md'), '[[#Bottom]], [below]( #Bottom) and [[Within#Bottom|by its name]].\n\n' + 'A line.\n\n'.repeat(60) + '## Bottom\n\nThe end.\n', 'utf8');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    await waitForCondition(async () => (await (await fetch(srv.baseUrl + '/api/notes/file?path=Within.md', { headers: srv.headers })).json()).note?.outgoingLinks?.some(l => l.resolvedPath === 'Within.md'), 'the new file is not known yet');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
+    const links = page.locator('.sheet p a.wl');
+    await links.first().waitFor();
+    const was = await page.evaluate(() => { document.querySelector('.sheet').first = true; return location.hash; });
+    for (const i of [0, 0, 1, 1, 2, 2]) {
+      await links.nth(i).click();
+      await page.waitForFunction(() => { const r = [...document.querySelectorAll('.sheet h3')].at(-1).getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, undefined, { timeout: 5000 });
+      await page.locator('.sheet').evaluate(x => { x.closest('.scroller').scrollTop = 0; });
+      await page.waitForFunction(() => document.querySelector('.sheet a.wl').getBoundingClientRect().top > 0);
+    }
+    must(await page.evaluate(h => location.hash === h && document.querySelector('.sheet').first === true, was), 'the note was opened anew');
+  });
+
   await runner.check('a link in a new note leads on at once, before the note was kept for the first time', async () => {
     for (const [words, name, made] of [['[quick](./Quick new.md)', 'quick', 'Sub/Quick new.md'], ['[far](Other/Far new.md)', 'far', 'Other/Far new.md']]) {
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Sub`);
@@ -367,6 +406,15 @@ try {
     fs.writeFileSync(file, '# Tides\n\nNo more.\n');
     await page.waitForSelector('.md-embed[data-kind="missing"]');
     fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt eight.\n');
+    await part.getByText('At eight.').waitFor();
+    // In the middle of a sentence, what is not there keeps to the line.
+    fs.writeFileSync(path.join(root, 'Within.md'), 'Look in ![[Tides#Nowhere]] first.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
+    await page.waitForSelector('.md-embed[data-kind="missing"]');
+    const lines = await page.evaluate(() => { const p = document.querySelector('.md-embed[data-kind="missing"]').closest('p'); return p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight); });
+    must(lines < 1.5, `the sentence is broken into ${lines} lines`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Wall.md`);
     await part.getByText('At eight.').waitFor();
     // An answer that comes late does not take the place of a newer one.
     let asked = 0;

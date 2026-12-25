@@ -30,6 +30,13 @@ try {
       const { page, bring } = await empty(); await held(page, '**/api/import/events');
       await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
     }],
+    ['the ten that step aside are found again: by name in Search, and under Add from', async () => {
+      const { page, bring } = await empty(); await bring('Northern Soundings'); await onShelf(page, 'Northern Soundings');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); const row = page.locator('#finder .fi-hit', { hasText: 'Ten classics' }); await row.first().waitFor(); ok(/^Moby-Dick/.test((await row.first().innerText()).trim()), 'found as ' + await row.first().innerText());
+      await page.keyboard.press('Enter'); await page.waitForFunction(() => /^Moby-Dick/.test(document.querySelector('.lib-title')?.textContent || '')); ok((await stands(page)).ten, 'where it can be added'); await page.locator('.lib-act').click(); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => /^Moby-Dick/.test(w.title)));
+      await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => document.querySelector('.lib-lead h1')?.textContent !== 'Ten classics'); await page.locator('.lib-from').click(); await page.getByRole('menuitem', { name: 'Ten classics' }).click(); await waitForCondition(async () => (await stands(page)).ten, 'the ten are not back');
+      await page.keyboard.press('/'); await page.locator('#finder input').fill('moby'); await page.waitForTimeout(500); ok(await page.locator('#finder .fi-hit', { hasText: 'Ten classics' }).count() === 0, 'it is one of your books now'); await page.locator('#finder input').fill('help'); await page.locator('#finder .fi-hit', { hasText: 'The guide' }).first().waitFor();
+    }],
     ['it is there when the ten are answered after it, under a menu that is open', async () => {
       const { page, bring } = await empty(), told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters');
       await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), stood = await from();
@@ -53,6 +60,26 @@ try {
       await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen;
       await bring('Northern Soundings'); await page.waitForFunction(() => ALEXANDRIA.works.some((w) => w.title === 'Northern Soundings')); one.free();
       await onShelf(page, 'Northern Soundings'); ok(await page.locator('.shelf [role=option]').count() >= 2, 'the one of the ten is not beside it');
+    }],
+    ['nothing moves under a menu that is open when one of the ten has come, and it does once the menu is closed', async () => {
+      const { page } = await empty(), one = await held(page, '**/api/starters/*'), from = () => page.evaluate(() => Math.round(document.querySelector('.lib-from').getBoundingClientRect().left)), words = () => page.locator('.lib-do').innerText();
+      await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]'); const stood = await from();
+      one.free(); await waitForCondition(async () => (await page.locator('.lib-act').innerText()) === 'Read', 'it was not added', 15000); await page.waitForTimeout(300);
+      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(await from() === stood && !/Add books/.test(await words()), `the word of the menu went from ${stood} to ${await from()}`);
+      await page.keyboard.press('Escape'); await waitForCondition(async () => /Add books/.test(await words()), 'the words of the Library do not come', 6000); const at = await stands(page); ok(at.hash === '#library/classics' && /lib-from/.test(at.on), JSON.stringify(at));
+    }],
+    ['a press that closes the menu does what it is on, also when one of the ten has come meanwhile', async () => {
+      const { page } = await empty(), one = await held(page, '**/api/starters/*');
+      await page.locator('.shelf').focus(); await page.keyboard.press('ArrowRight'); await page.locator('.lib-act').click(); await one.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]');
+      one.free(); await waitForCondition(async () => (await page.locator('.lib-act').innerText()) === 'Read', 'it was not added', 15000); await page.waitForTimeout(300);
+      await page.locator('.lib-own a').click({ delay: 250 }); await waitForCondition(async () => /^#studio/.test((await stands(page)).hash), 'the press was lost', 6000);
+    }],
+    ['beside one of the ten, the first shelf does not come back under a menu when one of your own comes', async () => {
+      const { srv, page, bring } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json();
+      await fetch(`${srv.baseUrl}/api/starters/${books[3].name}`, { method: 'POST', headers: srv.headers }); await page.waitForFunction(() => location.hash === '#library/classics' && !document.querySelector('.lib-own'));
+      const told = await held(page, '**/api/import/events'), ten = await held(page, '**/api/starters'); await bring('Northern Soundings'); await ten.seen; await page.locator('.lib-from').click(); await page.waitForSelector('[role=menu]');
+      told.free(); await page.waitForFunction(() => /^#library\/w-/.test(location.hash)); ten.free(); await page.waitForTimeout(600);
+      ok(await page.locator('[role=menu]').isVisible(), 'the menu was taken away'); ok(!await page.locator('.lib-own, .lib-start').count(), 'the first shelf came back'); await page.keyboard.press('Escape'); await onShelf(page, 'Northern Soundings');
     }],
     ['a book of the ten is not taken for one of your own by a list from before it came', async () => {
       const { srv, page } = await empty(), { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json(), add = (b) => fetch(`${srv.baseUrl}/api/starters/${b.name}`, { method: 'POST', headers: srv.headers });
