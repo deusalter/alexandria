@@ -45,6 +45,8 @@ import {
   updatePrivacyForMove,
   closeAsBefore,
   rulesIn,
+  allowNothingYet,
+  withoutHidden,
 } from './privacy.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
@@ -1094,6 +1096,24 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   };
 }
 
+/** Before a note or folder is made or gets another name: a rule that opened the last one of that name, or of a folder that
+    is made on the way, does not open this one. It goes to the one in the trash that had it. */
+async function asNew(archiveDir, root, relPath, isFolder = false) {
+  const parts = relPath.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    const at = parts.slice(0, i).join('/');
+    if (await pathStat(await assertNoSymlinkEscape(root, at))) continue;
+    const went = await allowNothingYet(archiveDir, at, isFolder || i < parts.length);
+    if (!went.length) return;
+    const entries = await readTrashEntries(archiveDir);
+    for (const { rules } of entries) {
+      const its = went.filter((ref) => rules?.allow?.includes(ref));
+      if (its.length) rules.kept = [...new Set([...(rules.kept || []), ...its])];
+    }
+    return writeTrashEntries(archiveDir, entries);
+  }
+}
+
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1151,6 +1171,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
       if (await pathStat(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
     };
     await taken();
+    await asNew(archiveDir, root, relPath);
 
     markInAppPath(archiveDir, relPath);
     // Looked at again as the words go into place: another program may have made the file meanwhile.
@@ -1294,6 +1315,7 @@ export async function createFolder(archiveDir, folderPath) {
     if (existing && !existing.isDirectory()) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
+    await asNew(archiveDir, root, norm, true);
     await ensureDir(absDir);
     markInAppPath(archiveDir, norm);
     await recordIndexedFolder(archiveDir, norm);
@@ -1322,6 +1344,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         absPath = await assertNoSymlinkEscape(root, normPath);
       }
     }
+    await asNew(archiveDir, root, normPath);
     markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
@@ -1591,6 +1614,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
       }
     }
+
+    await asNew(archiveDir, root, toPath, isDir);
 
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
@@ -1868,7 +1893,7 @@ export async function trashPath(archiveDir, relPath) {
     const baseName = path.posix.basename(normPath);
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
-    const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
+    const was = rulesIn(withoutHidden(await readPrivacyDoc(archiveDir)), normPath, isDir); // another may take its name, and be opened, before it comes back
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);

@@ -437,6 +437,24 @@ async function run() {
       await comes(plan, 'Yard/Plan.md');
       await comes(shown, 'Yard/Shown.md');
       assert.deepEqual([await open('Yard/Plan.md'), await open('Yard/Shown.md')], [false, true], 'a rule went to another note of the same name');
+      // Whatever is new under a name that had a rule of its own begins as its folder is.
+      const to = async (from, name) => assert.equal((await apiJson(base, 'POST', '/api/notes/move', { from, to: name })).status, 200), hold = 'Cove/Bay/In.md';
+      for (const rel of ['Cove/Shown.md', 'Cove/Named.md', 'Cove/Kept.md', 'Cove/Private.md', hold]) await write(rel, 'Anybody.\n');
+      await access('Cove', false);
+      for (const rel of ['Cove/Shown.md', 'Cove/Named.md', 'Cove/Kept.md']) await allow(rel);
+      await access('Cove/Bay', true);
+      assert.deepEqual([await open('Cove/Shown.md'), await open('Cove/Private.md'), await open(hold)], [true, false, true]);
+      const cove = await drop('Cove/Shown.md');
+      for (const rel of ['Cove/Named.md', 'Cove/Bay']) await drop(rel);
+      await write('Cove/Shown.md', 'Another.\n');
+      await to('Cove/Private.md', 'Cove/Named.md');
+      await write('Cove/Bay/New.md', 'Another.\n');
+      assert.deepEqual([await open('Cove/Shown.md'), await open('Cove/Named.md'), await open('Cove/Bay/New.md')], [false, false, false], 'a rule for something in the trash opened something new');
+      await drop('Cove/Shown.md');
+      await comes(cove, 'Cove/Shown.md');
+      assert.equal(await open('Cove/Shown.md'), true, 'the one that was open does not come back as it was');
+      await to('Cove/Kept.md', 'Cove/Kept too.md');
+      assert.equal(await open('Cove/Kept too.md'), true, 'a note lost its own rule with its name');
       // Private by its own rule and by its folder's: opening the folder opens neither of the two.
       await write('Nook/Diary.md', 'Mine.\n');
       await only('Nook/Diary.md', true);
