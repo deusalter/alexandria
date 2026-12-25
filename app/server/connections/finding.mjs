@@ -8,6 +8,7 @@ import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 import { sameName } from '../notes/same-name.mjs';
+import { DAYS } from './candidates.mjs';
 import { NOT_ASKED, isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
 import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
 import { buildLearningProfile } from './learning.mjs';
@@ -17,11 +18,12 @@ import { getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.m
 
 const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
 
-/** Which passages lie in a book, a chapter, a draft or a folder of notes. */
+/** Which passages lie in a book, a chapter, a draft, a folder of notes or your days. */
 function within(ref) {
   if (ref.startsWith('ms-')) return (p) => p.manuscriptId === ref;
   if (ref.startsWith('w-')) return (p) => p.workId === ref || p.sourceWorkId === ref;
   if (ref.startsWith('t-')) return (p) => p.textId === ref;
+  if (ref === DAYS) return (p) => p.kind === 'memory' && p.provenance === 'human';
   if (!ref.startsWith('note-folder:')) return null;
   const folder = sameName(ref.slice('note-folder:'.length).replace(/^\.?\/*|\/+$/g, ''));
   return (p) => p.kind === 'linked-note' && (!folder || sameName(p.relPath).startsWith(`${folder}/`));

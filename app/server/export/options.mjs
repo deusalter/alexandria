@@ -21,6 +21,7 @@ export const EXPORT_OPTIONS = {
             { id: 'auto', label: 'Match manuscript kind' },
             { id: 'manuscript', label: 'Standard manuscript (novel)' },
             { id: 'essay', label: 'Essay (styles, footnotes, block quotes)' },
+            { id: 'paper', label: 'Term paper (double spaced)' },
           ],
         },
         {

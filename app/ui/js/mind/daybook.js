@@ -8,18 +8,18 @@ import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { inDay } from './embed.js';
 import { keeps } from './keeping.js';
-import { finder, light } from './marks.js';
+import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
-import { MONTHS, DAYS, dayOf, iso, longDate } from './dates.js';
+import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
-export { iso, longDate };
+export { calledOf, iso, longDate, onlyDate };
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
@@ -151,7 +151,6 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
-const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it.
@@ -361,28 +360,22 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
-export function onlyDate(words, date) {
-  const [y, m, d] = date.split('-').map(Number), month = new Date(y, m - 1, d).toLocaleDateString('en', { month: 'long' }).toLowerCase();
-  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
-  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
-  return take(w => +w === y) && take(w => (w.length > 2 && month.startsWith(w)) || +w === m) && take(w => +w === d) && !left.length;
-}
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 /** What it is called, unless that is its day, or what it begins with itself. */
 const titleOf = (m, text = '') => {
   const bare = s => s.replace(/[*_=~`[\]]/g, '').trim(),
     first = /^\s*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.exec(text);
-  return m.title && m.title !== longDate(m.date || iso()) && !onlyDate(m.title, m.date || iso()) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
+  return calledOf(m) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
 };
 /** The words of a day as you have them now. */
 export const wordsOf = m => {
   const k = kept.get(m.id);
   return k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
 };
-/** The day that [[2026-12-22]] or [[Daily/2026-12-22 Tuesday]] means: your days stand here, and not among the notes. */
+/** The day that [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] or a path written for the web means: your days stand here, and not
+    among the notes. server/notes/days-here.mjs asks the same of the files. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(target.split('#')[0].trim().replace(/\.md$/i, '')) || [],
+  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(written(target.split('#')[0].trim().replace(/\.markdown$/i, ''))) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
@@ -556,7 +549,7 @@ function asRead(days) {
   });
 }
 /** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
-    'over' them, or 'said' already. A note without words of the book leads there by its name in any case. */
+    'over' them, or 'said' already. A note without words of the book leads to its place by the name in any case. */
 function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
@@ -568,7 +561,7 @@ function inBook(a, alone, source = 'under') {
   const row = h(
     'div',
     { class: 'db-note', ...runs(a.note || quote || '') },
-    source === 'over' ? h('a', { class: 'db-from', href: '#reader/' + (a.textId || a.workId) }, where || 'Open') : null,
+    source === 'over' ? h('a', { class: 'db-from', href: quote ? '#reader/' + (a.textId || a.workId) : href }, where || 'Open') : null,
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );
@@ -599,7 +592,7 @@ function dayMenu(row, id, weekday) {
     { label: 'Use as a template', act: copy },
   ];
   const said = row.querySelector('.db-date > span'),
-    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
   if (said) said.replaceChildren(button);
   else row.firstChild.append(button);
 }
