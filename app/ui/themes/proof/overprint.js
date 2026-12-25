@@ -29,7 +29,7 @@ let all = new Map(), prints = new Map();
 const has = new WeakSet(); // a place that is drawn twice before this file is here asks twice for the same page
 export function overprint(main) {
   const page = main.querySelector('.page.finds'); if (!page || has.has(page)) return; has.add(page);
-  const root = document.documentElement, here = () => page.isConnected && root.dataset.theme === 'proof', missed = new Set(); let coming = false, high = 0, waiting = [], turn = false, tried = '', ready = '', failed = 0;
+  const root = document.documentElement, here = () => page.isConnected && root.dataset.theme === 'proof', missed = new Set(); const waiting = []; let coming = false, high = 0, turn = false, tried = '', ready = '', failed = 0;
 
   const keyOf = (d) => [d.id, d.strength, ...d.nodes.map((n) => n.ref), high, root.dataset.light].join(' ');
   /** The sheet of one discovery: a canvas that is there at once, and printed when there is time. */
@@ -83,7 +83,8 @@ export function overprint(main) {
   /** Those of the same kind, so that their sheets are ready when you come to them. */
   const kindOf = (rows) => all.get(rows[0]?.dataset.id)?.status, ahead = (kind) => [...all.values()].filter((d) => d.status === kind).slice(0, 600);
   const watch = new MutationObserver(look), light = new MutationObserver(look), size = new ResizeObserver(look);
-  function stop() { has.delete(page); watch.disconnect(); light.disconnect(); size.disconnect(); waiting = []; page.classList.remove('no-sheets'); page.querySelectorAll('.p-two').forEach((c) => c.remove()); }
+  // What waits for idle time is printed all the same: the sheets are kept, and you may come back.
+  function stop() { has.delete(page); watch.disconnect(); light.disconnect(); size.disconnect(); page.classList.remove('no-sheets'); page.querySelectorAll('.p-two').forEach((c) => c.remove()); }
   watch.observe(page, { childList: true, subtree: true }); watch.observe(main, { childList: true }); size.observe(page); light.observe(root, { attributeFilter: ['data-light', 'data-theme'] });
   look();
 }
