@@ -147,37 +147,66 @@ function inDraft() {
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
 
 // ---------- the page you stopped reading at ----------
-/** From a place in a chapter: the sentence before it, and what comes next, as paragraphs, some fifty words long. */
+/** The sentences of a book: a line of verse is not the end of one. */
+const said = text => sentences(text).reduce((all, s) => { const last = all.at(-1); if (last && !ENDED.test(text.slice(...last).trimEnd())) last[1] = s[1]; else all.push(s); return all; }, []);
+/** Where words that are too long may end all the same, if that leaves enough of them: with a line of verse, or at a semicolon. 0: nowhere. */
+const pause = (s, most) => [...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + (m[0] !== '\n')).findLast(i => count(s.slice(0, i)) <= most * 1.3 && count(s.slice(0, i)) > most / 3) || 0;
+/** What stands in a chapter and is not its words: a picture's caption is not read on from. */
+const APART = /^(h|image|table|break|pdf-page|chapter-marker)$/;
+/** From a place in a chapter: { before, next }. next is what comes from there on, as paragraphs, some fifty words long, to the end of a sentence;
+    before is what you have read of the same sentence, or else the sentence before it. Both begin where a sentence does, or, when that is too far
+    back, with a line of verse or after a semicolon. A sentence there is no room for is passed over, and the next one stands there. */
 export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
-  const say = b => (b && b.kind !== 'h' && b.text) || '';
+  const say = b => (b && !APART.test(b.kind) && b.text) || '', LONG = most * 1.5;
   let i = Math.max(0, blocks.findIndex(b => b.id === blockId));
+  if (!say(blocks[i])) at = 0;
   while (i < blocks.length && !say(blocks[i])) i++;
-  if (i >= blocks.length) return null;
-  const all = sentences(say(blocks[i]));
-  let k = blocks[i].id === blockId ? all.findIndex(([, end]) => at < end) : 0;
-  if (k < 0) { k = 0; if (say(blocks[i + 1])) return readOn(blocks, blocks[i + 1].id, 0, { least, most }); }
-  const before = k > 0 ? say(blocks[i]).slice(...all[k - 1]) : '', next = [];
-  for (let n = 0; i < blocks.length && n < least; i++, k = 0) {
+  if (i >= blocks.length) { const over = blocks.findLast(say); return over ? readOn(blocks, over.id, over.text.length, { least, most }) : null; } // nothing but a picture to come: the last words above it
+  if (blocks[i].id !== blockId) at = 0;
+  const here = say(blocks[i]), all = said(here), word = wordly.segment(here).containing(at);
+  at = word ? word.index : here.length; // the Reader's place may be inside a word
+  let k = all.findIndex(([, end]) => at < end), from = k < 0 ? here.length : at;
+  // A sentence that is as good as read: from the next one on. With nothing after it, it stands whole.
+  if (k >= 0 && from > all[k][0] && count(here.slice(from, all[k][1])) < 4) from = all[k++][1];
+  if (from >= here.length) { const under = blocks.slice(i + 1).find(say); if (under) return readOn(blocks, under.id, 0, { least, most }); k = all.length - 1; from = all[k][0]; }
+  const [start, stop] = all[k], next = [], i0 = i;
+  let before = k > 0 ? here.slice(...all[k - 1]) : '', had = 0, n = 0, whole = false;
+  if (from > start) { // inside a sentence
+    const rest = here.slice(from, stop), room = LONG - count(count(rest) > LONG ? rest.slice(0, pause(rest, most) || rest.length) : rest);
+    before = since(here.slice(start, from), room);
+    if (before) had = count(before); else if (!/(?:\n|[;；؛]\s*)$/.test(here.slice(start, from))) from = stop; // a line of verse, or what comes after a semicolon, may begin it
+  }
+  for (; i < blocks.length && !whole; i++, from = 0) {
     const text = say(blocks[i]);
     if (!text) continue;
-    let part = '';
-    for (const [a, b] of sentences(text).slice(k)) {
-      const s = text.slice(a, b), more = count(s);
-      if (n && n + more > most) { n = least; break; }
-      part += s;
-      if ((n += more) >= least) break;
+    if (!n && i > i0) before = '';
+    let end = from;
+    for (const [, to] of said(text).filter(([, to]) => to > from)) {
+      const s = text.slice(end, to), more = count(s);
+      if (!n && more > LONG) {
+        const cut = pause(s, most);
+        if (cut) { end += cut; n = count(s.slice(0, cut)); whole = true; break; }
+        before = ''; from = end = to;
+        continue;
+      }
+      if (n && had + n + more > (had ? most * 1.3 : most)) { whole = true; break; }
+      n += more; end = to;
+      if (n >= least) { whole = true; break; }
     }
-    if (part.trim()) next.push(clause(part.trimEnd(), most));
+    if (n && end > from) next.push(text.slice(from, end).trimEnd());
   }
-  return next.length ? { before: count(before) <= most ? before.trim() : '', next } : null;
+  if (!next.length) return { before: '', next: [clause(here.slice(start).trimEnd(), most)] }; // nothing in the rest of the chapter is short enough
+  return { before: had ? before : since(before, most * 1.3 - n), next };
 }
-/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else at a clause, or at a word. Nothing is put in the place of the rest. */
+/** The end of what comes before a place, for so many words at most: all of it, or from a line of verse or a semicolon on, or nothing. */
+const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
+/** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
-  const whole = sentences(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
+  const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
   if (whole && count(whole) > most / 2) return whole;
   const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  return s.slice(0, last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
+  return s.slice(0, pause(s, most) || last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
@@ -185,29 +214,35 @@ function open(kind, w, id, at = {}) {
   t.load = async () => {
     const text = id && (await A.loadText(id).catch(() => null)), blocks = (text && text.blocks) || [], title = (text && text.title) || '';
     t.part = partOf(title, w.title, w.short);
-    if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
+    if (pictures(w)) { const b = blocks.find(b => b.kind === 'pdf-page' && b.page === at.leaf); t.pictures = true; t.part = at.leaf ? 'Page ' + ((b && b.pageLabel) || at.leaf) : ''; }
+    else if (at.quote) t.said = how => ({ before: '', next: [clause(at.quote, how.most || 58)] });
     else if (blocks.length) t.said = how => readOn(blocks, at.block || blocks[0].id, at.at || 0, how) || { before: '', next: [] };
   };
   return t;
 }
+/** Whether a book is only the pictures of its pages. What stands in it as text is the app's own (server/import/pdf.mjs). */
+const pictures = w => !!w.scanned && !w.machineReading;
 /** Where a book begins to be read: after its title page and its list of contents. */
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
 /** The book you were last in, or the last that came. */
 function inHand() {
-  const last = store.get('last.reader', null), was = last && workOf(last), begun = was && String(was.id).startsWith('w-') && A.get(was.id);
+  const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
+  // One that is gone: then the book you were in before it.
+  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
   return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
 function reading() {
   const { last, begun, w } = inHand();
   if (!w) return null;
-  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') ? last : opening(w));
-  return Object.assign(open('reading', w, id, kept), { href: '#reader/' + (begun && id ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at].join(' ') });
+  const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
+  // By its chapter the Reader opens where you stopped only in the book you read last (ui/reader/index.js): one you come back to is opened by its own name.
+  return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id && (id === last || !kept.textId) ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
   return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
 }
 
@@ -219,7 +254,7 @@ async function comingBack(day) {
   return got.items.map(m => ({ id: m.annotationId, work: m.work.id, why: m.reason.kind, said: m.reason.label }));
 }
 /** The end of some words, from a sentence, a clause or a word on. */
-const tail = (s, most) => { if (count(s) <= most) return s; for (const cuts of [x => sentences(x), ...CUTS.map(by => x => by(x).map(([, i]) => [i]))]) { const at = cuts(s).map(([i]) => i).find(i => i && i < s.length && count(s.slice(i)) <= most); if (at) return s.slice(at); } return s; };
+const tail = (s, most, few = 1) => { if (count(s) <= most) return s; for (const cuts of [x => sentences(x), ...CUTS.map(by => x => by(x).map(([, i]) => [i]))]) { const at = cuts(s).map(([i]) => i).find(i => i && i < s.length && count(s.slice(i)) <= most && count(s.slice(i)) >= few); if (at) return s.slice(at); } return s; };
 /** The beginning of some words, to the end of a sentence if one ends soon enough. */
 export const head = (s, most) => { if (count(s) <= most) return s; const ends = sentences(s).map(([, i]) => i), at = ends.findLast(i => count(s.slice(0, i)) <= most) || ends.slice(0, 1).find(i => count(s.slice(0, i)) <= most * 1.6); return at ? s.slice(0, at).trimEnd() : clause(s, most); };
 /** A passage you marked, where it stands in its book: { before, words, after }, with your note. m: { id, work, said, … }, as it is kept for the day. */
