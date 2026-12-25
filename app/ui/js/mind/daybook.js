@@ -8,7 +8,7 @@ import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { inDay } from './embed.js';
 import { keeps } from './keeping.js';
-import { finder, light } from './marks.js';
+import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -151,7 +151,6 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
-const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it.
@@ -556,7 +555,7 @@ function asRead(days) {
   });
 }
 /** What you wrote beside a book, with the words it was written beside. source: where the book is named, 'under' the words,
-    'over' them, or 'said' already. A note without words of the book leads there by its name in any case. */
+    'over' them, or 'said' already. A note without words of the book leads to its place by the name in any case. */
 function inBook(a, alone, source = 'under') {
   const w = A.get(a.workId) || {},
     t = A.get(a.textId) || {},
@@ -568,7 +567,7 @@ function inBook(a, alone, source = 'under') {
   const row = h(
     'div',
     { class: 'db-note', ...runs(a.note || quote || '') },
-    source === 'over' ? h('a', { class: 'db-from', href: '#reader/' + (a.textId || a.workId) }, where || 'Open') : null,
+    source === 'over' ? h('a', { class: 'db-from', href: quote ? '#reader/' + (a.textId || a.workId) : href }, where || 'Open') : null,
     quote ? h('a', { class: 'db-quote', href }, h('q', { class: 'mk-book' }, quote)) : null,
     a.note ? h('p', { class: 'mk-you' }, a.note) : null,
   );

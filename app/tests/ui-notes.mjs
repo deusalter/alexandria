@@ -99,7 +99,7 @@ try {
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
     await at('/f/Typed');
     await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
-    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });

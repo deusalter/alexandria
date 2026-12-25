@@ -148,8 +148,9 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
 });
 
 await check('a note that links to the page, a search, another theme, and the draft as Word', async () => {
-  await press('Alt+4', /Notes/);
+  await press('Alt+4', /Today, textbox/); // you can write in today at once
   await rest();
+  await press('Escape'); // out of it, and the letters are keys again
   if ((await press('n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
   await type('Forgetting and writing');
   await press('Enter', /Your words, textbox/);
