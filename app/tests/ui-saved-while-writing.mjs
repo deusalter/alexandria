@@ -253,6 +253,10 @@ try {
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
       page.on('pageerror', e => errors.push(e.message));
+      await page.route('**/api/notes/file', async route => {
+        if (route.request().method() === 'PUT') await new Promise(done => setTimeout(done, 1500)); // you have chosen the name before it is refused
+        return route.continue();
+      });
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Reed.md`);
       await end(page, '.ns-body .sheet p');
       await page.keyboard.type('And geese.');
