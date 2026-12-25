@@ -10,6 +10,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
+import { sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -20,7 +21,9 @@ const RETRY_MS = 1000; // then twice as long each time, up to a minute
 const NOTE = 'note:';
 const FOLDER = 'note-folder:';
 
-const low = (s) => s.toLowerCase();
+const low = sameName;
+/** Of a path in `folder`, what comes after that folder: by its parts, as two spellings of one name are not as long as each other. */
+const after = (rel, folder) => rel.split('/').slice(folder.split('/').length);
 const isAbout = (rules) => rules.items.some((x) => x.ref.startsWith(NOTE) || x.ref.startsWith(FOLDER) || SCOPES.includes(x.ref));
 const foldersIn = (rules) => rules.items.filter((x) => x.ref.startsWith(FOLDER)).map((x) => x.ref.slice(FOLDER.length)).filter((folder) => folder !== '.');
 const lowSet = (list) => new Set(list.map(low));
@@ -106,8 +109,8 @@ function goes(ways, rel, to, at) {
 function goAlong(ways, rels, moves, at) {
   for (const rel of rels) {
     const its = moves.filter(([from]) => low(rel) === low(from) || low(rel).startsWith(`${low(from)}/`));
-    const nearest = Math.max(...its.map(([from]) => from.length));
-    const to = its.filter(([from]) => from.length === nearest).map(([from, there]) => there + rel.slice(from.length));
+    const nearest = Math.max(...its.map(([from]) => from.split('/').length));
+    const to = its.filter(([from]) => from.split('/').length === nearest).map(([from, there]) => [there, ...after(rel, from)].join('/'));
     if (to.length) goes(ways, rel, to, at);
   }
 }
@@ -168,8 +171,8 @@ async function each(list, fn) {
 
 /** The folder that `folder` became when its note `from` is now at `to`, or null when that note went alone. */
 function folderNow(folder, from, to) {
-  const rest = from.slice(folder.length);
-  return to.length > rest.length && low(to).endsWith(low(rest)) ? to.slice(0, -rest.length) : null;
+  const rest = after(from, folder), parts = to.split('/'), head = parts.slice(0, -rest.length);
+  return head.length && low(parts.slice(-rest.length).join('/')) === low(rest.join('/')) ? head.join('/') : null;
 }
 
 /**
@@ -260,7 +263,7 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
     const prints = await readPrints(archiveDir);
     if (!prints) return null;
     const rules = await readPrivacyDoc(archiveDir);
-    const now = (rel) => (low(rel) === low(from) ? to : isFolder && low(rel).startsWith(`${low(from)}/`) ? to + rel.slice(from.length) : null);
+    const now = (rel) => (low(rel) === low(from) ? to : isFolder && low(rel).startsWith(`${low(from)}/`) ? [to, ...after(rel, from)].join('/') : null);
     const moved = (list) => Object.fromEntries(Object.entries(list).map(([rel, print]) => [now(rel) || rel, print]));
     const { was, foldersWas } = prints, at = timeAfter(was, foldersWas);
     // An open page may be where a private one was last: that one does not go along.

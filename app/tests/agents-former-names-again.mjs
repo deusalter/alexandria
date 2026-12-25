@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 
-import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
-import { followNoteRules, learnNoteRules } from '../server/notes/moved-outside.mjs';
+import { recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { followNoteRules, formerNames, learnNoteRules } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 import { createFolder, moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { check, drewOn, runChecks, TWO } from './helpers/former-names.mjs';
@@ -108,6 +108,17 @@ for (const [how, rel] of [['with its name', TWO[0]], ['with its name in other le
     assert.equal(await kept(await turnOf()), 1, 'a turn about the new page');
   });
 }
+check('a name with an accent, however it is written', async (o) => {
+  const one = 'Verg\u00E9/\u00D6l.md', two = one.normalize('NFD');
+  o.put(one, 'The olive press by the river. '.repeat(6)); assert.match(await o.read(one), /olive/);
+  const turns = [await drewOn(o.dir, o.call, `note:${one}`, 'The olive press by the river.')];
+  await setFoldersAgentAccess(o.dir, [{ folder: 'Verg\u00E9', allowAgents: false }]); await turns[0].silent('closed');
+  const { id } = await recordOutbound(o.dir, { agent: 'claude', items: [{ kind: 'linked-note', ref: `note:${two}`, title: 'Oil', text: 'The olive press by the river.' }] });
+  await inApp(o.dir, 'Verg\u00E9', 'Later'); await turns[0].silent('moved');
+  assert.equal(await turns[0].kept({ id: 'turn-2', by: 'claude', text: 'Fruit trees.', at: new Date().toISOString(), outboundId: id }), 0, 'the other spelling');
+  const { former, folders } = await formerNames(o.dir);
+  assert.deepEqual([former.map((x) => x.now), folders.map((x) => x.was)], [[['Later/\u00D6l.md']], ['Verg\u00E9']]);
+});
 check('what an agent remembers of the folder', async (o) => {
   await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: true }]);
   await o.call('add_own_memory', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref: 'note-folder:Shut' }], sure: 0.6 });
