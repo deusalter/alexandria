@@ -26,14 +26,14 @@ const PAPER_SIZES = {
 };
 
 function resolvePreset(ms, options) {
-  if (options.preset === 'manuscript' || options.preset === 'essay') return options.preset;
+  if (['manuscript', 'essay', 'paper'].includes(options.preset)) return options.preset;
   const kind = String(ms.kind || 'novel').toLowerCase();
   return kind === 'essay' || kind === 'essays' ? 'essay' : 'manuscript';
 }
 
 function resolveFont(preset, options) {
   if (options.font && options.font !== 'auto') return String(options.font);
-  return preset === 'manuscript' ? 'Times New Roman' : 'Georgia';
+  return preset === 'essay' ? 'Georgia' : 'Times New Roman';
 }
 
 function resolveSceneBreak(preset, options) {
@@ -424,8 +424,10 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
   return out;
 }
 
-function buildStylesXml({ preset, font, book }) {
-  const isMs = preset === 'manuscript';
+function buildStylesXml({ preset, font, book, citationStyle = '' }) {
+  // A paper to hand in is set like a manuscript, double and in one size, but with its title and headings as they are written.
+  // Chicago sets long quotations and the works single, with a line between; MLA and APA set everything double.
+  const isPaper = preset === 'paper', isMs = preset === 'manuscript' || isPaper, single = isPaper && /^(chicago|turabian)/.test(citationStyle), plainHeads = /^(mla|modern-language)/.test(citationStyle);
   const bodySz = isMs ? 24 : 23; // 12pt for manuscript, 11.5pt for essay
   const bodyLine = isMs ? 480 : 348; // double-spaced vs 1.45 leading
   const bodyAfter = isMs ? 0 : 0;
@@ -434,7 +436,7 @@ function buildStylesXml({ preset, font, book }) {
   const h2Sz = isMs ? 24 : 28;
   const h3Sz = isMs ? 24 : 24;
   const quoteSz = isMs ? 24 : 21;
-  const quoteLine = isMs ? 480 : 324;
+  const quoteLine = single ? 240 : isMs ? 480 : 324, quoteAir = isPaper && !single ? 0 : isMs ? 240 : 180;
   const fnSz = 20; // 10pt
   const monoFont = font === 'Courier Prime' ? 'Courier Prime' : 'Courier New';
 
@@ -489,12 +491,12 @@ function buildStylesXml({ preset, font, book }) {
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
-      <w:spacing w:before="${isMs ? 0 : 120}" w:after="${isMs ? 240 : 120}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="${isMs ? 0 : 120}" w:after="${isPaper ? 0 : isMs ? 240 : 120}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:firstLine="0"/>
       <w:jc w:val="${isMs ? 'center' : 'left'}"/>
     </w:pPr>
     <w:rPr>
-      ${isMs ? '<w:caps/>' : ''}
+      ${isMs && !isPaper ? '<w:caps/>' : ''}
       <w:sz w:val="${isMs ? 24 : 44}"/>
       <w:szCs w:val="${isMs ? 24 : 44}"/>
     </w:rPr>
@@ -507,7 +509,7 @@ function buildStylesXml({ preset, font, book }) {
     <w:qFormat/>
     <w:pPr>
       <w:keepNext/>
-      <w:spacing w:before="0" w:after="${isMs ? 240 : 180}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="0" w:after="${isPaper ? 0 : isMs ? 240 : 180}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:firstLine="0"/>
       <w:jc w:val="${isMs ? 'center' : 'left'}"/>
     </w:pPr>
@@ -528,13 +530,13 @@ function buildStylesXml({ preset, font, book }) {
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
-      <w:spacing w:before="${isMs ? 2400 : 480}" w:after="${isMs ? 480 : 200}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="${isPaper ? 0 : isMs ? 2400 : 480}" w:after="${isPaper ? 0 : isMs ? 480 : 200}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:firstLine="0"/>
       <w:jc w:val="${isMs ? 'center' : 'left'}"/>
       <w:outlineLvl w:val="0"/>
     </w:pPr>
     <w:rPr>
-      ${isMs ? '<w:caps/>' : ''}
+      ${isPaper ? (plainHeads ? '' : '<w:b/><w:bCs/>') : isMs ? '<w:caps/>' : ''}
       <w:sz w:val="${h1Sz}"/>
       <w:szCs w:val="${h1Sz}"/>
     </w:rPr>
@@ -548,13 +550,13 @@ function buildStylesXml({ preset, font, book }) {
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
-      <w:spacing w:before="${isMs ? 480 : 360}" w:after="${isMs ? 240 : 140}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="${isPaper ? 0 : isMs ? 480 : 360}" w:after="${isPaper ? 0 : isMs ? 240 : 140}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:firstLine="0"/>
-      <w:jc w:val="${isMs ? 'center' : 'left'}"/>
+      <w:jc w:val="${isMs && !isPaper ? 'center' : 'left'}"/>
       <w:outlineLvl w:val="1"/>
     </w:pPr>
     <w:rPr>
-      ${isMs ? '' : '<w:i/><w:iCs/>'}
+      ${isPaper ? (plainHeads ? '' : '<w:b/><w:bCs/>') : isMs ? '' : '<w:i/><w:iCs/>'}
       <w:sz w:val="${h2Sz}"/>
       <w:szCs w:val="${h2Sz}"/>
     </w:rPr>
@@ -568,7 +570,7 @@ function buildStylesXml({ preset, font, book }) {
     <w:pPr>
       <w:keepNext/>
       <w:keepLines/>
-      <w:spacing w:before="${isMs ? 360 : 280}" w:after="${isMs ? 120 : 100}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="${isPaper ? 0 : isMs ? 360 : 280}" w:after="${isPaper ? 0 : isMs ? 120 : 100}" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:firstLine="0"/>
       <w:jc w:val="left"/>
       <w:outlineLvl w:val="2"/>
@@ -596,8 +598,8 @@ function buildStylesXml({ preset, font, book }) {
     <w:qFormat/>
     <w:pPr>
       <w:widowControl/>
-      <w:spacing w:before="${isMs ? 240 : 180}" w:after="${isMs ? 240 : 180}" w:line="${quoteLine}" w:lineRule="auto"/>
-      <w:ind w:left="720" w:right="${isMs ? 720 : 480}" w:firstLine="0"/>
+      <w:spacing w:before="${quoteAir}" w:after="${quoteAir}" w:line="${quoteLine}" w:lineRule="auto"/>
+      <w:ind w:left="720" w:right="${isPaper ? 0 : isMs ? 720 : 480}" w:firstLine="0"/>
     </w:pPr>
     <w:rPr>
       <w:sz w:val="${quoteSz}"/>
@@ -698,7 +700,7 @@ function buildStylesXml({ preset, font, book }) {
     <w:name w:val="Bibliography"/>
     <w:basedOn w:val="Normal"/>
     <w:pPr>
-      <w:spacing w:before="0" w:after="120" w:line="${isMs ? 480 : 300}" w:lineRule="auto"/>
+      <w:spacing w:before="0" w:after="${single ? 240 : isPaper ? 0 : 120}" w:line="${single ? 240 : isMs ? 480 : 300}" w:lineRule="auto"/>
       <w:ind w:left="720" w:hanging="720"/>
     </w:pPr>
     <w:rPr>
@@ -827,7 +829,11 @@ function buildPageFieldRuns() {
   );
 }
 
-function buildHeaderXml({ preset, ms }) {
+function buildHeaderXml({ preset, ms, citationStyle = '' }) {
+  if (preset === 'paper') { // the page, and before it your surname where MLA is asked for
+    const surname = /^(mla|modern-language)/.test(citationStyle) ? surnameOf(ms.author) : '';
+    return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph((surname ? renderTextRun(surname + ' ') : '') + buildPageFieldRuns(), { pStyle: 'Header', jc: 'right' })}</w:hdr>\n`;
+  }
   if (preset === 'manuscript') {
     const surname = surnameOf(ms.author);
     const shortUpper = ms.shortTitle.toUpperCase();
@@ -842,7 +848,7 @@ function buildHeaderXml({ preset, ms }) {
 }
 
 function buildFooterXml({ preset }) {
-  if (preset === 'manuscript') {
+  if (preset !== 'essay') {
     return `${XML_HEADER}<w:ftr xmlns:w="${W_NS}">${renderParagraph('', { pStyle: 'Footer' })}</w:ftr>\n`;
   }
   return `${XML_HEADER}<w:ftr xmlns:w="${W_NS}">${renderParagraph(buildPageFieldRuns(), { pStyle: 'Footer', jc: 'center' })}</w:ftr>\n`;
@@ -1105,6 +1111,8 @@ function buildEssayTitleBlock(ms, options, smartTypography) {
   const subText = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
   const includeTitlePage = options.includeTitlePage === true;
 
+  const onPaper = options.preset === 'paper' && !includeTitlePage; // your name first, then the title, as it is handed in
+  if (onPaper && ms.author) body.push(renderParagraph(renderTextRun(ms.author), { pStyle: 'FirstParagraph' }));
   body.push(renderParagraph(renderTextRun(titleText), {
     pStyle: 'Title',
     ...(includeTitlePage ? { spacing: { before: 3200, after: 160, line: 300 }, jc: 'center' } : {}),
@@ -1118,7 +1126,7 @@ function buildEssayTitleBlock(ms, options, smartTypography) {
   }
 
   const metaBits = [ms.author, options.date || ''].filter(Boolean).join(' \u00B7 ');
-  if (metaBits) {
+  if (onPaper) { /* nothing below the title */ } else if (metaBits) {
     body.push(renderParagraph(renderTextRun(metaBits, { color: '555555', sz: 21 }), {
       pStyle: 'FirstParagraph',
       spacing: { before: 60, after: 320, line: 280 },
@@ -1171,6 +1179,7 @@ function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = tr
  * Supports:
  * - Standard manuscript format (`preset: 'manuscript'`) for novels
  * - Clean essay format (`preset: 'essay'`) with styles, real footnotes, and block quotations
+ * - A paper to hand in (`preset: 'paper'`): double spaced, your name, the title, the page at the top right
  */
 export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const ms = await loadManuscriptForExport(archiveDir, msId, options);
@@ -1191,10 +1200,10 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ? Boolean(options.includeEndMark)
     : preset === 'manuscript';
 
-  const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
+  const sideMargin = preset === 'essay' ? 1800 : 1440; // 1.25in essay, 1in the others
 
   // The parts of an essay follow each other on the page: they are one section, and its notes are numbered through.
-  const runsOn = preset === 'essay' && !options.pageBreakChapters, restart = runsOn ? 'continuous' : 'eachSect';
+  const runsOn = preset !== 'manuscript' && !options.pageBreakChapters, restart = runsOn ? 'continuous' : 'eachSect';
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
   const ctx = createDocxContext({
@@ -1215,7 +1224,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ${continuous ? '<w:type w:val="continuous"/>' : (isFirstSection && restartBodyPageNum ? '<w:type w:val="nextPage"/>' : '')}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
-    ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>') : ''}
+    ${isFirstSection ? (restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : preset === 'paper' && !includeTitlePage ? '' : '<w:titlePg/>') : ''}
     ${book.dir === 'rtl' ? '<w:bidi/>' : ''}
   </w:sectPr>`;
 
@@ -1226,7 +1235,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
       bodyParas.push(...buildManuscriptTitlePage(ms, options, paper, book));
     }
   } else {
-    bodyParas.push(...buildEssayTitleBlock(ms, { ...options, includeTitlePage }, smartTypography));
+    bodyParas.push(...buildEssayTitleBlock(ms, { ...options, preset, includeTitlePage }, smartTypography));
   }
 
   const partTitles = new Map();
@@ -1358,14 +1367,14 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     { name: '_rels/.rels', data: buildRootRelsXml() },
     { name: 'word/document.xml', data: documentXml },
     { name: 'word/_rels/document.xml.rels', data: buildDocumentRelsXml(ctx) },
-    { name: 'word/styles.xml', data: buildStylesXml({ preset, font, book }) },
+    { name: 'word/styles.xml', data: buildStylesXml({ preset, font, book, citationStyle }) },
     { name: 'word/numbering.xml', data: buildNumberingXml(ctx.orderedLists) },
     { name: 'word/settings.xml', data: buildSettingsXml(restart) },
     { name: 'word/fontTable.xml', data: buildFontTableXml(font) },
     { name: 'word/footnotes.xml', data: footnotesXml },
     ...(ctx.footnoteHyperlinks.length ? [{ name: 'word/_rels/footnotes.xml.rels', data: buildFootnotesRelsXml(ctx) }] : []),
     ...[...ctx.pictures.values()].map((p) => ({ name: `word/media/${p.file}`, data: p.data })),
-    { name: 'word/header1.xml', data: buildHeaderXml({ preset, ms }) },
+    { name: 'word/header1.xml', data: buildHeaderXml({ preset, ms, citationStyle }) },
     { name: 'word/footer1.xml', data: buildFooterXml({ preset }) },
     { name: 'docProps/core.xml', data: buildCorePropsXml(ms) },
     { name: 'docProps/app.xml', data: buildAppPropsXml(ms) },

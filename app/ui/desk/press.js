@@ -12,7 +12,7 @@ const faces = ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Source S
 export const FORMATS = [
   { id: 'pdf', name: 'Book', asks: [['trimSize', 'Size', size], ['font', 'Face', faces], ['fontSizePt', 'Text', [['', 'Regular'], ['small', 'Small'], ['large', 'Large']]]] },
   { id: 'epub', name: 'E-book', asks: [['coverStyle', 'Cover', [['classic', 'Cloth'], ['paper', 'Paper'], ['night', 'Slate']]], ['includeTocPage', 'Contents', [[true, 'Shown'], [false, 'Left out']]]] },
-  { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
+  { id: 'docx', name: 'Word', asks: [['preset', 'Layout', [['manuscript', 'Manuscript'], ['essay', 'Essay'], ['paper', 'Term paper']]], ['paperSize', 'Paper', [['letter', 'Letter'], ['a4', 'A4']]], ['font', 'Face', [['auto'], ['Times New Roman', 'Times'], ['Courier Prime', 'Courier'], ['Georgia', 'Georgia'], ['Garamond', 'Garamond']]]] },
   { id: 'markdown', name: 'Markdown', asks: [['layout', 'Files', [['single', 'One'], ['chapters', 'By chapter']]], ['frontMatter', 'Details', [[true, 'At the top'], [false, 'Left out']]], ['preserveQuoteMarkers', 'Quote links', [[false, 'Left out'], [true, 'Kept']]]] },
 ];
 // The reading table of a piece, when it has one.
@@ -31,7 +31,8 @@ const nameIn = (r) => { const d = r.headers.get('content-disposition') || '', m 
 const left = new Map();
 
 // table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
-// o: { host, ms: { id, title, kind, byline }, store, light(), still(), sign(name) }
+// cites: how the piece cites, when it does, as a promise of { style, styles: [[id, name]] }; the choice is the piece's own, the one you see as you write
+// o: { host, ms: { id, title, kind, byline }, store, light(), still(), sign(name), restyle(id) }
 export function makePress(o) {
   const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false, drawn = null;   // drawn: the format whose pages are seen, while others are on their way
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
@@ -48,9 +49,13 @@ export function makePress(o) {
   // ---- the choices ----
   function draw() {
     kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
-    asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
+    const list = asked(); asks.replaceChildren(...list.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; if (key === 'style') { restyle(v); return again(key); } kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); again(key); })); }));
   }
-  const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
+  const asked = () => cites && form().id !== 'table' ? [...form().asks, ['style', 'Citations', cites.styles]] : form().asks, again = (key) => asks.querySelectorAll('.menu-word > button')[asked().findIndex((a) => a[0] === key)]?.focus();
+  // Save waits for the style, as it does for your name.
+  let cites = null, styled = Promise.resolve(true);
+  function restyle(id) { const was = cites.style; cites.style = id; draw(); const mine = styled = styled.then(() => o.restyle(id)).then(() => { if (!dead) load(); return true; }, (e) => { if (cites.style === id) cites.style = was; if (styled === mine) styled = Promise.resolve(true); if (!dead) { draw(); say.textContent = 'The style could not be kept. ' + e.message; } return false; }); }
+  const wantedNow = (key, options) => key === 'style' ? cites.style : key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
   function become(id) { if (id === form().id) return; leave(); kept.format = id; store.set('press', kept); draw(); stage = info = null; say.textContent = ''; load(); }
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
@@ -112,7 +117,7 @@ export function makePress(o) {
 
   // ---- saving ----
   async function keep() {
-    if (making || !await signed() || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
+    if (making || !await signed() || !await styled || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
       const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);
@@ -128,6 +133,7 @@ export function makePress(o) {
     return h('div', { class: 'press-sheet' + (bare ? ' bare' : ''), tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, bare ? null : h('h2', null, data.project?.title || ms.title), h('table', null, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Source'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, bare ? h('th', { scope: 'row' }, [r.title, r.author, r.year].filter(Boolean).join(' — ')) : h('th', { scope: 'row' }, h('span', null, r.title), h('small', null, one([r.author, r.year].filter(Boolean).join(', ')))), data.columns.map((q) => h('td', null, (bare ? plain : said)(r, q))))))), bare || !works.length ? null : [h('h3', null, 'Bibliography'), works.map((w) => h('p', { class: 'press-work' }, w.runs?.length ? set(w.runs) : w.text))]);
   }
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
+  Promise.resolve(o.cites).then((c) => { if (!c || dead) return; cites = c; draw(); }, () => { /* the pages are drawn all the same */ });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
   return { root, key, focus: () => save, again: load, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; making?.abort(); root.remove(); } };
 }
