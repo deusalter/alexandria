@@ -247,6 +247,21 @@ try {
     const today = await page.evaluate(() => new Date().getDate()); must(rows.map(r => r.slice(1).join()).join('; ') === 'Ivy,Nobody planted it.,Gate; Reed,,Gate; Moss,Under the north wall.,Gate; Stones,Flat ones, by the gate.,Gate', JSON.stringify(rows)); must(parseInt(rows[0][0], 10) === today && !rows[1][0], 'the day is not said, or said twice: ' + rows.map(r => r[0]));
     await page.locator('.tr-row', { hasText: 'Ivy' }).getByRole('button', { name: 'Put back' }).press('Enter'); await waitForCondition(() => has('Gate/Ivy.md'), 'not back');
     await page.waitForFunction(() => !/Ivy/.test(document.querySelector('.tr')?.textContent) && document.activeElement?.closest('.tr-row')?.textContent.includes('Reed')); await page.keyboard.press('Enter'); await waitForCondition(() => has('Gate/Reed.md'), 'the next is not one key away');
+    // In a window of any width a name keeps clear of the words beside it.
+    await post('/api/notes/file', { path: 'Gate/Herbarium of the marshes.md', content: 'Bog myrtle.\n' }); await post('/api/notes/trash', { path: 'Gate/Herbarium of the marshes.md' }); const was = page.viewportSize();
+    for (const width of [1280, 900, 700]) {
+      await page.setViewportSize({ width, height: 800 }); await at('/trash'); await page.waitForSelector('.tr-row:has-text("Herbarium")');
+      const close = await page.evaluate(async () => {
+        const { themeOrder, wear } = await import('/ui/js/themes.js'), { theme, light } = document.documentElement.dataset, out = [];
+        for (const id of themeOrder) {
+          wear(id, light); const all = [...document.querySelectorAll('.tr-row')], face = getComputedStyle(all[0].querySelector('b')); await document.fonts.load(`${face.fontStyle} ${face.fontSize} ${face.fontFamily}`, 'Herbarium');
+          for (const row of all) { const words = document.createRange(); words.selectNodeContents(row.querySelector('b')); const name = words.getBoundingClientRect(), back = [...row.children].at(-1).getBoundingClientRect(); if (name.right > back.left - 4 || name.width < 90 && /Herbarium/.test(row.textContent)) out.push([id, row.querySelector('b').textContent, Math.round(name.right), Math.round(back.left)].join(' ')); }
+        }
+        wear(theme, light); return out;
+      });
+      must(!close.length, `${width}: ${close.join('; ')}`);
+    }
+    await page.setViewportSize(was);
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {

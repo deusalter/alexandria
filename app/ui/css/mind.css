@@ -488,7 +488,10 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fp-in { display: block; margin-top: calc(3 * var(--u)); font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 /* The trash is a folder's page. What you threw away is named as large as you named it, and Put back stands at its end. */
 .tr-row { grid-template-columns: calc(116 * var(--u)) minmax(0, 1fr) auto; column-gap: 0; padding: var(--s-3) 0; } .tr-row > .mbt { align-self: start; margin-left: var(--s-3); }
-.tr-row b { font: var(--title-style) var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); text-wrap: balance; } .tr-row .fp-when { line-height: calc(34 * var(--u)); } .tr-row .fp-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
+.tr { container: trash / inline-size; } @media (min-width: 860px) { @container trash (max-width: 30rem) { /* beside what stands on both sides the page can be narrow in a wider window too */
+  .tr-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline-start: var(--s-4); } .tr-row .fp-when { grid-column: 1 / -1; padding: 0; text-align: start; } .tr-row .fp-when:empty { display: none; } .mind .tr .ns-title { margin-left: var(--s-4); }
+} }
+.tr-row b { font: var(--title-style) var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); text-wrap: balance; overflow-wrap: anywhere; } .tr-row .fp-when { line-height: calc(34 * var(--u)); } .tr-row .fp-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .fp > .mbt { margin-left: calc(116 * var(--u)); }
 .fp > .mbt:not(.main) { margin-left: calc(116 * var(--u) - var(--s-3)); }
 
