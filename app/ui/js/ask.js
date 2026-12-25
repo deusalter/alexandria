@@ -48,8 +48,9 @@ function usualAgent(map) {
 }
 
 // ---------- what the question is about ----------
-/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
-const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
+/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set, and
+    with the dash of a typewriter as it stands in the book. */
+const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').replace(/\u2060+[—–]+/g, m => '-'.repeat(m.length));
 /** The words in el as a range, also where some of them are set apart, as the first of a chapter are. */
 function rangeOf(el, words) {
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), parts = [];
