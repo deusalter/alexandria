@@ -14,7 +14,7 @@ const work = book.work.id;
 const { manuscript } = await post('/api/manuscripts', { title: 'Field Notes on Ice', kind: 'essay' });
 await post(`/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'First', text: 'The rope froze.' }, 'PUT');
 await post('/api/notes/file', { path: 'Coast/Ebb.md', content: 'The ebb carries the boats out past the mole.\n' });
-const asked = (id, prompt, anchor, place) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response: ['Because the winter was long.'], anchor, place, surface: place }));
+const asked = (id, prompt, anchor, place, response = ['Because the winter was long.']) => put(`summons/${id}.json`, JSON.stringify({ id, agent: 'claude', date: '2026-01-02', prompt, response, anchor, place, surface: place }));
 asked('s-1', 'Which halyard was it?', { ref: 'library', quote: '' }, 'library');
 asked('s-2', 'Who paid the bosun?', { ref: work, quote: '' }, 'library');
 put('memory/agents/claude/understanding.jsonl', JSON.stringify({ id: 'cl-u-01', date: '2026-01-02', title: 'How you read the sea', claim: 'You return to the binnacle in every winter.', text: 'Four books say so.' }) + '\n');
@@ -42,13 +42,15 @@ try {
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
   await runner.check('of two questions with the same words the one you moved to stays the one, when the notes come after it', async () => {
-    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library');
+    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library', Array(40).fill('Under the second thwart, where it was put in the autumn.'));
     await page.waitForFunction(() => ALEXANDRIA.summons.length === 5);
     let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); });
     if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k');
     await page.locator('#finder input').fill('grapnel'); await page.waitForFunction(() => document.querySelectorAll('.fi-hit').length === 2);
     await page.keyboard.press('ArrowDown'); const on = () => page.locator('.fi-hit[aria-selected=true]').getAttribute('data-i'); ok(await on() === '1', 'not on the second');
     go(); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(await on() === '1', 'you are on the first again'); await page.unroute('**/api/notes/list?*');
+    const down = (by) => page.evaluate((by) => { const see = document.querySelector('.fi-see'); if (by) see.scrollTop = by; return see.scrollTop; }, by);
+    ok(await down(200) === 200, 'its answer cannot be scrolled'); await page.keyboard.press('ArrowUp'); ok(await on() === '0' && await down() === 0, 'the other one does not begin at its beginning: ' + await down());
   });
   await runner.check('what an agent claims is found under its title', async () => {
     const r = await type('binnacle'); ok(/binnacle.*How you read the sea/.test(r[0] || ''), r.join(' / ') || 'nothing');

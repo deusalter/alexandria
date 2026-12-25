@@ -13,8 +13,9 @@ const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
 
-const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a]/;
-/** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. */
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
+/** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. The
+    dotted letters of India (ड़) are written as one sign or as two: here always as two. */
 export const unbroken = s => (PIECES.test(s = String(s || '')) ? s.normalize('NFC') : s);
 /** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. The text to look through
     is to be `unbroken` before it is folded, as what was typed is. */

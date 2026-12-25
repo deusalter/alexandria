@@ -274,6 +274,17 @@ try {
       ok(!(await rows()).some((r) => r.includes('…')), `typed ${how}, a line says that something was left out before it: ` + (await rows()).join(' / '));
       for (let i = 0; i < 3; i++) { if (i) await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => [...document.querySelectorAll('.fi-see mark')].some((m) => m.textContent.normalize('NFC') === 'чайка')); }
     }
+    // The note whose name is in pieces is the one you type, and none is made beside it.
+    await post('/api/notes/file', { path: `Coast/${pieces('Чайки')}.md`, content: 'Three of them.\n' }); await type('чайки'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Чайки')), 'the note is not found by its name');
+    ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one of its name is offered'); await page.keyboard.press('Escape');
+    // Find in Notes, with the same words kept whole beside those in pieces.
+    await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
+    for (const typed of ['чайка', pieces('чайка')]) {
+      await page.fill('.nc-find', ''); await page.waitForSelector('.nc-hit', { state: 'detached' }); await page.fill('.nc-find', typed); let got = [];
+      const want = ['Вторая', 'Новая', 'Первая', 'Старая'], found = () => page.locator('.nc-hit').evaluateAll((all) => all.map((r) => [r.innerText.normalize('NFC'), [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')]));
+      await waitForCondition(async () => { got = await found(); return got.length === 4; }, '').catch(() => {}); ok(want.every((w) => got.some(([said, marks]) => said.includes(w + ' чайка') && marks === 'чайка')), `Find, typed ${typed === 'чайка' ? 'whole' : 'in pieces'}: ${JSON.stringify(got)}`);
+    }
   });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {

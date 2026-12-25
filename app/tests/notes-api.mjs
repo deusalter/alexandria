@@ -207,12 +207,12 @@ async function run() {
 
     await check('a note whose letters are in pieces is found by the whole word, and a whole one by its pieces', async () => {
       const pieces = (s) => s.normalize('NFD');
-      for (const [title, said] of [['Gulls', 'Старая чайка вернулась.'], ['Port', '夜が明けた。'], ['Tide', '한국의 바다.']]) {
+      for (const [title, said] of [['Gulls', 'Старая чайка вернулась.'], ['Port', '夜が明けた。'], ['Tide', '한국의 바다.'], ['Road', '\u0938\u095c\u0915 बंद है।']]) {
         await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title, content: pieces(said) });
         await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title: title + ' whole', content: said });
       }
       const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Pieces&q=${encodeURIComponent(q)}`)).json.notes;
-      for (const [word, title] of [['чайка', 'Gulls'], ['夜が', 'Port'], ['한국', 'Tide']]) for (const typed of [word, pieces(word)]) {
+      for (const [word, title] of [['чайка', 'Gulls'], ['夜が', 'Port'], ['한국', 'Tide'], ['\u0938\u095c\u0915', 'Road']]) for (const typed of [word, pieces(word)]) {
         const got = await find(typed);
         assert.deepEqual(got.map((n) => n.title).sort(), [title, title + ' whole'], `${word}, typed in ${typed.length} signs`);
         for (const n of got) assert.equal(n.match.text.slice(n.match.start, n.match.end), n.title === title ? pieces(word) : word, 'as it was written');
