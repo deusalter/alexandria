@@ -13,6 +13,7 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 /* A title fills the width of the page, however long it is (--fit: set.js), between what the theme finds too small and too large. */
 @media (max-height: 720px) { html { --title-low: 14vh; } }   /* in a low window a name of two lines still leaves room for the first words */
 html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
+:is(.text-title, .book-title) .one { white-space: nowrap; }   /* no line of a title begins with a dash, or breaks at a hyphen (together, in script.js) */
 .book .text-head { position: relative; } .book .column { isolation: isolate; }
 /* What the theme draws behind it. It takes no room, is no word of the book, and is never in the way. */
 @media (forced-colors: active) { .opens, .ed-opens { display: none; } }
