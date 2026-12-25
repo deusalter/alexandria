@@ -241,7 +241,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
-          const said = method === 'PUT' && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
+          const said = (method === 'PUT' || method === 'POST') && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
             if (!said) beginArchiveMutation(resolvedArchiveDir, scope);

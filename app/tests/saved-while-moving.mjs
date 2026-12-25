@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import { beginArchiveMutation, endArchiveMutation, getActiveArchiveIndex } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
+import { closeNoteIndex, enqueueArchiveOp, openNoteIndex, syncNoteIndex, walkNotesRoot } from '../server/notes/index-db.mjs';
+import { createNote, getNote, moveNoteOrFolder, saveNote, trashPath } from '../server/notes/store.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -92,9 +94,71 @@ try {
     await until('the second version', async () => (await api('GET', '/api/sync/conflicts')).conflicts.length === 1);
     await until('all of them', () => row('Came 89.md') && row('Came 10.md'));
   });
+
+  await check('of a folder that comes or goes only its own notes are looked at', async () => {
+    await sleep(500);
+    const it = index(), was = it._syncLinkedNotes;
+    let all = 0;
+    it._syncLinkedNotes = function look(files, only) { if (!only) all++; return was.call(this, files, only); };
+    try {
+      await fs.mkdir(path.join(root, 'Elsewhere', 'Inner'), { recursive: true });
+      for (const name of ['One', 'Inner/Two']) await fs.writeFile(path.join(root, 'Elsewhere', `${name}.md`), `# ${name}\n`);
+      await fs.rename(path.join(root, 'Elsewhere'), path.join(notes, 'Town'));
+      await until('the notes in it', () => row('Town/One.md') && row('Town/Inner/Two.md'));
+      await fs.rename(path.join(notes, 'Town'), path.join(root, 'Elsewhere'));
+      await until('that they are gone', () => !row('Town/One.md') && !row('Town/Inner/Two.md'));
+      assert.equal(all, 0, 'all notes were looked through');
+    } finally { delete it._syncLinkedNotes; }
+  });
 } finally {
   await srv.close();
   await fs.rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+
+// The notes' own index, without the app around it.
+const alone = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-while-looking-'));
+const place = (...at) => path.join(alone, 'memory', 'notes', ...at);
+const rows = async () => (await openNoteIndex(alone)).prepare('SELECT path, mtime_ms, size FROM files ORDER BY path').all().map((r) => `${r.path} ${r.mtime_ms} ${r.size}`);
+const onDisk = async () => (await walkNotesRoot(alone)).files.map((x) => `${x.path} ${x.mtimeMs} ${x.size}`).sort();
+const sorted = async () => (await rows()).sort();
+try {
+  await fs.mkdir(place('Old'), { recursive: true });
+  for (let i = 0; i < 20; i++) await fs.writeFile(place('Old', `Leaf ${i}.md`), `# Leaf ${i}\n`);
+  await syncNoteIndex(alone);
+  const bring = async (folder) => { await fs.mkdir(place(folder), { recursive: true }); await Promise.all(Array.from({ length: 300 }, (_, i) => fs.writeFile(place(folder, `Page ${i}.md`), `# Page ${i}\n\nTo [[Leaf ${i % 20}]].\n`))); };
+
+  await check('a write does not wait until hundreds of files are in the index of the notes', async () => {
+    await bring('New');
+    let then = 0;
+    await Promise.all([syncNoteIndex(alone), enqueueArchiveOp(alone, async () => { then = (await rows()).length; })]);
+    assert.ok(then < 320, 'it came after all of them');
+    assert.deepEqual(await sorted(), await onDisk());
+  });
+
+  await check('what you write, move and remove during that look is in the index as you left it', async () => {
+    await bring('More');
+    await fs.writeFile(place('Old', 'Leaf 3.md'), '# Leaf 3\n\nWritten by another program.\n');
+    let looking = true;
+    const look = syncNoteIndex(alone).finally(() => { looking = false; });
+    let { content, rev } = await getNote(alone, 'Old/Leaf 1.md');
+    let saves = 0;
+    const writing = (async () => { while (looking || saves < 3) { const text = `${content}\nLine ${++saves}.\n`; ({ content, rev } = await saveNote(alone, 'Old/Leaf 1.md', text, { expectedRev: rev })); } })();
+    await Promise.all([look, writing, createNote(alone, { path: 'Old/Leaf 40.md', content: 'New.\n' }), trashPath(alone, 'More/Page 7.md'), moveNoteOrFolder(alone, 'Old/Leaf 9.md', 'Old/Leaf 99.md'), trashPath(alone, 'Old/Leaf 2.md')]);
+    assert.deepEqual(await sorted(), await onDisk());
+    assert.ok(content.includes(`Line ${saves}.`) && (await fs.readFile(place('Old', 'Leaf 1.md'), 'utf8')) === content, 'the words you wrote');
+  });
+
+  await check('a folder that moves during that look leaves nothing behind in the index', async () => {
+    await bring('Third');
+    await Promise.all([syncNoteIndex(alone), moveNoteOrFolder(alone, 'New', 'Elsewhere')]);
+    await syncNoteIndex(alone);
+    assert.deepEqual(await sorted(), await onDisk());
+    const folders = (await openNoteIndex(alone)).prepare('SELECT path FROM folders ORDER BY path').all().map((r) => r.path);
+    assert.deepEqual(folders.sort(), ['Elsewhere', 'More', 'Old', 'Third']);
+  });
+} finally {
+  await closeNoteIndex(alone);
+  await fs.rm(alone, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
 console.log(`\nfailed: ${failed}`);
 process.exit(failed ? 1 : 0);

@@ -1211,6 +1211,7 @@ export class ArchiveIndex extends EventEmitter {
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
     this._recentMutations = []; // [{ scopes, until }]
+    this._flushingAll = null; // everything is looked through before some requests
     this._bringing = false; // files that a request brings are being taken in
     this._gone = new Map(); // files the scan at work does not find any more -> as they were
     this._foundBy = new Set(); // who wrote the files it found changed
@@ -2453,8 +2454,9 @@ export class ArchiveIndex extends EventEmitter {
     // subsequent HTTP write without its clientId.
     await this._syncQueue;
     if (this.closed) return null;
-    if (this._watchNeedsFullScan) return this.sync({ clientId: null });
+    if (this._watchNeedsFullScan) return (this._flushingAll ||= this.sync({ clientId: null }).finally(() => { this._flushingAll = null; }));
     const others = [...this._watchDirtyPaths].filter((wp) => !this._isBrought(wp));
+    if (others.length < this._watchDirtyPaths.size) this._scheduleWatchSync(); // the rest is taken in by itself
     if (others.length === 0) return null;
     for (const wp of others) this._watchDirtyPaths.delete(wp);
     return this.sync({ dirtyPaths: new Set(others), clientId: null });
@@ -2476,7 +2478,7 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
     }
-    const mine = this._recentMutations.findIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
+    const mine = this._recentMutations.findLastIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
     if (mine !== -1) this._recentMutations.splice(mine, 1);
 
     let result;
@@ -2705,6 +2707,7 @@ export class ArchiveIndex extends EventEmitter {
     let scanAllManuscripts = false;
     let scanAllMemories = false;
     let scanAllLinkedNotes = false;
+    const touchedNoteFolders = new Set();
     let scanAllAgents = false;
     let scanAllSummons = false;
     let touchedState = false;
@@ -2780,7 +2783,7 @@ export class ArchiveIndex extends EventEmitter {
             } else if (SHOWN_RE.test(rel)) {
               touchedShown.add(rel);
             } else {
-              scanAllLinkedNotes = true;
+              touchedNoteFolders.add(rel);
             }
           }
         } else if (parts[1] === 'agents') {
@@ -2806,7 +2809,7 @@ export class ArchiveIndex extends EventEmitter {
     // read: it is told of again only when it is another than the last time.
     for (const rel of touchedShown) {
       const { folder, news } = await this._newsOfShown(rel);
-      if (folder) scanAllLinkedNotes = true;
+      if (folder) touchedNoteFolders.add(rel);
       changes.push(...news);
     }
     changes.push(...(await this._newsOf(touchedOthers)));
@@ -2920,6 +2923,13 @@ export class ArchiveIndex extends EventEmitter {
     }
     if (scanAllMemories || touchedMemPaths.size > 0) changes.push(...this._settleEntryIds());
 
+    // Of a folder that came, went or took another's place only its own notes are looked at.
+    for (const rel of scanAllLinkedNotes ? [] : touchedNoteFolders) {
+      const under = rel.slice('memory/notes/'.length);
+      if (/(?:^|\/)\./.test(under)) continue;
+      for (const { rel: inside } of await walkLinkedNoteFiles(path.join(this.archiveDir, ...rel.split('/')))) touchedLinkedNoteRels.add(`${under}/${inside}`);
+      for (const [known, row] of this._rowsUnder(rel)) if (row.kind === 'linked_note') touchedLinkedNoteRels.add(known.slice('memory/notes/'.length));
+    }
     if (scanAllLinkedNotes) {
       const stats = await this._syncLinkedNotes(existingFiles, null);
       filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
@@ -4908,11 +4918,16 @@ export class ArchiveIndex extends EventEmitter {
           ext: path.posix.extname(rel).toLowerCase(),
         }));
 
+    const names = new Map(); // the files in each folder
+    const besides = (dir) => {
+      if (!names.has(dir)) names.set(dir, safeReadDir(dir).then((all) => all.filter((d) => d.isFile()).map((d) => d.name)));
+      return names.get(dir);
+    };
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
       const st = await safeStat(c.abs);
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
-        const sibs = (await safeReadDir(path.dirname(c.abs))).filter((d) => d.isFile()).map((d) => d.name);
+        const sibs = await besides(path.dirname(c.abs));
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }

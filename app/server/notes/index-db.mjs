@@ -24,17 +24,18 @@ const TABLE_EXTS = new Set(['.csv', '.tsv']);
 
 const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
 const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
+const lookQueues = new Map(); // the same for those that look through all notes: they do not stand in the way of a write
 const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
 
 /**
  * Serialize archive note index and filesystem mutations per archive so background
  * syncs and concurrent writes can never race or drop newly created notes.
  */
-export function enqueueArchiveOp(archiveDir, fn) {
+export function enqueueArchiveOp(archiveDir, fn, line = archiveQueues) {
   const key = path.resolve(archiveDir);
-  const prev = archiveQueues.get(key) || Promise.resolve();
+  const prev = line.get(key) || Promise.resolve();
   const next = prev.then(fn, fn);
-  archiveQueues.set(key, next.catch(() => {}));
+  line.set(key, next.catch(() => {}));
   return next;
 }
 
@@ -340,15 +341,15 @@ function triggerWatcherSync(archiveDir, key, entry, files = null) {
     return;
   }
   latest.watchDirty = false;
-  latest.bgSync = enqueueArchiveOp(archiveDir, async () => {
-    if (files && latest.lastSyncMs && await isTakenIn(archiveDir, latest, files).catch(() => false)) return null;
+  latest.bgSync = (async () => {
+    if (files && latest.lastSyncMs && await enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, files)).catch(() => false)) return null;
     const began = Date.now();
     try {
-      return await syncNoteIndex(archiveDir, { alreadyQueued: true });
+      return await syncNoteIndex(archiveDir);
     } finally {
-      latest.restUntil = Date.now() + Math.min((Date.now() - began) * 8, 20_000);
+      latest.restUntil = Date.now() + Math.min((Date.now() - began) * 4, 5_000);
     }
-  })
+  })()
     .catch(() => {})
     .finally(() => {
       const c = dbCache.get(key);
@@ -365,8 +366,8 @@ const MANY_FILES = 20;
 const cameByTheDozen = (entry) => entry.pendingWatchUnknown || entry.pendingWatchFiles.size > MANY_FILES;
 
 /**
- * What the watcher told of is looked at when no more has come for a moment. For many files all are looked through, and
- * while they go on coming most of the time in the line belongs to what you write.
+ * What the watcher told of is looked at when no more has come for a moment. For many files all are looked through, with a
+ * rest between while they go on coming.
  */
 function lookSoon(archiveDir, key, entry) {
   if (entry.watchTimer) clearTimeout(entry.watchTimer);
@@ -1177,157 +1178,148 @@ async function mapConcurrent(items, limit, fn) {
 /**
  * Incrementally sync `<archive>/.alexandria/notes.db` with `<archive>/memory/notes/`.
  * Only reads & parses files whose `(mtimeMs, size)` changed since the last sync.
- * Uses the per-archive write generation and queue so concurrent creates/saves can
- * never be deleted or overwritten by a stale walk.
+ * The folder is looked through and read beside the writes, which wait only while a few files are taken in. Whatever was
+ * written meanwhile is left as it is in the index, so that a create or save is never deleted or overwritten by a stale walk.
  */
 export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
-  const runSync = async () => {
-    const db = await openNoteIndex(archiveDir);
-    const { files, folders } = await walkNotesRoot(archiveDir);
+  return alreadyQueued ? lookThrough(archiveDir, true) : enqueueArchiveOp(archiveDir, () => lookThrough(archiveDir, false), lookQueues);
+}
 
-    const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
-    const existing = new Map();
-    for (const r of existingRows) {
-      existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
-    }
+async function lookThrough(archiveDir, alreadyQueued) {
+  const inLine = alreadyQueued ? (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
+  const db = await openNoteIndex(archiveDir);
+  const gen = getArchiveWriteGen(archiveDir);
+  const existing = new Map();
+  for (const r of db.prepare('SELECT path, mtime_ms, size FROM files').all()) existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
+  const foldersBefore = new Set(db.prepare('SELECT path FROM folders').all().map((r) => r.path));
+  const { files, folders } = await walkNotesRoot(archiveDir);
 
-    const seenPaths = new Set();
-    const toParse = [];
-    let structuralChange = false;
+  const seenPaths = new Set();
+  const toParse = [];
+  for (const f of files) {
+    seenPaths.add(f.path);
+    const prev = existing.get(f.path);
+    if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) toParse.push(f);
+  }
+  const toDelete = [...existing.keys()].filter((p) => !seenPaths.has(p));
+  const onDisk = new Set(folders);
+  const foldersCame = folders.filter((p) => !foldersBefore.has(p));
+  const foldersWent = [...foldersBefore].filter((p) => !onDisk.has(p));
 
-    for (const f of files) {
-      seenPaths.add(f.path);
-      const prev = existing.get(f.path);
-      if (!prev) {
-        structuralChange = true;
-        toParse.push(f);
-      } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
-        toParse.push(f);
-      }
-    }
-
-    const toDelete = [];
-    for (const p of existing.keys()) {
-      if (!seenPaths.has(p)) {
-        structuralChange = true;
-        toDelete.push(p);
-      }
-    }
-
-    if (toParse.length === 0 && toDelete.length === 0) {
-      const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
-      const foldersUnchanged =
-        existingFolders.length === folders.length &&
-        existingFolders.every((p, idx) => p === folders[idx]);
-      if (!foldersUnchanged || !isFullSyncDone(db)) {
-        const stmts = prepareStatements(db);
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          stmts.clearFolders.run();
-          for (const fl of folders) stmts.upsertFolder.run(fl);
-          db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-          db.exec('COMMIT');
-        } catch (err) {
-          try { db.exec('ROLLBACK'); } catch {}
-          throw err;
-        }
-      }
-      const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) {
-        entry.lastSyncMs = Date.now();
-        attachNotesWatcher(archiveDir, entry);
-      }
-      return { db, folders, addedOrUpdated: 0, deleted: 0 };
-    }
-
-    const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
-      try {
-        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-      } catch (err) {
-        if (
-          err &&
-          (err.code === 'ENOENT' ||
-            err.code === 'EBUSY' ||
-            err.code === 'EACCES' ||
-            err.code === 'EPERM' ||
-            err.code === 'ERR_FS_FILE_TOO_LARGE')
-        ) {
-          return null;
-        }
-        throw err;
-      }
-    });
-    const parsed = parsedRaw.filter(Boolean);
-
-    const useTargetedResolve = existing.size > 0 && parsed.length + toDelete.length <= 50;
-    const affectedLeafKeys = new Set();
-    const affectedResolved = new Set();
-    const affectedSources = new Set();
-    if (useTargetedResolve) {
-      const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
-      for (const delPath of toDelete) {
-        affectedResolved.add(delPath);
-        collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
-      }
-      for (const rec of parsed) {
-        affectedSources.add(rec.path);
-        affectedResolved.add(rec.path);
-        collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
-        collectLeafKeysForRow(rec, affectedLeafKeys);
-      }
-    }
-
-    const stmts = prepareStatements(db);
-    db.exec('BEGIN IMMEDIATE');
+  // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
+  const readers = alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4;
+  const parsed = (await mapConcurrent(toParse, readers, async (f) => {
     try {
-      stmts.clearFolders.run();
-      for (const fl of folders) stmts.upsertFolder.run(fl);
-
-      for (const delPath of toDelete) {
-        stmts.deleteFile.run(delPath);
-        stmts.deleteLinksForSource.run(delPath);
-        stmts.deleteTagsForSource.run(delPath);
-        stmts.deleteTasksForSource.run(delPath);
-        const mapped = stmts.getFtsRowid.get(delPath);
-        if (mapped) {
-          stmts.deleteFtsByRowid.run(mapped.fts_rowid);
-          stmts.deleteFtsMap.run(delPath);
-        }
-      }
-      for (const rec of parsed) {
-        writeFileRecordToDb(db, stmts, rec);
-      }
-
-      invalidateCachedLookup(archiveDir);
-      if (structuralChange || parsed.length > 0) {
-        if (useTargetedResolve) {
-          resolveLinksForAffected(archiveDir, db, stmts, {
-            sourcePaths: [...affectedSources],
-            resolvedPaths: [...affectedResolved],
-            leafKeys: [...affectedLeafKeys],
-          });
-        } else {
-          resolveLinksInDb(archiveDir, db, stmts, null);
-        }
-      }
-      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-      db.exec('COMMIT');
+      return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
     } catch (err) {
-      invalidateCachedLookup(archiveDir);
-      try { db.exec('ROLLBACK'); } catch {}
+      if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
       throw err;
     }
+  })).filter(Boolean);
 
-    const entry = dbCache.get(path.resolve(archiveDir));
-    if (entry) {
-      entry.lastSyncMs = Date.now();
-      attachNotesWatcher(archiveDir, entry);
-    }
-    return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+  const root = notesRootDir(archiveDir);
+  const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
+  /** What the app wrote, moved or removed since the look is in the index already, and stays as it is there. */
+  const isStill = async (path, rec) => {
+    const now = rowOf(path);
+    const was = existing.get(path);
+    if (now?.mtime_ms !== was?.mtimeMs || now?.size !== was?.size) return false;
+    if (gen === getArchiveWriteGen(archiveDir)) return true;
+    const st = await fsp.lstat(safeResolve(root, path)).catch(() => null);
+    return rec ? Boolean(st) && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st;
   };
+  const all = existing.size === 0 ? parsed.length || 1 : TAKEN_AT_ONCE;
+  const todo = [...toDelete.map((path) => ({ path })), ...parsed.map((rec) => ({ path: rec.path, rec }))];
+  let addedOrUpdated = 0;
+  let deleted = 0;
+  for (let i = 0; i < todo.length; i += all) {
+    const some = todo.slice(i, i + all);
+    const taken = await inLine(async () => {
+      if (indexOf(archiveDir).db !== db) return null;
+      const still = await mapConcurrent(some, MAX_READ_CONCURRENCY, ({ path, rec }) => isStill(path, rec));
+      const now = some.filter((_, k) => still[k]);
+      takeIn(archiveDir, db, { recs: now.filter((x) => x.rec).map((x) => x.rec), gone: now.filter((x) => !x.rec).map((x) => x.path), every: existing.size === 0 });
+      return now;
+    });
+    if (!taken) return lookThrough(archiveDir, alreadyQueued); // another index was opened meanwhile
+    for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
+  }
 
-  if (alreadyQueued) return runSync();
-  return enqueueArchiveOp(archiveDir, runSync);
+  const done = await inLine(async () => {
+    const entry = indexOf(archiveDir);
+    if (entry.db !== db) return false;
+    const isFolder = async (p) => gen === getArchiveWriteGen(archiveDir) ? onDisk.has(p) : Boolean((await fsp.lstat(safeResolve(root, p)).catch(() => null))?.isDirectory());
+    const came = [];
+    const went = [];
+    for (const p of foldersCame) if (await isFolder(p)) came.push(p);
+    for (const p of foldersWent) if (!(await isFolder(p))) went.push(p);
+    if (came.length || went.length || !isFullSyncDone(db)) {
+      const stmts = prepareStatements(db);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        for (const p of went) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
+        for (const p of came) stmts.upsertFolder.run(p);
+        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+    }
+    entry.lastSyncMs = Date.now();
+    attachNotesWatcher(archiveDir, entry);
+    return true;
+  });
+  return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued);
+}
+
+function indexOf(archiveDir) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (!entry) throw new Error('The index of the notes was closed.');
+  return entry;
+}
+
+const TAKEN_AT_ONCE = 50; // so many files at a time, and what you write comes in between
+
+/** Takes files that were read into the index, and those that are gone out of it. `every`: all links are looked at. */
+function takeIn(archiveDir, db, { recs, gone, every }) {
+  if (recs.length === 0 && gone.length === 0) return;
+  const leafKeys = new Set();
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  if (!every) {
+    for (const p of gone) collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
+    for (const rec of recs) {
+      collectLeafKeysForRow(prevMetaStmt.get(rec.path), leafKeys);
+      collectLeafKeysForRow(rec, leafKeys);
+    }
+  }
+  const stmts = prepareStatements(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const p of gone) {
+      stmts.deleteFile.run(p);
+      stmts.deleteLinksForSource.run(p);
+      stmts.deleteTagsForSource.run(p);
+      stmts.deleteTasksForSource.run(p);
+      const mapped = stmts.getFtsRowid.get(p);
+      if (mapped) {
+        stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+        stmts.deleteFtsMap.run(p);
+      }
+    }
+    for (const rec of recs) writeFileRecordToDb(db, stmts, rec);
+    invalidateCachedLookup(archiveDir);
+    if (every) resolveLinksInDb(archiveDir, db, stmts, null);
+    else {
+      const sources = recs.map((rec) => rec.path);
+      resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: sources, resolvedPaths: [...gone, ...sources], leafKeys: [...leafKeys] });
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    invalidateCachedLookup(archiveDir);
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
 }
 
 export function isFullSyncDone(db) {
