@@ -47,11 +47,13 @@ try {
     fs.rmSync(at('memory/notes/Bar/Keepers.md')); fs.renameSync(at('memory/notes/Lamps.md'), at('memory/notes/Bar/Lamps.md')); fs.renameSync(at('memory/notes/Tar.md'), at('memory/notes/Pitch.md')); put('memory/notes/Pitch.md', 'Pitch from Riga.\n\nAnd oakum.\n');
     assert.deepEqual(await lines('mongoose'), ['2026-12-12 memory/notes/Bar/Keepers.md: Three of them, and a mongoose.']); assert.equal((await find('mongoose'))[0].gone, true);
     assert.deepEqual(await find('paraffin'), []); assert.deepEqual(await find('riga'), []);
+    await day(13); put('memory/notes/Pitch.md', 'Pitch from Riga.\n\nAnd hemp.\n'); await day(14); // renamed a while ago, and written on since
+    assert.deepEqual(await find('riga'), []); assert.deepEqual(await lines('oakum'), ['2026-12-13 memory/notes/Pitch.md: And oakum.']);
   });
   await check('so are the words of a day, and what you wrote beside a book', async () => {
     put('memory/yours/2026-12-10-fog.md', entry('Fog until noon.')); put('notes/w-tides.jsonl', '{"id":"a-1","workId":"w-tides","quote":"the ebb","note":""}\n');
-    assert.deepEqual(await lines('cafe trouville'), ['2026-12-12 memory/yours/2026-12-10-fog.md: A café in Trouville, shut.']);
-    assert.deepEqual(await lines('almanac'), ['2026-12-12 notes/w-tides.jsonl: Compare the almanac.']);
+    assert.deepEqual(await lines('cafe trouville'), ['2026-12-14 memory/yours/2026-12-10-fog.md: A café in Trouville, shut.']);
+    assert.deepEqual(await lines('almanac'), ['2026-12-14 notes/w-tides.jsonl: Compare the almanac.']);
     assert.deepEqual(await find('journal voice'), [], 'the lines at the top of the file are no words of yours'); assert.deepEqual(await find('ebb'), [], 'a passage of the book is the book’s');
   });
   await check('what you had forgotten on purpose is not found again', async () => {

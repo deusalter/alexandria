@@ -52,18 +52,19 @@ async function printOf(base) {
 async function stateOf(base) {
   const print = await printOf(base), was = archives.get(base);
   if (was?.print === print) return was;
-  const days = await readAllSnapshotManifests(base), versions = [], seen = new Set();
+  const days = await readAllSnapshotManifests(base), versions = [], seen = new Set(), born = new Map(); // born: page → the first day that has it
   for (const day of days) {
     await breathe();
     for (const f of day.files) {
       const kind = !f.referenceOnly && f.obj && f.sha256 && kindOf(f.path), key = f.path + ' ' + f.sha256;
+      if (kind) born.set(f.path, day.at); // the oldest day comes last
       if (!kind || seen.has(key)) continue;
       seen.add(key);
       versions.push({ path: f.path, kind, sha: f.sha256, obj: f.obj, size: f.size, mtimeMs: f.mtimeMs, id: day.id, day: day.day, at: day.at });
     }
   }
   if (was) clearTimeout(was.timer);
-  const state = { print, versions, last: new Map(), pages: new Map(), letters: 0, reading: Promise.resolve(), read: new Map(), now: null, timer: null };
+  const state = { print, versions, born, last: new Map(), pages: new Map(), letters: 0, reading: Promise.resolve(), read: new Map(), now: null, timer: null };
   for (const v of versions) if (!state.last.has(v.path)) state.last.set(v.path, v);
   archives.set(base, state);
   return state;
@@ -80,7 +81,7 @@ function nowOf(base, state, lookAgain) {
       const same = last && last.size === st.size && last.mtimeMs === Math.round(st.mtimeMs);
       files.set(f.path, { abs: f.abs, print: st.size + ' ' + st.mtimeMs });
       const k = kinOf(f.path);
-      if (k) kin.set(k, [...(kin.get(k) || []), f.path]);
+      if (k) kin.has(k) ? kin.get(k).push(f.path) : kin.set(k, [f.path]);
       if (!same) fresh.push(f.path);
       if (same) here.add(last.sha);
     });
@@ -92,9 +93,15 @@ function nowOf(base, state, lookAgain) {
       state.read.set(rel, { print, got: its });
       return its;
     };
-    /** Whether this passage went to another page: one that is its kin, or that changed since the last day kept. */
+    const younger = new Map(); // a day → the pages that came after it
+    const after = (day) => { if (!younger.has(day)) younger.set(day, [...files.keys()].filter((p) => state.born.get(p) > day)); return younger.get(day); };
+    /** Whether this passage went to another page: one that is its kin, that changed since the last day kept, or, when its page is gone, that came after it. */
     const moved = async (rel, folded) => {
-      for (const p of [...(kin.get(kinOf(rel)) || []), ...fresh]) if (p !== rel && (await words(p)).has(folded)) return true;
+      let n = 0;
+      for (const p of [...(kin.get(kinOf(rel)) || []), ...fresh, ...(files.has(rel) ? [] : after(state.last.get(rel).at))]) {
+        if (++n % 200 === 0) await breathe();
+        if (p !== rel && (await words(p)).has(folded)) return true;
+      }
       return false;
     };
     return { files, here, words, moved };
