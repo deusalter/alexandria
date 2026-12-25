@@ -970,8 +970,10 @@ function titleW(i, s, px) {
   if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond", serif`) + s.length * px * 0.92 * 0.03;
   return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond", serif`);
 }
-// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese.
-const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})`, 'u');
+// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese;
+// a small kana, a long vowel or a middle dot never begins one.
+const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', HANGS = '[ぁぃぅぇぉっゃゅょゎゕゖゝゞ゠ァィゥェォッャュョヮヵヶ・ーヽヾ]',
+  PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})(?!${HANGS})`, 'u');
 /** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
 function titleLines(i, title, px, room) {
   let lines = 1, line = '';
@@ -1281,7 +1283,7 @@ const pinPool = []; const pinShown = new Map();
 function placePins(keep, occupied, panels) {
   const host = $('#ins'), al = alone();
   const list = state.link >= 0 ? [W.src[state.link], W.dst[state.link]] : state.selected >= 0 ? [state.selected, ...focusSeams.list.map((s) => s.to).slice(0, 15)] : al ? [...al].sort((a, b) => W.deg[b] - W.deg[a]).slice(0, 24) : [];
-  const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond"`, bh = Math.ceil(fs * 1.32) + 8;
+  const next = new Set(), vps = vpScale(), fs = Math.round(13.5 * vps), font = `${fs}px "EB Garamond", serif`, bh = Math.ceil(fs * 1.32) + 8;
   const lim = hostFree && (state.selected >= 0 || state.link >= 0) ? [Math.max(8, hostFree.x + 8), Math.max(8, hostFree.y + 8), Math.min(state.W - 8, hostFree.x + hostFree.w - 8), Math.min(state.H - 8, hostFree.y + hostFree.h - 8)] : [FRAME.side + 8, FRAME.top + 8, state.W - FRAME.side - 8, state.H - FRAME.bottom - 8];
   for (const i of list) {
     if (i < 0 || i >= W.N || keep.has(i) || next.has(i) || !isThere(i)) continue;
