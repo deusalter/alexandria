@@ -12,7 +12,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
-const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
+export const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 
 /** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
 

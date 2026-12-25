@@ -737,10 +737,10 @@ export async function closedNames(archiveDir) {
   if (notes) {
     // Built first if it is not there, and brought up to date: without the list of notes a closed name would go out.
     const { db } = await ensureNoteIndexReady(archiveDir, { upToDate: true });
-    const { former, last } = await formerNames(archiveDir);
-    const gone = new Set(former.map((x) => x.was)); // the list may still have them for a moment
+    const { former, folders: formerFolders, last } = await formerNames(archiveDir);
+    const gone = new Set(former.filter((x) => !x.here).map((x) => fold(x.was))); // the list may still have them for a moment
     for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
-      const shut = gone.has(row.path) || closedAt(row.path);
+      const shut = gone.has(fold(row.path)) || closedAt(row.path);
       addPath(row.path, shut ? names : open);
       pages.set(fold(row.path), shut ? 'closed' : 'open');
       if (shut && row.aliases_json && row.aliases_json !== '[]') {
@@ -749,24 +749,18 @@ export async function closedNames(archiveDir) {
     }
     // What a private note was called before, unless an open page is called so now.
     // One that went this moment may be that open page, under a name its rule does not know yet.
-    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(rel) && closedAt(rel)) addPath(rel);
-    const shutFolders = exclusions.items.filter((x) => x.ref.startsWith('note-folder:') && x.ref !== 'note-folder:.').map((x) => fold(x.ref.slice('note-folder:'.length)));
-    const asked = new Set();
+    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) addPath(rel);
     for (const { was, now } of former) {
       for (const rel of [was, ...now.filter(closedAt)]) addPath(rel, names, true, open);
       past.add(bare(fold(was)));
-      for (const rel of now.map(fold)) {
-        // Its folder had another name then, if all below that folder is the same.
-        const folder = shutFolders.find((one) => rel.startsWith(`${one}/`) && fold(was).endsWith(rel.slice(one.length)));
-        const before = folder && fold(was).slice(0, folder.length - rel.length);
-        if (!before || before === folder || asked.has(before)) continue;
-        asked.add(before);
-        if ([...pages.keys()].some((page) => page.startsWith(`${before}/`))) continue;
-        pastFolders.add(before);
-        addPath(before, names, false, open);
-        const parts = before.split('/');
-        parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
-      }
+    }
+    const openPages = [...pages].filter(([, is]) => is === 'open').map(([page]) => page);
+    for (const before of formerFolders.map((x) => fold(x.was))) {
+      if (openPages.some((page) => page.startsWith(`${before}/`))) continue;
+      pastFolders.add(before);
+      addPath(before, names, false, open);
+      const parts = before.split('/');
+      parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
     }
   }
 

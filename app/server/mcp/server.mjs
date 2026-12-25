@@ -33,7 +33,7 @@ import {
 import { enteredBy, evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
 import { realQuote } from '../agents/quotes.mjs';
-import { formerPaths, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
+import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
 import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
@@ -372,7 +372,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       cachedPrivacy.exSize === exSize &&
       now - cachedPrivacy.ts < 5_000
     ) {
-      return { exclusions, archiveMap: { ...cachedPrivacy.archiveMap, entries: await entriesForRules(resolvedArchiveDir, exclusions), chapters: await chaptersForRules(resolvedArchiveDir, exclusions), former: await formerPaths(resolvedArchiveDir) } };
+      return { exclusions, archiveMap: { ...cachedPrivacy.archiveMap, entries: await entriesForRules(resolvedArchiveDir, exclusions), chapters: await chaptersForRules(resolvedArchiveDir, exclusions), former: await formerRefs(resolvedArchiveDir) } };
     }
 
     let archiveMap;
@@ -415,7 +415,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       }
       const entries = await entriesForRules(resolvedArchiveDir, exclusions);
       const chapters = await chaptersForRules(resolvedArchiveDir, exclusions);
-      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerPaths(resolvedArchiveDir) };
+      archiveMap = { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former: await formerRefs(resolvedArchiveDir) };
     }
     cachedPrivacy = { exMtime, exSize, archiveMap, hasFootnotes: needFootnotes, ts: now };
     return { exclusions, archiveMap };
