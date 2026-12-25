@@ -762,6 +762,65 @@ function listEnd(items, from) {
 }
 const isList = (items, from) => listEnd(items, from) > from;
 
+const DEDICATION_LABEL_RE = /^(?:dedication|epigraph|in memoriam)$/i;
+const DEDICATION_TEXT_RE = /^(?:to\s+(?:my|our)\s+\p{L}|dedicated\s+to\b|in\s+(?:loving\s+|affectionate\s+)?memory\s+of\b)/iu;
+const IMPLICIT_HEADING_DEDICATION_RE = /^(?:to\s+(?:my|our)\s+(?:dear|beloved|dearest|loving|late|friend|friends|wife|husband|mother|father|sister|brother|children|son|daughter|parents|family|readers?)\b|dedicated\s+to\b|in\s+(?:loving\s+|affectionate\s+)?memory\s+of\b)/i;
+const TITLE_SUBTITLE_OR_BYLINE_RE = /^(?:by\s+\p{L}|a\s+(?:novel|romance|story|tale|memoir|biography|history|play|poem|comedy|tragedy)\b)/iu;
+
+function isShortDedicationPiece(piece) {
+  const words = wordsIn(piece);
+  if (words < 3 || words >= SOME_WORDS) return false;
+  const bodyBlocks = piece.filter(readable);
+  if (bodyBlocks.length === 0 || bodyBlocks.length > 4) return false;
+  const sample = bodyBlocks.map((b) => b.text || '').join(' ');
+  if (LEGAL_OR_CREDIT_SAMPLE_RE.test(sample) || EDITIONS_RE.test(sample.trim())) return false;
+  const hasDedHeading = piece.some((it) => it.kind === 'h' && DEDICATION_LABEL_RE.test(cleanHeadingTitle(it.text)));
+  return hasDedHeading || DEDICATION_TEXT_RE.test((bodyBlocks[0].text || '').trim());
+}
+
+function promoteHeadingOnlyDedication(items, fullPath, tocLabel, metaFlags) {
+  const nonMeta = items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+  const contentBlocks = nonMeta.filter((it) => it.kind !== 'h' && it.kind !== 'break');
+  if (contentBlocks.length > 0) return null;
+  const headings = nonMeta.filter((it) => it.kind === 'h' && cleanHeadingTitle(it.text));
+  if (headings.length === 0) return null;
+  const pathLower = String(fullPath || '').toLowerCase();
+  const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
+  if (metaFlags?.isCover || metaFlags?.isToc || metaFlags?.isBackBoilerplate) return null;
+  if (/(?:^|\/)(?:cover|wrap|title-?cover|coverpage|titlepage|title-?page|halftitle|nav|toc)\b/.test(pathLower)) return null;
+  if (headings.some((h) => CONTENTS_RE.test(cleanHeadingTitle(h.text)) || EXACT_BACKMATTER_HEADING_RE.test(cleanHeadingTitle(h.text)) || parseExplicitChapterInfo(h.text))) {
+    return null;
+  }
+  const hasExplicitDed =
+    Boolean(metaFlags?.isDedication) ||
+    /(?:^|\/)dedication\b/.test(pathLower) ||
+    DEDICATION_LABEL_RE.test(labelLower) ||
+    (headings.length >= 2 && headings.some((h) => DEDICATION_LABEL_RE.test(cleanHeadingTitle(h.text))));
+  const looksLikeTitlePair = headings.some((h) => TITLE_SUBTITLE_OR_BYLINE_RE.test(cleanHeadingTitle(h.text)));
+  const hasFormulaDed =
+    !looksLikeTitlePair &&
+    headings.length === 1 &&
+    countTextWords(headings[0].text) >= 6 &&
+    IMPLICIT_HEADING_DEDICATION_RE.test(cleanHeadingTitle(headings[0].text));
+  if (!hasExplicitDed && !hasFormulaDed) return null;
+
+  let keptLabelHeading = false;
+  let promoted = 0;
+  const nextItems = items
+    .filter((it) => it.kind !== 'list')
+    .map((it) => {
+      if (it.kind !== 'h') return it;
+      if (!keptLabelHeading && DEDICATION_LABEL_RE.test(cleanHeadingTitle(it.text)) && headings.length >= 2) {
+        keptLabelHeading = true;
+        return it;
+      }
+      promoted++;
+      return { ...it, kind: 'p' };
+    });
+  if (promoted === 0) return null;
+  return { items: nextItems, defaultTitle: keptLabelHeading ? '' : 'Dedication' };
+}
+
 // A small book, or a careless one, has its title page, its contents and its preface in one piece, and only the contents
 // are left out. What stands before them is kept when there is something to read, and so is what comes after them: the words
 // at once after the list, and what begins with the heading that stands right above words to read. These are pieces of their
@@ -776,12 +835,14 @@ function besideContents(items) {
     const name = cleanHeadingTitle(mine[i].text).toLowerCase(), again = said.has(name); said.add(name);
     if (i < end || (listed && mine[i].isLinkOnly && !again && !back(i))) continue;   // the second of that name is the chapter, and so is one that leads back to the list
     const below = mine.slice(i + 1).filter((it) => !/^(?:break|fn-inline|image|list)$/.test(it.kind));
-    if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && wordsIn(below) >= SOME_WORDS) at = i;
+    if (below.length && readable(below[0]) && below.filter((it) => it.isLinkOnly).length * 3 < below.length && (wordsIn(below) >= SOME_WORDS || isShortDedicationPiece([mine[i], ...below]))) at = i;
   }
   // "CHAPTER I" over its name belongs to it.
   while (at > end && mine[at - 1].kind === 'h' && !isContentsHeading(mine[at - 1]) && (mine[at - 1].level < mine[at].level || (parseExplicitChapterInfo(mine[at - 1].text) && !parseExplicitChapterInfo(mine[at - 1].text).rest))) at--;
   const nameless = from >= 0 && end > from ? mine.slice(end, at < 0 ? mine.length : at) : [], listGoesOn = nameless.some((it) => it.kind === 'h' && it.isLinkOnly);
-  return [...(wordsIn(before) >= SOME_WORDS ? [before] : []), ...(!listGoesOn && wordsIn(nameless) >= SOME_WORDS ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
+  const keepBefore = wordsIn(before) >= SOME_WORDS || isShortDedicationPiece(before);
+  const keepNameless = !listGoesOn && (wordsIn(nameless) >= SOME_WORDS || isShortDedicationPiece(nameless));
+  return [...(keepBefore ? [before] : []), ...(keepNameless ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
 const NOTE_RE = /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i;
 /** What the transcriber says: it goes behind the book, and nothing else goes with it. */
@@ -1101,6 +1162,10 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
 
   const validSections = rawSections.flatMap((sec) => {
     const nonMeta = (items) => items.filter((it) => !/^(?:fn-inline|chapter-marker|list)$/.test(it.kind));
+    const ded = promoteHeadingOnlyDedication(sec.items, fullPath, sec.tocTitle, metaFlags);
+    if (ded) {
+      return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
+    }
     const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
     if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items }));
     // Its entry in the book's own contents goes with the words it leads to.
@@ -1608,7 +1673,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
     return counted.get(word.toLowerCase()) || 0;
   };
-  const isWord = /^en\b/i.test(rawLang || '') ? (word) => lookup(word).length > 0 : () => true;
+  const isWord = /^eng?\b/i.test(rawLang || '') ? (word) => lookup(word).length > 0 : () => true;
 
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
@@ -1652,6 +1717,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
     if (docData.bodyEpubTypes.includes('cover')) flags.isCover = true;
     if (docData.bodyEpubTypes.includes('toc')) flags.isToc = true;
+    if (docData.bodyEpubTypes.includes('dedication')) flags.isDedication = true;
     if (
       docData.bodyEpubTypes.some((t) => /^(endnotes|rearnotes|footnotes)$/.test(t)) ||
       /(?:^|\/)(?:endnotes|footnotes|rearnotes)\b/i.test(pathLower)
