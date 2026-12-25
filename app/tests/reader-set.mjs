@@ -393,6 +393,18 @@ await Promise.all([
     ok(parted['v-1:2'].every((x) => x.length > 1 && x.every((n) => n >= 3)), 'thirty lines: ' + JSON.stringify(parted['v-1:2'])); for (const id of ['v-1:3', 'v-1:4']) ok(parted[id].every((x) => x.length === 1), 'eleven stay together: ' + JSON.stringify(parted[id])); ok(parted['v-1:5'].every((x) => x.every((n) => n >= 3)), 'fourteen: ' + JSON.stringify(parted['v-1:5']));
     const q = await run({ w: 1280, h: 700, chapters: [{ id: 'v-1', title: 'Of Lines', blocks: [verse(1, 14)] }] }, { turned: true }, 0); await rest(q); const first = await q.evaluate(() => { const c = flow.active.col.getBoundingClientRect(); return [...flow.active.col.querySelectorAll('.line')].filter((l) => l.getBoundingClientRect().left < c.right).length; }); ok(first > 2 && first < 12, 'the name of a chapter does not stand alone: ' + first);
   }),
+  t.runner.check('a poem in the middle of prose has a line above it as below, and stands in the middle of the page by its longest line, also when it is set again', async () => {
+    const say = 'The whale went slowly by the ship, and nobody on the deck said a word about it until the evening came. '.repeat(4), p = (n) => ({ id: 'p-1:' + n, kind: 'p', text: say }), v = (n, ...l) => ({ id: 'p-1:' + n, kind: 'verse', text: l.join('\n') });
+    for (const turned of [false, true]) {
+      const q = await run({ w: 1280, h: 1000, chapters: [{ id: 'p-1', title: 'Of Poems', blocks: [p(1), v(2, 'We rest; a dream has power to poison sleep.', '  We rise; one wandering thought pollutes the day.'), v(3, 'It is the same.'), p(4)] }] }, { turned }, 0); await rest(q);
+      const is = () => q.evaluate(() => {
+        const box = (id) => flow.active.blocks.get('p-1:' + id).el.getBoundingClientRect(), line = flow.geo.line, r = document.createRange(), sides = (id) => { const all = [...flow.active.blocks.get('p-1:' + id).el.querySelectorAll('.line')].map((l) => { r.selectNodeContents(l); return r.getBoundingClientRect(); }), c = box(1); return [Math.min(...all.map((x) => x.left)) - c.left, c.right - Math.max(...all.map((x) => x.right))].map(Math.round); };
+        return { above: (box(2).top - box(1).bottom) / line, below: (box(4).top - box(3).bottom) / line, first: sides(2), next: sides(3), wide: flow.geo.measure };
+      });
+      const was = await is(); for (const k of ['above', 'below']) ok(Math.abs(was[k] - 1) < .1, k + ' it: ' + was[k]); ok(was.first[0] > 40 && Math.abs(was.first[0] - was.first[1]) < was.wide * .12, 'in the middle: ' + was.first); equal(was.next[0], was.first[0], 'its stanzas begin on one line');
+      await q.evaluate(() => { flow.active.chapter.marks = [{ id: 'm', block: 'p-1:2', start: 0, end: 7, kind: 'highlight' }]; flow.replaceBlock(flow.active, 'p-1:2'); }); equal(await is(), was, 'marked, it stands where it stood');
+    }
+  }),
   t.runner.check('a page that begins in the middle of a long word is open again when the text was made larger and smaller', async () => {
     const words = 'incomprehensibilities notwithstanding counterrevolutionaries misunderstandings characteristically ', q = await run({ w: 1280, h: 700, chapters: [{ id: 'n-1', title: 'Of Words', blocks: Array.from({ length: 14 }, (_, i) => ({ id: 'n-1:' + (i + 1), kind: 'p', text: words.repeat(8 + i % 3) })) }] }, { turned: true }, 0); await rest(q);
     const r = await q.evaluate(async () => { const out = { moved: [], broken: 0 }, still = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); for (const size of [20, 21, 22]) { flow.setType({ size }); await still(); for (let s = 2; s <= Math.min(9, flow.place().sheets); s++) {

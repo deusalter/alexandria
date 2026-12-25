@@ -243,7 +243,7 @@ export function makeFlow(scroller, o) {
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
-    const is = PARTS.filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
+    const is = PARTS.filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is); const within = x.el.style.getPropertyValue('--within'); if (within) el.style.setProperty('--within', within);
     const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
@@ -264,13 +264,19 @@ export function makeFlow(scroller, o) {
   // A chapter of verse is set in from the edge by half of what its lines leave free, and by less when a long one would run over.
   function placeVerse(P) {
     const lines = [...P.col.querySelectorAll('.stanza .line')]; const verse = lines.length > 5 && lines.length > P.blocks.size * .8 && P.col.querySelectorAll('.stanza').length > P.blocks.size * .6;
-    P.page.classList.toggle('verse', verse); if (!verse) return;
+    P.page.classList.toggle('verse', verse); if (!verse) return among(P);
     const wide = lines.slice(0, 400).map((l) => l._text?.length || l.textContent.length).sort((a, b) => a - b); const typical = wide[Math.floor(wide.length * .9)] * geo.measure / geo.chars + 2.4 * geo.read * .3;
     let set = Math.max(0, Math.round((geo.measure - typical) / 2)); if (set && P.page.isConnected) {
       const long = [...lines].sort((a, b) => b.textContent.length - a.textContent.length).slice(0, 24), r = document.createRange(); P.col.classList.add('unbroken');
       const most = Math.max(0, ...long.map((l) => { r.selectNodeContents(l); return r.getBoundingClientRect().width + (parseFloat(getComputedStyle(l).getPropertyValue('--in')) || 0) * geo.read; }).filter((w) => w <= geo.measure)); P.col.classList.remove('unbroken'); set = Math.max(0, Math.min(set, Math.floor(geo.measure - most) - 1));
     }
     P.page.style.setProperty('--verse', set + 'px');
+  }
+  // A poem in the middle of prose stands in the middle of the page, by its longest line.
+  function among(P) {
+    let poem = []; const wide = (l) => l.textContent.length * geo.measure / geo.chars + (parseFloat(l.style.getPropertyValue('--in')) || 0) * geo.read;
+    const put = () => { if (!poem.length) return; const by = Math.max(0, Math.round((geo.measure - Math.max(...poem.flatMap((el) => [...el.querySelectorAll('.line')].map(wide)))) / 2)); for (const el of poem) el.style.setProperty('--within', by + 'px'); poem = []; };
+    for (const { el } of P.blocks.values()) if (el.matches('.stanza')) poem.push(el); else put(); put();
   }
   // No room beside the text, or notes wanted under it: each thing stands after the paragraph it belongs to.
   function under(P) {
