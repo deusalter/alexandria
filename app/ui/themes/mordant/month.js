@@ -3,8 +3,7 @@
 // and on the last day all over and at its tip. A day on which you wrote has a second coat of colour. Its colours are the month's.
 import { sheet } from '../../js/nothing.js';
 import { Grow as G } from './grow.js';
-import { glaze } from './nothing.js';
-import { Wash } from './wash.js';
+import { glaze, Wash } from './wash.js';
 
 const INKS = { day: { earth: '#4a2412' }, night: { earth: '#cdb48e' } };
 // Its leaves and its flowers, January first.
