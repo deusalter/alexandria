@@ -186,11 +186,11 @@ try {
     let first = true; const slow = async r => { const late = first; first = false; const got = await r.fetch(); if (late) await new Promise(ok => setTimeout(ok, 1500)); await r.fulfill({ response: got }); };
     await page.route('**/api/sync/conflicts/*', slow);
     const asks = page.waitForRequest(/api\/sync\/conflicts\/./); fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Eight')); await asks;
-    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Six')); await page.waitForTimeout(1800); await page.unroute('**/api/sync/conflicts/*', slow);
-    must(/Six feet/.test(await page.textContent('.tw-text')), 'an older answer that came late is shown');
+    fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Four')); await page.waitForTimeout(1800); await page.unroute('**/api/sync/conflicts/*', slow);
+    must(/Four feet/.test(await page.textContent('.tw-text')), 'an older answer that came late is shown, or none');
     await page.locator('.tw-side').first().click();
     fs.writeFileSync(file(`Live.${COPY}.md`), theirs.replace('Seven', 'Five')); await page.waitForTimeout(1000);
-    must(/Six feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
+    must(/Four feet/.test(await page.textContent('.tw-text')) && (await page.locator('.tw-side[aria-pressed=true]').count()) === 1, 'what you took is gone');
     await page.locator('.tw-side').first().click();
     fs.unlinkSync(file(`Live.${COPY}.md`)); await page.getByRole('link', { name: 'Open the page' }).press('Enter'); await at('Live');
   });
@@ -200,6 +200,24 @@ try {
     fs.writeFileSync(file(`Words.${COPY}.md`), theirs.replace('Seven', 'Ten')); await page.waitForTimeout(1000);
     await button('Put together').press('Enter'); must((await page.inputValue('.tw-hand')) === 'My own words.', 'they are gone');
     await page.keyboard.press('Escape');
+  });
+  await runner.check('words you wrote by hand are offered again when you come back and the other version has changed meanwhile', async () => {
+    two('Back'); await open('Back'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Words of mine.'); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    await goTo(note('One')); await at('One'); await page.waitForSelector('.tw', { state: 'detached' });
+    fs.writeFileSync(file(`Back.${COPY}.md`), theirs.replace('Seven', 'Two')); await open('Back'); await page.waitForFunction(() => /Two feet/.test(document.querySelector('.tw-text').textContent));
+    const box = () => page.inputValue('.tw-hand'), changed = () => page.evaluate(() => /has changed since you wrote this/.test(document.querySelector('#toast')?.textContent));
+    await button('Put together').press('Enter'); must((await box()) === 'Words of mine.', 'they are not offered: ' + (await box()).slice(-60)); must(await changed(), 'it does not say that the other has changed');
+    await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork');
+    // Passages you take of the page as it is now are what you get.
+    await page.locator('.tw-side').nth(1).press('Space'); await button('Put together').press('Enter'); must(/Two feet at the post/.test(await box()), 'what you took is not there: ' + (await box()).slice(-60));
+    await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); await page.locator('.tw-side').nth(1).press('Space'); await button('Put together').press('Enter'); must((await box()) === 'Words of mine.', 'they are gone after it');
+    await page.keyboard.press('Escape');
+  });
+  await runner.check('written by hand twice and then settled elsewhere, what you wrote in last is offered', async () => {
+    two('Twice'); await open('Twice'); const again = async words => { await button('Put together').press('Enter'); await page.fill('.tw-hand', words); await page.keyboard.press('Escape'); await page.waitForSelector('.tw-fork'); };
+    await again('Begun first.'); await page.locator('.tw-side').nth(1).press('Space'); await again('Begun second.'); await page.locator('.tw-side').nth(1).press('Space'); await again('Begun first, and written last.');
+    fs.unlinkSync(file(`Twice.${COPY}.md`)); await page.waitForTimeout(600); await page.locator('.tw-keep').first().press('Enter');
+    await page.waitForSelector('.tw-hand'); must((await page.inputValue('.tw-hand')) === 'Begun first, and written last.', 'offered is: ' + await page.inputValue('.tw-hand'));
   });
   await runner.check('what you write by hand is not thrown away when the page was settled elsewhere', async () => {
     two('Settled'); await open('Settled'); await button('Put together').press('Enter'); await page.fill('.tw-hand', 'Only here.');

@@ -18,7 +18,7 @@ function name(c) {
   if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return (m?.title !== day && m?.title) || (day ? longDate(day) : c.title.split('/').pop()); }
   return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
 }
-const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with: it outlives the page
+const written = new Map(); // what you made by hand and have not kept yet, { words, rev }, by the passages it began with, the last at the end: it outlives the page
 const left = new Map(); // id → { rev, picks, hand }: what you had taken, when the page is drawn anew
 /** The words in a record of a list, such as a note beside a book. */
 const wordsOf = r => (r && ['note', 'text', 'body', 'claim', 'title', 'quote'].map(k => r[k]).find(x => typeof x === 'string' && x.trim())) || '';
@@ -35,6 +35,10 @@ export function mount(main, route, ctx) {
   const home = () => (c && c.openRoute) || '#human-memory';
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
 
+  /** The last you wrote by hand here; elsewhere: only when one of the two has been changed since. */
+  const lastWritten = elsewhere => [...written].filter(([k, x]) => k.startsWith(id + '\n') && !(elsewhere && x.rev === JSON.stringify(c.rev))).at(-1)?.[1].words;
+  const write = (from, words) => { written.delete(from); written.set(from, { words, rev: JSON.stringify(c.rev) }); };
+
   async function settle(body, said) {
     if (busy) return;
     busy = true;
@@ -46,7 +50,7 @@ export function mount(main, route, ctx) {
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
-      const hand = page.querySelector('.tw-hand'), mine = [...written].filter(([k]) => k.startsWith(id + '\n')).at(-1)?.[1];
+      const hand = page.querySelector('.tw-hand'), mine = lastWritten();
       if (e.status === 404 && !hand && mine !== undefined && !gone) byHand(mine); // you had gone back to both
       if (e.status === 404 && (hand || mine !== undefined) && !gone) { look(); toast('It was settled somewhere else. Your words are still here: copy them before you leave.', 12000); }
       else if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
@@ -85,10 +89,13 @@ export function mount(main, route, ctx) {
   function byHand(words) {
     const box = h('textarea', { class: 'tw-hand', 'aria-label': name(c), spellcheck: 'true' });
     const from = id + '\n' + together(parts, picks);
-    box.value = typeof words === 'string' ? words : written.get(from) ?? together(parts, picks); // the words you had written stay when the page changed under them
+    // The words you had written stay when the page changed under them. You find them again until you take passages of the page as it is now.
+    const older = typeof words !== 'string' && !written.has(from) && !picks.some(p => p && (p.mine || p.theirs)) ? lastWritten(true) : undefined;
+    if (older !== undefined) toast('One of the two has changed since you wrote this.', 6000);
+    box.value = typeof words === 'string' ? words : written.get(from)?.words ?? older ?? together(parts, picks);
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
-    box.addEventListener('input', () => { fit(); wrote = true; written.set(from, box.value); });
-    if (typeof words === 'string') written.set(from, words);
+    box.addEventListener('input', () => { fit(); wrote = true; write(from, box.value); });
+    if (typeof words === 'string') write(from, words);
     left.set(id, { rev: JSON.stringify(c.rev), picks, hand: true });
     back = () => { both(); page.querySelector('.tw-go').focus(); follow(); };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } });
