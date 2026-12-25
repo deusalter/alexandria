@@ -141,7 +141,7 @@ export function setting(o = {}) {
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
-      const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
+      const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
       attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
