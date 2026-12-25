@@ -30,7 +30,7 @@ kit.registerTheme({
         dress(book, w) {
           if (kit.unknown(w)) return;
           const night = kit.state.light === 'night', yours = w.id.startsWith('ms-');
-          book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (w.offered || night || lum(w.spineColor) < .45));
+          book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
         },
         row(at, { u, floor, top, runs, small }) {
           const rim = (small ? 7 : 10) * u, room = (small ? 6 : 26) * u;

@@ -33,6 +33,19 @@ try {
     ok(!wrong.length, wrong.join('; ')); await page.close();
   });
 
+  await runner.check('the title on a light cloth can be read, faint, looked at and chosen, by day and by night; a book nobody knows has an outline', async () => {
+    const page = await open('mordant', [1280, 800]), wrong = []; await ten(page);
+    // The colour of the letters against what is most of the spine.
+    const reads = async (el) => { const shot = (await el.screenshot()).toString('base64'); return el.evaluate(async (el, shot) => { const m = await createImageBitmap(new Blob([Uint8Array.from(atob(shot), (x) => x.charCodeAt(0))])), c = new OffscreenCanvas(m.width, m.height).getContext('2d'), light = (r, g, b) => [r, g, b].map((v) => ((v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [.2126, .7152, .0722][i], 0); c.drawImage(m, 0, 0);
+      const d = c.getImageData(m.width * .2, m.height * .1, m.width * .6, m.height * .8).data, all = []; for (let i = 0; i < d.length; i += 4) all.push(light(d[i], d[i + 1], d[i + 2])); const ink = light(...getComputedStyle(el.querySelector('.st-spine') || el).color.match(/[\d.]+/g).slice(0, 3).map(Number)), ground = all.sort((a, b) => a - b)[all.length >> 1]; return (Math.max(ink, ground) + .05) / (Math.min(ink, ground) + .05); }, shot); };
+    for (const theme of ['lucubration', 'zwischenraum', 'engine']) for (const light of ['night', 'day']) {
+      await page.evaluate(([t, l]) => { window.AX.userSetTheme(t, { quiet: true }); if (document.documentElement.dataset.light !== l) window.AX.toggleLight(); }, [theme, light]); await page.waitForFunction(([t, l]) => document.documentElement.dataset.theme === t && document.documentElement.dataset.light === l, [theme, light]);
+      for (const title of ['Walden', 'Phaedrus']) { const el = page.locator('.shelf .st-book').filter({ hasText: title }), at = {}; await page.locator('.shelf .st-book').first().click(); await page.mouse.move(2, 2); await page.waitForTimeout(500); at.faint = await reads(el); await el.hover(); await page.waitForTimeout(500); at.hovered = await reads(el); await el.click(); await page.mouse.move(2, 2); await page.waitForTimeout(500); at.chosen = await reads(el); for (const [k, v] of Object.entries(at)) if (v < 4.4) wrong.push(`${theme} by ${light}: ${title} ${k} ${v.toFixed(2)}`); }
+    }
+    await page.evaluate(() => window.AX.userSetTheme('proof', { quiet: true })); await page.waitForSelector('.shelf .p-plate'); const line = await page.evaluate(() => { const b = document.querySelector('.shelf .st-book:not([aria-selected=true])'); b.classList.add('unknown'); const s = getComputedStyle(b.querySelector('.p-plate')); return s.outlineStyle + s.opacity; }); if (line !== 'dashed1') wrong.push('proof: a book nobody knows ' + line);
+    ok(!wrong.length, wrong.join('; ')); await page.close();
+  });
+
   let words = '';
   await runner.check('with no book yet, every look is still shown with words set in it', async () => {
     const page = await open('glossa', [1280, 800], '#settings'); await page.waitForSelector('.look[aria-checked=true] .look-words'); words = (await page.locator('.look[aria-checked=true] .look-words > span').allTextContents()).join('\n');

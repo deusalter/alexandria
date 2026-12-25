@@ -110,7 +110,7 @@ kit.registerTheme({
           if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
           const far = s.w.id === chosen ? 0 : Math.hypot(x - from.x, (y - from.y) * .8) / kit.scale;
           const c = shadeSpine(s.w.spineColor || '#555555', far, day);
-          s.el.style.background = s.w.offered ? `linear-gradient(var(--veil) 0 0), ${c.bg}` : c.bg; s.el.style.color = s.w.offered ? 'var(--ground-ink)' : c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
+          s.el.style.background = s.w.offered ? `linear-gradient(var(--veil) 0 0), ${c.bg}` : c.bg; if (s.w.offered) s.el.style.setProperty('--own', c.ink); else s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
         }
       }
       const relight = () => { if (!soon) soon = requestAnimationFrame(light); };
