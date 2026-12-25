@@ -55,10 +55,11 @@ export function makeNoted(room) {
   function away(r) { shut.add(r.id); mine.delete(r.id); opened.delete(r.id); mark(); draw(); room.api('POST', `${url()}/${r.id}/seen`, {}).catch(() => {}); back(); }
   const back = () => { if (at == null) room.home().focus({ preventScroll: true }); else room.body.back(at); at = null; }, full = (r) => opened.get(r.id) === room.path();
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
-  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), gloss: room.gloss, go: room.go, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange });
+  const there = (_, c) => room.go(`#studio/${novel.id}/${String(c.n).padStart(2, '0')}`);
+  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange });
   function make(r) {
     const it = { r }, open = () => { opened.set(it.r.id, room.path()); draw(); it.el.focus({ preventScroll: true }); };
-    it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) room.go(`#studio/${novel.id}/${String(c.n).padStart(2, '0')}`); } });
+    it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c?.n) there(it.r, c); } });
     it.name = h('button', { type: 'button', class: 'thr-name', onclick: () => (full(it.r) ? (opened.delete(it.r.id), draw()) : open()) }); it.body = h('div', { class: 'thr-body' }); it.el = h('section', { class: 'thr even', 'data-work': novel.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body);
     it.short = () => h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': it.r.agent }, name(it.r)), it.r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(it.r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, it.r.state === 'done' ? counted(it.r) || 'Answered' : it.r.state === 'back' ? 'Taken back' : 'Stopped')); return it;
   }
@@ -68,7 +69,7 @@ export function makeNoted(room) {
     for (const r of want) {
       let it = out.get(r.id); if (!it) { out.set(r.id, it = make(r)); place.append(it.el); } it.r = r; const all = full(r), w = Math.round(width()), text = called(r, title), key = JSON.stringify([r, all, w, text, document.documentElement.dataset.theme]); it.el.hidden = !!whole && !all; if (it.key === key) continue; it.key = key;
       const on = it.body.contains(document.activeElement) && document.activeElement.textContent; it.name.textContent = text; it.name.setAttribute('aria-expanded', String(all)); it.name.classList.toggle('long', !all || text.length > 16); it.el.classList.toggle('short', !all); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(all ? body(r, null) : [it.short()])); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on) || it.el).focus({ preventScroll: true });
-      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
+      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
     }
   }
 
