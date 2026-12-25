@@ -3,7 +3,7 @@
 // as what was written on it; the way to a day, by mouse and by keyboard, is as good as along the plain strip.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), same = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`); }, must = (ok, what) => { if (!ok) throw new Error(what); };
 const page_ = '/ui/index.html?theme=proof&light=day&nohint#human-memory'; let srv = null, many = null, browser = null;
@@ -13,6 +13,7 @@ try {
   // 2 February 2015 is a Monday, 8 March a Sunday.
   day(srv.archiveDir, '2015-03-08', 'x'.repeat(400)); day(srv.archiveDir, '2015-03-05', 'x'.repeat(100)); day(srv.archiveDir, '2015-02-02', 'x'.repeat(225)); day(srv.archiveDir, '2014-12-31', 'x'.repeat(900));
   for (let i = 0; i < 2600; i += 3) day(many.archiveDir, new Date(Date.UTC(2020, 5, 30) - i * 864e5).toISOString().slice(0, 10), 'word '.repeat(1 + i % 60));
+  await fetch(srv.baseUrl + '/api/import', { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/epub+zip', 'x-filename': 'book.epub' }, body: createSampleEpub({ title: 'Letters', author: 'T. A.', year: '1908', chapters: [{ title: 'One', body: ['Every coast begins with a benchmark cut into stone above the highest tide.'] }] }) });
   browser = await launchBrowser(); const errors = [];
   const open = async (server, width = 1280, height = 800, theme = 'proof') => { const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' }); await authenticateContext(context, server); const page = await context.newPage(); page.on('pageerror', (e) => errors.push(e.message)); await page.goto(server.baseUrl + page_.replace('proof', theme)); await page.waitForSelector('.db-day'); return page; };
   const page = await open(srv); await page.waitForSelector('.p-days');
@@ -37,6 +38,24 @@ try {
   await runner.check('what you write beside a book is vermilion, and the dots grow while you write', async () => {
     await page.reload(); await page.waitForSelector('.p-days'); must(!(await page.locator('.p-days button').allTextContents()).includes(String(new Date().getFullYear())), 'today is there before a word is written');
     await page.locator('.today textarea').fill('It is there. '.repeat(20)); await waitForCondition(async () => (await page.locator('.p-days button').first().textContent()) === String(new Date().getFullYear()), 'today has no dot', 8000);
+  });
+  await runner.check('a day you go on writing on has a dot for all of it, not for the paragraph you are in', async () => {
+    const size = (date) => page.evaluate((d) => { for (const b of document.querySelectorAll('.p-screen')) for (const x of b.dots) if (x.day && (d ? x.date === d : x.day.row.matches('.today'))) return [x.day.you, x.you]; return [0, 0]; }, date);
+    const older = '2015-03-08', far = await size(older); // it was the larger until today was written
+    await page.waitForFunction(async () => (await import('/ui/js/archive.js')).A.memories.some((m) => m.text?.join().includes('It is there.')));
+    for (const date of [null, older]) {
+      await page.goto('about:blank'); await page.goto(srv.baseUrl + page_ + (date ? '/h-' + date : '')); await page.waitForSelector('.p-days'); const was = await size(date);
+      if (date) await page.locator(`.db-day[data-date="${date}"] .sheet p`).click(); await page.locator(`.db-day${date ? `[data-date="${date}"]` : '.today'} .sheet textarea`).waitFor();
+      await page.keyboard.press('Control+End'); await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('One more line.');
+      await waitForCondition(async () => (await size(date))[0] !== was[0], 'the dot has not heard of it', 8000); await page.waitForTimeout(500); const now = await size(date);
+      must(now[0] >= was[0] + 10 && now[0] < was[0] + 40, `${date || 'today'}: ${was[0]} letters, and then ${now[0]}`);
+    }
+    must(far[0] === 400, 'the older day has ' + far[0]);
+  });
+  await runner.check('beside your marks and your notes in books there is no blue', async () => {
+    const id = await page.evaluate(async () => { const { api, A } = await import('/ui/js/archive.js'); const w = A.works[0]; if (!w) return ''; const t = A.texts.find((x) => x.workId === w.id), b = (await api('GET', '/api/texts/' + t.id)).blocks.find((x) => x.text?.length > 30); await api('POST', '/api/annotations', { textId: t.id, block: b.id, start: 0, end: 20, quote: b.text.slice(0, 20), kind: 'note', note: 'Well said.' }); await api('POST', '/api/annotations', { textId: t.id, block: b.id, start: 5, end: 30, quote: b.text.slice(5, 30), kind: 'note', note: 'And again, longer.' }); return w.id; });
+    must(id, 'no book'); for (const where of ['marks', 'notes']) { await page.goto('about:blank'); await page.goto(srv.baseUrl + page_ + '/' + where); await page.waitForSelector('.p-days');
+      const blue = await page.evaluate(() => [...document.querySelectorAll('.p-screen canvas')].reduce((n, c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 4) if (d[i + 3] && d[i + 2] > 150) n++; return n; }, 0)); same(blue, 0, 'blue beside ' + where); }
   });
   await runner.check('years of days have their months while there is room, and then their years', async () => {
     for (const [width, height] of [[900, 700], [1280, 800], [1920, 1080]]) {
