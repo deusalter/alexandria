@@ -30,8 +30,8 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
       .split('/')
       .pop()
       .replace(/\.(md|markdown|txt)$/i, ''),
-  /** The name of a file as you say it: a canvas and a base go without their kind. */
-  called = p => stem(p).replace(/\.(canvas|base)$/i, ''),
+  /** The name of a file as you say it: a canvas, a base and a drawing go without their kind. */
+  called = p => stem(p).replace(/\.(canvas|base|excalidraw)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. redrawAside: what leads to the note. */
