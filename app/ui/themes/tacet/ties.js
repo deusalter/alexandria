@@ -59,7 +59,8 @@ function draw(rows, { pairs, open }) {
 /** The leaf of a folder: ties its notes once they are there, and again when others come. */
 export function ties(leaf) {
   let turn = 0, hand = null, said = [], pairs = [];
-  const known = new Map(), leadsOf = async (path) => { try { const { links } = await api('GET', '/api/notes/links?path=' + encodeURIComponent(path)); return new Set(links.map((l) => l.resolvedPath).filter((p) => p && /\.(md|markdown|txt)$/i.test(p))); } catch { return new Set(); } };
+  // An answer that did not come is not kept: that note is asked for again the next time.
+  const known = new Map(), leadsOf = async (path) => { try { const { links } = await api('GET', '/api/notes/links?path=' + encodeURIComponent(path)); return new Set(links.map((l) => l.resolvedPath).filter((p) => p && /\.(md|markdown|txt)$/i.test(p))); } catch { return null; } };
   // What the row under your hand is tied to, or else the one that has the keyboard.
   const show = () => {
     const i = said.indexOf(hand?.isConnected ? hand : document.activeElement?.closest?.('a.fp-row')), ends = new Set(i < 0 ? [] : [i, ...pairs.filter((p) => p.includes(i)).flat()]);
@@ -68,7 +69,7 @@ export function ties(leaf) {
   const look = async () => {
     const page = [...leaf.querySelectorAll(':scope > .fp')].at(-1), rows = [...(page?.querySelectorAll(':scope > a.fp-row') || [])], paths = rows.map(pathOf), mine = ++turn; // drawn again, it stands beside the old one for a moment
     const wait = paths.filter((p) => !known.has(p));
-    await Promise.all([0, 1, 2, 3].map(async () => { for (let p; mine === turn && leaf.isConnected && (p = wait.shift());) known.set(p, await leadsOf(p)); }));
+    await Promise.all([0, 1, 2, 3].map(async () => { for (let p; mine === turn && leaf.isConnected && (p = wait.shift());) { const to = await leadsOf(p); if (to) known.set(p, to); } }));
     if (mine !== turn || !leaf.isConnected) return;
     const all = tiesOf(paths, paths.map((p) => known.get(p) || new Set())); ({ pairs } = all); said = rows; draw(rows, all); show();
   };
