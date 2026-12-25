@@ -47,16 +47,16 @@ const held = new WeakSet();
 export function contents(host, coloursOf) {
   const list = host?.querySelector(':scope > .page-panel:not(.desk-panel) > .pp-list'); if (!list || held.has(list)) return; held.add(list);
   let rows = new Map(), wide = 0;
-  const near = inSight(list, (row) => { const it = rows.get(row); if (!it || it.drawn === wide || !row.offsetWidth) return; row.querySelector('.lg-bone')?.remove(); it.drawn = wide; bone(row, it, kit.scale); }, (row) => { const it = rows.get(row); if (it) it.drawn = 0; row.querySelector('.lg-bone')?.remove(); });
-  const clear = () => { near.stop(); for (const row of rows.keys()) row.querySelector('.lg-bone')?.remove(); rows = new Map(); list.classList.remove('lg-fish'); };
+  let near = null; const looked = () => inSight(list, (row) => { const it = rows.get(row); if (!it || it.drawn === wide || !row.offsetWidth) return; row.querySelector('.lg-bone')?.remove(); it.drawn = wide; bone(row, it, kit.scale); }, (row) => { const it = rows.get(row); if (it) it.drawn = 0; row.querySelector('.lg-bone')?.remove(); });
+  const clear = () => { near?.stop(); near = null; for (const row of rows.keys()) row.querySelector('.lg-bone')?.remove(); rows = new Map(); list.classList.remove('lg-fish'); };
   function draw() {
     clear(); const all = [...list.children], texts = all.map((x) => kit.A.get(x._place?.textId)), work = kit.A.get(texts[0]?.workId);
     if (list.getAttribute('aria-label') !== 'Chapters' || !work || !texts.every((t) => t?.workId === work.id)) return;
     tell(work); const chars = texts.map((t) => t.chars || (t.words || 1) * 6), sum = chars.reduce((a, b) => a + b, 0), most = Math.max(...chars), far = Math.max(0, Math.min(1, work.progress || 0)) * sum, colours = coloursOf(work); let before = 0;
     all.forEach((row, i) => { rows.set(row, { i, long: Math.sqrt(chars[i] / most), read: Math.max(0, Math.min(1, (far - before) / chars[i])), first: !i, last: i === all.length - 1, done: far >= sum, colours }); before += chars[i]; });
-    list.classList.add('lg-fish'); for (const row of all) near.watch(row);
+    list.classList.add('lg-fish'); near = looked(); for (const row of all) near.watch(row);
   }
-  const listed = new MutationObserver(draw), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near.again(row); });
+  const listed = new MutationObserver(draw), sized = new ResizeObserver(() => { wide = list.clientWidth; for (const row of rows.keys()) near?.again(row); });
   listed.observe(list, { childList: true }); sized.observe(list);
   // The reader stays on the page while the theme changes: then the fish goes, and in another light it is drawn anew.
   const off = on('theme', () => { if (kit.state.theme === 'legenda' && list.isConnected) { requestAnimationFrame(draw); return; } off(); held.delete(list); listed.disconnect(); sized.disconnect(); clear(); });

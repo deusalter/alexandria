@@ -47,6 +47,11 @@ await Promise.all([
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); await p.waitForTimeout(300); equal(await p.locator('.lg-bone, .lg-fish').count(), 0);
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
   }),
+  check('it is there each time the list is, however quickly that is made anew', async () => {
+    const p = await open(); await list(p, .4); await fish(p);
+    for (let i = 0; i < 12; i++) { await p.evaluate(async (i) => { const f = document.querySelector('.pp-find'), say = (x) => { f.value = x; f.dispatchEvent(new Event('input')); }, rest = (ms) => new Promise((go) => setTimeout(go, ms)); say('stone'); await rest(75); say(''); await rest(62 + i); say('road'); await rest(75); say(''); await rest(80); }, i); await fish(p); }
+    equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
+  }),
   check('in forced colours the pen has the colour of the text', async () => {
     const p = await open({ more: { forcedColors: 'active', colorScheme: 'dark' } }); await list(p, 0); await fish(p);
     const [white, blue] = await p.evaluate(() => { const c = document.querySelector('.lg-bone canvas'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let white = 0, blue = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { if (d[i] > 230 && d[i + 1] > 230) white++; if (d[i + 2] > d[i] + 60) blue++; } return [white, blue]; }); ok(white > 200 && !blue, `${white} white, ${blue} blue`); await p.context().close();
