@@ -243,7 +243,7 @@ export function sent(host) {
     return h('div', { class: 'see-entry' }, say, body);
   }
   function passage(x) {
-    const href = x.ref && hrefFor(x.ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
+    const href = x.ref && hrefFor(x.ref.replace('#', ':')), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
     const chapter = within(x.ref)?.id, off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
     return h('div', { class: 'see-passage' }, of, h('p', null, x.text || x.excerpt || ''));
   }

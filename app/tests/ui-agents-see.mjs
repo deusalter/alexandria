@@ -194,7 +194,7 @@ try {
 
   await check('what an agent notes for itself is named nowhere, and what it quotes of yours is still shown', async () => {
     const texts = path.join(dir, 'books', work.id, 'text'), chapter = JSON.parse(fs.readFileSync(path.join(texts, fs.readdirSync(texts).sort()[0]), 'utf8'));
-    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nQuote (' + chapter.id + '): The bay is deep.\nQuote (' + chapter.id + ':fn1): Sounded twice.\nReader reply: Not the bay, the bar.' };
+    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nQuote (' + chapter.id + '): The bay is deep.\nQuote (' + chapter.id + '#fn1): Sounded twice.\nReader reply: Not the bay, the bar.' };
     await setExclusion(dir, 'all:agent-memory'); await setExclusion(dir, 'cl-u-07');
     await recordOutbound(dir, { agent: 'claude', items: [{ ref: 'h-1', kind: 'memory', title: 'The pier', text: 'Slate water.' }, { ...its, kind: 'agent-memory:understanding', title: 'The book turns on the bay.', text: 'The book turns on the bay.' }], excluded: [{ ref: 'cl-u-08', matchedExclusion: 'note-folder:Garden', title: 'The beds are a map.' }], promptChars: 12 });
     await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ...its, kind: 'agent-memory:understanding' }], promptChars: 12 });
@@ -206,6 +206,7 @@ try {
     const quoted = [`The Northern Soundings · ${chapter.title} · ¶1 | Twelve fathoms, over mud.`, `The Northern Soundings · ${chapter.title} | The bay is deep.`, `The Northern Soundings · ${chapter.title} | Sounded twice.`, 'What you answered | Not the bay, the bar.'];
     await page.locator('.see-of', { hasText: '¶1' }).nth(1).waitFor();
     equal([await first(0), await first(1), await first(2)], [['Its own notes', ...quoted], quoted, ['The pier | Slate water.', 'Its own notes']], 'What went');
+    equal(await page.locator('.see-entry').nth(1).locator('a.see-of').evaluateAll(all => all.map(x => x.getAttribute('href'))), [`#reader/${chapter.id}?at=${chapter.id}:1`, `#reader/${chapter.id}`, `#reader/${chapter.id}?at=${chapter.id}:fn1`], 'Where they lead');
     ok(!/remember|memory|cl-u-0/i.test(await page.locator('#main').innerText()), 'the page names what an agent keeps: ' + /.*(remember|memory|cl-u-0).*/i.exec(await page.locator('#main').innerText()));
   });
 
