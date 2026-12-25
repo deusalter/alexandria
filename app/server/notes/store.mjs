@@ -25,7 +25,7 @@ import {
   indexSingleFile,
   applyMoveIndexUpdate,
   removeIndexedPaths,
-  markInAppPath,
+  settleNotes,
   getCachedLookup,
   resolveLinkTarget,
   queryBacklinks,
@@ -468,7 +468,9 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
+  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
+  for (let attempt = 0; attempt < tries; attempt++) {
     try {
       wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
@@ -1161,7 +1163,6 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     await taken();
 
-    markInAppPath(archiveDir, relPath);
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1262,7 +1263,6 @@ export async function saveNote(
     };
 
     // Write the person's words verbatim, atomically.
-    markInAppPath(archiveDir, normPath);
     const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
@@ -1304,7 +1304,6 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
-    markInAppPath(archiveDir, norm);
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1331,7 +1330,6 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
         absPath = await assertNoSymlinkEscape(root, normPath);
       }
     }
-    markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
@@ -1472,6 +1470,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
 
+  await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
@@ -1602,8 +1601,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
-    markInAppPath(archiveDir, fromPath);
-    markInAppPath(archiveDir, toPath);
     await movedInApp(archiveDir, fromPath, toPath, isDir);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
@@ -1752,7 +1749,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
 
         if (changes > 0) {
-          markInAppPath(archiveDir, newSourceRel);
           await atomicWriteFile(sourceAbs, rewritten, 'utf8');
           updatedFiles.push({ path: newSourceRel, count: changes });
         }
@@ -1778,7 +1774,6 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
         const { content: rewrittenCanvas, changes: canvasChanges } = rewriteCanvasFileRefs(decoded.text, movedMap);
         if (canvasChanges > 0) {
-          markInAppPath(archiveDir, newCanvasRel);
           await atomicWriteFile(canvasAbs, rewrittenCanvas, 'utf8');
           updatedFiles.push({ path: newCanvasRel, count: canvasChanges });
         }
@@ -1861,6 +1856,7 @@ async function writeTrashEntries(archiveDir, entries) {
  */
 export async function trashPath(archiveDir, relPath) {
   const requestedPath = validateRelPath(relPath);
+  if ((await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
@@ -1881,7 +1877,6 @@ export async function trashPath(archiveDir, relPath) {
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
 
-    markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
     wentTo(srcAbs);
 
@@ -1930,6 +1925,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
     throw httpError(400, 'Invalid trash id.');
   }
+  if ((await readTrashEntries(archiveDir)).find((e) => e.id === trashId)?.isDir) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const entries = await readTrashEntries(archiveDir);
     const idx = entries.findIndex((e) => e.id === trashId);
@@ -1965,7 +1961,6 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     }
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
-    markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
