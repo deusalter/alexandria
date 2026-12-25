@@ -250,12 +250,14 @@ function addressIn(raw) {
   if (!at) {
     at = /\bhttps?:\/\/(?:[^\s{}]|\{[^{}]*\})+/.exec(text);
     address = at?.[0] || '';
-    while (/[.,;]$/.test(address) || (address.endsWith(')') && address.split(')').length > address.split('(').length)) address = address.slice(0, -1);
+    let end = address.length, spare = address.split(')').length - address.split('(').length;
+    for (; end; end--) { if (address[end - 1] === ')' && spare > 0) spare--; else if (!/[.,;]/.test(address[end - 1])) break; }
+    address = address.slice(0, end);
   }
-  const words = decodeLatex((at ? text.replace(at[0], ' ') : text).replace(/\\(?:tt|ttfamily|texttt|small|url)(?![A-Za-z])/g, ''));
+  const words = decodeLatex((at ? text.replace(at[0], ' ') : text).replace(/\\(?:tt|ttfamily|texttt|small|url)(?![A-Za-z])/g, '')).replace(/\(\s*\)|\[\s*\]/g, ' ');
   return {
     address: address.replace(/[{}]/g, ''),
-    words: words.replace(/^(?:[^\p{L}\p{N}“‘]|(?:url|online|available(?: (?:at|from|online))*|retrieved from|accessed.*)(?![\p{L}\p{N}]))+/iu, '').replace(/(?:[\s,;:([]|[.\s]+(?:online|available(?: (?:at|from|online))*|retrieved from)(?=[\s:]*$))+$/i, ''),
+    words: words.replace(/^(?:[^\p{L}\p{N}“‘]|(?:url|online)(?=\s*(?:[^\p{L}\p{N}\s]|$))|(?:available(?: (?:at|from|online))*|retrieved from|accessed.*)(?![\p{L}\p{N}]))+/iu, '').replace(/(?:[\s,;:([]|[.\s]+(?:online|available(?: (?:at|from|online))*|retrieved from)(?=[\s:]*$))+$/i, ''),
   };
 }
 
@@ -606,8 +608,8 @@ export function parseBibtex(text) {
     const fields = withInherited(entry, byKey);
     const arxiv = fields.eprint && /arxiv/i.test(fields.archiveprefix || fields.eprinttype || '') ? decodeLatex(fields.eprint, { verbatim: true }).replace(/^arxiv:/i, '') : '';
     const printedAt = addressIn(fields.howpublished), noted = entryType === 'misc' ? addressIn(fields.note) : {};
-    // A note may only mention an address: it is that of the work when nothing else stands there.
-    const address = addressIn(fields.url).address || fields.url || printedAt.address || (arxiv && !fields.doi ? 'https://arxiv.org/abs/' + arxiv : '') || (noted.words ? '' : noted.address);
+    // The field for an address is taken as it stands, but for a command of TeX around it. A note may only mention an address: it is that of the work when nothing else stands there.
+    const address = (/\\(?:url|href)\s*\{/.test(fields.url) && addressIn(fields.url).address) || fields.url || printedAt.address || (arxiv && !fields.doi ? 'https://arxiv.org/abs/' + arxiv : '') || (noted.words ? '' : noted.address);
     // What somebody published is no web page for having an address.
     const cslType = entryType === 'misc' && address && !fields.publisher && !fields.organization && !fields.institution && !printedAt.words ? 'webpage' : BIBTEX_TO_CSL_TYPE[entryType] || 'document';
     const rawTitle = fields.title ? decodeLatex(fields.title) : '';
