@@ -1366,7 +1366,7 @@ async function run() {
       assert.equal(p1.opening, 'The quiet harbour at dawn.');
 
       const p2 = parseMarkdown('# Title\n\n^orphan-1\n\nFirst line of opening\ncontinues here. ^para-2\n');
-      assert.equal(p2.opening, 'First line of opening continues here.');
+      assert.equal(p2.opening, 'First line of opening\ncontinues here.');
 
       const p3 = parseMarkdown('Compute x^2 and note ^mid inside text. ^end-3\n');
       assert.equal(p3.opening, 'Compute x^2 and note ^mid inside text.');
@@ -1391,6 +1391,9 @@ async function run() {
       assert.equal(opening('![[Beds]]\n'), '![[Beds]]');
       assert.equal(opening('- [ ]\n- [ ] ^t1\n-\n- [ ] Dig\n'), '- [ ] Dig');
       assert.equal(opening('| only | a table |\n| --- | --- |\n'), '');
+      assert.equal(opening('[^1]: Page 4,\nand page 5.\n\n    And a word about it.\n\nSaid.'), 'Said.');
+      assert.equal(opening('[^1]: Page 4.\n# Beds\nSaid.'), 'Said.');
+      assert.equal(opening('%%\nnot this\n%% Said.\nAnd this.'), 'Said.\nAnd this.');
     });
 
     await check('a note is called by its file; only a name nobody gave stands back behind its heading', async () => {

@@ -121,6 +121,11 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
     if (isStandaloneBlockId(trimmed)) continue;
+    if (/^\[\^[^\]\s]+\]:/.test(trimmed)) {
+      // the text of a footnote goes on in the lines below it, and in those set in after an empty one
+      while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
+      continue;
+    }
     if (wordless(trimmed)) continue;
     // A comment is not read on the page: %% … %%, on one line or over several.
     if (trimmed.startsWith('%%')) {
@@ -128,7 +133,8 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (ends === trimmed.length - 2) continue;
       const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : -1;
       if (last > 0) {
-        i = last;
+        lines[last] = lines[last].slice(lines[last].indexOf('%%') + 2); // what stands after it is read
+        i = last - 1;
         continue;
       }
     }
@@ -148,7 +154,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       collected.push(next);
       totalLen += 1 + next.length;
     }
-    const joined = collected.join(' ');
+    const joined = collected.join('\n'); // a dash that begins a line is a mark, one between two words is theirs
     return joined.length <= maxChars ? joined : joined.slice(0, maxChars);
   }
   return '';
