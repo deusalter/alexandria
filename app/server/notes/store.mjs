@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {
   safeResolve,
+  todayIso,
   ensureDir,
   atomicWriteFile,
   contentRevision,
@@ -1181,6 +1182,28 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 }
 
 /**
+ * What you wrote in a note that changed somewhere else, as a note of its own next to it, and as private. `closed`: it was
+ * private when you opened it, for by now it may be gone, and its rule with it. Asked twice for the same words, by the page
+ * and by its window as it closes, it makes one.
+ */
+export async function keepBeside(archiveDir, relPath, content, { closed = false } = {}) {
+  const at = validateRelPath(relPath), { dir, name, ext } = path.posix.parse(at);
+  const clean = name.replace(/[#^[\]]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
+  for (let k = 1; ; k++) {
+    const its = path.posix.join(dir, `${clean} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`.trim());
+    const there = await getNote(archiveDir, its).catch((err) => { if (err.statusCode !== 404) throw err; return null; });
+    if (there && there.content === content) return there;
+    if (there) continue;
+    await closeAsBefore(archiveDir, at, its, false, { closed });
+    try {
+      return await createNote(archiveDir, { path: its, content });
+    } catch (err) {
+      if (err.statusCode !== 409 || k > 50) throw err;
+    }
+  }
+}
+
+/**
  * Save exact note bytes verbatim, atomically. Never alters or drops anything.
  * Refuses to overwrite a non-UTF-8 file unless `allowEncodingConversion` is explicitly true.
  */
@@ -1235,6 +1258,9 @@ export async function saveNote(
       err.diskMtimeMs = ms;
       return err;
     };
+
+    // The same words are there already: a closing window sends its last ones twice.
+    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
 
     if (checkRev) {
       if (wantedRev !== currentRev) {
