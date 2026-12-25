@@ -43,6 +43,11 @@ export function picture(src, attrs) {
   if (load) load(img, src); else img.src = src;
   return img;
 }
+/** Some of your words or a book's, short enough to hear, in quotation marks. */
+export function quoted(words, most = 90) {
+  const text = String(words || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  return '“' + (text.length > most ? text.slice(0, most).replace(/\s+\S*$/, '') + ' …' : text) + '”';
+}
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
 export const curly = s => String(s ?? '').replace(/(^|[\s([{“‘—–-])"(?=\S)/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{“—–-])'(?=\S)/g, '$1‘').replace(/'/g, '’');

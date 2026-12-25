@@ -2,42 +2,52 @@
 import { api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
-import { ask, b, isNote, opening, stem, toNote } from './folders.js';
+import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
-    together where there is room for them. A thread runs from the edge of the page, never over your words. */
-export function margin(P, n, scroll, body) {
+    together where there is room for them. A thread runs from the edge of the page, never over your words.
+    written: as in sheet.js, for the line you are writing in. */
+export function margin(P, n, scroll, body, written = () => null) {
   const box = h('div', { class: 'mg' }),
     lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   let out = [],
     into = [],
     frame = 0,
-    own = 0; // how far it has been turned beyond the end of the page
+    held = false, // the mouse is down here: nothing moves, and nothing is drawn anew
+    waits = false,
+    own = 0, // how far it has been turned beyond the end of the page
+    redrawn = false; // the keyboard is being put back after all of it was drawn again
   const later = () => (frame ||= requestAnimationFrame(place));
   /** One for each note it leads to, at the first line that does. */
   function say(now) {
     last = now;
+    if ((waits = held)) return;
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
     }
-    const seen = new Set();
+    const seen = new Map();
     out = [];
     for (const l of body ? now.outgoingLinks || [] : []) {
       const path = l.resolvedPath;
-      if (!path || path === P.path || !isNote(path) || seen.has(path) || /embed/.test(l.kind)) continue;
-      seen.add(path);
+      if (!path || path === P.path || !isNote(path) || /embed/.test(l.kind)) continue;
+      if (seen.has(path)) {
+        seen.get(path).push(l.raw);
+        continue;
+      }
+      const ways = [l.raw];
+      seen.set(path, ways);
       const href = toNote(path),
         el = h(
           'a',
           { class: 'mg-to', href },
-          h('span', { class: 'mg-title' }, l.title || stem(path)),
+          h('span', { class: 'mg-title' }, l.title || called(path)),
           l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
-      out.push({ href, el });
+      out.push({ href, el, ways });
     }
     const all = now.backlinks || [];
     into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
@@ -58,7 +68,6 @@ export function margin(P, n, scroll, body) {
         el: b(`${all.length - FEW} more`, () => {
           more = true;
           say(now);
-          place(); // before it has the focus, so that it is known where it stands
           box.querySelectorAll('.mg-from')[FEW]?.focus();
         }, 'mg-more'),
       });
@@ -79,16 +88,26 @@ export function margin(P, n, scroll, body) {
         el: b(`${named.length - FEW} more`, () => {
           allNamed = true;
           say(last);
-          place();
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
-    // Drawn again, the keyboard stays where it was.
-    const at = [...box.querySelectorAll('a, button')].indexOf(document.activeElement);
+    // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
+    const had = document.activeElement,
+      at = [...box.querySelectorAll('a, button')].indexOf(had),
+      was = at < 0 ? null : [called(had), had.textContent];
     box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
-    if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
-    later();
+    // At once, not in the next frame: until then all of it stands at the head of the margin, for whoever asks where it is.
+    if (box.isConnected) place();
+    else later();
+    if (!was) return;
+    const items = [...box.querySelectorAll('a, button')],
+      same = items.filter(x => called(x) === was[0]);
+    const kept = same.find(x => x.textContent === was[1]) || same[0];
+    redrawn = !!kept; // the same thing where you left it: nothing moves for it. Another in its place is brought into sight
+    (kept || items[Math.min(at, items.length - 1)])?.focus({ preventScroll: true });
+    redrawn = false;
   }
+  const called = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -130,24 +149,36 @@ export function margin(P, n, scroll, body) {
     say({ ...last, backlinks: note.backlinks });
     await mentions();
   }
-  const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
+  const hrefOf = a => a.getAttribute('href').split('?')[0],
+    linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => hrefOf(a) === href) : []);
   function place() {
     frame = 0;
-    if (!box.isConnected) return;
+    if (!box.isConnected || held) return;
     if (body) sameName(body, P);
+    if (!box.offsetWidth) return; // it is not shown
     const top = P.side.getBoundingClientRect().top,
       gone = scroll.scrollTop,
       u = box.offsetWidth / 244,
       gap = 24 * u,
       taken = [],
-      threads = [];
+      threads = [],
+      now = written(out.map(x => x.ways)),
+      field = now?.box.getBoundingClientRect().top,
+      drawn = Map.groupBy(body && out.length ? body.querySelectorAll('a.wl') : [], hrefOf);
     let end = 30 * u;
-    for (const x of out) {
-      const a = linksTo(x.href)[0],
-        r = a && a.getClientRects()[0];
+    for (const [i, x] of out.entries()) {
+      // A link you are changing stays where it was until it is saved, and known again.
+      x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
+      if (x.at) x.at.box = now.box;
+      const a = drawn.get(x.href)?.find(a => a.getClientRects().length),
+        here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
+        r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
       x.el.hidden = !r;
-      if (!r) continue;
-      const line = r.top + r.height / 2 - top + gone,
+      x.line = r && r.top + r.height / 2 - top + gone;
+    }
+    // The first link to a note can be folded away, and the next one stand further down: they go by where they stand.
+    for (const x of out.filter(x => x.line != null).sort((a, b) => a.line - b.line)) {
+      const { line } = x,
         want = line - 14 * u;
       x.el.classList.remove('short');
       if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
@@ -206,13 +237,26 @@ export function margin(P, n, scroll, body) {
     grows.observe(body);
     grows.observe(P.side);
     drawn.observe(body, { childList: true });
+    body.addEventListener('input', later);
     P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
   }
+  // When you press something here, the words you were writing in are drawn. What you pressed holds still until you let go.
+  box.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    held = true;
+    const free = () => {
+      held = false;
+      for (const over of LET_GO) removeEventListener(over, free);
+      setTimeout(() => box.isConnected && (waits ? say(last) : later())); // after the press has been taken
+    };
+    for (const over of LET_GO) addEventListener(over, free);
+  });
   scroll.addEventListener('scroll', follow, { passive: true });
   P.side.addEventListener('wheel', e => move(e.deltaY), { passive: true });
   P.leaf.addEventListener('wheel', e => (e.deltaY > 0 ? left() < 1 : scroll.scrollTop < 1) && turn(e.deltaY), { passive: true });
   // What has the focus is in sight.
   box.addEventListener('focusin', e => {
+    if (redrawn) return;
     const at = e.target.getBoundingClientRect(),
       room = P.side.getBoundingClientRect();
     if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
@@ -221,12 +265,13 @@ export function margin(P, n, scroll, body) {
   return { say };
 }
 /** A note that opens with its own name as a heading says it once. */
-function sameName(body, P) {
+export function sameName(body, P) {
   const first = body.querySelector('.md-block:not(.md-front)'),
     same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim() === stem(P.path);
   for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
   if (same) first.classList.add('is-name');
 }
+const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
@@ -234,7 +279,12 @@ const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', 
 const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
-  if (m) return m[1].split('|').pop().split('/').pop();
+  if (m) {
+    const [to, ...words] = m[1].split('|'),
+      said = words.filter(w => !/^\d+(x\d+)?$/.test(w.trim())).pop(), // the width of a picture is no word
+      [file, view] = to.split('/').pop().split(/#(.*)/s);
+    return said ?? (/\.(canvas|base)$/i.test(file) ? called(file) + (view ? ', ' + view : '') : to.split('/').pop());
+  }
   const t = /^!?\[([^\]]*)\]\(/.exec(s);
   return t ? t[1] : s;
 };

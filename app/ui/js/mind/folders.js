@@ -13,6 +13,7 @@ import { arrow, openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
+import { renamed } from './keeping.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -26,12 +27,18 @@ export const parent = p => p.split('/').slice(0, -1).join('/'),
       .split('/')
       .pop()
       .replace(/\.(md|markdown|txt)$/i, ''),
+  /** The name of a file as you say it: a canvas and a base go without their kind. */
+  called = p => stem(p).replace(/\.(canvas|base)$/i, ''),
   isNote = p => /\.(md|markdown|txt)$/i.test(p);
 
 /* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. */
 let openPage = null;
 export const nowOpen = () => openPage;
 export const setOpen = P => (openPage = P);
+/** A note just made by its name: it opens with the caret in it, once. */
+let made = null;
+export const nowMade = path => (made = path),
+  justMade = path => path != null && path === made && ((made = null), true);
 
 const levels = new Map(); // folder → what is in it, as last read
 /** One folder has changed, or any of them may have. */
@@ -123,6 +130,21 @@ export function wasIn(what, before) {
   const all = store.get('lately', []), kind = what[0] === '#' ? what.split('/')[0] + '/' : null;
   let notes = 0; // the two addresses stay, however many notes follow them
   if (all[0] !== what || before) store.set('lately', [what, ...all.filter(x => x !== what && x !== before && !(kind && x.startsWith(kind)))].filter(x => x[0] === '#' || notes++ < 12));
+}
+/** Where you last wrote in a note, { path, at }, or in one of your days, { day, date, at }, for the morning page: the end of what you put in. Nothing once
+    you write in a manuscript again (places/studio.js). What you only took out, and a box you ticked, are not writing. */
+export function wroteIn(where, was, text) {
+  let a = 0, b = 0;
+  const most = Math.min(was.length, text.length);
+  while (a < most && was[a] === text[a]) a++;
+  while (b < most - a && was.at(-1 - b) === text.at(-1 - b)) b++;
+  const put = text.slice(a, text.length - b), ticked = /^[xX]$/.test(put) && text[a - 1] === '[' && text[a + 1] === ']';
+  if (/[\p{L}\p{N}]/u.test(put) && !ticked) store.set('last.note', { ...where, at: text.length - b });
+}
+/** The note you last wrote in has another name, or lies elsewhere. */
+export function lastWroteMoved(from, to) {
+  const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
+  if (path) store.set('last.note', { ...last, path });
 }
 export async function lastNotes() {
   const paths = store.get('lately', []).filter(x => x[0] !== '#');
@@ -218,11 +240,12 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|new|templates)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|marks|words|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),
         moving || !A.annotations.some(a => a.date && (a.quote || a.note)) ? null : h('a', { class: 'nc-day' + (day === 'marks' ? ' on' : ''), href: HOME + '/marks', 'aria-current': day === 'marks' ? 'page' : null }, 'Marks'),
+        moving || !A.meta.words ? null : h('a', { class: 'nc-day' + (day === 'words' ? ' on' : ''), href: HOME + '/words', 'aria-current': day === 'words' ? 'page' : null }, 'Words'),
         up.length
           ? h(
               'div',
@@ -263,11 +286,11 @@ export function column(P) {
           h(
             'a',
             {
-              class: 'nc-note' + (/\.canvas$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
+              class: 'nc-note' + (/\.(canvas|base)$/i.test(f.path) ? '' : ' file') + (P.path === f.path ? ' on' : ''),
               href: toNote(f.path),
               'data-id': f.path,
             },
-            f.name.replace(/\.canvas$/i, ''),
+            called(f.name),
           ),
         ),
       ].filter(Boolean),
@@ -462,6 +485,8 @@ async function move(from, to, isFolder) {
   one.done = posted.then(() => ((one.over = true), { from, to }), () => ((one.over = true), null));
   moves.push(one);
   const done = await posted;
+  lastWroteMoved(from, to);
+  renamed(place => newName(place, { from, to }));
   forget();
   linksFollowed(done);
   // The note on screen takes its new name first: what it saves as it closes goes there.
@@ -504,9 +529,9 @@ export async function throwAway(path, then) {
     if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
       const here = openPage; // none when you have left your notes: you are not brought back
-      await api('POST', '/api/notes/trash/restore', { id: trashed.id });
+      const { restored } = await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (here && openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (here && openPage === here) go((restored.isDir ? toFolder : toNote)(restored.path), { replace: true });
     });
   } catch (e) {
     failed(e);
@@ -671,9 +696,10 @@ export async function trash(P) {
           !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
           b('Put back', async () => {
             try {
-              await api('POST', t.back, { id: t.id });
+              const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
               redraw();
+              if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
             } catch (e) {
               failed(e);
             }
