@@ -117,7 +117,7 @@ try {
   });
   await check('The notice about other editions of an e-book is not its first chapter', async () => {
     const notice = 'There are several editions of this ebook in the Project Gutenberg collection. Click on a number to see one.', got = await book('The Hill in editions', { 'a.xhtml': `<h4 id="e">${notice}</h4><table><tr><td>46</td><td>With pictures</td></tr></table><h1 id="t">The Hill</h1><h3>Preface</h3><p>${WHY}</p><p>${ROAD}</p><h2 id="contents">Contents</h2><p>${link('b.xhtml#c1', 'On Stones')}</p>`, ...CHAPTERS }, [[notice, 'a.xhtml#e'], ['The Hill', 'a.xhtml#t'], ['Contents', 'a.xhtml#contents'], ...TOC]);
-    assert.deepEqual(got.map(([, words]) => words).slice(0, 3), [`${WHY} / ${ROAD}`, ROAD, ROAD]); assert.ok(got.length === 4 && got[3][0] === 'Other editions' && got[3][1].startsWith(notice), JSON.stringify(got[3]));
+    assert.deepEqual(got.map(([, words]) => words).slice(0, 3), [`Preface / ${WHY} / ${ROAD}`, ROAD, ROAD]); assert.ok(got.length === 4 && got[3][0] === 'Other editions' && got[3][1].startsWith(notice), JSON.stringify(got[3]));
   });
 } finally { await fs.rm(archive, { recursive: true, force: true }); }
 console.log(`failed: ${failed}`);
