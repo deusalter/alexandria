@@ -26,7 +26,7 @@ export async function whatArrived(archiveDir) {
   const read = async (rel) => parseMarkdown(await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8'));
   const begins = async (rel) => {
     const text = await fsp.readFile(safeResolve(archiveDir, ...rel.split('/')), 'utf8');
-    return extractOpening(text, parseMarkdown(text).frontMatter?.bodyOffset || 0, LONG);
+    return extractOpening(text, parseMarkdown(text).frontMatter.bodyOffset, LONG);
   };
 
   const days = [];

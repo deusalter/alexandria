@@ -7,9 +7,9 @@ import { announce } from '../pieces.js';
 import { fitTitle, shelve } from '../places/library.js';
 import { opening } from './folders.js';
 
+const THIN = 30; // units: a year stands above it
 export const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', templates: 'Templates', exclude: 'Leave out' };
-const STAYS = 'Stays behind',
-  THIN = 24; // a year stands above it
+const STAYS = 'Stays behind';
 const num = n => Number(n || 0).toLocaleString('en');
 const count = (n, one, many = one + 's') => (n ? `${num(n)} ${n === 1 ? one : many}` : null);
 const last = p => p.split(/[\\/]/).filter(Boolean).pop();
@@ -47,33 +47,63 @@ export function shelfOf(S) {
     if (!notes && !files) continue;
     const words = sum('words'),
       bulk = words + notes * 40 + files * 150,
+      inIt = of.filter(x => x.path !== path).length,
       since = of.map(x => x.since).filter(Boolean).sort()[0] || '',
       until = of.map(x => x.until).filter(Boolean).sort().at(-1) || '',
       to = goesTo(path),
-      title = path !== here ? last(path) : notes ? 'Loose notes' : 'Loose files';
+      title = path !== here ? path.slice(here ? here.length + 1 : 0).split('/').join(' / ') : notes ? 'Loose notes' : 'Loose files';
     books.push({
-      id: idOf(path), path, title, short: title, author: yearsOf(since, until), kind: 'notes', mine: true, chapters: [], motifs: [],
+      id: idOf(path), path, title, short: title, author: yearsOf(since, until), kind: 'notes', mine: true, chapters: [], motifs: [], chapterCount: inIt,
       loose: path === here, inside: (kids.get(path) || []).length > 0 && path !== here,
       notes, files, words, since, until, to,
-      status: '', progress: 0, annotationCount: 0, acquired: since, lastOpened: until, repo: { lastCommit: until || null },
-      pages: Math.max(12, Math.round(bulk / 275)), bulk, heightMm: 196 + Math.min(44, Math.log2(1 + notes + files) * 5),
+      status: '', progress: 1, annotationCount: notes, acquired: since, lastOpened: until, repo: { lastCommit: until || null },
+      bulk, heightMm: 196 + Math.min(44, Math.log2(1 + notes + files) * 5),
       offered: to === 'exclude',
       latest: of.flatMap(x => x.latest || []).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4),
       odd: S.odd.filter(x => x.kind !== 'canvas' && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path) })),
       state: { new: sum('new'), changed: sum('changed'), same: sum('same'), conflict: sum('conflict') },
     });
   }
-  if (!here) books.push(...leftBehind(S.skipped));
-  // As thick as what is in them, against one another; together as wide as one shelf, while they can be read on it.
-  const root = Math.max(1, books.reduce((n, b) => n + Math.sqrt(b.bulk || 0), 0)),
-    room = Math.max(0, 840 - (books.length < 16 ? 150 : 0) - books.length * (THIN + 3));
-  for (const b of books) b.spineMm = THIN + Math.min(64, (room * Math.sqrt(b.bulk || 0)) / root);
+  if (!here && S.skipped.length) books.push(leftBehind(S.skipped));
+  drawnAs(books);
   const groups = Object.entries(TO)
     .map(([to, name]) => ({ name: to === 'exclude' ? STAYS : name, ids: books.filter(b => b.to === to).map(b => b.id) }))
     .filter(g => g.ids.length);
   return { books: groups.flatMap(g => g.ids.map(id => books.find(b => b.id === id))), groups };
 }
-/** What never comes, whatever you choose, by what it is. */
+/** What a theme draws a thing from, told of these against one another: the largest folder of twelve notes is as large as the
+    largest of two thousand, the one with most notes has most marks, the oldest is the oldest. None of it is said in numbers. */
+function drawnAs(books) {
+  const real = books.filter(b => !b.never),
+    most = k => Math.max(1, ...real.map(b => b[k])),
+    big = most('bulk'),
+    many = most('notes'),
+    day = iso => Date.parse(iso) / 864e5,
+    ages = real.map(b => day(b.since)).filter(Boolean),
+    oldest = Math.min(...ages),
+    youngest = Math.max(...ages);
+  for (const b of real) {
+    b.pages = Math.round(24 + 876 * (b.bulk / big));
+    b.words = b.pages * 300;
+    b.chapters = Array(Math.round(30 * (b.notes / many))).fill({ status: 'draft', words: 0 });
+    b.annotationCount = Math.round(212 * (b.notes / many));
+    b.year = b.since && youngest > oldest ? Math.round(1000 + (1000 * (day(b.since) - oldest)) / (youngest - oldest)) : null;
+  }
+}
+/** How thick each stands on its spine: as thick as what is in it, against the others, and together no wider than one shelf where
+    one faces you, while a year has room above each. In millimetres of the book, as every theme counts them: asked whenever a shelf is laid out. */
+function asThick(books, page, shelf) {
+  const root = Math.max(1, books.reduce((n, b) => n + Math.sqrt(b.bulk), 0)),
+    groups = new Set(books.map(b => b.to)).size;
+  const mm = b => {
+    const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1,
+      high = Math.max(150, Math.min(560, (page.clientHeight - shelf.offsetTop) / u - 264)),
+      free = shelf.clientWidth / u - 112 - groups * 20 - high * 0.7 - books.length * (THIN + 3);
+    return (THIN + Math.min(84, Math.sqrt(b.bulk) * 0.7, (Math.max(0, free) * Math.sqrt(b.bulk)) / root)) / ((1.02 * high) / 250);
+  };
+  for (const b of books) Object.defineProperty(b, 'spineMm', { get: () => mm(b), enumerable: true });
+}
+/** What never comes, whatever you choose. */
 function leftBehind(skipped) {
   const KINDS = [
     ['Settings', /configuration/i],
@@ -85,15 +115,12 @@ function leftBehind(skipped) {
     ['Links', /symbolic/i],
     ['Hidden', /./],
   ];
-  const by = new Map();
-  for (const x of skipped) {
-    const [title] = KINDS.find(([, is]) => is.test(x.why));
-    by.set(title, [...(by.get(title) || []), x.path]);
-  }
-  return [...by].map(([title, names]) => ({
-    id: idOf('/' + title), title, short: title, author: '', kind: 'notes', mine: true, chapters: [], motifs: [], names, never: true, to: 'exclude', offered: true,
-    status: '', progress: 0, annotationCount: 0, repo: {}, pages: 12, words: 0, bulk: 0, heightMm: 196,
-  }));
+  const kinds = new Set(skipped.map(x => KINDS.find(([, is]) => is.test(x.why))[0])),
+    title = kinds.size === 1 ? [...kinds][0] : 'The rest';
+  return {
+    id: idOf('/'), title, short: title, author: '', kind: 'notes', mine: true, chapters: [], motifs: [], names: skipped, never: true, to: 'exclude', offered: true,
+    status: '', progress: 0, annotationCount: 0, repo: {}, pages: 24, words: 0, bulk: 0, heightMm: 196,
+  };
 }
 export const yearsOf = (a, b) => (!a && !b ? '' : (a || b).slice(0, 4) === (b || a).slice(0, 4) ? (b || a).slice(0, 4) : `${a.slice(0, 4)}–${b.slice(0, 4)}`);
 
@@ -162,7 +189,8 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
       if (b?.inside) ((S.in = b.path), (S.hand = null), redraw());
     },
   };
-  /** Years and who may read it, on each as it stands there. A theme draws a row when it comes near, so they are put on what is new. */
+  asThick(books, page, shelf);
+  /** Years and who may read it, on each as it stands there: above a spine, under a name. A theme draws a row when it comes near, so they are put on what is new. */
   function marks() {
     for (const el of shelf.querySelectorAll('[role=option]')) {
       const b = books.find(x => 'book-' + x.id === el.id);
@@ -172,7 +200,12 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
       if (el.dataset.nb === key) continue;
       el.dataset.nb = key;
       el.querySelectorAll(':scope > :is(.nb-slip, .nb-edge)').forEach(x => x.remove());
-      if (b.author || may) el.append(h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots() : null, b.author.split('–').map(y => h('b', null, y))), h('i', { class: 'nb-edge', 'aria-hidden': 'true', style: { '--sheets': Math.round(2 + Math.min(18, Math.sqrt(b.bulk) / 12)) } }));
+      if (!b.author && !may) continue;
+      const cells = shelf.classList.contains('cells'),
+        slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots() : null, (cells ? [b.author] : b.author.split('–')).map(y => y && h('b', null, y)));
+      if (cells) underName(el, slip);
+      el.append(slip);
+      if (!cells) el.append(h('i', { class: 'nb-edge', 'aria-hidden': 'true', style: { '--sheets': Math.round(2 + Math.min(18, Math.sqrt(b.bulk) / 12)) } }));
     }
   }
   function held() {
@@ -202,6 +235,22 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
   if (key) page.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
   else shelf.focus({ preventScroll: true });
 }
+/** Where a theme sets the name in a cell, only the page knows. */
+function underName(el, slip) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT),
+    words = [];
+  while (walk.nextNode()) if (walk.currentNode.data.trim()) words.push(walk.currentNode);
+  if (!words.length) return;
+  const range = document.createRange();
+  range.setStartBefore(words[0]);
+  range.setEndAfter(words.at(-1));
+  const box = el.getBoundingClientRect(),
+    at = range.getBoundingClientRect(),
+    left = /^(start|left)$/.test(getComputedStyle(words[0].parentElement).textAlign);
+  slip.classList.add('under');
+  slip.classList.toggle('left', left);
+  Object.assign(slip.style, { top: at.bottom - box.top + 'px', left: (left ? at.left : at.left + at.width / 2) - box.left + 'px' });
+}
 const dots = () => h('i', { class: 'nb-dots', 'aria-hidden': 'true' }, ['claude', 'codex', 'antigravity'].map(a => h('i', { style: { '--v': `var(--v-${a}, var(--p-${a}))` } })));
 const saidOf = b =>
   b.never
@@ -209,6 +258,6 @@ const saidOf = b =>
     : [count(b.notes, 'note'), count(b.files, 'other file'), b.author, b.state.conflict ? count(b.state.conflict, 'kept twice', 'kept twice') : b.state.same && b.state.new ? count(b.state.new, 'new', 'new') : b.state.changed ? count(b.state.changed, 'changed', 'changed') : b.state.same && !b.state.new ? 'here already' : null].filter(Boolean).join(' · ');
 /** What lies open: the notes written last, as they begin. Of what stays behind, what it is. */
 function inside(b) {
-  const list = b.never ? b.names.map(name => ({ title: name })) : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
+  const list = b.never ? b.names.map(x => ({ title: x.path, begins: x.why, said: true })) : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
   return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, h('b', { class: 'mk-you' }, x.title), x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : opening(x.begins)) : null)));
 }
