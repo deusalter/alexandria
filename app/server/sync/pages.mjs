@@ -203,7 +203,7 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
   if (rel === 'memory/yours' || rel === 'memory/her') return copyOfEntry(dirAbs, name, siblingNames);
   if (`${rel}/`.startsWith('memory/notes/')) return copyOfNote(name, siblingNames);
   if (/^manuscripts\/[^/]+$/.test(rel)) return copyOfChapter(name, siblingNames);
-  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel) });
+  return parseConflictFilename(name, siblingNames, { allowAmbiguous: isStructuredArchiveDir(rel), anyStem: rel === 'compositions' });
 }
 
 /**

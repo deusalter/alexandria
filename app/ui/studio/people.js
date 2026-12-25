@@ -1,5 +1,6 @@
 // Who and what a manuscript names, each a line through the whole of it: from where it enters to where it is last seen, thick
 // where it is much on the page. Found in the text; what you say of it stands. Choosing one opens it and shows the place.
+import { afterYou, onFiles } from '../js/bus.js';
 import { shape } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { bodyOf, section, sectionOf, sections } from './text.js';
@@ -19,8 +20,16 @@ export function makePeople(o) {
 
   // ---- what there is ----
   async function load() {
-    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say('people.json could not be read.'); } if (!drawn) draw(); return true; };
+    const mine = ++asked, alike = (a, b) => a?.fresh && ['rev', 'chapters', 'lines', 'perhaps', 'offered'].every((k) => JSON.stringify(a[k]) === JSON.stringify(b[k])), fits = (d) => { if (mine !== asked || !open) return false; const drawn = rows.length && alike(data, d); data = d; if (d.unread && !told) { told = true; o.say(d.unread === 'part' ? 'Part of people.json could not be read.' : 'people.json could not be read.'); } if (!drawn) draw(); return true; };
     try { const kept = await o.api('GET', url), all = odd.load().then(() => { if (open && data && data.lines.some((l) => odd.of(l).length)) draw(); }); if (!fits(kept)) return; await o.draft.save(); if (mine === asked && open) fits(await o.api('GET', url + '?now=1')); await all; } catch { if (mine === asked && open && !data) { list.replaceChildren(h('p', { class: 'pl-none' }, 'The names could not be read.')); } }
+  }
+  // people.json was written elsewhere: it is read again, but not while you write in a line here or press something.
+  let down = false, waits = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
+  const heard = onFiles('people', follow, o.id);
+  function follow() {
+    if (!open || waits) return; const at = document.activeElement;
+    if (down || making || (el.contains(at) && at.value)) { waits = true; afterYou(700, () => { waits = false; follow(); }); return; }
+    turn = turn.then(() => (open ? load() : null));
   }
   // What you say is kept at once, one thing after the other, and counted properly after. Each step back knows what it takes
   // back: when people.json has been changed since by another hand, that stands.
@@ -78,7 +87,7 @@ export function makePeople(o) {
       if (r.run) { drawRun(r, runs[r.run], small, across); continue; } r.half = (x) => Math.min(6.4 * u, gain * Math.pow(r.dens(x), .62)); r.pairs = odd.of(r.l).map((p) => ({ ...p, x: X(place(p.first.n, p.first.off)), far: X(place(p.second.n, p.second.off)) })); r.stops = inLine(r, [...stops(r.x, r.dens, 15 * u), ...r.pairs]); r.label = h('span', { class: 'pl-name' }, r.l.name); const svg = shape('svg', { class: 'pl-strand', 'aria-hidden': 'true' }), g = shape('g'); svg.append(g);
       r.el = h('div', { class: 'pl-line is-' + r.kind, role: 'option', id: 'pl-' + i++, 'aria-selected': 'false', 'aria-label': inWords(r) }, r.label, svg); r.el._r = r; list.append(r.el); o.slot('strand', g, { from: r.x[0], to: r.x.at(-1), hits: r.x, half: r.half, seed: seedOf(r.l.name), unit: u, kind: r.kind, scale: u }, yarn); for (const p of r.pairs) svg.append(shape('path', { class: 'pl-odd', 'data-agent': p.d.agent, d: `M${p.x.toFixed(1)} ${-10 * u}v${20 * u}M${p.far.toFixed(1)} ${-10 * u}v${20 * u}` }));
     }
-    if (lines.length) geo.name = parseFloat(getComputedStyle(lines[0].label).fontSize); if (!lines.length && data.fresh) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); if (on && on !== making && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
+    if (lines.length) geo.name = parseFloat(getComputedStyle(lines[0].label).fontSize); const none = !lines.length && data.fresh; if (none) list.append(h('p', { class: 'pl-none' }, 'Nobody is named yet.')); list.ariaDescription = none ? 'Nobody is named yet.' : null; if (on && on !== making && !lines.some((r) => r.l.name === on)) on = null; ruler(); settle(); const again = field && el.querySelector('.' + field[0]); if (again) { again.value = field[1]; again.focus({ preventScroll: true }); } else if (held || field) list.focus({ preventScroll: true });
   }
   // Going along a line you meet the places where it is thick, and the pairs that do not agree where the first of the two stands.
   const inLine = (r, all) => { const x = (s) => (typeof s === 'number' ? r.x[s] : s.x); return all.sort((a, b) => x(a) - x(b)); }, first = (r) => Math.max(0, r.stops.findIndex((s) => typeof s !== 'number')), roomOf = (r) => (typeof r.stops[stop] !== 'number' ? ROOM + (tight() ? 104 : 0) : ROOM + (tight() && asks(r) ? ASK : 0)) * geo.u, tight = () => geo.right - geo.left < 700 * geo.u, asks = (r) => odd.who.length > 0 && r.hits.length > 1;
@@ -166,5 +175,5 @@ export function makePeople(o) {
   function resize() { if (open) draw(); }
   function show(by) { from = by || null; open = true; told = false; typed = ''; lettered = false; el.hidden = false; o.page.classList.add('names'); on = making = null; whole = null; small = null; list.replaceChildren(); rule.replaceChildren(); tie.replaceChildren(); more.hidden = true; if (data) draw(); load(); list.focus({ preventScroll: true }); }
   function close(quiet) { if (!open) return; open = false; asked++; clearTimeout(typing); el.hidden = true; o.page.classList.remove('names'); o.onClose(quiet ? null : from); }
-  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; odd.destroy(); clearTimeout(typing); el.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, destroy() { asked++; heard(); odd.destroy(); clearTimeout(typing); el.remove(); } };
 }

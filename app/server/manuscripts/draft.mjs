@@ -25,6 +25,7 @@ import {
   formatChapterId,
   formatChapterKey,
   hashBytes,
+  isManuscriptId,
   isSameFileName,
   listDirSafe,
   lastNumberIn,
@@ -376,12 +377,13 @@ async function shownBeside(archiveDir, msId, meta, besides = null) {
  * an interrupted save left, and not be shown any more. Then all of them are listed, each with its number, or the next free one.
  * What the app itself kept from Obsidian is not yours to list, nor another computer's version of a chapter that is there again:
  * both are shown beside their chapter, and the first as a chapter while that is gone.
+ * With `always` everything that the draft shows as a chapter is listed, with the number that it shows.
  */
-function listYours(msId, shown, chapters, nextN) {
+function listYours(msId, shown, chapters, nextN, always = false) {
   const taken = new Set(chapters.map((c) => Number(c?.n)).filter(Number.isInteger));
   const files = chapters.map((c) => c?.file).filter((f) => typeof f === 'string' && f), names = [...files, ...shown.map((u) => u.file)];
-  const rest = shown.filter((u) => !files.some((f) => isSameFileName(f, u.file)) && !isKeptFromObsidian(u.file) && copyOfChapter(u.file, names) === null);
-  if (!rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
+  const rest = shown.filter((u) => !files.some((f) => isSameFileName(f, u.file)) && (always || (!isKeptFromObsidian(u.file) && copyOfChapter(u.file, names) === null)));
+  if (!always && !rest.some((u) => taken.has(u.n) || taken.has(Number(/^\d+/.exec(u.file)?.[0])))) return { yours: [], nextN };
   let next = Math.max(nextN, ...rest.map((u) => (taken.has(u.n) ? 0 : u.n + 1)));
   const yours = rest.map((u) => {
     const n = taken.has(u.n) ? next++ : u.n;
@@ -427,6 +429,29 @@ export function bringChapterBack(archiveDir, msId, { was, order, names, file }) 
     chapters.push(...yours);
     await atomicWriteJson(metaPath, { ...meta, words: chapters.reduce((sum, c) => sum + (Number(c?.words) || 0), 0), nextN, chapters });
     return true;
+  });
+}
+
+/**
+ * Before a rule is made for the chapter `ref` (`<draft>/<number>`): the number of a file of yours goes by the names beside
+ * it until the draft is saved, and the rule would pass to another file with the next one that you add. So the numbers that
+ * you see are written down.
+ */
+export async function keepNumbersFor(archiveDir, ref) {
+  const [, msId, n] = /^([^/]+)\/(\d+)$/.exec(ref) || [];
+  // Windows and macOS find the folder under other capitals too, and the draft has one id.
+  if (!isManuscriptId(msId) || !(await listDirSafe(safeResolve(archiveDir, 'manuscripts'))).some((e) => e.name === msId)) return;
+  await withManuscriptLock(archiveDir, msId, async () => {
+    // A list that is broken shows no numbers to keep, and the rule is made all the same.
+    const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null).catch((err) => { if (err instanceof SyntaxError) return null; throw err; });
+    if (!meta || typeof meta !== 'object') return;
+    const chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
+    const shown = await shownBeside(archiveDir, msId, meta);
+    if (!shown.some((u) => u.n === Number(n))) return;
+    const { yours, nextN } = listYours(msId, shown, chapters, await computeNextN(archiveDir, msId, meta), true);
+    if (!yours.length) return;
+    const words = yours.reduce((sum, c) => sum + c.words, Number(meta.words) || 0);
+    await atomicWriteJson(manuscriptMetaPath(archiveDir, msId), { ...meta, words, nextN, chapters: [...chapters, ...yours] });
   });
 }
 
@@ -534,8 +559,12 @@ async function buildDraftResponse(archiveDir, msId) {
   return { manuscript, texts, nextN, undo, orderRev: orderRevOf(meta) };
 }
 
-async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
-  if (isObsidianImportRunning(archiveDir)) return;
+/**
+ * Give the chapters of a draft the names that an import from Obsidian had for them when it was cut off. Until then the
+ * words of such a chapter are in a file that nothing else reads: not an export, a backup, a kept day or the search.
+ */
+export async function finishRenames(archiveDir, msId) {
+  if (!isManuscriptId(msId) || isObsidianImportRunning(archiveDir)) return;
   const msDir = manuscriptDir(archiveDir, msId);
   const planPath = safeResolve(msDir, '.reorg-plan.json');
   const exists = await fs.stat(planPath).catch(() => null);
@@ -546,12 +575,19 @@ async function recoverManuscriptReorgIfIdle(archiveDir, msId) {
   });
 }
 
+/** The same for every draft, when the app starts. One that a locked file holds up is tried again when it is opened. */
+export async function finishAllRenames(archiveDir) {
+  for (const entry of await listDirSafe(safeResolve(archiveDir, 'manuscripts'))) {
+    if (entry.isDirectory()) await finishRenames(archiveDir, entry.name).catch(() => {});
+  }
+}
+
 /**
  * GET /api/manuscripts/:id/draft
  */
 export async function getDraft(archiveDir, msId) {
   assertManuscriptId(msId);
-  await recoverManuscriptReorgIfIdle(archiveDir, msId);
+  await finishRenames(archiveDir, msId);
   return buildDraftResponse(archiveDir, msId);
 }
 

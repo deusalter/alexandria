@@ -6,7 +6,7 @@ export const asks = agent => `While you write, may ${agentName(agent)} read your
 /** Once you have said yes. */
 export const says = agent => `${agentName(agent)} may read the paragraph you write and up to 40 short passages from your books and notes. Never private ones.`;
 
-const now = s => ({ ...s.whileWriting, agent: s.agent });
+const now = s => ({ agent: s.agent, ...s.whileWriting });
 /** { allowed: null until you answered, ceiling, usedToday, remainingToday, trouble, agent: who is asked } */
 export const whileWriting = () => api('GET', '/api/discoveries/settings').then(now);
 export const setWhileWriting = change => api('PUT', '/api/discoveries/settings', { whileWriting: change }).then(now);
