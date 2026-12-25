@@ -798,19 +798,22 @@ function index(page, kind) {
 
 // ---------- looking ----------
 const wanted = { l: null, r: null };
-const isFolder = id => String(id || '').startsWith('note-folder:');
+const DAYS = 'days'; // all your days, as one thing to choose
+const isFolder = id => id === DAYS || String(id || '').startsWith('note-folder:');
 const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get(id).spineColor) || null);
 /** The agent you chose, or the first that can look. */
 const looker = () => {
   const chosen = known.settings?.agent || store.get('lastAgent', 'claude');
   return lookers().includes(chosen) ? chosen : lookers()[0];
 };
-/** Two leaves with what you wrote and your books on them: choose one on each side, or leave it open. A single book lies on the right alone. */
+/** Two leaves: what you wrote comes first on the left, your books on the right. Choose one on each side, or leave it open.
+    A single book lies on the right alone. */
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
     written = m => (m.chapters || []).find(c => (c.rawText || (c.text || []).join('')).trim()),
     drafts = A.manuscripts.filter(written),
-    yours = [...known.folders, ...drafts],
+    days = A.memories.some(m => m.voice !== 'correspondent' && m.kind !== 'letter' && [].concat(m.text || []).join('').trim()),
+    yours = [...known.folders, ...(days ? [{ id: DAYS, title: 'Your days' }] : []), ...drafts],
     all = [...yours, ...books],
     one = books.length === 1 && yours.length > 0,
     begins = w => (drafts.includes(w) ? written(w).id : (w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]);
@@ -821,7 +824,7 @@ function choose(page) {
     return;
   }
   // Between two there is nothing to choose: both lie open.
-  if (all.length === 2 && !known.folders.length) {
+  if (all.length === 2 && !known.folders.length && !days) {
     const [x, y] = all;
     const between = () => {
       [wanted.l, wanted.r] = [x.id, y.id];
@@ -833,7 +836,7 @@ function choose(page) {
     return;
   }
   // The same thing never lies there alone on both sides.
-  const lists = one ? { l: yours, r: [...books, ...(yours.length > 1 ? yours : [])] } : { l: all, r: all };
+  const lists = { l: one ? yours : all, r: [...books, ...(one && yours.length < 2 ? [] : yours)] };
   for (const k in wanted) if (!lists[k].some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
   const agent = looker();
   const things = k => lists[k].map(w =>
@@ -875,7 +878,7 @@ function choose(page) {
     const el = pile({
       side: k,
       label: k === 'l' ? 'On the left' : 'On the right',
-      any: one && k === 'l' ? 'All you wrote' : yours.length ? 'Anything' : 'Any book',
+      any: yours.length && k === 'l' ? 'All you wrote' : yours.length ? 'Anything' : 'Any book',
       things: things(k),
       on: wanted[k],
       choose(id) {
@@ -939,7 +942,7 @@ const onLook = () => here() && (state.route.arg === 'look' || !known.items.lengt
 async function startLook(agent, pair = null) {
   const between = pair ? [pair.left.ref, pair.right.ref] : [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
-    toast(isFolder(between[0]) ? 'Choose two different folders.' : 'Choose two different books.');
+    toast(String(between[0]).startsWith('note-folder:') ? 'Choose two different folders.' : 'Choose two different things.');
     return;
   }
   if (mustAsk()) return ask('ask', () => startLook(agent, pair)); // a look you press turns on no others

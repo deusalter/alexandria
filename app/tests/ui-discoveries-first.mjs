@@ -59,7 +59,7 @@ try {
   await runner.check('in a narrow window all that can be pressed is in sight, and no thread crosses the text', async () => {
     await page.setViewportSize({ width: 760, height: 760 }); await open(); await page.getByRole('button', { name: 'Ask Claude Code' }).click(); await line.waitFor(); await page.waitForTimeout(150);
     const out = await page.evaluate(() => [...document.querySelectorAll('.fd-foot :is(a, button), .fd-ask button')].filter((x) => x.checkVisibility() && x.getBoundingClientRect().bottom > innerHeight).map((x) => x.textContent)); assert.deepEqual(out, []);
-    const over = await page.evaluate(() => { const o = document.querySelector('.threads').getBoundingClientRect(), lines = [...document.querySelectorAll('.lf-words')].flatMap((w) => [...w.getClientRects()]); return [...document.querySelectorAll('.threads path')].filter((p) => { for (let i = 0, n = p.getTotalLength(); i < n; i += 3) { const q = p.getPointAtLength(i), x = q.x + o.left, y = q.y + o.top; if (lines.some((l) => x > l.left + 2 && x < l.right - 2 && y > l.top && y < l.bottom)) return true; } return false; }).length; }); assert.equal(over, 0);
+    const over = await page.evaluate(() => { const o = document.querySelector('.threads').getBoundingClientRect(), lines = [...document.querySelectorAll('.lf-words')].flatMap((w) => { const v = w.closest('.lf-view').getBoundingClientRect(); return [...w.getClientRects()].filter((l) => l.top < v.bottom && l.bottom > v.top); }); return [...document.querySelectorAll('.threads path')].filter((p) => { for (let i = 0, n = p.getTotalLength(); i < n; i += 3) { const q = p.getPointAtLength(i), x = q.x + o.left, y = q.y + o.top; if (lines.some((l) => x > l.left + 2 && x < l.right - 2 && y > l.top && y < l.bottom)) return true; } return false; }).length; }); assert.equal(over, 0);
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); await no().click(); await page.setViewportSize({ width: 1280, height: 800 });
   });
 
@@ -104,6 +104,17 @@ try {
     for (let i = 0; i < 4 && !(await lifted()).includes(BUTTON); i += 1) { const was = await lifted(); await page.keyboard.press('ArrowRight'); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].map((w) => w.innerText).join() !== x, was.join()); }
     assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.getByRole('button', { name: 'Ask Claude Code' }).count(), 0); assert.equal(await page.innerText('.th-verdict'), 'Private');
     fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+  });
+
+  await runner.check('in the second week, with two books, a novel, notes, days and connections, your own things lie in both piles, and first', async () => {
+    const book = (id, title, text) => { put(`books/w-${id}/meta.json`, { id: `w-${id}`, title, author: 'A. Writer', year: 1854, textIds: [`t-${id}-1`] }); put(`books/w-${id}/text/001.json`, { id: `t-${id}-1`, workId: `w-${id}`, n: 1, title: 'One', blocks: [{ id: `t-${id}-1:1`, n: 1, kind: 'p', text }] }); };
+    book('pond', 'The Pond', LOON); book('sea', 'The Sea', TOLL); draft(); for (let i = 0; i < 43; i += 1) put(`memory/notes/${['', 'Craft/', 'People/'][i % 3]}Note ${i}.md`, `Thought ${i}: whoever waits at the ferry long enough begins to count the days by the ropes.\n`);
+    put('memory/yours/2026-12-21-ferry.md', `---\nid: h-2026-12-21\nkind: journal\ndate: 2026-12-21\ntitle: Rain\n---\n\n${EVENING}\n`);
+    put('discoveries/d-001.json', { id: 'd-001', agent: 'claude', title: 'Company', thesis: 'Both are asked to pay.', strength: 0.8, status: 'kept', date: '2026-12-22', nodes: [{ ref: 't-pond-1:1', start: 0, end: 20, quote: LOON.slice(0, 20) }, { ref: 't-sea-1:1', start: 0, end: 20, quote: TOLL.slice(0, 20) }] });
+    await call('GET', '/api/notes/tree?sync=1'); await open('discovery/look'); const side = (n) => page.locator('.pick').nth(n).getByRole('radio'), own = ['Your notes', 'Craft', 'People', 'Your days', 'The Ferry House'];
+    assert.deepEqual([await side(0).allInnerTexts(), await side(1).allInnerTexts()], [['All you wrote', ...own, 'The Pond', 'The Sea'], ['Anything', 'The Pond', 'The Sea', ...own]]);
+    await side(0).filter({ hasText: 'Your days' }).click(); await side(1).filter({ hasText: 'The Pond' }).click(); const n = looks.length; await page.getByRole('button', { name: 'Look between them' }).click(); await page.waitForSelector('.th-working.ended'); assert.deepEqual(looks.slice(n).map((l) => l.between), [['days', 'w-pond']]);
+    const { buildCandidatesBetween } = await import('../server/connections/candidates.mjs'), { loadArchive } = await import('../server/archive.mjs'), [best] = await buildCandidatesBetween(await loadArchive(dir), 'days', 'w-pond', { archiveDir: dir }); assert.deepEqual([best.left.ref, best.right.ref].sort(), ['h-2026-12-21', 't-pond-1:1']);
   });
 
   await runner.check('no console errors', async () => assert.deepEqual(errors, []));
