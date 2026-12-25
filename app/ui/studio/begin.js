@@ -2,7 +2,7 @@
 import { h } from '../reader/set.js';
 import { bodyOf, fitting, laid, nameOf, placeIn, stopIn, TALL } from './laid.js';
 import { sheet } from './held.js';
-import { nn } from './text.js';
+import { nn, UNTITLED } from './text.js';
 
 // o: { ctx, all }
 export function begin(host, { ctx, all }) {
@@ -11,7 +11,7 @@ export function begin(host, { ctx, all }) {
   const pick = h('div', { class: 'begin-kinds', role: 'radiogroup', 'aria-label': 'Kind' }, [['novel', 'Novel'], ['essay', 'Essay']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === kind), tabindex: id === kind ? '0' : '-1', onclick: () => choose(id), onkeydown: (e) => { if (/^Arrow/.test(e.key)) { e.preventDefault(); e.stopPropagation(); choose(kind === 'novel' ? 'essay' : 'novel'); } } }, name)));
   function choose(id) { kind = id; for (const b of pick.children) { const yes = b.dataset.id === id; b.setAttribute('aria-checked', String(yes)); b.tabIndex = yes ? 0 : -1; if (yes && pick.contains(document.activeElement)) b.focus(); } }
   async function make(e) {
-    e.preventDefault(); const title = field.value.trim(); if (!title) { field.focus(); return; } if (busy) return; busy = true; said.textContent = '';
+    e.preventDefault(); const title = field.value.trim() || UNTITLED; if (busy) return; busy = true; said.textContent = '';
     try { const { manuscript } = await ctx.api('POST', '/api/manuscripts', { title, kind }); await ctx.made?.(manuscript); ctx.go('#studio/' + manuscript.id); } catch (x) { said.textContent = 'It could not be begun. ' + x.message; busy = false; }
   }
   const form = h('form', { class: 'begin-new', onsubmit: make }, field, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, h('button', { type: 'submit', class: 'begin-go' }, 'Begin'), said);
