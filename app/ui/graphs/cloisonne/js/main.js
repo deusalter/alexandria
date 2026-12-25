@@ -1001,6 +1001,16 @@ function splitTwoLines(s) {
   return best;
 }
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
+/** The plate of each book, in the colour its bloom has now, as deep as enamel can be fired and still be that colour: ivory letters stand about 11:1 on it. */
+let nameDeep = [];
+function fireNames(col) {
+  const sum = Array.from({ length: W.C }, () => [0, 0, 0]);
+  for (let i = 0; i < W.N; i++) for (let k = 0; k < 3; k++) sum[W.cl[i]][k] += col[i * 3 + k];
+  nameDeep = sum.map((c) => {
+    const by = 0.02 / Math.max(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], 1e-6);
+    return `rgb(${c.map((x) => Math.round(255 * (x * by <= 0.0031308 ? x * by * 12.92 : 1.055 * Math.min(1, x * by) ** (1 / 2.4) - 0.055))).join(', ')})`;
+  });
+}
 const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
 function ensureNameRefs() {
   if (nameRef.length === W.C) return;
@@ -1030,6 +1040,7 @@ function placeNames(occupied, alpha, panels = []) {
       host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
     }
   }
+  for (let c = 0; c < W.C; c++) if (nameEls[c]._deep !== nameDeep[c]) nameEls[c].style.setProperty('--deep', nameEls[c]._deep = nameDeep[c]);
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
   if (alpha <= 0.01) {
     state.nameRects = [];
@@ -1836,6 +1847,7 @@ function paint(snap, opts = {}) {
   const targetCol = new Float32Array(N * 3);
   if (snap.colRec) targetCol.set(snap.colRec.subarray(0, N * 3));
   else targetCol.set(W.col.subarray(0, N * 3));
+  fireNames(targetCol);
 
   const span = Math.max(W.bounds[2] - W.bounds[0], 1e-3);
   const origin = snap.sweepOrigin || (snap.spotCenter ? [snap.spotCenter[0], snap.spotCenter[1]] : [W.bounds[0] + span * 0.15, (W.bounds[1] + W.bounds[3]) * 0.5]);
