@@ -799,7 +799,7 @@ function lookupOf(rows) {
 
     if (r.kind === 'markdown') {
       const noExt = r.ext ? r.path.slice(0, -r.ext.length) : r.path;
-      byPathNoExtLower.set(noExt.toLowerCase(), r.path);
+      if (r.ext === '.md' || !byPathNoExtLower.has(noExt.toLowerCase())) byPathNoExtLower.set(noExt.toLowerCase(), r.path); // Plan.md goes before Plan.markdown
 
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);
