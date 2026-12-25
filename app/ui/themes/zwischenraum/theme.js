@@ -12,6 +12,7 @@ const grey = (hex, night) => {
 
 // Tafel A ("The wall", 03-atlas): open fitted to the shell's graph stage with no 150 px HUD void and
 // crisp, wrapped board titles. Bounds of the deterministic n=5000 constellation wall: 1470 x 926.4.
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',
@@ -22,6 +23,8 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
@@ -33,7 +36,7 @@ kit.registerTheme({
           book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
         },
         row(at, { u, floor, top, runs, small }) {
-          const rim = (small ? 7 : 10) * u, room = (small ? 6 : 26) * u;
+          const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 27 : 99)) * u;
           for (const r of runs) at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - 7 * u - rim + 'px', width: r.end - r.x + 2 * (7 * u + rim) + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' })));
         },
       });

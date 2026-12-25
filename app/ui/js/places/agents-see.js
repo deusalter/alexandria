@@ -2,6 +2,7 @@
 import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
@@ -30,8 +31,9 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
@@ -41,6 +43,11 @@ function reader(rules) {
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
   const own = ref => shut.has(low(ref)) || open.has(low(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
+}
+/** Opens one thing to agents, also where something over it is private. */
+export async function letRead(ref, name) {
+  const at = '/api/privacy/exclusions'; await api('DELETE', at + '?' + new URLSearchParams({ ref }));
+  if (!reader(await api('GET', at)).may(ref)) await api('POST', at, { ref, label: name, allow: true });
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
@@ -56,7 +63,7 @@ function named(ref, label, vaults) {
   }
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
-  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
+  if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
@@ -110,7 +117,7 @@ export function mayRead(host, changed = () => {}) {
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = [x.name, x.under, x.also].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);

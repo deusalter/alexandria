@@ -35,38 +35,43 @@ try {
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/${place}`);
-  const row = name => page.locator(`.mv-row[data-path="${name}"]`);
+  const forms = page.locator('.nb [role=option][aria-label^="Forms"]');
+  const strip = () => page.locator('.nb-hand').innerText();
+  const every = page.locator('.lib-do [data-key="may|*"]');
 
   await runner.check('before anything is copied, the folder goes to Templates, and what only Obsidian can carry out is said in one line', async () => {
     await at('movein');
     await page.fill('.mv-where', vault);
     await page.keyboard.press('Enter');
-    await row('Forms').waitFor();
-    must(/3 notes/.test(await row('Forms').innerText()) && /Templates/.test(await row('Forms').innerText()), await row('Forms').innerText());
-    must((await row('Forms').locator('.mv-may').count()) === 0, 'it asks whether agents may read templates, which they never are given');
-    const stays = await page.innerText('.mv-stays');
-    must(/Templates\s+Templater’s commands stay as they are\s+Week$/m.test(stays.trim()), stays);
-    await page.locator('.mv-top .mv-may').click();
-    must((await page.locator('.mv-top .mv-may').getAttribute('aria-checked')) === 'true', 'all of it cannot be opened to agents any more');
+    await forms.click();
+    await page.locator('.nb-hand h2', { hasText: 'Forms' }).waitFor();
+    must(/3 notes/.test(await strip()) && /Templates/.test(await strip()), await strip());
+    must((await page.locator('.nb-hand [data-key=may]').count()) === 0, 'it asks whether agents may read templates, which they never are given');
+    must(/Week\s+Templater’s commands stay as they are/.test(await strip()), await strip());
+    await every.click();
+    await page.click('.mind-menu >> text="all of it"');
+    must((await every.innerText()) === 'Agents may read all of it', 'all of it cannot be opened to agents any more');
+    must((await forms.locator('.nb-dots').count()) === 0, 'it looks as if agents may read them');
   });
 
   await runner.check('sent to Notes instead, the line about them goes, and comes back with them', async () => {
     const send = async to => {
-      await row('Forms').locator('[data-key^=to]').click();
+      await page.click('.nb-hand [data-key=to]');
       await page.click(`.mind-menu >> text="${to}"`);
     };
     await send('Notes');
-    must(!/Templater/.test(await page.innerText('.mv-stays')), 'it still speaks of templates');
-    must((await row('Forms').locator('.mv-may').count()) === 1, 'a folder of notes cannot be opened to agents');
+    must(!/Templater/.test(await strip()), 'it still speaks of templates');
+    must((await page.locator('.nb-hand [data-key=may]').count()) === 1, 'a folder of notes cannot be opened to agents');
     await send('Templates');
-    must(/Templater/.test(await page.innerText('.mv-stays')), 'the line does not come back');
+    must(/Templater/.test(await strip()), 'the line does not come back');
   });
 
   await runner.check('after the copy they lie under a new note, and the one for daily notes under Days', async () => {
     await page.click('text=Copy them in');
-    await page.waitForSelector('.mv-report');
-    const said = await page.innerText('.mv-report');
-    must(/1 note is here/.test(said) && /3 templates/.test(said), said);
+    await page.waitForSelector('.ar-lead');
+    const said = await page.innerText('.ar-foot');
+    must(/1 note/.test(said) && /3 templates/.test(said), said);
+    must(/Beans\s+Sow in May\./.test(await page.innerText('.ar-lead')), 'the only note there is does not stand on the page');
     await at('templates');
     await page.waitForSelector('text=Every day');
     const all = (await page.locator('.nt-leaf, .page').first().innerText()).replace(/\s+/g, ' ');

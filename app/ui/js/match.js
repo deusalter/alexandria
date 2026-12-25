@@ -29,9 +29,14 @@ export const isSmall = word => SMALL.has(word);
 /** What tells among the words that were typed: all but the small ones, or all of them when there are no others. */
 export const telling = terms => { const some = terms.filter(t => !SMALL.has(t.s)); return some.length ? some : terms; };
 
-/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
+/** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. The
+    dotted letters of India (ड़) are written as one sign or as two: here always as two. */
+export const unbroken = s => (PIECES.test(s = String(s || '')) ? s.normalize('NFC') : s);
+/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. The text to look through
+    is to be `unbroken` before it is folded, as what was typed is. */
 export function termsOf(typed) {
-  const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  const out = [], q = fold(String(typed || '').normalize('NFC')).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
     const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(ENDS, '');
     if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
@@ -87,10 +92,36 @@ export function bestIn(text, terms) {
   return best && best.slice(0, 2);
 }
 
+const TOGETHER = 350, MANY = 8; // letters from the first word to the last, and as many words are looked for
+/** The words to look for where nothing holds all that was typed: those that tell, without the s of a plural, as the beginnings of longer words. None for one word. */
+export function nearTerms(typed) {
+  const out = new Map(), said = termsOf(String(typed || '').replace(/["“”]/g, ' ')); if (said.length < 2) return [];
+  for (const { s, whole } of telling(said)) { const stem = s.length > 3 ? s.replace(/(?<=[^s])s$/, '') : s; out.set(stem, { s: stem, whole: whole && s.length < 4 }); }
+  const all = [...out.values()], long = [...all].sort((a, b) => b.s.length - a.s.length).slice(0, MANY);
+  return all.filter(t => long.includes(t));
+}
+/** Where folded paragraphs hold most of these words close together: { n, wide, at }, how many of them, over how many letters, and which
+    paragraph says the most of them. Null where they hold no more than half. */
+export function mostOf(paragraphs, terms) {
+  const found = [], near = new Map(); let past = 0, best = null;
+  paragraphs.forEach((p, at) => { terms.forEach((t, which) => { for (const [a, b] of everyOne(p, t)) found.push({ from: past + a, to: past + b, which, at }); }); past += p.length + 1; });
+  found.sort((a, b) => a.from - b.from);
+  for (let i = 0, j = 0; j < found.length; j++) {
+    near.set(found[j].which, (near.get(found[j].which) || 0) + 1);
+    for (; i < j && (near.get(found[i].which) > 1 || found[j].to - found[i].from > TOGETHER); i++) { const n = near.get(found[i].which) - 1; if (n) near.set(found[i].which, n); else near.delete(found[i].which); }
+    const wide = found[j].to - found[i].from; if (!best || near.size > best.n || (near.size === best.n && wide < best.wide)) best = { n: near.size, wide, i, j };
+  }
+  if (!best || best.n * 2 <= terms.length) return null;
+  const says = new Map(); for (const f of found.slice(best.i, best.j + 1)) says.set(f.at, (says.get(f.at) || new Set()).add(f.which));
+  return { n: best.n, wide: best.wide, at: [...says].reduce((a, b) => (b[1].size > a[1].size ? b : a))[0] };
+}
+/** The most of the words first, and then where they stand closest together. */
+export const nearer = (a, b) => b.n - a.n || a.wide - b.wide;
+
 /** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the place that says it best,
     or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
-  text = String(text || ''); const folded = fold(text);
+  text = unbroken(text); const folded = fold(text);
   const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, inARow(terms)) : [];
   const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
