@@ -49,7 +49,7 @@ function fitHead() {
   }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio', days: 'human-memory', errands: 'discovery', proposed: 'discovery' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 const put = (el, given) => { for (const k in given) el.setAttribute(k, given[k]); };
 function drawHead() {
@@ -140,7 +140,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
       // A place that has put you into a part of it that goes by its own name has said where you are.
       const lost = () => { const on = document.activeElement; return !on || on === document.body || !on.isConnected; }, mine = state.place;
       // One that you came to for a page in it, such as a note, gives the keyboard to that page, past the list beside it.
-      if (mine.leaf && lost()) mine.leaf.focus({ preventScroll: true });
+      if (mine.leaf && (lost() || at === main)) mine.leaf.focus({ preventScroll: true });
       let told = mine.leaf === document.activeElement && mine.leaf.getAttribute('aria-label') === placeName(r);
       for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
       const name = placeName(r);
