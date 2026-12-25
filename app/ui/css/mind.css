@@ -437,8 +437,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Where more words follow, the last line fades instead of being cut, until you are at their end or read in them. */
 @property --cv-more { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @keyframes cv-more { 0%, 92% { --cv-more: 1.6em; } 100% { --cv-more: 0px; } }
-.cv-body { animation: cv-more linear both; animation-timeline: scroll(self block); mask-image: linear-gradient(to top, transparent, #000 var(--cv-more)); }
-:is(.cv-node.is-picture, .cv-node.is-read) .cv-body, .cv-body:focus-within { animation: none; mask-image: none; }
+/* Nothing moves by itself here, it only follows where you are: so it also stands where a theme takes all motion away. */
+:is(.cv, .cv-still) .cv-node .cv-body { animation: cv-more linear both !important; animation-timeline: scroll(self block) !important; mask-image: linear-gradient(to top, transparent, #000 var(--cv-more)); }
+:is(.cv, .cv-still) :is(.cv-node:is(.is-picture, .is-read) .cv-body, .cv-node .cv-body:focus-within) { mask-image: none; }
 /* The bar beside long words shows when you are there; its place is kept. */
 .cv .cv-body { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .cv .cv-node:is(:hover, :focus-within) .cv-body { scrollbar-color: color-mix(in srgb, var(--ink) 34%, transparent) transparent; }
