@@ -580,6 +580,9 @@ function escapeMarkdownBlockStart(text) {
     .join('\n');
 }
 
+/** A line that was ended in the middle of a paragraph stays ended there: Markdown reads a bare line end as a space. */
+const endedLines = (text) => text.replace(/[ \t]*\n(?=[^\n])/g, (m, at) => (at === 0 || text[at - 1] === '\n' ? '\n' : '  \n'));
+
 /** Words set as code, between as many backticks as they need. */
 function wrapCode(text) {
   if (!text.trim() || text.includes('\n')) return text;
@@ -1370,8 +1373,8 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       if (kind !== 'p') continue;
       const p = parseDocxParagraph(node, styles, numbering, noteRels, null);
       if (p.pictures.length) addWarning(warnings, NOTE_PICTURES);
-      const rendered = renderInlineTokens(p.tokens, null, { escapeInline: true }).trim();
-      if (rendered) paras.push(rendered);
+      const rendered = endedLines(renderInlineTokens(p.tokens, null, { escapeInline: true }).trim());
+      if (rendered) paras.push(rendered.replace(/\n(?=[^\n])/g, '\n    '));
     }
     if (paras.length) {
       outMap.set(`${prefix}:${id}`, paras.join('\n\n    '));
@@ -1657,18 +1660,18 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.headingLevel !== null) {
       const level = Math.max(1, Math.min(6, p.headingLevel));
-      chunks.push(`${'#'.repeat(level)} ${rendered}`);
+      chunks.push(`${'#'.repeat(level)} ${rendered.replace(/\s*\n\s*/g, ' ')}`);
     } else if (p.isQuote) {
-      const quoted = rendered
+      const quoted = endedLines(rendered)
         .split('\n')
-        .map((line) => `${'> '.repeat(p.quoteLevel)}${line.trim()}`.trimEnd())
+        .map((line) => (line.trim() ? `${'> '.repeat(p.quoteLevel)}${line.trimStart()}` : '> '.repeat(p.quoteLevel).trimEnd()))
         .join('\n');
       const before = paras[i - 1];
       // Inside one quotation the empty line is part of it, or what is deeper in would go on with the words above.
       if (before?.isQuote && !before.isVerse && Math.max(before.quoteLevel, p.quoteLevel) > 1 && chunks.length) chunks.push(`${chunks.pop()}\n>\n${quoted}`);
       else chunks.push(quoted);
     } else {
-      chunks.push(escapeMarkdownBlockStart(rendered));
+      chunks.push(endedLines(escapeMarkdownBlockStart(rendered)));
     }
     i++;
   }

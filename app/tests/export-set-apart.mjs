@@ -39,6 +39,12 @@ try {
   await check('code comes back as code', () => same('Type `a_b *c*` or ``x ` y``.\n\n```\nif (a) {\n  # b\n}\n```\n\nAfter.'));
   await check('words set apart in a script without a slant come back set apart, and bold ones bold', () =>
     same('كان *أحد* يعرف **متى** يعود.\n\n灯台は*静かに*海を**照**らした。\n\nHe was *there*.'));
+  await check('a line ended in the middle of a paragraph, a quotation or a note stays ended, there and back and there again', async () => {
+    const text = 'Mill Lane 4  \nHarbour Town\n\n> Dear M.,  \n> come soon.[^1]\n\nAfter.\n\n[^1]: Not dated.  \n    Not sent.'; await same(text);
+    assert.equal((await there(text)).xml('document').match(/<w:br\/>/g).length, 2);
+    const made = word(p(says('A Long') + '<w:r><w:br/></w:r>' + says('Name'), 'Heading2') + p(says('Words.')), {}, { 'word/styles.xml': '<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style></w:styles>' });
+    assert.equal((await parseDraftBuffer(made, 'theirs.docx')).chapters[0].text, '## A Long Name\n\nWords.');
+  });
   await check('the poems of other Word files: a paragraph for each line is one poem', async () => {
     const styles = (n) => ({ 'word/styles.xml': `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="V1"><w:name w:val="${n}"/></w:style></w:styles>` });
     const body = p(says('Before.')) + p(says('First line'), 'V1') + p(says('second line'), 'V1') + p(says('After.'));
