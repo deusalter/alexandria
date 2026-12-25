@@ -5,7 +5,7 @@ import { blockAt, offsetAt, rangeOf, sentences } from './offsets.js';
 
 // o: { root, scroller, foot, flow(), notes(), go(place), announce(words) }
 export function makePassage(o) {
-  let last = null, busy = false, on = false, dead = false, growing = false, anew = false;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone; anew: the page has been set again, and nobody has moved since
+  let last = null, busy = false, on = false, dead = false, growing = false, anew = false, clear = true;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone; anew: the page has been set again, and nobody has moved since; clear: it could be read where it stood
   const drawn = [], flow = () => o.flow(), notes = () => o.notes();
   const pageAt = (el) => flow().pageOf(el.closest('.book').dataset.text), worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim() && !el.matches('.shut'));   // not what an agent folded to a line
 
@@ -101,10 +101,11 @@ export function makePassage(o) {
   // Read on, or turned the page: what is out of sight is let go, and no key acts on it. Where it is the page that was set
   // otherwise, as in another theme or a smaller window, the words come back into sight.
   function moved() {
-    const still = anew; anew = false; if (!on) return; if (busy || !notes().current() || here()) return draw();
+    const still = anew, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
+    clear = inView(rangeOf(p.el, p.start, p.end)); if (here() && (clear || !still || !was)) return draw();
     if (still) back(); else letGo();
   }
-  async function back() { busy = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
+  async function back() { busy = clear = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
   function set() { anew = true; draw(); }
   function letGo() { if (!on) return false; getSelection().removeAllRanges(); end(); return true; }
 
