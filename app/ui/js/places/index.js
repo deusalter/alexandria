@@ -5,7 +5,6 @@ import * as morning from './morning.js';
 import * as reader from './reader.js';
 import * as studio from './studio.js';
 import * as yourMemory from './your-memory.js';
-import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
 import * as gathered from './gathered.js';
@@ -31,7 +30,6 @@ export const places = {
   reader,
   studio,
   'human-memory': yourMemory,
-  'agent-memory': agentsMemory,
   discovery: discoveries,
   graph,
   gathered, // what an agent laid side by side: no place of its own in the bar
@@ -40,6 +38,7 @@ export const places = {
   'bring-in': whenOpened(() => import('./bring-in.js')),
   sources: whenOpened(() => import('./sources.js')),
   questions: whenOpened(() => import('./questions.js')),
+  proposed: whenOpened(() => import('./proposed.js'), 'errands', 'two'), // notes agents would write in a margin
   errands: whenOpened(() => import('./errands.js'), 'errands', 'two'), // what agents were sent to read: marked in the bar as Discoveries
   two: whenOpened(() => import('./two.js'), 'errands', 'two'), // two agents on one question
   versions: whenOpened(() => import('./versions.js')), // two versions of one page: no place of its own in the bar

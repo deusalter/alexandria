@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -136,6 +137,31 @@ try {
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
     );
     must(near < 40, `the slip stands ${near} px from the words`);
+  });
+
+  await runner.check('in every theme the words you ask about are marked, with an agent or without one, and what is said ends where a note does', async () => {
+    const themes = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+    const wrong = await page.evaluate(themes => {
+      const root = document.documentElement, was = root.dataset.theme, mark = document.querySelector('.asked'), agent = mark.dataset.agent;
+      const slip = document.querySelector('.margin.left .dlg'), note = Object.assign(document.createElement('div'), { className: 'gloss mk-agent', textContent: 'A note' }), out = [];
+      note.dataset.agent = agent;
+      slip.before(note);
+      for (const theme of themes) {
+        root.dataset.theme = theme;
+        for (const by of ['', 'claude', 'codex', 'antigravity']) {
+          if (by) mark.dataset.agent = by; else delete mark.dataset.agent;
+          const s = getComputedStyle(mark);
+          if (s.textDecorationLine === 'none' && s.backgroundImage === 'none') out.push(`${theme}: no mark, ${by || 'no agent'}`);
+        }
+        const over = Math.round(slip.getBoundingClientRect().right - note.getBoundingClientRect().right);
+        if (over > 0) out.push(`${theme}: ${over} px beyond a note`);
+      }
+      note.remove();
+      mark.dataset.agent = agent;
+      root.dataset.theme = was;
+      return out;
+    }, themes);
+    must(!wrong.length, wrong.join('; '));
   });
 
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
@@ -589,6 +615,28 @@ try {
     await page.click('.dl-again button');
     await comes('Here it is after all.');
     await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
+    await card();
+    const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
+    next = { text: forgets('cl-h-99') };
+    await ask('Forget that.');
+    await page.locator('.dl-unforgotten', { hasText: 'Nothing was forgotten.' }).waitFor();
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    next = { text: forgets(id) };
+    await ask('Forget the harbour in winter.');
+    await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
+    await rests();
+    must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
   });

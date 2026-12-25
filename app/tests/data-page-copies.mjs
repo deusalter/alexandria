@@ -54,8 +54,12 @@ await put(dir, note('Guide-LAPTOP-GAMING'), 'For that one.\n');
 await put(dir, note('Guide-LAPTOP-4F7Q2K9B'), 'For all of them, as OneDrive kept it.\n');
 // A draft, with files that you put there yourself.
 const draft = (name) => `manuscripts/ms-salt/${name}`;
-await put(dir, draft('manuscript.json'), JSON.stringify({ id: 'ms-salt', title: 'Salt', kind: 'novel', parts: [], chapters: [{ id: 'ms-salt/01', n: 1, title: 'Quay', file: '01-quay.md' }] }));
-await put(dir, draft('manuscript (1).json'), JSON.stringify({ id: 'ms-salt', title: 'Salt, older', kind: 'novel', parts: [], chapters: [] }));
+const lists = [
+  JSON.stringify({ id: 'ms-salt', title: 'Salt', kind: 'novel', parts: [], chapters: [{ id: 'ms-salt/01', n: 1, title: 'Quay', file: '01-quay.md' }] }),
+  JSON.stringify({ id: 'ms-salt', title: 'Salt, older', kind: 'novel', parts: [], chapters: [] }),
+];
+await put(dir, draft('manuscript.json'), lists[0]);
+await put(dir, draft('manuscript (1).json'), lists[1]);
 await put(dir, draft('01-quay.md'), 'The quay.\n');
 await put(dir, draft('01-quay 2.md'), 'The quay, as iCloud kept it.\n');
 for (const [name, text] of [['Rome', 'The first time.'], ['Rome 2', 'The second time.'], ['Rome (3)', 'The third time.'], ['Rome-iMac', 'About a computer there.']]) await put(dir, draft(`${name}.md`), `${text}\n`);
@@ -95,10 +99,16 @@ try {
   await check('looking for two versions moves none of your entries away, and still finds the real copies', async () => {
     const { conflicts } = await ask('POST', '/api/sync/scan');
     assert.deepEqual(conflicts.map((c) => c.otherRelPath).sort(),
-      [note("Tide (Work PC's conflicted copy 2024-05-01)"), note('Guide-LAPTOP-4F7Q2K9B'), yours('2025-04-02-walk 2'), draft('01-quay 2.md'), draft('manuscript (1).json')].sort());
+      [note("Tide (Work PC's conflicted copy 2024-05-01)"), note('Guide-LAPTOP-4F7Q2K9B'), yours('2025-04-02-walk 2'), draft('01-quay 2.md')].sort());
     const there = await fs.readdir(path.join(dir, 'memory', 'yours'));
     for (const name of own) assert.ok(there.includes(name), `${name} is still in its place`);
     assert.ok(!there.includes('2025-04-03-swim 2.md'), 'A copy that says the same goes to the trash, as before');
+    // The second list of the draft's chapters is made one with the first: no chapter is lost by it, and both lists are in the trash as they were.
+    const salt = path.join(dir, 'manuscripts', 'ms-salt'), list = JSON.parse(await fs.readFile(path.join(salt, 'manuscript.json'), 'utf8'));
+    assert.deepEqual(list.chapters.map((c) => [c.id, c.n, c.title, c.file]), [['ms-salt/01', 1, 'Quay', '01-quay.md']]);
+    assert.ok(!(await fs.readdir(salt)).includes('manuscript (1).json'), 'the second list is still beside the first');
+    const trash = await fs.readdir(path.join(dir, '.trash'), { recursive: true, withFileTypes: true }), kept = await Promise.all(trash.filter((e) => e.isFile()).map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8')));
+    for (const was of lists) assert.ok(kept.includes(was), `not in the trash: ${was}`);
   });
 
   await check('a note is left out only beside the note it was copied from', async () => {
@@ -116,7 +126,7 @@ try {
     const corpus = await ask('GET', '/api/corpus.json');
     assert.equal(corpus.manuscripts.find((m) => m.id === 'ms-salt').chapters.length, 5);
     const { conflicts } = await ask('POST', '/api/sync/scan');
-    assert.deepEqual(conflicts.map((c) => c.otherRelPath).filter((p) => p.startsWith('manuscripts/')).sort(), [draft('01-quay 2.md'), draft('manuscript (1).json')]);
+    assert.deepEqual(conflicts.map((c) => c.otherRelPath).filter((p) => p.startsWith('manuscripts/')).sort(), [draft('01-quay 2.md')]);
   });
 
   await check('a copy is shown once the page it came from is gone', async () => {

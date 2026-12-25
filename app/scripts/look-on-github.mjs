@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ALSO = { notes: 'human-memory', daybook: 'human-memory', agents: 'agent-memory', discoveries: 'discovery' };
+const ALSO = { notes: 'human-memory', daybook: 'human-memory', discoveries: 'discovery' };
 const ON_A_SHEET = 12, MOST = 264, MANY = 26; // more than this many are shared by two machines
 export const GRAPHS = ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 

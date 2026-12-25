@@ -1,6 +1,7 @@
 // The questions of a piece against its books. Each question is a thread hanging from the middle of its scale; a passage is a
 // slip upon it, to the left when it speaks for, to the right when it speaks against. Where nothing was found the thread is bare.
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
+import { afterYou } from '../js/bus.js';
 import { altKey, keyed } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
@@ -28,7 +29,7 @@ export function cut(els) {
   }); for (const [el, text] of over) el.textContent = text;
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), ways: [[word, fn]], hear, store, agents }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
@@ -57,6 +58,16 @@ export async function makeTable(o) {
 
   // ---- the slip you are at ----
   const asking = makeAsking({ url: o.url, api: o.api, hear: o.hear, store: o.store, agents: o.agents, agentName: o.agentName, say: o.say, table: () => table, rows: () => data.rows, columns: () => data.columns, filled: (r, q) => cellOf(r, q).entries.length || cellOf(r, q).notFound, changed: () => { line = line.then(load).then(() => { if (!dead && !root.querySelector('.rt-finder input:focus, .rt-add:focus')) draw(); }, () => {}); }, closed: () => { if (!dead) focus(); } });
+  // Something else changed it: drawn anew when nothing here is in your hands, not a slip you act on, words you look for, or cells you choose.
+  let down = false, waiting = false, stale = false; root.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
+  const held = () => down || asking.on || root.contains(document.activeElement?.closest('.rt-whole, .rt-adding')) || [...root.querySelectorAll('.rt-find')].some((x) => x.value);
+  function follow() {
+    known = null; // the books and sources you can add
+    line = line.then(async () => {
+      if (dead) return; if (!held()) { const was = JSON.stringify(data); try { await load(); } catch (e) { if (e.status === 404 && !dead) o.gone(); throw e; } stale ||= JSON.stringify(data) !== was; if (dead || !stale) return; if (!held()) { stale = false; return draw(); } }
+      if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); }
+    }).catch(() => {});
+  }
   const act = (word, fn, more) => h('button', { type: 'button', class: 'word', ...more, onclick: fn }, word);
   function one(e, i, all) {
     const s = sideOf(e), mine = !waits(e), said = e.title && e.title !== e.quote ? e.title : '';
@@ -146,5 +157,5 @@ export async function makeTable(o) {
   const leave = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && asking.stop()) { e.preventDefault(); e.stopPropagation(); } }; asking.el.addEventListener('keydown', leave);
   const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
   try { await load(); } catch (e) { destroy(); throw e; } if (!dead) draw();
-  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
+  return { root, focus, follow, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
 }
