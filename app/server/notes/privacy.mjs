@@ -428,8 +428,9 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   });
 }
 
-/** The rules after a note or folder got another name: `{ items, allow }`, the same lists when none is about it. */
-export function movedRules({ items, allow }, fromRel, toRel, isFolder) {
+/** The rules after a note or folder got another name: `{ items, allow }`, the same lists when none is about it. Two can lie
+    side by side under one name: when the other one `stays`, it is private as it was. */
+export function movedRules({ items, allow }, fromRel, toRel, isFolder, stays = false) {
   const now = (ref, name) => {
     if (name(ref) === name(`${isFolder ? 'note-folder' : 'note'}:${fromRel}`)) return `${isFolder ? 'note-folder' : 'note'}:${toRel}`;
     const kind = isFolder && ['note-folder:', 'note:'].find((x) => name(ref).startsWith(name(`${x}${fromRel}/`)));
@@ -443,7 +444,8 @@ export function movedRules({ items, allow }, fromRel, toRel, isFolder) {
     if (next.every((x, i) => x === rules[i])) return rules;
     return next.filter((x, i) => next.findIndex((y) => y.ref === x.ref) === i);
   };
-  return { items: list(items, sameName), allow: list(allow, openedName) }; // a permission goes along with the one it names
+  const shut = list(items, sameName), left = stays ? items.filter((x) => !shut.some((y) => y.ref === x.ref)) : [];
+  return { items: left.length ? [...shut, ...left] : shut, allow: list(allow, openedName) }; // a permission goes along with the one it names
 }
 
 /** New rules for the copies that a sync program made of the note `from`, when its own rule goes elsewhere with it. */
@@ -495,11 +497,10 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
 export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
   return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
-    const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder), fromRel, toRel));
+    const stays = sameName(fromRel) !== sameName(toRel) && (await onDisk(safeResolve(archiveDir, 'memory', 'notes'), fromRel)).length > 0;
+    const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays), fromRel, toRel));
     let changed = moved.items !== doc.items || moved.allow !== doc.allow;
     const items = [...moved.items];
-    // The other of two that lay side by side under one name stays behind, and is private as it was.
-    if (sameName(fromRel) !== sameName(toRel) && moved.items !== doc.items && (await onDisk(safeResolve(archiveDir, 'memory', 'notes'), fromRel)).length) items.push(...doc.items.filter((x) => !items.some((y) => y.ref === x.ref)));
     const allow = [...moved.allow];
 
     // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing.

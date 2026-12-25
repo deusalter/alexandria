@@ -192,6 +192,17 @@ try {
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
   });
 
+  await check('a name is one name, however its accents are written', async () => {
+    const one = 'Été'.normalize('NFC'), two = 'Été'.normalize('NFD'), at = path.join(dir, 'memory', 'notes', two); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'Lac.md'), 'Words.\n');
+    await setFoldersAgentAccess(dir, [{ folder: one, allowAgents: false }]);
+    await start(); const accented = () => shown().then(all => all.filter(x => x[0].normalize('NFC') === one || x[0] === 'Lac').map(x => [x[0].normalize('NFC'), x[2]]));
+    equal(await accented(), [[one, 'Private']], 'The folder');
+    await page.fill('.see-find', one.toLowerCase()); await row('Lac').waitFor(); equal(await accented(), [[one, 'Private'], ['Lac', 'Private']], 'Found');
+    await turn('Lac', 'Agents may read'); await reads(two + '/Lac.md', true);
+    await turn('.{1,2}t.{1,2}', 'Agents may read'); await reads(two + '/Other.md', true); await turn('.{1,2}t.{1,2}', 'Private'); await reads(two + '/Lac.md', false);
+    equal(await accented(), [[one, 'Private'], ['Lac', 'Private']], 'Closed again with what is in it');
+  });
+
   await check('no script failed', () => equal(errors, [], 'Errors'));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(finish() ? 1 : 0);

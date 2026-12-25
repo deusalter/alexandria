@@ -91,6 +91,13 @@ async function each(list, fn) {
   return out;
 }
 
+/** Which of the names there were are gone. One that is only spelled another way now is not. */
+function goneSince(before, now) {
+  const here = new Set(now), known = new Set(before);
+  const came = new Set(now.filter((x) => !known.has(x)).map(sameName));
+  return (name) => !here.has(name) && !came.has(sameName(name));
+}
+
 /** The folder that `folder` became when its note `from` is now at `to`, or null when that note went alone. */
 function folderNow(folder, from, to) {
   const rest = `/${restOf(from, folder)}`;
@@ -113,7 +120,8 @@ function followed(rules, come, { names, folders }, prints) {
   const dirs = new Set(folders.map(sameName));
   const dirsBefore = new Set(prints.folders.map(sameName));
   const seen = new Set(prints.seen.map(sameName));
-  const gone = (rel) => !here.has(sameName(rel));
+  const gone = goneSince(prints.seen, names), dirGone = goneSince(prints.folders, folders);
+  const asSpelled = groupsOf(prints.folders, sameName);
   const before = agentAccess(rules);
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
@@ -127,7 +135,7 @@ function followed(rules, come, { names, folders }, prints) {
 
   // Folders first: what is not known by its words, because it was changed too, is private with the others.
   const goneFolders = rules.items.filter((x) => x.ref.startsWith(FOLDER)).map((x) => x.ref.slice(FOLDER.length))
-    .filter((folder) => folder !== '.' && !dirs.has(sameName(folder)))
+    .flatMap((folder) => asSpelled.get(sameName(folder)) || [folder]).filter((folder) => folder !== '.' && dirGone(folder))
     .sort((a, b) => a.split('/').length - b.split('/').length);
   const moves = new Set();
   for (const from of goneFolders.length ? shut.filter(gone) : []) {
@@ -140,7 +148,7 @@ function followed(rules, come, { names, folders }, prints) {
         if (moves.has(`${folder}\n${to}`)) continue;
         moves.add(`${folder}\n${to}`);
         // One that went along with the folder around it has its new name already.
-        const moved = movedRules(next, folder, to, true);
+        const moved = movedRules(next, folder, to, true, dirs.has(sameName(folder)));
         if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
       }
     }
@@ -152,7 +160,7 @@ function followed(rules, come, { names, folders }, prints) {
     const access = asked.access(rel);
     if (!access.allowed || sameName(access.matchedRule || '') === sameName(NOTE + rel)) return;
     const its = from && next.items.find((x) => sameName(x.ref) === sameName(NOTE + from));
-    const items = [...next.items.filter((x) => x !== its), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
+    const items = [...next.items.filter((x) => x !== its || here.has(sameName(from))), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
     next = { ...next, items: its ? [...items, ...copiesLeft({ ...next, items }, from, names)] : items };
   };
   const byHash = groupsOf(shut, (rel) => prints.files[rel].hash);
@@ -248,8 +256,9 @@ export async function learnNoteRules(archiveDir) {
     const asWritten = await readPrivacyDoc(archiveDir);
     const rules = withoutHidden(asWritten);
     const all = await filesOf(archiveDir);
-    const here = new Set(all.names), hereNow = new Set(all.names.map(sameName));
+    const here = new Set(all.names);
     const prints = await readPrints(archiveDir);
+    const gone = goneSince(prints?.seen || [], all.names);
     let next = rules;
     let found = new Set();
     let opened = new Set();
@@ -261,7 +270,7 @@ export async function learnNoteRules(archiveDir) {
       const openBefore = new Set(Object.keys(prints.open).map(sameName));
       const access = agentAccess(rules);
       // One can also have been laid over a note that was there already.
-      const sizes = new Set(Object.entries(prints.files).filter(([rel]) => !hereNow.has(sameName(rel))).map(([, print]) => print.size));
+      const sizes = new Set(Object.entries(prints.files).filter(([rel]) => gone(rel)).map(([, print]) => print.size));
       const come = await each(all.names, async (rel) => {
         const isNew = !seen.has(rel) && !spelledElse.has(sameName(rel));
         if (!isNew) {
@@ -289,7 +298,7 @@ export async function learnNoteRules(archiveDir) {
     const open = {};
     // One that is gone may come back under another name a moment later. A short one is not waited for.
     for (const [rel, print] of Object.entries(prints?.files || {})) {
-      if (!hereNow.has(sameName(rel)) && byName(rel) && !found.has(rel) && print.size >= SHORT) files[rel] = print;
+      if (gone(rel) && byName(rel) && !found.has(rel) && print.size >= SHORT) files[rel] = print;
     }
     const known = { ...prints?.open, ...prints?.files };
     const knownNow = new Set(Object.keys(known).map(sameName));

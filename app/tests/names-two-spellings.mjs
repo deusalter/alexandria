@@ -217,6 +217,17 @@ try {
     assert.deepEqual((await refs()).items, [one('note-folder:Été'), 'note-folder:Summer', one('note:Café.md'), 'note:Tavern.md'].sort());
   });
 
+  if (beside) for (const [name, gone, stays] of [['one', one, two], ['two', two, one]]) await check(`of two side by side another program moves the one spelled in ${name}`, async () => {
+    const { dir, root, refs, write, may } = await plain(`${name}-side-outside`, { [gone('Café.md')]: '# Cup\n', [stays('Café.md')]: LINE('mug'), [gone('Été/Plan.md')]: LINE('plan'), [gone('Été/Oil.md')]: LINE('oil'), [stays('Été/Plan.md')]: LINE('map') }, { items: [one('note:Café.md'), one('note-folder:Été')] });
+    await learnNoteRules(dir);
+    await fs.rename(path.join(root, gone('Café.md')), path.join(root, 'Tavern.md'));
+    await fs.rename(path.join(root, gone('Été')), path.join(root, 'Summer'));
+    await write('Summer/Plan.md', 'Other words than before.\n');
+    await learnNoteRules(dir);
+    assert.deepEqual((await refs()).items, [one('note-folder:Été'), 'note-folder:Summer', one('note:Café.md'), 'note:Tavern.md'].sort());
+    for (const rel of ['Tavern.md', 'Summer/Plan.md', stays('Café.md'), stays('Été/Plan.md')]) assert.equal(await may(rel), false, rel);
+  });
+
   await check('the rules of two computers are about the same notes', () => {
     for (const [a, b] of [[one, two], [two, one]]) {
       const joined = joinRules({ items: [rule(a('note:Café.md')), rule(a('note-folder:Été'))], allow: [] }, { items: [rule(b('note:Café.md'))], allow: [rule(b('note-folder:Été'))] });

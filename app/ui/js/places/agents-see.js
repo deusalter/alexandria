@@ -18,6 +18,7 @@ const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const small = text => text.normalize('NFC').toLowerCase(), low = ref => (isFiled(ref) ? small(ref) : ref); // é can be one sign or two
+const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
 
@@ -36,10 +37,10 @@ function over(ref) {
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
 function reader(rules) {
-  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => low(x.ref)));
-  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(low(ref))) return true; } return true; };
+  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => lowOpen(x.ref)));
+  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(lowOpen(ref))) return true; } return true; };
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
-  const own = ref => shut.has(low(ref)) || open.has(low(ref));
+  const own = ref => shut.has(low(ref)) || open.has(lowOpen(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 function named(ref, label, vaults) {
