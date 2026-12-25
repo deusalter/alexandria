@@ -9,7 +9,7 @@ Read before you start: `app/docs/ROADMAP.md` (who owns what), `app/CONTRACT.md` 
 - **Looks first, then ease.** It must be beautiful and original, and as easy to navigate as the Mordant theme. No generic SaaS look, rounded card grids, chat bubbles, or superficial gradients.
 - **Intelligent UI.** Agents can rearrange the page and the graph. Every change is signed, and one Step back undoes it.
 - **Few words.** Screens hold content, titles and navigation. No explanatory subtitles, no captions that describe the interface. Marks saying who wrote something (the person, a book, an agent) are content and stay.
-- **The person's words are never changed** by the server or by an agent. Nothing invented is ever shown as real.
+- **The person's words are never changed** by the server, or by an agent unless the person asked it to work on that text. Then the version from before is kept, the change is signed, and one Step back undoes it. Nothing invented is ever shown as real.
 - **Local.** No telemetry, no network calls except those the person starts (asking an agent, which runs their own installed CLI).
 
 Interface text is plain English, addressed to "you". Never "she" or "her": that was the invented persona of the prototypes.

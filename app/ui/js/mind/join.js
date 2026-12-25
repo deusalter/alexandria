@@ -4,6 +4,7 @@ import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
+import { apart, placeOfWords } from '../../desk/withheld.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -16,6 +17,7 @@ export const svg = (tag, attrs) => {
 export const sureWord = s => (s >= 0.85 ? 'sure' : s >= 0.68 ? 'fairly sure' : 'a guess');
 
 const HEIGHT = 0.42; // where on a leaf the lifted words stand
+const FADE = 28; // how far the edge of a page that scrolls fades
 const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
 const isVerse = s => s.includes('\n');
 const rect = el => el.getBoundingClientRect();
@@ -55,32 +57,37 @@ function pageOf(n) {
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
     (chapter && chapter.manuscriptId
-      ? (chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
+      ? apart(chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
       : chapter && chapter.blocks) || [];
   const work = wholeOf(n.ref);
   let at = blocks.findIndex(b => b.id === n.ref);
   if (at < 0 && n.quote) at = blocks.findIndex(b => textOf(b).includes(n.quote)); // only the chapter is known, and the words
+  if (at < 0 && n.quote && chapter && chapter.manuscriptId) at = blocks.findIndex(b => placeOfWords(b.text, n.quote));
   const own = at < 0 ? '' : textOf(blocks[at]);
   let start = n.start,
     end = n.end;
-  if (own && own.slice(start, end) !== n.quote) {
+  if (own && (!(end > start) || own.slice(start, end) !== n.quote)) {
     start = own.indexOf(n.quote);
     end = start + n.quote.length;
+    if (start < 0 && chapter.manuscriptId) ({ start, end } = placeOfWords(own, n.quote) || { start, end });
   }
   const found = own && start >= 0 && end > start;
   const name = (work && called(work)) || n.title || '';
+  // A passage, also when only its chapter is named: you come to look at it, and the place where you are reading stays yours.
+  const mine = chapter && chapter.manuscriptId;
+  const to = mine || !blocks.length ? (at < 0 ? textId : n.ref) : blocks[Math.max(at, 0)].id;
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
     cloth: work && work.spineColor,
-    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    href: chapter ? hrefFor(to) || '#reader/' + textId : null,
     text: found ? own : n.quote,
     start: found ? start : 0,
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
-    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
+    yours: !!(n.yours || mine),
+    draws: mine ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
@@ -124,6 +131,7 @@ export function leaf(n, side) {
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
   while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
 
+  const said = b => textOf(b).trim(); // of a draft a paragraph may be a note to yourself and nothing else
   const para = b =>
     h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
   const words = h('span', null, say(p.text.slice(start, end)));
@@ -131,7 +139,7 @@ export function leaf(n, side) {
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
     showChapterTitle ? h('p', { class: 'lf-title' }, p.chapter) : null,
-    before.map(para),
+    before.filter(said).map(para),
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
@@ -139,7 +147,7 @@ export function leaf(n, side) {
       h('span', { class: 'lf-words' }, words),
       say(p.text.slice(end).trimStart()),
     ),
-    after.map(para),
+    after.filter(said).map(para),
   );
   const view = h('div', { class: 'lf-view' }, text);
   const el = h(
@@ -170,9 +178,9 @@ export function keepSettled(el, settle) {
 }
 
 /** Sets the leaf so its words stand at the given height, or up to half a line from it: a page that goes on from the one
-    before begins with a whole line, at the same height as the page beside it, and shows whole lines only. On a small leaf
-    many words may be set smaller, lines and all, down to a part of their size, so that every one is there to read. */
-export function settleLeaf(el, height = HEIGHT, least = 1) {
+    before begins with a whole line, at the same height as the page beside it, and shows whole lines only. Many words are set
+    smaller, lines and all, down to a part of their size, so that every one is there to read; a page of them scrolls. */
+export function settleLeaf(el, height = HEIGHT, least = 0.6) {
   const { view, text, words } = el;
   const box = words.parentElement;
   box.style.fontSize = '';
@@ -182,6 +190,16 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
   }
   text.style.transform = 'none';
   view.style.clipPath = 'none';
+  const was = view.classList.contains('long'),
+    long = least < 1 && words.offsetHeight > view.clientHeight;
+  view.classList.toggle('long', long);
+  view.removeAttribute('tabindex');
+  if (long) {
+    view.tabIndex = 0;
+    if (!was) view.scrollTop = rect(words).top - rect(view).top - FADE;
+    return;
+  }
+  view.scrollTop = 0;
   const v = rect(view),
     w = rect(words);
   // On a small leaf the first of the words comes before their middle: they are never cut at the top.

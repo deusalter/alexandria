@@ -6,11 +6,12 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam, toast } from '../pieces.js';
+import { below, choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { handLine } from '../whole.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { discoveries, mayRead, sent, writing } from './agents-see.js';
@@ -112,7 +113,7 @@ function archive(host) {
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
     removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
-      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { at.remove(); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
+      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return stop;
 }
@@ -215,7 +216,7 @@ function keys(host) {
     host.append(lines(line('Note from anywhere', valueBtn, note)));
   }
 
-  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', { class: /^.$/u.test(keyLabel(key)) && !/[^\x20-\x7e]/.test(keyLabel(key)) ? 'one' : null }, keyLabel(key).split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k)]))))));
   const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
@@ -290,11 +291,13 @@ export function mount(main, route, ctx) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
+  const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
   const stop = draw(host);
+  if (['archive', 'backup', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
   nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on') };
 }

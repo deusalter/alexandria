@@ -28,6 +28,8 @@ export function orderOf(manuscript) {
   while (next < parts.length) out.push({ kind: 'part', n: parts[next].n, title: parts[next++].title || '' });
   return out;
 }
+/** What a manuscript is called until you name it: grey where you name it. */
+export const UNTITLED = 'Untitled';
 export const nn = (n) => String(n).padStart(2, '0');
 // texts: { "<nn>": string }. A chapter's own line endings are remembered by the caller (see endings).
 export function join(order, texts) {
@@ -61,6 +63,28 @@ export function section(state, i) {
 export const sections = (state) => state.field(places).map((_, i) => section(state, i));
 export const sectionOf = (state, kind, n) => { const i = state.field(places).findIndex((e) => e.kind === kind && e.n === n); return i < 0 ? null : section(state, i); };
 export const bodyOf = (state, s, ending = '\n') => { const t = unguard(state.doc.sliceString(s.body, s.end, '\n')); return ending === '\n' ? t : t.replaceAll('\n', ending); };
+// The heading at the head of a chapter that says its name once more, as in a file from Obsidian: its line, or null. It stays in the
+// file and is not shown, as it is not exported. One you write yourself shows for as long as the caret is in it.
+const plainly = (t) => t.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+export function again(state, s) {
+  const doc = state.doc; if (!s || s.kind !== 'chapter' || !s.title.trim() || s.end <= s.body) return null; let l = doc.lineAt(s.body);
+  const down = () => (l.to < s.end && l.number < doc.lines ? (l = doc.line(l.number + 1)) : null);
+  if (l.text === '---') { let most = 80; do { if (!down() || !most--) return null; } while (!/^---\s*$/.test(l.text)); if (!down()) return null; }   // its properties
+  while (!l.text.trim()) if (!down()) return null;
+  const m = /^#\s+(\S.*?)\s*#*\s*$/.exec(l.text); return m && l.to < s.end && plainly(m[1]) === plainly(s.title) ? l : null;
+}
+
+// The properties at the head of a chapter that came from Obsidian (`---`, lines of `key: value`, `---`): where the last
+// of them ends, or 0. They are not words of the book: no scene begins in them, and they are set small.
+export function propsEnd(state, s) {
+  const doc = state.doc; if (!s || s.kind !== 'chapter' || s.end <= s.body) return 0; const top = doc.lineAt(s.body);
+  if (top.text !== '---' || top.number === doc.lines || !/^[A-Za-z_][\w -]{0,40}:(\s|$)/.test(doc.line(top.number + 1).text)) return 0;
+  for (let n = top.number + 1; n <= Math.min(doc.lines, top.number + 80); n++) {
+    const l = doc.line(n); if (l.from >= s.end) break; if (/^---[ \t]*$/.test(l.text)) return l.to;
+    if (l.text.trim() && !/^([A-Za-z_][\w -]{0,40}:|[ \t]|- |#)/.test(l.text)) break;
+  }
+  return 0;
+}
 // The structure as the archive takes it. more: what is known about a chapter besides its name.
 export const structure = (state, more = new Map()) => sections(state).map((s) => s.kind === 'part' ? { part: s.n, title: s.title } : { ...more.get(s.n), n: s.n, title: s.title });
 
@@ -213,7 +237,9 @@ export { wordsIn } from './count.js';
 export const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
 export function scenes(state, s) {
   if (!s || s.kind !== 'chapter' || s.end === s.body) return []; const out = []; let from = -1, to = -1, note = false; const shut = () => { if (from >= 0) out.push({ from, to }); from = -1; };
-  for (let l = state.doc.lineAt(s.body); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
+  const props = propsEnd(state, s); if (props && props >= Math.min(s.end, state.doc.length)) return [];
+  const head = again(state, s)?.to ?? (props || s.body - 1);   // the words begin after its properties, and after its name said once more
+  for (let l = state.doc.lineAt(head + 1); ; l = state.doc.line(l.number + 1)) { if (/^\[\^[^\]\s]+\]:/.test(l.text)) note = true; else if (note && /^(\t| {2,})/.test(l.text)) { /* still that footnote */ } else if (BREAK.test(l.text)) { shut(); note = false; } else if (l.text.trim()) { if (from < 0) from = l.from; to = l.to; note = false; } if (l.to >= s.end || l.number === state.doc.lines) break; }
   shut(); return out;
 }
 // One scene to another place in its chapter. The breaks between them stay where they are.
