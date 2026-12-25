@@ -2,6 +2,7 @@
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
 import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
+import { inPlace } from './line-ends.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -19,7 +20,7 @@ const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a h
 
 /** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
 export function headOf(b, src) {
-  const text = src.slice(b.start, b.end).replaceAll('\r', ''),
+  const text = inPlace(src.slice(b.start, b.end)).replaceAll('\r', ''),
     m = /^(#{1,6}\s*)(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
   if (m) return { level: m[1].trim().length, words: m[2], at: m[1].length };
   const [line, under] = text.split('\n');
@@ -116,6 +117,7 @@ const INDENTED = /^(?: {4}|\t)\s*\S/;
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
 export function blocksOf(src, part) {
+  src = inPlace(src);
   const lines = [];
   // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
   for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {

@@ -275,6 +275,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     });
     box.value = cell ? cell.words : src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell, block: src.slice(b.start, b.end) };
+    open.had = new Map([[open.block, ends]]);
     if (!cell) box.folds = foldsOf(at);
     editedAt = b.start;
     remember();
@@ -302,6 +303,11 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       if (!open || open.box !== box) return;
       const now = cell ? cell.write(box.value) : box.value;
       say(src.slice(0, open.start) + now + src.slice(open.end));
+      if (typeof ends !== 'string') {
+        // Words that were in the field before have the ends they had, also when Ctrl+Z brought them back.
+        ends = open.had.get(now) || ends;
+        if (open.had.size < 2000) open.had.set(now, ends);
+      }
       open.end = open.start + now.length;
       runs();
       fit();
@@ -764,6 +770,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       say(next);
       before.length = after.length = 0; // going back would take away what the other wrote
       if (open) {
+        open.had = new Map([[src.slice(open.start, open.end), ends]]);
         editedAt = open.start;
         const was = bare() ? src : src.slice(0, open.start) + open.block + src.slice(open.end);
         before.push({ src: was, ends: carry(ends, src, was) });

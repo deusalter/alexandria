@@ -117,6 +117,28 @@ try {
     await saved('[x] Dig', t => t.replace('[x] Dig', '[ ] Dig'));
   });
 
+  await runner.check('Ctrl+Z brings lines back with the ends they had, and an empty line stays a line', async () => {
+    fs.writeFileSync(path.join(root, 'Two.md'), '# One\r\rone\r\ntwo\nthree\r\nfour\n\n# Two\r\rword\n\r\nlast\n');
+    const two = path.join(root, 'Two.md'), was = fs.readFileSync(two, 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Two.md`);
+    await page.locator('.sheet p', { hasText: 'three' }).click();
+    await page.keyboard.press('Control+Home');
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Shift+ArrowDown');
+    await page.keyboard.press('Delete');
+    await waitForCondition(() => !fs.readFileSync(two, 'utf8').includes('three'), 'the lines are still in the file');
+    await page.keyboard.press('Control+z');
+    await waitForCondition(() => fs.readFileSync(two, 'utf8').includes('three'), 'the lines did not come back');
+    must(fs.readFileSync(two, 'utf8') === was, JSON.stringify(fs.readFileSync(two, 'utf8')));
+    const said = await page.evaluate(async () => {
+      const { withEnds, endsOf, plain, carry } = await import('/ui/js/mind/line-ends.js'), { blocksOf } = await import('/ui/js/mind/markdown.js');
+      const text = 'a\rword\nb\r\n', less = 'a\n\nb\n', out = withEnds(less, carry(endsOf(text), plain(text), less));
+      const old = '# One\r\rwords\r\n# Two\r';
+      return [plain(out) === less, JSON.stringify(blocksOf(old).map(b => old.slice(b.start, b.end)))];
+    });
+    must(said[0], 'an empty line went away');
+    must(said[1] === '["# One","words","# Two"]', said[1]);
+  });
+
   await runner.check(`${MANY} made-up notes: one sign written, one box ticked, and every other byte is the same`, async () => {
     const notes = Array.from({ length: MANY }, (_, i) => [i, oddNote(i)]),
       wrong = [];
