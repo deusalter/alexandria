@@ -126,6 +126,16 @@ try {
     await waitForCondition(async () => !(await wrong(page)).length, 'Melville is not in sight'); ok(await page.locator('.lib-index .on').innerText() === 'M', 'M is not marked');
     await page.keyboard.press('PageDown'); ok(/Nabokov/.test(await page.locator('.lib-by').innerText()), 'not the next letter'); await page.keyboard.press('PageUp'); ok(/Melville/.test(await page.locator('.lib-by').innerText()), 'not back');
   });
+  await runner.check('the shelf stands as you left it when you come back, in another theme too, and not in another order', async () => {
+    const at = () => page.locator('.shelf').evaluate((e) => Math.round(e.scrollTop)), chosen = () => page.locator('.shelf [aria-selected=true]').getAttribute('id');
+    for (const theme of ['mordant', 'another theme']) {
+      if (theme !== 'mordant') { await page.waitForTimeout(800); await page.keyboard.press('t'); await page.waitForFunction(() => document.documentElement.dataset.theme !== 'mordant' && document.querySelector('.shelf')?._rows?.()); }
+      await page.locator('.lib-index button', { hasText: /^M$/ }).click(); await waitForCondition(async () => !(await wrong(page)).length, theme + ': Melville is not in sight'); const stood = await at(), book = await chosen(); ok(stood > 100, 'M is at the top');
+      await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings'); await page.goBack(); await page.waitForSelector('.shelf [aria-selected=true]'); await page.waitForFunction(() => document.querySelector('.shelf')._rows?.());
+      ok(await chosen() === book, 'another book is chosen'); ok(Math.abs(await at() - stood) < 3, `${theme}: it stood at ${stood} and stands at ${await at()}`);
+    }
+    await page.getByRole('button', { name: /^Order/ }).click(); await page.getByRole('menuitemradio', { name: 'by title' }).click(); await page.waitForFunction(() => document.querySelector('.shelf')?._rows?.()); await waitForCondition(async () => !(await wrong(page)).length, 'in another order the chosen book is out of sight');
+  });
   await page.close();
 
   await runner.check('beside the shelf a long name of a group is cut and told whole, and the wheel there moves the shelf', async () => {
