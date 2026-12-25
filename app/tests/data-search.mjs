@@ -107,7 +107,7 @@ async function run() {
         id: 't-alpha-2',
         title: 'Second Harbour',
         blocks: [
-          'Another sighting of the white whale near the meridian.',
+          'Another sighting of the white whale near the meridian, off the Große Straße.',
           'Soundings showed twelve fathoms of pale water.',
         ],
       },
@@ -200,6 +200,7 @@ async function run() {
       const parts = whale.at.map((x) => x[0]); assert.ok(parts[0] > 0 && parts.every((p, i) => !i || p > parts[i - 1]) && parts[1] < whale.chapters[1][0] && parts[2] >= whale.chapters[1][0] && parts[2] < 1, parts.join());
       assert.deepEqual(whale.at.map((x) => x[2]).slice(0, 3), [0, 0, 1]);
       assert.ok(last.at.length === 1 && last.at[0][0] > parts[2], 'further on in the same paragraph is further on in the book');
+      assert.deepEqual((await where('w-alpha', 'Straße')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'a letter the index keeps as it is');
       assert.deepEqual(either.at.map((x) => x[1]), ['t-alpha-1:1', 't-alpha-2:1'], 'no paragraph has both: each that has one');
       assert.deepEqual(await where('w-nobody', 'whale'), { at: [], chapters: [] }); assert.deepEqual((await where('w-alpha', '  ')).at, []); assert.deepEqual((await where('w-alpha', 'zeppelin')).at, []);
     });

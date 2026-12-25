@@ -1103,7 +1103,7 @@ export async function placesIn(archiveDir, workId, q) {
     await idx.sync();
     const book = idx.db.prepare('SELECT id, dir_name FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1').get(workId); if (!book) return none;
     const all = idx.db.prepare('SELECT id, title, label, words, chars FROM texts WHERE dir_name = ? ORDER BY seq ASC').all(book.dir_name);
-    const telling = terms.filter((t) => !COMMON.has(t.s)), asked = CJK_RE.test(parsed.raw) ? null : [...new Set((telling.length ? telling : terms).flatMap((t) => fold(t.s).split(/[^\p{L}\p{N}]+/u)).filter(Boolean))].map((w) => `"${w}"*`).join(' OR ');
+    const telling = terms.filter((t) => !COMMON.has(t.s)), asked = CJK_RE.test(parsed.raw) || /[ßøłđæœ]/i.test(parsed.raw) ? null /* the index keeps these letters, and here they are read as plain ones: every chapter is read */ : [...new Set((telling.length ? telling : terms).flatMap((t) => fold(t.s).split(/[^\p{L}\p{N}]+/u)).filter(Boolean))].map((w) => `"${w}"*`).join(' OR ');
     let said = null;
     if (asked) try { said = new Set(idx.db.prepare(`SELECT d.text_id FROM search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid WHERE search_fts MATCH ? AND d.kind = 'book' AND d.work_id = ? AND d.text_id IS NOT NULL`).all(`{content} : (${asked})`, book.id).map((r) => r.text_id)); } catch { said = null; }
     const bodies = await readChaptersParallel(idx, all.map((c) => c.id).filter((id) => !said || said.has(id)));
