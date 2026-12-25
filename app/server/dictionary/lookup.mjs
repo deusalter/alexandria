@@ -116,10 +116,10 @@ async function everyPlace(archiveDir, asked, found, elsewhere, most) {
   return { places: lists.flatMap((list, i) => list.slice(0, share[i])), more: cut };
 }
 
-/** Other places the word stands, leaving out the chapter you are reading, or the whole book (`outside`): a handful, or with `all` every one. */
+/** Other places the word stands, leaving out the chapter you are reading, or all pages of the book (`outside`): a handful, or with `all` every one. */
 async function placesOf(archiveDir, forms, here, all, outside) {
   // A book whose title has the word is not a place in its pages.
-  const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here)) && !(outside && hit.workId === outside);
+  const elsewhere = (hit) => !(hit.kind === 'passage' && !hit.textId) && !(here && (hit.textId === here || hit.id === here)) && !(outside && hit.kind === 'passage' && hit.workId === outside);
   const asked = forms.map((form) => `"${form.replace(/"/g, ' ')}"`);
   const most = all ? ALL_PLACES : PLACES;
   const lists = [];

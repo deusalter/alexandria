@@ -38,7 +38,9 @@ try {
     const [long] = met('Ysolde', 't2', 1).before; ok(line(long).length < 260 && line(long).startsWith('…') && line(long).endsWith('…') && line(long).includes('*Ysolde*'), line(long));
     equal(met('de Winter', 't2', 1).before.length, 2); equal(met('سعيد', 't2', 1), null);
     const talk = await small([['“Hallo! Marit’s here,” said the boy. He ran. “Come in, Marit. Sit down.” She did.', 'Then came Marit.'], ['End.']]); equal(talk('Marit', 't2', 1).before.map(line), ['“Hallo! *Marit*’s here,” said the boy.', 'Then came *Marit*.'], 'speech begins where it begins');
-    const said = [['Er sah das Haus und sah Klara, die im Haus stand.', 'Das Haus war leer.']]; equal([(await small(said, 'German'))('Haus', 't1', 2), !!(await small(said, 'Dutch'))('Klara', 't1', 2)], [null, true], 'in German every noun has a capital');
+    const said = [['Er sah das Haus und sah Klara, die im Haus stand.', 'Das Haus war leer.']]; equal([(await small(said, 'German'))('Haus', 't1', 2), !!(await small(said, 'Dutch'))('Klara', 't1', 2)], [null, true], 'in German every noun has a capital'); equal([(await small(said, 'German (Austria)'))('Haus', 't1', 2), (await small(said, 'Deutsch'))('Haus', 't1', 2)], [null, null]);
+    const verse = await small([['Midway I went\nImmortal was the light,\nImmortal was the sound that Virgil heard,\nAnd Virgil spoke.']]); equal([verse('Immortal', 't1', 1), verse('Virgil', 't1', 1).here], [null, true], 'a line of verse begins with a capital');
+    const once = await small([['Gideon walked in. Everybody knew Gideon was the smith, and we thanked Gideon.'], ['It is late, I’m told, and I’m tired, for I’m old.']]); equal([once('Gideon', 't1', 1).here, once('i’m', 't2', 1), once("I'm", 't2', 1)], [true, null, null]);
   });
 
   await check('looked up on the page it shows who that is, from earlier chapters only, and other books beside', async () => {
@@ -52,8 +54,28 @@ try {
     const all = p.locator(`${far} .lw-all`), many = Number(/\d+/.exec(await all.textContent())[0]); await all.focus(); await p.keyboard.press('Enter');
     const every = await rows(p); equal(every.length, many); ok(many > 40 && every.every((r) => number(r) <= 61), 'all of them go too far'); equal(await all.count(), 0);
     equal(await p.evaluate(() => [...document.querySelectorAll('.lw-far .pp-row')].indexOf(document.activeElement)), 1, 'the keyboard is in the list');
-    await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Enter'); await p.waitForSelector('.way-back'); equal(await p.locator(panel).count(), 0);
+    const kept = () => p.evaluate(async () => (await import('/ui/js/store.js')).store.get('place.w-moby-dick', null)?.textId), was = await kept(); await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Enter'); await p.waitForSelector('.way-back'); equal(await p.locator(panel).count(), 0);
     equal(await p.evaluate(() => window.AX.state.page.id), 't-moby-dick-21'); await p.waitForFunction(() => [...(CSS.highlights.get('page-find') || [])].some((r) => r.toString().replaceAll('\u00ad', '') === 'Starbuck'));
+    // That was a glance back: your place stays in chapter 61, and whom you met before that, you have met. Flask comes in chapter 27.
+    equal([was, await kept()], ['t-moby-dick-61', 't-moby-dick-61'], 'your place went back with you'); await type(p, 'flask'); ok((await rows(p)).some((r) => number(r) > 21 && number(r) < 61), await p.locator(panel).textContent()); await p.keyboard.press('Escape');
+    await p.click('.way-back'); await p.waitForFunction(() => window.AX.state.page.id === 't-moby-dick-61'); equal(await kept(), 't-moby-dick-61');
+    // Also when you went back yourself, by the contents.
+    await p.evaluate(() => { location.hash = '#reader/t-moby-dick-21'; }); await p.waitForFunction(() => window.AX.state.page.id === 't-moby-dick-21' && document.querySelector('.way-back')); await type(p, 'flask'); ok((await rows(p)).length > 0, await p.locator(panel).textContent());
+  });
+
+  await check('on pages that are turned, the next page is not told, and a bookmark on it is not this one’s', async () => {
+    const p = await t.page('#reader/t-moby-dick-2'); await p.evaluate(async () => { const { store } = await import('/ui/js/store.js'); store.set('type', { ...store.get('type', {}), turned: true }); }); await p.reload(); await p.waitForSelector('.page.turned .blk');
+    const seen = () => p.evaluate(() => { const c = document.querySelector('.page.turned .column').getBoundingClientRect(); return [...document.querySelectorAll('.page.turned .blk')].filter((b) => [...b.getClientRects()].some((r) => r.right > c.left + 1 && r.left < c.right - 1)).map((b) => b.textContent.replaceAll('\u00ad', '')).join(' '); });
+    const turn = async (key) => { const was = await seen(), end = Date.now() + 15000; await p.keyboard.press(key); while (await seen() === was) { if (Date.now() > end) throw new Error('the page did not turn'); await p.waitForTimeout(50); } };
+    const says = (word) => p.waitForFunction((w) => [...document.querySelectorAll('.read-foot button')].some((b) => b.textContent === w), word);
+    let turns = 0; while (!(await seen()).includes('Peter Coffin')) { ok(turns++ < 20, 'he is nowhere'); await turn('ArrowRight'); } ok(turns, 'the first page has him already: this checks nothing');
+    await type(p, 'peter coffin'); equal(await p.locator(far).textContent(), 'First met here.'); await p.keyboard.press('Escape'); await p.locator('.read-foot button:text-is("Bookmark")').click(); await says('Bookmarked');
+    await turn('ArrowLeft'); ok(!(await seen()).includes('Peter Coffin')); await says('Bookmark'); await type(p, 'peter coffin'); equal(await p.locator(far).textContent(), 'Not met yet.');
+  });
+
+  await check('your own notes on this book are among the other places', async () => {
+    const p = await t.page('#reader/t-moby-dick-61'); await p.evaluate(async () => { const { api } = await import('/ui/js/archive.js'), b = (await api('GET', '/api/texts/t-moby-dick-27')).blocks.find((x) => x.text.includes('Flask')), start = b.text.indexOf('Flask'); await api('POST', '/api/annotations', { workId: 'w-moby-dick', textId: 't-moby-dick-27', block: b.id, start, end: start + 5, quote: 'Flask', kind: 'note', note: 'The third mate, Flask, is the merry one of them.' }); });
+    await type(p, 'Flask'); await p.waitForSelector(`${far} .pp-row`); await p.waitForFunction(() => [...document.querySelectorAll('.word-panel .lw-list > .pp-row')].some((r) => /the merry one/.test(r.textContent)));
   });
 
   await check('at its first place, and before it', async () => {

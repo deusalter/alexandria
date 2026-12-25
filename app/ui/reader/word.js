@@ -85,14 +85,14 @@ export function makeWord(o) {
   }
 
   function draw(answer, all) {
-    language.textContent = answer.language.name === 'English' ? '' : answer.language.name;
+    language.textContent = answer.language.name === 'English' || (name && !answer.entries.length) ? '' : answer.language.name;
     const entries = answer.entries.map(meaning), places = answer.places || [];
     const skipped = (answer.skipped || []).map((s) => line('lw-how', `${s.file}: ${s.reason}`));
     const elsewhere = places.length ? [h('h3', { class: 'pp-head lw-elsewhere' }, 'Elsewhere'), ...places.map(place),
       !answer.more ? null : all ? line('lw-how', 'There are more.') : h('button', { type: 'button', class: 'word lw-all', onclick: () => ask(true) }, 'All places')] : [];
     const held = all ? list.scrollTop : 0, far = name && ((all && list.querySelector('.lw-far')) || h('div', { class: 'lw-far' }, soFar()));
     const yours = o.yours() ? h('a', { class: 'word lw-yours', href: '#human-memory/words' }, 'Your words') : null;
-    list.replaceChildren(...[...(far ? [...entries, far, ...(answer.dictionary ? [] : none(answer))] : [...none(answer), ...entries]), ...skipped, ...elsewhere, yours].filter(Boolean));
+    list.replaceChildren(...[...(far ? [...entries, far] : [...none(answer), ...entries]), ...skipped, ...elsewhere, yours].filter(Boolean));
     if (answer.found && came && field.value.trim() === came) { came = ''; o.found(); }
     for (const article of entries) fold(article);
     list.scrollTop = held;

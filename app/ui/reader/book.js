@@ -118,7 +118,7 @@ export function openBook(ctx, id) {
   }
 
   // ---- a name, as far as you have met it ----
-  const LONG = 230, INSIDE = /(?:[\p{L}\p{N},;]|\b(?:Mr|Mrs|Ms|Dr|St|Messrs|Mme|Mlle)\.)\s+$/u, SAYS_WHO = [/\b(?:is|was|named|called)\s+$/, /^,?\s(?:is|was|had been)\s(?:an?|the|my|his|her|their|our|one)\b/, /^,\s(?:an?|the|my|his|her|their|our|one|who)\b/];
+  const LONG = 230, INSIDE = /(?:[\p{L}\p{N},;]|\b(?:Mr|Mrs|Ms|Dr|St|Messrs|Mme|Mlle)\.)[^\S\n]+$/u, SAYS_WHO = [/\b(?:is|was|named|called)\s+$/, /^,?\s(?:is|was|had been)\s(?:an?|the|my|his|her|their|our|one)\b/, /^,\s(?:an?|the|my|his|her|their|our|one|who)\b/];
   // Its sentence, or of a long one what stands around it, as [words, whether they are the name]; and how much it says: who it is, or something, or little.
   function telling(text, s, e) {
     let [a, b] = around(text, s); const said = /^[^“”]*”/.test(text.slice(a, b)) ? text.lastIndexOf('“', a) : -1, open = text.slice(a, b).lastIndexOf('“') > text.slice(a, b).lastIndexOf('”') ? text.indexOf('”', b) + 1 : 0;
@@ -133,8 +133,8 @@ export function openBook(ctx, id) {
       there. Null for what is no name: this book writes it small too, or does not have it, or is in German, where every noun has
       its capital. Nothing is told of what comes later. at: { textId, block, start }. */
   function met(said, at) {
-    const bare = said.trim().replace(/(?<=\p{L})['’ʼ]s?$/iu, ''), typed = pattern(bare); if (!whole || !typed || bare.length < 2 || /^I['’]/.test(bare)) return null;
-    if (/^(?:de|lb|nds|gsw)\b/.test(written(texts.find((t) => t.id === at.textId)?.lang || work.lang || lang(work.language)))) return null;
+    const bare = said.trim().replace(/(?<=\p{L})['’ʼ]s?$/iu, ''), typed = pattern(bare); if (!whole || !typed || bare.length < 2 || /^I['’]/i.test(bare)) return null;
+    if (/^(?:de|lb|nds|gsw|german|deutsch)\b/i.test(written(texts.find((t) => t.id === at.textId)?.lang || work.lang || lang(work.language)))) return null;
     const re = new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + typed.source + ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'), before = []; let name = '', great = 0, small = 0, here = false, past = false;
     for (const t of texts) {
       if (t.id === at.textId && !at.block) past = true;   // its name alone is in view
@@ -142,11 +142,11 @@ export function openBook(ctx, id) {
         const text = linesOf(b), its = t.id === at.textId && b.id === at.block; let best = null;
         if (b.kind !== 'h') for (const m of text.matchAll(re)) {
           const s = m.index, e = s + m[0].length, tall = /\p{Lu}/u.test(m[0]);
-          // Only inside a sentence does a capital tell a name from a word.
+          // Only inside a sentence does a capital tell a name from a word; a line of verse begins with one.
           if (INSIDE.test(text.slice(Math.max(0, s - 9), s))) { if (tall) { great++; name ||= m[0]; } else small++; }
           if (!tall || past || (its && s >= (at.start ?? Infinity))) continue;
-          if (its) { here = true; break; }
-          const it = telling(text, s, e); if (!best || it.says > best.says) best = { kind: 'passage', textId: t.id, block: b.id, start: s, end: e, ...it };
+          if (its) { here = true; continue; }
+          const it = telling(text, s, e); if (!best || it.says > best.says) best = { kind: 'passage', before: true, textId: t.id, block: b.id, start: s, end: e, ...it };
         }
         if (best) before.push({ ...best, title: nameOf(chapters.find((c) => c.id === t.id)) });
         if (its) past = true;
