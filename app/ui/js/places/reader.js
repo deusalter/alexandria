@@ -160,6 +160,8 @@ export function mount(main, route, shell) {
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
     main.append(it.host);
     open(it, route, shell);
+    // Fetched late, at the start, the chapters can be here already: the keyboard goes to the page as it does when they are not.
+    if (shell.from) focusHere(it);
   } else now.arg = route.arg;
   const it = now, asked = toOpen(route.arg);
   // What wants to stand beside the words of this chapter waits until they are here, however often you have to try again.

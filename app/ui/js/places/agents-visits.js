@@ -14,8 +14,8 @@ export const yoursIn = x => (x.text || '').split('\n').map(line => /^(?:Quote \(
 /** The records, newest first. Calls an agent made from outside, in one folder and in one go, stand together as
     { calls: [first … last] } in the place of the last one; every other record stays as it is. */
 export function visits(records) {
-  const out = [], at = new Map();
-  for (const r of records) {
+  const out = [], at = new Map(), when = r => Date.parse(r.at) || 0;
+  for (const r of [...records].sort((x, y) => when(y) - when(x))) { // two computers do not write in the order of the clock
     if (WROTE.test(r.tool || '')) continue;
     if (r.source !== 'external-mcp') { out.push(r); continue; }
     const key = r.agent + '\n' + (r.project || ''), then = Date.parse(r.at), v = at.get(key);
@@ -38,9 +38,31 @@ export function steps(calls) {
   return out;
 }
 
-/** What a visit was about, for its row: the questions; without any, what it read. */
-export function about(calls, titled) {
-  const said = [...new Set(calls.map(r => r.query).filter(Boolean))].map(q => `“${q}”`), refused = calls.every(r => (r.excluded || []).some(x => r.tool && x.ref === r.tool));
-  const read = said.length ? [] : [...new Set(calls.flatMap(r => r.items || []).filter(x => !isIts(x)).map(titled).filter(Boolean))];
-  return [...(refused ? ['Refused'] : []), ...said, ...read].join(' · ') || (calls.some(r => (r.items || []).length) ? DID[calls.find(r => r.items.length).tool] : 'Nothing sent');
+/** What a visit was about, for its row: the questions; without any, what it read. called: { title, book } of something that was sent. */
+export function about(calls, called) {
+  const said = [...new Set(calls.map(r => r.query).filter(Boolean))].map(q => `“${q}”`), no = calls.filter(r => (r.excluded || []).some(x => r.tool && x.ref === r.tool)).length;
+  const read = said.length ? [] : names(calls.flatMap(r => r.items || []).filter(x => !isIts(x)), called), what = [...said, ...read], did = calls.find(r => (r.items || []).length || r.tool === 'propose_note');
+  return [no && no === calls.length ? 'Refused' : '', ...(what.length || no ? what : [DID[did?.tool] || 'Nothing sent']), no && no < calls.length ? `${no} refused` : ''].filter(Boolean).join(DOT);
+}
+export const DOT = '\u00a0· '; // no line begins with it
+
+const PLACE = / · ¶([\w-]+)$/, MOST = 4;
+/** Names for a row: each book and each note once, and no more than a few. What stands alone there says its chapter or its folder too. */
+export function names(items, called) {
+  const all = new Map();
+  for (const x of items) {
+    const { title, book } = called(x), name = title.replace(PLACE, ''), key = book && name.startsWith(book + ' · ') ? book : /^note:/.test(x.ref || '') ? name.split(' · ').pop() : name;
+    if (name) all.set(key, (all.get(key) || new Set()).add(name));
+  }
+  const out = all.size === 1 && [...all.values()][0].size === 1 ? [...[...all.values()][0]] : [...all.keys()];
+  return out.length > MOST ? [...out.slice(0, MOST - 1), `and ${out.length - MOST + 1} more`] : out;
+}
+/** Paragraphs that follow one another in a chapter stand under one name: [{ name, items }]. */
+export function together(items, called) {
+  const out = [];
+  for (const x of items) {
+    const { title } = called(x), n = +PLACE.exec(title)?.[1] || 0, of = title.replace(PLACE, ''), last = out.at(-1);
+    if (n && last?.of === of && last.to === n - 1) { last.items.push(x); last.to = n; last.name = `${of} · ¶${last.from}–${n}`; } else out.push({ name: title, of, from: n, to: n || NaN, items: [x] });
+  }
+  return out;
 }

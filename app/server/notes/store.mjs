@@ -37,6 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
+import { keepWhatGoes, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   agentAccess,
@@ -878,12 +879,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
 
-  // Query cached backlinks without forcing a full-tree walk on every open.
-  // If a full sync has never run on this cache yet, sync once so backlinks are complete.
-  const db = await openNoteIndex(archiveDir);
-  if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir, { alreadyQueued });
-  }
+  // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
+  // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
+  let db;
+  if (alreadyQueued) {
+    db = await openNoteIndex(archiveDir);
+    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
+  } else ({ db } = await ensureNoteIndexReady(archiveDir));
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
@@ -1227,10 +1229,12 @@ export async function saveNote(
       }
     }
 
-    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
+    // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (!checkRev && nextRev !== currentRev) {
+    const confirmed = checkRev && existingDecoded.ok;
+    if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
@@ -1251,8 +1255,9 @@ export async function saveNote(
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     try {
-      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+      await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1599,6 +1604,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     } else {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
+    wentTo(srcAbs, destAbs);
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
@@ -1867,6 +1873,7 @@ export async function trashPath(archiveDir, relPath) {
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
+    wentTo(srcAbs);
 
     const entry = {
       id: trashId,
