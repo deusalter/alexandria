@@ -30,6 +30,8 @@ try {
           html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
           const words = [...head.querySelectorAll('.place, .tool:not([hidden])')], said = words.map((w) => w.textContent.trim()).join(' | ');
           if (said !== 'Library | Reader | Studio | Notes | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
+          const wide = [...head.querySelectorAll('.place')].filter((w, i, all) => i && w.getBoundingClientRect().left > all[i - 1].getBoundingClientRect().right + 2).map((w) => w.textContent);
+          if (wide.join() !== 'Discoveries') out.push(`${t}: a wider space before ${wide.join(' and ') || 'nothing'}`);
           if (head.scrollWidth > head.clientWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           words.forEach((w, i) => { const r = w.getBoundingClientRect(), n = words[i + 1] && words[i + 1].getBoundingClientRect(); if (r.height < 28 || w.scrollWidth > w.clientWidth + 1 || r.right > innerWidth || (n && n.left < r.right - 1)) out.push(`${t}: ${w.textContent}`); });
         }
