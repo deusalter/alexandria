@@ -420,10 +420,6 @@ html[data-theme=habitus] mark.hl.lit {
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
 }
-html[data-theme=habitus] .flash {
-  outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-you);
-}
 
 /* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
 html[data-theme=habitus] .note {
@@ -518,21 +514,24 @@ html[data-theme=habitus] .conf .cn {
    Distinct shape, face, edge band & ground that survive greyscale.
    ========================================================================== */
 html[data-theme=habitus] .margin.left > .gloss,
-html[data-theme=habitus] .margin.left > .summon {
+html[data-theme=habitus] .margin.left > .summon,
+html[data-theme=habitus] .margin.left > .dlg {
   /* A slip is pinned to the board beside the leaf: the leaf begins 12px inside the margin (.hb-leaf), the slip ends before it. */
   left: 8px;
   right: 20px;
 }
 @media (max-width: 1500px) {
   html[data-theme=habitus] .margin.left > .gloss,
-  html[data-theme=habitus] .margin.left > .summon {
+  html[data-theme=habitus] .margin.left > .summon,
+  html[data-theme=habitus] .margin.left > .dlg {
     left: 0;
     right: 18px;
   }
 }
 @media (max-width: 1120px) {
   html[data-theme=habitus] .margin.left > .gloss,
-  html[data-theme=habitus] .margin.left > .summon { right: 12px; }
+  html[data-theme=habitus] .margin.left > .summon,
+  html[data-theme=habitus] .margin.left > .dlg { right: 12px; }
   html[data-theme=habitus] .summon.composer {
     padding: 10px 11px;
   }
@@ -592,8 +591,8 @@ html[data-theme=habitus] .turn.mk-agent::before,
 html[data-theme=habitus] .turn.mk-agent::after,
 html[data-theme=habitus] .node blockquote.mk-agent::before,
 html[data-theme=habitus] .node blockquote.mk-agent::after,
-html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::before,
-html[data-theme=habitus] :is(.dk, .pa-why).mk-agent::after {
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::before,
+html[data-theme=habitus] :is(.dk, .pa-why, .ec-say, .sh-say).mk-agent::after {
   content: "";
   position: absolute;
   inset: 0;
