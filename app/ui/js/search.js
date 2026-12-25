@@ -185,7 +185,6 @@ function askFor(words) {
     }
     if (ctrl.signal.aborted || !asked.has(words)) return;
     stood = null; asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted && rows[chosen]?.group !== 'New note') open(rows[chosen]); } wanted = false;
-    if (got.why) asked.delete(words); // the next time it is asked again
   }, delay);
   return askFor(words);
 }
@@ -584,7 +583,8 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   let asks = false; // you have typed since it was opened
   field.addEventListener('input', () => {
     if (!asks) { asks = true; only = 'all'; } // what it was narrowed to was for what you looked for the last time
-    typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    typed = field.value; if (asked.get(typed)?.why) asked.delete(typed); // it failed: it is asked again when you type it again, and not whenever the list is drawn
+    chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
     if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
     else look();
   });
