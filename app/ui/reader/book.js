@@ -128,10 +128,11 @@ export function openBook(ctx, id) {
   }
   /** The name these words are, and the paragraphs it stands in before a place, in the book's order: { name, before, few, here }.
       few: the first, the last before this chapter, and two between them that say who it is. here: it stands in the paragraph of that place, up to
-      there. Null for what is no name: this book writes it small too, or does not have it. Nothing is told of what comes later.
-      at: { textId, block, start }. */
+      there. Null for what is no name: this book writes it small too, or does not have it, or is in German, where every noun has
+      its capital. Nothing is told of what comes later. at: { textId, block, start }. */
   function met(said, at) {
     const bare = said.trim().replace(/(?<=\p{L})['’ʼ]s?$/iu, ''), typed = pattern(bare); if (!whole || !typed || bare.length < 2 || /^I['’]/.test(bare)) return null;
+    if (/^(?:de|lb|nds|gsw)\b/.test(written(texts.find((t) => t.id === at.textId)?.lang || work.lang || lang(work.language)))) return null;
     const re = new RegExp('(?<![\\p{L}\\p{M}\\p{N}])(?:' + typed.source + ')(?![\\p{L}\\p{M}\\p{N}])', 'giu'), before = []; let name = '', great = 0, small = 0, here = false, past = false;
     for (const t of texts) {
       if (t.id === at.textId && !at.block) past = true;   // its name alone is in view

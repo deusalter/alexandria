@@ -5,8 +5,8 @@ import { openBook } from '../ui/reader/book.js';
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 
 // A small book, for what the function says by itself.
-const small = async (chapters) => {
-  const texts = chapters.map((c, i) => ({ id: `t${i + 1}`, workId: 'w', title: `Day ${i + 1}`, blocks: c.map((text, j) => ({ id: `t${i + 1}:${j + 1}`, kind: 'p', text })) })), work = { id: 'w', language: 'English', anchorTexts: texts.map((t) => t.id) };
+const small = async (chapters, language = 'English') => {
+  const texts = chapters.map((c, i) => ({ id: `t${i + 1}`, workId: 'w', title: `Day ${i + 1}`, blocks: c.map((text, j) => ({ id: `t${i + 1}:${j + 1}`, kind: 'p', text })) })), work = { id: 'w', language, anchorTexts: texts.map((t) => t.id) };
   const by = new Map([['w', work], ...texts.map((t) => [t.id, t])]), book = openBook({ A: { get: (id) => by.get(id), isWorkTextsLoaded: () => true, texts, annotationsOn: () => [] }, api: async () => ({ texts }) }, 'w');
   await book.words(); return Object.assign((name, textId, n, start) => book.met(name, { textId, block: n && `${textId}:${n}`, start }), { further: book.further });
 };
@@ -37,6 +37,7 @@ try {
     const met = await small([[`They saw ${'the long road and '.repeat(20)}there stood Ysolde de Winter with ${'a lamp and '.repeat(20)}nothing else.`, 'Here was de Winter.'], ['وصل سعيد إلى المدينة في المساء.']]);
     const [long] = met('Ysolde', 't2', 1).before; ok(line(long).length < 260 && line(long).startsWith('…') && line(long).endsWith('…') && line(long).includes('*Ysolde*'), line(long));
     equal(met('de Winter', 't2', 1).before.length, 2); equal(met('سعيد', 't2', 1), null);
+    const said = [['Er sah das Haus und sah Klara, die im Haus stand.', 'Das Haus war leer.']]; equal([(await small(said, 'German'))('Haus', 't1', 2), !!(await small(said, 'Dutch'))('Klara', 't1', 2)], [null, true], 'in German every noun has a capital');
   });
 
   await check('looked up on the page it shows who that is, from earlier chapters only, and other books beside', async () => {
