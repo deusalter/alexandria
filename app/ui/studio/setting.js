@@ -29,7 +29,7 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
     if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); props = propsAt(line.from); }
     else if (line.from <= props) { kind = 'props'; run = 0; }
-    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; }
+    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; run = 0; }
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
