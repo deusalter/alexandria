@@ -1335,9 +1335,9 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
     let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
-    // Days that came as something else before are here already: as days they would come a second time.
-    const before = its.suggest === 'daybook' && chosenBefore.get(fp);
-    if (before && before !== 'daybook' && (direct.length ? direct : subtree).some((f) => f.day && vaultManifest[f.relPath]?.action === before)) its = { suggest: before, chapters: null };
+    // A folder goes where you sent it before: what came as notes would come a second time as days, and what you left behind stays there.
+    const before = its.suggest === 'templates' ? undefined : chosenBefore.get(fp), files = direct.length ? direct : subtree;
+    if (before && before !== its.suggest && (before === 'exclude' ? files.every((f) => !vaultManifest[f.relPath]) : files.some((f) => vaultManifest[f.relPath]?.action === before))) its = { suggest: before, chapters: null };
     suggestionByFolder.set(fp, its);
   }
 
