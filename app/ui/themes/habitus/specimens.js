@@ -1,6 +1,6 @@
 // What stands in the cabinet: every book an organism, engraved as on the plates of the 1880s, and grown from what is true of it.
 // Its kind says which, its length how it is built and how large it is, its chapters how many rays, ribs or feet it has.
-// It is drawn in line until you read it: then it is inked, as far as you have come. Red in the middle: you opened it lately.
+// Your marks make its spines longer. It is drawn in line until you read it: then it is inked, as far as you have come. Red in the middle: you opened it lately.
 const TAU = Math.PI * 2, { sin, cos, max, min, round, hypot, abs } = Math;
 const clamp = (v, a, b) => max(a, min(b, v)), mix = (a, b, t) => a + (b - a) * t;
 
@@ -71,9 +71,9 @@ const wedge = (far, R) => [[0, 0], ...along(max(4, round(48 * far)), (t) => pola
 
 // ---------- novels, letters, travels ----------
 /** The shortest: a flower of arms, one lattice each. */
-function star(pen, { n, far, lately }) {
-  const R = 41, w = min(.42 * TAU / n, .5), on = (i) => far > 0 && (i + 1) / n <= far + .5 / n;
-  for (let i = 0; i < n; i++) spine(pen, -Math.PI / 2 + (i + .5) / n * TAU, 13, n < 7 ? 20 : 26, 2);
+function star(pen, { n, far, lately, marked }) {
+  const R = 41, w = min(.42 * TAU / n, .5), on = (i) => far > 0 && (!i || (i + 1) / n <= far + .5 / n);
+  for (let i = 0; i < n; i++) spine(pen, -Math.PI / 2 + (i + .5) / n * TAU, 13, (n < 7 ? 20 : 26) + marked, 2);
   for (let i = 0; i < n; i++) {
     const a = -Math.PI / 2 + i / n * TAU, half = (t) => w * 25 * (.42 + .58 * sin(t * Math.PI * .62) ** 1.1) * (t > .72 ? Math.sqrt(max(0, 1 - ((t - .72) / .28) ** 2)) ** .8 : 1), at = (t, s) => { const r = 8 + (R - 8) * t; return [cos(a) * r - sin(a) * s, sin(a) * r + cos(a) * s]; };
     spine(pen, a, R - 1, 8, 2.2); const tip = (t) => 1 - (1 - t) ** 2, edge = [...along(18, (t) => at(tip(t), half(tip(t)))), ...along(18, (t) => at(tip(1 - t), -half(tip(1 - t))))]; pen.body(edge, 1.4); if (on(i)) pen.ink(edge);
@@ -82,14 +82,14 @@ function star(pen, { n, far, lately }) {
   pen.body(ring(0, 0, 11, 11, 0, 40), 1.4); if (far >= .995) pen.ink(ring(0, 0, 9.6, 9.6, 0, 40)); globe(pen, 0, 0, 10, 6, 2, () => far >= .995); pen.stipple(60, shade(10.5)); if (lately) pen.heart(0, 0, 4);
 }
 /** A short one: a jellyfish. Its ribs are the parts, and one arm hangs for each. */
-function medusa(pen, { n, far, lately, long }) {
+function medusa(pen, { n, far, lately, long, marked }) {
   const W = 34, H = 27 + 6 * long, y0 = -14, ribs = clamp(n + 3 | 1, 7, 17), rim = (a) => [W * cos(a), y0 + 7 * sin(a)], rib = (a) => along(12, (t) => { const s = sin(t * Math.PI / 2); return [W * s * cos(a) * (1 + .05 * sin(t * 9)), y0 - H * cos(t * Math.PI / 2) ** .9 + 7 * sin(a) * s]; });
   const hang = clamp(ribs, 6, 14);
-  for (let i = 0; i < hang; i++) { const s = (i + .5) / hang * 2 - 1, x = s * W * .93, down = (30 + 17 * pen.rnd()) * (1 - .28 * abs(s)), sway = (s < 0 ? -1 : 1) * (4 + 3 * abs(s)); pen.line(along(16, (t) => [x + sway * sin(t * 5.2) * t + s * 9 * t, y0 + 6 * Math.sqrt(1 - s * s) + down * t + 6 * t]), (t) => 1.25 * (1 - t) + .3, i % 2 === 0); }
+  for (let i = 0; i < hang; i++) { const s = (i + .5) / hang * 2 - 1, x = s * W * .93, down = (28 + 15 * pen.rnd() + marked) * (1 - .28 * abs(s)), sway = (s < 0 ? -1 : 1) * (4 + 3 * abs(s)); pen.line(along(16, (t) => [x + sway * sin(t * 5.2) * t + s * 9 * t, y0 + 6 * Math.sqrt(1 - s * s) + down * t + 6 * t]), (t) => 1.25 * (1 - t) + .3, i % 2 === 0); }
   for (const side of [-1, 1]) for (const out of [1, 0]) for (let t = 0; t <= 1; t += .085) { if (pen.outline) break; const r = (4.6 - 2.7 * t) * (out ? .85 : 1); pen.body(ring(side * (3.2 + out * 6.5 + 3.4 * sin(t * 6 + out)), y0 + 7 + 34 * t * (out ? .72 : 1), r, r * .8, t * 3 * side, 12), .8); }
   const dome = [...along(20, (t) => rib(Math.PI)[round((1 - t) * 12)]).filter((p, i, all) => !i || p !== all[i - 1]), ...rib(0).slice(1), ...along(18, (t) => { const a = Math.PI * t, q = rim(a); return [q[0], q[1] + 1.8 * abs(sin(a * ribs))]; })]; pen.body(dome, 1.8);
   for (let i = 0; i < ribs; i++) {
-    const a = Math.PI * (1 - (i + .5) / ribs), l = rib(Math.PI * (1 - i / ribs)), r = rib(Math.PI * (1 - (i + 1) / ribs)), on = far > 0 && (i + 1) / ribs <= far + .5 / ribs, m = rib(a);
+    const a = Math.PI * (1 - (i + .5) / ribs), l = rib(Math.PI * (1 - i / ribs)), r = rib(Math.PI * (1 - (i + 1) / ribs)), on = far > 0 && (!i || (i + 1) / ribs <= far + .5 / ribs), m = rib(a);
     if (i) pen.line(l, (t) => .5 + .9 * t);
     if (on) pen.ink([...l.slice(3, 11).map((p, k) => p.map((v, j) => mix(m[k + 3][j], v, .74))), ...r.slice(3, 11).map((p, k) => p.map((v, j) => mix(m[k + 3][j], v, .74))).reverse()]);
     else pen.line(m.slice(5, 11), (t) => .3 + 1.5 * sin(t * Math.PI));
@@ -99,8 +99,8 @@ function medusa(pen, { n, far, lately, long }) {
   if (lately) pen.heart(0, y0 - H * .46, 5);
 }
 /** A long one: a globe of pores, with a ray for each part. The longest has a second globe in it. */
-function radiolarian(pen, { n, far, lately, long, old, deep }) {
-  const R = 24 + 5 * long, inked = reached(far), full = far >= .995, reach = (old ? 21 : 16) + 6 * pen.rnd();
+function radiolarian(pen, { n, far, lately, long, old, deep, marked }) {
+  const R = 24 + 5 * long, inked = reached(far), full = far >= .995, reach = (old ? 19 : 14) + 5 * pen.rnd() + marked;
   for (let i = 0; i < n * 2; i++) { const a = -Math.PI / 2 + i / n / 2 * TAU, main = i % 2 === 0; if (main || n < 13) spine(pen, a, R - 1, main ? reach : reach * .42, main ? 5.4 - n * .16 : 2.4); }
   pen.body(ring(0, 0, R, R, 0, 60), 2); if (far > 0) pen.ink(full ? ring(0, 0, R, R, 0, 60) : wedge(far, R));
   if (deep) {
@@ -112,12 +112,12 @@ function radiolarian(pen, { n, far, lately, long, old, deep }) {
 
 // ---------- essays, philosophy, theology, criticism ----------
 /** A bell in storeys, more of them the longer it is, with a horn and a foot for each part. It is inked from the top. */
-function bell(pen, { n, far, lately, long, old, century, horn }) {
+function bell(pen, { n, far, lately, long, old, century, marked }) {
   const first = century < 500, S = 2 + first + round(long * 2.4), H = 48 + 6 * long, top = -27 - 3 * long, wide = first ? 15 : old ? 19 : 23, cut = [0]; for (let i = 0; i < S; i++) cut.push(cut[i] + 1 + i * (old ? .1 : .45)); cut.forEach((_, i) => { cut[i] /= cut[S]; });
   const half = (t) => { let i = 0; while (i < S - 1 && t > cut[i + 1]) i++; const q = (t - cut[i]) / (cut[i + 1] - cut[i]), grow = (k) => wide * (old ? .5 + .62 * sin(clamp(k / S, 0, 1) * 2.35) : .4 + .68 * (k / S) ** .9), from = i ? grow(i) * .93 : 0; return i ? mix(from, grow(i + 1), q ** .8) + 2.6 * sin(q * Math.PI) : grow(1) * Math.sqrt(1 - (1 - q) ** 2); };
   const y = (t) => top + H * t, foot = y(1), hw = half(1), feet = clamp(n, 3, 9);
   for (let i = 0; i < feet; i++) { const f = i / (feet - 1) * 2 - 1, L = 17 - 5 * abs(f) + 3 * long; pen.line(along(10, (t) => [f * hw * .86 + f * (old ? -3 : 9) * t * t + (old ? f * 6 * sin(t * 3) : 0), foot - 1 + L * t]), (t) => 3.1 * (1 - t) ** .9 + .3, true); }
-  spine(pen, -Math.PI / 2 + .1, .1, 15 + horn, 3.6, 0, top + 1);
+  spine(pen, -Math.PI / 2 + .1, .1, 15 + marked, 3.6, 0, top + 1);
   const side = along(44, (t) => [half(t), y(t)]); pen.body([...side, ...along(10, (t) => { const s = 1 - 2 * t; return [s * hw, foot + 3 * Math.sqrt(1 - s * s)]; }).slice(1, -1), ...side.map(([a, b]) => [-a, b]).reverse()], 1.9);
   if (far > 0) { const got = along(40, (t) => [half(t * far), y(t * far)]), sag = far > .98 ? 3 : 2; pen.ink([...got, ...along(8, (t) => { const s = 1 - 2 * t; return [s * half(far), y(far) + sag * Math.sqrt(1 - s * s)]; }), ...got.map(([a, b]) => [-a, b]).reverse()]); }
   for (let i = 0; i < S; i++) {
@@ -130,12 +130,12 @@ function bell(pen, { n, far, lately, long, old, century, horn }) {
 
 // ---------- verse and plays ----------
 /** A diatom: a boat of ribs either side of a seam, its form that of its century. Read from the top. */
-function boat(pen, { far, lately, long, century, ribs }) {
+function boat(pen, { far, lately, long, century, ribs, marked }) {
   const L = 41 + 5 * long, W = 14 + 4 * long, form = century < 1500 ? 0 : century < 1800 ? 1 : century < 1900 ? 2 : 3, half = (t) => { const a = abs(t); return W * [(1 - a ** 3.4) ** .5 * (1 - .1 * cos(t * 6)), (1 - a ** 2.3) ** .66 * (1 + .3 * t), (1 - a ** 2) ** .85 * 1.06, (1 - a ** 2.2) ** .7 * .82 + (a > .5 ? .3 * sin((a - .5) * TAU) * (1 - a ** 6) : 0)][form]; };
-  const side = along(44, (t) => { const q = -cos(t * Math.PI); return [max(0, half(q)), q * L]; }), whole = [...side, ...side.map(([a, b]) => [-a, b]).reverse().slice(1, -1)]; pen.body(whole, 1.8);
-  const till = far * 2 - 1;
+  const side = along(44, (t) => { const q = -cos(t * Math.PI); return [max(0, half(q)), q * L]; }), whole = [...side, ...side.map(([a, b]) => [-a, b]).reverse().slice(1, -1)]; if (marked) for (const s of [-1, 1]) spine(pen, s * Math.PI / 2, L - 1, 2 + marked, 2.6);
+  pen.body(whole, 1.8); const till = far * 2 - 1;
   for (let i = 0; i < ribs; i++) {
-    const t = -.93 + 1.86 * (i + .5) / ribs, h = half(t), on = far > 0 && t <= till, mid = 1.8 + (abs(t) < .13 ? 4.4 * (1 - abs(t) / .13) : 0), lean = -5.4 * t; if (h - mid < 1.6) continue;
+    const t = -.93 + 1.86 * (i + .5) / ribs, h = half(t), on = far > 0 && (!i || t <= till), mid = 1.8 + (abs(t) < .13 ? 4.4 * (1 - abs(t) / .13) : 0), lean = -5.4 * t; if (h - mid < 1.6) continue;
     for (const s of [-1, 1]) {
       const at = (q) => [s * mix(mid, h - 1.6, q), t * L + lean * q * q]; pen.line(along(6, at), (q) => 74 / ribs * (on ? .7 : .3) * (.35 + .65 * q));
       if (!pen.fine && !pen.outline && !on && ribs < 26) for (let k = 1; k < 4; k++) { const [x, y] = at(.25 * k + .1); pen.put('s', `M${round(x * 10) / 10} ${round((y + L * .93 / ribs) * 10) / 10}h0`); }
@@ -144,9 +144,10 @@ function boat(pen, { far, lately, long, century, ribs }) {
   for (const s of [-1, 1]) pen.line(along(12, (t) => [.7 * sin(t * 3), s * mix(L * .07, L * .92, t)]), (t) => 1.9 - 1.2 * t, true); pen.pore(0, 0, 2.9, 2.5, 0, false);
   pen.stipple(200, (q) => { const t = (q * 613 % 1) * 1.9 - .95, s = (q * 89 % 1) ** .35, h = half(t); return [h * s * .96, t * L, s ** 5 * .9]; }); if (lately) pen.heart(0, 0, 4.2);
 }
-/** A play: three sides, or four, or five, as many as it has acts, with an eye in every corner. */
-function gem(pen, { n, far, lately, long }) {
+/** A play: three sides, or four, or five, by how many parts it has, with an eye in every corner. */
+function gem(pen, { n, far, lately, long, marked }) {
   const k = n % 3 + 3, R = 40 + 5 * long, bow = .3 / k, r = (a) => R * (1 - bow + bow * cos(k * (a + Math.PI / 2))), edge = (s) => along(90, (t) => polar(-Math.PI / 2 + t * TAU, r(t * TAU - Math.PI / 2) * s)).slice(0, -1), inked = reached(far);
+  if (marked) for (let i = 0; i < k; i++) spine(pen, -Math.PI / 2 + i / k * TAU, R - 1, 2 + marked, 3);
   pen.body(edge(1), 2); if (far > 0) pen.ink([[0, 0], ...along(80, (t) => { const a = -Math.PI / 2 + t * TAU * far; return polar(a, r(a) * .93); })]);
   for (let q = 1; q < 7; q++) { const m = 6 * q; for (let i = 0; i < m; i++) { const a = -Math.PI / 2 + (i + (q % 2) * .5) / m * TAU, s = (q + .15) / 7.3; pen.pore(...polar(a, r(a) * s * .95), 2.4 - q * .1, 2.2 - q * .1, a, inked(a)); } }
   for (let i = 0; i < k; i++) { const a = -Math.PI / 2 + i / k * TAU, [x, y] = polar(a, R * .8); pen.body(ring(x, y, 5.4, 5.4, 0, 24), 1.3); pen.pore(x, y, 3, 3, 0, false); }
@@ -155,9 +156,10 @@ function gem(pen, { n, far, lately, long }) {
 
 // ---------- natural history, papers ----------
 /** A wheel: a sector for each part, every other one of pores, the rest of rays; more rings the longer it is. */
-function wheel(pen, { n, far, lately, long, seed, deep }) {
-  const m = clamp(n, 5, 13) * 2, R = 35 + 7 * long, hub = 7.5 + 4 * (seed % 3) / 2, on = (i) => far > 0 && (i + 1) / m <= far + .5 / m, out = R * .87, half = Math.PI / m, bands = deep ? [[hub, mix(hub, out, .52)], [mix(hub, out, .52), out]] : [[hub, out]];
+function wheel(pen, { n, far, lately, long, seed, deep, marked }) {
+  const m = clamp(n, 5, 13) * 2, R = 35 + 7 * long, hub = 7.5 + 4 * (seed % 3) / 2, on = (i) => far > 0 && (!i || (i + 1) / m <= far + .5 / m), out = R * .87, half = Math.PI / m, bands = deep ? [[hub, mix(hub, out, .52)], [mix(hub, out, .52), out]] : [[hub, out]];
   for (let i = 0; i < m; i++) { const [x, y] = polar(-Math.PI / 2 + i / m * TAU, R + 1.2); pen.body(ring(x, y, 2.3, 2.3, 0, 12), .9); }
+  if (marked) for (let i = 0; i < m; i++) spine(pen, -Math.PI / 2 + (i + .5) / m * TAU, R - 1, 2 + marked, 2);
   pen.body(ring(0, 0, R, R, 0, 72), 1.9);
   for (let i = 0; i < m; i++) {
     const a = -Math.PI / 2 + i / m * TAU, mid = a + half, arc = (r, s) => polar(mid + half * s, r), read = on(i);
@@ -195,7 +197,7 @@ const KINDS = { essays: bell, philosophy: bell, theology: bell, criticism: bell,
 export function specimen(w, { high = 200, chapters = 0, days = 1e5 } = {}) {
   const pages = w.pages || 260, long = clamp((pages - 110) / 620, 0, 1), far = w.offered ? 0 : clamp(w.progress || 0, 0, 1), rnd = dice(w.id.replace(/^classic-/, '')), seed = Math.floor(rnd() * 997), pen = new Pen(high / 104, !!w.offered, rnd);
   // Four chapters or four hundred: each doubling is two rays more, and a book whose chapters are not known goes by its length.
-  const n = clamp(round(1.9 * Math.log2(1 + (chapters || pages / 22))), 3, 14), as = { n, long, far: far && max(far, .03), lately: !w.offered && days <= 21, old: w.year < 1700, century: w.year ?? 1850, horn: min(9, Math.sqrt(w.annotationCount || 0) * 1.3), ribs: clamp(round(14 + pages / 40), 15, 28), deep: pages > 520, seed };
+  const n = clamp(round(1.9 * Math.log2(1 + (chapters || pages / 22))), 3, 14), as = { n, long, far: far && max(far, .03), lately: !w.offered && days <= 21, old: w.year < 1700, century: w.year ?? 1850, marked: min(9, Math.sqrt(w.annotationCount || 0) * 1.3), ribs: clamp(round(14 + pages / 40), 15, 28), deep: pages > 520, seed };
   const draw = KINDS[w.kind] || (w.kind in KINDS || !w.kind ? (pages < 170 ? star : pages < 300 ? medusa : radiolarian) : [wheel, gem, bell, boat, wheel][Math.floor(dice(w.kind)() * 5)]);
   draw(pen, as); return pen.svg(48);
 }
