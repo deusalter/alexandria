@@ -24,7 +24,7 @@ export function makeDesk(room) {
     style: now, styles: () => citing.styles.map((s) => ({ id: s.id, name: nameOfStyle(s) })), restyle, restyled: async (id) => { await citing.learnStyles(); restyle(id); },
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
-  const suggesting = makeSuggesting(room), asked = makeAsked({ ...room, waiting: suggesting.start });
+  const suggesting = makeSuggesting({ ...room, settled: () => asked.load() }), asked = makeAsked({ ...room, waiting: suggesting.start });
   const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, yes, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
