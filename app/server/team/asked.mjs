@@ -285,7 +285,7 @@ export async function listAsked(archiveDir, ms) {
 }
 /** You were writing in the same words when it wrote there, and yours stand: what it had done waits beside them. */
 export async function besideAsked(archiveDir, ms, id, only) {
-  if (ours(archiveDir, ms, id)) throw httpError(409, 'It is still at work.');
+  await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
     for (const c of r.changes) if (c.n && c.state === 'made' && only.includes(c.id)) { const text = plain(texts[formatChapterKey(c.n)]?.text || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = locate(text, c); if (at >= 0 && c.words.trim()) { gone.push([c, { ...c, at }]); continue; }
