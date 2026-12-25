@@ -54,7 +54,7 @@ try {
   });
 
   await check('a restore that another computer, or a process that is still there, has begun is left to them', async () => {
-    for (const [i, by] of [{ computer: 'another00000', process: 999999999 }, { computer: crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 12), process: process.pid }, undefined].entries()) {
+    for (const [i, by] of [{ computer: 'another00000', process: 999999999 }, { computer: crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 12), process: process.pid, at: new Date().toISOString() }, undefined].entries()) {
       const dir = path.join(tmp, `theirs-${i}`);
       await fs.cp(seed, dir, { recursive: true });
       const text = JSON.stringify({ version: 1, phase: 'applying', preservedName: null, stagingName: null, by });
@@ -63,6 +63,30 @@ try {
       assert.equal(await fs.readFile(marker(dir), 'utf8'), text);
       assert.deepEqual(await pagesIn(dir), before);
     }
+  });
+
+  const me = { computer: crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 12), process: process.pid };
+  const half = async (name, more) => {
+    const dir = path.join(tmp, name);
+    await fs.cp(seed, dir, { recursive: true });
+    const preservedName = 'pre-restore-2026-12-01-00-00-00-000-00000000';
+    await put(dir, `.trash/${preservedName}/state.json`, '{"k":0}\n');
+    await put(dir, '.trash/.restore-in-progress.json', JSON.stringify({ version: 1, preservedName, stagingName: null, ...more }));
+    return dir;
+  };
+
+  await check('a restore that came to its end is not taken back when its marker was left behind', async () => {
+    const dir = await half('done', { phase: 'done', by: { ...me, process: 999999999, at: new Date().toISOString() } });
+    await started(dir);
+    assert.deepEqual(await pagesIn(dir), before);
+    assert.equal(await fs.stat(marker(dir)).catch(() => null), null);
+  });
+
+  await check('a process from before the computer was started is gone, whoever has its number now', async () => {
+    const dir = await half('number', { phase: 'recovering', by: { ...me, at: '2020-01-01T00:00:00.000Z' } });
+    await started(dir);
+    assert.equal(await fs.readFile(path.join(dir, 'state.json'), 'utf8'), '{"k":0}\n');
+    assert.equal(await fs.stat(marker(dir)).catch(() => null), null);
   });
 } finally {
   await fs.rm(tmp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});

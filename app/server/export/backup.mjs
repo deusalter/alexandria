@@ -2201,7 +2201,10 @@ const thisComputer = () => crypto.createHash('sha256').update(os.hostname()).dig
  */
 export async function recoverOwnRestore(archiveDir) {
   const marker = await readJsonIfExists(safeResolve(archiveDir, '.trash', RESTORE_MARKER_FILE), null).catch(() => null);
-  if (marker?.by?.computer !== thisComputer() || !processIsGone(marker.by.process)) return { recovered: false };
+  if (marker?.by?.computer !== thisComputer()) return { recovered: false };
+  // After the computer was started anew, another program may have the number.
+  const before = Date.parse(marker.by.at) < Date.now() - os.uptime() * 1000;
+  if (!before && !processIsGone(marker.by.process)) return { recovered: false };
   return recoverInterruptedRestore(archiveDir);
 }
 
@@ -2236,6 +2239,12 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
     let movedInterrupted = false;
     const restoredEntries = [];
 
+    if (marker.phase === 'done') {
+      if (stagingDir) await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      await fs.unlink(markerPath).catch(() => {});
+      return { recovered: false, reason: 'done' };
+    }
+
     // Only sweep live partial entries when transitioning from `applying` -> `recovering`.
     // Never sweep live entries on a retry when already in `recovering`, `preserving`, or `rollback-incomplete`.
     if (marker.phase === 'applying') {
@@ -2255,7 +2264,7 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
         phase: 'recovering',
         preservedName: preservedAt ? path.basename(preservedAt) : null,
         stagingName: stagingDir ? path.basename(stagingDir) : null,
-        by: { computer: thisComputer(), process: process.pid },
+        by: { computer: thisComputer(), process: process.pid, at: new Date().toISOString() },
       });
     }
 
@@ -2391,7 +2400,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         startedAt: now.toISOString(),
         preservedName,
         stagingName,
-        by: { computer: thisComputer(), process: process.pid },
+        by: { computer: thisComputer(), process: process.pid, at: new Date().toISOString() },
       };
       await atomicWriteJson(markerPath, { ...markerBase, phase: 'preserving' });
 
@@ -2599,6 +2608,9 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
 
       await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
+
+      // The backup is in its place: a marker that cannot be removed below must not take it back at the next start.
+      await atomicWriteJson(markerPath, { ...markerBase, phase: 'done' }).catch(() => {});
 
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
