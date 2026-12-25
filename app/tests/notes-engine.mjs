@@ -1397,13 +1397,23 @@ async function run() {
     await check('a note begins with its first words: no row of a table, no picture, no comment, no text of a footnote', async () => {
       const opening = (text) => parseMarkdown(text).opening;
       assert.equal(opening('| Book | Done |\n| --- | --- |\n| Walden | no |\n\n![[a plan.png|300]]\n\n![a plan](plan.jpg)\n\n%% later %%\n\n%%\nnot this\n\nnor this\n%%\n\n[^1]: Page 4.\n\nThree beds. ![[b.png]]\n| x |\n'), 'Three beds. ![[b.png]]');
-      assert.equal(opening('%% aside %% Said.'), '%% aside %% Said.');
+      assert.equal(opening('%% aside %% Said.'), 'Said.');
+      assert.equal(opening('%% aside %% %% and more %%\nSaid.'), 'Said.');
+      assert.equal(opening('%% aside %% # Beds\nSaid.'), 'Said.');
+      assert.equal(opening(`%% ${'aside '.repeat(40)}%% Said.`), 'Said.');
+      assert.equal(opening(`Said %% ${'aside '.repeat(40)}%% twice.`), 'Said twice.');
+      assert.equal(opening('In `a %% b %% c` it stays.'), 'In `a %% b %% c` it stays.');
+      assert.equal(opening('>\n\nSaid.'), 'Said.');
+      assert.equal(opening('> [!note]-\n\nSaid.'), 'Said.');
+      assert.equal(opening('> [!note]\n> Said.'), '> Said.');
+      assert.equal(opening('> [!note] Beds\n> Said.'), '> [!note] Beds\n> Said.');
       assert.equal(opening('%% never closed\n\nSaid.'), '%% never closed');
       assert.equal(opening('![[Beds]]\n'), '![[Beds]]');
       assert.equal(opening('- [ ]\n- [ ] ^t1\n-\n- [ ] Dig\n'), '- [ ] Dig');
       assert.equal(opening('| only | a table |\n| --- | --- |\n'), '');
       assert.equal(opening('[^1]: Page 4,\nand page 5.\n\n    And a word about it.\n\nSaid.'), 'Said.');
       assert.equal(opening('[^1]: Page 4.\n# Beds\nSaid.'), 'Said.');
+      assert.equal(opening('[^1]: Page 4,\nand page 5.\n---\nSaid.'), 'Said.');
       assert.equal(opening('%%\nnot this\n%% Said.\nAnd this.'), 'Said.\nAnd this.');
     });
 
