@@ -585,20 +585,27 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
-const TAG = /(`+)[^`]+\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
+const TAG = /(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gis;
 const INLINE = /^<\/?(?:span|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|a|img)\b/i; // the others end a line
 /* The line under a table's head tells that it is one, with bars at its sides or without. Its cells stand behind each other. */
 const BAR = /(?<!\S)\|?[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*(?:\|[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*)+\|?(?!\S)/;
+const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/,
+  cells = row => row.split(/(?<!\\)\|/).map(c => c.trim()).filter(Boolean).join(' \u00b7 ');
 function tabled(s) {
-  const bar = BAR.exec(s);
-  if (!bar) return s;
-  const head = s.slice(0, bar.index).trimEnd(),
-    from = head.lastIndexOf('\n') + 1,
-    rest = s.slice(bar.index + bar[0].length),
-    ends = rest.search(/\n[ \t]*\n/),
-    rows = ends < 0 ? rest : rest.slice(0, ends);
-  const cells = `${head.slice(from)}|${rows.replace(/\n/g, '|')}`.split(/(?<!\\)\|/).map(c => c.trim());
-  return s.slice(0, from) + cells.filter(Boolean).join(' \u00b7 ') + rest.slice(rows.length);
+  const lines = s.split('\n'), rule = l => !!l && l.includes('|') && RULE.test(l);
+  if (lines.length < 2) {
+    const bar = BAR.exec(s); // the first words of a note come in one line
+    return bar ? cells(s.slice(0, bar.index) + '|' + s.slice(bar.index + bar[0].length)) : s;
+  }
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cut = !i && rule(lines[0]); // its head is above what was found
+    if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
+    const rows = cut ? [] : [lines[i++]];
+    while (lines[i + 1]?.includes('|')) rows.push(lines[++i]); // the rule is passed over, and the page ends a table at a line without bars
+    out.push(cells(rows.join('|')));
+  }
+  return out.join('\n');
 }
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s => {
@@ -607,6 +614,7 @@ export const asRead = s => {
 };
 const withoutMarks = s =>
   s
+    .replace(/\r\n?/g, '\n')
     .replace(/%%.*?(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
     .replace(TAG, (all, code) => (code ? all : INLINE.test(all) ? '' : ' '))
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
@@ -618,7 +626,7 @@ const withoutMarks = s =>
     .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
-    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
     .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
     .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
