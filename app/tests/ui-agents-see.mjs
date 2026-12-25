@@ -141,7 +141,7 @@ try {
     equal(await sent.evaluateAll(all => all.map(x => [x.children[0].textContent, x.children[1].textContent])), [['Antigravity', 'Bench'], ['Claude Code', 'Only your question'], ['Codex', 'The Northern Soundings']], 'Sent');
     ok(!await page.locator('.see-passage').count(), 'the words are there before you ask');
     await sent.nth(2).focus(); await page.keyboard.press('Enter'); equal(await page.locator('.see-passage p').evaluate(p => p.textContent), whole, 'The words');
-    equal((await page.locator('.see-sent:visible').innerText()).split('\n').at(-1), 'Kept from it: Beds, The Northern Soundings, A passage', 'What was kept from it');
+    equal((await page.locator('.see-sent:visible').innerText()).split('\n').at(-1), 'Not sent: Beds, The Northern Soundings, A passage', 'What was not sent');
     await page.keyboard.press('Enter'); ok(!await page.locator('.see-passage').isVisible(), 'it does not close');
   });
 
@@ -196,7 +196,7 @@ try {
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
     await sent.nth(0).click();
-    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Kept from it: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Kept from it: Beds', 'Looked for “shingle”', 'Nothing found', 'Kept in its memory', 'You sail in winter.'], 'Step by step');
+    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found', 'Kept in its memory', 'You sail in winter.'], 'Step by step');
     await sent.nth(0).click();
     const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');

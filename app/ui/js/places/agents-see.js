@@ -210,7 +210,7 @@ export function sent(host) {
       [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(keptAs))].join(', '))] : []);
+  const held = kept => (kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptAs))].join(', '))] : []);
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
