@@ -508,9 +508,9 @@ try {
     }
     const told = await page.evaluate(async () => {
       const { onlyDate } = await import('/ui/js/mind/daybook.js');
-      return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04'));
+      return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));
     });
-    must(told.join() === 'true,true,true,true,true,false,false,false,false', told.join());
+    must(told.join() === 'true,true,true,true,true,false,false,false,false,true,false', told.join());
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
