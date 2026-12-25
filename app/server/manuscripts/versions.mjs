@@ -9,6 +9,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { takenAway } from '../written-over.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -28,6 +29,17 @@ import {
 
 export const SITTING_GAP_MS = 30 * 60 * 1000; // 30 minutes
 export const LARGE_DELETE_WORDS = 200;
+const LARGE_DELETE_LETTERS = 1000; // as much in letters, for what other words take the place of, and where nothing stands between words
+const PARAGRAPH = 200;
+/**
+ * Whether a save takes so much of a chapter away that the draft is kept as it was: some 200 words, or a paragraph that was
+ * more than half of the chapter. What is written in their place does not make up for them.
+ */
+export function takesMuch(was, now) {
+  if (wordCount(was) - wordCount(now) > LARGE_DELETE_WORDS) return true;
+  const gone = takenAway(was, now);
+  return gone >= LARGE_DELETE_LETTERS || (gone >= PARAGRAPH && gone * 2 > takenAway(was, ''));
+}
 
 /**
  * In-memory sitting tracker: maps resolved manuscript directory -> last save timestamp (ms).

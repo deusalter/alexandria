@@ -57,6 +57,7 @@ import {
   loadVersionFull,
   recordSaveTime,
   SITTING_GAP_MS,
+  takesMuch,
 } from './versions.mjs';
 import {
   isObsidianImportRunning,
@@ -735,7 +736,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       throw err;
     }
 
-    // Determine whether this save makes any real change, and whether a >200-word drop occurs.
+    // Determine whether this save makes any real change, and whether it takes much away.
     let largeWordDrop = false;
     let hasTextChange = false;
 
@@ -759,11 +760,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const oldText = read ? read.text : '';
         if (newText !== oldText) {
           hasTextChange = true;
-          const oldWords = wordCount(oldText);
-          const newWords = wordCount(newText);
-          if (oldWords - newWords > LARGE_DELETE_WORDS) {
-            largeWordDrop = true;
-          }
+          largeWordDrop ||= takesMuch(oldText, newText);
         }
       } else {
         hasTextChange = true;
