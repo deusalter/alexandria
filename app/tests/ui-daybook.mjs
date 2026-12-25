@@ -378,6 +378,8 @@ try {
     await page.evaluate(() => { location.hash = '#library'; });
     await page.waitForFunction(() => document.getElementById('unsent')?.hidden === false, null, { timeout: 15000 });
     must((await note()) === 'Compare all of them.', 'it was there already');
+    await page.waitForTimeout(1800); // by now it was sent again, in vain
+    must(await page.evaluate(() => Object.values(localStorage).some(v => v.includes('Compare them again.'))), 'the window did not keep it');
     await page.unroute('**/api/annotations/*', refused);
     await page.evaluate(() => dispatchEvent(new Event('online')));
     await saved('Compare them again.');

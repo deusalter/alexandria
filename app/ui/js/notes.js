@@ -107,21 +107,24 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
 
 let keep = null, sends = Promise.resolve();
 const keeper = () => import('../reader/keep.js').then(m => (keep ||= m.makeKeep({ A, api, local: window.localStorage, unsaved: () => dispatchEvent(new Event('ax:unsaved')) })));
+const has = (a, fields) => { Object.assign(a, fields); if (A.get(a.id)) putNote(a.id, fields); };
 /** Words you left in a form go into the archive. Until they are there this window keeps them, and unsent.js sends them again. */
-function sendLeft(a, note, kind) {
-  if (!keep) return keeper().then(() => sendLeft(a, note, kind), e => toast(e.message));
-  const its = () => ({ textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) });
-  keep.put(a.id, its());
-  sends = sends.then(async () => {
+function sendLeft(a, note) {
+  if (!keep) return keeper().then(() => sendLeft(a, note), e => toast(e.message));
+  const was = { note: a.note || '', kind: a.kind }, kind = a.note ? {} : { kind: 'note' }; // a mark becomes a note
+  keep.put(a.id, { textId: a.textId, block: a.target ?? a.block, start: a.start, end: a.end, quote: a.quote, note, ...(a.rev ? { rev: a.rev } : {}) });
+  has(a, { note, ...kind }); // what is drawn meanwhile shows it
+  sends = keep.during(sends.then(async () => {
     try {
-      const { rev } = its(), fields = { note, ...kind, ...(rev ? { rev } : {}) };
+      const fields = { note, ...kind, ...(a.rev ? { rev: a.rev } : {}) };
       const saved = (await keep.fly(api('PATCH', url(a.id), fields, { keepalive: note.length < 15000 }))).annotation;
       if (keep.words(a.id, a) === note) keep.drop(a.id, null, a);
-      const now = a.note === note ? saved : { rev: saved.rev }; // you may have written more meanwhile
-      Object.assign(a, now);
-      if (A.get(a.id)) putNote(a.id, now);
-    } catch { dispatchEvent(new Event('ax:unsaved')); }
-  });
+      has(a, a.note === note ? saved : { rev: saved.rev }); // you may have written more meanwhile
+    } catch {
+      if (a.note === note) has(a, was); // as the archive has it: by that it is known that yours are still to be sent
+      dispatchEvent(new Event('ax:unsaved'));
+    }
+  }));
 }
 
 /** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
@@ -149,12 +152,9 @@ export function noteActions(a, row, done) {
       const note = form.words();
       if (over || !note || note === (a.note || '')) return;
       over = true;
-      const kind = a.note ? {} : { kind: 'note' }; // a mark becomes a note
-      Object.assign(a, { note, ...kind });
-      if (A.get(a.id)) putNote(a.id, { note, ...kind });
       if (!words) row.querySelector(':scope > .live-hn-actions').before(words = h('p', { class: 'mk-you' }));
       words.textContent = note;
-      sendLeft(a, note, kind);
+      sendLeft(a, note);
       // What you are pressing stays under the pointer until you let go.
       if (document.querySelector(':active')) addEventListener('pointerup', () => setTimeout(close), { once: true });
       else close();
