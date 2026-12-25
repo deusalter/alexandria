@@ -72,7 +72,7 @@ html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: under
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
 html[data-theme=zwischenraum] mark.hl.k-objection { text-decoration-color: var(--accent); text-decoration-style: wavy; }
 html[data-theme=zwischenraum] mark.hl.lit { text-decoration-color: var(--p-you); text-decoration-thickness: 2px; }
-html[data-theme=zwischenraum] .text-title { font-family: "Instrument Serif"; font-size: 60px; }
+html[data-theme=zwischenraum] :is(.text-title, .book-title) { font-family: "Instrument Serif"; font-size: 60px; }
 html[data-theme=zwischenraum] .running { font-size: 10.5px; }
 html[data-theme=zwischenraum] .fnref, html[data-theme=zwischenraum] .fnmark { color: var(--red-light); }
 html[data-theme=zwischenraum][data-light=night] .fnref,
@@ -274,8 +274,10 @@ html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #35322c, 0 30px 90px rgba
 html[data-theme=zwischenraum] { --page-fade: 0px; --z-ink: #0B0B0A; }
 html[data-theme=zwischenraum] :is(.book:not(.turned), .writing-page)::before, html[data-theme=zwischenraum] :is(.book:not(.turned), .writing-page)::after { content: ''; display: block; height: 38px; z-index: 2; pointer-events: none; background: linear-gradient(to var(--to, top), var(--leaf), transparent) var(--z-l, 0) 0 / var(--z-w, 0) 100% no-repeat, linear-gradient(to var(--to, top), var(--z-ink), transparent) 0 0 / var(--z-l, 0) 100% no-repeat; }
 html[data-theme=zwischenraum] .book:not(.turned) { display: flow-root; }   /* the strip’s margins stay inside */
-html[data-theme=zwischenraum] .book:not(.turned)::before { --to: bottom; position: sticky; top: 0; margin: var(--z-t, 0) 0 calc(-38px - var(--z-t, 0px)); }
-html[data-theme=zwischenraum] .book:not(.turned)::after { position: sticky; bottom: 0; margin: calc(var(--z-b, 0px) - 38px) 0 calc(-1 * var(--z-b, 0px)); }   /* at a chapter’s end it lies on the empty foot of the sheet, under the last line */
+html[data-theme=zwischenraum] .book:not(.turned)::before { --to: bottom; position: sticky; top: 0; margin: var(--z-t, 0) 0 0; }
+/* A strip goes only as far as its margins let it: neither above its own sheet, nor out of its chapter. */
+html[data-theme=zwischenraum] .book:not(.turned) > .reading-body { margin-block: calc(-38px - var(--z-t, 0px)) calc(var(--z-b, 0px) - 38px - var(--z-t, 0px)); }
+html[data-theme=zwischenraum] .book:not(.turned)::after { position: sticky; bottom: 0; margin: var(--z-t, 0) 0 calc(-1 * var(--z-b, 0px)); }   /* at a chapter’s end it lies on the empty foot of the sheet, under the last line */
 html[data-theme=zwischenraum] .writing-page::before { --to: bottom; position: absolute; inset: 0 0 auto; opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); }
 html[data-theme=zwischenraum] .writing-page.cut::before { opacity: 1; }
 /* Once the words have moved, the sheet has too: its upper edge and its pins are above the window. */
@@ -295,3 +297,26 @@ html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=antigravi
 html[data-theme=zwischenraum] .writing-page.names .z-leaf { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(16 * var(--u)) !important; right: calc(16 * var(--u)); width: auto !important; } html[data-theme=zwischenraum] .writing-page.names .z-tack, html[data-theme=zwischenraum] .writing-page.names::before, html[data-theme=zwischenraum] .writing-page.names::after { display: none; } html[data-theme=zwischenraum] .desk-host > .writing-page.names { -webkit-mask-image: none; mask-image: none; }
 html[data-theme=zwischenraum]:not([data-light=night]) .people-page { --v-claude: var(--p-claude-ink); --v-codex: var(--p-codex-ink); --v-antigravity: var(--p-antigravity-ink); }
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }
+
+/* Where a chapter begins (opening.js): its title is light on the black cloth, as wide as the sheet below it. */
+html[data-theme=zwischenraum] { --title-face: .385; --title-most: calc(232 * var(--u, 1px)); --title-least: calc(58 * var(--u, 1px)); --title-air: 1.9; }
+html[data-theme=zwischenraum] .book :is(.text-title, .book-title) { line-height: .92; }
+html[data-theme=zwischenraum] .book.scrolled .text-head { --title-room: calc(var(--measure) + var(--gutter) + var(--margin-w)); margin-inline-end: calc(-1 * (var(--gutter) + var(--margin-w))); margin-bottom: calc(var(--line) * 3); }
+html[data-theme=zwischenraum] .book.scrolled.narrow .text-head { --title-room: var(--measure); margin-inline-end: 0; }
+html[data-theme=zwischenraum] .book.scrolled :is(.text-title, .book-title) { color: #efe8d8; }
+html[data-theme=zwischenraum] .book.scrolled .text-head :is(.chap, .book-rest) { color: var(--ground-soft); } html[data-theme=zwischenraum] .book .book-title { --title-most: calc(176 * var(--u, 1px)); }
+/* In the Studio the black cloth shows between two sheets, from edge to edge, and the name you write is thrown on it as you write it. */
+html[data-theme=zwischenraum] .writing-page .cm-content :is(.ed-opening, .ed-part) { color: #efe8d8; padding-bottom: calc(var(--line) * 1.6); border-image: conic-gradient(#0c0c0b 0 0) fill 0 / / 0 100vw; }
+html[data-theme=zwischenraum] .writing-page { --title-air: 2.4; }
+/* The sheet above it ends a line below its last words. */
+html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-after] { --below: 1.4; padding-top: calc(var(--line) * (2.4 + var(--below))); border-image-source: linear-gradient(transparent calc(var(--line) * var(--below)), #0c0c0b 0); }
+html[data-theme=zwischenraum] .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { border-image-outset: calc(var(--line) * 3) 100vw 0; }
+html[data-theme=zwischenraum] .writing-page .cm-content [data-label]::before, html[data-theme=zwischenraum] .writing-page .cm-content .unnamed[data-name]::after { color: #98958d; }
+html[data-theme=zwischenraum] .writing-page .cm-content .cm-line[data-first] { padding-top: calc(var(--line) * 1.6); }
+html[data-theme=zwischenraum] .desk-host.only .cm-content :is(.ed-opening, .ed-part) { color: var(--ink); border-image: none; } html[data-theme=zwischenraum] .desk-host.only .cm-content [data-label]::before, html[data-theme=zwischenraum] .desk-host.only .cm-content .unnamed[data-name]::after { color: transparent; }
+html[data-theme=zwischenraum] .ed-opens { z-index: 2; mix-blend-mode: screen; }   /* light falls on what is there */
+html[data-theme=zwischenraum] .writing-page.name-at-head::before, html[data-theme=zwischenraum] .writing-page.name-at-foot::after { opacity: 0 !important; }
+html[data-theme=zwischenraum] .book.turned .text-head { isolation: isolate; background: #0c0c0b; padding: calc(var(--line) * (1.6 + var(--sink, 0))) calc(26 * var(--u, 1px)) calc(var(--line) * .8); --title-room: calc(var(--measure) - 52 * var(--u, 1px)); }
+html[data-theme=zwischenraum] .book.turned :is(.text-title, .book-title) { color: #efe8d8; } html[data-theme=zwischenraum] .book.turned .text-head :is(.chap, .book-rest) { color: #98958d; }
+html[data-theme=zwischenraum] .book p.drop { --initial: 5; }
+html[data-theme=zwischenraum] .book p.drop::first-letter { margin-inline-end: .3em; } html[data-theme=zwischenraum] .book .own-letter ~ p.drop::first-letter { color: transparent; }

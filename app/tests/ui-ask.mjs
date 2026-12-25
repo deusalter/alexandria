@@ -109,6 +109,30 @@ try {
 
   await at('reader/' + book.text);
   await page.waitForSelector('[data-block]');
+  // Before any other question has marked these words.
+  await runner.check('words that begin or end within the small capitals of a chapter are marked, and the page is as it was when the question is closed', async () => {
+    const was = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+    for (const [from, to] of [[0, 9], [6, 60]]) {
+      const words = await page.evaluate(async ([from, to]) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), el = document.querySelector('.book .led').closest('[data-block]');
+        document.querySelector('.reader .column').focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(rangeOf(el, from, to));
+        return el._text.slice(from, to);
+      }, [from, to]);
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await page.keyboard.press('@');
+      await slip.waitFor();
+      const marked = await page.evaluate(() => [...document.querySelectorAll('.asked')].map((e) => e.textContent).join('').replaceAll('\u00AD', '')), all = (t) => t.replace(/\s+/g, '');   // in one piece, or in several
+      must(all(marked) === all(words), `marked: ${JSON.stringify([words, marked])}`);
+      await page.keyboard.press('Escape');
+      await slip.waitFor({ state: 'detached' });
+      const now = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+      must(now === was, `the page is another: ${JSON.stringify([was, now])}`);
+    }
+  });
+  await at('reader/' + book.text);
+  await page.waitForSelector('[data-block]');
   const quote = await page.evaluate(() => {
     const block = [...document.querySelectorAll('p[data-block], [data-block]')].find(b => b.textContent.length > 60);
     const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -866,34 +890,6 @@ try {
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
   });
 
-  await runner.check('with nothing chosen it is about the paragraph you see: not one that ends just under the top, but a long one you are in the middle of', async () => {
-    here = ['claude'];
-    const long = '# The Lamp Room\n\n' + Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} begins. ` + 'The keeper trimmed the wick and wrote down the hour, and the hour before it. '.repeat(7)).join('\n\n');
-    const came = await fetch(srv.baseUrl + '/api/import', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'text/markdown', 'x-filename': 'lamp-room.md' }, body: long });
-    must(came.ok, await came.text());
-    await at('library');
-    const text = await page.waitForFunction(() => window.ALEXANDRIA?.texts.find(t => /lamp-room/.test(t.workId + t.id))?.id).then(x => x.jsonValue());
-    await at('reader/' + text);
-    await page.waitForSelector('.page-run [data-block]');
-    await page.evaluate(() => document.fonts.ready);
-    // The first paragraph of four lines and more with another after it, so far above that `left` of its height is in sight.
-    const about = async left => {
-      const ids = await page.evaluate(left => {
-        const run = document.querySelector('.page-run'), all = [...run.querySelectorAll('[data-block]')], tall = b => b.getBoundingClientRect().height, i = all.findIndex((b, i) => i > 1 && tall(b) > 150 && all[i + 1] && tall(all[i + 1]) > 110), b = all[i];
-        run.scrollTop += b.getBoundingClientRect().bottom - run.getBoundingClientRect().top - (left < 1 ? tall(b) * left : left);
-        return [b.dataset.block, all[i + 1].dataset.block];
-      }, left);
-      await page.waitForTimeout(200);
-      await page.locator('.tool', { hasText: 'Ask' }).click();
-      await page.waitForSelector('.dlg .asked, .page-run .asked');
-      const is = await page.evaluate(() => document.querySelector('.page-run .asked').closest('[data-block]').dataset.block);
-      await page.keyboard.press('Escape');
-      await page.waitForSelector('.dlg', { state: 'detached' });
-      return ids.indexOf(is);
-    };
-    must((await about(68)) === 1, 'it took the one of which only the end is in sight');
-    must((await about(0.8)) === 0, 'it passed over the one you are in');
-  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

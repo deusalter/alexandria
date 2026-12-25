@@ -1,0 +1,3391 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-20",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 21,
+  "title": "INDEX",
+  "short": "INDEX",
+  "matter": "body",
+  "depth": 0,
+  "tocPath": [
+    "INDEX"
+  ],
+  "form": "verse",
+  "words": 3909,
+  "chars": 23405,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:1",
+      "n": 1,
+      "kind": "verse",
+      "text": "Abstraction\nnot source of ideas of primary qualities, 122.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Abstraction"
+        },
+        {
+          "n": 2,
+          "text": "not source of ideas of primary qualities, 122.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "Academic\nphilosophy, 34.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 3,
+          "text": "Academic"
+        },
+        {
+          "n": 4,
+          "text": "philosophy, 34.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:3",
+      "n": 3,
+      "kind": "verse",
+      "text": "Action\nand philosophy, 1, 4, 34, 128;",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 5,
+          "text": "Action"
+        },
+        {
+          "n": 6,
+          "text": "and philosophy, 1, 4, 34, 128;",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:4",
+      "n": 4,
+      "kind": "verse",
+      "text": "Addition\n4.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 7,
+          "text": "Addition"
+        },
+        {
+          "n": 8,
+          "text": "4.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:5",
+      "n": 5,
+      "kind": "verse",
+      "text": "Analogy\na species of, the foundation of all reasoning about matter of fact, 82;",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 9,
+          "text": "Analogy"
+        },
+        {
+          "n": 10,
+          "text": "a species of, the foundation of all reasoning about matter of fact, 82;",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:6",
+      "n": 6,
+      "kind": "verse",
+      "text": "Animals\nthe reason of, 83-85;\nlearn from experience and draw inferences, 83;\nwhich can only be founded on custom, 84;\ncause of difference between men and animals, 84 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 11,
+          "text": "Animals"
+        },
+        {
+          "n": 12,
+          "text": "the reason of, 83-85;",
+          "indent": 1
+        },
+        {
+          "n": 13,
+          "text": "learn from experience and draw inferences, 83;",
+          "indent": 1
+        },
+        {
+          "n": 14,
+          "text": "which can only be founded on custom, 84;",
+          "indent": 1
+        },
+        {
+          "n": 15,
+          "text": "cause of difference between men and animals, 84 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:7",
+      "n": 7,
+      "kind": "verse",
+      "text": "Antiquity\n62.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 16,
+          "text": "Antiquity"
+        },
+        {
+          "n": 17,
+          "text": "62.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:8",
+      "n": 8,
+      "kind": "verse",
+      "text": "Appearances\nto senses must be corrected by reason, 117.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 18,
+          "text": "Appearances"
+        },
+        {
+          "n": 19,
+          "text": "to senses must be corrected by reason, 117.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:9",
+      "n": 9,
+      "kind": "verse",
+      "text": "A priori\n25, 36 n, 89 n, 132, 132 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 20,
+          "text": "A priori"
+        },
+        {
+          "n": 21,
+          "text": "25, 36 n, 89 n, 132, 132 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:10",
+      "n": 10,
+      "kind": "verse",
+      "text": "Aristotle\n4.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 22,
+          "text": "Aristotle"
+        },
+        {
+          "n": 23,
+          "text": "4.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:11",
+      "n": 11,
+      "kind": "verse",
+      "text": "Association\nof ideas, three principles of, 18-19, 41-44 (v. Cause C).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 24,
+          "text": "Association"
+        },
+        {
+          "n": 25,
+          "text": "of ideas, three principles of, 18-19, 41-44 (v. Cause C).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          60,
+          65
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:12",
+      "n": 12,
+      "kind": "verse",
+      "text": "Atheism\n116.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 26,
+          "text": "Atheism"
+        },
+        {
+          "n": 27,
+          "text": "116.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:13",
+      "n": 13,
+      "kind": "verse",
+      "text": "Bacon\n99.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 28,
+          "text": "Bacon"
+        },
+        {
+          "n": 29,
+          "text": "99.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:14",
+      "n": 14,
+      "kind": "verse",
+      "text": "Belief\n(v. Cause C, 39-45); and chance, 46.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 30,
+          "text": "Belief"
+        },
+        {
+          "n": 31,
+          "text": "(v. Cause C, 39-45); and chance, 46.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          11,
+          16
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:15",
+      "n": 15,
+      "kind": "verse",
+      "text": "Berkeley\nreally a sceptic, 122 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 32,
+          "text": "Berkeley"
+        },
+        {
+          "n": 33,
+          "text": "really a sceptic, 122 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:16",
+      "n": 16,
+      "kind": "verse",
+      "text": "Bigotry\n102.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 34,
+          "text": "Bigotry"
+        },
+        {
+          "n": 35,
+          "text": "102.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:17",
+      "n": 17,
+      "kind": "verse",
+      "text": "Body\nand soul, mystery of union of, 52; volition and movements of, 52.\nReal existence of (v. Scepticism, B, 118-123).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 36,
+          "text": "Body"
+        },
+        {
+          "n": 37,
+          "text": "and soul, mystery of union of, 52; volition and movements of, 52.",
+          "indent": 1
+        },
+        {
+          "n": 38,
+          "text": "Real existence of (v. Scepticism, B, 118-123).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          93,
+          103
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:18",
+      "n": 18,
+      "kind": "verse",
+      "text": "Cause\nfirst (v. God, Necessity, 78-81; Providence, 102-115, 132 n).\na principle of association of ideas, 19, 43; sole foundation of reasonings about matter of fact or real existence, 22.\nA. Knowledge of Causes arises from experience not from Reason, 23-33.\nReasonings a priori give no knowledge of cause and effect, 23 f.;\nimpossible to see the effect in the cause since they are totally different, 25;\nnatural philosophy never pretends to assign ultimate causes, but only to reduce causes to a few general causes, e.g. gravity, 26;\ngeometry applies laws obtained by experience, 27.\nConclusions from experience not based on any process of the understanding, 28; yet we infer in the future a similar connexion between known qualities of things and their secret powers, to that which we assumed in the past. On what is this inference based? 29; demonstrative reasoning has no place here, and all experimental reasoning assumes the resemblance of the future to the past, and so cannot prove it without being circular, 30, 32; if reasoning were the basis of this belief, there would be no need for the multiplication of instances or of long experience, 31; yet conclusions about matter of fact are affected by experience even in beasts and children, so that they cannot be founded on abstruse reasoning, 33; to explain our inferences from experience a principle is required of equal weight and authority with reason, 34.\nB. Custom enables us to infer existence of one object from the appearance of another, 35-38.\nExperience enables us to ascribe a more than arbitrary connexion to objects, 35; we are determined to this by custom or habit which is the great guide of human life, 36; but our inference must be based on some fact present to the senses or memory, 37; the customary conjunction between such an object and some other object produces an operation of the soul which is as unavoidable as love, 38; animals also infer one event from another by custom, 82-84; and in man as in animals experimental reasoning depends on a species of instinct or mechanical power that acts in us unknown to ourselves, 85.\nC. Belief, 39-45. Belief differs from fiction or the loose reveries of the fancy by some feeling annexed to it, 39; belief cannot be defined, but may be described as a more lively, forcible, firm, steady conception of an object than can be attained by the imagination alone, 40; it is produced by the principles of association, viz. resemblance, 41; contiguity, 42; causation, 43; by a kind of pre-established harmony between the course of nature and our ideas, 44; this operation of our minds necessary to our subsistence and so entrusted by nature to instinct rather than to reasoning, 45.\nProbability, 46-7.\nBelief produced by a majority of chances by an inexplicable contrivance of Nature, 46 (cf. 87-8); probability of causes: the failure of a cause ascribed to a secret counteracting cause, 47 (cf. 67); it is universally allowed that chance when strictly examined is a mere negative word, 74.\nD. Power, 49-57.\nPower, force, energy, necessary connexion must either be defined by analysis or explained by production of the impression from which they are copied, 49; from the first appearance of an object we cannot foretell its effect: we cannot see the power of a single body: we only see sequence, 50.\nIs the idea of power derived from an internal impression and is it an idea of reflection? 51; it is not derived, as Locke said, from reasoning about power of production in nature, 50 n; nor from consciousness of influence of will over bodily organs, 52; nor from effort to overcome resistance, 52 n (cf. 60 n); nor from influence of will over mind, 53; many philosophers appeal to an invisible intelligent principle, to a volition of the supreme being, and regard causes as only occasions and our mental conceptions as revelations, 54-5; thus diminishing the grandeur of God, 56; this theory too bold and beyond verification by our faculties, and is no explanation, 57; vis inertiae, 57 n.\nIn single instances we only see sequence of loose events which are conjoined and never connected, 58; the idea of necessary connexion only arises from a number of similar instances, and the only difference between such a number and a single instance is that the former produces a habit of expecting the usual attendant, 59, 61. This customary transition is the impression from which we form the idea of necessary connexion.\nE. Reasoning from effect to cause and conversely, 105-115 (v. Providence).\nIn arguing from effect to cause we must not infer more qualities in the cause than are required to produce the effect, nor reason backwards from an inferred cause to new effects, 105-8; we can reason back from cause to new effects in the case of human acts by analogy which rests on previous knowledge, 111-2; when the effect is entirely singular and does not belong to any species we cannot infer its cause at all, 115.\nF. Definitions of Cause, 60 (cf. 74 n).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 39,
+          "text": "Cause"
+        },
+        {
+          "n": 40,
+          "text": "first (v. God, Necessity, 78-81; Providence, 102-115, 132 n).",
+          "indent": 1
+        },
+        {
+          "n": 41,
+          "text": "a principle of association of ideas, 19, 43; sole foundation of reasonings about matter of fact or real existence, 22.",
+          "indent": 1
+        },
+        {
+          "n": 42,
+          "text": "A. Knowledge of Causes arises from experience not from Reason, 23-33.",
+          "indent": 1
+        },
+        {
+          "n": 43,
+          "text": "Reasonings a priori give no knowledge of cause and effect, 23 f.;",
+          "indent": 1
+        },
+        {
+          "n": 44,
+          "text": "impossible to see the effect in the cause since they are totally different, 25;",
+          "indent": 1
+        },
+        {
+          "n": 45,
+          "text": "natural philosophy never pretends to assign ultimate causes, but only to reduce causes to a few general causes, e.g. gravity, 26;",
+          "indent": 1
+        },
+        {
+          "n": 46,
+          "text": "geometry applies laws obtained by experience, 27.",
+          "indent": 1
+        },
+        {
+          "n": 47,
+          "text": "Conclusions from experience not based on any process of the understanding, 28; yet we infer in the future a similar connexion between known qualities of things and their secret powers, to that which we assumed in the past. On what is this inference based? 29; demonstrative reasoning has no place here, and all experimental reasoning assumes the resemblance of the future to the past, and so cannot prove it without being circular, 30, 32; if reasoning were the basis of this belief, there would be no need for the multiplication of instances or of long experience, 31; yet conclusions about matter of fact are affected by experience even in beasts and children, so that they cannot be founded on abstruse reasoning, 33; to explain our inferences from experience a principle is required of equal weight and authority with reason, 34.",
+          "indent": 1
+        },
+        {
+          "n": 48,
+          "text": "B. Custom enables us to infer existence of one object from the appearance of another, 35-38.",
+          "indent": 1
+        },
+        {
+          "n": 49,
+          "text": "Experience enables us to ascribe a more than arbitrary connexion to objects, 35; we are determined to this by custom or habit which is the great guide of human life, 36; but our inference must be based on some fact present to the senses or memory, 37; the customary conjunction between such an object and some other object produces an operation of the soul which is as unavoidable as love, 38; animals also infer one event from another by custom, 82-84; and in man as in animals experimental reasoning depends on a species of instinct or mechanical power that acts in us unknown to ourselves, 85.",
+          "indent": 1
+        },
+        {
+          "n": 50,
+          "text": "C. Belief, 39-45. Belief differs from fiction or the loose reveries of the fancy by some feeling annexed to it, 39; belief cannot be defined, but may be described as a more lively, forcible, firm, steady conception of an object than can be attained by the imagination alone, 40; it is produced by the principles of association, viz. resemblance, 41; contiguity, 42; causation, 43; by a kind of pre-established harmony between the course of nature and our ideas, 44; this operation of our minds necessary to our subsistence and so entrusted by nature to instinct rather than to reasoning, 45.",
+          "indent": 1
+        },
+        {
+          "n": 51,
+          "text": "Probability, 46-7.",
+          "indent": 1
+        },
+        {
+          "n": 52,
+          "text": "Belief produced by a majority of chances by an inexplicable contrivance of Nature, 46 (cf. 87-8); probability of causes: the failure of a cause ascribed to a secret counteracting cause, 47 (cf. 67); it is universally allowed that chance when strictly examined is a mere negative word, 74.",
+          "indent": 1
+        },
+        {
+          "n": 53,
+          "text": "D. Power, 49-57.",
+          "indent": 1
+        },
+        {
+          "n": 54,
+          "text": "Power, force, energy, necessary connexion must either be defined by analysis or explained by production of the impression from which they are copied, 49; from the first appearance of an object we cannot foretell its effect: we cannot see the power of a single body: we only see sequence, 50.",
+          "indent": 1
+        },
+        {
+          "n": 55,
+          "text": "Is the idea of power derived from an internal impression and is it an idea of reflection? 51; it is not derived, as Locke said, from reasoning about power of production in nature, 50 n; nor from consciousness of influence of will over bodily organs, 52; nor from effort to overcome resistance, 52 n (cf. 60 n); nor from influence of will over mind, 53; many philosophers appeal to an invisible intelligent principle, to a volition of the supreme being, and regard causes as only occasions and our mental conceptions as revelations, 54-5; thus diminishing the grandeur of God, 56; this theory too bold and beyond verification by our faculties, and is no explanation, 57; vis inertiae, 57 n.",
+          "indent": 1
+        },
+        {
+          "n": 56,
+          "text": "In single instances we only see sequence of loose events which are conjoined and never connected, 58; the idea of necessary connexion only arises from a number of similar instances, and the only difference between such a number and a single instance is that the former produces a habit of expecting the usual attendant, 59, 61. This customary transition is the impression from which we form the idea of necessary connexion.",
+          "indent": 1
+        },
+        {
+          "n": 57,
+          "text": "E. Reasoning from effect to cause and conversely, 105-115 (v. Providence).",
+          "indent": 1
+        },
+        {
+          "n": 58,
+          "text": "In arguing from effect to cause we must not infer more qualities in the cause than are required to produce the effect, nor reason backwards from an inferred cause to new effects, 105-8; we can reason back from cause to new effects in the case of human acts by analogy which rests on previous knowledge, 111-2; when the effect is entirely singular and does not belong to any species we cannot infer its cause at all, 115.",
+          "indent": 1
+        },
+        {
+          "n": 59,
+          "text": "F. Definitions of Cause, 60 (cf. 74 n).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          16,
+          19
+        ],
+        [
+          21,
+          30
+        ],
+        [
+          39,
+          49
+        ],
+        [
+          190,
+          248
+        ],
+        [
+          268,
+          276
+        ],
+        [
+          1420,
+          1501
+        ],
+        [
+          2110,
+          2116
+        ],
+        [
+          2699,
+          2710
+        ],
+        [
+          3010,
+          3015
+        ],
+        [
+          4433,
+          4478
+        ],
+        [
+          4492,
+          4502
+        ],
+        [
+          4929,
+          4949
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:19",
+      "n": 19,
+      "kind": "verse",
+      "text": "Ceremonies\n41.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 60,
+          "text": "Ceremonies"
+        },
+        {
+          "n": 61,
+          "text": "41.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:20",
+      "n": 20,
+      "kind": "verse",
+      "text": "Chance\nignorance of causes, 46; has no existence, 74 (v. Cause B).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 62,
+          "text": "Chance"
+        },
+        {
+          "n": 63,
+          "text": "ignorance of causes, 46; has no existence, 74 (v. Cause B).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          57,
+          62
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:21",
+      "n": 21,
+      "kind": "verse",
+      "text": "Cicero\n4.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 64,
+          "text": "Cicero"
+        },
+        {
+          "n": 65,
+          "text": "4.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:22",
+      "n": 22,
+      "kind": "verse",
+      "text": "Circle\nin reasoning, 30.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 66,
+          "text": "Circle"
+        },
+        {
+          "n": 67,
+          "text": "in reasoning, 30.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:23",
+      "n": 23,
+      "kind": "verse",
+      "text": "Clarke\n37 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 68,
+          "text": "Clarke"
+        },
+        {
+          "n": 69,
+          "text": "37 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:24",
+      "n": 24,
+      "kind": "verse",
+      "text": "Colour\npeculiarity of ideas of, 16.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 70,
+          "text": "Colour"
+        },
+        {
+          "n": 71,
+          "text": "peculiarity of ideas of, 16.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:25",
+      "n": 25,
+      "kind": "verse",
+      "text": "Contiguity\n19, 42.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 72,
+          "text": "Contiguity"
+        },
+        {
+          "n": 73,
+          "text": "19, 42.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:26",
+      "n": 26,
+      "kind": "verse",
+      "text": "Contradiction\nthe test of demonstration, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 74,
+          "text": "Contradiction"
+        },
+        {
+          "n": 75,
+          "text": "the test of demonstration, 132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:27",
+      "n": 27,
+      "kind": "verse",
+      "text": "Contrariety\n19 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 76,
+          "text": "Contrariety"
+        },
+        {
+          "n": 77,
+          "text": "19 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:28",
+      "n": 28,
+      "kind": "verse",
+      "text": "Contrary\nof matter of fact always possible, 21, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 78,
+          "text": "Contrary"
+        },
+        {
+          "n": 79,
+          "text": "of matter of fact always possible, 21, 132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:29",
+      "n": 29,
+      "kind": "verse",
+      "text": "Creation\n132 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 80,
+          "text": "Creation"
+        },
+        {
+          "n": 81,
+          "text": "132 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:30",
+      "n": 30,
+      "kind": "verse",
+      "text": "Criticism\n132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 82,
+          "text": "Criticism"
+        },
+        {
+          "n": 83,
+          "text": "132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:31",
+      "n": 31,
+      "kind": "verse",
+      "text": "Cudworth\n57 n, 158 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 84,
+          "text": "Cudworth"
+        },
+        {
+          "n": 85,
+          "text": "57 n, 158 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:32",
+      "n": 32,
+      "kind": "verse",
+      "text": "Custom\nwhen strongest conceals itself, 24;\nan ultimate principle of all conclusions from experience, 36, 127;\nand belief, 39-45;\ngives rise to inferences of animals, 84.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 86,
+          "text": "Custom"
+        },
+        {
+          "n": 87,
+          "text": "when strongest conceals itself, 24;",
+          "indent": 1
+        },
+        {
+          "n": 88,
+          "text": "an ultimate principle of all conclusions from experience, 36, 127;",
+          "indent": 1
+        },
+        {
+          "n": 89,
+          "text": "and belief, 39-45;",
+          "indent": 1
+        },
+        {
+          "n": 90,
+          "text": "gives rise to inferences of animals, 84.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:33",
+      "n": 33,
+      "kind": "verse",
+      "text": "Definition\nonly applicable to complex ideas, 49;\nneed of, 131;\nof cause, 60.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 91,
+          "text": "Definition"
+        },
+        {
+          "n": 92,
+          "text": "only applicable to complex ideas, 49;",
+          "indent": 1
+        },
+        {
+          "n": 93,
+          "text": "need of, 131;",
+          "indent": 1
+        },
+        {
+          "n": 94,
+          "text": "of cause, 60.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:34",
+      "n": 34,
+      "kind": "verse",
+      "text": "Demonstrative\nopp. intuitive, 20;\nreasoning, 30;\nconfined to quantity and number, 131;\nimpossible to demonstrate a fact since no negation of a fact can involve a contradiction, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 95,
+          "text": "Demonstrative"
+        },
+        {
+          "n": 96,
+          "text": "opp. intuitive, 20;",
+          "indent": 1
+        },
+        {
+          "n": 97,
+          "text": "reasoning, 30;",
+          "indent": 1
+        },
+        {
+          "n": 98,
+          "text": "confined to quantity and number, 131;",
+          "indent": 1
+        },
+        {
+          "n": 99,
+          "text": "impossible to demonstrate a fact since no negation of a fact can involve a contradiction, 132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:35",
+      "n": 35,
+      "kind": "verse",
+      "text": "Descartes\n57 n.; his universal doubt antecedent to study if strictly taken is incurable, since even from an indubitable first principle no advance can be made except by the faculties which we doubt, 116; his appeal to the veracity of God is useless, 120 (v. Scepticism, 116-132).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 100,
+          "text": "Descartes"
+        },
+        {
+          "n": 101,
+          "text": "57 n.; his universal doubt antecedent to study if strictly taken is incurable, since even from an indubitable first principle no advance can be made except by the faculties which we doubt, 116; his appeal to the veracity of God is useless, 120 (v. Scepticism, 116-132).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          258,
+          268
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:36",
+      "n": 36,
+      "kind": "verse",
+      "text": "Design\nargument from, 105 f. (v. Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 102,
+          "text": "Design"
+        },
+        {
+          "n": 103,
+          "text": "argument from, 105 f. (v. Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          33,
+          43
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:37",
+      "n": 37,
+      "kind": "verse",
+      "text": "Divisibility\nof mathematical and physical points, 124.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 104,
+          "text": "Divisibility"
+        },
+        {
+          "n": 105,
+          "text": "of mathematical and physical points, 124.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:38",
+      "n": 38,
+      "kind": "verse",
+      "text": "Doubt\nCartesian, 116, 120 (v. Scepticism A).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 106,
+          "text": "Doubt"
+        },
+        {
+          "n": 107,
+          "text": "Cartesian, 116, 120 (v. Scepticism A).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          30,
+          40
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:39",
+      "n": 39,
+      "kind": "verse",
+      "text": "Epictetus\n34.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 108,
+          "text": "Epictetus"
+        },
+        {
+          "n": 109,
+          "text": "34.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:40",
+      "n": 40,
+      "kind": "verse",
+      "text": "Epicurean\nphilosophy, defence of, 102-15; denial of providence and future state is harmless, 104 (v. Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 110,
+          "text": "Epicurean"
+        },
+        {
+          "n": 111,
+          "text": "philosophy, defence of, 102-15; denial of providence and future state is harmless, 104 (v. Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          101,
+          111
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:41",
+      "n": 41,
+      "kind": "verse",
+      "text": "Euclid\ntruths in, do not depend on existence of circles or triangles, 20.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 112,
+          "text": "Euclid"
+        },
+        {
+          "n": 113,
+          "text": "truths in, do not depend on existence of circles or triangles, 20.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:42",
+      "n": 42,
+      "kind": "verse",
+      "text": "Evidence\nmoral and natural, 70; value of human, 82-9 (v. Miracles).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 114,
+          "text": "Evidence"
+        },
+        {
+          "n": 115,
+          "text": "moral and natural, 70; value of human, 82-9 (v. Miracles).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          57,
+          65
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:43",
+      "n": 43,
+      "kind": "verse",
+      "text": "Evil\ndoctrine of necessity either makes God the cause of evil or denies existence of evil as regards the whole, 78-81.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 116,
+          "text": "Evil"
+        },
+        {
+          "n": 117,
+          "text": "doctrine of necessity either makes God the cause of evil or denies existence of evil as regards the whole, 78-81.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:44",
+      "n": 44,
+      "kind": "verse",
+      "text": "Existence\nexternal and perception, 118-9 (v. Scepticism, B, 116-32).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 118,
+          "text": "Existence"
+        },
+        {
+          "n": 119,
+          "text": "external and perception, 118-9 (v. Scepticism, B, 116-32).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          45,
+          55
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:45",
+      "n": 45,
+      "kind": "verse",
+      "text": "Ex nihilo nihil\n132 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 120,
+          "text": "Ex nihilo nihil"
+        },
+        {
+          "n": 121,
+          "text": "132 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:46",
+      "n": 46,
+      "kind": "verse",
+      "text": "Experience\n(v. Cause A, 23-33); opposition of reason and experience usual, but really erroneous and superficial, 36 n.\nInfallible, may be regarded as proof, 87 (v. Miracles); all the philosophy and religion in the world cannot carry us beyond the usual course of experience, 113.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 122,
+          "text": "Experience"
+        },
+        {
+          "n": 123,
+          "text": "(v. Cause A, 23-33); opposition of reason and experience usual, but really erroneous and superficial, 36 n.",
+          "indent": 1
+        },
+        {
+          "n": 124,
+          "text": "Infallible, may be regarded as proof, 87 (v. Miracles); all the philosophy and religion in the world cannot carry us beyond the usual course of experience, 113.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          15,
+          20
+        ],
+        [
+          164,
+          172
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:47",
+      "n": 47,
+      "kind": "verse",
+      "text": "Extension\n50; a supposed primary quality, 122.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 125,
+          "text": "Extension"
+        },
+        {
+          "n": 126,
+          "text": "50; a supposed primary quality, 122.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:48",
+      "n": 48,
+      "kind": "verse",
+      "text": "Faith\n101, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 127,
+          "text": "Faith"
+        },
+        {
+          "n": 128,
+          "text": "101, 132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:49",
+      "n": 49,
+      "kind": "verse",
+      "text": "Fiction\nand fact (v. Cause C), 39 f.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 129,
+          "text": "Fiction"
+        },
+        {
+          "n": 130,
+          "text": "and fact (v. Cause C), 39 f.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          21,
+          26
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:50",
+      "n": 50,
+      "kind": "verse",
+      "text": "Future\ninference to, from past, 29 (v. Cause A).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 131,
+          "text": "Future"
+        },
+        {
+          "n": 132,
+          "text": "inference to, from past, 29 (v. Cause A).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          39,
+          44
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:51",
+      "n": 51,
+      "kind": "verse",
+      "text": "General\nideas, do not really exist, but only particular ideas attached to a general term, 125 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 133,
+          "text": "General"
+        },
+        {
+          "n": 134,
+          "text": "ideas, do not really exist, but only particular ideas attached to a general term, 125 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:52",
+      "n": 52,
+      "kind": "verse",
+      "text": "Geography\nmental, 8.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 135,
+          "text": "Geography"
+        },
+        {
+          "n": 136,
+          "text": "mental, 8.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:53",
+      "n": 53,
+      "kind": "verse",
+      "text": "Geometry\npropositions of certain, as depending only on relations of ideas not on existence of objects, 20; gives no knowledge of ultimate causes: only applies laws discovered by experience, 27.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 137,
+          "text": "Geometry"
+        },
+        {
+          "n": 138,
+          "text": "propositions of certain, as depending only on relations of ideas not on existence of objects, 20; gives no knowledge of ultimate causes: only applies laws discovered by experience, 27.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:54",
+      "n": 54,
+      "kind": "verse",
+      "text": "God\nidea of, 14;\nno idea of except what we learn from reflection on our own faculties, 57;\ntheory that God is cause of all motion and thought, causes being only occasions of his volition, 54-57;\nby doctrine of necessity either there are no bad actions or God is the cause of evil, 78-81.\nVeracity of, appealed to, 120.\nAnd creation of matter, 132 n.\nv. Providence, 102-115; Scepticism, 116-132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 139,
+          "text": "God"
+        },
+        {
+          "n": 140,
+          "text": "idea of, 14;",
+          "indent": 1
+        },
+        {
+          "n": 141,
+          "text": "no idea of except what we learn from reflection on our own faculties, 57;",
+          "indent": 1
+        },
+        {
+          "n": 142,
+          "text": "theory that God is cause of all motion and thought, causes being only occasions of his volition, 54-57;",
+          "indent": 1
+        },
+        {
+          "n": 143,
+          "text": "by doctrine of necessity either there are no bad actions or God is the cause of evil, 78-81.",
+          "indent": 1
+        },
+        {
+          "n": 144,
+          "text": "Veracity of, appealed to, 120.",
+          "indent": 1
+        },
+        {
+          "n": 145,
+          "text": "And creation of matter, 132 n.",
+          "indent": 1
+        },
+        {
+          "n": 146,
+          "text": "v. Providence, 102-115; Scepticism, 116-132.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          353,
+          363
+        ],
+        [
+          374,
+          384
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:55",
+      "n": 55,
+      "kind": "verse",
+      "text": "Golden\nage, 107.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 147,
+          "text": "Golden"
+        },
+        {
+          "n": 148,
+          "text": "age, 107.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:56",
+      "n": 56,
+      "kind": "verse",
+      "text": "Gravity\n26.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 149,
+          "text": "Gravity"
+        },
+        {
+          "n": 150,
+          "text": "26.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:57",
+      "n": 57,
+      "kind": "verse",
+      "text": "Habit\n(v. Custom, Cause B).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 151,
+          "text": "Habit"
+        },
+        {
+          "n": 152,
+          "text": "(v. Custom, Cause B).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          10,
+          16
+        ],
+        [
+          18,
+          23
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:58",
+      "n": 58,
+      "kind": "verse",
+      "text": "History\nuse of, 65.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 153,
+          "text": "History"
+        },
+        {
+          "n": 154,
+          "text": "use of, 65.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:59",
+      "n": 59,
+      "kind": "verse",
+      "text": "Human\nnature, inconstancy a constant character of, 68.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 155,
+          "text": "Human"
+        },
+        {
+          "n": 156,
+          "text": "nature, inconstancy a constant character of, 68.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:60",
+      "n": 60,
+      "kind": "verse",
+      "text": "Ideas\nA. Origin of, 11-17.\nPerceptions divided into impressions and ideas, 11-12;\nthe mind can only compound the materials derived from outward or inward sentiment, 13 (cf. 53);\nall ideas resolvable into simple ideas copied from precedent feelings, 14;\ndeficiency in an organ of sensation produces deficiency in corresponding idea, 15-16;\nsuspected ideas to be tested by asking for the impression from which it is derived, 17 (cf. 49);\nidea of reflection, 51;\ngeneral ideas, 135 n;\ninnate ideas, 19 n;\npower of will over ideas, 53.\nB. Association of, 18-19.\nIdeas introduce each other with a certain degree of method and regularity, 18;\nonly three principles of association, viz. Resemblance, Contiguity, and Cause or Effect, 19;\ncontrariety, 19 n;\nproduction of belief by these principles, 41-43.\nC. Correspondence of ideas and course of nature, 44;\nrelations of ideas one of two possible objects of enquiry, 20;\nsuch relations discoverable by the mere operation of thought, 20, 131;\nno demonstration possible except in case of ideas of quantity or number, 131.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 157,
+          "text": "Ideas"
+        },
+        {
+          "n": 158,
+          "text": "A. Origin of, 11-17.",
+          "indent": 1
+        },
+        {
+          "n": 159,
+          "text": "Perceptions divided into impressions and ideas, 11-12;",
+          "indent": 1
+        },
+        {
+          "n": 160,
+          "text": "the mind can only compound the materials derived from outward or inward sentiment, 13 (cf. 53);",
+          "indent": 1
+        },
+        {
+          "n": 161,
+          "text": "all ideas resolvable into simple ideas copied from precedent feelings, 14;",
+          "indent": 1
+        },
+        {
+          "n": 162,
+          "text": "deficiency in an organ of sensation produces deficiency in corresponding idea, 15-16;",
+          "indent": 1
+        },
+        {
+          "n": 163,
+          "text": "suspected ideas to be tested by asking for the impression from which it is derived, 17 (cf. 49);",
+          "indent": 1
+        },
+        {
+          "n": 164,
+          "text": "idea of reflection, 51;",
+          "indent": 1
+        },
+        {
+          "n": 165,
+          "text": "general ideas, 135 n;",
+          "indent": 1
+        },
+        {
+          "n": 166,
+          "text": "innate ideas, 19 n;",
+          "indent": 1
+        },
+        {
+          "n": 167,
+          "text": "power of will over ideas, 53.",
+          "indent": 1
+        },
+        {
+          "n": 168,
+          "text": "B. Association of, 18-19.",
+          "indent": 1
+        },
+        {
+          "n": 169,
+          "text": "Ideas introduce each other with a certain degree of method and regularity, 18;",
+          "indent": 1
+        },
+        {
+          "n": 170,
+          "text": "only three principles of association, viz. Resemblance, Contiguity, and Cause or Effect, 19;",
+          "indent": 1
+        },
+        {
+          "n": 171,
+          "text": "contrariety, 19 n;",
+          "indent": 1
+        },
+        {
+          "n": 172,
+          "text": "production of belief by these principles, 41-43.",
+          "indent": 1
+        },
+        {
+          "n": 173,
+          "text": "C. Correspondence of ideas and course of nature, 44;",
+          "indent": 1
+        },
+        {
+          "n": 174,
+          "text": "relations of ideas one of two possible objects of enquiry, 20;",
+          "indent": 1
+        },
+        {
+          "n": 175,
+          "text": "such relations discoverable by the mere operation of thought, 20, 131;",
+          "indent": 1
+        },
+        {
+          "n": 176,
+          "text": "no demonstration possible except in case of ideas of quantity or number, 131.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          9,
+          18
+        ],
+        [
+          535,
+          549
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:61",
+      "n": 61,
+      "kind": "verse",
+      "text": "Imagination\n11, 39; and belief, 40.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 177,
+          "text": "Imagination"
+        },
+        {
+          "n": 178,
+          "text": "11, 39; and belief, 40.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:62",
+      "n": 62,
+      "kind": "verse",
+      "text": "Impressions\nall our more lively perceptions, 12; the test of ideas, 17, 49.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 179,
+          "text": "Impressions"
+        },
+        {
+          "n": 180,
+          "text": "all our more lively perceptions, 12; the test of ideas, 17, 49.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:63",
+      "n": 63,
+      "kind": "verse",
+      "text": "Incest\npeculiar turpitude of explained, 12.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 181,
+          "text": "Incest"
+        },
+        {
+          "n": 182,
+          "text": "peculiar turpitude of explained, 12.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:64",
+      "n": 64,
+      "kind": "verse",
+      "text": "Inconceivability\nof the negative, 132 (cf. 20).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 183,
+          "text": "Inconceivability"
+        },
+        {
+          "n": 184,
+          "text": "of the negative, 132 (cf. 20).",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:65",
+      "n": 65,
+      "kind": "verse",
+      "text": "Inertia\n57 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 185,
+          "text": "Inertia"
+        },
+        {
+          "n": 186,
+          "text": "57 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:66",
+      "n": 66,
+      "kind": "verse",
+      "text": "Inference\nand similarity, 30, 115 (v. Cause).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 187,
+          "text": "Inference"
+        },
+        {
+          "n": 188,
+          "text": "and similarity, 30, 115 (v. Cause).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          38,
+          43
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:67",
+      "n": 67,
+      "kind": "verse",
+      "text": "Infinite\ndivisibility, 124 f.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 189,
+          "text": "Infinite"
+        },
+        {
+          "n": 190,
+          "text": "divisibility, 124 f.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:68",
+      "n": 68,
+      "kind": "verse",
+      "text": "Instances\nmultiplication of not required by reason, 31.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 191,
+          "text": "Instances"
+        },
+        {
+          "n": 192,
+          "text": "multiplication of not required by reason, 31.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:69",
+      "n": 69,
+      "kind": "verse",
+      "text": "Instinct\nmore trustworthy than reasoning, 45;\nthe basis of all experimental reasoning, 85;\nthe basis of realism, 118, 121.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 193,
+          "text": "Instinct"
+        },
+        {
+          "n": 194,
+          "text": "more trustworthy than reasoning, 45;",
+          "indent": 1
+        },
+        {
+          "n": 195,
+          "text": "the basis of all experimental reasoning, 85;",
+          "indent": 1
+        },
+        {
+          "n": 196,
+          "text": "the basis of realism, 118, 121.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:70",
+      "n": 70,
+      "kind": "verse",
+      "text": "Intuitive\nopp. mediate reasoning, 2.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 197,
+          "text": "Intuitive"
+        },
+        {
+          "n": 198,
+          "text": "opp. mediate reasoning, 2.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:71",
+      "n": 71,
+      "kind": "verse",
+      "text": "La Bruyere\n4.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 199,
+          "text": "La Bruyere"
+        },
+        {
+          "n": 200,
+          "text": "4.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:72",
+      "n": 72,
+      "kind": "verse",
+      "text": "Liberty\n(v. Necessity, 62-97).\nDefinition of hypothetical liberty, 73.\nNecessary to morality, 77.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 201,
+          "text": "Liberty"
+        },
+        {
+          "n": 202,
+          "text": "(v. Necessity, 62-97).",
+          "indent": 1
+        },
+        {
+          "n": 203,
+          "text": "Definition of hypothetical liberty, 73.",
+          "indent": 1
+        },
+        {
+          "n": 204,
+          "text": "Necessary to morality, 77.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          12,
+          21
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:73",
+      "n": 73,
+      "kind": "verse",
+      "text": "Locke\n4, 40 n, 50 n, 57 n.\nHis loose use of 'ideas,' 19 n;\nbetrayed into frivolous disputes about innate ideas by the School-men, 19 n;\ndistinction of primary and secondary qualities, 122.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 205,
+          "text": "Locke"
+        },
+        {
+          "n": 206,
+          "text": "4, 40 n, 50 n, 57 n.",
+          "indent": 1
+        },
+        {
+          "n": 207,
+          "text": "His loose use of 'ideas,' 19 n;",
+          "indent": 1
+        },
+        {
+          "n": 208,
+          "text": "betrayed into frivolous disputes about innate ideas by the School-men, 19 n;",
+          "indent": 1
+        },
+        {
+          "n": 209,
+          "text": "distinction of primary and secondary qualities, 122.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:74",
+      "n": 74,
+      "kind": "verse",
+      "text": "Malebranche\n4, 57 n..",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 210,
+          "text": "Malebranche"
+        },
+        {
+          "n": 211,
+          "text": "4, 57 n..",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:75",
+      "n": 75,
+      "kind": "verse",
+      "text": "Man\na reasonable and active being, 4.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 212,
+          "text": "Man"
+        },
+        {
+          "n": 213,
+          "text": "a reasonable and active being, 4.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:76",
+      "n": 76,
+      "kind": "verse",
+      "text": "Marriage\nrules of, based on and vary with utility, 118.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 214,
+          "text": "Marriage"
+        },
+        {
+          "n": 215,
+          "text": "rules of, based on and vary with utility, 118.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:77",
+      "n": 77,
+      "kind": "verse",
+      "text": "Mathematics\nideas of, clear and determinate, hence their superiority to moral and metaphysical sciences, 48; their difficulty, 48.\nMathematical and physical points, 124 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 216,
+          "text": "Mathematics"
+        },
+        {
+          "n": 217,
+          "text": "ideas of, clear and determinate, hence their superiority to moral and metaphysical sciences, 48; their difficulty, 48.",
+          "indent": 1
+        },
+        {
+          "n": 218,
+          "text": "Mathematical and physical points, 124 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:78",
+      "n": 78,
+      "kind": "verse",
+      "text": "Matter\nnecessity of, 64; creation of, 132 n (v. Scepticism A).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 219,
+          "text": "Matter"
+        },
+        {
+          "n": 220,
+          "text": "necessity of, 64; creation of, 132 n (v. Scepticism A).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          48,
+          58
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:79",
+      "n": 79,
+      "kind": "verse",
+      "text": "Matter-of-fact\ncontrary of, always possible, 21; arguments to new, based only on cause and effect, 22.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 221,
+          "text": "Matter-of-fact"
+        },
+        {
+          "n": 222,
+          "text": "contrary of, always possible, 21; arguments to new, based only on cause and effect, 22.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:80",
+      "n": 80,
+      "kind": "verse",
+      "text": "Metaphysics\nnot a science, 5-6; how inferior and superior to mathematics, 48.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 223,
+          "text": "Metaphysics"
+        },
+        {
+          "n": 224,
+          "text": "not a science, 5-6; how inferior and superior to mathematics, 48.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:81",
+      "n": 81,
+      "kind": "verse",
+      "text": "Mind\nmental geography, 8;\nsecret springs and principles of, 9;\ncan only mix and compound materials given by inward and outward sentiment, 13;\npower of will over, 53.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 225,
+          "text": "Mind"
+        },
+        {
+          "n": 226,
+          "text": "mental geography, 8;",
+          "indent": 1
+        },
+        {
+          "n": 227,
+          "text": "secret springs and principles of, 9;",
+          "indent": 1
+        },
+        {
+          "n": 228,
+          "text": "can only mix and compound materials given by inward and outward sentiment, 13;",
+          "indent": 1
+        },
+        {
+          "n": 229,
+          "text": "power of will over, 53.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:82",
+      "n": 82,
+      "kind": "verse",
+      "text": "Miracles.\n86-101.\nBelief in human evidence diminishes according as the event witnessed is unusual or extraordinary, 89; difference between extraordinary and miraculous, 89 n; if the evidence for a miracle amounted to proof we should have one proof opposed by another proof, for the proof against a miracle is as complete as possible; an event is not miraculous unless there is a uniform experience, that is a proof, against it, 90; definition of miracle, 90 n; hence no testimony is sufficient to establish a miracle unless its falsehood would be more miraculous than the event it establishes, 91; as a fact the evidence for a miracle has never amounted to proof, 92; the passion for the wonderful in human nature, 93; prevalence of miracles in savage and early periods and their diminution with civilization, 94; the evidence for miracles in matters of religion opposed by the almost infinite number of witnesses for rival religions, 95; value of human testimony diminished by temptation to pose as a prophet or apostle, 97; no testimony for a miracle has ever amounted to a probability, much less to a proof, and if it did amount to a proof it would be opposed by another perfect proof, 98; so a miracle can never be proved so as to be the foundation of a system of religion, 99; a conclusion which confounds those who base the Christian religion on reason, not on faith, 100; the Christian religion cannot be believed without a miracle which will subvert the principle of a man's understanding and give him a determination to believe what is most contrary to custom and experience, 101.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 230,
+          "text": "Miracles."
+        },
+        {
+          "n": 231,
+          "text": "86-101.",
+          "indent": 1
+        },
+        {
+          "n": 232,
+          "text": "Belief in human evidence diminishes according as the event witnessed is unusual or extraordinary, 89; difference between extraordinary and miraculous, 89 n; if the evidence for a miracle amounted to proof we should have one proof opposed by another proof, for the proof against a miracle is as complete as possible; an event is not miraculous unless there is a uniform experience, that is a proof, against it, 90; definition of miracle, 90 n; hence no testimony is sufficient to establish a miracle unless its falsehood would be more miraculous than the event it establishes, 91; as a fact the evidence for a miracle has never amounted to proof, 92; the passion for the wonderful in human nature, 93; prevalence of miracles in savage and early periods and their diminution with civilization, 94; the evidence for miracles in matters of religion opposed by the almost infinite number of witnesses for rival religions, 95; value of human testimony diminished by temptation to pose as a prophet or apostle, 97; no testimony for a miracle has ever amounted to a probability, much less to a proof, and if it did amount to a proof it would be opposed by another perfect proof, 98; so a miracle can never be proved so as to be the foundation of a system of religion, 99; a conclusion which confounds those who base the Christian religion on reason, not on faith, 100; the Christian religion cannot be believed without a miracle which will subvert the principle of a man's understanding and give him a determination to believe what is most contrary to custom and experience, 101.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:83",
+      "n": 83,
+      "kind": "verse",
+      "text": "Moral\nevil (q.v.) 80.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 233,
+          "text": "Moral"
+        },
+        {
+          "n": 234,
+          "text": "evil (q.v.) 80.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:84",
+      "n": 84,
+      "kind": "verse",
+      "text": "Moral science\n30;\ninferior to mathematics, 48;\nsceptical objections to, 126-7.\nMoral evidence easily combined with natural, 70.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 235,
+          "text": "Moral science"
+        },
+        {
+          "n": 236,
+          "text": "30;",
+          "indent": 1
+        },
+        {
+          "n": 237,
+          "text": "inferior to mathematics, 48;",
+          "indent": 1
+        },
+        {
+          "n": 238,
+          "text": "sceptical objections to, 126-7.",
+          "indent": 1
+        },
+        {
+          "n": 239,
+          "text": "Moral evidence easily combined with natural, 70.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:85",
+      "n": 85,
+      "kind": "verse",
+      "text": "Motion\n50.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 240,
+          "text": "Motion"
+        },
+        {
+          "n": 241,
+          "text": "50.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:86",
+      "n": 86,
+      "kind": "verse",
+      "text": "Nature\ndesign in, 105 f. (v. Providence), and the course of our ideas, 44.\nState of, a philosophical fiction, 151, 151 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 242,
+          "text": "Nature"
+        },
+        {
+          "n": 243,
+          "text": "design in, 105 f. (v. Providence), and the course of our ideas, 44.",
+          "indent": 1
+        },
+        {
+          "n": 244,
+          "text": "State of, a philosophical fiction, 151, 151 n.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          29,
+          39
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:87",
+      "n": 87,
+      "kind": "verse",
+      "text": "Necessary\nconnexion (v. Cause).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 245,
+          "text": "Necessary"
+        },
+        {
+          "n": 246,
+          "text": "connexion (v. Cause).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          24,
+          29
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:88",
+      "n": 88,
+      "kind": "verse",
+      "text": "Necessity\ntwo definitions of, 75.\nA. and Liberty, 62-81; the controversy is based on ambiguity, and all mankind have always been of the same opinion on this subject, 63; our idea of the necessity of matter arises solely from observed uniformity and consequent inference, circumstances which are allowed by all men to exist in respect of human action, 64; history and knowledge of human nature assume such uniformity, 65, which does not exclude variety due to education and progress, 66; irregular actions to be explained by secret operation of contrary causes, 67; the inconstancy of human action, its constant character, as of winds and weather, 68; we all acknowledge and draw inferences from the regular conjunction of motives and actions, 69; history, politics, and morals show this, and the possibility of combining moral and natural evidence shows that they have a common origin, 70; the reluctance to acknowledge the necessity of actions due to a lingering belief that we can see real connexion behind mere conjunction, 71; we should begin with the examination not of the soul and will but of brute matter, 72; the prevalence of the liberty doctrine due to a false sensation of liberty and a false experiment, 72 n; though this question is the most contentious of all, mankind has always agreed in the doctrine of liberty, if we mean by it that hypothetical liberty which consists in a power of acting or not acting according to the determinations of our will, and which can be ascribed to every one who is not a prisoner, 73; liberty when opposed to necessity, and not merely to constraint, is the same as chance, 74.\nB. Both necessity and liberty are necessary to morality, this doctrine of necessity only alters our view of matter and so is at least innocent, 75; rewards and punishments imply the uniform influence of motives, and connexion of character and action: if necessity be denied, a man may commit any crime and be no worse for it, 76; liberty also essential to morality, 77.\nObjection that doctrine of necessity and of a regular chain of causes either makes God the cause of evil, or abolishes evil in actions, 78; Stoic answer, that the whole system is good, is specious but ineffectual in practice, 79; no speculative argument can counteract the impulse of our natural sentiments to blame certain actions, 80; how God can be the cause of all actions without being the author of moral evil is a mystery with which philosophy cannot deal, 81.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 247,
+          "text": "Necessity"
+        },
+        {
+          "n": 248,
+          "text": "two definitions of, 75.",
+          "indent": 1
+        },
+        {
+          "n": 249,
+          "text": "A. and Liberty, 62-81; the controversy is based on ambiguity, and all mankind have always been of the same opinion on this subject, 63; our idea of the necessity of matter arises solely from observed uniformity and consequent inference, circumstances which are allowed by all men to exist in respect of human action, 64; history and knowledge of human nature assume such uniformity, 65, which does not exclude variety due to education and progress, 66; irregular actions to be explained by secret operation of contrary causes, 67; the inconstancy of human action, its constant character, as of winds and weather, 68; we all acknowledge and draw inferences from the regular conjunction of motives and actions, 69; history, politics, and morals show this, and the possibility of combining moral and natural evidence shows that they have a common origin, 70; the reluctance to acknowledge the necessity of actions due to a lingering belief that we can see real connexion behind mere conjunction, 71; we should begin with the examination not of the soul and will but of brute matter, 72; the prevalence of the liberty doctrine due to a false sensation of liberty and a false experiment, 72 n; though this question is the most contentious of all, mankind has always agreed in the doctrine of liberty, if we mean by it that hypothetical liberty which consists in a power of acting or not acting according to the determinations of our will, and which can be ascribed to every one who is not a prisoner, 73; liberty when opposed to necessity, and not merely to constraint, is the same as chance, 74.",
+          "indent": 1
+        },
+        {
+          "n": 250,
+          "text": "B. Both necessity and liberty are necessary to morality, this doctrine of necessity only alters our view of matter and so is at least innocent, 75; rewards and punishments imply the uniform influence of motives, and connexion of character and action: if necessity be denied, a man may commit any crime and be no worse for it, 76; liberty also essential to morality, 77.",
+          "indent": 1
+        },
+        {
+          "n": 251,
+          "text": "Objection that doctrine of necessity and of a regular chain of causes either makes God the cause of evil, or abolishes evil in actions, 78; Stoic answer, that the whole system is good, is specious but ineffectual in practice, 79; no speculative argument can counteract the impulse of our natural sentiments to blame certain actions, 80; how God can be the cause of all actions without being the author of moral evil is a mystery with which philosophy cannot deal, 81.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          37,
+          48
+        ],
+        [
+          1629,
+          1681
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:89",
+      "n": 89,
+      "kind": "verse",
+      "text": "Negative\ninconceivability of, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 252,
+          "text": "Negative"
+        },
+        {
+          "n": 253,
+          "text": "inconceivability of, 132.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:90",
+      "n": 90,
+      "kind": "verse",
+      "text": "Newton\n57 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 254,
+          "text": "Newton"
+        },
+        {
+          "n": 255,
+          "text": "57 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:91",
+      "n": 91,
+      "kind": "verse",
+      "text": "Nisus\n52 n, 60 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 256,
+          "text": "Nisus"
+        },
+        {
+          "n": 257,
+          "text": "52 n, 60 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:92",
+      "n": 92,
+      "kind": "verse",
+      "text": "Number\nthe object of demonstration, 131.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 258,
+          "text": "Number"
+        },
+        {
+          "n": 259,
+          "text": "the object of demonstration, 131.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:93",
+      "n": 93,
+      "kind": "verse",
+      "text": "Occasional causes\ntheory of, 55.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 260,
+          "text": "Occasional causes"
+        },
+        {
+          "n": 261,
+          "text": "theory of, 55.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:94",
+      "n": 94,
+      "kind": "verse",
+      "text": "Parallelism\nbetween thought and course of nature, 44-5.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 262,
+          "text": "Parallelism"
+        },
+        {
+          "n": 263,
+          "text": "between thought and course of nature, 44-5.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:95",
+      "n": 95,
+      "kind": "verse",
+      "text": "Perception\nand external objects, 119 f. (v. Scepticism, Impression, Idea).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 264,
+          "text": "Perception"
+        },
+        {
+          "n": 265,
+          "text": "and external objects, 119 f. (v. Scepticism, Impression, Idea).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          44,
+          54
+        ],
+        [
+          56,
+          66
+        ],
+        [
+          68,
+          72
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:96",
+      "n": 96,
+      "kind": "verse",
+      "text": "Philosophy\nmoral, two branches of, abstruse and practical, 1-5;\ngratifies innocent curiosity, 6;\nmetaphysics tries to deal with matters inaccessible to human understanding, 6.\nTrue, must lay down limits of understanding, 7 (cf. 113);\na large part of, consists in mental geography, 8;\nmay hope to resolve principles of mind into still more general principles, 9.\nNatural, only staves off our ignorance a little longer, as moral or metaphysical philosophy serves only to discover larger portions of it, 26; academical, or sceptical, flatters no bias or passion except love of truth, and so has few partisans, 34; though it destroy speculation, cannot destroy action, for nature steps in and asserts her rights, 34; moral, inferior to mathematics in clearness of ideas, superior in shortness of arguments, 48.\nControversies in, due to ambiguity of terms, 62.\nDisputes in, not be settled by appeal to dangerous consequences of a doctrine, 75.\nSpeculative, entirely indifferent to the peace of society and security of government, 104 (cf. 114).\nAll the philosophy in the world, and all the religion in the world, which is nothing but a species of philosophy, can never carry us beyond the usual course of experience, 113.\nHappiness of, to have originated in an age and country of freedom and toleration, 102.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 266,
+          "text": "Philosophy"
+        },
+        {
+          "n": 267,
+          "text": "moral, two branches of, abstruse and practical, 1-5;",
+          "indent": 1
+        },
+        {
+          "n": 268,
+          "text": "gratifies innocent curiosity, 6;",
+          "indent": 1
+        },
+        {
+          "n": 269,
+          "text": "metaphysics tries to deal with matters inaccessible to human understanding, 6.",
+          "indent": 1
+        },
+        {
+          "n": 270,
+          "text": "True, must lay down limits of understanding, 7 (cf. 113);",
+          "indent": 1
+        },
+        {
+          "n": 271,
+          "text": "a large part of, consists in mental geography, 8;",
+          "indent": 1
+        },
+        {
+          "n": 272,
+          "text": "may hope to resolve principles of mind into still more general principles, 9.",
+          "indent": 1
+        },
+        {
+          "n": 273,
+          "text": "Natural, only staves off our ignorance a little longer, as moral or metaphysical philosophy serves only to discover larger portions of it, 26; academical, or sceptical, flatters no bias or passion except love of truth, and so has few partisans, 34; though it destroy speculation, cannot destroy action, for nature steps in and asserts her rights, 34; moral, inferior to mathematics in clearness of ideas, superior in shortness of arguments, 48.",
+          "indent": 1
+        },
+        {
+          "n": 274,
+          "text": "Controversies in, due to ambiguity of terms, 62.",
+          "indent": 1
+        },
+        {
+          "n": 275,
+          "text": "Disputes in, not be settled by appeal to dangerous consequences of a doctrine, 75.",
+          "indent": 1
+        },
+        {
+          "n": 276,
+          "text": "Speculative, entirely indifferent to the peace of society and security of government, 104 (cf. 114).",
+          "indent": 1
+        },
+        {
+          "n": 277,
+          "text": "All the philosophy in the world, and all the religion in the world, which is nothing but a species of philosophy, can never carry us beyond the usual course of experience, 113.",
+          "indent": 1
+        },
+        {
+          "n": 278,
+          "text": "Happiness of, to have originated in an age and country of freedom and toleration, 102.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:97",
+      "n": 97,
+      "kind": "verse",
+      "text": "Points\nphysical, indivisible, 124 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 279,
+          "text": "Points"
+        },
+        {
+          "n": 280,
+          "text": "physical, indivisible, 124 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:98",
+      "n": 98,
+      "kind": "verse",
+      "text": "Power\n50 f, 60 n. (v. Cause D).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 281,
+          "text": "Power"
+        },
+        {
+          "n": 282,
+          "text": "50 f, 60 n. (v. Cause D).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          22,
+          27
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:99",
+      "n": 99,
+      "kind": "verse",
+      "text": "Probability\n46 f. (v. Cause, B).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 283,
+          "text": "Probability"
+        },
+        {
+          "n": 284,
+          "text": "46 f. (v. Cause, B).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          22,
+          27
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:100",
+      "n": 100,
+      "kind": "verse",
+      "text": "Probable\narguments, 38, 46 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 285,
+          "text": "Probable"
+        },
+        {
+          "n": 286,
+          "text": "arguments, 38, 46 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:101",
+      "n": 101,
+      "kind": "verse",
+      "text": "Production\n50 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 287,
+          "text": "Production"
+        },
+        {
+          "n": 288,
+          "text": "50 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:102",
+      "n": 102,
+      "kind": "verse",
+      "text": "Promises\nnot the foundation of justice, 257.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 289,
+          "text": "Promises"
+        },
+        {
+          "n": 290,
+          "text": "not the foundation of justice, 257.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:103",
+      "n": 103,
+      "kind": "verse",
+      "text": "Proof\n46 n, 86-101 (v. Miracles, Demonstrative).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 291,
+          "text": "Proof"
+        },
+        {
+          "n": 292,
+          "text": "46 n, 86-101 (v. Miracles, Demonstrative).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          23,
+          31
+        ],
+        [
+          33,
+          46
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:104",
+      "n": 104,
+      "kind": "verse",
+      "text": "Providence\n102-115 (v. God).\nThe sole argument for a divine existence is from the marks of design in nature; must not infer greater power in the cause than is necessary to produce the observed effects, nor argue from such an inferred cause to any new effects which have not been observed, 105; so must not infer in God more power, wisdom, and benevolence than appears in nature, 106; so it is unnecessary to try and save the honour of the Gods by assuming the intractability of matter or the observance of general laws, 107; to argue from effects to unknown causes, and then from these causes to unknown effects, is a gross sophism, 108.\nFrom imperfect exercise of justice in this world we cannot infer its perfect exercise in a future world, 109; we must regulate our conduct solely by the experienced train of events, 110; in case of human works of art we can infer the perfect from the imperfect, but that is because we know man by experience and also know other instances of his art, 111-112; but in the case of God we only know him by his productions, and do not know any class of beings to which he belongs, 113; and the universe, his production, is entirely singular and does not belong to a known species of things, 115.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 293,
+          "text": "Providence"
+        },
+        {
+          "n": 294,
+          "text": "102-115 (v. God).",
+          "indent": 1
+        },
+        {
+          "n": 295,
+          "text": "The sole argument for a divine existence is from the marks of design in nature; must not infer greater power in the cause than is necessary to produce the observed effects, nor argue from such an inferred cause to any new effects which have not been observed, 105; so must not infer in God more power, wisdom, and benevolence than appears in nature, 106; so it is unnecessary to try and save the honour of the Gods by assuming the intractability of matter or the observance of general laws, 107; to argue from effects to unknown causes, and then from these causes to unknown effects, is a gross sophism, 108.",
+          "indent": 1
+        },
+        {
+          "n": 296,
+          "text": "From imperfect exercise of justice in this world we cannot infer its perfect exercise in a future world, 109; we must regulate our conduct solely by the experienced train of events, 110; in case of human works of art we can infer the perfect from the imperfect, but that is because we know man by experience and also know other instances of his art, 111-112; but in the case of God we only know him by his productions, and do not know any class of beings to which he belongs, 113; and the universe, his production, is entirely singular and does not belong to a known species of things, 115.",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          23,
+          26
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:105",
+      "n": 105,
+      "kind": "verse",
+      "text": "Punishment\nrequires doctrines of necessity and liberty, 76 (v. Necessity).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 297,
+          "text": "Punishment"
+        },
+        {
+          "n": 298,
+          "text": "requires doctrines of necessity and liberty, 76 (v. Necessity).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          63,
+          72
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:106",
+      "n": 106,
+      "kind": "verse",
+      "text": "Pyrrhonism\n126.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 299,
+          "text": "Pyrrhonism"
+        },
+        {
+          "n": 300,
+          "text": "126.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:107",
+      "n": 107,
+      "kind": "verse",
+      "text": "Qualities\nprimary and secondary, 122.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 301,
+          "text": "Qualities"
+        },
+        {
+          "n": 302,
+          "text": "primary and secondary, 122.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:108",
+      "n": 108,
+      "kind": "verse",
+      "text": "Quantity\nand number, the only objects of demonstration, the parts of them being entirely similar, 131.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 303,
+          "text": "Quantity"
+        },
+        {
+          "n": 304,
+          "text": "and number, the only objects of demonstration, the parts of them being entirely similar, 131.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:109",
+      "n": 109,
+      "kind": "verse",
+      "text": "Real\npresence, 86.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 305,
+          "text": "Real"
+        },
+        {
+          "n": 306,
+          "text": "presence, 86.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:110",
+      "n": 110,
+      "kind": "verse",
+      "text": "Reality\nand thought, 44.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 307,
+          "text": "Reality"
+        },
+        {
+          "n": 308,
+          "text": "and thought, 44.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:111",
+      "n": 111,
+      "kind": "verse",
+      "text": "Realism\nof the vulgar, 118.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 309,
+          "text": "Realism"
+        },
+        {
+          "n": 310,
+          "text": "of the vulgar, 118.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:112",
+      "n": 112,
+      "kind": "verse",
+      "text": "Reason\n(a) opp. intuition, 29; opp. experience, 28, 36 n.\n(b) Corrects sympathy and senses, 117. No match for nature, 34.\nFallacious, compared with instinct, 45.\nOf men and animals, 84 n.\n(c) attempts to destroy, by reasoning, 124; objections to abstract reasoning, 124 f. (v. Scepticism).\n(d) Reasoning.\nTwo kinds of, demonstrative and moral, 30, 46 n, 132;\nmoral, divided into general and particular, 132;\nproduces demonstrations, proofs, and probabilities, 46 n.\nProbable (v. Cause, 28-32).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 311,
+          "text": "Reason"
+        },
+        {
+          "n": 312,
+          "text": "(a) opp. intuition, 29; opp. experience, 28, 36 n.",
+          "indent": 1
+        },
+        {
+          "n": 313,
+          "text": "(b) Corrects sympathy and senses, 117. No match for nature, 34.",
+          "indent": 1
+        },
+        {
+          "n": 314,
+          "text": "Fallacious, compared with instinct, 45.",
+          "indent": 1
+        },
+        {
+          "n": 315,
+          "text": "Of men and animals, 84 n.",
+          "indent": 1
+        },
+        {
+          "n": 316,
+          "text": "(c) attempts to destroy, by reasoning, 124; objections to abstract reasoning, 124 f. (v. Scepticism).",
+          "indent": 1
+        },
+        {
+          "n": 317,
+          "text": "(d) Reasoning.",
+          "indent": 1
+        },
+        {
+          "n": 318,
+          "text": "Two kinds of, demonstrative and moral, 30, 46 n, 132;",
+          "indent": 1
+        },
+        {
+          "n": 319,
+          "text": "moral, divided into general and particular, 132;",
+          "indent": 1
+        },
+        {
+          "n": 320,
+          "text": "produces demonstrations, proofs, and probabilities, 46 n.",
+          "indent": 1
+        },
+        {
+          "n": 321,
+          "text": "Probable (v. Cause, 28-32).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          277,
+          287
+        ],
+        [
+          294,
+          303
+        ],
+        [
+          479,
+          484
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:113",
+      "n": 113,
+      "kind": "verse",
+      "text": "Relations\nof ideas, discoverable by the mere operation of thought, independently of the existence of any object, 20.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 322,
+          "text": "Relations"
+        },
+        {
+          "n": 323,
+          "text": "of ideas, discoverable by the mere operation of thought, independently of the existence of any object, 20.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:114",
+      "n": 114,
+      "kind": "verse",
+      "text": "Religion\na kind of philosophy, 113 (v. Miracles, Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 324,
+          "text": "Religion"
+        },
+        {
+          "n": 325,
+          "text": "a kind of philosophy, 113 (v. Miracles, Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          39,
+          59
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:115",
+      "n": 115,
+      "kind": "verse",
+      "text": "Resemblance\n19, 41 (v. Similarity).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 326,
+          "text": "Resemblance"
+        },
+        {
+          "n": 327,
+          "text": "19, 41 (v. Similarity).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          23,
+          33
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:116",
+      "n": 116,
+      "kind": "verse",
+      "text": "Resistance\nand idea of power, 53 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 328,
+          "text": "Resistance"
+        },
+        {
+          "n": 329,
+          "text": "and idea of power, 53 n.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:117",
+      "n": 117,
+      "kind": "verse",
+      "text": "Scepticism\nA. antecedent to study and philosophy, such as Descartes' universal doubt of our faculties, would be incurable: in a more moderate sense it is useful, 116 (cf. 129-30); extravagant attempts of, to destroy reason by reasoning, 124.\nNo such absurd creature as a man who has no opinion about anything at all, 116; admits of no answer and produces no conviction, 122 n. (cf. 34, 126, 128).\nB. As to the Senses, 117-123.\nThe ordinary criticisms of our senses only show that they have to be corrected by Reason, 117; more profound arguments show that the vulgar belief in external objects is baseless, and that the objects we see are nothing but perceptions which are fleeting copies of other existences, 118; even this philosophy is hard to justify; it appeals neither to natural instinct, nor to experience, for experience tells nothing of objects which perceptions resemble, 119; the appeal to the veracity of God is useless, 120; and scepticism is here triumphant, 121.\nThe distinction between primary and secondary qualities is useless, for the supposed primary qualities are only perceptions, 122; and Berkeley's theory that ideas of primary qualities are obtained by abstraction is impossible, 122, 122 n; if matter is deprived of both primary and secondary qualities there is nothing left except a mere something which is not worth arguing about, 123.\nC. As to Reason, 124-130.\nAttempt to destroy Reason by reasoning extravagant, 124;\nobjection to abstract reasoning because it asserts infinite divisibility of extension which is shocking to common sense, 124,\nand infinite divisibility of time, 125;\nyet the ideas attacked are so clear and distinct that scepticism becomes sceptical about itself, 125.\nPopular objections to moral reasoning about matter of fact, based on weakness of understanding, variation of judgement, and disagreement among men, confuted by action, 126; philosophical objections, that we only experience conjunction and that inference is based on custom, 127; excessive scepticism refuted by its uselessness and put to flight by the most trivial event in life, 128.\nMitigated scepticism or academical philosophy useful as a corrective and as producing caution and modesty, 129; and as limiting understanding to proper objects, 130; all reasoning which is not either abstract, about quantity and number, or experimental, about matters of fact, is sophistry and illusion, 132.\nD, In Religion (v. Miracles, Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 330,
+          "text": "Scepticism"
+        },
+        {
+          "n": 331,
+          "text": "A. antecedent to study and philosophy, such as Descartes' universal doubt of our faculties, would be incurable: in a more moderate sense it is useful, 116 (cf. 129-30); extravagant attempts of, to destroy reason by reasoning, 124.",
+          "indent": 1
+        },
+        {
+          "n": 332,
+          "text": "No such absurd creature as a man who has no opinion about anything at all, 116; admits of no answer and produces no conviction, 122 n. (cf. 34, 126, 128).",
+          "indent": 1
+        },
+        {
+          "n": 333,
+          "text": "B. As to the Senses, 117-123.",
+          "indent": 1
+        },
+        {
+          "n": 334,
+          "text": "The ordinary criticisms of our senses only show that they have to be corrected by Reason, 117; more profound arguments show that the vulgar belief in external objects is baseless, and that the objects we see are nothing but perceptions which are fleeting copies of other existences, 118; even this philosophy is hard to justify; it appeals neither to natural instinct, nor to experience, for experience tells nothing of objects which perceptions resemble, 119; the appeal to the veracity of God is useless, 120; and scepticism is here triumphant, 121.",
+          "indent": 1
+        },
+        {
+          "n": 335,
+          "text": "The distinction between primary and secondary qualities is useless, for the supposed primary qualities are only perceptions, 122; and Berkeley's theory that ideas of primary qualities are obtained by abstraction is impossible, 122, 122 n; if matter is deprived of both primary and secondary qualities there is nothing left except a mere something which is not worth arguing about, 123.",
+          "indent": 1
+        },
+        {
+          "n": 336,
+          "text": "C. As to Reason, 124-130.",
+          "indent": 1
+        },
+        {
+          "n": 337,
+          "text": "Attempt to destroy Reason by reasoning extravagant, 124;",
+          "indent": 1
+        },
+        {
+          "n": 338,
+          "text": "objection to abstract reasoning because it asserts infinite divisibility of extension which is shocking to common sense, 124,",
+          "indent": 1
+        },
+        {
+          "n": 339,
+          "text": "and infinite divisibility of time, 125;",
+          "indent": 1
+        },
+        {
+          "n": 340,
+          "text": "yet the ideas attacked are so clear and distinct that scepticism becomes sceptical about itself, 125.",
+          "indent": 1
+        },
+        {
+          "n": 341,
+          "text": "Popular objections to moral reasoning about matter of fact, based on weakness of understanding, variation of judgement, and disagreement among men, confuted by action, 126; philosophical objections, that we only experience conjunction and that inference is based on custom, 127; excessive scepticism refuted by its uselessness and put to flight by the most trivial event in life, 128.",
+          "indent": 1
+        },
+        {
+          "n": 342,
+          "text": "Mitigated scepticism or academical philosophy useful as a corrective and as producing caution and modesty, 129; and as limiting understanding to proper objects, 130; all reasoning which is not either abstract, about quantity and number, or experimental, about matters of fact, is sophistry and illusion, 132.",
+          "indent": 1
+        },
+        {
+          "n": 343,
+          "text": "D, In Religion (v. Miracles, Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          400,
+          416
+        ],
+        [
+          906,
+          921
+        ],
+        [
+          979,
+          1034
+        ],
+        [
+          1368,
+          1380
+        ],
+        [
+          1461,
+          1479
+        ],
+        [
+          1738,
+          1753
+        ],
+        [
+          2416,
+          2424
+        ],
+        [
+          2429,
+          2437
+        ],
+        [
+          2439,
+          2449
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:118",
+      "n": 118,
+      "kind": "verse",
+      "text": "Sciences\n132 (v. Reason, (d); Scepticism, C).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 344,
+          "text": "Sciences"
+        },
+        {
+          "n": 345,
+          "text": "132 (v. Reason, (d); Scepticism, C).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          17,
+          23
+        ],
+        [
+          30,
+          40
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:119",
+      "n": 119,
+      "kind": "verse",
+      "text": "Secret\npowers, 39; counteracting causes, 47, 67.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 346,
+          "text": "Secret"
+        },
+        {
+          "n": 347,
+          "text": "powers, 39; counteracting causes, 47, 67.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:120",
+      "n": 120,
+      "kind": "verse",
+      "text": "Senses\noutward and inward sensation supplies all the materials of thinking--must be corrected by reason, 117.\nScepticism concerning, 117 (v. Scepticism, B).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 348,
+          "text": "Senses"
+        },
+        {
+          "n": 349,
+          "text": "outward and inward sensation supplies all the materials of thinking--must be corrected by reason, 117.",
+          "indent": 1
+        },
+        {
+          "n": 350,
+          "text": "Scepticism concerning, 117 (v. Scepticism, B).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          141,
+          151
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:121",
+      "n": 121,
+      "kind": "verse",
+      "text": "Similarity\nbasis of all arguments from experience, 31 (cf. 115).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 351,
+          "text": "Similarity"
+        },
+        {
+          "n": 352,
+          "text": "basis of all arguments from experience, 31 (cf. 115).",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:122",
+      "n": 122,
+      "kind": "verse",
+      "text": "Solidity\n50; a supposed primary quality, 122.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 353,
+          "text": "Solidity"
+        },
+        {
+          "n": 354,
+          "text": "50; a supposed primary quality, 122.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:123",
+      "n": 123,
+      "kind": "verse",
+      "text": "Soul\nand body, 52.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 355,
+          "text": "Soul"
+        },
+        {
+          "n": 356,
+          "text": "and body, 52.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:124",
+      "n": 124,
+      "kind": "verse",
+      "text": "Space\nand time, 124 f.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 357,
+          "text": "Space"
+        },
+        {
+          "n": 358,
+          "text": "and time, 124 f.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:125",
+      "n": 125,
+      "kind": "verse",
+      "text": "Species\nan effect which belongs to no species does not admit of inference to its cause, 115 (cf. 113).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 359,
+          "text": "Species"
+        },
+        {
+          "n": 360,
+          "text": "an effect which belongs to no species does not admit of inference to its cause, 115 (cf. 113).",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:126",
+      "n": 126,
+      "kind": "verse",
+      "text": "Stoics\n34, 79.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 361,
+          "text": "Stoics"
+        },
+        {
+          "n": 362,
+          "text": "34, 79.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:127",
+      "n": 127,
+      "kind": "verse",
+      "text": "Superstition\n6 (v. Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 363,
+          "text": "Superstition"
+        },
+        {
+          "n": 364,
+          "text": "6 (v. Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          19,
+          29
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:128",
+      "n": 128,
+      "kind": "verse",
+      "text": "Theology\nscience of, 132 (v. God, Providence).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 365,
+          "text": "Theology"
+        },
+        {
+          "n": 366,
+          "text": "science of, 132 (v. God, Providence).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          29,
+          32
+        ],
+        [
+          34,
+          44
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:129",
+      "n": 129,
+      "kind": "verse",
+      "text": "Tillotson\nargument against real presence, 86.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 367,
+          "text": "Tillotson"
+        },
+        {
+          "n": 368,
+          "text": "argument against real presence, 86.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:130",
+      "n": 130,
+      "kind": "verse",
+      "text": "Time\nand space, 124 f.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 369,
+          "text": "Time"
+        },
+        {
+          "n": 370,
+          "text": "and space, 124 f.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:131",
+      "n": 131,
+      "kind": "verse",
+      "text": "Truth\n8, 17 (v. Scepticism).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 371,
+          "text": "Truth"
+        },
+        {
+          "n": 372,
+          "text": "8, 17 (v. Scepticism).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          16,
+          26
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:132",
+      "n": 132,
+      "kind": "verse",
+      "text": "Understanding\nlimits of human, 7;\noperations of, to be classified, 8;\nopp. experience, 28;\nweakness of, 126 (v. Reason, Scepticism).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 373,
+          "text": "Understanding"
+        },
+        {
+          "n": 374,
+          "text": "limits of human, 7;",
+          "indent": 1
+        },
+        {
+          "n": 375,
+          "text": "operations of, to be classified, 8;",
+          "indent": 1
+        },
+        {
+          "n": 376,
+          "text": "opp. experience, 28;",
+          "indent": 1
+        },
+        {
+          "n": 377,
+          "text": "weakness of, 126 (v. Reason, Scepticism).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          112,
+          118
+        ],
+        [
+          120,
+          130
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:133",
+      "n": 133,
+      "kind": "verse",
+      "text": "Voluntariness\nas ground of distinction between virtues and talents, 130.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 378,
+          "text": "Voluntariness"
+        },
+        {
+          "n": 379,
+          "text": "as ground of distinction between virtues and talents, 130.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:134",
+      "n": 134,
+      "kind": "verse",
+      "text": "Whole\ntheory that everything is good as regards 'the whole,' 79 80.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 380,
+          "text": "Whole"
+        },
+        {
+          "n": 381,
+          "text": "theory that everything is good as regards 'the whole,' 79 80.",
+          "indent": 1
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-20:135",
+      "n": 135,
+      "kind": "verse",
+      "text": "Will\ncompounds materials given by senses, 13; influence of over organs of body can never give us the idea of power; for we are not conscious of any power in our will, only of sequence of motions on will, 52; so with power of will over our minds in raising up new ideas, 53.\nOf God, cannot be used to explain motion, 57.\nFreedom of (v. Necessity).",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 382,
+          "text": "Will"
+        },
+        {
+          "n": 383,
+          "text": "compounds materials given by senses, 13; influence of over organs of body can never give us the idea of power; for we are not conscious of any power in our will, only of sequence of motions on will, 52; so with power of will over our minds in raising up new ideas, 53.",
+          "indent": 1
+        },
+        {
+          "n": 384,
+          "text": "Of God, cannot be used to explain motion, 57.",
+          "indent": 1
+        },
+        {
+          "n": 385,
+          "text": "Freedom of (v. Necessity).",
+          "indent": 1
+        }
+      ],
+      "em": [
+        [
+          335,
+          344
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

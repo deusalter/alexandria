@@ -17,7 +17,7 @@ const mkRnd = s => () => {
 };
 
 // Authentic 5-stop natural-dyed silk ramps (ported from 09-wildcard/silk.js)
-const DYES = {
+export const DYES = {
   lapis:   ['#10174d', '#1023a9', '#2d4fe6', '#7d93fd', '#d4e2ff'],
   violet:  ['#2b0c43', '#5f1893', '#9a4dea', '#c395fc', '#efd6ff'],
   ink:     ['#0a0a21', '#1a1940', '#282865', '#7473a7', '#bdcaff'],
@@ -58,6 +58,7 @@ const KIND_DYE = {
   'memory arts': 'scarlet', archive: 'scarlet', reference: 'scarlet', art: 'scarlet',
 };
 const kindDye = w => w.mine ? 'rose' : (KIND_DYE[w.kind] || 'lime');
+export const dyeOf = w => (w ? kindDye(w) : 'rose');   // a manuscript is yours
 
 // Consistent hank facts derived directly from corpus fields
 function hankFacts(w, refTime) {
@@ -270,6 +271,7 @@ kit.registerTheme({
   graph: 'cloisonne',
   reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
   slots: {
+    opening: kit.later(() => import('./opening.js').then(m => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {

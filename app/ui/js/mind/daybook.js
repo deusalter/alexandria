@@ -317,19 +317,12 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
-export function onlyDate(words, date) {
-  const [y, m, d] = date.split('-').map(Number), month = new Date(y, m - 1, d).toLocaleDateString('en', { month: 'long' }).toLowerCase();
-  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
-  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
-  return take(w => +w === y) && take(w => (w.length > 2 && month.startsWith(w)) || +w === m) && take(w => +w === d) && !left.length;
-}
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 /** What it is called, unless that is its day, or what it begins with itself. */
 const titleOf = (m, text = '') => {
   const bare = s => s.replace(/[*_=~`[\]]/g, '').trim(),
     first = /^\s*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.exec(text);
-  return m.title && m.title !== longDate(m.date || iso()) && !onlyDate(m.title, m.date || iso()) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
+  return m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
 };
 /** The words of a day as you have them now. */
 export const wordsOf = m => {
@@ -401,7 +394,7 @@ function yours(P, m) {
       s.destroy();
     });
     const kids = [...still.children],
-      pressed = at ? kids.findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      pressed = at ? kids.findLastIndex(x => (at.target === still ? x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
       top = kids[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
     const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
@@ -417,14 +410,11 @@ function yours(P, m) {
     boxes(now)[keyboard]?.focus({ preventScroll: true });
     if (box >= 0) return boxes(now)[box]?.click();
     if (!at) return s.el.lastChild.click();
-    const it = s.el.children[pressed];
-    if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
-    // Where the day cannot be scrolled so far, under a heading that was not shown, it is still what you pressed.
-    const y = at.clientY + (it ? it.getBoundingClientRect().top - top : 0);
-    let under = document.elementFromPoint(at.clientX, y);
-    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
-    (under && s.el.contains(under) ? under : it || s.el.lastChild).dispatchEvent(
-      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: y }),
+    if (s.el.children[pressed]) P.leaf.querySelector('.db').scrollTop += s.el.children[pressed].getBoundingClientRect().top - top;
+    let under = document.elementFromPoint(at.clientX, at.clientY);
+    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
+    (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }),
     );
   };
   // A box is ticked where it stands, open or not.
@@ -446,9 +436,6 @@ function yours(P, m) {
     e.preventDefault();
     open();
   });
-  // The date stands beside the day already. A heading that says it once more is there when you write.
-  const head = still.firstElementChild;
-  if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }
 /** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */

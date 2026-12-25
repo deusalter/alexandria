@@ -55,7 +55,7 @@ const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.h
 // ALEX_TEST_PART=2/6 runs the second of six parts, as on GitHub, where each part has a machine of its own. The longest
 // suites go first, each to the part with least to do. Seconds as measured on GitHub Actions; the rest are guessed from the name.
 const SECONDS = {
-  'ui-graph-names': 255, 'ui-graph-pace': 235, 'ui-studio': 229, 'ui-pictures-asked': 228, 'ui-shelves-b': 225, 'ui-reader-page-b': 217, 'ui-reader-notes': 211,
+  'ui-graph-names': 255, 'ui-graph-pace': 235, 'ui-studio': 125, 'ui-studio-more': 125, 'ui-pictures-asked': 228, 'ui-shelves-b': 225, 'ui-reader-page-b': 217, 'ui-reader-notes': 211,
   'ui-graph-hands': 209, 'ui-shelves': 204, 'ui-comes-back-b': 196, 'ui-live-changes': 196, 'ui-library': 171, 'ui-graph-hosted-b': 165,
   'ui-pictures-again': 141, 'ui-frame': 135, 'ui-research-follows': 120, 'ui-desk-near': 117, 'ui-reader-page-a': 116, 'ui-graph-place': 115,
   'ui-rearrange': 111, 'ui-morning': 109, 'ui-arrange': 108, 'ui-search': 107, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
@@ -64,7 +64,7 @@ const SECONDS = {
   'import-security': 80, 'ui-adding': 80, 'ui-ask': 79, 'ui-graph-years': 78, 'ui-said-library': 78, 'ui-reader-sentence': 76, 'ui-graph-words': 73,
   'ui-obsidian-everything': 73, 'ui-pictures': 73, 'ui-templates': 73, 'ui-reader-visit': 70, 'ui-desk-citing': 68, 'ui-start': 66, 'ui-morning-marks': 65,
   'ui-people': 65, 'ui-text-on-demand': 64, 'ui-graph-past': 63, 'ui-desk-press': 61, 'ui-desk-backup': 60, 'ui-graph-hosted-a': 60, 'ui-scholar-evidence': 60,
-  'ui-desk-sources': 59, 'ui-notes': 59, 'ui-desk-suggesting': 56, 'ui-only-page': 56, 'ui-reader-returns': 56, 'ui-still-waiting': 56, 'ui-daybook': 54,
+  'ui-desk-sources': 59, 'ui-notes': 59, 'ui-desk-suggesting': 56, 'ui-only-page': 56, 'ui-reader-returns': 56, 'ui-still-waiting': 56, 'ui-daybook': 54, 'ui-openings': 58, 'ui-openings-studio': 35,
   'ui-details': 53, 'ui-kept': 53, 'ui-reader-long': 52, 'ui-a11y': 51, 'ui-desk-pictures': 51, 'ui-discoveries': 50, 'ui-guide': 50, 'ui-said-reader': 50,
   'ui-scale': 48, 'ui-agents-see': 47, 'ui-graph-names-many': 45, 'ui-two': 45, 'ui-discoveries-notes': 44, 'ui-desk-bring-in': 43, 'ui-first-book': 42,
   'ui-said-studio': 41, 'ui-aloud-draft': 40, 'ui-graph-days': 38, 'ui-note-follows': 38, 'ui-composed': 37, 'ui-desk-questions': 37, 'ui-desk-quoting': 37,

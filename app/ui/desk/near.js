@@ -1,7 +1,6 @@
 // While you write: when you pause, one passage of your own books and notes may come to stand beside the paragraph you are
 // in, on a thread. Mostly nothing does. It takes only room that is free, never moves the page, does not change while you
-// type, and goes with the paragraph or with Esc. Your agent is asked only after your yes, and that is asked for once, at the
-// foot of the page, when a chapter has grown and you have rested for a while.
+// type, and goes with the paragraph or with Esc. Your agent is asked only after your yes, and that is asked for here, once.
 import { StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView } from '../vendor/codemirror/view.js';
 import { keyed } from '../js/commands.js';
@@ -42,9 +41,9 @@ function told(state, p) {
 export function freeAt(top, last, height, taken) {
   let y = top; for (const [a, b] of [...taken].sort((p, q) => p[0] - q[0])) if (y + height + GAP > a && y < b + GAP) y = b + GAP; return y <= last ? y : null;
 }
-// You are asked for your yes once, and never on a page you have only begun; after that it stands in Settings alone. It counts
-// once you have had the time to read it, with the window in front, or have put it away.
-const LONG = 30000, GROWN = 1000, STOOD = 4000, WRITES = 8000, AGAIN = 800;   // LONG: how long you rest before it comes. GROWN: how many words its chapter has
+// You are asked for your yes once in a sitting, and after three sittings without an answer it stands in Settings alone. Each agent counts for itself.
+// It counts once you have had the time to read it, with the window in front, or have put it away.
+const sitting = new Set(), SITTINGS = 3, STOOD = 4000, AGAIN = 800;
 const END = /[.!?…。！？]["”’»)\]*_]*$/, last = (s) => s.trimEnd().match(/\S+$/)?.[0], first = (s) => s.trimStart().match(/^\S+/)?.[0];
 /** Where a sentence of yours stands, word for word and with nothing written on to it, or -1. was: the paragraph it was read in, at: where it stood there. */
 export function standsAt(words, was, at, now) {
@@ -69,7 +68,7 @@ export function names(author, title) {
 
 // room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
 export function makeNear(room) {
-  const key = 'near.' + room.id; let timer = 0, sign = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, wish = false, question = null, resting = 0, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];   // wish: you are to be asked for your yes. question: { whom, up(), must, stands }, once it stands at the foot
+  const key = 'near.' + room.id; let timer = 0, sign = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [], other = false;   // other: you said yes, but to an agent you have since exchanged
   // here: the paragraph you are in. stand: { p, went }, the one that has a slip beside it. flight: { p, went, ac }, the one that is asked about.
   // Each is this paragraph, or the one you have just finished (went: you have gone on into the next).
   const on = () => READY && !none && room.store.get('type.studio', {}).near !== false, fresh = (p) => p && { ...p };
@@ -102,54 +101,45 @@ export function makeNear(room) {
     const at = state.selection.main.head, { p } = x; if (at >= p.from && at <= p.to) { x.went = false; return true; } if (at < p.from || !(x.went || wrote)) return false;
     const doc = state.doc; let a = doc.lineAt(at); if (a.text.trim()) while (a.from > p.to + 1 && doc.line(a.number - 1).text.trim()) a = doc.line(a.number - 1); x.went = !doc.sliceString(Math.min(p.to, a.from), a.from).trim(); return x.went;
   }
-  // ---- your yes, asked for at the foot ----
-  const before = () => { const x = room.store.get('near.asked', null); return !!x && typeof x === 'object' && Object.keys(x).length > 0; }, counts = (whom) => { if (!before()) room.store.set('near.asked', { [whom]: 1 }); };
-  function stood(mine, ms = 0) { setTimeout(() => { if (dead || question !== mine || !mine.up()) return; if (!(document.hasFocus() && document.visibilityState === 'visible')) return until(() => stood(mine, ms)); ms += 250; if (ms >= STOOD) counts(mine.whom); else stood(mine, ms); }, 250); }
-  // You are elsewhere: nothing looks again until you come back.
-  function until(fn) { const once = new AbortController(); for (const what of ['focus', 'visibilitychange']) addEventListener(what, () => { once.abort(); fn(); }, { capture: true, passive: true, signal: once.signal }); }
-  // It waits until the chapter has grown and you have rested. Where something else is said or open, it looks again when you go on.
-  function rests() {
-    clearTimeout(resting); resting = 0; if (!wish || dead) return; const left = LONG - (performance.now() - typed); if (left > 0) { resting = setTimeout(rests, left); return; }
-    const view = room.view(), s = view && section(view.state, indexAt(view.state, view.state.selection.main.head)); if (!on() || !view?.hasFocus || !document.hasFocus() || room.busy() || room.saying() || s?.kind !== 'chapter' || room.words(s) < GROWN) return;
-    wish = false; askYes();
-  }
-  async function askYes(must = false) {
-    let now; try { now = await room.yes.whileWriting(); } catch { return; } if (dead || now.allowed !== null) return; const whom = now.agent;
-    const up = room.say(room.yes.asks(whom), [{ word: 'Yes', fn: () => answer(mine, true) }, { word: 'No', fn: () => answer(mine, false) }], true), mine = question = { whom, up, must, stands: performance.now() }; if (must) counts(whom); else stood(mine);
-  }
-  function later() { counts(question.whom); room.hush(); question = null; }
+  // The question waits beside its paragraph while you write on, as long as you are in the chapter and the paragraph is there.
+  function asksOn(state) { const s = section(state, indexAt(state, state.selection.main.head)); return s?.kind === 'chapter' && s.n === stand.p.n && samePlace(stand.p.text, state.sliceDoc(stand.p.from, stand.p.to)); }
+  const seen = () => { const r = el?.getBoundingClientRect(), s = room.view().scrollDOM.getBoundingClientRect(); return !!r && r.bottom > s.top && r.top < s.bottom; };
+  function counts(whom) { if (sitting.has(whom)) return; sitting.add(whom); room.store.set('near.asked', { ...times(), [whom]: (times()[whom] || 0) + 1 }); }
+  function stood(mine, ms = 0) { setTimeout(() => { if (dead || it !== mine || sitting.has(mine.whom)) return; if (!(document.hasFocus() && document.visibilityState === 'visible' && seen())) return until(() => stood(mine, ms)); ms += 250; if (ms >= STOOD) counts(mine.whom); else stood(mine, ms); }, 250); }
+  // You are elsewhere, or have moved the page away from it: nothing looks again until you come back or move the page.
+  function until(fn) { const once = new AbortController(); for (const what of ['focus', 'visibilitychange', 'scroll', 'resize']) addEventListener(what, () => { once.abort(); fn(); }, { capture: true, passive: true, signal: once.signal }); }
   // A rest at the end of the paragraph you are writing, not in the middle of a thought.
   function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
     if (!on()) { if (here || stand || flight) leave(); return; }
-    if (wish && !resting && (u.docChanged || u.selectionSet)) resting = setTimeout(rests, LONG);
-    if (u.docChanged && asking() && !question.must && performance.now() - question.stands > WRITES && !question.up().parentNode.contains(document.activeElement)) { room.hush(); question = null; }   // you write on: it stands in Settings
     if (u.docChanged) { map(here, u); for (const x of [stand, flight]) if (x) { map(x.p, u); const s = section(u.state, indexAt(u.state, x.p.from)); if (s) { const [a, b] = reach(u.state, s, x.p.from, Math.max(x.p.from, x.p.to)); x.p.from = a.from; x.p.to = b.to; } parted(x.p, u.state); } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
-      if (stand && !by(stand, u.state, wrote)) drop(); if (flight && !by(flight, u.state, wrote)) halt();
+      if (stand && !(it?.asks ? asksOn(u.state) : by(stand, u.state, wrote))) drop(); if (flight && !by(flight, u.state, wrote)) halt();
       if (!same) { clearTimeout(timer); const done = wrote && was?.mine && !quiet && r.head > was.to; quiet = false; here = p; if (done) ask({ ...was, text: u.state.sliceDoc(was.from, was.to) }, true); }
       else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; }
       if (p && wrote && !quiet) { here.mine = true; wait(u.state); }
     }
     if (el && (u.docChanged || u.geometryChanged)) settle();
   }
+  const times = () => { const x = room.store.get('near.asked', null); return x && typeof x === 'object' ? x : {}; };
   // One at a time. An agent takes a while: meanwhile you go on, and the answer comes beside the paragraph it is about. What
   // stands beside the one before it stays until then.
   async function ask(p, done) {
     p = p && { ...p, text: p.text.trimEnd() };
-    const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text)) return;
+    const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || it?.asks || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text)) return;
     const sent = told(view.state, p); if (wordsOf(sent).size < 8) return;
     const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
     let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
     if (answer.agentSkippedReason === 'busy') { asked = asked.filter((x) => x !== p.text); if (!answer.items?.length) return over(false); }   // the next pause asks again
-    const found = answer.items?.[0]; if (!found) { if (answer.asks && !before()) { wish = true; if (!resting) rests(); } return over(); }
-    let rest = ['', '']; if (found.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
+    const found = answer.items?.[0], question = !found && answer.asks; if (!found && !question) return over();
+    let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
+    let whom; const must = other; other = false; if (question) { try { whom = (await room.yes.whileWriting()).agent; } catch { return over(); } if (!must && (sitting.has(whom) || (times()[whom] || 0) >= SITTINGS)) return over(); }
     while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => (whole ? shut.push(d) : setTimeout(d, 60)));   // never while you type, nor over one you have opened
     if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
     drop(); stand = { p: q, went: mine.went };
-    it = { ...found, rest, read: { s: found.sentence, was: sent } }; it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
+    it = question ? { asks: room.yes.asks(whom), whom, must } : { ...found, rest, read: { s: found.sentence, was: sent } }; if (found) it.signs = reads(it, room.view().state); room.sides()?.place(); draw(); settle(true);   // the footnotes first: where one stood a moment ago is no reason to give up
     wait(room.view().state);
   }
 
@@ -161,6 +151,7 @@ export function makeNear(room) {
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }
   // How it bears on the paragraph is said only by an agent that has read both, and signs it.
   function draw() {
+    if (it.asks) return drawAsks();
     const held = el?.contains(document.activeElement), agent = it.signs && it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', { class: !whole && it.wraps ? 'wraps' : '' }, whole ? from() : it.name || from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
     el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '', 'aria-keyshortcuts': '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, ...keyed('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
@@ -168,16 +159,20 @@ export function makeNear(room) {
   }
   // The folded slip in this width: so many lines of its words, and a name that is whole.
   function fit(lines, width) {
-    if (!el || whole) return; el.style.width = width + 'px'; const p = el.querySelector('.near-words'), s = el.querySelector('.near-by span'), high = parseFloat(getComputedStyle(p).lineHeight) * (lines + .5);
+    if (!el || it.asks || whole) return; el.style.width = width + 'px'; const p = el.querySelector('.near-words'), s = el.querySelector('.near-by span'), high = parseFloat(getComputedStyle(p).lineHeight) * (lines + .5);
     it.short = cutTo(it.quote, (t) => { p.textContent = t; return p.offsetHeight < high; }); p.textContent = it.short; s.className = ''; it.name = named().find((t) => { s.textContent = t; return s.scrollWidth <= s.clientWidth; }); it.wraps = !it.name; s.textContent = it.name ||= named().at(-1); s.className = it.wraps ? 'wraps' : ''; it.lines = lines; it.width = width;
   }
-  // The yes is for the agent you were asked about. If you have chosen another since, you are asked about that one, at once,
-  // and a second click of the same hand is not a yes to it.
-  const asking = () => question?.up() ? question : null;
-  async function answer(q, yes) {
-    question = null; if (yes && q.must && !(performance.now() - q.stands > AGAIN)) return askYes(true);
-    try { await room.yes.setWhileWriting(yes ? { allowed: yes, agent: q.whom } : { allowed: yes }); } catch (e) { if (dead) return; if (e.status === 409) return askYes(true); room.say(e.message); return; }
-    counts(q.whom); if (dead) return; room.view().focus(); if (!yes) return; asked = []; const p = paragraph(room.view().state); if (p) { here = { ...p, mine: true }; quiet = false; ask(here); }
+  // Before your agent is asked for the first time: what goes out, and your yes or no.
+  function drawAsks() {
+    const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, it.asks), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
+  }
+  async function answer(yes) {
+    // The yes is for the agent you were asked about. If you have chosen another since, you are asked about that one,
+    // in any case, and a second click of the same hand is not a yes to it.
+    if (!it || it.sent || (yes && it.must && !(performance.now() - it.stands > AGAIN))) return; const q = it, { whom } = q; q.sent = true; try { await room.yes.setWhileWriting(yes ? { allowed: yes, agent: whom } : { allowed: yes }); } catch (e) { room.say(e.message); if (e.status !== 409) { q.sent = false; return; } other = true; } if (dead) return; const ours = it === q, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to).trimEnd() };   // as it stands now
+    if (ours) { room.view().focus(); drop(); }
+    if (!yes || !ours || !p) return; halt(); const st = room.view().state;
+    if (by(x, st, true)) { asked = asked.filter((t) => t !== p.text); ask(p, x.went); } else { asked = []; wait(st); }   // you are further on: then it is about the paragraph you are writing
   }
   // Beside its paragraph, where nothing else stands. A footnote that needs the place has it.
   function settle(first) {
@@ -186,24 +181,25 @@ export function makeNear(room) {
       let lines = it.lines; const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
       if (first) { const from = Math.max(top, page.top - body.top + GAP); const place = (H) => { let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } return y; }; let y = place(H); if (y == null && it.low < H) { y = place(it.low); lines = 2; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
       const y = top + dy; return { lines, x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
-    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; const w = Math.min(g.w, 300); if (!whole && (w !== it.width || g.lines !== it.lines)) fit(g.lines, w); else el.style.width = w + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
+    }, write: (g) => { if (!g || !el || it !== mine) return; if (g.gone) { const held = el.contains(document.activeElement); drop(); if (held) room.view().focus(); return; } el.style.left = g.x + 'px'; const w = Math.min(g.w, 300); if (!it.asks && !whole && (w !== it.width || g.lines !== it.lines)) fit(g.lines, w); else el.style.width = w + 'px'; el.style.top = Math.round(g.y) + 'px'; Object.assign(thread.style, { left: g.x + 'px', top: Math.round(Math.min(g.top, g.y)) + 'px', height: Math.round(g.end - Math.min(g.top, g.y)) + 'px' }); if (it.asks && !it.stands) { it.stands = performance.now(); stood(it); } el.classList.add('there'); thread.classList.add('there'); const o = whole && el.getBoundingClientRect(); under(o ? (r) => r.top < o.bottom && r.bottom > o.top : null); } });
   }
 
   // ---- what you do with it ----
-  function open() { if (asking()) { question.up().focus({ preventScroll: true }); return true; } if (!it || !el) return false; whole = true; draw(); settle(); line(true); el.querySelector('button').focus({ preventScroll: true }); return true; }
+  function open() { if (!it || !el) return false; if (it.asks) { el.querySelector('button').focus({ preventScroll: seen() }); return true; } whole = true; draw(); settle(); line(true); el.querySelector('button').focus({ preventScroll: true }); return true; }
   function fold() { if (!whole || !it) return; line(null); closed(); draw(); settle(); }
   function keys(e) {
     const all = [...el.querySelectorAll('button')], i = all.indexOf(document.activeElement), d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); fold(); } else if (d) { e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length]?.focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); if (it.asks) later(); else fold(); } else if (d) { e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length]?.focus(); }
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); drop(); };
   // You put it away. Beside the paragraph you are in, nothing else comes; if it stood beside the last one, what is looked for here still may.
   function still() { quiet = !stand?.went; }
+  function later() { counts(it.whom); quiet = by(stand, room.view().state, true) && !stand.went; if (quiet) halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; still(); back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); still(); back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
-  function hush(target) { if (asking() && (room.view().contentDOM.contains(target) || question.up().parentNode.contains(target))) { later(); room.view().focus(); return true; } if (!it || whole || !room.view().contentDOM.contains(target)) return false; away = put(away, it); still(); drop(); return true; }
-  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), holds: (target) => !!el?.contains(target), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; clearTimeout(resting); leave(); } };
+  function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; if (it.asks) { if (!seen()) return false; later(); return true; } away = put(away, it); still(); drop(); return true; }
+  return { extensions: [said, EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), holds: (target) => !!el?.contains(target), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) requestAnimationFrame(() => requestAnimationFrame(() => { if (el) settle(); })); }, destroy() { dead = true; leave(); } };
 }

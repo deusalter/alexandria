@@ -1,0 +1,91 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-pre-1",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 1,
+  "title": "Epigraph",
+  "short": "Epigraph",
+  "matter": "body",
+  "depth": 0,
+  "tocPath": [
+    "Epigraph"
+  ],
+  "form": "verse",
+  "words": 77,
+  "chars": 459,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-pre-1:1",
+      "n": 1,
+      "kind": "verse",
+      "text": "I. Of the Different Species of Philosophy\nII. Of the Origin of Ideas\nIII. Of the Association of Ideas\nIV. Sceptical Doubts Concerning the Operations of the Understanding\nV. Sceptical Solution of these Doubts\nVI. Of Probability\nVII. Of the Idea of Necessary Connexion\nVIII. Of Liberty and Necessity\nIX. Of the Reason of Animals\nX. Of Miracles\nXI. Of a Particular Providence and of a Future State\nXII. Of the Academical or Sceptical Philosophy\n\nFootnotes\n\nIndex",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "I. Of the Different Species of Philosophy"
+        },
+        {
+          "n": 2,
+          "text": "II. Of the Origin of Ideas"
+        },
+        {
+          "n": 3,
+          "text": "III. Of the Association of Ideas"
+        },
+        {
+          "n": 4,
+          "text": "IV. Sceptical Doubts Concerning the Operations of the Understanding"
+        },
+        {
+          "n": 5,
+          "text": "V. Sceptical Solution of these Doubts"
+        },
+        {
+          "n": 6,
+          "text": "VI. Of Probability"
+        },
+        {
+          "n": 7,
+          "text": "VII. Of the Idea of Necessary Connexion"
+        },
+        {
+          "n": 8,
+          "text": "VIII. Of Liberty and Necessity"
+        },
+        {
+          "n": 9,
+          "text": "IX. Of the Reason of Animals"
+        },
+        {
+          "n": 10,
+          "text": "X. Of Miracles"
+        },
+        {
+          "n": 11,
+          "text": "XI. Of a Particular Providence and of a Future State"
+        },
+        {
+          "n": 12,
+          "text": "XII. Of the Academical or Sceptical Philosophy"
+        },
+        {
+          "n": 13,
+          "text": ""
+        },
+        {
+          "n": 14,
+          "text": "Footnotes"
+        },
+        {
+          "n": 15,
+          "text": ""
+        },
+        {
+          "n": 16,
+          "text": "Index"
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

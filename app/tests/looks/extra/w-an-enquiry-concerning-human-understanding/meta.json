@@ -1,0 +1,359 @@
+{
+  "id": "w-an-enquiry-concerning-human-understanding",
+  "title": "An Enquiry Concerning Human Understanding",
+  "short": "An Enquiry Concerning Human Understanding",
+  "author": "David Hume",
+  "authorSort": "Hume, David",
+  "year": null,
+  "yearLabel": "",
+  "language": "English",
+  "originalLanguage": "English",
+  "dir": "ltr",
+  "kind": "philosophy",
+  "subjects": [
+    "Ethics",
+    "Knowledge, Theory of"
+  ],
+  "tags": [],
+  "collections": [],
+  "motifs": [],
+  "acquired": "2026-12-24",
+  "lastOpened": null,
+  "status": "unread",
+  "progress": 0,
+  "timesRead": 0,
+  "note": "",
+  "edition": "EPUB",
+  "sourceFormat": "epub",
+  "sourceFilename": "hume.epub",
+  "sourceHash": "a7e8dc7fffaee23fd1829fe8f8881a8817de9eb4052ffc6253cc72e19e1658e7",
+  "fingerprint": "an enquiry concerning human understanding::david hume",
+  "pages": 210,
+  "format": "trade paperback",
+  "spineColor": "#8f2b42",
+  "heightMm": 213,
+  "spineMm": 16,
+  "rights": "public domain",
+  "quotable": true,
+  "startTextId": "t-an-enquiry-concerning-human-understanding-pre-1",
+  "toc": [
+    {
+      "label": "DAVID HUME AN ENQUIRY CONCERNING HUMAN UNDERSTANDING",
+      "textId": "t-an-enquiry-concerning-human-understanding-end-1",
+      "chars": 335,
+      "depth": 0
+    },
+    {
+      "label": "Extracted from",
+      "textId": "t-an-enquiry-concerning-human-understanding-end-1",
+      "chars": 335,
+      "depth": 0
+    },
+    {
+      "label": "CONTENTS",
+      "textId": "t-an-enquiry-concerning-human-understanding-pre-1",
+      "chars": 459,
+      "depth": 0
+    },
+    {
+      "label": "SECTION 1",
+      "textId": "t-an-enquiry-concerning-human-understanding-1",
+      "chars": 21927,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE DIFFERENT SPECIES OF PHILOSOPHY",
+          "textId": "t-an-enquiry-concerning-human-understanding-1",
+          "chars": 21927,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION II",
+      "textId": "t-an-enquiry-concerning-human-understanding-2",
+      "chars": 11798,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE ORIGIN OF IDEAS",
+          "textId": "t-an-enquiry-concerning-human-understanding-2",
+          "chars": 11798,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION III",
+      "textId": "t-an-enquiry-concerning-human-understanding-3",
+      "chars": 3156,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE ASSOCIATION OF IDEAS",
+          "textId": "t-an-enquiry-concerning-human-understanding-3",
+          "chars": 3156,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION IV",
+      "textId": "t-an-enquiry-concerning-human-understanding-4",
+      "chars": 13394,
+      "depth": 0,
+      "children": [
+        {
+          "label": "SCEPTICAL DOUBTS CONCERNING THE OPERATIONS OF THE UNDERSTANDING",
+          "textId": "t-an-enquiry-concerning-human-understanding-4",
+          "chars": 13394,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-4",
+              "chars": 13394,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-13",
+              "chars": 15467,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "SECTION V",
+      "textId": "t-an-enquiry-concerning-human-understanding-5",
+      "chars": 15542,
+      "depth": 0,
+      "children": [
+        {
+          "label": "SCEPTICAL SOLUTION OF THESE DOUBTS",
+          "textId": "t-an-enquiry-concerning-human-understanding-5",
+          "chars": 15542,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-5",
+              "chars": 15542,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-14",
+              "chars": 16586,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "SECTION VI",
+      "textId": "t-an-enquiry-concerning-human-understanding-6",
+      "chars": 5973,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF PROBABILITY",
+          "textId": "t-an-enquiry-concerning-human-understanding-6",
+          "chars": 5973,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION VII",
+      "textId": "t-an-enquiry-concerning-human-understanding-7",
+      "chars": 27116,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE IDEA OF NECESSARY CONNEXION",
+          "textId": "t-an-enquiry-concerning-human-understanding-7",
+          "chars": 27116,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-7",
+              "chars": 27116,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-15",
+              "chars": 11619,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "SECTION VIII",
+      "textId": "t-an-enquiry-concerning-human-understanding-8",
+      "chars": 33274,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF LIBERTY AND NECESSITY",
+          "textId": "t-an-enquiry-concerning-human-understanding-8",
+          "chars": 33274,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-8",
+              "chars": 33274,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-16",
+              "chars": 13882,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "SECTION IX",
+      "textId": "t-an-enquiry-concerning-human-understanding-9",
+      "chars": 9239,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE REASON OF ANIMALS",
+          "textId": "t-an-enquiry-concerning-human-understanding-9",
+          "chars": 9239,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION X",
+      "textId": "t-an-enquiry-concerning-human-understanding-10",
+      "chars": 14968,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF MIRACLES",
+          "textId": "t-an-enquiry-concerning-human-understanding-10",
+          "chars": 14968,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-10",
+              "chars": 14968,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-17",
+              "chars": 35938,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "SECTION XI",
+      "textId": "t-an-enquiry-concerning-human-understanding-11",
+      "chars": 32710,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF A PARTICULAR PROVIDENCE AND OF A FUTURE STATE",
+          "textId": "t-an-enquiry-concerning-human-understanding-11",
+          "chars": 32710,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "SECTION XII",
+      "textId": "t-an-enquiry-concerning-human-understanding-12",
+      "chars": 12956,
+      "depth": 0,
+      "children": [
+        {
+          "label": "OF THE ACADEMICAL OR SCEPTICAL PHILOSOPHY",
+          "textId": "t-an-enquiry-concerning-human-understanding-12",
+          "chars": 12956,
+          "depth": 1,
+          "children": [
+            {
+              "label": "PART I",
+              "textId": "t-an-enquiry-concerning-human-understanding-12",
+              "chars": 12956,
+              "depth": 2
+            },
+            {
+              "label": "PART II",
+              "textId": "t-an-enquiry-concerning-human-understanding-18",
+              "chars": 10513,
+              "depth": 2
+            },
+            {
+              "label": "PART III",
+              "textId": "t-an-enquiry-concerning-human-understanding-19",
+              "chars": 9565,
+              "depth": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "FOOTNOTES",
+      "textId": "t-an-enquiry-concerning-human-understanding-10",
+      "chars": 14968,
+      "depth": 0
+    },
+    {
+      "label": "INDEX",
+      "textId": "t-an-enquiry-concerning-human-understanding-20",
+      "chars": 23405,
+      "depth": 0
+    }
+  ],
+  "textIds": [
+    "t-an-enquiry-concerning-human-understanding-pre-1",
+    "t-an-enquiry-concerning-human-understanding-1",
+    "t-an-enquiry-concerning-human-understanding-2",
+    "t-an-enquiry-concerning-human-understanding-3",
+    "t-an-enquiry-concerning-human-understanding-4",
+    "t-an-enquiry-concerning-human-understanding-13",
+    "t-an-enquiry-concerning-human-understanding-5",
+    "t-an-enquiry-concerning-human-understanding-14",
+    "t-an-enquiry-concerning-human-understanding-6",
+    "t-an-enquiry-concerning-human-understanding-7",
+    "t-an-enquiry-concerning-human-understanding-15",
+    "t-an-enquiry-concerning-human-understanding-8",
+    "t-an-enquiry-concerning-human-understanding-16",
+    "t-an-enquiry-concerning-human-understanding-9",
+    "t-an-enquiry-concerning-human-understanding-10",
+    "t-an-enquiry-concerning-human-understanding-17",
+    "t-an-enquiry-concerning-human-understanding-11",
+    "t-an-enquiry-concerning-human-understanding-12",
+    "t-an-enquiry-concerning-human-understanding-18",
+    "t-an-enquiry-concerning-human-understanding-19",
+    "t-an-enquiry-concerning-human-understanding-20",
+    "t-an-enquiry-concerning-human-understanding-end-1"
+  ],
+  "addedAt": "2026-12-25T05:32:18.161Z",
+  "cover": {
+    "file": "cover.png",
+    "width": 1600,
+    "height": 2400
+  }
+}

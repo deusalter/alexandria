@@ -47,6 +47,7 @@ kit.registerTheme({
   graph: 'murmuration',
   reading: 'In the Library every book is a note: higher the later it was written, filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
   slots: {
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The score: every book is a note, higher the later it was written and longer the more pages it has. It is filled
     // when you have read it and has a dot in it while you are reading; the swell below it is your notes, and its title is what is sung.

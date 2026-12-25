@@ -28,8 +28,6 @@ export function orderOf(manuscript) {
   while (next < parts.length) out.push({ kind: 'part', n: parts[next].n, title: parts[next++].title || '' });
   return out;
 }
-/** What a manuscript is called until you name it: grey where you name it. */
-export const UNTITLED = 'Untitled';
 export const nn = (n) => String(n).padStart(2, '0');
 // texts: { "<nn>": string }. A chapter's own line endings are remembered by the caller (see endings).
 export function join(order, texts) {

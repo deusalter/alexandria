@@ -1,0 +1,134 @@
+{
+  "id": "w-the-world-as-will-and-idea-vol-1-of-3",
+  "title": "The World as Will and Idea (Vol. 1 of 3)",
+  "short": "The World as Will and Idea (Vol. 1 of 3)",
+  "author": "Arthur Schopenhauer",
+  "authorSort": "Schopenhauer, Arthur",
+  "translator": "Viscount R. B. Haldane Haldane",
+  "year": null,
+  "yearLabel": "",
+  "language": "English",
+  "originalLanguage": "English",
+  "dir": "ltr",
+  "kind": "philosophy",
+  "subjects": [
+    "Philosophy",
+    "Knowledge, Theory of",
+    "Will",
+    "Idea (Philosophy)"
+  ],
+  "tags": [],
+  "collections": [],
+  "motifs": [],
+  "acquired": "2026-12-24",
+  "lastOpened": null,
+  "status": "unread",
+  "progress": 0,
+  "timesRead": 0,
+  "note": "",
+  "edition": "EPUB",
+  "sourceFormat": "epub",
+  "sourceFilename": "world.epub",
+  "sourceHash": "941ea5de431ee29380b814c57c5e62d20ec7f5919b03ad9e6cf1f487f7ddbcbd",
+  "fingerprint": "the world as will and idea vol 1 of 3::arthur schopenhauer",
+  "pages": 692,
+  "format": "hardback",
+  "spineColor": "#522a8b",
+  "heightMm": 210,
+  "spineMm": 42,
+  "rights": "public domain",
+  "quotable": true,
+  "startTextId": "t-the-world-as-will-and-idea-vol-1-of-3-1",
+  "toc": [
+    {
+      "label": "Contents",
+      "textId": "t-the-world-as-will-and-idea-vol-1-of-3-1",
+      "chars": 248,
+      "depth": 0
+    },
+    {
+      "label": "Translators' Preface",
+      "textId": "t-the-world-as-will-and-idea-vol-1-of-3-2",
+      "chars": 1717,
+      "depth": 0
+    },
+    {
+      "label": "Preface To The First Edition",
+      "textId": "t-the-world-as-will-and-idea-vol-1-of-3-3",
+      "chars": 14846,
+      "depth": 0
+    },
+    {
+      "label": "Preface To The Second Edition",
+      "textId": "t-the-world-as-will-and-idea-vol-1-of-3-4",
+      "chars": 26791,
+      "depth": 0
+    },
+    {
+      "label": "First Book. The World As Idea",
+      "depth": 0,
+      "children": [
+        {
+          "label": "First Aspect. The Idea Subordinated To The Principle Of Sufficient Reason: The Object Of Experience And Science",
+          "textId": "t-the-world-as-will-and-idea-vol-1-of-3-5",
+          "chars": 237851,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "Second Book. The World As Will",
+      "textId": "t-the-world-as-will-and-idea-vol-1-of-3-6",
+      "chars": 190018,
+      "depth": 0,
+      "children": [
+        {
+          "label": "First Aspect. The Objectification Of The Will",
+          "textId": "t-the-world-as-will-and-idea-vol-1-of-3-6",
+          "chars": 190018,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "Third Book. The World As Idea",
+      "depth": 0,
+      "children": [
+        {
+          "label": "Second Aspect. The Idea Independent Of The Principle Of Sufficient Reason: The Platonic Idea: The Object Of Art",
+          "textId": "t-the-world-as-will-and-idea-vol-1-of-3-7",
+          "chars": 259385,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "Fourth Book. The World As Will",
+      "depth": 0,
+      "children": [
+        {
+          "label": "Second Aspect. The Assertion And Denial Of The Will To Live, When Self-Consciousness Has Been Attained",
+          "textId": "t-the-world-as-will-and-idea-vol-1-of-3-8",
+          "chars": 375607,
+          "depth": 1
+        }
+      ]
+    }
+  ],
+  "textIds": [
+    "t-the-world-as-will-and-idea-vol-1-of-3-1",
+    "t-the-world-as-will-and-idea-vol-1-of-3-2",
+    "t-the-world-as-will-and-idea-vol-1-of-3-3",
+    "t-the-world-as-will-and-idea-vol-1-of-3-4",
+    "t-the-world-as-will-and-idea-vol-1-of-3-5",
+    "t-the-world-as-will-and-idea-vol-1-of-3-6",
+    "t-the-world-as-will-and-idea-vol-1-of-3-7",
+    "t-the-world-as-will-and-idea-vol-1-of-3-8"
+  ],
+  "addedAt": "2026-12-25T05:32:22.620Z",
+  "cover": {
+    "file": "cover.png",
+    "width": 1600,
+    "height": 2400
+  }
+}

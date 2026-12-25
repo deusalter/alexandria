@@ -257,7 +257,7 @@ html[data-theme=legenda] .column {
 html[data-theme=legenda] .text-head { margin-bottom: 42px; }
 html[data-theme=legenda] .running { margin-bottom: 18px; color: var(--ink-soft); }
 html[data-theme=legenda] .chap { margin-bottom: 8px; color: var(--ink-soft); }
-html[data-theme=legenda] .text-title {
+html[data-theme=legenda] :is(.text-title, .book-title) {
   font-family: var(--f-text);
   font-style: normal;
   font-weight: 400;
@@ -1007,3 +1007,9 @@ html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=legenda] .book :is(.text-title, .book-title), html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
+html[data-theme=legenda] .book p.drop { --initial: 5; }
+html[data-theme=legenda] .book .own-letter ~ p.drop::first-letter { color: transparent; }

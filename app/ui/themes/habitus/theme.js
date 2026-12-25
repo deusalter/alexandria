@@ -377,7 +377,7 @@ function daysAgo(iso, todayIso) {
   return Math.round((t - d) / 864e5);
 }
 
-function workSVG(w, todayIso, size) {
+export function workSVG(w, todayIso, size) {
   const key = ['w', w.id, size, w.annotationCount, w.lastOpened, w.progress, w.timesRead, w.status].join(':');
   if (svgCache.has(key)) return svgCache.get(key);
   const d = daysAgo(w.lastOpened, todayIso);
@@ -420,7 +420,7 @@ function workSVG(w, todayIso, size) {
   return out;
 }
 
-function colonySVG(ms, size) {
+export function colonySVG(ms, size) {
   const key = 'ms:' + ms.id + ':' + size;
   if (svgCache.has(key)) return svgCache.get(key);
   const out = drawColony(ms).svg(size);
@@ -468,6 +468,7 @@ kit.registerTheme({
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.

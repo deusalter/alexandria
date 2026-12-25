@@ -1,0 +1,122 @@
+{
+  "id": "t-the-world-as-will-and-idea-vol-1-of-3-1",
+  "workId": "w-the-world-as-will-and-idea-vol-1-of-3",
+  "n": 1,
+  "title": "Section 1",
+  "short": "Section 1",
+  "matter": "body",
+  "depth": 0,
+  "tocPath": [
+    "Section 1"
+  ],
+  "form": "prose",
+  "words": 44,
+  "chars": 248,
+  "blocks": [
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:1",
+      "n": 1,
+      "kind": "p",
+      "text": "The World As Will And Idea",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:2",
+      "n": 2,
+      "kind": "p",
+      "text": "By",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:3",
+      "n": 3,
+      "kind": "p",
+      "text": "Arthur Schopenhauer",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:4",
+      "n": 4,
+      "kind": "p",
+      "text": "Translated From The German By",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:5",
+      "n": 5,
+      "kind": "p",
+      "text": "R. B. Haldane, M.A.",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:6",
+      "n": 6,
+      "kind": "p",
+      "text": "And",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:7",
+      "n": 7,
+      "kind": "p",
+      "text": "J. Kemp, M.A.",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:8",
+      "n": 8,
+      "kind": "p",
+      "text": "Vol. I.",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:9",
+      "n": 9,
+      "kind": "p",
+      "text": "Containing Four Books.",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:10",
+      "n": 10,
+      "kind": "p",
+      "text": "“Ob nicht Natur zuletzt sich doch ergünde?”—Goethe",
+      "type": "para",
+      "sc": [
+        [
+          44,
+          50
+        ]
+      ]
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:11",
+      "n": 11,
+      "kind": "p",
+      "text": "Seventh Edition",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:12",
+      "n": 12,
+      "kind": "p",
+      "text": "London",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:13",
+      "n": 13,
+      "kind": "p",
+      "text": "Kegan Paul, Trench, Trübner & Co.",
+      "type": "para"
+    },
+    {
+      "id": "t-the-world-as-will-and-idea-vol-1-of-3-1:14",
+      "n": 14,
+      "kind": "p",
+      "text": "1909",
+      "type": "para"
+    }
+  ],
+  "footnotes": []
+}

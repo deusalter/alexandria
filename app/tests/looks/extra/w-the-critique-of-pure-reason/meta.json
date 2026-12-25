@@ -1,0 +1,721 @@
+{
+  "id": "w-the-critique-of-pure-reason",
+  "title": "The Critique of Pure Reason",
+  "short": "The Critique of Pure Reason",
+  "author": "Immanuel Kant",
+  "authorSort": "Kant, Immanuel",
+  "translator": "J. M. D. Meiklejohn",
+  "year": null,
+  "yearLabel": "",
+  "language": "English",
+  "originalLanguage": "English",
+  "dir": "ltr",
+  "kind": "philosophy",
+  "subjects": [
+    "Knowledge, Theory of",
+    "Causation",
+    "Reason",
+    "Philosophy, German"
+  ],
+  "tags": [],
+  "collections": [],
+  "motifs": [],
+  "acquired": "2026-12-24",
+  "lastOpened": null,
+  "status": "unread",
+  "progress": 0,
+  "timesRead": 0,
+  "note": "",
+  "edition": "EPUB",
+  "sourceFormat": "epub",
+  "sourceFilename": "kant.epub",
+  "sourceHash": "635f4059e577c2cd681cb84ec2f837271f3a4bfc370832cc555f617ed8112b94",
+  "fingerprint": "the critique of pure reason::immanuel kant",
+  "pages": 752,
+  "format": "hardback",
+  "spineColor": "#1a3d4c",
+  "heightMm": 207,
+  "spineMm": 45,
+  "rights": "public domain",
+  "quotable": true,
+  "startTextId": "t-the-critique-of-pure-reason-pre-1",
+  "toc": [
+    {
+      "label": "PREFACE TO THE FIRST EDITION 1781",
+      "textId": "t-the-critique-of-pure-reason-pre-1",
+      "chars": 17009,
+      "depth": 0
+    },
+    {
+      "label": "PREFACE TO THE SECOND EDITION 1787",
+      "textId": "t-the-critique-of-pure-reason-pre-2",
+      "chars": 47961,
+      "depth": 0
+    },
+    {
+      "label": "Introduction",
+      "textId": "t-the-critique-of-pure-reason-pre-3",
+      "chars": 2866,
+      "depth": 0,
+      "children": [
+        {
+          "label": "I. Of the difference between Pure and Empirical Knowledge",
+          "textId": "t-the-critique-of-pure-reason-pre-3",
+          "chars": 2866,
+          "depth": 1
+        },
+        {
+          "label": "II. The Human Intellect, even in an Unphilosophical State, is in Possession of Certain Cognitions “à priori”",
+          "textId": "t-the-critique-of-pure-reason-2",
+          "chars": 4520,
+          "depth": 1
+        },
+        {
+          "label": "III. Philosophy stands in need of a Science which shall Determine the Possibility, Principles, and Extent of Human Knowledge “à priori”",
+          "textId": "t-the-critique-of-pure-reason-3",
+          "chars": 5675,
+          "depth": 1
+        },
+        {
+          "label": "IV. Of the Difference Between Analytical and Synthetical Judgements",
+          "textId": "t-the-critique-of-pure-reason-4",
+          "chars": 5611,
+          "depth": 1
+        },
+        {
+          "label": "V. In all Theoretical Sciences of Reason, Synthetical Judgements “à priori” are contained as Principles",
+          "textId": "t-the-critique-of-pure-reason-5",
+          "chars": 6477,
+          "depth": 1
+        },
+        {
+          "label": "VI. The Universal Problem of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-6",
+          "chars": 7664,
+          "depth": 1
+        },
+        {
+          "label": "VII. Idea and Division of a Particular Science, under the Name of a Critique of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-7",
+          "chars": 7640,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "I. TRANSCENDENTAL DOCTRINE OF ELEMENTS",
+      "textId": "t-the-critique-of-pure-reason-1",
+      "chars": 4839,
+      "depth": 0,
+      "children": [
+        {
+          "label": "FIRST PART. TRANSCENDENTAL ÆSTHETIC. § I. Introductory",
+          "textId": "t-the-critique-of-pure-reason-1",
+          "chars": 4839,
+          "depth": 1
+        },
+        {
+          "label": "SECTION I. Of Space. § 2. Metaphysical Exposition of this Conception",
+          "textId": "t-the-critique-of-pure-reason-10",
+          "chars": 4191,
+          "depth": 1
+        },
+        {
+          "label": "§ 3. Transcendental Exposition of the Conception of Space",
+          "textId": "t-the-critique-of-pure-reason-11",
+          "chars": 1946,
+          "depth": 1
+        },
+        {
+          "label": "§ 4. Conclusions from the foregoing Conceptions",
+          "textId": "t-the-critique-of-pure-reason-12",
+          "chars": 5593,
+          "depth": 1
+        },
+        {
+          "label": "SECTION II. Of Time. § 5. Metaphysical Exposition of this Conception",
+          "textId": "t-the-critique-of-pure-reason-13",
+          "chars": 2643,
+          "depth": 1
+        },
+        {
+          "label": "§ 6 Transcendental Exposition of the Conception of Time",
+          "textId": "t-the-critique-of-pure-reason-14",
+          "chars": 1020,
+          "depth": 1
+        },
+        {
+          "label": "§ 7. Conclusions from the above Conceptions",
+          "textId": "t-the-critique-of-pure-reason-15",
+          "chars": 5513,
+          "depth": 1
+        },
+        {
+          "label": "§ 8. Elucidation",
+          "textId": "t-the-critique-of-pure-reason-16",
+          "chars": 7686,
+          "depth": 1
+        },
+        {
+          "label": "§ 9. General Remarks on Transcendental Æsthetic",
+          "textId": "t-the-critique-of-pure-reason-17",
+          "chars": 20695,
+          "depth": 1
+        },
+        {
+          "label": "§ 10. Conclusion of the Transcendental Æsthetic",
+          "textId": "t-the-critique-of-pure-reason-18",
+          "chars": 744,
+          "depth": 1
+        },
+        {
+          "label": "Second Part—TRANSCENDENTAL LOGIC INTRODUCTION. Idea of a Transcendental Logic. I. Of Logic in General",
+          "textId": "t-the-critique-of-pure-reason-19",
+          "chars": 7011,
+          "depth": 1
+        },
+        {
+          "label": "II. Of Transcendental Logic",
+          "textId": "t-the-critique-of-pure-reason-20",
+          "chars": 3234,
+          "depth": 1
+        },
+        {
+          "label": "III. Of the Division of General Logic into Analytic and Dialectic",
+          "textId": "t-the-critique-of-pure-reason-21",
+          "chars": 6063,
+          "depth": 1
+        },
+        {
+          "label": "IV. Of the Division of Transcendental Logic into Transcendental Analytic and Dialectic",
+          "textId": "t-the-critique-of-pure-reason-22",
+          "chars": 2635,
+          "depth": 1
+        },
+        {
+          "label": "FIRST DIVISION. TRANSCENDENTAL LOGIC. TRANSCENDENTAL ANALYTIC. § 1",
+          "textId": "t-the-critique-of-pure-reason-23",
+          "chars": 1706,
+          "depth": 1
+        },
+        {
+          "label": "BOOK I. Analytic of Conceptions. § 2",
+          "textId": "t-the-critique-of-pure-reason-24",
+          "chars": 977,
+          "depth": 1
+        },
+        {
+          "label": "Chapter I. Of the Transcendental Clue to the Discovery of all Pure Conceptions of the Understanding Introductory § 3",
+          "textId": "t-the-critique-of-pure-reason-25",
+          "chars": 1473,
+          "depth": 1
+        },
+        {
+          "label": "Section I. Of the Logical Use of the Understanding in General § 4",
+          "textId": "t-the-critique-of-pure-reason-26",
+          "chars": 3046,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Of the Logical Function of the Understanding in Judgements § 5",
+          "textId": "t-the-critique-of-pure-reason-27",
+          "chars": 9015,
+          "depth": 1
+        },
+        {
+          "label": "Section III. Of the Pure Conceptions of the Understanding, or Categories § 6",
+          "textId": "t-the-critique-of-pure-reason-28",
+          "chars": 18341,
+          "depth": 1
+        },
+        {
+          "label": "Chapter II. Of the Deduction of the Pure Conceptions of the Understanding Section I. Of the Principles of a Transcendental Deduction in general § 9",
+          "textId": "t-the-critique-of-pure-reason-29",
+          "chars": 11653,
+          "depth": 1
+        },
+        {
+          "label": "Transition to the Transcendental Deduction of the Categories § 10",
+          "textId": "t-the-critique-of-pure-reason-30",
+          "chars": 6220,
+          "depth": 1
+        },
+        {
+          "label": "Section II Transcendental Deduction of the pure Conceptions of the Understanding Of the Possibility of a Conjunction of the manifold representations given by Sense § 11",
+          "textId": "t-the-critique-of-pure-reason-31",
+          "chars": 3170,
+          "depth": 1
+        },
+        {
+          "label": "Of the Originally Synthetical Unity of Apperception § 12",
+          "textId": "t-the-critique-of-pure-reason-32",
+          "chars": 5974,
+          "depth": 1
+        },
+        {
+          "label": "The Principle of the Synthetical Unity of Apperception is the highest Principle of all exercise of the Understanding § 13",
+          "textId": "t-the-critique-of-pure-reason-33",
+          "chars": 4640,
+          "depth": 1
+        },
+        {
+          "label": "What Objective Unity of Self-consciousness is § 14",
+          "textId": "t-the-critique-of-pure-reason-34",
+          "chars": 1565,
+          "depth": 1
+        },
+        {
+          "label": "The Logical Form of all Judgements consists in the Objective Unity of Apperception of the Conceptions contained therein § 15",
+          "textId": "t-the-critique-of-pure-reason-35",
+          "chars": 3196,
+          "depth": 1
+        },
+        {
+          "label": "All Sensuous Intuitions are subject to the Categories, as Conditions under which alone the manifold Content of them can be united in one Consciousness § 16",
+          "textId": "t-the-critique-of-pure-reason-36",
+          "chars": 879,
+          "depth": 1
+        },
+        {
+          "label": "Observation § 17",
+          "textId": "t-the-critique-of-pure-reason-37",
+          "chars": 2961,
+          "depth": 1
+        },
+        {
+          "label": "In Cognition, its Application to Objects of Experience is the only legitimate use of the Category § 18",
+          "textId": "t-the-critique-of-pure-reason-38",
+          "chars": 4929,
+          "depth": 1
+        },
+        {
+          "label": "Of the Application of the Categories to Objects of the Senses in general § 20",
+          "textId": "t-the-critique-of-pure-reason-39",
+          "chars": 13305,
+          "depth": 1
+        },
+        {
+          "label": "Transcendental Deduction of the universally possible employment in experience of the Pure Conceptions of the Understanding § 22",
+          "textId": "t-the-critique-of-pure-reason-40",
+          "chars": 8509,
+          "depth": 1
+        },
+        {
+          "label": "Result of this Deduction of the Conceptions of the Understanding § 23",
+          "textId": "t-the-critique-of-pure-reason-41",
+          "chars": 5030,
+          "depth": 1
+        },
+        {
+          "label": "BOOK II. Analytic of Principles",
+          "textId": "t-the-critique-of-pure-reason-42",
+          "chars": 2331,
+          "depth": 1
+        },
+        {
+          "label": "INTRODUCTION. Of the Transcendental Faculty of judgement in General",
+          "textId": "t-the-critique-of-pure-reason-43",
+          "chars": 5735,
+          "depth": 1
+        },
+        {
+          "label": "TRANSCENDENTAL DOCTRINE OF THE FACULTY OF JUDGEMENT OR, ANALYTIC OF PRINCIPLES Chapter I. Of the Schematism at of the Pure Conceptions of the Understanding",
+          "textId": "t-the-critique-of-pure-reason-44",
+          "chars": 15205,
+          "depth": 1
+        },
+        {
+          "label": "Chapter II. System of all Principles of the Pure Understanding",
+          "textId": "t-the-critique-of-pure-reason-45",
+          "chars": 2835,
+          "depth": 1
+        },
+        {
+          "label": "Section I. Of the Supreme Principle of all Analytical Judgements",
+          "textId": "t-the-critique-of-pure-reason-46",
+          "chars": 4523,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Of the Supreme Principle of all Synthetical Judgements",
+          "textId": "t-the-critique-of-pure-reason-47",
+          "chars": 6178,
+          "depth": 1
+        },
+        {
+          "label": "Section III. Systematic Representation of all Synthetical Principles of the Pure Understanding",
+          "textId": "t-the-critique-of-pure-reason-48",
+          "chars": 136218,
+          "depth": 1
+        },
+        {
+          "label": "Chapter III Of the Ground of the Division of all Objects into Phenomena and Noumena",
+          "textId": "t-the-critique-of-pure-reason-49",
+          "chars": 28413,
+          "depth": 1
+        },
+        {
+          "label": "APPENDIX",
+          "textId": "t-the-critique-of-pure-reason-50",
+          "chars": 45462,
+          "depth": 1
+        },
+        {
+          "label": "SECOND DIVISION—TRANSCENDENTAL LOGIC TRANSCENDENTAL DIALECTIC. INTRODUCTION. I. Of Transcendental Illusory Appearance",
+          "textId": "t-the-critique-of-pure-reason-51",
+          "chars": 7581,
+          "depth": 1
+        },
+        {
+          "label": "II. Of Pure Reason as the Seat of Transcendental Illusory Appearance",
+          "textId": "t-the-critique-of-pure-reason-52",
+          "chars": 15363,
+          "depth": 1
+        },
+        {
+          "label": "TRANSCENDENTAL DIALECTIC—BOOK I—OF THE CONCEPTIONS OF PURE REASON",
+          "textId": "t-the-critique-of-pure-reason-53",
+          "chars": 2543,
+          "depth": 1
+        },
+        {
+          "label": "Section I—Of Ideas in General",
+          "textId": "t-the-critique-of-pure-reason-54",
+          "chars": 12502,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Of Transcendental Ideas",
+          "textId": "t-the-critique-of-pure-reason-55",
+          "chars": 16773,
+          "depth": 1
+        },
+        {
+          "label": "Section III. System of Transcendental Ideas",
+          "textId": "t-the-critique-of-pure-reason-56",
+          "chars": 8121,
+          "depth": 1
+        },
+        {
+          "label": "TRANSCENDENTAL DIALECTIC—BOOK II—OF THE DIALECTICAL PROCEDURE OF PURE REASON",
+          "textId": "t-the-critique-of-pure-reason-57",
+          "chars": 3132,
+          "depth": 1
+        },
+        {
+          "label": "Chapter I. Of the Paralogisms of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-58",
+          "chars": 43983,
+          "depth": 1
+        },
+        {
+          "label": "Chapter II. The Antinomy of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-59",
+          "chars": 3714,
+          "depth": 1
+        },
+        {
+          "label": "Section I. System of Cosmological Ideas",
+          "textId": "t-the-critique-of-pure-reason-60",
+          "chars": 16075,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Antithetic of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-61",
+          "chars": 51910,
+          "depth": 1
+        },
+        {
+          "label": "Section III. Of the Interest of Reason in these Self-contradictions",
+          "textId": "t-the-critique-of-pure-reason-62",
+          "chars": 19718,
+          "depth": 1
+        },
+        {
+          "label": "Section IV. Of the necessity imposed upon Pure Reason of presenting a Solution of its Transcendental Problems",
+          "textId": "t-the-critique-of-pure-reason-63",
+          "chars": 12000,
+          "depth": 1
+        },
+        {
+          "label": "Section V. Sceptical Exposition of the Cosmological Problems presented in the four Transcendental Ideas",
+          "textId": "t-the-critique-of-pure-reason-64",
+          "chars": 7295,
+          "depth": 1
+        },
+        {
+          "label": "Section VI. Transcendental Idealism as the Key to the Solution of Pure Cosmological Dialectic",
+          "textId": "t-the-critique-of-pure-reason-65",
+          "chars": 8381,
+          "depth": 1
+        },
+        {
+          "label": "Section VII. Critical Solution of the Cosmological Problem",
+          "textId": "t-the-critique-of-pure-reason-66",
+          "chars": 14397,
+          "depth": 1
+        },
+        {
+          "label": "Section VIII. Regulative Principle of Pure Reason in relation to the Cosmological Ideas",
+          "textId": "t-the-critique-of-pure-reason-8",
+          "chars": 9804,
+          "depth": 1
+        },
+        {
+          "label": "Section IX. Of the Empirical Use of the Regulative Principle of Reason with regard to the Cosmological Ideas",
+          "textId": "t-the-critique-of-pure-reason-9",
+          "chars": 1900,
+          "depth": 1
+        },
+        {
+          "label": "I. Solution of the Cosmological Idea of the Totality of the Composition of Phenomena in the Universe",
+          "textId": "t-the-critique-of-pure-reason-67",
+          "chars": 8245,
+          "depth": 1
+        },
+        {
+          "label": "II. Solution of the Cosmological Idea of the Totality of the Division of a Whole given in Intuition",
+          "textId": "t-the-critique-of-pure-reason-68",
+          "chars": 11163,
+          "depth": 1
+        },
+        {
+          "label": "III. Solution of the Cosmological Idea of the Totality of the Deduction of Cosmical Events from their Causes",
+          "textId": "t-the-critique-of-pure-reason-69",
+          "chars": 36055,
+          "depth": 1
+        },
+        {
+          "label": "IV. Solution of the Cosmological Idea of the Totality of the Dependence of Phenomenal Existences",
+          "textId": "t-the-critique-of-pure-reason-70",
+          "chars": 10885,
+          "depth": 1
+        },
+        {
+          "label": "Chapter III. The Ideal of Pure Reason Section I. Of the Ideal in General",
+          "textId": "t-the-critique-of-pure-reason-71",
+          "chars": 4855,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Of the Transcendental Ideal (Prototypon Trancendentale)",
+          "textId": "t-the-critique-of-pure-reason-72",
+          "chars": 16761,
+          "depth": 1
+        },
+        {
+          "label": "Section III. Of the Arguments employed by Speculative Reason in Proof of the Existence of a Supreme Being",
+          "textId": "t-the-critique-of-pure-reason-73",
+          "chars": 10978,
+          "depth": 1
+        },
+        {
+          "label": "Section IV. Of the Impossibility of an Ontological Proof of the Existence of God",
+          "textId": "t-the-critique-of-pure-reason-74",
+          "chars": 14886,
+          "depth": 1
+        },
+        {
+          "label": "Section V. Of the Impossibility of a Cosmological Proof of the Existence of God",
+          "textId": "t-the-critique-of-pure-reason-75",
+          "chars": 24298,
+          "depth": 1
+        },
+        {
+          "label": "Section VI. Of the Impossibility of a Physico-Theological Proof",
+          "textId": "t-the-critique-of-pure-reason-76",
+          "chars": 14619,
+          "depth": 1
+        },
+        {
+          "label": "Section VII. Critique of all Theology based upon Speculative Principles of Reason",
+          "textId": "t-the-critique-of-pure-reason-77",
+          "chars": 15195,
+          "depth": 1
+        },
+        {
+          "label": "APPENDIX. Of the Regulative Employment of the Ideas of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-78",
+          "chars": 87667,
+          "depth": 1
+        }
+      ]
+    },
+    {
+      "label": "II. Transcendental Doctrine of Method",
+      "textId": "t-the-critique-of-pure-reason-79",
+      "chars": 2372,
+      "depth": 0,
+      "children": [
+        {
+          "label": "Chapter I. The Discipline of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-80",
+          "chars": 5306,
+          "depth": 1
+        },
+        {
+          "label": "Section I. The Discipline of Pure Reason in the Sphere of Dogmatism",
+          "textId": "t-the-critique-of-pure-reason-81",
+          "chars": 37164,
+          "depth": 1
+        },
+        {
+          "label": "Section II. The Discipline of Pure Reason in Polemics",
+          "textId": "t-the-critique-of-pure-reason-82",
+          "chars": 42800,
+          "depth": 1
+        },
+        {
+          "label": "Section III. The Discipline of Pure Reason in Hypothesis",
+          "textId": "t-the-critique-of-pure-reason-83",
+          "chars": 17572,
+          "depth": 1
+        },
+        {
+          "label": "Section IV. The Discipline of Pure Reason in Relation to Proofs",
+          "textId": "t-the-critique-of-pure-reason-84",
+          "chars": 17324,
+          "depth": 1
+        },
+        {
+          "label": "Chapter II. The Canon of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-85",
+          "chars": 2873,
+          "depth": 1
+        },
+        {
+          "label": "Section I. Of the Ultimate End of the Pure Use of Reason",
+          "textId": "t-the-critique-of-pure-reason-86",
+          "chars": 8959,
+          "depth": 1
+        },
+        {
+          "label": "Section II. Of the Ideal of the Summum Bonum as a Determining Ground of the Ultimate End of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-87",
+          "chars": 21515,
+          "depth": 1
+        },
+        {
+          "label": "Section III. Of Opinion, Knowledge, and Belief",
+          "textId": "t-the-critique-of-pure-reason-88",
+          "chars": 15929,
+          "depth": 1
+        },
+        {
+          "label": "Chapter III. The Architectonic of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-89",
+          "chars": 27629,
+          "depth": 1
+        },
+        {
+          "label": "Chapter IV. The History of Pure Reason",
+          "textId": "t-the-critique-of-pure-reason-90",
+          "chars": 6254,
+          "depth": 1
+        }
+      ]
+    }
+  ],
+  "textIds": [
+    "t-the-critique-of-pure-reason-pre-1",
+    "t-the-critique-of-pure-reason-pre-2",
+    "t-the-critique-of-pure-reason-pre-3",
+    "t-the-critique-of-pure-reason-2",
+    "t-the-critique-of-pure-reason-3",
+    "t-the-critique-of-pure-reason-4",
+    "t-the-critique-of-pure-reason-5",
+    "t-the-critique-of-pure-reason-6",
+    "t-the-critique-of-pure-reason-7",
+    "t-the-critique-of-pure-reason-1",
+    "t-the-critique-of-pure-reason-10",
+    "t-the-critique-of-pure-reason-11",
+    "t-the-critique-of-pure-reason-12",
+    "t-the-critique-of-pure-reason-13",
+    "t-the-critique-of-pure-reason-14",
+    "t-the-critique-of-pure-reason-15",
+    "t-the-critique-of-pure-reason-16",
+    "t-the-critique-of-pure-reason-17",
+    "t-the-critique-of-pure-reason-18",
+    "t-the-critique-of-pure-reason-19",
+    "t-the-critique-of-pure-reason-20",
+    "t-the-critique-of-pure-reason-21",
+    "t-the-critique-of-pure-reason-22",
+    "t-the-critique-of-pure-reason-23",
+    "t-the-critique-of-pure-reason-24",
+    "t-the-critique-of-pure-reason-25",
+    "t-the-critique-of-pure-reason-26",
+    "t-the-critique-of-pure-reason-27",
+    "t-the-critique-of-pure-reason-28",
+    "t-the-critique-of-pure-reason-29",
+    "t-the-critique-of-pure-reason-30",
+    "t-the-critique-of-pure-reason-31",
+    "t-the-critique-of-pure-reason-32",
+    "t-the-critique-of-pure-reason-33",
+    "t-the-critique-of-pure-reason-34",
+    "t-the-critique-of-pure-reason-35",
+    "t-the-critique-of-pure-reason-36",
+    "t-the-critique-of-pure-reason-37",
+    "t-the-critique-of-pure-reason-38",
+    "t-the-critique-of-pure-reason-39",
+    "t-the-critique-of-pure-reason-40",
+    "t-the-critique-of-pure-reason-41",
+    "t-the-critique-of-pure-reason-42",
+    "t-the-critique-of-pure-reason-43",
+    "t-the-critique-of-pure-reason-44",
+    "t-the-critique-of-pure-reason-45",
+    "t-the-critique-of-pure-reason-46",
+    "t-the-critique-of-pure-reason-47",
+    "t-the-critique-of-pure-reason-48",
+    "t-the-critique-of-pure-reason-49",
+    "t-the-critique-of-pure-reason-50",
+    "t-the-critique-of-pure-reason-51",
+    "t-the-critique-of-pure-reason-52",
+    "t-the-critique-of-pure-reason-53",
+    "t-the-critique-of-pure-reason-54",
+    "t-the-critique-of-pure-reason-55",
+    "t-the-critique-of-pure-reason-56",
+    "t-the-critique-of-pure-reason-57",
+    "t-the-critique-of-pure-reason-58",
+    "t-the-critique-of-pure-reason-59",
+    "t-the-critique-of-pure-reason-60",
+    "t-the-critique-of-pure-reason-61",
+    "t-the-critique-of-pure-reason-62",
+    "t-the-critique-of-pure-reason-63",
+    "t-the-critique-of-pure-reason-64",
+    "t-the-critique-of-pure-reason-65",
+    "t-the-critique-of-pure-reason-66",
+    "t-the-critique-of-pure-reason-8",
+    "t-the-critique-of-pure-reason-9",
+    "t-the-critique-of-pure-reason-67",
+    "t-the-critique-of-pure-reason-68",
+    "t-the-critique-of-pure-reason-69",
+    "t-the-critique-of-pure-reason-70",
+    "t-the-critique-of-pure-reason-71",
+    "t-the-critique-of-pure-reason-72",
+    "t-the-critique-of-pure-reason-73",
+    "t-the-critique-of-pure-reason-74",
+    "t-the-critique-of-pure-reason-75",
+    "t-the-critique-of-pure-reason-76",
+    "t-the-critique-of-pure-reason-77",
+    "t-the-critique-of-pure-reason-78",
+    "t-the-critique-of-pure-reason-79",
+    "t-the-critique-of-pure-reason-80",
+    "t-the-critique-of-pure-reason-81",
+    "t-the-critique-of-pure-reason-82",
+    "t-the-critique-of-pure-reason-83",
+    "t-the-critique-of-pure-reason-84",
+    "t-the-critique-of-pure-reason-85",
+    "t-the-critique-of-pure-reason-86",
+    "t-the-critique-of-pure-reason-87",
+    "t-the-critique-of-pure-reason-88",
+    "t-the-critique-of-pure-reason-89",
+    "t-the-critique-of-pure-reason-90"
+  ],
+  "addedAt": "2026-12-25T05:52:11.592Z",
+  "cover": {
+    "file": "cover.jpg",
+    "width": 500,
+    "height": 700
+  }
+}

@@ -8,7 +8,7 @@ import { h, lead } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
-import { agentGloss, answersFor, drawFurniture, said } from '../page.js';
+import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
 import { announce, emptyState, toast } from '../pieces.js';
 import { readOn } from '../read.js';
 import { go, lastText } from '../router.js';
@@ -101,6 +101,7 @@ const context = shell => ({
   foldLeft: () => hand.layout.glosses === 'folded',
   asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
+  opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },

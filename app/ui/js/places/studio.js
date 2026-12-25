@@ -8,7 +8,7 @@ import { announce } from '../pieces.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
-import { agentGloss, answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture, drawOpeningAt } from '../page.js';
 import { go } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -84,6 +84,7 @@ const context = shell => ({
   aim: id => (hand.layout.laid.aim?.manuscript === id ? hand.layout.laid.aim : null),
   aimed: id => hand.userSuperseded('draft.aim', null, { noRender: true, of: p => p.manuscript === id }),
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
+  opens: (P, what) => { if (state.route.surface === 'studio') drawOpeningAt(P, what); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),

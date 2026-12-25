@@ -271,7 +271,7 @@ html[data-theme=glossa] .chap {
   color: var(--ink-soft);
   letter-spacing: .2em;
 }
-html[data-theme=glossa] .text-title {
+html[data-theme=glossa] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-weight: 300;
   font-style: normal;
@@ -1083,3 +1083,12 @@ html[data-theme=glossa] { --f-sc: "Source Serif 4", serif; }
 
 /* People: no columns, so no rules between them */
 html[data-theme=glossa] .writing-page.names .gl-furn-svg { display: none; }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=glossa] { --title-face: .57; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=glossa] .book :is(.text-title, .book-title), html[data-theme=glossa] .writing-page .cm-content .ed-opening { line-height: 1; text-align: center; }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening { font-style: normal; font-weight: 300; }
+html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2.4); }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }
+html[data-theme=glossa] .book p.drop { --initial: 5; }
+html[data-theme=glossa] .book p.drop::first-letter { color: var(--accent); font-weight: 300; }

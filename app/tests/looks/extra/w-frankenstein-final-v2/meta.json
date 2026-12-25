@@ -1,0 +1,76 @@
+{
+  "id": "w-frankenstein-final-v2",
+  "title": "frankenstein_final_v2",
+  "short": "frankenstein_final_v2",
+  "author": "Mary Shelley",
+  "authorSort": "Shelley, Mary",
+  "year": null,
+  "yearLabel": "",
+  "language": "English",
+  "originalLanguage": "English",
+  "dir": "ltr",
+  "kind": "novel",
+  "subjects": [],
+  "tags": [],
+  "collections": [],
+  "motifs": [],
+  "acquired": "2026-12-24",
+  "lastOpened": null,
+  "status": "unread",
+  "progress": 0,
+  "timesRead": 0,
+  "note": "",
+  "edition": "EPUB",
+  "sourceFormat": "epub",
+  "sourceFilename": "bad.epub",
+  "sourceHash": "3dda9f578eaa816a6cf10872ad4121ce0de242e0ba3c50bca7082466b2d784be",
+  "fingerprint": "frankenstein final v2::mary shelley",
+  "pages": 37,
+  "format": "slim paperback",
+  "spineColor": "#465446",
+  "heightMm": 200,
+  "spineMm": 8,
+  "rights": "public domain",
+  "quotable": true,
+  "startTextId": "t-frankenstein-final-v2-1",
+  "toc": [
+    {
+      "label": "Start",
+      "textId": "t-frankenstein-final-v2-1",
+      "chars": 69,
+      "depth": 0
+    },
+    {
+      "label": "CHAPTER ONE",
+      "textId": "t-frankenstein-final-v2-2",
+      "chars": 11842,
+      "depth": 0
+    },
+    {
+      "label": "In Which Victor Goes To The University Of Ingolstadt",
+      "textId": "t-frankenstein-final-v2-3",
+      "chars": 10009,
+      "depth": 0
+    },
+    {
+      "label": "Section 3",
+      "textId": "t-frankenstein-final-v2-4",
+      "chars": 13654,
+      "depth": 0
+    },
+    {
+      "label": "The Company's Offices",
+      "textId": "t-frankenstein-final-v2-5",
+      "chars": 21567,
+      "depth": 0
+    }
+  ],
+  "textIds": [
+    "t-frankenstein-final-v2-1",
+    "t-frankenstein-final-v2-2",
+    "t-frankenstein-final-v2-3",
+    "t-frankenstein-final-v2-4",
+    "t-frankenstein-final-v2-5"
+  ],
+  "addedAt": "2026-12-25T04:17:06.804Z"
+}

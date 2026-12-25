@@ -8,38 +8,49 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
   font-kerning: normal; font-variant-ligatures: common-ligatures; text-rendering: optimizeLegibility; hanging-punctuation: none; }
 
 /* The opening: arrive, then read. */
-.book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * 5); text-align: var(--opening, start); }
+.book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * var(--title-air, 5)); text-align: var(--opening, start); }
 .book .text-head .chap { display: block; margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-soft); }
-html[data-theme] .book .text-title { font-size: var(--t-7); line-height: 1.02; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
-html[data-theme] .book .text-title.long { font-size: calc(48 * var(--u, 1px)); line-height: 1.08; }
-html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: var(--l-6); }
+/* A title fills the width of the page, however long it is (--fit: set.js), between what the theme finds too small and too large. */
+@media (max-height: 720px) { html { --title-low: 14vh; } }   /* in a low window a name of two lines still leaves room for the first words */
+html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
+:is(.text-title, .book-title) .one { white-space: nowrap; }   /* no line of a title begins with a dash, or breaks at a hyphen (together, in script.js) */
+.book .text-head { position: relative; } .book .column { isolation: isolate; }
+/* What the theme draws behind it. It takes no room, is no word of the book, and is never in the way. */
+@media (forced-colors: active) { .opens, .ed-opens { display: none; } }
+.opens { position: absolute; inset: 0 0 auto; height: 0; z-index: -1; pointer-events: none; user-select: none; } .opens > * { position: absolute; }
+.book.scrolled, .ed-opens { overflow-x: clip; }   /* what is drawn beside a title ends where the page ends */
 /* Capitals stand apart from one another, and smaller: set as close as small letters they are a wall. */
-:is(.text-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book .text-title.capitals { font-size: calc(50 * var(--u, 1px)); line-height: 1.14; letter-spacing: .055em; margin-inline-end: -.055em; }
-html[data-theme] .book .text-title.capitals.long { font-size: calc(38 * var(--u, 1px)); line-height: 1.2; } html[data-theme] .book .text-title.capitals.longer { font-size: calc(31 * var(--u, 1px)); line-height: 1.26; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
+:is(.text-title, .book-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book :is(.text-title, .book-title).capitals { font-size: clamp(calc(30 * var(--u, 1px)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46) * .88), min(var(--title-most, calc(132 * var(--u, 1px))) * .7, var(--title-low, 100vh))); line-height: 1.02; letter-spacing: .045em; margin-inline-end: -.045em; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
+/* The first page of a book: who wrote it, its name, and under that the chapter, smaller. */
+.book .book-rest { margin-top: calc(14 * var(--u, 1px)); font-family: var(--f-text); font-size: var(--t-5); line-height: 1.2; font-style: italic; color: var(--ink-soft); text-wrap: balance; }
+html[data-theme] .book .book-title ~ :is(.chap, .text-title) { margin-top: calc(var(--line) * 2.2); } html[data-theme] .book .book-title ~ .chap ~ .text-title { margin-top: 0; }
+html[data-theme] .book .book-title ~ .text-title { font-size: clamp(calc(24 * var(--u, 1px)), calc(var(--measure) * var(--fit, .1) / var(--title-face, .46) * .6), calc(42 * var(--u, 1px))); line-height: 1.12; }
 
 /* Prose: even lines, words broken where the language allows, no lonely last word. */
 .book .blk { margin: 0; text-indent: var(--indent, 1.35em); text-align: justify; text-align-last: start; text-wrap: wrap; overflow-wrap: break-word; widows: 2; orphans: 2; }
 .book:not(.ragged) :is(p.blk, .blk-quote) { word-spacing: var(--close, 0em); }   /* flow.js: a full line sets the words apart again */
 /* A chapter that runs from right to left turns the column, and a paragraph in another script itself; what stands beside keeps its side. Joined letters are not spaced, nor slanted by the computer. */
-.book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl), html .book p.first:dir(rtl)::first-line { letter-spacing: 0 !important; }
-html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book .text-title:dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
+.book[dir=rtl] { direction: ltr; } .book[dir=rtl] .column { direction: rtl; } .book :is(.blk, .text-head, .fnote):dir(rtl) { font-synthesis: none; } html .book :is(.blk, .text-head, .fnote):dir(rtl), html .book :is(.blk, .text-head, .fnote) :dir(rtl) { letter-spacing: 0 !important; }
+html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px); text-align: left; } html[data-theme] .book :is(.text-title, .book-title):dir(rtl), html[data-theme] .book .blk-h:dir(rtl) { font-family: var(--f-text); font-style: normal; line-height: 1.4; } .book .nt:dir(rtl) { width: fit-content; }
 .book.ragged .blk { text-align: start; text-wrap: pretty; }
 .book .text-head + .blk, .book .first, .book .blk-h + .blk, .book .break + .blk, .book .plate + .blk, .book .table + .blk { text-indent: 0; }
 .book .quoted { text-indent: calc(var(--indent, 1.35em) - var(--hang, .34em)); } .book .one { --hang: .2em; }
 .book .first.quoted, .book .break + .quoted { text-indent: calc(0em - var(--hang, .34em)); }
 .book .dash { white-space: nowrap; }
-.book .says { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; line-height: 0; }   /* from another face, and yet every line as high as the next */
+.book :is(.says, .cried) { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; letter-spacing: .06em; word-spacing: calc(var(--close, 0em) - .06em); line-height: 0; }   /* from another face, and yet every line as high as the next; between two words the room between letters is there twice */
 .book .sc, .book .speaker { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .035em; line-height: 0; }
-.book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: all-small-caps; line-height: 0; }
-.book p.first::first-line { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: calc(.03em + var(--open-by, 0em)); }   /* --open-by: flow.js lets the letters out or in until the line is full */
-.book.spread p.drop { orphans: 3; }   /* no page ends beside the large letter */
-.book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: 3; margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
+.book .led { font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .04em; line-height: 0; } .book .led.caps { font-variant-caps: all-small-caps; }
+.book.turned p.drop { orphans: 3; }   /* no page ends beside the large letter */
+.book p.drop::first-letter { font-family: var(--f-display); font-style: normal; font-weight: 400; font-variant-caps: normal; font-size-adjust: none; initial-letter: var(--initial, 3); margin-inline-end: .24em; color: var(--accent); letter-spacing: 0; }
 
 .book .blk-h { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: var(--t-5); line-height: calc(var(--line) * 1.1); text-align: start; text-indent: 0; margin: calc(var(--line) * 1.6) 0 calc(var(--line) * .4); break-after: avoid; }
-.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } :is(.pp-t, .read-name).capitals { font-size: .9em; }
+.book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } .pp-t.capitals { font-size: .9em; }
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
-.book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
+.book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); } .book:not(.verse) .stanza { padding-inline-start: var(--within, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; } .book p.blk + .stanza { margin-top: var(--line); }
+.book.index .stanza { margin-bottom: 0; } .book.index .stanza.letter { margin-top: var(--line); }
+/* A long one goes on over the turn, with three of its lines at least on either side: whole, it would leave the page before it empty. */
+.book .stanza:has(> .line:nth-child(12 of .line)) { break-inside: auto; } .book .stanza > .line { break-inside: avoid-column; } .book .stanza > .line:nth-child(-n+2 of .line) { break-after: avoid-column; } .book .stanza > .line:nth-last-child(-n+2 of .line) { break-before: avoid-column; }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
@@ -48,8 +59,9 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: var(--indent, 1.35em); }
 .book .dateline, .book .signature { text-align: end; text-align-last: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
 /* EB Garamond has a German f and a Latin u and v of its own, without small capitals: here they keep the common form. */
-.book :is(.sc, .speaker, .dateline, .signature):is(:lang(de), :lang(la)), .book p.first:is(:lang(de), :lang(la))::first-line { font-feature-settings: "locl" 0; }
+.book :is(.sc, .led, .speaker, .dateline, .signature):is(:lang(de), :lang(la)) { font-feature-settings: "locl" 0; }
 .book .salutation { text-align: start; }
+.book p:is(.address, .dateline, .salutation, .signature) { text-indent: 0; break-after: avoid; } .book p.dateline { margin-bottom: var(--line); } .book p.signature { break-before: avoid; break-after: auto; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
 .book .break.bare::after { content: var(--break, "⁂"); font-family: var(--f-text); font-size: 1.05em; line-height: 1; }
 .book .plate { --pic-h: 78vh; text-indent: 0; margin: var(--line) 0; text-align: center; text-align-last: center; break-inside: avoid; }
@@ -113,7 +125,6 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 /* No room for margins: they are there without width, at the edges of the text, so that a theme lays its paper under the text. */
 :is(.book, .writing-page).narrow .margin { width: 0; overflow: hidden; visibility: hidden; } .narrow .margin > :is(:focus-within, .held) { visibility: visible; } /* on its way out of the margin: the keyboard stays in it */ :is(.book, .writing-page).narrow .tethers { display: none; }
 html .book.narrow .reading-body { grid-template-columns: 0 minmax(0, var(--open-w)) 0; column-gap: 30px; }
-.book .under { scroll-margin-block: calc(var(--line) * 2); }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
@@ -135,7 +146,9 @@ html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .boo
 .book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
 .book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
-.book.turned .text-head { padding-top: calc(var(--line) * (3 + var(--sink, 0))); }   /* --sink: so many lines lower, that it ends level with the page facing it (flow.js) */
+.book.turned .text-head { padding-top: calc(min(var(--line) * 3, var(--page-h) * .16) + var(--line) * var(--sink, 0)); --title-low: calc(var(--page-h) * .19); }   /* --sink: so many lines lower, or higher, that it ends level with the page facing it (flow.js) */
+/* On a low page the name leaves room for the first words. */
+@media (max-height: 560px) { html[data-theme] .book.turned .text-head { --title-low: calc(34 * var(--u, 1px)); margin-bottom: var(--line); } html[data-theme] .book.turned p.drop { --initial: 3; } }
 /* It reaches a little to the left, or it would cut off the numbers that stand there. */
 .book.turned .margin.right.brim { position: relative; left: calc(-22px * var(--ax-scale, 1)); margin-right: calc(-22px * var(--ax-scale, 1)); } .book.turned .margin.right.brim > * { left: 22px; }
 .book.turned .first.quoted, .book.turned .break + .quoted { text-indent: 0; } .book.turned .stanza .line.quoted { text-indent: -2.4em; } .book.turned.verse .stanza .line.quoted { text-indent: calc(-2.4em - min(var(--hang, .34em), var(--verse, 0px))); }   /* a hanging quotation mark would be cut at the edge */
@@ -166,9 +179,9 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-foot button[aria-pressed=true] { color: var(--p-you); }
 .read-foot .middle { min-width: 0; display: grid; justify-items: center; } .read-foot .middle > * { grid-area: 1 / 1; }
 .read-place { font-family: var(--f-text); font-size: var(--t-2); line-height: var(--l-2); font-variant-numeric: oldstyle-nums; color: var(--ground-soft); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.read-name { unicode-bidi: isolate; font-style: italic; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
+.read-name { unicode-bidi: isolate; font-style: italic; } .read-name.capitals { font-family: var(--f-sc, var(--f-text)); font-style: normal; font-variant-caps: all-small-caps; } .read-name + .read-n { margin-inline-start: var(--s-3); } .read-place, .read-status { transition: opacity var(--m-1, 120ms); }
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
-.read-foot.saying.tall { z-index: 24; } .read-foot.saying.tall .read-status { position: absolute; grid-area: auto; inset: auto 0 100% 0; justify-content: center; text-align: center; white-space: normal; padding: var(--s-1) var(--edge, 52px); background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
+.read-foot.saying.tall { z-index: 24; } .read-foot.tall .read-status { position: absolute; inset: auto 0 100% 0; justify-content: center; white-space: normal; padding: var(--s-1) 0; background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
 .reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .55; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
@@ -295,7 +308,7 @@ html[data-light=day] .orig-page { mix-blend-mode: multiply; } html[data-light=ni
 .scan > .read-foot .acts > :not(.ocr-foot), .scan > .read-foot .acts.far, .scan > .read-foot .middle, .scan > .read-foot .read-place, .scan > .ribbon { display: none; }
 .scan > .read-foot.saying .middle { display: grid; }
 html[data-theme] .scan .text-title { font-size: calc(var(--t-5) * .84); line-height: 1.12; overflow-wrap: anywhere; } .scan .text-head { padding-top: calc(var(--line) * 2); margin-bottom: var(--line); }
-.scan .pn { display: none; } html[data-theme] .scan p.blk { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; text-align: start; margin-bottom: var(--line); } .scan p.first::first-line { font: inherit; font-variant-caps: normal; letter-spacing: 0; }
+.scan .pn { display: none; } html[data-theme] .scan p.blk { font-size: var(--t-3); line-height: var(--l-3); font-style: italic; text-align: start; margin-bottom: var(--line); } .scan .led { font: inherit; font-variant-caps: normal; letter-spacing: 0; }
 .scan .scanned button[aria-current] { color: var(--ink); text-decoration: underline 2px var(--accent); text-underline-offset: 7px; }
 
 /* The setting of the type, on one line. */

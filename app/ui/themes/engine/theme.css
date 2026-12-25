@@ -284,7 +284,7 @@ html[data-theme=engine] .chap {
   letter-spacing: .16em;
   margin-bottom: 8px;
 }
-html[data-theme=engine] .text-title {
+html[data-theme=engine] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-style: italic;
   font-weight: 400;
@@ -1028,3 +1028,8 @@ html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
 /* People: one plate as wide as the lines on it, without the wheel */
 html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
 html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=engine] { --title-face: .5; --title-most: calc(140 * var(--u, 1px)); --title-air: 7; }
+html[data-theme=engine] .book p.drop { --initial: 5; }
+html[data-theme=engine] .book p.drop::first-letter { color: var(--accent); margin-inline-end: .3em; }

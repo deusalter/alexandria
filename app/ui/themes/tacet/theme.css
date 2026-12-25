@@ -275,7 +275,7 @@ html[data-theme=tacet] .chap {
   color: var(--ink-soft);
 }
 
-html[data-theme=tacet] .text-title {
+html[data-theme=tacet] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-style: italic;
   font-weight: 400;
@@ -1043,3 +1043,8 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=tacet] { --title-face: .52; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=tacet] .book p.drop { --initial: 5; }
+html[data-theme=tacet] .book p.drop::first-letter { color: var(--accent); }

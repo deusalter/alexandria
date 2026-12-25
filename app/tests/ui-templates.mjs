@@ -377,6 +377,7 @@ try {
     fs.mkdirSync(ms, { recursive: true });
     for (const [file, words] of [['01-low.md', ''], ['02-ebb.md', 'The water went.'], ['03-neap.md', '']]) fs.writeFileSync(path.join(ms, file), words);
     fs.writeFileSync(path.join(ms, 'manuscript.json'), JSON.stringify({ id: 'ms-tide', title: 'Tide', kind: 'novel', parts: [], chapters: ['Low', 'Ebb', 'Neap'].map((title, i) => ({ id: 'ms-tide/0' + (i + 1), n: i + 1, title, file: `0${i + 1}-${title.toLowerCase()}.md` })) }));
+    await page.setViewportSize({ width: 1280, height: 1080 });   // two names, large as they are, and the words under the second
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#studio/ms-tide/01`).then(() => page.reload());
     const names = page.locator('.writing-page .cm-content .tp-names'), stands = () => page.evaluate(() => { const n = getSelection().anchorNode; return (n.nodeType === 1 ? n : n.parentElement).closest('.cm-line')?.textContent ?? null; });
     const writing = () => page.evaluate(() => document.activeElement.classList.contains('cm-content'));
@@ -440,6 +441,7 @@ try {
     await until(() => chapter('03') === 'o', 'the names became text: ' + JSON.stringify(chapter('03')));
   });
 
+  await page.setViewportSize({ width: 1280, height: 800 });
   await runner.check('an empty note on a book shows the book templates only once you are in it', async () => {
     const { work } = await importEpubApi(srv.baseUrl, createSampleEpub());
     fs.mkdirSync(path.join(tpl, 'book'), { recursive: true });

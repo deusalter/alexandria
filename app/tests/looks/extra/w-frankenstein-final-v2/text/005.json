@@ -1,0 +1,2441 @@
+{
+  "id": "t-frankenstein-final-v2-5",
+  "workId": "w-frankenstein-final-v2",
+  "n": 5,
+  "title": "The Company's Offices",
+  "short": "Chapter 4",
+  "label": "Chapter 4",
+  "matter": "body",
+  "depth": 0,
+  "tocPath": [
+    "The Company's Offices"
+  ],
+  "form": "prose",
+  "words": 3925,
+  "chars": 21567,
+  "blocks": [
+    {
+      "id": "t-frankenstein-final-v2-5:1",
+      "n": 1,
+      "kind": "p",
+      "text": "\"One evening as I was lying flat on the deck of my steamboat, I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:2",
+      "n": 2,
+      "kind": "p",
+      "text": "heard voices approaching--and there were the nephew and the uncle",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:3",
+      "n": 3,
+      "kind": "p",
+      "text": "strolling along the bank. I laid my head on my arm again, and had",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:4",
+      "n": 4,
+      "kind": "p",
+      "text": "nearly lost myself in a doze, when somebody said in my ear, as it",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:5",
+      "n": 5,
+      "kind": "p",
+      "text": "were: 'I am as harmless as a little child, but I don't like to be",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:6",
+      "n": 6,
+      "kind": "p",
+      "text": "dictated to. Am I the manager--or am I not? I was ordered to send",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:7",
+      "n": 7,
+      "kind": "p",
+      "text": "him there. It's incredible.' ... I became aware that the two were",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:8",
+      "n": 8,
+      "kind": "p",
+      "text": "standing on the shore alongside the forepart of the steamboat,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:9",
+      "n": 9,
+      "kind": "p",
+      "text": "just below my head. I did not move; it did not occur to me to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:10",
+      "n": 10,
+      "kind": "p",
+      "text": "move: I was sleepy. 'It is unpleasant,' grunted the uncle. 'He has",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:11",
+      "n": 11,
+      "kind": "p",
+      "text": "asked the Administration to be sent there,' said the other, 'with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:12",
+      "n": 12,
+      "kind": "p",
+      "text": "the idea of showing what he could do; and I was instructed",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:13",
+      "n": 13,
+      "kind": "p",
+      "text": "accordingly. Look at the influence that man must have. Is it not",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:14",
+      "n": 14,
+      "kind": "p",
+      "text": "frightful?' They both agreed it was frightful, then made several",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:15",
+      "n": 15,
+      "kind": "p",
+      "text": "bizarre remarks: 'Make rain and fine weather--one man--the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:16",
+      "n": 16,
+      "kind": "p",
+      "text": "Council--by the nose'--bits of absurd sentences that got the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:17",
+      "n": 17,
+      "kind": "p",
+      "text": "better of my drowsiness, so that I had pretty near the whole of my",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:18",
+      "n": 18,
+      "kind": "p",
+      "text": "wits about me when the uncle said, 'The climate may do away with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:19",
+      "n": 19,
+      "kind": "p",
+      "text": "this difficulty for you. Is he alone there?' 'Yes,' answered the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:20",
+      "n": 20,
+      "kind": "p",
+      "text": "manager; 'he sent his assistant down the river with a note to me",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:21",
+      "n": 21,
+      "kind": "p",
+      "text": "in these terms: \"Clear this poor devil out of the country, and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:22",
+      "n": 22,
+      "kind": "p",
+      "text": "don't bother sending more of that sort. I had rather be alone than",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:23",
+      "n": 23,
+      "kind": "p",
+      "text": "have the kind of men you can dispose of with me.\" It was more than",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:24",
+      "n": 24,
+      "kind": "p",
+      "text": "a year ago. Can you imagine such impudence!' 'Anything since",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:25",
+      "n": 25,
+      "kind": "p",
+      "text": "then?' asked the other hoarsely. 'Ivory,' jerked the nephew; 'lots",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:26",
+      "n": 26,
+      "kind": "p",
+      "text": "of it--prime sort--lots--most annoying, from him.' 'And with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:27",
+      "n": 27,
+      "kind": "p",
+      "text": "that?' questioned the heavy rumble. 'Invoice,' was the reply fired",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:28",
+      "n": 28,
+      "kind": "p",
+      "text": "out, so to speak. Then silence. They had been talking about Kurtz.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:29",
+      "n": 29,
+      "kind": "p",
+      "text": "\"I was broad awake by this time, but, lying perfectly at ease,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:30",
+      "n": 30,
+      "kind": "p",
+      "text": "remained still, having no inducement to change my position. 'How",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:31",
+      "n": 31,
+      "kind": "p",
+      "text": "did that ivory come all this way?' growled the elder man, who",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:32",
+      "n": 32,
+      "kind": "p",
+      "text": "seemed very vexed. The other explained that it had come with a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:33",
+      "n": 33,
+      "kind": "p",
+      "text": "fleet of canoes in charge of an English half-caste clerk Kurtz had",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:34",
+      "n": 34,
+      "kind": "p",
+      "text": "with him; that Kurtz had apparently intended to return himself,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:35",
+      "n": 35,
+      "kind": "p",
+      "text": "the station being by that time bare of goods and stores, but after",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:36",
+      "n": 36,
+      "kind": "p",
+      "text": "coming three hundred miles, had suddenly decided to go back, which",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:37",
+      "n": 37,
+      "kind": "p",
+      "text": "he started to do alone in a small dugout with four paddlers,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:38",
+      "n": 38,
+      "kind": "p",
+      "text": "leaving the half-caste to continue down the river with the ivory.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:39",
+      "n": 39,
+      "kind": "p",
+      "text": "The two fellows there seemed astounded at anybody attempting such",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:40",
+      "n": 40,
+      "kind": "p",
+      "text": "a thing. They were at a loss for an adequate motive. As to me, I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:41",
+      "n": 41,
+      "kind": "p",
+      "text": "seemed to see Kurtz for the first time. It was a distinct glimpse:",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:42",
+      "n": 42,
+      "kind": "p",
+      "text": "the dugout, four paddling savages, and the lone white man turning",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:43",
+      "n": 43,
+      "kind": "p",
+      "text": "his back suddenly on the headquarters, on relief, on thoughts of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:44",
+      "n": 44,
+      "kind": "p",
+      "text": "home--perhaps; setting his face towards the depths of the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:45",
+      "n": 45,
+      "kind": "p",
+      "text": "wilderness, towards his empty and desolate station. I did not know",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:46",
+      "n": 46,
+      "kind": "p",
+      "text": "the motive. Perhaps he was just simply a fine fellow who stuck to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:47",
+      "n": 47,
+      "kind": "p",
+      "text": "his work for its own sake. His name, you understand, had not been",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:48",
+      "n": 48,
+      "kind": "p",
+      "text": "pronounced once. He was 'that man.' The half-caste, who, as far as",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:49",
+      "n": 49,
+      "kind": "p",
+      "text": "I could see, had conducted a difficult trip with great prudence",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:50",
+      "n": 50,
+      "kind": "p",
+      "text": "and pluck, was invariably alluded to as 'that scoundrel.' The",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:51",
+      "n": 51,
+      "kind": "p",
+      "text": "'scoundrel' had reported that the 'man' had been very ill--had",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:52",
+      "n": 52,
+      "kind": "p",
+      "text": "recovered imperfectly.... The two below me moved away then a few",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:53",
+      "n": 53,
+      "kind": "p",
+      "text": "paces, and strolled back and forth at some little distance. I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:54",
+      "n": 54,
+      "kind": "p",
+      "text": "heard: 'Military post--doctor--two hundred miles--quite alone",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:55",
+      "n": 55,
+      "kind": "p",
+      "text": "now--unavoidable delays--nine months--no news--strange rumours.'",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:56",
+      "n": 56,
+      "kind": "p",
+      "text": "They approached again, just as the manager was saying, 'No one, as",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:57",
+      "n": 57,
+      "kind": "p",
+      "text": "far as I know, unless a species of wandering trader--a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:58",
+      "n": 58,
+      "kind": "p",
+      "text": "pestilential fellow, snapping ivory from the natives.' Who was it",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:59",
+      "n": 59,
+      "kind": "p",
+      "text": "they were talking about now? I gathered in snatches that this was",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:60",
+      "n": 60,
+      "kind": "p",
+      "text": "some man supposed to be in Kurtz's district, and of whom the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:61",
+      "n": 61,
+      "kind": "p",
+      "text": "manager did not approve. 'We will not be free from unfair",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:62",
+      "n": 62,
+      "kind": "p",
+      "text": "competition till one of these fellows is hanged for an example,'",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:63",
+      "n": 63,
+      "kind": "p",
+      "text": "he said. 'Certainly,' grunted the other; 'get him hanged! Why not?",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:64",
+      "n": 64,
+      "kind": "p",
+      "text": "Anything--anything can be done in this country. That's what I say;",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:65",
+      "n": 65,
+      "kind": "p",
+      "text": "nobody here, you understand, here, can endanger your position. And",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:66",
+      "n": 66,
+      "kind": "p",
+      "text": "why? You stand the climate--you outlast them all. The danger is in",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:67",
+      "n": 67,
+      "kind": "p",
+      "text": "Europe; but there before I left I took care to--' They moved off",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:68",
+      "n": 68,
+      "kind": "p",
+      "text": "and whispered, then their voices rose again. 'The extraordinary",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:69",
+      "n": 69,
+      "kind": "p",
+      "text": "series of delays is not my fault. I did my best.' The fat man",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:70",
+      "n": 70,
+      "kind": "p",
+      "text": "sighed. 'Very sad.' 'And the pestiferous absurdity of his talk,'",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:71",
+      "n": 71,
+      "kind": "p",
+      "text": "continued the other; 'he bothered me enough when he was here.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:72",
+      "n": 72,
+      "kind": "p",
+      "text": "\"Each station should be like a beacon on the road towards better",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:73",
+      "n": 73,
+      "kind": "p",
+      "text": "things, a centre for trade of course, but also for humanizing,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:74",
+      "n": 74,
+      "kind": "p",
+      "text": "improving, instructing.\" Conceive you--that ass! And he wants to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:75",
+      "n": 75,
+      "kind": "p",
+      "text": "be manager! No, it's--' Here he got choked by excessive",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:76",
+      "n": 76,
+      "kind": "p",
+      "text": "indignation, and I lifted my head the least bit. I was surprised",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:77",
+      "n": 77,
+      "kind": "p",
+      "text": "to see how near they were--right under me. I could have spat upon",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:78",
+      "n": 78,
+      "kind": "p",
+      "text": "their hats. They were looking on the ground, absorbed in thought.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:79",
+      "n": 79,
+      "kind": "p",
+      "text": "The manager was switching his leg with a slender twig: his",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:80",
+      "n": 80,
+      "kind": "p",
+      "text": "sagacious relative lifted his head. 'You have been well since you",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:81",
+      "n": 81,
+      "kind": "p",
+      "text": "came out this time?' he asked. The other gave a start. 'Who? I?",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:82",
+      "n": 82,
+      "kind": "p",
+      "text": "Oh! Like a charm--like a charm. But the rest--oh, my goodness! All",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:83",
+      "n": 83,
+      "kind": "p",
+      "text": "sick. They die so quick, too, that I haven't the time to send them",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:84",
+      "n": 84,
+      "kind": "p",
+      "text": "out of the country--it's incredible!' 'Hm'm. Just so,' grunted the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:85",
+      "n": 85,
+      "kind": "p",
+      "text": "uncle. 'Ah! my boy, trust to this--I say, trust to this.' I saw",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:86",
+      "n": 86,
+      "kind": "p",
+      "text": "him extend his short flipper of an arm for a gesture that took in",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:87",
+      "n": 87,
+      "kind": "p",
+      "text": "the forest, the creek, the mud, the river--seemed to beckon with a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:88",
+      "n": 88,
+      "kind": "p",
+      "text": "dishonouring flourish before the sunlit face of the land a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:89",
+      "n": 89,
+      "kind": "p",
+      "text": "treacherous appeal to the lurking death, to the hidden evil, to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:90",
+      "n": 90,
+      "kind": "p",
+      "text": "the profound darkness of its heart. It was so startling that I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:91",
+      "n": 91,
+      "kind": "p",
+      "text": "leaped to my feet and looked back at the edge of the forest, as",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:92",
+      "n": 92,
+      "kind": "p",
+      "text": "though I had expected an answer of some sort to that black display",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:93",
+      "n": 93,
+      "kind": "p",
+      "text": "of confidence. You know the foolish notions that come to one",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:94",
+      "n": 94,
+      "kind": "p",
+      "text": "sometimes. The high stillness confronted these two figures with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:95",
+      "n": 95,
+      "kind": "p",
+      "text": "its ominous patience, waiting for the passing away of a fantastic",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:96",
+      "n": 96,
+      "kind": "p",
+      "text": "invasion.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:97",
+      "n": 97,
+      "kind": "p",
+      "text": "\"They swore aloud together--out of sheer fright, I believe--then",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:98",
+      "n": 98,
+      "kind": "p",
+      "text": "pretending not to know anything of my existence, turned back to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:99",
+      "n": 99,
+      "kind": "p",
+      "text": "the station. The sun was low; and leaning forward side by side,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:100",
+      "n": 100,
+      "kind": "p",
+      "text": "they seemed to be tugging painfully uphill their two ridiculous",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:101",
+      "n": 101,
+      "kind": "p",
+      "text": "shadows of unequal length, that trailed behind them slowly over",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:102",
+      "n": 102,
+      "kind": "p",
+      "text": "the tall grass without bending a single blade.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:103",
+      "n": 103,
+      "kind": "p",
+      "text": "\"In a few days the Eldorado Expedition went into the patient",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:104",
+      "n": 104,
+      "kind": "p",
+      "text": "wilderness, that closed upon it as the sea closes over a diver.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:105",
+      "n": 105,
+      "kind": "p",
+      "text": "Long afterwards the news came that all the donkeys were dead. I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:106",
+      "n": 106,
+      "kind": "p",
+      "text": "know nothing as to the fate of the less valuable animals. They, no",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:107",
+      "n": 107,
+      "kind": "p",
+      "text": "doubt, like the rest of us, found what they deserved. I did not",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:108",
+      "n": 108,
+      "kind": "p",
+      "text": "inquire. I was then rather excited at the prospect of meeting",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:109",
+      "n": 109,
+      "kind": "p",
+      "text": "Kurtz very soon. When I say very soon I mean it comparatively. It",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:110",
+      "n": 110,
+      "kind": "p",
+      "text": "was just two months from the day we left the creek when we came to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:111",
+      "n": 111,
+      "kind": "p",
+      "text": "the bank below Kurtz's station.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:112",
+      "n": 112,
+      "kind": "p",
+      "text": "\"Going up that river was like traveling back to the earliest",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:113",
+      "n": 113,
+      "kind": "p",
+      "text": "beginnings of the world, when vegetation rioted on the earth and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:114",
+      "n": 114,
+      "kind": "p",
+      "text": "the big trees were kings. An empty stream, a great silence, an",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:115",
+      "n": 115,
+      "kind": "p",
+      "text": "impenetrable forest. The air was warm, thick, heavy, sluggish.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:116",
+      "n": 116,
+      "kind": "p",
+      "text": "There was no joy in the brilliance of sunshine. The long stretches",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:117",
+      "n": 117,
+      "kind": "p",
+      "text": "of the waterway ran on, deserted, into the gloom of overshadowed",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:118",
+      "n": 118,
+      "kind": "p",
+      "text": "distances. On silvery sand-banks hippos and alligators sunned",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:119",
+      "n": 119,
+      "kind": "p",
+      "text": "themselves side by side. The broadening waters flowed through a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:120",
+      "n": 120,
+      "kind": "p",
+      "text": "mob of wooded islands; you lost your way on that river as you",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:121",
+      "n": 121,
+      "kind": "p",
+      "text": "would in a desert, and butted all day long against shoals, trying",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:122",
+      "n": 122,
+      "kind": "p",
+      "text": "to find the channel, till you thought yourself bewitched and cut",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:123",
+      "n": 123,
+      "kind": "p",
+      "text": "off for ever from everything you had known once--somewhere--far",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:124",
+      "n": 124,
+      "kind": "p",
+      "text": "away--in another existence perhaps. There were moments when one's",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:125",
+      "n": 125,
+      "kind": "p",
+      "text": "past came back to one, as it will sometimes when you have not a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:126",
+      "n": 126,
+      "kind": "p",
+      "text": "moment to spare for yourself; but it came in the shape of an",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:127",
+      "n": 127,
+      "kind": "p",
+      "text": "unrestful and noisy dream, remembered with wonder amongst the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:128",
+      "n": 128,
+      "kind": "p",
+      "text": "overwhelming realities of this strange world of plants, and water,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:129",
+      "n": 129,
+      "kind": "p",
+      "text": "and silence. And this stillness of life did not in the least",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:130",
+      "n": 130,
+      "kind": "p",
+      "text": "resemble a peace. It was the stillness of an implacable force",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:131",
+      "n": 131,
+      "kind": "p",
+      "text": "brooding over an inscrutable intention. It looked at you with a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:132",
+      "n": 132,
+      "kind": "p",
+      "text": "vengeful aspect. I got used to it afterwards; I did not see it any",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:133",
+      "n": 133,
+      "kind": "p",
+      "text": "more; I had no time. I had to keep guessing at the channel; I had",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:134",
+      "n": 134,
+      "kind": "p",
+      "text": "to discern, mostly by inspiration, the signs of hidden banks; I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:135",
+      "n": 135,
+      "kind": "p",
+      "text": "watched for sunken stones; I was learning to clap my teeth smartly",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:136",
+      "n": 136,
+      "kind": "p",
+      "text": "before my heart flew out, when I shaved by a fluke some infernal",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:137",
+      "n": 137,
+      "kind": "p",
+      "text": "sly old snag that would have ripped the life out of the tin-pot",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:138",
+      "n": 138,
+      "kind": "p",
+      "text": "steamboat and drowned all the pilgrims; I had to keep a lookout",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:139",
+      "n": 139,
+      "kind": "p",
+      "text": "for the signs of dead wood we could cut up in the night for next",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:140",
+      "n": 140,
+      "kind": "p",
+      "text": "day's steaming. When you have to attend to things of that sort, to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:141",
+      "n": 141,
+      "kind": "p",
+      "text": "the mere incidents of the surface, the reality--the reality, I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:142",
+      "n": 142,
+      "kind": "p",
+      "text": "tell you--fades. The inner truth is hidden--luckily, luckily. But",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:143",
+      "n": 143,
+      "kind": "p",
+      "text": "I felt it all the same; I felt often its mysterious stillness",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:144",
+      "n": 144,
+      "kind": "p",
+      "text": "watching me at my monkey tricks, just as it watches you fellows",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:145",
+      "n": 145,
+      "kind": "p",
+      "text": "performing on your respective tight-ropes for--what is it?",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:146",
+      "n": 146,
+      "kind": "p",
+      "text": "half-a-crown a tumble--\"",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:147",
+      "n": 147,
+      "kind": "p",
+      "text": "\"Try to be civil, Marlow,\" growled a voice, and I knew there was",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:148",
+      "n": 148,
+      "kind": "p",
+      "text": "at least one listener awake besides myself.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:149",
+      "n": 149,
+      "kind": "p",
+      "text": "\"I beg your pardon. I forgot the heartache which makes up the rest",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:150",
+      "n": 150,
+      "kind": "p",
+      "text": "of the price. And indeed what does the price matter, if the trick",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:151",
+      "n": 151,
+      "kind": "p",
+      "text": "be well done? You do your tricks very well. And I didn't do badly",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:152",
+      "n": 152,
+      "kind": "p",
+      "text": "either, since I managed not to sink that steamboat on my first",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:153",
+      "n": 153,
+      "kind": "p",
+      "text": "trip. It's a wonder to me yet. Imagine a blindfolded man set to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:154",
+      "n": 154,
+      "kind": "p",
+      "text": "drive a van over a bad road. I sweated and shivered over that",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:155",
+      "n": 155,
+      "kind": "p",
+      "text": "business considerably, I can tell you. After all, for a seaman, to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:156",
+      "n": 156,
+      "kind": "p",
+      "text": "scrape the bottom of the thing that's supposed to float all the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:157",
+      "n": 157,
+      "kind": "p",
+      "text": "time under his care is the unpardonable sin. No one may know of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:158",
+      "n": 158,
+      "kind": "p",
+      "text": "it, but you never forget the thump--eh? A blow on the very heart.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:159",
+      "n": 159,
+      "kind": "p",
+      "text": "You remember it, you dream of it, you wake up at night and think",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:160",
+      "n": 160,
+      "kind": "p",
+      "text": "of it--years after--and go hot and cold all over. I don't pretend",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:161",
+      "n": 161,
+      "kind": "p",
+      "text": "to say that steamboat floated all the time. More than once she had",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:162",
+      "n": 162,
+      "kind": "p",
+      "text": "to wade for a bit, with twenty cannibals splashing around and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:163",
+      "n": 163,
+      "kind": "p",
+      "text": "pushing. We had enlisted some of these chaps on the way for a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:164",
+      "n": 164,
+      "kind": "p",
+      "text": "crew. Fine fellows--cannibals--in their place. They were men one",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:165",
+      "n": 165,
+      "kind": "p",
+      "text": "could work with, and I am grateful to them. And, after all, they",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:166",
+      "n": 166,
+      "kind": "p",
+      "text": "did not eat each other before my face: they had brought along a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:167",
+      "n": 167,
+      "kind": "p",
+      "text": "provision of hippo-meat which went rotten, and made the mystery of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:168",
+      "n": 168,
+      "kind": "p",
+      "text": "the wilderness stink in my nostrils. Phoo! I can sniff it now. I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:169",
+      "n": 169,
+      "kind": "p",
+      "text": "had the manager on board and three or four pilgrims with their",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:170",
+      "n": 170,
+      "kind": "p",
+      "text": "staves--all complete. Sometimes we came upon a station close by",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:171",
+      "n": 171,
+      "kind": "p",
+      "text": "the bank, clinging to the skirts of the unknown, and the white men",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:172",
+      "n": 172,
+      "kind": "p",
+      "text": "rushing out of a tumble-down hovel, with great gestures of joy and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:173",
+      "n": 173,
+      "kind": "p",
+      "text": "surprise and welcome, seemed very strange--had the appearance of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:174",
+      "n": 174,
+      "kind": "p",
+      "text": "being held there captive by a spell. The word ivory would ring in",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:175",
+      "n": 175,
+      "kind": "p",
+      "text": "the air for a while--and on we went again into the silence, along",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:176",
+      "n": 176,
+      "kind": "p",
+      "text": "empty reaches, round the still bends, between the high walls of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:177",
+      "n": 177,
+      "kind": "p",
+      "text": "our winding way, reverberating in hollow claps the ponderous beat",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:178",
+      "n": 178,
+      "kind": "p",
+      "text": "of the stern-wheel. Trees, trees, millions of trees, massive,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:179",
+      "n": 179,
+      "kind": "p",
+      "text": "immense, running up high; and at their foot, hugging the bank",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:180",
+      "n": 180,
+      "kind": "p",
+      "text": "against the stream, crept the little begrimed steamboat, like a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:181",
+      "n": 181,
+      "kind": "p",
+      "text": "sluggish beetle crawling on the floor of a lofty portico. It made",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:182",
+      "n": 182,
+      "kind": "p",
+      "text": "you feel very small, very lost, and yet it was not altogether",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:183",
+      "n": 183,
+      "kind": "p",
+      "text": "depressing, that feeling. After all, if you were small, the grimy",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:184",
+      "n": 184,
+      "kind": "p",
+      "text": "beetle crawled on--which was just what you wanted it to do. Where",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:185",
+      "n": 185,
+      "kind": "p",
+      "text": "the pilgrims imagined it crawled to I don't know. To some place",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:186",
+      "n": 186,
+      "kind": "p",
+      "text": "where they expected to get something. I bet! For me it crawled",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:187",
+      "n": 187,
+      "kind": "p",
+      "text": "towards Kurtz--exclusively; but when the steam-pipes started",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:188",
+      "n": 188,
+      "kind": "p",
+      "text": "leaking we crawled very slow. The reaches opened before us and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:189",
+      "n": 189,
+      "kind": "p",
+      "text": "closed behind, as if the forest had stepped leisurely across the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:190",
+      "n": 190,
+      "kind": "p",
+      "text": "water to bar the way for our return. We penetrated deeper and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:191",
+      "n": 191,
+      "kind": "p",
+      "text": "deeper into the heart of darkness. It was very quiet there. At",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:192",
+      "n": 192,
+      "kind": "p",
+      "text": "night sometimes the roll of drums behind the curtain of trees",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:193",
+      "n": 193,
+      "kind": "p",
+      "text": "would run up the river and remain sustained faintly, as if",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:194",
+      "n": 194,
+      "kind": "p",
+      "text": "hovering in the air high over our heads, till the first break of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:195",
+      "n": 195,
+      "kind": "p",
+      "text": "day. Whether it meant war, peace, or prayer we could not tell. The",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:196",
+      "n": 196,
+      "kind": "p",
+      "text": "dawns were heralded by the descent of a chill stillness; the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:197",
+      "n": 197,
+      "kind": "p",
+      "text": "wood-cutters slept, their fires burned low; the snapping of a twig",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:198",
+      "n": 198,
+      "kind": "p",
+      "text": "would make you start. We were wanderers on a prehistoric earth, on",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:199",
+      "n": 199,
+      "kind": "p",
+      "text": "an earth that wore the aspect of an unknown planet. We could have",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:200",
+      "n": 200,
+      "kind": "p",
+      "text": "fancied ourselves the first of men taking possession of an",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:201",
+      "n": 201,
+      "kind": "p",
+      "text": "accursed inheritance, to be subdued at the cost of profound",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:202",
+      "n": 202,
+      "kind": "p",
+      "text": "anguish and of excessive toil. But suddenly, as we struggled round",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:203",
+      "n": 203,
+      "kind": "p",
+      "text": "a bend, there would be a glimpse of rush walls, of peaked",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:204",
+      "n": 204,
+      "kind": "p",
+      "text": "grass-roofs, a burst of yells, a whirl of black limbs, a mass of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:205",
+      "n": 205,
+      "kind": "p",
+      "text": "hands clapping, of feet stamping, of bodies swaying, of eyes",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:206",
+      "n": 206,
+      "kind": "p",
+      "text": "rolling, under the droop of heavy and motionless foliage. The",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:207",
+      "n": 207,
+      "kind": "p",
+      "text": "steamer toiled along slowly on the edge of a black and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:208",
+      "n": 208,
+      "kind": "p",
+      "text": "incomprehensible frenzy. The prehistoric man was cursing us,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:209",
+      "n": 209,
+      "kind": "p",
+      "text": "praying to us, welcoming us--who could tell? We were cut off from",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:210",
+      "n": 210,
+      "kind": "p",
+      "text": "the comprehension of our surroundings; we glided past like",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:211",
+      "n": 211,
+      "kind": "p",
+      "text": "phantoms, wondering and secretly appalled, as sane men would be",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:212",
+      "n": 212,
+      "kind": "p",
+      "text": "before an enthusiastic outbreak in a madhouse. We could not",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:213",
+      "n": 213,
+      "kind": "p",
+      "text": "understand because we were too far and could not remember because",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:214",
+      "n": 214,
+      "kind": "p",
+      "text": "we were travelling in the night of first ages, of those ages that",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:215",
+      "n": 215,
+      "kind": "p",
+      "text": "are gone, leaving hardly a sign--and no memories.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:216",
+      "n": 216,
+      "kind": "p",
+      "text": "\"The earth seemed unearthly. We are accustomed to look upon the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:217",
+      "n": 217,
+      "kind": "p",
+      "text": "shackled form of a conquered monster, but there--there you could",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:218",
+      "n": 218,
+      "kind": "p",
+      "text": "look at a thing monstrous and free. It was unearthly, and the men",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:219",
+      "n": 219,
+      "kind": "p",
+      "text": "were--No, they were not inhuman. Well, you know, that was the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:220",
+      "n": 220,
+      "kind": "p",
+      "text": "worst of it--this suspicion of their not being inhuman. It would",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:221",
+      "n": 221,
+      "kind": "p",
+      "text": "come slowly to one. They howled and leaped, and spun, and made",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:222",
+      "n": 222,
+      "kind": "p",
+      "text": "horrid faces; but what thrilled you was just the thought of their",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:223",
+      "n": 223,
+      "kind": "p",
+      "text": "humanity--like yours--the thought of your remote kinship with this",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:224",
+      "n": 224,
+      "kind": "p",
+      "text": "wild and passionate uproar. Ugly. Yes, it was ugly enough; but if",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:225",
+      "n": 225,
+      "kind": "p",
+      "text": "you were man enough you would admit to yourself that there was in",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:226",
+      "n": 226,
+      "kind": "p",
+      "text": "you just the faintest trace of a response to the terrible",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:227",
+      "n": 227,
+      "kind": "p",
+      "text": "frankness of that noise, a dim suspicion of there being a meaning",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:228",
+      "n": 228,
+      "kind": "p",
+      "text": "in it which you--you so remote from the night of first ages--could",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:229",
+      "n": 229,
+      "kind": "p",
+      "text": "comprehend. And why not? The mind of man is capable of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:230",
+      "n": 230,
+      "kind": "p",
+      "text": "anything--because everything is in it, all the past as well as all",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:231",
+      "n": 231,
+      "kind": "p",
+      "text": "the future. What was there after all? Joy, fear, sorrow, devotion,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:232",
+      "n": 232,
+      "kind": "p",
+      "text": "valour, rage--who can tell?--but truth--truth stripped of its",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:233",
+      "n": 233,
+      "kind": "p",
+      "text": "cloak of time. Let the fool gape and shudder--the man knows, and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:234",
+      "n": 234,
+      "kind": "p",
+      "text": "can look on without a wink. But he must at least be as much of a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:235",
+      "n": 235,
+      "kind": "p",
+      "text": "man as these on the shore. He must meet that truth with his own",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:236",
+      "n": 236,
+      "kind": "p",
+      "text": "true stuff--with his own inborn strength. Principles won't do.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:237",
+      "n": 237,
+      "kind": "p",
+      "text": "Acquisitions, clothes, pretty rags--rags that would fly off at the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:238",
+      "n": 238,
+      "kind": "p",
+      "text": "first good shake. No; you want a deliberate belief. An appeal to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:239",
+      "n": 239,
+      "kind": "p",
+      "text": "me in this fiendish row--is there? Very well; I hear; I admit, but",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:240",
+      "n": 240,
+      "kind": "p",
+      "text": "I have a voice, too, and for good or evil mine is the speech that",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:241",
+      "n": 241,
+      "kind": "p",
+      "text": "cannot be silenced. Of course, a fool, what with sheer fright and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:242",
+      "n": 242,
+      "kind": "p",
+      "text": "fine sentiments, is always safe. Who's that grunting? You wonder I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:243",
+      "n": 243,
+      "kind": "p",
+      "text": "didn't go ashore for a howl and a dance? Well, no--I didn't. Fine",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:244",
+      "n": 244,
+      "kind": "p",
+      "text": "sentiments, you say? Fine sentiments, be hanged! I had no time. I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:245",
+      "n": 245,
+      "kind": "p",
+      "text": "had to mess about with white-lead and strips of woolen blanket",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:246",
+      "n": 246,
+      "kind": "p",
+      "text": "helping to put bandages on those leaky steam-pipes--I tell you. I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:247",
+      "n": 247,
+      "kind": "p",
+      "text": "had to watch the steering, and circumvent those snags, and get the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:248",
+      "n": 248,
+      "kind": "p",
+      "text": "tin-pot along by hook or by crook. There was surface-truth enough",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:249",
+      "n": 249,
+      "kind": "p",
+      "text": "in these things to save a wiser man. And between whiles I had to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:250",
+      "n": 250,
+      "kind": "p",
+      "text": "look after the savage who was fireman. He was an improved",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:251",
+      "n": 251,
+      "kind": "p",
+      "text": "specimen; he could fire up a vertical boiler. He was there below",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:252",
+      "n": 252,
+      "kind": "p",
+      "text": "me, and, upon my word, to look at him was as edifying as seeing a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:253",
+      "n": 253,
+      "kind": "p",
+      "text": "dog in a parody of breeches and a feather hat, walking on his",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:254",
+      "n": 254,
+      "kind": "p",
+      "text": "hind-legs. A few months of training had done for that really fine",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:255",
+      "n": 255,
+      "kind": "p",
+      "text": "chap. He squinted at the steam-gauge and at the water-gauge with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:256",
+      "n": 256,
+      "kind": "p",
+      "text": "an evident effort of intrepidity--and he had filed teeth, too, the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:257",
+      "n": 257,
+      "kind": "p",
+      "text": "poor devil, and the wool of his pate shaved into queer patterns,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:258",
+      "n": 258,
+      "kind": "p",
+      "text": "and three ornamental scars on each of his cheeks. He ought to have",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:259",
+      "n": 259,
+      "kind": "p",
+      "text": "been clapping his hands and stamping his feet on the bank, instead",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:260",
+      "n": 260,
+      "kind": "p",
+      "text": "of which he was hard at work, a thrall to strange witchcraft, full",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:261",
+      "n": 261,
+      "kind": "p",
+      "text": "of improving knowledge. He was useful because he had been",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:262",
+      "n": 262,
+      "kind": "p",
+      "text": "instructed; and what he knew was this--that should the water in",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:263",
+      "n": 263,
+      "kind": "p",
+      "text": "that transparent thing disappear, the evil spirit inside the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:264",
+      "n": 264,
+      "kind": "p",
+      "text": "boiler would get angry through the greatness of his thirst, and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:265",
+      "n": 265,
+      "kind": "p",
+      "text": "take a terrible vengeance. So he sweated and fired up and watched",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:266",
+      "n": 266,
+      "kind": "p",
+      "text": "the glass fearfully (with an impromptu charm, made of rags, tied",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:267",
+      "n": 267,
+      "kind": "p",
+      "text": "to his arm, and a piece of polished bone, as big as a watch, stuck",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:268",
+      "n": 268,
+      "kind": "p",
+      "text": "flatways through his lower lip), while the wooded banks slipped",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:269",
+      "n": 269,
+      "kind": "p",
+      "text": "past us slowly, the short noise was left behind, the interminable",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:270",
+      "n": 270,
+      "kind": "p",
+      "text": "miles of silence--and we crept on, towards Kurtz. But the snags",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:271",
+      "n": 271,
+      "kind": "p",
+      "text": "were thick, the water was treacherous and shallow, the boiler",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:272",
+      "n": 272,
+      "kind": "p",
+      "text": "seemed indeed to have a sulky devil in it, and thus neither that",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:273",
+      "n": 273,
+      "kind": "p",
+      "text": "fireman nor I had any time to peer into our creepy thoughts.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:274",
+      "n": 274,
+      "kind": "p",
+      "text": "\"Some fifty miles below the Inner Station we came upon a hut of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:275",
+      "n": 275,
+      "kind": "p",
+      "text": "reeds, an inclined and melancholy pole, with the unrecognizable",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:276",
+      "n": 276,
+      "kind": "p",
+      "text": "tatters of what had been a flag of some sort flying from it, and a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:277",
+      "n": 277,
+      "kind": "p",
+      "text": "neatly stacked wood-pile. This was unexpected. We came to the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:278",
+      "n": 278,
+      "kind": "p",
+      "text": "bank, and on the stack of firewood found a flat piece of board",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:279",
+      "n": 279,
+      "kind": "p",
+      "text": "with some faded pencil-writing on it. When deciphered it said:",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:280",
+      "n": 280,
+      "kind": "p",
+      "text": "'Wood for you. Hurry up. Approach cautiously.' There was a",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:281",
+      "n": 281,
+      "kind": "p",
+      "text": "signature, but it was illegible--not Kurtz--a much longer word.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:282",
+      "n": 282,
+      "kind": "p",
+      "text": "'Hurry up.' Where? Up the river? 'Approach cautiously.' We had not",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:283",
+      "n": 283,
+      "kind": "p",
+      "text": "done so. But the warning could not have been meant for the place",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:284",
+      "n": 284,
+      "kind": "p",
+      "text": "where it could be only found after approach. Something was wrong",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:285",
+      "n": 285,
+      "kind": "p",
+      "text": "above. But what--and how much? That was the question. We commented",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:286",
+      "n": 286,
+      "kind": "p",
+      "text": "adversely upon the imbecility of that telegraphic style. The bush",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:287",
+      "n": 287,
+      "kind": "p",
+      "text": "around said nothing, and would not let us look very far, either. A",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:288",
+      "n": 288,
+      "kind": "p",
+      "text": "torn curtain of red twill hung in the doorway of the hut, and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:289",
+      "n": 289,
+      "kind": "p",
+      "text": "flapped sadly in our faces. The dwelling was dismantled; but we",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:290",
+      "n": 290,
+      "kind": "p",
+      "text": "could see a white man had lived there not very long ago. There",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:291",
+      "n": 291,
+      "kind": "p",
+      "text": "remained a rude table--a plank on two posts; a heap of rubbish",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:292",
+      "n": 292,
+      "kind": "p",
+      "text": "reposed in a dark corner, and by the door I picked up a book. It",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:293",
+      "n": 293,
+      "kind": "p",
+      "text": "had lost its covers, and the pages had been thumbed into a state",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:294",
+      "n": 294,
+      "kind": "p",
+      "text": "of extremely dirty softness; but the back had been lovingly",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:295",
+      "n": 295,
+      "kind": "p",
+      "text": "stitched afresh with white cotton thread, which looked clean yet.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:296",
+      "n": 296,
+      "kind": "p",
+      "text": "It was an extraordinary find. Its title was, An Inquiry into some",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:297",
+      "n": 297,
+      "kind": "p",
+      "text": "Points of Seamanship, by a man Towser, Towson--some such",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:298",
+      "n": 298,
+      "kind": "p",
+      "text": "name--Master in his Majesty's Navy. The matter looked dreary",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:299",
+      "n": 299,
+      "kind": "p",
+      "text": "reading enough, with illustrative diagrams and repulsive tables of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:300",
+      "n": 300,
+      "kind": "p",
+      "text": "figures, and the copy was sixty years old. I handled this amazing",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:301",
+      "n": 301,
+      "kind": "p",
+      "text": "antiquity with the greatest possible tenderness, lest it should",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:302",
+      "n": 302,
+      "kind": "p",
+      "text": "dissolve in my hands. Within, Towson or Towser was inquiring",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:303",
+      "n": 303,
+      "kind": "p",
+      "text": "earnestly into the breaking strain of ships' chains and tackle,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:304",
+      "n": 304,
+      "kind": "p",
+      "text": "and other such matters. Not a very enthralling book; but at the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:305",
+      "n": 305,
+      "kind": "p",
+      "text": "first glance you could see there a singleness of intention, an",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:306",
+      "n": 306,
+      "kind": "p",
+      "text": "honest concern for the right way of going to work, which made",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:307",
+      "n": 307,
+      "kind": "p",
+      "text": "these humble pages, thought out so many years ago, luminous with",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:308",
+      "n": 308,
+      "kind": "p",
+      "text": "another than a professional light. The simple old sailor, with his",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:309",
+      "n": 309,
+      "kind": "p",
+      "text": "talk of chains and purchases, made me forget the jungle and the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:310",
+      "n": 310,
+      "kind": "p",
+      "text": "pilgrims in a delicious sensation of having come upon something",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:311",
+      "n": 311,
+      "kind": "p",
+      "text": "unmistakably real. Such a book being there was wonderful enough;",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:312",
+      "n": 312,
+      "kind": "p",
+      "text": "but still more astounding were the notes pencilled in the margin,",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:313",
+      "n": 313,
+      "kind": "p",
+      "text": "and plainly referring to the text. I couldn't believe my eyes!",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:314",
+      "n": 314,
+      "kind": "p",
+      "text": "They were in cipher! Yes, it looked like cipher. Fancy a man",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:315",
+      "n": 315,
+      "kind": "p",
+      "text": "lugging with him a book of that description into this nowhere and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:316",
+      "n": 316,
+      "kind": "p",
+      "text": "studying it--and making notes--in cipher at that! It was an",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:317",
+      "n": 317,
+      "kind": "p",
+      "text": "extravagant mystery.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:318",
+      "n": 318,
+      "kind": "p",
+      "text": "\"I had been dimly aware for some time of a worrying noise, and",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:319",
+      "n": 319,
+      "kind": "p",
+      "text": "when I lifted my eyes I saw the wood-pile was gone, and the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:320",
+      "n": 320,
+      "kind": "p",
+      "text": "manager, aided by all the pilgrims, was shouting at me from the",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:321",
+      "n": 321,
+      "kind": "p",
+      "text": "riverside. I slipped the book into my pocket. I assure you to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:322",
+      "n": 322,
+      "kind": "p",
+      "text": "leave off reading was like tearing myself away from the shelter of",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:323",
+      "n": 323,
+      "kind": "p",
+      "text": "an old and solid friendship.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:324",
+      "n": 324,
+      "kind": "p",
+      "text": "\"I started the lame engine ahead. 'It must be this miserable",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:325",
+      "n": 325,
+      "kind": "p",
+      "text": "trader--this intruder,' exclaimed the manager, looking back",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:326",
+      "n": 326,
+      "kind": "p",
+      "text": "malevolently at the place we had left. 'He must be English,' I",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:327",
+      "n": 327,
+      "kind": "p",
+      "text": "said. 'It will not save him from getting into trouble if he is not",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:328",
+      "n": 328,
+      "kind": "p",
+      "text": "careful,' muttered the manager darkly. I observed with assumed",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:329",
+      "n": 329,
+      "kind": "p",
+      "text": "innocence that no man was safe from trouble in this world.",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:330",
+      "n": 330,
+      "kind": "p",
+      "text": "\"The current was more rapid now, the steamer seemed at her last",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:331",
+      "n": 331,
+      "kind": "p",
+      "text": "gasp, the stern-wheel flopped languidly, and I caught myself",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:332",
+      "n": 332,
+      "kind": "p",
+      "text": "listening on tiptoe for the next beat of the boat, for in sober",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:333",
+      "n": 333,
+      "kind": "p",
+      "text": "truth I expected the wretched thing to give up every moment. It",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:334",
+      "n": 334,
+      "kind": "p",
+      "text": "was like watching the last flickers of a life. But still we",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:335",
+      "n": 335,
+      "kind": "p",
+      "text": "crawled. Sometimes I would pick out a tree a little way ahead to",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:336",
+      "n": 336,
+      "kind": "p",
+      "text": "measure our progress towards Kurtz by, but I lost it invariably",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:337",
+      "n": 337,
+      "kind": "p",
+      "text": "before we got abreast. To keep the eyes so long on one thing was",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:338",
+      "n": 338,
+      "kind": "p",
+      "text": "too much for human patience. The manager displayed a beautiful",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:339",
+      "n": 339,
+      "kind": "p",
+      "text": "resignation. I fretted and fumed and took to arguing with myself",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:340",
+      "n": 340,
+      "kind": "p",
+      "text": "whether or no I would talk openly with Kurtz; but before I could",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:341",
+      "n": 341,
+      "kind": "p",
+      "text": "come to any conclusion it occurred to me that my speech or my",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:342",
+      "n": 342,
+      "kind": "p",
+      "text": "silence, indeed any action of mine, would be a mere futility. What",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:343",
+      "n": 343,
+      "kind": "p",
+      "text": "did it matter what any one knew or ignored? What did it matter who",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:344",
+      "n": 344,
+      "kind": "p",
+      "text": "was manager? One gets sometimes such a flash of insight. The",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:345",
+      "n": 345,
+      "kind": "p",
+      "text": "essentials of this affair lay deep under the surface, beyond my",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-5:346",
+      "n": 346,
+      "kind": "p",
+      "text": "reach, and beyond my power of meddling.",
+      "type": "para"
+    }
+  ],
+  "footnotes": []
+}

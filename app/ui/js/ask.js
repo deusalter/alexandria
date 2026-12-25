@@ -49,8 +49,9 @@ function usualAgent(map) {
 }
 
 // ---------- what the question is about ----------
-/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set. */
-const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
+/** Words as they are written: without the soft hyphens and the spaces that hold, with which their lines are set, and
+    with the dash of a typewriter as it stands in the book. */
+const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').replace(/\u2060+[—–]+/g, m => '-'.repeat(m.length));
 /** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
 const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
 /** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
@@ -144,9 +145,7 @@ function passage() {
   const inSight = b => [...b.getClientRects()].some(r => (r.bottom > top + 64 || r.top >= top) && r.top < (scroller ? box.bottom : innerHeight) - 24 && r.right > side.left + 1 && r.left < side.right - 1);
   const blocks = [...P.col.querySelectorAll('[data-block]')], says = b => b.textContent.trim().length, long = blocks.filter(b => says(b) > 20);
   const pool = long.length ? long : blocks, seen = blocks.filter(inSight), open = seen.filter(b => !b.matches('.shut') && says(b));
-  // Of one that is cut off at the top, with less than half of it in sight, the next one is meant if you see more of that.
-  const shows = b => [...b.getClientRects()].reduce((n, r) => n + (r.right > side.left + 1 && r.left < side.right - 1 ? Math.max(0, Math.min(r.bottom, scroller ? box.bottom : innerHeight) - Math.max(r.top, top)) : 0), 0), whole = b => [...b.getClientRects()].reduce((n, r) => n + r.height, 0);
-  const [first, next] = open.filter(b => says(b) > 20), el = (next && shows(first) < whole(first) / 2 && shows(next) > shows(first) ? next : first) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
+  const el = open.find(b => says(b) > 20) || open[0] || seen.find(b => pool.includes(b)) || pool.find(b => b.getBoundingClientRect().bottom > top + 64) || pool[0];
   if (!el) return about(P.col.querySelector('.text-head') || P.col, '', null);
   const { quote, from } = phraseHere(el, P.col) || { quote: openingPhrase(el) };
   return { ...about(el, quote, rangeOf(el, quote, from)), from };
@@ -202,13 +201,15 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
-function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
+ *  read on while the answer comes: one you have left behind does not fetch you back. */
+function keepInView(o, grown) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (grown && scroller.matches('.page-run') && (r.bottom < s.top + 24 || r.top > s.bottom)) return;
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: (grown && scroller.matches('.page-run')) || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });   // while it grows, line by line: a page still on its way would take you back from where you have gone on reading
 }
 /** What you asked and nobody took is not said as if it had been: its words are yours again, to be sent. */
 function takeBack(o) {
@@ -321,11 +322,11 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: backOutOfAsk,
-    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o, true); } },
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
-  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o); } }).observe(o.view.el);
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   return show(o);
 }

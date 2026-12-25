@@ -1,7 +1,7 @@
 // Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
 // themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
 import { SHY } from './hyphenate.js';
-import { canRun, capitals as legible, differing, directionOf } from '../js/script.js';
+import { canRun, capitals as legible, differing, directionOf, fitOf, together } from '../js/script.js';
 
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag); if (tag === 'textarea' || tag === 'input') el.dir = 'auto';   // what you write runs the way of its first letter
@@ -42,11 +42,11 @@ function runsInto(parent, text, from, to, spans, points, soften, readings = []) 
     const s = at[i], e = at[i + 1];
     const on = spans.filter((q) => q.tag && !q.holds && q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank), part = soft.slice(pos(s), pos(e));
     // In small capitals some faces draw a hyphen wherever a word may be broken: those words are left whole.
-    let node = document.createTextNode(on.some((x) => x.cls === 'sc' || x.cls === 'says') && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
+    let node = document.createTextNode(small(on) && !text.includes(SHY) ? part.replaceAll(SHY, '') : part);
     for (const x of on) {
       node = x.as ? h(x.tag, { class: x.cls, 'data-as': x.s === s ? x.as : null }, h('span', { 'aria-hidden': 'true' }, node)) : h(x.tag, { class: x.cls, ...x.data }, node);
     }
-    if (text.includes(SHY) && on.some((x) => x.cls === 'sc')) entire(node, Infinity, true);
+    if (text.includes(SHY) && small(on)) entire(node, Infinity, true);
     const r = readings.find((x) => x[0] === s); if (r) parent.append((over = { el: h('ruby'), r }).el);
     const d = spans.find((q) => q.holds && q.s === s); if (d) (over?.el || parent).append((held = { el: h(d.tag, { class: d.cls }), d }).el);
     (held?.el || over?.el || parent).append(node); if (held?.d.e === e) held = null; if (over && over.r[1] === e) { over.el.append(h('rt', { 'data-x': '' }, over.r[2])); over = null; } drop(e);
@@ -101,8 +101,17 @@ const OPENS = /^\s*([“"«„]|[‘'])/, hangs = (t) => { const m = OPENS.exec(
 
 // A dash ends a line and does not begin one: it stands with the word before it. One that brings in a name (… upon the sea. —Hackluyt)
 // stands with the name, and in a note also one that follows a quotation (“… our own wealth.”—EMERSON). From one year to another is one word.
-const DASH = /(?<=\s)[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’])[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
+const DASH = /(?<=\s\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―][—―]+|\d+–\d+[—―]*/gu, NAMED = /(?<=[\s"'”’]\u2060{0,2})[—―]+["'“‘«]?[\p{L}\p{N}]|[^\s—―"'”’][—―]+|\d+–\d+[—―]*/gu;
 const dashes = (text, re = DASH) => [...text.matchAll(re)].map((m) => ({ s: m.index, e: m.index + m[0].length, tag: 'span', cls: 'dash', holds: true }));
+
+// Words that a plain file has in capitals for want of small ones (BACON, or SACRED TO THE MEMORY OF JOHN TALBOT) are set in small capitals, so
+// that they do not shout out of the line. Not a number (XVIII), and not a short name made of first letters (USA, EPUB).
+const CRIED = /(?<![\p{L}\p{M}\p{N}@/_-])\p{Lu}[\p{Lu}’']*(?:(?:\.?[,;:]? |[-.])\p{Lu}[\p{Lu}’']*)*(?![\p{L}\p{M}\p{N}@/_-])/gu, ROMAN = /^[IVXLCDM]+$/, SMALL = ['sc', 'says', 'cried'], small = (on) => on.some((x) => SMALL.includes(x.cls));
+export const cried = (text) => [...text.matchAll(CRIED)].flatMap((m) => {
+  // A letter that stands alone at either end is a word of the sentence round it (am I HONEST, THE WHALE I saw), and not of CHAPTER I.
+  const lead = /\p{Ll}\P{L}*$/u.test(text.slice(0, m.index)) ? /^(?:\p{Lu} )*/u.exec(m[0])[0].length : 0, at = m.index + lead, run = text[m.index + m[0].length] === ' ' ? m[0].slice(lead).replace(/(?:[,;:.]? \p{Lu})+$/u, '') : m[0].slice(lead), words = (run.match(/\p{L}+/gu) || []).filter((w) => !ROMAN.test(w)), letters = run.replace(/\P{L}/gu, ''); if (!/^\p{Script=Latin}+$/u.test(letters)) return [];
+  return words.some((w) => w.length > 4) || (words.length && letters.length > 4 && / /.test(run) && !/[,;:.-]/.test(run)) ? [{ s: at, e: at + run.length, tag: 'span', cls: 'cried', rank: 3 }] : [];
+});
 
 // b: a block. o: { marks, soften, lang: that of the chapter (a typewriter's marks are drawn as a printer's), asset(src), n, leaves: [{ at, page, label }], where a printed page begins in it,
 //   keys: in the guide, where what is strong is a key, how this computer's keyboard writes it }
@@ -110,7 +119,7 @@ export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), as = (t) => o.lang && t ? printed(t, b.lang || o.way?.lang || o.lang) : t, shown = as(text), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
   const soften = kind === 'verse' || kind === 'h' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks, text.length, o.keys), says = kind === 'p' && SAYS.exec(text); if (says) spans.push({ s: 0, e: says[1].length, tag: 'span', cls: 'says', rank: 3 });
-  spans.push(...dashes(shown));
+  if (kind !== 'h') spans.push(...cried(text).filter((x) => !spans.some((q) => SMALL.includes(q.cls) && q.s < x.e && q.e > x.s))); spans.push(...dashes(shown));
   const points = (b.refs || []).map((r, i, all) => ({ at: r.at, el: h('a', { class: 'fnref' + (all[i - 1]?.at === r.at ? ' also' : /[.,]/.test(text[r.at - 1] || '') ? ' snug' : ''), href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
   for (const l of o.leaves || []) points.push({ at: Math.min(l.at, text.length), el: h('button', { type: 'button', class: 'leaf-no', tabindex: '-1', 'data-x': '', 'data-leaf': l.page, title: 'The printed page (O)', 'aria-label': `Page ${l.label} as it was printed` }, 'p. ' + l.label) });
   const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, shown, from, to, spans, points, soften, b.ruby); return el; };
@@ -185,42 +194,89 @@ export function turn(el, b, way) {
 }
 
 // The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
-export function setOpening({ label, title, lang, way }) {
+// The first page of a book also says whose it is and what it is called, above, unless the book says so there itself (bookOn).
+// Where it brings a picture of its own, that is its opening, and none is drawn (theirs).
+export const theirs = (blocks) => { const i = blocks.findIndex((b) => !['h', 'image'].includes(b.kind || 'p')); return blocks.slice(0, i < 0 ? 1 : i).some((b) => b.kind === 'image'); };
+export function bookOn(book, { blocks }, title) {
+  const plain = (s) => (s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''), [, main = book?.title?.trim(), rest] = /^(.{3,}?)[;:]\s+(.+)$/su.exec(book?.title?.trim() || '') || [], name = plain(main); if (!name || theirs(blocks)) return null;
+  if (blocks.slice(0, 8).some((b) => { const t = plain(textOf(b)); return t.length < 160 && t.startsWith(name); })) return null;
+  return { by: book.author, ...(plain(title) !== name && plain(title) !== plain(book.title) && { main, rest }) };
+}
+const lined = (name) => together(name).map(([s, one]) => one ? h('span', { class: 'one' }, s) : s);
+export function setOpening({ label, title, lang, way, book, drawn = true }) {
   if (lang) [label, title] = [label, title].map((x) => x && printed(x, way?.lang || lang));
   const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
-  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), ...way },
+  const name = title || label || '', caps = capitals(name);
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered'), style: `--fit: ${fitOf(name)}`, ...way },
+    drawn ? h('div', { class: 'opens', 'aria-hidden': 'true' }) : null,
+    book?.by ? h('div', { class: 'chap label book-by', 'data-x': '' }, book.by) : null,
+    book?.main ? h('div', { class: 'book-title' + (capitals(book.main) ? ' capitals' : ''), 'data-x': '', style: `--fit: ${fitOf(book.main)}`, ...legible(book.main) }, ...lined(book.main)) : null,
+    book?.rest ? h('div', { class: 'book-rest', 'data-x': '' }, book.rest) : null,
     label && !same ? h('div', { class: 'chap label' }, label) : null,
-    h('h1', { class: 'text-title' + (capitals(title || label || '') ? ' capitals' : ''), 'aria-level': 2, ...legible(title || label) }, title || label || ''));
+    h('h1', { class: 'text-title' + (caps ? ' capitals' : ''), 'aria-level': 2, ...legible(name) }, ...lined(name)));
 }
-
-// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first line,
+// In small capitals some faces draw a hyphen wherever a word may be broken: there words are left whole. So in the first words,
 // and in the date and the signature of a letter. Soft hyphens of the book's own are letters of its text: they stay, unseen.
-const LINE = 90;
+const lettersOf = (el) => document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
 function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), all = []; for (let n; left > 0 && (n = walk.nextNode()); left -= n.length) if (!n.parentNode.hidden) all.push([n, n.data.slice(0, left), n.data.slice(left)]);
+  const walk = lettersOf(el), all = [], upTo = (s) => { let i = 0; for (; i < s.length && left > 0; i++) if (own || s[i] !== SHY) left--; return i; };
+  for (let n; left > 0 && (n = walk.nextNode());) { const i = upTo(n.data); if (!n.parentNode.hidden) all.push([n, n.data.slice(0, i), n.data.slice(i)]); }
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export function opening(el, ...is) { el.classList.add(...is); entire(el, LINE); if (el.matches('p') && is.includes('first')) lead(el); }
-// Old books print the first words of a chapter in capitals (CERTAINLY that man was): after its first letter they stand in small ones,
-// as the line does. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
+export const PARTS = ['first', 'drop', 'address', 'dateline', 'salutation', 'signature', 'letter'];
+/** An index: many short entries in the order of the alphabet. They stand close, with room only where a new letter begins. */
+export function indexed(blocks) {
+  const all = blocks.filter((el) => el.matches('.stanza')), letter = (el) => (el._text.match(/\p{L}/u) || [''])[0].normalize('NFD')[0]?.toLowerCase() || '', first = all.map(letter);
+  if (all.length < 20 || new Set(first).size < 6 || first.filter((c, i) => i && c < first[i - 1]).length > all.length / 20) return false;
+  all.forEach((el, i) => { if (i && first[i] !== first[i - 1] && el.previousElementSibling === all[i - 1]) opening(el, 'letter'); }); return true;
+}
+export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); if (is.includes('dateline') || is.includes('signature')) entire(el); }
+// A chapter begins in small capitals, after its first letter. Old books have those words in capitals (CERTAINLY that man was): then it is
+// those. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.
 const LED = /^\P{L}{0,3}\p{Lu}[\p{Lu}\p{M}’'-]*(?:,? \p{Lu}[\p{Lu}\p{M}’'-]*)*(?![\p{L}\p{M}])/u;
 export function led(text) {
   const run = LED.exec(text)?.[0].replace(/(?:,? \p{Lu})+$/u, ''), from = run?.search(/\p{L}/u); if (!run || run.length > 60 || !/^\p{Lu}(?:\p{Lu}|[ ’']\p{Lu}{2})/u.test(run.slice(from)) || capitals(text)) return null;
   return /^[IVXLCDM]+$/.test(run.slice(from)) && /^[.)]/.test(text.slice(run.length)) ? null : [from + 1, run.length];
 }
+// Otherwise its first five, and fewer when a sentence ends before, or, behind the second, a part of one: Call me Ishmael. The phantoms, for so
+// they then seemed. Long words make fewer: left whole, they would drive the words of a narrow first line apart. A name goes in as a whole or not
+// at all (When on board H.M.S. Beagle), and what is short for something (Mr. Bennet, J. R. Smith) ends nothing.
+const WORD = /[\p{L}\p{N}\p{M}](?:(?!--)[^\s—―])*/gu, SHORT = /^(?:(?:\p{L}\.)*\p{L}|[ivxlcdm]+|m(?:rs?|me|lle|essrs)|dr|st|sect?|prof|rev|hon|capt|col|gen|lieut|lt|sgt|vol|ch(?:ap)?)\.$/iu, ENDS = /[.!?…][”’"')\]]*$/u, PAUSE = /[,;:][”’"')\]]*$/u;
+export function begins(text) {
+  const own = led(text); if (own) return own; const a = text.search(/\p{L}/u); if (a < 0 || a > 6 || capitals(text) || /[\n]/.test(text.slice(0, a))) return null;
+  const ends = [], large = /^\p{Lu}/u; for (const { 0: w, index } of text.slice(a).matchAll(WORD)) {
+    if (ends.length === 5 || /\p{Lo}/u.test(w) || (ends.length && index + w.length > 25)) { while (large.test(w) && ends.length > 1 && large.test(ends.at(-1)[1])) ends.pop(); break; }
+    ends.push([a + index + w.replace(/[^\p{L}\p{N}\p{M}]+$/u, '').length, w]); const end = a + index + w.length;
+    if ((ENDS.test(w) && !SHORT.test(w)) || (ends.length > 1 && (PAUSE.test(w) || /^(?:[—―]|--)/.test(text.slice(end, end + 2))))) break;
+  }
+  const to = ends.at(-1)?.[0] || 0, from = /\p{Lu}/u.test(text[a]) ? a + 1 : a; return to > from ? [from, to] : null;
+}
 function lead(el) {
-  const [from, to] = led(el._text || '') || []; if (!to || el.querySelector('.says')) return;
-  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
-  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: 'led' }); own.replaceWith(s); s.append(own); }
+  const text = el._text || '', [from, to] = begins(text) || []; if (!to || el.querySelector('.says')) return; const own = led(text), over = own && el.querySelector('.cried'); if (over && el._text.indexOf(over.textContent) < to) over.replaceWith(...over.childNodes); entire(el, to); const cls = 'led' + (own ? ' caps' : '');   // the capitals it begins with keep a large one at their head
+  const walk = lettersOf(el), all = []; for (let n, at = 0; at < to && (n = walk.nextNode()); at += n.data.length) all.push([n, at]);
+  for (const [n, at] of all) { const a = Math.max(from - at, 0), b = Math.min(to - at, n.data.length); if (b <= a) continue; const own = a ? n.splitText(a) : n; if (b - a < own.data.length) own.splitText(b - a); const s = h('span', { class: cls }); own.replaceWith(s); s.append(own); }
+}
+// A letter in plain paragraphs, or a day of a journal: over it a short line that ends in a year, or has a number and a greeting under it. The
+// date stands at the right, as it was written, and the name under the letter too. Says with which paragraph the letter itself begins.
+const DATED = /\p{L}.*(?:^|\P{N})(?:[12]\p{N}{3}|1\p{N}[—–-]{1,3})[^\p{L}\p{N}]*$/u, GREETS = /[,:!][—–-]*$/, NAMED_BY = /[^.!?…”"]$|^(?:\p{Lu}[\p{L}’'-]*\.? ?){1,4}$/u;
+const dated = (s) => DATED.test(s) && (s.match(/(?<!\p{L})\p{Ll}{4,}/gu) || []).length < 3 && (/,|\p{N}.*\P{N}\p{N}/u.test(s) || s.split(' ').length < 4);   // not: He was born in 1803.
+function letter(blocks, at) {
+  const short = (i, n) => blocks[i]?.matches('p.blk:not(.speech)') && blocks[i]._text.length < n ? blocks[i]._text.trim() : '', head = blocks.slice(at, at + 4).map((_, k) => short(at + k, 90)), n = head.includes('') ? head.indexOf('') : head.length;
+  const d = head.slice(0, n).findIndex((s, k) => dated(s) || (s.length < 40 && /\p{N}/u.test(s) && /\p{L}/u.test(s) && GREETS.test(head[k + 1] || ''))); if (d < 0) return null;
+  const greets = GREETS.test(head[d + 1] || ''), body = blocks[at + d + 1 + greets]; if (!body?.matches('p.blk:not(.speech)')) return null;
+  for (let k = 0; k < d; k++) opening(blocks[at + k], 'address'); opening(blocks[at + d], 'dateline'); if (greets) opening(blocks[at + d + 1], 'salutation');
+  for (let i = blocks.length - 1, k = 0; k < 2 && blocks[i] !== body && short(i, 60) && NAMED_BY.test(short(i, 60)); i--, k++) opening(blocks[i], 'signature');
+  return body;
 }
 // Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
-  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return; first = letter(blocks, blocks.indexOf(first)) || first;
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
-  if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
+  if (i > blocks.indexOf(first) && above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
   opening(first, 'first');
+  if (blocks.slice(0, blocks.indexOf(first)).some((el) => el.matches('.plate'))) return;   // it may be its first letter
   if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’']/u.test(first._text)) first.classList.add('drop');
 }
 
@@ -232,7 +288,7 @@ export function setNote(f, o = {}) {
       if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
       const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
       const shown = as(p, ways[i]?.lang || own.lang);
-      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
+      runsInto(el, shown, 0, p.length, [...spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), ...(pick('sc').length ? [] : cried(p)), ...dashes(shown, NAMED)], [], o.soften || ((t) => t), pick('ruby'));
       return el; }));
 }
 
@@ -240,7 +296,7 @@ export function setNote(f, o = {}) {
 // The marks of a typewriter, shown as a printer sets them: " and ' as “ ” ‘ ’, and 1803-1882 as 1803–1882. Only the page is drawn with them. The book keeps
 // its own letters, and since one mark stands for one mark no place in the text moves. Where it is not certain what a mark is
 // (feet and inches, a mark between two spaces) it stays as it was.
-const SHORT = /^(?:tis|twas|twere|twill|twould|twon|tisn|twasn|em|er|im|til|till|cause|bout|round|neath|tween|twixt|gainst|mong|mongst|mid|midst|cos|coz|fraid|spect|nother|stead|scuse|change|igh|d|ll|ve|s|re|t|n)(?![\p{L}\p{N}])/iu;
+const CLIPPED = /^(?:tis|twas|twere|twill|twould|twon|tisn|twasn|em|er|im|til|till|cause|bout|round|neath|tween|twixt|gainst|mong|mongst|mid|midst|cos|coz|fraid|spect|nother|stead|scuse|change|igh|d|ll|ve|s|re|t|n)(?![\p{L}\p{N}])/iu;
 const LETTER = /[\p{L}\p{N}]/u, BEFORE = /[\s([{<\u2010-\u2015\-/*_“‘«„¿¡]/u, CLOSED = /\S'(?![\p{L}\p{N}])/u;
 
 // From one year or page to another. Not a date (2026-12-23, 1999-05), a part (F-16, 3-ply), a long number or that of a telephone (555-1234).
@@ -254,7 +310,16 @@ function goesOn(a, b, before) {
 // Whether the next mark after this one closes what was said: then this one, after a number, stands for inches ("He was 6' 2" tall.").
 const shuts = (text, i) => { const n = text.indexOf('"', i + 1); return n > 0 && !BEFORE.test(text[n - 1]); };
 
+// Two hyphens are the dash of a typewriter, and four its long one (Mr. B----). The dash takes the last of their places, and what holds it to the word
+// before it, unseen, the others. Not an option (--help), and not a row of them.
+const TYPED = /(?<!-)(?:--){1,2}(?!-)/g;
 export function printed(text, lang = 'en') {
+  const typed = []; if (text.includes('--')) text = text.replace(TYPED, (m, at) => {
+    const before = text[at - 1] || ' ', after = text[at + m.length] || ' '; if (/[\s([`]/.test(before) && /\p{Ll}/u.test(after)) return m;
+    for (let i = 0; i < m.length / 2; i++) typed.push(at + i); return (/\d/.test(before) && /\d/.test(after) ? '–' : '—').repeat(m.length); });
+  if (typed.length) { const out = drawn(text, lang).split(''); for (const i of typed) out[i] = '\u2060'; return out.join(''); } return drawn(text, lang);
+}
+function drawn(text, lang) {
   if (text.includes('-')) text = text.replace(SPAN, (m, a, b, before) => goesOn(a, b, before) ? a + '–' + b : m);
   if (!/["']/.test(text)) return text;
   const english = /^en\b/i.test(lang || 'en'), out = text.split(''); let double = 0, single = 0, begun = 0;
@@ -269,7 +334,7 @@ export function printed(text, lang = 'en') {
       if (/\d/.test(before) && !single) { if (after === 's') out[i] = '’'; continue; }        // 6' 2, but the 1860's
       if (!starts) { out[i] = '’'; if (single && !LETTER.test(after)) single--; continue; }
       const rest = text.slice(i + 1);   // a word that has lost its first letters: a known one, or a small letter with no closing mark to come
-      if (/^\d\d(?!\d|'(?!\p{L}))/u.test(rest) || SHORT.test(rest) || (/^\p{Ll}/u.test(rest) && !CLOSED.test(rest)) || (ends && !dash)) out[i] = '’'; else { out[i] = '‘'; single++; }
+      if (/^\d\d(?!\d|'(?!\p{L}))/u.test(rest) || CLIPPED.test(rest) || (/^\p{Ll}/u.test(rest) && !CLOSED.test(rest)) || (ends && !dash)) out[i] = '’'; else { out[i] = '‘'; single++; }
       continue;
     }
     if (!english || (/\d/.test(before) && (!double || shuts(text, i))) || (/\s/.test(before) && ends && !dash && !double)) continue;   // 6' 2"

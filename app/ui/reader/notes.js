@@ -383,8 +383,6 @@ export function makeNotes(o) {
   }
   on(document, 'selectionchange', () => { if (!dragging) over(); });
 
-  // Under its paragraph a note may stand below what you see.
-  function toSight(page, el) { if (flow().type.turned) { const r = el.getBoundingClientRect(), c = page.col.getBoundingClientRect(); if (r.left < c.left || r.left >= c.right) flow().reveal(page, el); } else el.scrollIntoView({ block: 'nearest' }); }
   // Pressing a mark: its note, or what can be done with it.
   on(host, 'click', (e) => {
     const s = getSelection(); if (s && !s.isCollapsed) return;

@@ -23,8 +23,6 @@ async function writing(title, answer) {
     const said = await answer(asked.length);
     await r.fulfill({ json: { items: said.items || [], ...(said.asks ? { asks: true } : {}), silent: !said.items, judged: false, tookMs: 1 } }).catch(() => {});
   });
-  await page.route('**/ui/desk/near.js', async (r) => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()).replace('LONG = 30000', 'LONG = 500').replace('GROWN = 1000', 'GROWN = 5') }); });   // no long chapter, and no long rest
-  await page.reload();
   await app.go(`#studio/${ms}`);
   await page.waitForFunction(() => window.AX?.state.page?.view?.state.doc.toString().includes('The tide was out.'));
   await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.length }, scrollIntoView: true }); v.focus(); });
@@ -33,14 +31,14 @@ async function writing(title, answer) {
 const slip = (n) => ({ ref: 'a-' + n, kind: 'note', provenance: 'human', quote: `Read number ${n} again in winter, slowly.`, start: 0, end: 38, title: 'On Ink', author: 'You', open: '#human-memory', relation: null, judged: false, agent: null });
 
 const checks = [
-  ['a question at the foot of the page, while another window is in front', async () => {
+  ['a question beside your paragraph, while another window is in front', async () => {
     const { app, page, paragraph } = await writing('Salt', () => ({ asks: true }));
     const counted = () => page.evaluate(async () => (await import('/ui/js/store.js')).store.get('near.asked', {}));
     await page.evaluate(() => { // as if you had gone to another program the moment it came
-      new MutationObserver((m, seen) => { if (/While you write/.test(document.querySelector('.read-status')?.textContent)) { document.hasFocus = () => false; seen.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+      new MutationObserver((m, seen) => { if (document.querySelector('.near.asks')) { document.hasFocus = () => false; seen.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
     });
     await paragraph('Everyone who owns more books than they have read believes that the shelf remembers for them.');
-    await page.waitForFunction(() => /While you write/.test(document.querySelector('.read-status')?.textContent));
+    await page.waitForSelector('.near.there.asks');
     await app.quiet('A question you have not seen');
     assert.deepEqual(await counted(), {}, 'it does not count as asked');
     await page.evaluate(() => { delete document.hasFocus; window.dispatchEvent(new Event('focus')); });

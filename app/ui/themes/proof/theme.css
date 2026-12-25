@@ -48,7 +48,7 @@ html[data-theme=proof] .place-title { color: var(--accent); }
 html[data-theme=proof] .place-title canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto; }
 html[data-theme=proof] .place-title .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-theme=proof] .where { align-items: flex-end; gap: 22px; }
-html[data-theme=proof] .text-title { font-weight: 400; font-size: 54px; letter-spacing: -.01em; }
+html[data-theme=proof] :is(.text-title, .book-title) { font-weight: 400; font-size: 54px; letter-spacing: -.01em; }
 html[data-theme=proof] .column { font-optical-sizing: auto; }
 html[data-theme=proof] .pn { font-family: "Departure Mono"; font-size: 11px; opacity: 1; color: var(--ink-soft); background: var(--leaf); padding: 0 2px; }
 html[data-theme=proof][data-light=night] mark.hl { background: none; text-decoration: underline 2px #E4E79A; text-underline-offset: 4px; }
@@ -187,3 +187,10 @@ html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
 /* Three words at the foot of the list of notes, in one line in the wide face as well. */
 html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); }
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=proof] { --title-face: .63; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=proof] .book .text-head .chap { margin-bottom: calc(16 * var(--u, 1px)); }
+html[data-theme=proof] .book :is(.text-title, .book-title), html[data-theme=proof] .writing-page .cm-content .ed-opening { letter-spacing: -.012em; }
+html[data-theme=proof] .book p.drop { --initial: 5; }
+html[data-theme=proof] .book .own-letter ~ p.drop::first-letter { color: transparent; }

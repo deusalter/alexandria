@@ -1,0 +1,47 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-end-1",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 22,
+  "title": "DAVID HUME",
+  "short": "DAVID HUME",
+  "matter": "back",
+  "depth": 0,
+  "tocPath": [
+    "DAVID HUME"
+  ],
+  "form": "prose",
+  "words": 47,
+  "chars": 335,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-end-1:2",
+      "n": 2,
+      "kind": "h",
+      "text": "Extracted from:",
+      "type": "heading",
+      "level": 4
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-end-1:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "ENQUIRIES CONCERNING THE HUMAN UNDERSTANDING, AND CONCERNING THE PRINCIPLES OF MORALS, BY DAVID HUME.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-end-1:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "REPRINTED FROM THE POSTHUMOUS EDITION OF 1777, AND EDITED WITH INTRODUCTION, COMPARATIVE TABLES OF CONTENTS, AND ANALYTICAL INDEX BY L.A. SELBY-BIGGE, M.A., LATE FELLOW OF UNIVERSITY COLLEGE, OXFORD.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-end-1:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "SECOND EDITION, 1902",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

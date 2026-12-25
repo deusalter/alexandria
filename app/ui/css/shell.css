@@ -75,7 +75,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .text-head { margin-bottom: 40px; }
 .running { margin-bottom: 26px; }
 .chap { margin-bottom: 8px; }
-.text-title { font-family: var(--f-display); font-weight: var(--title-weight); font-style: var(--title-style); font-size: calc(var(--title-size) * .92); line-height: 1.04; margin: 0 0 18px; }
+:is(.text-title, .book-title) { font-family: var(--f-display); font-weight: var(--title-weight); font-style: var(--title-style); font-size: calc(var(--title-size) * .92); line-height: 1.04; margin: 0 0 18px; }
 .text-meta { margin-bottom: 6px; }
 .desk { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .desk a { text-decoration: none; border-bottom: 1px solid var(--rule); }

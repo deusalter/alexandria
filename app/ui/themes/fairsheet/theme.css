@@ -313,7 +313,7 @@ html[data-theme=fairsheet] .chap {
   color: var(--ink-soft);
   margin-bottom: 6px;
 }
-html[data-theme=fairsheet] .text-title {
+html[data-theme=fairsheet] :is(.text-title, .book-title) {
   font-family: var(--f-text);
   font-style: italic;
   font-weight: 400;
@@ -884,3 +884,8 @@ html[data-theme=fairsheet] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=fairsheet] { --title-face: .49; --title-most: calc(138 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=fairsheet] .book .text-head { padding-bottom: 0; margin-bottom: calc(var(--line) * 3); }
+html[data-theme=fairsheet] .book p.drop { --initial: 5; }
