@@ -250,6 +250,12 @@ function buildKnotGlyph(status, hero) {
 }
 
 const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m);
+let edges = null;
+async function edge(main, night) {
+  const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
+  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) leaf.style.setProperty('--sv-band', band(tintRgb, weave(arg), night));
+}
+
 kit.registerTheme({
   id: 'selvedge',
   name: 'Selvedge',
@@ -375,6 +381,9 @@ kit.registerTheme({
   // Presentation-only pass over drawn surfaces
   decorate(main, ctx) {
     const isNight = ctx.light === 'night';
+
+    // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
+    if (ctx.surface === 'human-memory') edge(main, isNight);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {

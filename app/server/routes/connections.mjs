@@ -15,7 +15,6 @@
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { todayIso } from '../fs-atomic.mjs';
 import { untilGone } from '../http.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates, isStrongLocalCandidate } from '../connections/candidates.mjs';
@@ -60,7 +59,6 @@ import {
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
 import { nearYours } from '../connections/near.mjs';
-import { giveWay, sawPair } from '../connections/thoughts-kept.mjs';
 import { CALLS } from '../connections/reads.mjs';
 
 let testRunner = null;
@@ -193,9 +191,8 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/activity',
     async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
-      const said = await readOptionalJsonBody(req, readRawBody, httpError);
-      giveWay(archiveDir);
-      const lastActivityAt = said?.looking ? null : recordArchiveActivity(archiveDir); // at a graph: only the reading on this computer waits
+      await readOptionalJsonBody(req, readRawBody, httpError);
+      const lastActivityAt = recordArchiveActivity(archiveDir);
       sendJson(res, 200, { ok: true, lastActivityAt });
     },
   },
@@ -293,20 +290,10 @@ export const routes = [
     },
   },
   {
-    method: 'POST',
-    path: '/api/discoveries/near/shown',
-    async handler(req, res, { archiveDir, readJsonBody, sendJson, httpError }) {
-      const { key } = await readJsonBody(req);
-      if (typeof key !== 'string' || !key || key.length > 2000) throw httpError(400, 'Which pair lay open?');
-      await sawPair(archiveDir, key, todayIso());
-      sendJson(res, 200, { ok: true });
-    },
-  },
-  {
     method: 'GET',
     path: '/api/discoveries/near',
-    async handler(_req, res, { archiveDir, query, sendJson }) {
-      sendJson(res, 200, await nearYours(archiveDir, { wait: 1500, open: query.get('open') || '' }));
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, { pairs: await nearYours(archiveDir) });
     },
   },
   {

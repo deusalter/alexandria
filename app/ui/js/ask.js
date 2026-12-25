@@ -428,15 +428,15 @@ function heed(o) {
   o.slip?.look();
   return !lacks;
 }
-/** The question goes off with an agent that reads for it: this book, a shelf, or books you choose on the errands' page. The words you chose go along. */
+/** The question goes off with an agent that reads for it: this book or draft, a shelf, or what you choose on the errands' page. The words you chose go along. */
 async function errand(o, yes) {
   if (yes && !knownAgents()) { await findAgents().catch(() => {}); if (open !== o || o.slip) return; } // one may have been installed since
   if (!yes) o.named = null;
   if (yes && !heed(o)) return;
-  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (A.typeOf(id) === 'work' ? x : A.typeOf(x.workId) === 'work' ? A.get(x.workId) : null);
+  const { about } = o, id = about.textId || about.ref, x = A.get(id), book = x && (/^(work|manuscript)$/.test(A.typeOf(id)) ? x : A.get(x.workId || x.manuscriptId));
   const gone = () => { if (open === o) closeSent(o); };
   const question = () => withoutHandle(o.view.words), anchor = about.chosen ? anchorOf(about) : null;
-  if (yes && !(book && (book.anchorTexts || []).length)) {
+  if (yes && !(book && (book.anchorTexts || book.chapters || []).length)) {
     Object.assign(carried, { question: question(), works: [], agent: o.view.agent, anchor });
     gone(); go('#errands/new'); return;
   }

@@ -74,7 +74,7 @@ export function parseSafetensorsF32(buf) {
   return { rows, dim, vectorsF32 };
 }
 
-export async function readAndVerifyFile(specFile, { fromDir = null, fetchImpl = fetch } = {}) {
+async function readAndVerifyFile(specFile, { fromDir = null, fetchImpl = fetch } = {}) {
   let buf;
   if (fromDir) {
     buf = await fs.readFile(path.join(fromDir, specFile.name));

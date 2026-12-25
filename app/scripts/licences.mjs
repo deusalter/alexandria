@@ -261,7 +261,6 @@ export function parts() {
   const models = inApp('models', 'LICENSE');
   if (fs.existsSync(models)) out.push({ group: 'vectors', name: 'potion-base-8M word vectors', licence: 'MIT', notice: read(models) });
   else if (fs.existsSync(inApp('scripts', 'fetch-vector-model.mjs'))) throw new Error('the word-vector model has no licence: add app/models/LICENSE');
-  out.push({ group: 'vectors', name: 'all-MiniLM-L6-v2 sentence model', licence: 'Apache-2.0 and MIT', notice: read(inApp('models', 'LICENSE-sentences')), terms: 'Apache-2.0' });
   const words = inApp('server', 'dictionary', 'LICENSES.md');
   if (fs.existsSync(words)) out.push(...dictionaries(read(words)));
   else if (fs.existsSync(inApp('server', 'dictionary', 'english.bin'))) throw new Error('the dictionary has no licence: add app/server/dictionary/LICENSES.md');
@@ -291,7 +290,7 @@ export function buildLicences(list = parts()) {
     heading('CODE COPIED INTO THE INTERFACE'),
     ...of('copied').map(set),
     ...(of('dictionary').length ? [heading('DICTIONARIES'), ...of('dictionary').map(set)] : []),
-    ...(of('vectors').length ? [heading('WORD VECTORS AND SENTENCE MODEL'), ...of('vectors').map(set)] : []),
+    ...(of('vectors').length ? [heading('WORD VECTORS'), ...of('vectors').map(set)] : []),
     heading('FONTS'),
     of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
     heading('BOOKS THAT COME WITH THE APP'),
