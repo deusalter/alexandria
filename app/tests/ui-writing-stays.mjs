@@ -116,6 +116,18 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
     }
   });
 
+  within('with words in Find and the light changed meanwhile, the keyboard stays on what you go to', async ({ open, light, ask }) => {
+    await ask('POST', '/api/notes/file', { path: 'Coast/Harbour.md', content: 'The lamp on the wall is lit at four.\n' }); await ask('POST', '/api/notes/file', { path: 'Coast/Quay.md', content: 'No lamp here.\n' });
+    const p = await open('#human-memory'), at = () => p.evaluate(() => document.activeElement.getAttribute('href')); await p.click('.nc-find'); await p.keyboard.type('lamp'); await p.waitForFunction(() => document.querySelectorAll('.nc-hit').length === 2);
+    await p.emulateMedia({ colorScheme: 'dark' }); await waitForCondition(async () => await light(p) === 'night', 'not dark'); await p.evaluate(() => { document.querySelector('#main .page').old = true; });
+    await p.locator('.nc-hit').nth(1).focus(); const to = await at(); ok(/n\//.test(to), 'not on a note: ' + to);
+    await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old && document.querySelectorAll('.nc-hit').length === 2), 'not drawn again'); await p.waitForTimeout(100); ok(await at() === to, 'the keyboard is at ' + await at());
+    // Gone somewhere yourself before the notes are back, you stay there.
+    let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); }); await p.evaluate(() => { document.querySelector('#main .page').old = true; });
+    await p.emulateMedia({ colorScheme: 'light' }); await waitForCondition(() => p.evaluate(() => !document.querySelector('#main .page').old), 'not drawn again'); await p.click('.nc-find'); go();
+    await waitForCondition(() => p.evaluate(() => document.querySelectorAll('.nc-hit').length === 2), 'the notes are not back'); await p.waitForTimeout(100); ok(await p.evaluate(() => document.activeElement.matches('.nc-find')), 'the keyboard was taken out of Find'); await p.context().close();
+  });
+
 try {
   await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
   await check('no script failed', () => ok(!errors.length, errors.join(' | ')));

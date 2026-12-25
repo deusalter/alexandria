@@ -7,6 +7,7 @@ import { hand } from '../hand.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { fold } from '../match.js';
 import { iso, longDate } from './daybook.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nowhere, toast } from '../pieces.js';
@@ -334,24 +335,24 @@ export function column(P) {
     }
     if (mine !== turn) return;
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
-    const low = q.toLowerCase(),
+    const words = low(q),
       days = A.memories
-        .filter(m => (m.title + '\n' + (m.text || []).join('\n')).toLowerCase().includes(low))
+        .filter(m => low(m.title + '\n' + (m.text || []).join('\n')).includes(words))
         .slice(-12)
         .reverse();
     /** The words round the first place it says it, as they are read and not as they are typed. */
     const say = (source, start = 0) => {
       const cut = Math.max(0, source.lastIndexOf(' ', Math.max(0, start - 200))),
         whole = asRead(source.slice(cut).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(),
-        first = Math.max(0, whole.toLowerCase().indexOf(low)),
+        first = Math.max(0, low(whole).indexOf(words)),
         from = Math.max(0, whole.lastIndexOf(' ', Math.max(0, first - 36))),
-        far = first + q.length + 80,
+        far = first + words.length + 80,
         to = far < whole.length ? whole.lastIndexOf(' ', far) : whole.length,
         text = whole.slice(from, to).trim(),
         parts = [];
       let at = 0;
-      for (let i; (i = text.toLowerCase().indexOf(low, at)) >= 0; at = i + q.length)
-        parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + q.length)));
+      for (let i; (i = low(text).indexOf(words, at)) >= 0; at = i + words.length)
+        parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + words.length)));
       return h('span', { class: 'nc-say mk-you' }, cut + from ? '…\u00a0' : '', parts, text.slice(at), to < whole.length ? '\u00a0…' : '');
     };
     // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
@@ -370,14 +371,14 @@ export function column(P) {
           'a',
           { class: 'nc-hit', href: toNote(n.path) },
           h('span', { class: 'nc-t' }, n.title || stem(n.path)),
-          n.match ? say(n.match.text, n.match.start) : null,
+          n.match ? say(entire(n.match.text), entire(n.match.text.slice(0, n.match.start)).length) : null,
           n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
         ),
       ))
       .concat(
         days.map(m => {
-          const text = (m.text || []).join(' '),
-            i = text.toLowerCase().indexOf(low);
+          const text = entire((m.text || []).join(' ')),
+            i = low(text).indexOf(words);
           return h(
             'a',
             { class: 'nc-hit', href: `${HOME}/${m.id}` },
@@ -568,6 +569,8 @@ export async function throwAway(path, then) {
 /* A sentence that has ended, with the quotation marks that close it in any language: “…” „…“ »…« « … » 「…」 */
 const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』】》]|\s[»›])*$/;
 /** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
+/** A letter that came in pieces is one again; and to look through: as long, without accents and capitals. */
+const entire = s => String(s || '').normalize('NFC'), low = s => fold(entire(s));
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
   const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there

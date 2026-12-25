@@ -29,9 +29,14 @@ export const isSmall = word => SMALL.has(word);
 /** What tells among the words that were typed: all but the small ones, or all of them when there are no others. */
 export const telling = terms => { const some = terms.filter(t => !SMALL.has(t.s)); return some.length ? some : terms; };
 
-/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
+/** A letter can come in pieces from another computer, й as и and its bow, 한 as three signs: here it is one again. The
+    dotted letters of India (ड़) are written as one sign or as two: here always as two. */
+export const unbroken = s => (PIECES.test(s = String(s || '')) ? s.normalize('NFC') : s);
+/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. The text to look through
+    is to be `unbroken` before it is folded, as what was typed is. */
 export function termsOf(typed) {
-  const out = [], q = fold(typed).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  const out = [], q = fold(String(typed || '').normalize('NFC')).replace(SIGNS, ''), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
   while ((m = rx.exec(q))) {
     const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(ENDS, '');
     if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
@@ -90,7 +95,7 @@ export function bestIn(text, terms) {
 /** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the place that says it best,
     or from at most `ahead` characters before it, however short the text is. "the" and its like are marked in a row with the others, not wherever they stand. */
 export function marked(text, terms, most = Infinity, ahead = 0) {
-  text = String(text || ''); const folded = fold(text);
+  text = unbroken(text); const folded = fold(text);
   const at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u, rows = terms.length > 1 ? everyOne(folded, inARow(terms)) : [];
   const found = rows.length && terms.every(t => SMALL.has(t.s)) ? rows : [...rows, ...telling(terms).flatMap(t => everyOne(folded, t))];
   // The whole word is marked, and words that stand side by side as one.
