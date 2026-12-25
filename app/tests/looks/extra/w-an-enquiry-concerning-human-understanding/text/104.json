@@ -1,0 +1,60 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-104",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 104,
+  "title": "Moral science",
+  "short": "Moral science",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Moral science"
+  ],
+  "form": "prose",
+  "words": 18,
+  "chars": 125,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-104:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Moral science",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          13
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-104:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "30;\ninferior to mathematics, 48;\nsceptical objections to, 126-7.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "30;"
+        },
+        {
+          "n": 2,
+          "text": "inferior to mathematics, 48;"
+        },
+        {
+          "n": 3,
+          "text": "sceptical objections to, 126-7."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-104:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "Moral evidence easily combined with natural, 70.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

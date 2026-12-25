@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-73",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 73,
+  "title": "Geometry",
+  "short": "Geometry",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Geometry"
+  ],
+  "form": "prose",
+  "words": 30,
+  "chars": 192,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-73:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Geometry",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-73:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "propositions of certain, as depending only on relations of ideas not on existence of objects, 20; gives no knowledge of ultimate causes: only applies laws discovered by experience, 27.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

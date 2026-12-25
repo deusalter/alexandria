@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-55",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 55,
+  "title": "Descartes",
+  "short": "Descartes",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Descartes"
+  ],
+  "form": "prose",
+  "words": 47,
+  "chars": 278,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-55:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Descartes",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-55:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "57 n.; his universal doubt antecedent to study if strictly taken is incurable, since even from an indubitable first principle no advance can be made except by the faculties which we doubt, 116; his appeal to the veracity of God is useless, 120 (v. Scepticism, 116-132).",
+      "type": "quote",
+      "em": [
+        [
+          248,
+          258
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

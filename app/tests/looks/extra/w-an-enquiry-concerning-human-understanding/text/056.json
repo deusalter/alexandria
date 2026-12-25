@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-56",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 56,
+  "title": "Design",
+  "short": "Design",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Design"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 44,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-56:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Design",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-56:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "argument from, 105 f. (v. Providence).",
+      "type": "quote",
+      "em": [
+        [
+          26,
+          36
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

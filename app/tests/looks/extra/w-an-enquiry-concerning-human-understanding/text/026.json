@@ -1,0 +1,57 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-26",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 26,
+  "title": "Animals",
+  "short": "Animals",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Animals"
+  ],
+  "form": "prose",
+  "words": 29,
+  "chars": 167,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-26:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Animals",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-26:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "the reason of, 83-85;\nlearn from experience and draw inferences, 83;\nwhich can only be founded on custom, 84;\ncause of difference between men and animals, 84 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "the reason of, 83-85;"
+        },
+        {
+          "n": 2,
+          "text": "learn from experience and draw inferences, 83;"
+        },
+        {
+          "n": 3,
+          "text": "which can only be founded on custom, 84;"
+        },
+        {
+          "n": 4,
+          "text": "cause of difference between men and animals, 84 n."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

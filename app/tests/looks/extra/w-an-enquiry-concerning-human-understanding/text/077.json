@@ -1,0 +1,49 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-77",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 77,
+  "title": "Habit",
+  "short": "Habit",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Habit"
+  ],
+  "form": "prose",
+  "words": 5,
+  "chars": 26,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-77:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Habit",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-77:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "(v. Custom, Cause B).",
+      "type": "quote",
+      "em": [
+        [
+          4,
+          10
+        ],
+        [
+          12,
+          17
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,116 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-116",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 116,
+  "title": "Philosophy",
+  "short": "Philosophy",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Philosophy"
+  ],
+  "form": "prose",
+  "words": 211,
+  "chars": 1295,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Philosophy",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "moral, two branches of, abstruse and practical, 1-5;\ngratifies innocent curiosity, 6;\nmetaphysics tries to deal with matters inaccessible to human understanding, 6.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "moral, two branches of, abstruse and practical, 1-5;"
+        },
+        {
+          "n": 2,
+          "text": "gratifies innocent curiosity, 6;"
+        },
+        {
+          "n": 3,
+          "text": "metaphysics tries to deal with matters inaccessible to human understanding, 6."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:3",
+      "n": 3,
+      "kind": "verse",
+      "text": "True, must lay down limits of understanding, 7 (cf. 113);\na large part of, consists in mental geography, 8;\nmay hope to resolve principles of mind into still more general principles, 9.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 4,
+          "text": "True, must lay down limits of understanding, 7 (cf. 113);"
+        },
+        {
+          "n": 5,
+          "text": "a large part of, consists in mental geography, 8;"
+        },
+        {
+          "n": 6,
+          "text": "may hope to resolve principles of mind into still more general principles, 9."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "Natural, only staves off our ignorance a little longer, as moral or metaphysical philosophy serves only to discover larger portions of it, 26; academical, or sceptical, flatters no bias or passion except love of truth, and so has few partisans, 34; though it destroy speculation, cannot destroy action, for nature steps in and asserts her rights, 34; moral, inferior to mathematics in clearness of ideas, superior in shortness of arguments, 48.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "Controversies in, due to ambiguity of terms, 62.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:6",
+      "n": 6,
+      "kind": "quote",
+      "text": "Disputes in, not be settled by appeal to dangerous consequences of a doctrine, 75.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:7",
+      "n": 7,
+      "kind": "quote",
+      "text": "Speculative, entirely indifferent to the peace of society and security of government, 104 (cf. 114).",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:8",
+      "n": 8,
+      "kind": "quote",
+      "text": "All the philosophy in the world, and all the religion in the world, which is nothing but a species of philosophy, can never carry us beyond the usual course of experience, 113.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-116:9",
+      "n": 9,
+      "kind": "quote",
+      "text": "Happiness of, to have originated in an age and country of freedom and toleration, 102.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

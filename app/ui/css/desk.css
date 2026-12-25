@@ -31,6 +31,11 @@
 .writing-page .ed-part { font-size: calc(var(--write) * 2.6); text-align: center; padding-block: calc(var(--line) * 6) calc(var(--line) * 2); }
 .writing-page .cm-line:first-child.ed-opening, .writing-page .cm-line:first-child.ed-part { padding-top: calc(var(--line) * 1); }
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
+/* As large as in a book: --fit is how many ems of it the page is wide (fitOf in script.js), the rest is the theme's (page.css). */
+.writing-page .cm-content :is(.ed-opening, .ed-part) { font-size: clamp(var(--title-least, calc(40 * var(--u, 1px))), calc(var(--measure) * var(--fit, .05) / var(--title-face, .46)), var(--title-most, calc(132 * var(--u, 1px)))); line-height: 1; padding-top: calc(var(--line) * var(--title-air, 5)); padding-bottom: calc(var(--line) * 2); }
+.writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3)); }   /* the page has three empty lines of its own */
+.writing-page .cm-content [data-label]::before { margin-bottom: var(--s-2); }
+.ed-opens { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
 .writing-page .unnamed[data-name]::after { content: attr(data-name); color: var(--ink-soft); opacity: .75; }
 .writing-page .ed-keep { white-space: nowrap; }
 .writing-page .ed-keep .cite-early { white-space: normal; } /* the words of a citation may part, only the last of them stays with what stands after it */
@@ -82,7 +87,7 @@ html .desk-host:is(.away, .waking) :is(.read-foot .acts:not(:focus-within), .rea
 /* Only the page: your lines on their own leaf, to the edges of the window. All else keeps its room, unseen and unheard. */
 body.only-page, body.only-page #main, .desk-host.only { background: var(--leaf) !important; }
 body.only-page { --ground-ink: var(--ink); --ground-soft: var(--ink-soft); --ground-you: var(--ink-you); --head-ink: var(--ink); }   /* what is written there stands on the leaf */
-body.only-page :is(#head > :not(#stamp), #ornament, #two), .desk-host.only > :is(.read-foot, .read-thread, .thread-label), .desk-host.only :is(.furniture, .note-layer, .near, .near-thread, .said-spot), .desk-host.only .desk-sides::before, .desk-host.only .desk-sides::after, .desk-host.only:not(.aside) :is(.margin > :not(.dlg, .summon), .desk-dock:not(:has(.dlg, .summon))), .desk-host.only .tethers, .desk-host.only .ed-mark, .desk-host.only .ed-from { visibility: hidden; }
+body.only-page :is(#head > :not(#stamp), #ornament, #two), .desk-host.only > :is(.read-foot, .read-thread, .thread-label), .desk-host.only :is(.furniture, .note-layer, .ed-opens, .near, .near-thread, .said-spot), .desk-host.only .desk-sides::before, .desk-host.only .desk-sides::after, .desk-host.only:not(.aside) :is(.margin > :not(.dlg, .summon), .desk-dock:not(:has(.dlg, .summon))), .desk-host.only .tethers, .desk-host.only .ed-mark, .desk-host.only .ed-from { visibility: hidden; }
 body.only-page #head, body.only-page #head::after { background: none; border-color: transparent; box-shadow: none; } .desk-host.only .read-foot.saying .read-status { visibility: visible; } .desk-host.only.aside .margin > :not(:focus-within, .dlg, .summon) { opacity: 0; pointer-events: none; }
 html .desk-host.only { --page-fade: 44px; } html .desk-host.only > .page.writing-page { --fade-top: var(--page-fade); }   /* EDGE in ui/studio/index.js keeps your line clear of it */
 html .desk-host.only:has(.dlg, .margin > .summon) { --page-fade: 18px; } html .desk-host.only:has(> .page > .desk-days:not([hidden]), > .page > .desk-then:not([hidden])) { --page-fade: 0px; }   /* what you called for is not in it */

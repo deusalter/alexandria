@@ -13,9 +13,9 @@ html[data-theme=lucubration][data-light=night] { --lamplight: rgba(233, 169, 91,
 html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-head, .cm-line) { text-shadow: 0 0 .7em transparent; }   /* room for it: a highlight's own shadow is cut off at the edge of the text */
 @media not ((prefers-contrast: more) or (forced-colors: active)) {
   .hearing :is(.book .blk, .book .text-head, .cm-content.ed) { --lit: var(--ink); --out: var(--ink-soft); --glow: var(--lamplight, transparent); }
-  .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { transition: color 240ms ease-out; }
+  .hearing :is(.book .blk, .book .text-title, .book .book-title, .cm-content.ed) { transition: color 240ms ease-out; }
   .hearing:not(.lamp) :is(.book .blk, .book .text-head, .cm-content.ed) { --out: var(--ink); }   /* paused: the page comes back to the sentence, which has never left */
-  html[data-theme] .lamp :is(.book .blk, .book .text-title, .cm-content.ed) { color: var(--ink-soft); }
+  html[data-theme] .lamp :is(.book .blk, .book .text-title, .book .book-title, .cm-content.ed) { color: var(--ink-soft); } .lamp .opens { opacity: .4; }
   html[data-theme] .lamp .book .blk.drop:not(.said-first)::first-letter { color: inherit; }
   html[data-theme] .lamp .book .fnref { color: inherit; }
   html[data-theme] .lamp .book mark.hl { color: var(--ink); }   /* on its wash the paler shade could not be read */
@@ -28,7 +28,7 @@ html[data-theme=lucubration][data-light=night] .hearing :is(.blk, .text-head, .c
   :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud) { text-decoration: underline 1px; text-underline-offset: calc(.34 * var(--read, 1em)); }
   :is(.hearing .book .blk, .hearing .book .text-head, .cm-content.ed)::highlight(aloud-word) { text-decoration: underline 3px; text-underline-offset: calc(.34 * var(--read, 1em)); }
 }
-@media (prefers-reduced-motion: reduce) { .hearing :is(.book .blk, .book .text-title, .cm-content.ed) { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .hearing :is(.book .blk, .book .text-title, .book .book-title, .cm-content.ed) { transition: none; } }
 .dial.voice .dial-v { min-width: 4.5em; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 #heard { display: flex; margin-inline: var(--s-4); } #heard[hidden] { display: none; }
 #heard .heard-name { display: block; max-width: 17ch; overflow: hidden; text-overflow: ellipsis; font-family: var(--f-text); font-style: italic; color: inherit; }

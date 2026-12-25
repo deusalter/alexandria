@@ -1,0 +1,88 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-74",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 74,
+  "title": "God",
+  "short": "God",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "God"
+  ],
+  "form": "prose",
+  "words": 70,
+  "chars": 390,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-74:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "God",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          3
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-74:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "idea of, 14;\nno idea of except what we learn from reflection on our own faculties, 57;\ntheory that God is cause of all motion and thought, causes being only occasions of his volition, 54-57;\nby doctrine of necessity either there are no bad actions or God is the cause of evil, 78-81.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "idea of, 14;"
+        },
+        {
+          "n": 2,
+          "text": "no idea of except what we learn from reflection on our own faculties, 57;"
+        },
+        {
+          "n": 3,
+          "text": "theory that God is cause of all motion and thought, causes being only occasions of his volition, 54-57;"
+        },
+        {
+          "n": 4,
+          "text": "by doctrine of necessity either there are no bad actions or God is the cause of evil, 78-81."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-74:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "Veracity of, appealed to, 120.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-74:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "And creation of matter, 132 n.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-74:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "v. Providence, 102-115; Scepticism, 116-132.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          13
+        ],
+        [
+          24,
+          34
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

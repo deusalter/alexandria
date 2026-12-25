@@ -1,0 +1,52 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-37",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 37,
+  "title": "Body",
+  "short": "Body",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Body"
+  ],
+  "form": "prose",
+  "words": 20,
+  "chars": 115,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-37:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Body",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-37:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "and soul, mystery of union of, 52; volition and movements of, 52.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-37:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "Real existence of (v. Scepticism, B, 118-123).",
+      "type": "quote",
+      "em": [
+        [
+          22,
+          32
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

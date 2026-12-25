@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-57",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 57,
+  "title": "Divisibility",
+  "short": "Divisibility",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Divisibility"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 53,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-57:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Divisibility",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-57:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "of mathematical and physical points, 124.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

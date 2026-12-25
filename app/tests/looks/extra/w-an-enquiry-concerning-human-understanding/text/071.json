@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-71",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 71,
+  "title": "General",
+  "short": "General",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "General"
+  ],
+  "form": "prose",
+  "words": 17,
+  "chars": 95,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-71:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "General",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-71:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "ideas, do not really exist, but only particular ideas attached to a general term, 125 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

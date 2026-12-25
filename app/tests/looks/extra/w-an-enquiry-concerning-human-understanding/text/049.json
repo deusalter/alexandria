@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-49",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 49,
+  "title": "Creation",
+  "short": "Creation",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Creation"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 14,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-49:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Creation",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-49:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "132 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

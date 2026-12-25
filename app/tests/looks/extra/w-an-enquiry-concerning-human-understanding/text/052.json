@@ -1,0 +1,57 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-52",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 52,
+  "title": "Custom",
+  "short": "Custom",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Custom"
+  ],
+  "form": "prose",
+  "words": 26,
+  "chars": 168,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-52:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Custom",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-52:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "when strongest conceals itself, 24;\nan ultimate principle of all conclusions from experience, 36, 127;\nand belief, 39-45;\ngives rise to inferences of animals, 84.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "when strongest conceals itself, 24;"
+        },
+        {
+          "n": 2,
+          "text": "an ultimate principle of all conclusions from experience, 36, 127;"
+        },
+        {
+          "n": 3,
+          "text": "and belief, 39-45;"
+        },
+        {
+          "n": 4,
+          "text": "gives rise to inferences of animals, 84."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

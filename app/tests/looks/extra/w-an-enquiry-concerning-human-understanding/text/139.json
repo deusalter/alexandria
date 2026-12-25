@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-139",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 139,
+  "title": "Secret",
+  "short": "Secret",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Secret"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 47,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-139:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Secret",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-139:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "powers, 39; counteracting causes, 47, 67.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

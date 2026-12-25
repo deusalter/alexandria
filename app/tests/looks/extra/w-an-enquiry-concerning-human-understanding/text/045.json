@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-45",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 45,
+  "title": "Contiguity",
+  "short": "Contiguity",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Contiguity"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 17,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-45:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Contiguity",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-45:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "19, 42.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

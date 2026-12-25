@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-60",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 60,
+  "title": "Epicurean",
+  "short": "Epicurean",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Epicurean"
+  ],
+  "form": "prose",
+  "words": 16,
+  "chars": 112,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-60:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Epicurean",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-60:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "philosophy, defence of, 102-15; denial of providence and future state is harmless, 104 (v. Providence).",
+      "type": "quote",
+      "em": [
+        [
+          91,
+          101
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,120 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-132",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 132,
+  "title": "Reason",
+  "short": "Reason",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Reason"
+  ],
+  "form": "prose",
+  "words": 77,
+  "chars": 485,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Reason",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "(a) opp. intuition, 29; opp. experience, 28, 36 n.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "(b) Corrects sympathy and senses, 117. No match for nature, 34.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "Fallacious, compared with instinct, 45.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "Of men and animals, 84 n.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:6",
+      "n": 6,
+      "kind": "quote",
+      "text": "(c) attempts to destroy, by reasoning, 124; objections to abstract reasoning, 124 f. (v. Scepticism).",
+      "type": "quote",
+      "em": [
+        [
+          89,
+          99
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:7",
+      "n": 7,
+      "kind": "quote",
+      "text": "(d) Reasoning.",
+      "type": "quote",
+      "em": [
+        [
+          4,
+          13
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:8",
+      "n": 8,
+      "kind": "verse",
+      "text": "Two kinds of, demonstrative and moral, 30, 46 n, 132;\nmoral, divided into general and particular, 132;\nproduces demonstrations, proofs, and probabilities, 46 n.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Two kinds of, demonstrative and moral, 30, 46 n, 132;"
+        },
+        {
+          "n": 2,
+          "text": "moral, divided into general and particular, 132;"
+        },
+        {
+          "n": 3,
+          "text": "produces demonstrations, proofs, and probabilities, 46 n."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-132:9",
+      "n": 9,
+      "kind": "quote",
+      "text": "Probable (v. Cause, 28-32).",
+      "type": "quote",
+      "em": [
+        [
+          13,
+          18
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

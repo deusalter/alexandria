@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-22",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 22,
+  "title": "Academic",
+  "short": "Academic",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Academic"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 23,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-22:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Academic",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-22:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "philosophy, 34.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

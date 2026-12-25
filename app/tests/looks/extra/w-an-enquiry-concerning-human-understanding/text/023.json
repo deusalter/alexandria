@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-23",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 23,
+  "title": "Action",
+  "short": "Action",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Action"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 36,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-23:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Action",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-23:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "and philosophy, 1, 4, 34, 128;",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

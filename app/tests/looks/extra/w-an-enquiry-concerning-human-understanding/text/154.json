@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-154",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 154,
+  "title": "Whole",
+  "short": "Whole",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Whole"
+  ],
+  "form": "prose",
+  "words": 12,
+  "chars": 66,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-154:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Whole",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-154:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "theory that everything is good as regards 'the whole,' 79 80.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

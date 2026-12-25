@@ -9,7 +9,7 @@ import { command, keyed } from './commands.js';
 import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
-import { PAINTED, known, making, worn } from './mind/compositions.js';
+import { PAINTED, making, worn } from './mind/compositions.js';
 import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
@@ -526,8 +526,7 @@ hand.direct = function (list, { light, stay = false } = {}) {
     }
     if (c.ok && d.verb === 'graph.compose' && painting) Object.assign(e, { status: 'refused', why: 'It paints one at a time.' });
     else if (c.ok && d.verb === 'graph.compose') { // it is painted while you look, and then put on by graph.wear, which can be stepped back
-      const had = d.params.change === true && known().find(c => c.id === (hand.layout.laid.worn || worn())?.id);
-      import('./mind/pictures.js').then(({ paintFor }) => paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || ''), from: had || null }, (id, from) => {
+      import('./mind/pictures.js').then(({ paintFor }) => paintFor({ agent: AGENT_ALIAS[d.agent], graph: d.params.graph, wish: String(d.params.wish || '') }, (id, from) => {
         hand.direct([{ agent: d.agent, verb: 'graph.wear', params: { id }, reason: d.reason }]);
         hand.log.at(-1).from = from; // Step back takes you to where you asked
         saveState();
@@ -822,9 +821,9 @@ hand.describe = function () {
 
 // ---------- drawing ----------
 /** What was done, beside the signature and under an answer: at most six words. */
-function brief({ agent, verb, target: t, params: p }) {
+function brief({ verb, target: t, params: p }) {
   t = t || {}; p = p || {};
-  if (LAID[verb]) return LAID[verb].short(p, AGENT_ALIAS[agent] || agent);
+  if (LAID[verb]) return LAID[verb].short(p);
   const page = { notes: 'your notes moved', glosses: 'glosses folded', chapters: 'chapters folded', chrome: 'a quieter bar', graph: 'another drawing' };
   const what = {
     'theme.switch': () => (themes[p.theme] || {}).name, 'tokens.tune': () => 'the page retuned', 'layout.arrange': () => page[t.region],

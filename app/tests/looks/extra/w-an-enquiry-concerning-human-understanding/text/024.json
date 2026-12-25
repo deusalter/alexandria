@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-24",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 24,
+  "title": "Addition",
+  "short": "Addition",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Addition"
+  ],
+  "form": "prose",
+  "words": 2,
+  "chars": 10,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-24:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Addition",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-24:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "4.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

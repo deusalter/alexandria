@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-98",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 98,
+  "title": "Matter",
+  "short": "Matter",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Matter"
+  ],
+  "form": "prose",
+  "words": 11,
+  "chars": 61,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-98:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Matter",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-98:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "necessity of, 64; creation of, 132 n (v. Scepticism A).",
+      "type": "quote",
+      "em": [
+        [
+          41,
+          51
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

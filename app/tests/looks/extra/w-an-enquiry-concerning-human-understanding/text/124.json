@@ -1,0 +1,59 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-124",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 124,
+  "title": "Providence",
+  "short": "Providence",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Providence"
+  ],
+  "form": "prose",
+  "words": 224,
+  "chars": 1225,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-124:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Providence",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-124:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "102-115 (v. God).",
+      "type": "quote",
+      "em": [
+        [
+          12,
+          15
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-124:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "The sole argument for a divine existence is from the marks of design in nature; must not infer greater power in the cause than is necessary to produce the observed effects, nor argue from such an inferred cause to any new effects which have not been observed, 105; so must not infer in God more power, wisdom, and benevolence than appears in nature, 106; so it is unnecessary to try and save the honour of the Gods by assuming the intractability of matter or the observance of general laws, 107; to argue from effects to unknown causes, and then from these causes to unknown effects, is a gross sophism, 108.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-124:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "From imperfect exercise of justice in this world we cannot infer its perfect exercise in a future world, 109; we must regulate our conduct solely by the experienced train of events, 110; in case of human works of art we can infer the perfect from the imperfect, but that is because we know man by experience and also know other instances of his art, 111-112; but in the case of God we only know him by his productions, and do not know any class of beings to which he belongs, 113; and the universe, his production, is entirely singular and does not belong to a known species of things, 115.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

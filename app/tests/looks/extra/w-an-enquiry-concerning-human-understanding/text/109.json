@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-109",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 109,
+  "title": "Negative",
+  "short": "Negative",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Negative"
+  ],
+  "form": "prose",
+  "words": 4,
+  "chars": 33,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-109:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Negative",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-109:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "inconceivability of, 132.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

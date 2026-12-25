@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-46",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 46,
+  "title": "Contradiction",
+  "short": "Contradiction",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Contradiction"
+  ],
+  "form": "prose",
+  "words": 6,
+  "chars": 44,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-46:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Contradiction",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          13
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-46:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "the test of demonstration, 132.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

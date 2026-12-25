@@ -1,0 +1,57 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-54",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 54,
+  "title": "Demonstrative",
+  "short": "Demonstrative",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Demonstrative"
+  ],
+  "form": "prose",
+  "words": 28,
+  "chars": 180,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-54:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Demonstrative",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          13
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-54:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "opp. intuitive, 20;\nreasoning, 30;\nconfined to quantity and number, 131;\nimpossible to demonstrate a fact since no negation of a fact can involve a contradiction, 132.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "opp. intuitive, 20;"
+        },
+        {
+          "n": 2,
+          "text": "reasoning, 30;"
+        },
+        {
+          "n": 3,
+          "text": "confined to quantity and number, 131;"
+        },
+        {
+          "n": 4,
+          "text": "impossible to demonstrate a fact since no negation of a fact can involve a contradiction, 132."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

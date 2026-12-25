@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-84",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 84,
+  "title": "Inconceivability",
+  "short": "Inconceivability",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Inconceivability"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 46,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-84:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Inconceivability",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          16
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-84:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "of the negative, 132 (cf. 20).",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

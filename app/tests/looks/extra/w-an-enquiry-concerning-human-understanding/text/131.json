@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-131",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 131,
+  "title": "Realism",
+  "short": "Realism",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Realism"
+  ],
+  "form": "prose",
+  "words": 5,
+  "chars": 26,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-131:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Realism",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-131:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "of the vulgar, 118.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

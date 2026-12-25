@@ -1,0 +1,59 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-155",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 155,
+  "title": "Will",
+  "short": "Will",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Will"
+  ],
+  "form": "prose",
+  "words": 67,
+  "chars": 343,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-155:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Will",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-155:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "compounds materials given by senses, 13; influence of over organs of body can never give us the idea of power; for we are not conscious of any power in our will, only of sequence of motions on will, 52; so with power of will over our minds in raising up new ideas, 53.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-155:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "Of God, cannot be used to explain motion, 57.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-155:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "Freedom of (v. Necessity).",
+      "type": "quote",
+      "em": [
+        [
+          15,
+          24
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

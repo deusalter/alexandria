@@ -106,7 +106,7 @@ export function wear(c) {
 }
 
 // ---------- the one being made ----------
-/** { agent, graph, wish, from, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
+/** { agent, graph, wish, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
     picture it is looking at; look: how often it has seen what it made. Before an agent is sent a picture of your graph for the
     first time, you see it: asks is its address (true until it is drawn), names whether titles stand in it, and send() your yes. */
 export let making = null;
@@ -142,15 +142,13 @@ const look = (m, payload) =>
 /** Which agents you have let see a picture of your graph, each 'names' or 'nameless'. */
 const seenBy = () => store.get('graph.shown-to', null) || {};
 
-/** Has an agent make one, or one like `from`, changed as you wish. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
-export async function make({ agent, graph, wish = '', from = null }) {
+/** Has an agent make one. Resolves to what is kept, or null when you stopped it or it came to nothing: making.failed says why. */
+export async function make({ agent, graph, wish = '' }) {
   if (making && !making.failed) return null;
-  if (from) graph = from.graph;
   const m = (making = {
     agent,
     graph,
     wish,
-    from,
     title: '',
     colours: [],
     look: 0,
@@ -173,7 +171,7 @@ export async function make({ agent, graph, wish = '', from = null }) {
   try {
     let { names } = await api('GET', '/api/compositions/picture-for-agents');
     const shown = { ...PATIENT, names };
-    const [plain] = await pictures(graph, from, [shown]);
+    const [plain] = await pictures(graph, null, [shown]);
     if (m.ctrl.signal.aborted) return null;
     if (!seenBy()[agent] || (names && seenBy()[agent] === 'nameless')) {
       [m.names, m.asks] = [names, URL.createObjectURL(plain)];
@@ -203,7 +201,6 @@ export async function make({ agent, graph, wish = '', from = null }) {
         agent,
         graph,
         wish,
-        ...(from ? { from: from.id } : {}),
         nameless: !names,
         picture: await inBase64(picture),
         ...said,

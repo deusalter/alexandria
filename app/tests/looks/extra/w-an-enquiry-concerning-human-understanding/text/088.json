@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-88",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 88,
+  "title": "Instances",
+  "short": "Instances",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Instances"
+  ],
+  "form": "prose",
+  "words": 8,
+  "chars": 54,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-88:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Instances",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-88:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "multiplication of not required by reason, 31.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

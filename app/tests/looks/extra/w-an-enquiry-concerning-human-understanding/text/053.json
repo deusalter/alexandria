@@ -1,0 +1,53 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-53",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 53,
+  "title": "Definition",
+  "short": "Definition",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Definition"
+  ],
+  "form": "prose",
+  "words": 13,
+  "chars": 75,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-53:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Definition",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-53:2",
+      "n": 2,
+      "kind": "verse",
+      "text": "only applicable to complex ideas, 49;\nneed of, 131;\nof cause, 60.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "only applicable to complex ideas, 49;"
+        },
+        {
+          "n": 2,
+          "text": "need of, 131;"
+        },
+        {
+          "n": 3,
+          "text": "of cause, 60."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

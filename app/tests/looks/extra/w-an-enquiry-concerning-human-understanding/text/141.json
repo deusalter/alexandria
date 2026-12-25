@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-141",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 141,
+  "title": "Similarity",
+  "short": "Similarity",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Similarity"
+  ],
+  "form": "prose",
+  "words": 10,
+  "chars": 63,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-141:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Similarity",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-141:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "basis of all arguments from experience, 31 (cf. 115).",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

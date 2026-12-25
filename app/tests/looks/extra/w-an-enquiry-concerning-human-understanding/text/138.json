@@ -1,0 +1,49 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-138",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 138,
+  "title": "Sciences",
+  "short": "Sciences",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Sciences"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 44,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-138:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Sciences",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-138:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "132 (v. Reason, (d); Scepticism, C).",
+      "type": "quote",
+      "em": [
+        [
+          8,
+          14
+        ],
+        [
+          21,
+          31
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

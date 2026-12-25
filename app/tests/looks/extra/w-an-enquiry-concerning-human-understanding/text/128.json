@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-128",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 128,
+  "title": "Quantity",
+  "short": "Quantity",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Quantity"
+  ],
+  "form": "prose",
+  "words": 16,
+  "chars": 101,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-128:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Quantity",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-128:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "and number, the only objects of demonstration, the parts of them being entirely similar, 131.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-91",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 91,
+  "title": "La Bruyere",
+  "short": "La Bruyere",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "La Bruyere"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 12,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-91:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "La Bruyere",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-91:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "4.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

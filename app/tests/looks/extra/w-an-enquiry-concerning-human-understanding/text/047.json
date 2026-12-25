@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-47",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 47,
+  "title": "Contrariety",
+  "short": "Contrariety",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Contrariety"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 16,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-47:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Contrariety",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-47:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "19 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

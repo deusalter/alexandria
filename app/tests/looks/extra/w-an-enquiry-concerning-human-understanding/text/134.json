@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-134",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 134,
+  "title": "Religion",
+  "short": "Religion",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Religion"
+  ],
+  "form": "prose",
+  "words": 9,
+  "chars": 60,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-134:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Religion",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-134:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "a kind of philosophy, 113 (v. Miracles, Providence).",
+      "type": "quote",
+      "em": [
+        [
+          30,
+          50
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

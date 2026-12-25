@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-147",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 147,
+  "title": "Superstition",
+  "short": "Superstition",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Superstition"
+  ],
+  "form": "prose",
+  "words": 4,
+  "chars": 30,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-147:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Superstition",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-147:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "6 (v. Providence).",
+      "type": "quote",
+      "em": [
+        [
+          6,
+          16
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

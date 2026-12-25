@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-82",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 82,
+  "title": "Impressions",
+  "short": "Impressions",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Impressions"
+  ],
+  "form": "prose",
+  "words": 13,
+  "chars": 74,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-82:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Impressions",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-82:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "all our more lively perceptions, 12; the test of ideas, 17, 49.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

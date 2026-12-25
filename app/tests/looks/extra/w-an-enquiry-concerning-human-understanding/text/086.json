@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-86",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 86,
+  "title": "Inference",
+  "short": "Inference",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Inference"
+  ],
+  "form": "prose",
+  "words": 7,
+  "chars": 44,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-86:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Inference",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-86:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "and similarity, 30, 115 (v. Cause).",
+      "type": "quote",
+      "em": [
+        [
+          28,
+          33
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

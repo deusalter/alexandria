@@ -4,7 +4,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 
 const PATIENCE = 40_000; // a planet of six thousand things on a slow computer
-let stand = null, // { src, frame, ready }
+let stand = null, // { graph, frame, ready }
   turn = Promise.resolve(),
   going = 0;
 
@@ -15,17 +15,14 @@ function letGo() {
 on('archive:changed', () => (turn = turn.then(letGo))); // its things are not what they were
 const wait = ms => new Promise(done => setTimeout(done, ms));
 
-// Pixelfield has a plate for the day and one for the night (places/graph.js).
-const addressOf = graph =>
-  `graphs/${graph}/index.html?embed=1&hosted=1&calm=0${graph === 'pixelfield' && document.documentElement.dataset.light === 'night' ? '&theme=night' : ''}`;
-function open(src) {
+function open(graph) {
   letGo();
   const width = Math.min(1600, window.screen.width); // as large as you could see it, and no larger
   const frame = h('iframe', {
     class: 'easel',
     width,
     height: width / 1.6,
-    src,
+    src: `graphs/${graph}/index.html?embed=1&hosted=1&calm=0`,
     tabindex: '-1',
     'aria-hidden': 'true',
   });
@@ -40,11 +37,10 @@ function open(src) {
   });
   ready.catch(() => {});
   document.body.append(frame);
-  return (stand = { src, frame, ready });
+  return (stand = { graph, frame, ready });
 }
 async function draw(graph, composition, sizes) {
-  const src = addressOf(graph),
-    { frame, ready } = stand?.src === src && stand.frame.isConnected ? stand : open(src);
+  const { frame, ready } = stand?.graph === graph && stand.frame.isConnected ? stand : open(graph);
   try {
     await ready;
   } catch (e) {

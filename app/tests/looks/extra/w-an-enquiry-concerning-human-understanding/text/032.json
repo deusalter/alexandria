@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-32",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 32,
+  "title": "Atheism",
+  "short": "Atheism",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Atheism"
+  ],
+  "form": "prose",
+  "words": 2,
+  "chars": 11,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-32:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Atheism",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          7
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-32:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "116.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

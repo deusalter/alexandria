@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-29",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 29,
+  "title": "A priori",
+  "short": "A priori",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "A priori"
+  ],
+  "form": "prose",
+  "words": 10,
+  "chars": 35,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-29:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "A priori",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-29:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "25, 36 n, 89 n, 132, 132 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

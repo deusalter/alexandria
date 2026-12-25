@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-121",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 121,
+  "title": "Production",
+  "short": "Production",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Production"
+  ],
+  "form": "prose",
+  "words": 3,
+  "chars": 15,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-121:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Production",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-121:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "50 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,153 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-80",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 80,
+  "title": "Ideas",
+  "short": "Ideas",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Ideas"
+  ],
+  "form": "prose",
+  "words": 171,
+  "chars": 1057,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Ideas",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "A. Origin of, 11-17.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:3",
+      "n": 3,
+      "kind": "verse",
+      "text": "Perceptions divided into impressions and ideas, 11-12;\nthe mind can only compound the materials derived from outward or inward sentiment, 13 (cf. 53);\nall ideas resolvable into simple ideas copied from precedent feelings, 14;\ndeficiency in an organ of sensation produces deficiency in corresponding idea, 15-16;\nsuspected ideas to be tested by asking for the impression from which it is derived, 17 (cf. 49);\nidea of reflection, 51;\ngeneral ideas, 135 n;\ninnate ideas, 19 n;\npower of will over ideas, 53.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Perceptions divided into impressions and ideas, 11-12;"
+        },
+        {
+          "n": 2,
+          "text": "the mind can only compound the materials derived from outward or inward sentiment, 13 (cf. 53);"
+        },
+        {
+          "n": 3,
+          "text": "all ideas resolvable into simple ideas copied from precedent feelings, 14;"
+        },
+        {
+          "n": 4,
+          "text": "deficiency in an organ of sensation produces deficiency in corresponding idea, 15-16;"
+        },
+        {
+          "n": 5,
+          "text": "suspected ideas to be tested by asking for the impression from which it is derived, 17 (cf. 49);"
+        },
+        {
+          "n": 6,
+          "text": "idea of reflection, 51;"
+        },
+        {
+          "n": 7,
+          "text": "general ideas, 135 n;"
+        },
+        {
+          "n": 8,
+          "text": "innate ideas, 19 n;"
+        },
+        {
+          "n": 9,
+          "text": "power of will over ideas, 53."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "B. Association of, 18-19.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          17
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:5",
+      "n": 5,
+      "kind": "verse",
+      "text": "Ideas introduce each other with a certain degree of method and regularity, 18;\nonly three principles of association, viz. Resemblance, Contiguity, and Cause or Effect, 19;\ncontrariety, 19 n;\nproduction of belief by these principles, 41-43.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Ideas introduce each other with a certain degree of method and regularity, 18;"
+        },
+        {
+          "n": 2,
+          "text": "only three principles of association, viz. Resemblance, Contiguity, and Cause or Effect, 19;"
+        },
+        {
+          "n": 3,
+          "text": "contrariety, 19 n;"
+        },
+        {
+          "n": 4,
+          "text": "production of belief by these principles, 41-43."
+        }
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-80:6",
+      "n": 6,
+      "kind": "verse",
+      "text": "C. Correspondence of ideas and course of nature, 44;\nrelations of ideas one of two possible objects of enquiry, 20;\nsuch relations discoverable by the mere operation of thought, 20, 131;\nno demonstration possible except in case of ideas of quantity or number, 131.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 5,
+          "text": "C. Correspondence of ideas and course of nature, 44;"
+        },
+        {
+          "n": 6,
+          "text": "relations of ideas one of two possible objects of enquiry, 20;"
+        },
+        {
+          "n": 7,
+          "text": "such relations discoverable by the mere operation of thought, 20, 131;"
+        },
+        {
+          "n": 8,
+          "text": "no demonstration possible except in case of ideas of quantity or number, 131."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

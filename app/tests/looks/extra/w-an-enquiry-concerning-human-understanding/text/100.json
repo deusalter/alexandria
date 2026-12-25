@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-100",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 100,
+  "title": "Metaphysics",
+  "short": "Metaphysics",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Metaphysics"
+  ],
+  "form": "prose",
+  "words": 12,
+  "chars": 76,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-100:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Metaphysics",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-100:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "not a science, 5-6; how inferior and superior to mathematics, 48.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

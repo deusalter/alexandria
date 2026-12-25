@@ -1,0 +1,170 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-137",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 137,
+  "title": "Scepticism",
+  "short": "Scepticism",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Scepticism"
+  ],
+  "form": "prose",
+  "words": 387,
+  "chars": 2441,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Scepticism",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "A. antecedent to study and philosophy, such as Descartes' universal doubt of our faculties, would be incurable: in a more moderate sense it is useful, 116 (cf. 129-30); extravagant attempts of, to destroy reason by reasoning, 124.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "No such absurd creature as a man who has no opinion about anything at all, 116; admits of no answer and produces no conviction, 122 n. (cf. 34, 126, 128).",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "B. As to the Senses, 117-123.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          19
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "The ordinary criticisms of our senses only show that they have to be corrected by Reason, 117; more profound arguments show that the vulgar belief in external objects is baseless, and that the objects we see are nothing but perceptions which are fleeting copies of other existences, 118; even this philosophy is hard to justify; it appeals neither to natural instinct, nor to experience, for experience tells nothing of objects which perceptions resemble, 119; the appeal to the veracity of God is useless, 120; and scepticism is here triumphant, 121.",
+      "type": "quote",
+      "em": [
+        [
+          479,
+          494
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:6",
+      "n": 6,
+      "kind": "quote",
+      "text": "The distinction between primary and secondary qualities is useless, for the supposed primary qualities are only perceptions, 122; and Berkeley's theory that ideas of primary qualities are obtained by abstraction is impossible, 122, 122 n; if matter is deprived of both primary and secondary qualities there is nothing left except a mere something which is not worth arguing about, 123.",
+      "type": "quote",
+      "em": [
+        [
+          0,
+          55
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:7",
+      "n": 7,
+      "kind": "quote",
+      "text": "C. As to Reason, 124-130.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          15
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:8",
+      "n": 8,
+      "kind": "verse",
+      "text": "Attempt to destroy Reason by reasoning extravagant, 124;\nobjection to abstract reasoning because it asserts infinite divisibility of extension which is shocking to common sense, 124,\nand infinite divisibility of time, 125;\nyet the ideas attacked are so clear and distinct that scepticism becomes sceptical about itself, 125.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Attempt to destroy Reason by reasoning extravagant, 124;"
+        },
+        {
+          "n": 2,
+          "text": "objection to abstract reasoning because it asserts infinite divisibility of extension which is shocking to common sense, 124,"
+        },
+        {
+          "n": 3,
+          "text": "and infinite divisibility of time, 125;"
+        },
+        {
+          "n": 4,
+          "text": "yet the ideas attacked are so clear and distinct that scepticism becomes sceptical about itself, 125."
+        }
+      ],
+      "em": [
+        [
+          70,
+          88
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:9",
+      "n": 9,
+      "kind": "quote",
+      "text": "Popular objections to moral reasoning about matter of fact, based on weakness of understanding, variation of judgement, and disagreement among men, confuted by action, 126; philosophical objections, that we only experience conjunction and that inference is based on custom, 127; excessive scepticism refuted by its uselessness and put to flight by the most trivial event in life, 128.",
+      "type": "quote",
+      "em": [
+        [
+          22,
+          37
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:10",
+      "n": 10,
+      "kind": "quote",
+      "text": "Mitigated scepticism or academical philosophy useful as a corrective and as producing caution and modesty, 129; and as limiting understanding to proper objects, 130; all reasoning which is not either abstract, about quantity and number, or experimental, about matters of fact, is sophistry and illusion, 132.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-137:11",
+      "n": 11,
+      "kind": "quote",
+      "text": "D, In Religion (v. Miracles, Providence).",
+      "type": "quote",
+      "em": [
+        [
+          6,
+          14
+        ],
+        [
+          19,
+          27
+        ],
+        [
+          29,
+          39
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

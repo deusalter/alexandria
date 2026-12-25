@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-30",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 30,
+  "title": "Aristotle",
+  "short": "Aristotle",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Aristotle"
+  ],
+  "form": "prose",
+  "words": 2,
+  "chars": 11,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-30:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Aristotle",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-30:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "4.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

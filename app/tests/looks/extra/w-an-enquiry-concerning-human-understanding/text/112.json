@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-112",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 112,
+  "title": "Number",
+  "short": "Number",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Number"
+  ],
+  "form": "prose",
+  "words": 6,
+  "chars": 39,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-112:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Number",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-112:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "the object of demonstration, 131.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,45 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-70",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 70,
+  "title": "Future",
+  "short": "Future",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Future"
+  ],
+  "form": "prose",
+  "words": 9,
+  "chars": 47,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-70:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Future",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-70:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "inference to, from past, 29 (v. Cause A).",
+      "type": "quote",
+      "em": [
+        [
+          32,
+          37
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

@@ -1,0 +1,53 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-115",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 115,
+  "title": "Perception",
+  "short": "Perception",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Perception"
+  ],
+  "form": "prose",
+  "words": 10,
+  "chars": 73,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-115:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Perception",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          10
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-115:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "and external objects, 119 f. (v. Scepticism, Impression, Idea).",
+      "type": "quote",
+      "em": [
+        [
+          33,
+          43
+        ],
+        [
+          45,
+          55
+        ],
+        [
+          57,
+          61
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

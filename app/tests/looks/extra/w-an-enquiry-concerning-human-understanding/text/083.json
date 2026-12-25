@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-83",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 83,
+  "title": "Incest",
+  "short": "Incest",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Incest"
+  ],
+  "form": "prose",
+  "words": 6,
+  "chars": 42,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-83:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Incest",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-83:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "peculiar turpitude of explained, 12.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

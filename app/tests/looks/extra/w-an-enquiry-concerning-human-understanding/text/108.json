@@ -1,0 +1,72 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-108",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 108,
+  "title": "Necessity",
+  "short": "Necessity",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Necessity"
+  ],
+  "form": "prose",
+  "words": 421,
+  "chars": 2459,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-108:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Necessity",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-108:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "two definitions of, 75.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-108:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "A. and Liberty, 62-81; the controversy is based on ambiguity, and all mankind have always been of the same opinion on this subject, 63; our idea of the necessity of matter arises solely from observed uniformity and consequent inference, circumstances which are allowed by all men to exist in respect of human action, 64; history and knowledge of human nature assume such uniformity, 65, which does not exclude variety due to education and progress, 66; irregular actions to be explained by secret operation of contrary causes, 67; the inconstancy of human action, its constant character, as of winds and weather, 68; we all acknowledge and draw inferences from the regular conjunction of motives and actions, 69; history, politics, and morals show this, and the possibility of combining moral and natural evidence shows that they have a common origin, 70; the reluctance to acknowledge the necessity of actions due to a lingering belief that we can see real connexion behind mere conjunction, 71; we should begin with the examination not of the soul and will but of brute matter, 72; the prevalence of the liberty doctrine due to a false sensation of liberty and a false experiment, 72 n; though this question is the most contentious of all, mankind has always agreed in the doctrine of liberty, if we mean by it that hypothetical liberty which consists in a power of acting or not acting according to the determinations of our will, and which can be ascribed to every one who is not a prisoner, 73; liberty when opposed to necessity, and not merely to constraint, is the same as chance, 74.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          14
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-108:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "B. Both necessity and liberty are necessary to morality, this doctrine of necessity only alters our view of matter and so is at least innocent, 75; rewards and punishments imply the uniform influence of motives, and connexion of character and action: if necessity be denied, a man may commit any crime and be no worse for it, 76; liberty also essential to morality, 77.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          55
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-108:5",
+      "n": 5,
+      "kind": "quote",
+      "text": "Objection that doctrine of necessity and of a regular chain of causes either makes God the cause of evil, or abolishes evil in actions, 78; Stoic answer, that the whole system is good, is specious but ineffectual in practice, 79; no speculative argument can counteract the impulse of our natural sentiments to blame certain actions, 80; how God can be the cause of all actions without being the author of moral evil is a mystery with which philosophy cannot deal, 81.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

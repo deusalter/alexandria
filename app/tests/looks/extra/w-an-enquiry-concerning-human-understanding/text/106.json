@@ -1,0 +1,52 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-106",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 106,
+  "title": "Nature",
+  "short": "Nature",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Nature"
+  ],
+  "form": "prose",
+  "words": 22,
+  "chars": 119,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-106:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Nature",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          6
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-106:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "design in, 105 f. (v. Providence), and the course of our ideas, 44.",
+      "type": "quote",
+      "em": [
+        [
+          22,
+          32
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-106:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "State of, a philosophical fiction, 151, 151 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

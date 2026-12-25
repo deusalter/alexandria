@@ -1,0 +1,46 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-102",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 102,
+  "title": "Miracles",
+  "short": "Miracles",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Miracles"
+  ],
+  "form": "prose",
+  "words": 272,
+  "chars": 1587,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-102:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Miracles.",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-102:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "86-101.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-102:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "Belief in human evidence diminishes according as the event witnessed is unusual or extraordinary, 89; difference between extraordinary and miraculous, 89 n; if the evidence for a miracle amounted to proof we should have one proof opposed by another proof, for the proof against a miracle is as complete as possible; an event is not miraculous unless there is a uniform experience, that is a proof, against it, 90; definition of miracle, 90 n; hence no testimony is sufficient to establish a miracle unless its falsehood would be more miraculous than the event it establishes, 91; as a fact the evidence for a miracle has never amounted to proof, 92; the passion for the wonderful in human nature, 93; prevalence of miracles in savage and early periods and their diminution with civilization, 94; the evidence for miracles in matters of religion opposed by the almost infinite number of witnesses for rival religions, 95; value of human testimony diminished by temptation to pose as a prophet or apostle, 97; no testimony for a miracle has ever amounted to a probability, much less to a proof, and if it did amount to a proof it would be opposed by another perfect proof, 98; so a miracle can never be proved so as to be the foundation of a system of religion, 99; a conclusion which confounds those who base the Christian religion on reason, not on faith, 100; the Christian religion cannot be believed without a miracle which will subvert the principle of a man's understanding and give him a determination to believe what is most contrary to custom and experience, 101.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

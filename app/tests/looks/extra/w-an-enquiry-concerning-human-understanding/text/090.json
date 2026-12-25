@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-90",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 90,
+  "title": "Intuitive",
+  "short": "Intuitive",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Intuitive"
+  ],
+  "form": "prose",
+  "words": 5,
+  "chars": 35,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-90:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Intuitive",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-90:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "opp. mediate reasoning, 2.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

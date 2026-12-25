@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-87",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 87,
+  "title": "Infinite",
+  "short": "Infinite",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Infinite"
+  ],
+  "form": "prose",
+  "words": 4,
+  "chars": 28,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-87:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Infinite",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-87:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "divisibility, 124 f.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

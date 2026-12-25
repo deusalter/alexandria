@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-35",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 35,
+  "title": "Berkeley",
+  "short": "Berkeley",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Berkeley"
+  ],
+  "form": "prose",
+  "words": 6,
+  "chars": 32,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-35:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Berkeley",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-35:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "really a sceptic, 122 n.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}

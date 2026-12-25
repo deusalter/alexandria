@@ -1,0 +1,235 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-38",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 38,
+  "title": "Cause",
+  "short": "Cause",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Cause"
+  ],
+  "form": "prose",
+  "words": 846,
+  "chars": 4948,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Cause",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          5
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "first (v. God, Necessity, 78-81; Providence, 102-115, 132 n).",
+      "type": "quote",
+      "em": [
+        [
+          10,
+          13
+        ],
+        [
+          15,
+          24
+        ],
+        [
+          33,
+          43
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:3",
+      "n": 3,
+      "kind": "quote",
+      "text": "a principle of association of ideas, 19, 43; sole foundation of reasonings about matter of fact or real existence, 22.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:4",
+      "n": 4,
+      "kind": "quote",
+      "text": "A. Knowledge of Causes arises from experience not from Reason, 23-33.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          61
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:5",
+      "n": 5,
+      "kind": "verse",
+      "text": "Reasonings a priori give no knowledge of cause and effect, 23 f.;\nimpossible to see the effect in the cause since they are totally different, 25;\nnatural philosophy never pretends to assign ultimate causes, but only to reduce causes to a few general causes, e.g. gravity, 26;\ngeometry applies laws obtained by experience, 27.",
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Reasonings a priori give no knowledge of cause and effect, 23 f.;"
+        },
+        {
+          "n": 2,
+          "text": "impossible to see the effect in the cause since they are totally different, 25;"
+        },
+        {
+          "n": 3,
+          "text": "natural philosophy never pretends to assign ultimate causes, but only to reduce causes to a few general causes, e.g. gravity, 26;"
+        },
+        {
+          "n": 4,
+          "text": "geometry applies laws obtained by experience, 27."
+        }
+      ],
+      "em": [
+        [
+          11,
+          19
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:6",
+      "n": 6,
+      "kind": "quote",
+      "text": "Conclusions from experience not based on any process of the understanding, 28; yet we infer in the future a similar connexion between known qualities of things and their secret powers, to that which we assumed in the past. On what is this inference based? 29; demonstrative reasoning has no place here, and all experimental reasoning assumes the resemblance of the future to the past, and so cannot prove it without being circular, 30, 32; if reasoning were the basis of this belief, there would be no need for the multiplication of instances or of long experience, 31; yet conclusions about matter of fact are affected by experience even in beasts and children, so that they cannot be founded on abstruse reasoning, 33; to explain our inferences from experience a principle is required of equal weight and authority with reason, 34.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:7",
+      "n": 7,
+      "kind": "quote",
+      "text": "B. Custom enables us to infer existence of one object from the appearance of another, 35-38.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          84
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:8",
+      "n": 8,
+      "kind": "quote",
+      "text": "Experience enables us to ascribe a more than arbitrary connexion to objects, 35; we are determined to this by custom or habit which is the great guide of human life, 36; but our inference must be based on some fact present to the senses or memory, 37; the customary conjunction between such an object and some other object produces an operation of the soul which is as unavoidable as love, 38; animals also infer one event from another by custom, 82-84; and in man as in animals experimental reasoning depends on a species of instinct or mechanical power that acts in us unknown to ourselves, 85.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:9",
+      "n": 9,
+      "kind": "quote",
+      "text": "C. Belief, 39-45. Belief differs from fiction or the loose reveries of the fancy by some feeling annexed to it, 39; belief cannot be defined, but may be described as a more lively, forcible, firm, steady conception of an object than can be attained by the imagination alone, 40; it is produced by the principles of association, viz. resemblance, 41; contiguity, 42; causation, 43; by a kind of pre-established harmony between the course of nature and our ideas, 44; this operation of our minds necessary to our subsistence and so entrusted by nature to instinct rather than to reasoning, 45.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          9
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:10",
+      "n": 10,
+      "kind": "quote",
+      "text": "Probability, 46-7.",
+      "type": "quote",
+      "em": [
+        [
+          0,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:11",
+      "n": 11,
+      "kind": "quote",
+      "text": "Belief produced by a majority of chances by an inexplicable contrivance of Nature, 46 (cf. 87-8); probability of causes: the failure of a cause ascribed to a secret counteracting cause, 47 (cf. 67); it is universally allowed that chance when strictly examined is a mere negative word, 74.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:12",
+      "n": 12,
+      "kind": "quote",
+      "text": "D. Power, 49-57.",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          8
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:13",
+      "n": 13,
+      "kind": "quote",
+      "text": "Power, force, energy, necessary connexion must either be defined by analysis or explained by production of the impression from which they are copied, 49; from the first appearance of an object we cannot foretell its effect: we cannot see the power of a single body: we only see sequence, 50.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:14",
+      "n": 14,
+      "kind": "quote",
+      "text": "Is the idea of power derived from an internal impression and is it an idea of reflection? 51; it is not derived, as Locke said, from reasoning about power of production in nature, 50 n; nor from consciousness of influence of will over bodily organs, 52; nor from effort to overcome resistance, 52 n (cf. 60 n); nor from influence of will over mind, 53; many philosophers appeal to an invisible intelligent principle, to a volition of the supreme being, and regard causes as only occasions and our mental conceptions as revelations, 54-5; thus diminishing the grandeur of God, 56; this theory too bold and beyond verification by our faculties, and is no explanation, 57; vis inertiae, 57 n.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:15",
+      "n": 15,
+      "kind": "quote",
+      "text": "In single instances we only see sequence of loose events which are conjoined and never connected, 58; the idea of necessary connexion only arises from a number of similar instances, and the only difference between such a number and a single instance is that the former produces a habit of expecting the usual attendant, 59, 61. This customary transition is the impression from which we form the idea of necessary connexion.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:16",
+      "n": 16,
+      "kind": "quote",
+      "text": "E. Reasoning from effect to cause and conversely, 105-115 (v. Providence).",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          48
+        ],
+        [
+          62,
+          72
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:17",
+      "n": 17,
+      "kind": "quote",
+      "text": "In arguing from effect to cause we must not infer more qualities in the cause than are required to produce the effect, nor reason backwards from an inferred cause to new effects, 105-8; we can reason back from cause to new effects in the case of human acts by analogy which rests on previous knowledge, 111-2; when the effect is entirely singular and does not belong to any species we cannot infer its cause at all, 115.",
+      "type": "quote"
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-38:18",
+      "n": 18,
+      "kind": "quote",
+      "text": "F. Definitions of Cause, 60 (cf. 74 n).",
+      "type": "quote",
+      "em": [
+        [
+          3,
+          23
+        ]
+      ]
+    }
+  ],
+  "footnotes": []
+}

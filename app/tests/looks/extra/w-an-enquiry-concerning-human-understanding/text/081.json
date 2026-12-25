@@ -1,0 +1,39 @@
+{
+  "id": "t-an-enquiry-concerning-human-understanding-81",
+  "workId": "w-an-enquiry-concerning-human-understanding",
+  "n": 81,
+  "title": "Imagination",
+  "short": "Imagination",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "INDEX.",
+    "Imagination"
+  ],
+  "form": "prose",
+  "words": 6,
+  "chars": 34,
+  "blocks": [
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-81:1",
+      "n": 1,
+      "kind": "quote",
+      "text": "Imagination",
+      "type": "quote",
+      "strong": [
+        [
+          0,
+          11
+        ]
+      ]
+    },
+    {
+      "id": "t-an-enquiry-concerning-human-understanding-81:2",
+      "n": 2,
+      "kind": "quote",
+      "text": "11, 39; and belief, 40.",
+      "type": "quote"
+    }
+  ],
+  "footnotes": []
+}
