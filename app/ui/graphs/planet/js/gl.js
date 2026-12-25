@@ -984,14 +984,8 @@ export async function createRenderer() {
   function drawWorld(S, C, w, h, dpr) {
     const W0 = R.world;
     gl.viewport(0, 0, w, h);
-    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
+    gl.disable(gl.BLEND); gl.depthMask(true);
     gl.clearColor(0.065, 0.07, 0.1, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    const K = R.made ? R.made.space : P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO); if (R.made) madeUniforms(K, S);
-    gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
-    gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
-    gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
-    gl.uniform1f(K.u.uMorph, S.morph); gl.uniform4fv(K.u.uMood, S.mood); gl.uniform4fv(K.u.uMood2, S.mood2);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK); gl.frontFace(gl.CCW);
     const T = R.made ? R.made.land : programs.pick('land', !S.mood.some(Boolean) && !S.mood2.some(Boolean) && !S.hach); gl.useProgram(T.p); if (R.made) madeUniforms(T, S);
@@ -1019,6 +1013,13 @@ export async function createRenderer() {
     if (sub) { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 16); }
     const { globe } = R.meshes(); gl.uniform1i(T.u.uMode, 0); gl.bindVertexArray(globe.vao); gl.drawElements(gl.TRIANGLES, globe.n, gl.UNSIGNED_INT, 0);
     gl.disable(gl.POLYGON_OFFSET_FILL); gl.disable(gl.CULL_FACE);
+    // the space and the air last, as far away as there is: they are worked out only where no land stands before them
+    const K = R.made ? R.made.space : P.space; gl.useProgram(K.p); gl.bindVertexArray(emptyVAO); if (R.made) madeUniforms(K, S);
+    gl.uniform2f(K.u.uRes, w, h); gl.uniform1f(K.u.uDpr, dpr); gl.uniform1f(K.u.uFpx, C.fpx); gl.uniform2f(K.u.uVc, S.vcx, S.vcy);
+    gl.uniform3fv(K.u.uF, C.F); gl.uniform3fv(K.u.uU, C.U); gl.uniform3fv(K.u.uR, C.R); gl.uniform3fv(K.u.uEyeW, C.Ew); gl.uniform3fv(K.u.uSun, S.sun); gl.uniform3fv(K.u.uT, C.T);
+    gl.uniform1f(K.u.uDecor, S.decor ? 1 : 0); gl.uniform1f(K.u.uZS, C.ZS); gl.uniform1f(K.u.uSea, W0.seaLevel);
+    gl.uniform1f(K.u.uMorph, S.morph); gl.uniform4fv(K.u.uMood, S.mood); gl.uniform4fv(K.u.uMood2, S.mood2);
+    gl.depthMask(false); gl.depthRange(1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.depthRange(0, 1);
   }
 
   R.draw = function (S, C) {
