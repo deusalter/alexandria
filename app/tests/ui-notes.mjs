@@ -282,7 +282,7 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
-    const broken = await page.evaluate(async () => {
+    const narrow = '.nts:has(.is-canvas)', stands = () => page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];
       for (const id of themeOrder) {
@@ -294,7 +294,16 @@ try {
       wear(theme, light);
       return out;
     });
+    const broken = await stands();
     must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+    const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
+    put('Foot.canvas', '{"nodes":[],"edges":[]}');
+    await at('/n/Foot.canvas');
+    await page.waitForSelector(`${narrow} .nc-foot`);
+    const beside = await stands();
+    must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines`);
+    await at(was);
+    await page.waitForSelector('.nc-foot');
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {

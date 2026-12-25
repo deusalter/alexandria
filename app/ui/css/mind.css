@@ -390,6 +390,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* A canvas takes the whole table: the leaf runs to the edge, and nothing stands beside it. */
 .nts:has(.is-canvas) { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr); }
 .nts:has(.is-canvas) > .nt-side { display: none; }
+.nts:has(.is-canvas) .nc-foot { margin-inline: calc(-1 * var(--s-2)); } .nts:has(.is-canvas) .nc-foot .mbt { padding-inline: var(--s-2); }
 .ns.is-canvas { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: var(--s-4) 0 0; }
 .ns.is-canvas > .ns-head { max-width: none; width: 100%; display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; padding: 0 var(--s-5); margin-bottom: var(--s-3); box-sizing: border-box; }
 .ns.is-canvas > .ns-head { flex-wrap: wrap; } .ns.is-canvas > .ns-head .ns-title { flex: 1 0 min(100%, 7em); overflow-wrap: anywhere; } .ns.is-canvas > .ns-head .nc-more { margin-top: 0; } /* where the tools have no room beside its name, they stand below it */
@@ -431,7 +432,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-body > :last-child { margin-bottom: 0; }
 .cv-img { max-width: 100%; display: block; object-fit: contain; }
 .cv-img:not([width][height]) { height: auto; }
-.cv-body.is-picture { overflow: hidden; } .cv-node .cv-body.is-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; } /* whole, however the card is drawn */
+.cv-body.is-picture { overflow: hidden; } .cv-node .cv-body.is-picture > img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: 0 0; } /* whole, however the card is drawn */
 .cv-link a { word-break: break-all; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
