@@ -292,9 +292,9 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
   assert.ok(welcomePreload.includes('desktop-mac'), 'macOS setup preload must mark html.desktop-mac');
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
-  const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
+  const agentsSrc = (await Promise.all(['agents-see.js', 'agents-own.js'].map((f) => fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', f), 'utf8')))).join('\n');
   assert.ok(/key(Label|ed)\('Alt B'/.test(besideSrc), 'Studio beside close tooltip must format Alt B via keyLabel or keyed');
-  assert.ok(!/Press (Ctrl|Alt)/.test(agentsSeeSrc), 'Settings, Agents must name a key via keyLabel');
+  assert.ok(!/Press (Ctrl|Alt)/.test(agentsSrc), 'Settings, Agents must name a key via keyLabel');
   for (const file of ['suggesting.js', 'quoting.js']) {
     const src = await fsp.readFile(path.join(APP_DIR, 'ui', 'desk', file), 'utf8');
     assert.ok(!/(?<!(keyLabel|keyed)\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);

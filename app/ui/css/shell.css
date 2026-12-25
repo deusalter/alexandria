@@ -56,7 +56,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
 .scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
-.scroller-y { overflow-y: auto; min-height: 0; }
 .where { padding: 30px 56px 0; display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
 .place-title { margin: 0; font-family: var(--f-display); font-size: var(--title-size); font-weight: var(--title-weight); font-style: var(--title-style); line-height: 1; letter-spacing: -.01em; }
 .place-title .ep { font-family: var(--f-label); font-size: 13px; font-style: normal; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--ink-soft); margin-left: 16px; vertical-align: middle; }
@@ -119,6 +118,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .manuscript .blk { margin-bottom: 0; }
 .manuscript .unwritten { color: var(--ink-soft); font-style: italic; margin-top: 1em; }
 .studio .column { caret-color: var(--p-you); }
+.caret-rests :focus { caret-animation: manual; } /* js/caret.js */
 
 /* agents, left — default mark (each theme replaces it with its own) */
 .mk-agent { --a: var(--p-claude); --ag: var(--g-claude); font-family: var(--f-claude); }
@@ -197,10 +197,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .hn blockquote { margin: 6px 0; font-size: 17px; line-height: 1.5; }
 .hn p { margin: 4px 0; font-style: italic; font-size: 17px; }
 .go { font: 12.5px var(--f-label); }
-/* agents' memory: a different place, a different material */
-.agents .scroller { flex: 1; min-height: 0; height: auto; padding: 22px 56px 80px; }
-.not-yours { margin-top: 6px; }
-.ai-t { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
 .your-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-size: 14px; }
 
 /* ---------- discoveries ---------- */
@@ -291,7 +287,6 @@ button { text-transform: inherit; letter-spacing: inherit; }
 
 html[data-surface=graph] #main { pointer-events: none; }
 
-/* agents' memory: an index and one item at a time, as calm as the reader */
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
@@ -309,7 +304,7 @@ html[data-surface=graph] #main { pointer-events: none; }
 
 /* one focus ring, the skeleton's: every theme, every condition; never the selected look */
 :focus-visible { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 2px !important; box-shadow: 0 0 0 4px var(--focus-halo, color-mix(in srgb, var(--leaf) 85%, transparent)) !important; }
-#main:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
+#main:focus-visible, .nt-leaf:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
 
 /* targets: every control at least 28 px tall */
 #hand button,
@@ -390,7 +385,8 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
-  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after { background: Highlight; forced-color-adjust: none; }
+  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before, .press-at { background: Highlight !important; forced-color-adjust: none; }
+  .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
   .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
@@ -398,5 +394,17 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   #skip:focus { border: 2px solid Highlight; }
   .tether { stroke: CanvasText; }
+  /* What a wash or a coloured edge says elsewhere: the one that is chosen, in a list and in a row of words. */
+  [aria-selected="true"]:not([role=tab]), .bring-row.on, .back-list li.on, .ask-side .on, .plain-shelf .on, .set-nav a.on, .press-kinds [aria-checked="true"], :is(.tw-side, .du-say, .ec-say, .src-lacking)[aria-pressed="true"] { outline: 2px solid Highlight !important; outline-offset: -2px !important; }
+  :is([aria-pressed="true"], [role=radio][aria-checked="true"], [role=tab][aria-selected="true"], .read-foot [aria-expanded="true"], .fd-kinds a.on, .nc-foot [aria-current], .nc-heads .on):not(.choice *, .press-kinds *, .det-cloth *, .tw-side, .du-say, .ec-say, .src-lacking) { text-decoration: underline 2px Highlight !important; text-underline-offset: 5px !important; }
+  .det-cloth [aria-checked="true"] { outline: 3px solid Highlight !important; }
+  /* The chosen one with the keyboard on it: two lines, not one. */
+  :is([aria-selected="true"]:not([role=tab]), .bring-row.on, .back-list li.on, .ask-side .on, .plain-shelf .on, .set-nav a.on, .press-kinds [aria-checked="true"], :is(.tw-side, .du-say, .ec-say, .src-lacking)[aria-pressed="true"], .det-cloth [aria-checked="true"]):focus-visible { outline: 6px double Highlight !important; }
+  /* And what is nothing but its colour: a box that is ticked, the cloth of a book, the chapters that are read, the days you wrote. */
+  .md-box { forced-color-adjust: none; --ink: CanvasText; --ink-soft: CanvasText; --leaf: Canvas; --ground-ink: CanvasText; --ground-soft: CanvasText; --ground: Canvas; }
+  .det-cloth button, .fi-cloth { forced-color-adjust: none; border: 1px solid CanvasText; }
+  :is(.eg, .lvs, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
+  .press-tick { background: CanvasText !important; forced-color-adjust: none; }
+  .pa-bead::before { forced-color-adjust: none; --bead: CanvasText; --ground: Canvas; }
 }
 

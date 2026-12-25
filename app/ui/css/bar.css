@@ -1,4 +1,4 @@
-/* The bar: where you can go at the left, what you can do from anywhere at the right. The same ten words in the
+/* The bar: where you can go at the left, what you can do from anywhere at the right. The same nine words in the
    same order in every theme; a theme gives them its face, its ground and its mark for the place you are in. */
 #head {
   position: fixed; inset: 0 0 auto; z-index: 30; height: var(--bar-h); padding: 0 var(--edge); display: flex; align-items: center;
@@ -42,7 +42,7 @@ html[data-bar="0"] #stamp .st-what { max-width: none; } /* the title of a pictur
 #stamp[data-agent=antigravity] { --v: var(--v-antigravity, var(--p-antigravity)); --vf: var(--f-antigravity); }
 
 /* It fits every window by these steps, in this order (shell.js, fitHead). */
-html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); }
+html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); } html:not([data-bar="0"]) #head .wordmark { margin-right: var(--s-4); }
 html:not([data-bar="0"], [data-bar="1"]) { --bar-t: var(--t-2); --bar-track: 0; }
 html:not([data-bar="0"], [data-bar="1"]) #stamp .st-what { display: none; }
 html:is([data-bar="3"], [data-bar="4"], [data-bar="5"], [data-bar="6"]) #head .wordmark { display: none; }

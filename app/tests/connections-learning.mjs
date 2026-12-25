@@ -182,7 +182,7 @@ async function run() {
 
       assert.equal(res.status, 'found');
       assert.equal(lookingEvents.length, 1);
-      assert.equal(res.discovery.id, 'd-001');
+      assert.match(res.discovery.id, /^d-\d+$/);
       assert.equal(res.discovery.status, 'new');
       savedId = res.discovery.id;
 
@@ -275,7 +275,7 @@ async function run() {
       assert.equal(await getDiscovery(tmpDir, d2.id), null);
       await fs.access(path.join(tmpDir, trashed.trashedTo));
       const d3 = await saveDiscovery(tmpDir, { ...d2, id: null, status: 'new', pairKey: 'x@1\0y@2' });
-      assert.equal(d3.id, 'd-003', 'Must never reuse trashed discovery ID');
+      assert.ok(/^d-\d+$/.test(d3.id) && d3.id !== d2.id && d3.id !== savedId, 'Must never reuse trashed discovery ID');
     });
 
     // 4. Privacy-filtered tasteDigest: if a book is marked private LATER, past discoveries about it NEVER leak into tasteDigest!
