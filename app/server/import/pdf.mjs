@@ -2650,7 +2650,7 @@ function inferPageOneTitle(pages, bodyFontSize) {
   return collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
 }
 
-/** Whether a page is a picture: an image over much of it, or a drawing. A page left blank is not. */
+/** Whether a page is a picture: an image, or a drawing of more than a rule or a frame. A page left blank is not. */
 async function isPicture(doc, page) {
   const pg = await doc.getPage(page.page);
   const { fnArray, argsArray } = await pg.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] }));
@@ -2659,16 +2659,20 @@ async function isPicture(doc, page) {
   let m = [1, 0, 0, 1, 0, 0];
   let covered = 0;
   let paths = 0;
+  let points = 0;
   const stack = [];
   fnArray.forEach((fn, i) => {
     if (fn === OPS.save) stack.push(m);
     else if (fn === OPS.restore) m = stack.pop() || m;
     else if (fn === OPS.transform) m = Util.transform(m, argsArray[i]);
-    else if (fn === OPS.constructPath) paths++;
+    else if (fn === OPS.constructPath) {
+      paths++;
+      points += argsArray[i]?.[1]?.[0]?.length || 0;
+    }
     else if (images.has(fn)) covered += Math.abs(m[0] * m[3] - m[1] * m[2]);
   });
   pg.cleanup();
-  return covered >= page.width * page.height * 0.15 || paths >= 12;
+  return covered >= page.width * page.height * 0.03 || paths >= 5 || points >= 60;
 }
 
 /** Pages with a picture and no words, as a scan among typed pages or a plate, each in its place between the words. */

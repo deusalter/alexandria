@@ -300,7 +300,7 @@ export function mount(host, route, ctx) {
   scroller.addEventListener('click', (e) => { const img = plateAt(e.target); if (img && !e.defaultPrevented) { hideCrop(); notes.hide(); plate.show(img); } });
 
   // ---- the number of a printed page brings that page ----
-  root.addEventListener('click', (e) => { const b = e.target.closest?.('[data-leaf]'); if (!b || !original) return; if (scan) original.go(+b.dataset.leaf); else original.show(+b.dataset.leaf, flow.active?.col); });
+  root.addEventListener('click', (e) => { const b = e.target.closest?.('[data-leaf]'); if (!b || !original) return; if (scan) original.go(+b.dataset.leaf); else original.show(+b.dataset.leaf, b.closest('.leaf-plate') ? b : flow.active?.col); });
 
   // ---- a printed note: beside its line already; following it lights it, and unfolds it ----
   root.addEventListener('click', (e) => {

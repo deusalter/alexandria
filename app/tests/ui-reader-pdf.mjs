@@ -133,6 +133,7 @@ try {
   // Typed pages with a scanned one and an empty one among them.
   const typed = (words) => [...Array.from({ length: 12 }, (_, i) => ({ text: `${words}, line ${i + 1} of the harbour master's own report.` })), { text: 'So it was.' }];
   const mixedImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([typed('Before the plate'), { jbig2: jbig2Stream }, [], typed('After the plate')], { title: 'Report with a Plate' }), 'plate.pdf');
+  const coveredImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([{ jbig2: jbig2Stream }, [{ text: 'The Covered Report', size: 24 }, ...typed('After the cover')]], { title: 'The Covered Report' }), 'cover.pdf');
   await notifyArchiveChanged(srv.archiveDir, ['books']);
 
   browser = await launchBrowser();
@@ -216,7 +217,10 @@ try {
     equal(order.filter((x, i) => x !== order[i - 1]), ['Before', 'plate 2', 'After '], 'its place');
     await page.locator(col + ' .leaf-plate button').scrollIntoViewIfNeeded(); const c = page.locator(col + ' .leaf-plate canvas'); await c.waitFor();
     ok(await c.evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 16) if (d[i] < 60) return true; return false; }), 'the picture is on it');
-    await page.focus(col + ' .leaf-plate button'); await page.keyboard.press('Enter'); await drawn(2); await page.click('.orig-close');
+    await page.focus(col + ' .leaf-plate button'); await page.keyboard.press('Enter'); await drawn(2);
+    await page.focus('.orig-stage'); await page.keyboard.press('Escape'); ok(await page.evaluate(() => document.activeElement.matches('.leaf-plate button')), 'Esc brings the keyboard back to it');
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${coveredImp.texts[0]}`); const covered = `.book[data-text="${coveredImp.texts[0]}"]`; await page.waitForSelector(covered + ' .leaf-plate', { state: 'attached' });
+    equal(await page.evaluate((c) => document.querySelector(c).innerText.split('The Covered Report').length - 1, covered), 1, 'the title is not said again under the cover');
   });
 
   await runner.check('already-archived PDF with duplicate block-0 heading shows heading once in Reader and Discoveries without rewriting files or losing marks', async () => {

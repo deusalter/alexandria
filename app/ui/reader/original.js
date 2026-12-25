@@ -126,7 +126,7 @@ export function makeOriginal(o) {
     renderPageCanvas(+target.dataset.leaf).then((c) => {
       if (dead || !c || !target.isConnected || target.firstChild) return;
       const own = h('canvas', { class: 'orig-page', width: c.width, height: c.height }); own.getContext('2d', { alpha: false }).drawImage(c, 0, 0); target.replaceChildren(own);
-    }).catch((e) => { if (!dead) console.warn('The printed page could not be drawn:', e?.message); });
+    }).catch((e) => { if (dead) return; console.warn('The printed page could not be drawn:', e?.message); target.textContent = 'This page could not be shown.'; });
   } }, { root: host.querySelector('.page-run'), rootMargin: '60%' });
 
   async function crop(pageNum, box, fallbackFrac = 0.2) {
