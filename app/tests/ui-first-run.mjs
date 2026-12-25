@@ -108,9 +108,9 @@ try {
       await waitForCondition(async () => await act(other).innerText() === 'Read' && !await other.getByRole('button', { name: 'Add the rest' }).isVisible(), 'they are there, and it still offers to add them', 30000);
     } finally { await other.close(); await one.stop(); }
   })));
-  await runner.check('an empty Reader sends you to them', async () => {
+  await runner.check('an empty Reader has them too', async () => {
     const one = await startRealServer(), other = await browser.newPage();
-    try { await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#reader`); await other.getByRole('button', { name: 'Choose a book' }).click(); await ten(other); } finally { await other.close(); await one.stop(); }
+    try { await authenticateContext(other.context(), one); await other.goto(`${one.baseUrl}/ui/index.html?theme=mordant&nohint#reader`); await other.waitForSelector('.first-row'); ok(await other.locator('.first-row').count() === 11, 'not all of them'); } finally { await other.close(); await one.stop(); }
   });
   await runner.check('a book that cannot be added says so and can be tried again', async () => {
     const other = await browser.newPage(); await authenticateContext(other.context(), srv); let refuse = true;
