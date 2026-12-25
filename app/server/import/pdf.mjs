@@ -2624,6 +2624,36 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
   return chapterFootnotes;
 }
 
+/** Whether a page is a picture: an image over much of it, or a drawing. A page left blank is not. */
+async function isPicture(doc, page) {
+  const pg = await doc.getPage(page.page);
+  const { fnArray, argsArray } = await pg.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] }));
+  const { OPS, Util } = pdfjsLib;
+  const images = new Set([OPS.paintImageXObject, OPS.paintImageMaskXObject, OPS.paintInlineImageXObject]);
+  let m = [1, 0, 0, 1, 0, 0];
+  let covered = 0;
+  let paths = 0;
+  const stack = [];
+  fnArray.forEach((fn, i) => {
+    if (fn === OPS.save) stack.push(m);
+    else if (fn === OPS.restore) m = stack.pop() || m;
+    else if (fn === OPS.transform) m = Util.transform(m, argsArray[i]);
+    else if (fn === OPS.constructPath) paths++;
+    else if (images.has(fn)) covered += Math.abs(m[0] * m[3] - m[1] * m[2]);
+  });
+  pg.cleanup();
+  return covered >= page.width * page.height * 0.15 || paths >= 12;
+}
+
+/** Pages with a picture and no words, as a scan among typed pages or a plate, each in its place between the words. */
+async function putPicturePages(rawBlocks, pages, doc) {
+  for (const pg of pages) {
+    if (pg.lines.length || pg.footnotes.length || !(await isPicture(doc, pg))) continue;
+    const next = rawBlocks.findIndex((b) => b.page > pg.page);
+    rawBlocks.splice(next < 0 ? rawBlocks.length : next, 0, { kind: 'pdf-page', page: pg.page, pageLabel: pg.pageLabel, width: pg.width, height: pg.height, text: '' });
+  }
+}
+
 function inferPageOneTitle(pages, bodyFontSize) {
   if (!pages.length) return '';
   const p1 = pages[0];
@@ -2898,6 +2928,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       }
 
       const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
+      if (!scanParts) await putPicturePages(rawBlocks, pages, doc);
       const outlineTree = await resolveOutlineTree(doc, rawOutline);
       const sections = scanParts && !outlineTree.length
         ? partsOfScan(rawBlocks, scanParts, pages, short)
@@ -2927,7 +2958,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           const blk = {
             id: `${textId}:${n}`,
             n,
-            type: rb.kind === 'h' ? 'heading' : 'para',
+            type: rb.kind === 'h' ? 'heading' : rb.kind === 'pdf-page' ? 'pdf-page' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
             ...(bi === 0 && (firstRepeatsTitle || (sec.opens && rb.opens === sec.opens && rb.kind === 'h')) ? { duplicateTitle: true } : {}),
@@ -2935,6 +2966,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
             ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
+            ...(rb.kind === 'pdf-page' ? { picture: true, width: rb.width, height: rb.height } : {}),
             text: rb.text,
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),

@@ -130,6 +130,9 @@ try {
 
   const textImp = await importPdfBuffer(srv.archiveDir, textPdfBuf, 'coastal-survey.pdf');
   const scannedImp = await importPdfBuffer(srv.archiveDir, scannedPdfBuf, 'scanned-folio.pdf');
+  // Typed pages with a scanned one and an empty one among them.
+  const typed = (words) => [...Array.from({ length: 12 }, (_, i) => ({ text: `${words}, line ${i + 1} of the harbour master's own report.` })), { text: 'So it was.' }];
+  const mixedImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([typed('Before the plate'), { jbig2: jbig2Stream }, [], typed('After the plate')], { title: 'Report with a Plate' }), 'plate.pdf');
   await notifyArchiveChanged(srv.archiveDir, ['books']);
 
   browser = await launchBrowser();
@@ -205,6 +208,15 @@ try {
     await page.keyboard.press('Control+f'); ok(await page.isHidden('.page-panel'), 'there are no words to find');
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
+  });
+
+  await runner.check('a page that is only a picture stands among the words where it was, drawn when you come near, and opens the original; an empty one does not', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${mixedImp.texts[0]}`); const col = `.book[data-text="${mixedImp.texts[0]}"] .column`; await page.waitForSelector(col + ' .leaf-plate', { state: 'attached' });
+    const order = await page.evaluate((c) => [...document.querySelectorAll(c + ' .blk')].map((b) => b.matches('.leaf-plate') ? 'plate ' + b.querySelector('button').dataset.leaf : b._text.replace(/\u00ad/g, '').slice(0, 6)), col);
+    equal(order.filter((x, i) => x !== order[i - 1]), ['Before', 'plate 2', 'After '], 'its place');
+    await page.locator(col + ' .leaf-plate button').scrollIntoViewIfNeeded(); const c = page.locator(col + ' .leaf-plate canvas'); await c.waitFor();
+    ok(await c.evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; i < d.length; i += 16) if (d[i] < 60) return true; return false; }), 'the picture is on it');
+    await page.focus(col + ' .leaf-plate button'); await page.keyboard.press('Enter'); await drawn(2); await page.click('.orig-close');
   });
 
   await runner.check('already-archived PDF with duplicate block-0 heading shows heading once in Reader and Discoveries without rewriting files or losing marks', async () => {

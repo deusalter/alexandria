@@ -119,6 +119,16 @@ export function makeOriginal(o) {
     return job;
   }
 
+  /** Draws a printed page into a leaf among the words while it is near, and lets it go when it is far. */
+  const near = new IntersectionObserver((all) => { for (const { target, isIntersecting } of all) {
+    if (!target.isConnected) { near.unobserve(target); continue; }
+    if (!isIntersecting) { target.replaceChildren(); continue; }
+    renderPageCanvas(+target.dataset.leaf).then((c) => {
+      if (dead || !c || !target.isConnected || target.firstChild) return;
+      const own = h('canvas', { class: 'orig-page', width: c.width, height: c.height }); own.getContext('2d', { alpha: false }).drawImage(c, 0, 0); target.replaceChildren(own);
+    }).catch((e) => { if (!dead) console.warn('The printed page could not be drawn:', e?.message); });
+  } }, { root: host.querySelector('.page-run'), rootMargin: '60%' });
+
   async function crop(pageNum, box, fallbackFrac = 0.2) {
     if (dead) return null;
     const src = await renderPageCanvas(pageNum);
@@ -160,6 +170,6 @@ export function makeOriginal(o) {
 
   let later = 0; const resize = () => { shape(); clearTimeout(later); later = setTimeout(() => draw(null), 120); };
   if (scan || o.open) { open = true; el.hidden = false; } shape(); tell();
-  return { el, go, show, close, follow, key, resize, draw, setScan, crop, get open() { return open; }, get page() { return n; }, get count() { return count; }, toggle(by, to) { if (open) close(); else show(to, by); },
-    destroy() { dead = true; clearTimeout(later); drawing?.cancel(); cropCache.clear(); const t = task; task = null; t && Promise.resolve(t).then((x) => x.destroy()).catch(() => {}); el.remove(); } };
+  return { el, go, show, close, follow, key, resize, draw, setScan, crop, leaves(col) { for (const b of col.querySelectorAll('.leaf-plate button')) near.observe(b); }, get open() { return open; }, get page() { return n; }, get count() { return count; }, toggle(by, to) { if (open) close(); else show(to, by); },
+    destroy() { dead = true; near.disconnect(); clearTimeout(later); drawing?.cancel(); cropCache.clear(); const t = task; task = null; t && Promise.resolve(t).then((x) => x.destroy()).catch(() => {}); el.remove(); } };
 }
