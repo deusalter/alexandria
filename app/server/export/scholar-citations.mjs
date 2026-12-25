@@ -34,6 +34,12 @@ export function normalizeCitationStyleId(requestedStyle, manuscriptStyle = '') {
   return STYLE_ALIASES.get(raw.toLowerCase()) || raw;
 }
 
+/** Whether a citation written hard against what is shown before it would be read as part of it. */
+export const runsInto = (shown) => {
+  const before = shown.replace(/[\u00AD\u2060]/g, '').replace(/["']$/, ''); // a straight mark that closes, after what it closes
+  return /[\p{L}\p{N}%\u2026.,;:!?\u201D\u2019)\]}]$/u.test(before) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(before);
+};
+
 /**
  * Heading for the bibliography / works list matching Scholar & Studio conventions:
  * - MLA -> "Works Cited"
@@ -893,6 +899,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (stands === 'aside') { entry.runs = asAside(entry.runs || [], me); entry.trimTrailingPeriod = false; }
         if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
+      // A citation that reads as words may want a space before it on the page. Numbers set up high and asides that join do
+      // not. Whether it does is seen when the words around it are drawn, with your italics and quotation marks already read.
+      entry.takesSpace = !how.get(c)?.joins && !c.inText && /^[\p{L}([\u201C\u2018"]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
       out = before + token + rest;
     }
 
