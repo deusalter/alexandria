@@ -91,6 +91,7 @@ on('elsewhere', ({ changes, own }) => {
 });
 
 // ---------- the column: one folder, like a page of contents ----------
+const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
 async function level(folder, again) {
   if (!again && levels.has(folder)) return levels.get(folder);
   const [tree, list] = await Promise.all([
@@ -99,7 +100,7 @@ async function level(folder, again) {
   ]);
   const it = {
     trail: tree.trail || [],
-    folders: tree.folders || [],
+    folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
     files: (tree.files || []).filter(f => !isNote(f.path)),
     notes: (list.notes || []).filter(n => isNote(n.path)),
     allowAgents: tree.allowAgents,
@@ -290,7 +291,7 @@ export function column(P) {
             { class: 'nc-dir', href: toFolder(f.path), 'data-id': f.path },
             h('span', null, f.name),
             h('i'),
-            h('b', null, f.notes || ''),
+            h('b', null, onlyPictures(f) ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures') : f.notes || ''),
           ),
         ),
         P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
