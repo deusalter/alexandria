@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // You are writing, and the light, the theme or the arrangement changes: nothing you type is lost, and the caret stays where it is.
-import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { dressAll, startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [], ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launchBrowser(), servers = [];
@@ -87,7 +87,7 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
   });
 
   within('in a question beside a place, by an agent and by a change of light', async ({ open, light, field }) => {
-    const p = await open('#human-memory'); await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] })); await p.click('#ask'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); let want = '';
+    const p = await open('#human-memory'); await dressAll(p); /* a theme is worn once its sheet is here, and this looks at once */ await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '2.1.4' }] })); await p.click('#ask'); await p.waitForFunction(() => document.activeElement.matches('.dlg textarea')); let want = '';
     for (const theme of ['fairsheet', 'legenda', 'mordant']) { await p.evaluate(() => { document.querySelector('#main .page').old = true; }); const going = p.evaluate((x) => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: x }, reason: 'You asked for it.' }]); }, theme); await p.keyboard.type('abcdefghijklmnop ', { delay: 6 }); await going; want += 'abcdefghijklmnop '; ok(await p.evaluate(() => !document.querySelector('#main .page').old), 'the place is not in the new theme'); }
     const dark = p.emulateMedia({ colorScheme: 'dark' }); await p.keyboard.type('and here', { delay: 6 }); await dark; await waitForCondition(async () => await light(p) === 'night', 'not dark'); ok(await field(p) === want + 'and here', JSON.stringify(await field(p)));
     await p.keyboard.press('Escape'); await waitForCondition(() => p.evaluate(() => !document.querySelector('.dlg')), 'it does not close'); await p.context().close();

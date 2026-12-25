@@ -8,7 +8,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold } from '../match.js';
-import { iso, longDate } from './daybook.js';
+import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nowhere, toast } from '../pieces.js';
 import { arrow, openMenu } from '../menu.js';
