@@ -392,9 +392,9 @@ await t.together(half([
 ]));
 // What comes now is asked for one after the other, and by the second half alone.
 if (second) {
-await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+await check('an address that leads nowhere opens the book you were in; an empty archive whose first books cannot be told says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
-  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.nothing', init: () => { const ask = window.fetch; window.fetch = (at, ...how) => (/\/api\/starters$/.test(String(at?.url || at)) ? Promise.resolve(new Response('{}', { status: 500 })) : ask(at, ...how)); } }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
   equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.nothing h1'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
     const light = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], .05); };
     for (const theme of themes) for (const by of ['day', 'night']) { html.dataset.theme = theme; html.dataset.light = by; const two = [light(getComputedStyle(line).color), light(getComputedStyle(html).getPropertyValue('--ground').trim())], at = Math.max(...two) / Math.min(...two); if (at < 7) faint.push(theme + ' by ' + by + ': ' + at.toFixed(1)); }
