@@ -29,6 +29,10 @@ try {
   await runner.check('a book, a person, a chapter, a place and a command are found by name', async () => {
     for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
   });
+  await runner.check('a book you are in the middle of goes on, and one you have read to its end opens, also when you came to its end a moment ago', async () => {
+    const be = (far) => page.evaluate(async ([w, t, far]) => { const { store } = await import('/ui/js/store.js'); store.set('last.' + w, far === null ? undefined : t); store.set('place.' + w, far === null ? undefined : { textId: t, block: null, at: 0, book: far }); }, [book.work.id, book.texts[0], far]), says = async () => { await type('fenwick'); await type('northern soundings'); return (await page.locator('.fi-go .primary').innerText()).split(',')[0]; };
+    const out = [await says()]; for (const x of [.4, 1, .5, null]) { await be(x); out.push(await says()); } ok(out.join() === 'Read,Continue,Open,Continue,Read', out.join());
+  });
   await runner.check('accents, capitals and curly quotes do not matter, and what matched is marked as it stands', async () => {
     ok(/Café Émigré/.test((await type('CAFE emigre'))[0]), 'the title'); ok((await type("don't")).some((r) => r.includes('Don’t')), 'the quote'); ok(/naïve/.test((await type('naive'))[0]), 'the diaeresis');
     ok((await page.locator('.fi-hit mark').first().innerText()) === 'naïve', 'marked otherwise');

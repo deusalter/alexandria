@@ -12,6 +12,7 @@ import { setExclusion } from '../server/memory/privacy.mjs';
 import { composeMorning, dayAhead, dayOf, morningBrief, readMorning } from '../server/morning.mjs';
 import { besideWords, number } from '../server/morning-words.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
+import { putState } from '../server/writes.mjs';
 import { runConversationTurn } from '../server/agents/threads.mjs';
 import { resetAgentRunner, setAgentRunner } from '../server/arrange.mjs';
 
@@ -171,6 +172,13 @@ try {
     let all = await told(); assert.ok(all.includes(MARKED) && !all.includes(DRAFT) && !all.includes(QUOTE) && !/writing:|reading:/.test(all), 'brought up again');
     all = await told({ 'place.ms-salt': { ...was['place.ms-salt'], at: was['place.ms-salt'].at - 5 } }); assert.match(all, /writing:/); assert.ok(!/reading:/.test(all));
     const { text } = await morningBrief(dir); assert.ok(text.includes(QUOTE) && /writing:[\s\S]*reading:/.test(text), 'asked for, and not there');
+  });
+
+  await check('a book you have read to its end gives way to the one you are still reading, as on the page itself', async () => {
+    const { dir } = archive(), now = Date.now(), told = async (at = now) => { let all = ''; await composeMorning(dir, { day: '2026-12-23', now: at, runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); return /\nThe page they stopped reading at, in \[(t-[\w-]+)/.exec(all)?.[1]; };
+    const be = async (w, book) => { await putState(dir, { key: `place.w-${w}`, value: { textId: `t-${w}-1`, block: `t-${w}-1:1`, at: 0, book } }); await new Promise((r) => setTimeout(r, 5)); };
+    await be('shore', .4); await be('sea', .5); const out = [await told()]; await be('sea', 1); out.push(await told(), await told(now + 61 * 864e5)); await putState(dir, { key: 'said.w-shore', value: { status: 'read', at: .4 } }); out.push(await told());
+    assert.deepEqual(out, ['t-sea-1', 't-shore-1', 't-sea-1', 't-sea-1']);
   });
 
   await check('of a book of scanned pages no words are sent until they have been read out of the pictures', async () => {

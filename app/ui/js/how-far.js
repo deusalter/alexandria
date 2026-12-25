@@ -10,3 +10,12 @@ export function howFar({ status = 'unread', progress = 0 }, place, said = null) 
   if (at >= BEGUN || (said ? said.status === 'read' : /^reading$/i.test(status))) return reads;
   return said ? not : { status, progress };
 }
+
+const WEEKS = 60 * 864e5; // how long ago you may have been in a book that you are still reading
+/** The book you go on with: the one you were in last. When you have read that to its end it gives way to the one you are still
+    reading and were in last before it. one is the book itself, if it is still there; books are the others; been(book) says when
+    you were in it, in milliseconds, or 0, and status(book) how far you are. */
+export function goesOn(one, books, { now, been, status }) {
+  const lately = books.filter(been).sort((a, b) => been(b) - been(a)), held = one || lately[0];
+  return (held && status(held) === 'read' && lately.find(w => status(w) === 'reading' && now - been(w) < WEEKS)) || held;
+}

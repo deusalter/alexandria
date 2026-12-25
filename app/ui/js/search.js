@@ -27,7 +27,7 @@ const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
 // ---------- what there is ----------
-/* A thing: { group, name, under, hash, work?, agent?, you?, text: [paragraphs], act }. Its name is searched, and its text. */
+/* A thing: { group, name, under, hash, work?, agent?, you?, text: [paragraphs] }. Its name is searched, and its text. */
 let things = null;
 // The ten that come with Alexandria are found too while they are not among your books, each where it can be added. Asked for once, when you first search.
 let ten = null;
@@ -39,10 +39,10 @@ function theTen() {
 function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
-    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: msParas(m.premise), quiet: true, piece: m });
+    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), you: true, text: msParas(m.premise), quiet: true, piece: m });
     for (const c of m.chapters) add({ group: 'yours', name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
-  for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
+  for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const b of theTen()) if (!A.works.some(w => w.id === b.workId || (w.title === b.title && w.author === b.author))) add({ group: 'books', name: b.title, short: b.short, under: joined([b.author, 'Ten classics']), hash: '#library/classics?book=' + b.name, last: true });
   // What you marked in any book, the newest first: your note in the margin if there is one, then the words.
   for (const a of [...A.annotations].reverse()) {
@@ -408,7 +408,7 @@ function show(x, failed = false) {
   const named = (name) => h('h2', { class: 'fi-title' + (x.asked ? ' mk-you' : x.agent ? ' voice' : ''), 'data-agent': (!x.asked && x.agent) || null, ...capitals(name) }, name); // a question is yours, whoever answered it
   const header = () => h('header', null,
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), named(x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
-    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
+    h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, begins || x.piece ? openLabel(x.piece || book) : 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null));
   if (x.kept) { see.append(header(), ...asKept(x.kept, read)); see.scrollTop = at; if (still) inSight(); hold(); return; }
   let around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const others = around && x.block ? places(read, x.chapter).filter(p => p.b.id !== x.block) : [];

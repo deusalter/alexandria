@@ -3,7 +3,9 @@
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
-import { bookName, hrefFor } from './router.js';
+import { goesOn } from './how-far.js';
+import { tell } from './read.js';
+import { bookName, hrefFor, parse } from './router.js';
 import { store } from './store.js';
 import { longDate } from './mind/daybook.js';
 import { stem, toNote } from './mind/folders.js';
@@ -233,25 +235,28 @@ const pictures = w => !!w.scanned && !w.machineReading;
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
-const WEEKS = 60 * 864e5; // how long ago you may have been in a book that you are still reading
 /** The book you were last in, or the last that came. One you have read to its end gives way to another you are reading. */
-function inHand() {
-  const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
+function inHand(now) {
+  const last = store.get('last.reader', null), was = last && workOf(last), held = was && String(was.id).startsWith('w-') && A.get(was.id);
   // One that is gone: then the book you were in before it.
-  const lately = books().filter(been).sort((a, b) => been(b) - been(a)), held = (was && String(was.id).startsWith('w-') && A.get(was.id)) || lately[0];
-  const begun = (held?.status === 'read' && lately.find(w => w.status === 'reading' && Date.now() - been(w) < WEEKS)) || held;
+  const begun = goesOn(held, books(), { now, been: w => store.when('place.' + w.id), status: w => { tell(w); return w.status; } });
   return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
-function reading() {
-  const { last, begun, w } = inHand();
+function reading(now) {
+  const { last, begun, w } = inHand(now);
   if (!w) return null;
   const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
   // By its chapter the Reader opens where you stopped only in the book you read last (ui/reader/index.js): one you come back to is opened by its own name.
   return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id && (id === last || !kept.textId) ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
 }
+/** The address you were at last, or, when that is a book you have read to its end, where you are in the one you go on with. */
+export function goOn(left, now = new Date()) {
+  const at = left && parse(left), was = at?.surface === 'reader' && workOf(at.arg), next = was && workOf(store.get('last.reader', null) || '') === was && inHand(now);
+  return next && next.begun && next.w !== was ? reading(now).href : left;
+}
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
-function shelf(id, day, shown) {
-  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+function shelf(id, day, shown, now) {
+  const held = inHand(now).w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== held && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
   return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
 }
 
@@ -362,7 +367,7 @@ function plan(now, by = null, back = null) {
   let page = kept.page || null;
   if (page && page.day !== day) { past.push(page); page = null; }
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
-  const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
+  const places = [writing(), reading(now)].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
   let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
   if (!places.length && !things.length) return null;
@@ -370,7 +375,7 @@ function plan(now, by = null, back = null) {
   // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
   const marks = ((page ? page.marked : back) || []).filter(m => !m.laid).map(marked).filter(Boolean).slice(0, page ? 3 : fresh.length ? 1 : Math.max(1, FULL - things.length));
   things.push(...marks); if (!page) fresh.push(...marks.slice(0, 1));
-  const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && shelf(null, day, shown);
+  const quiet = page ? page.shelf && shelf(page.shelf, day, shown, now) : !fresh.length && shelf(null, day, shown, now);
   if (quiet) things.push(quiet);
   if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page
   if (!page) {

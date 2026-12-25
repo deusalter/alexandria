@@ -4,6 +4,7 @@
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
+import { tell } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
@@ -210,7 +211,7 @@ export function openTarget(id) {
 export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Write';
-  const text = leftAt(w);
+  const text = leftAt(w); if (text) tell(w);
   if (text && w.status === 'read') return 'Open';   // you have come to its end
   if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
