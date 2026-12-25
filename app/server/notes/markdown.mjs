@@ -78,6 +78,9 @@ function stripTrailingBlockId(s) {
   return s.slice(0, i).trimEnd();
 }
 
+// A line that only shows something else, a picture or another note: ![[boat.png|240]], ![the boat](boat.png), several of them.
+const ONLY_SHOWN = /^(?:!(?:\[\[[^[\]]*\]\]|\[[^[\]]*\]\([^()]*\))[ \t]*)+$/;
+
 /**
  * Extract the first `maxChars` characters of prose after front matter and headings,
  * preserving the person's exact words without re-formatting.
@@ -118,7 +121,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
     }
     if (isStandaloneBlockId(trimmed)) continue;
     const first = stripTrailingBlockId(trimmed);
-    if (!first) continue;
+    if (!first || ONLY_SHOWN.test(first)) continue;
 
     const collected = [first];
     let totalLen = first.length;
@@ -129,7 +132,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
       if (isStandaloneBlockId(nextRaw)) break;
       const next = stripTrailingBlockId(nextRaw);
-      if (!next) break;
+      if (!next || ONLY_SHOWN.test(next)) break;
       collected.push(next);
       totalLen += 1 + next.length;
     }

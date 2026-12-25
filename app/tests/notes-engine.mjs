@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parseFrontMatter, parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
+import { extractOpening, parseFrontMatter, parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
 import {
   getNotesTree,
   listNotes,
@@ -1374,7 +1374,15 @@ async function run() {
       const p5 = parseMarkdown('- ^list-id\n\nActual prose after list block id.');
       assert.equal(p5.opening, 'Actual prose after list block id.');
 
+      // A picture, or another note shown there, has no words: the note begins after it.
+      const p6 = parseMarkdown('# Ada\n\n![[ada.png|240]]\n![The quay](quay.jpg) ![[Harbours]]\n\nShe keeps the light. ![[lamp.png|80]]\n![[ada.png]]\nNot this.');
+      assert.equal(p6.opening, 'She keeps the light. ![[lamp.png|80]]');
+      assert.equal(parseMarkdown('![[ada.png|240]]\n').opening, '');
+      assert.equal(parseMarkdown('![[ada.png|240]] at the door.\n').opening, '![[ada.png|240]] at the door.');
+
       const t0 = performance.now();
+      assert.equal(extractOpening('![[a]] '.repeat(20000) + 'x').length, 140);
+      assert.ok(performance.now() - t0 < 800, 'a long row of pictures is read once');
       const longSpaces = parseMarkdown('a' + ' '.repeat(80000) + 'b ^long-id');
       assert.ok(performance.now() - t0 < 500, 'stripTrailingBlockId must stay linear on long whitespace');
       assert.ok(longSpaces.opening.startsWith('a') && !longSpaces.opening.includes('^long-id'));
