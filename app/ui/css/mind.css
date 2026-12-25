@@ -1116,7 +1116,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .ar-under[data-many="1"] { --many: 1; } .ar-under[data-many="2"] { --many: 2; } .ar-under[data-many="3"] { --many: 3; }
 .ar-one h3 { margin: 0 0 var(--s-2); font: var(--title-style) var(--title-weight) var(--t-4)/1.2 var(--f-display); overflow-wrap: anywhere; }
 .ar-one p { font-size: var(--t-3); line-height: 1.5; }
-.ar-day h3 { display: flex; align-items: center; gap: var(--s-3); } .ar-day h3 b { font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); font-variant-numeric: lining-nums; } .ar-day:first-child h3 b { color: var(--accent); }
+.ar-day h3 { display: flex; align-items: center; gap: var(--s-3); } .ar-day h3 b { font: var(--title-style) var(--title-weight) var(--t-6)/1 var(--f-display); font-variant-numeric: lining-nums; } .ar-day:first-child h3 b { color: var(--accent-ink); }
 .ar-day h3 span { font: var(--t-1)/1.35 var(--f-label); color: var(--ground-soft); }
 .ar-main :is(.ar-note, .ar-one, .ar-from a):hover :is(h2, h3, b) { text-decoration: underline 1px; text-underline-offset: .2em; }
 .ar-foot { position: relative; display: flex; align-items: center; gap: var(--s-5); min-height: calc(92 * var(--u)); padding: var(--s-3) var(--edge); box-sizing: border-box; }
