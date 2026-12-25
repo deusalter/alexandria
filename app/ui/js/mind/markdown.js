@@ -891,6 +891,24 @@ export function sourceOffset(source, drawn) {
   return j;
 }
 
+/** The stars round these words, or round more than these, for bold (n: 2) or italics (1): [where the first ones begin, where the last ones do]. */
+export function starred(s, from, to, n) {
+  const open = []; // { n: its stars, at: where they begin }
+  for (const m of s.matchAll(/(?<!\\)\*+/g)) {
+    let at = m.index, k = m[0].length;
+    const next = s[at + k];
+    for (let t; k && at && !/\s/.test(s[m.index - 1]) && (t = open.at(-1)) && (t.n <= k || t.n === 3); ) {
+      const by = Math.min(k, t.n), words = t.at + t.n;
+      if (from >= words && to <= at && (by === n || by === 3)) return [words - n, at];
+      if (by === t.n) open.pop();
+      else t.n -= by;
+      at += by;
+      k -= by;
+    }
+    if (k && next && !/\s/.test(next)) open.push({ n: k, at });
+  }
+  return null;
+}
 // Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
 // n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
 // -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
@@ -909,7 +927,8 @@ export function ended(before, after, n) {
       }
       if (last && !k) shut = done;
     }
-    if (k && next && !/\s/.test(next)) open.push({ n: k, to });
+    // Begun and only a space written since: open too, when its other signs stand behind the caret.
+    if (k && next && (!/\s/.test(next) || (close >= k && !before.slice(to).trim()))) open.push({ n: k, to });
   }
   const fits = k => k === n || k === 3, top = open.at(-1), sum = l => l.reduce((a, k) => a + k, 0), air = s => /\s*$/.exec(s)[0]; // the space after the last word is plain
   if (top && fits(top.n) && close >= n && (n === 2 || close !== 2)) {
