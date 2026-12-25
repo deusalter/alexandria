@@ -3,7 +3,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { fold, holds, termsOf } from '../../ui/js/match.js';
+import { fold, holds, termsOf, unbroken } from '../../ui/js/match.js';
 import { parseFrontMatter } from '../front-matter.mjs';
 import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { HISTORY_DIR_NAME, collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject } from './engine.mjs';
@@ -25,7 +25,7 @@ const kindOf = (rel) =>
 
 const said = (text) => text.replace(/<!--[\s\S]*?-->/g, ' ').replace(/\r\n?/g, '\n').split(/\n[ \t]*\n+/).map((s) => s.trim()).filter(Boolean);
 /** What is searched of a passage: a link is the words it shows. */
-const foldedOf = (passage) => fold(passage.replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'));
+const foldedOf = (passage) => fold(unbroken(passage).replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'));
 /** The passages of a page, without the lines at its top. Of the marks in a book, what you wrote beside them. */
 function passagesOf(kind, raw) {
   const text = raw.replace(/^\uFEFF/, '');
