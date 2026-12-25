@@ -13,13 +13,13 @@ import { coming, currentTheme, slot } from './themes.js';
 let kept = null;
 
 const two = n => String(n).padStart(2, '0');
-/** The days of a month on which you wrote in a manuscript or a note, as numbers. Said at once as it was last known, and again when it is another. */
+/** The days of a month on which you wrote in a manuscript or in Your memory, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
   const stem = now.getFullYear() + '-' + two(now.getMonth() + 1), had = store.get('month.wrote', null), known = had?.month === stem ? had.days : null, days = new Set(), of = at => { const d = new Date(String(at).length === 10 ? at + 'T12:00' : at); /* a day alone is a day where you are */ return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? d.getDate() : 0; };
   for (const m of A.memories) if (m.voice !== 'correspondent' && m.kind !== 'letter') days.add(of(m.date));
   const touched = A.manuscripts.filter(m => !m.updatedAt || new Date(m.updatedAt) >= new Date(now.getFullYear(), now.getMonth(), 1));
   if (known) say(known);
-  Promise.all(touched.map(m => api('GET', `/api/manuscripts/${encodeURIComponent(m.id)}/days?from=${stem}-01`).then(got => got.days.forEach(d => { if (d.written || d.untold?.added || d.elsewhere > 0) days.add(+d.day.slice(8)); }), () => {}))).then(() => {
+  Promise.all(touched.map(m => api('GET', `/api/manuscripts/${encodeURIComponent(m.id)}/days?from=${stem}-01`).then(got => got.days.forEach(d => { if (d.written || d.untold?.added) days.add(+d.day.slice(8)); }), () => {}))).then(() => {
     const list = [...days].filter(d => d > 0 && d <= now.getDate()).sort((a, b) => a - b); store.set('month.wrote', { month: stem, days: list }); if (list.join() !== known?.join()) say(list);
   });
 }
@@ -33,6 +33,7 @@ export function month(page, sheet, now, side) {
   const draw = () => {
     if (!written) return;
     flatten(); const w = sheet.clientWidth, height = Math.max(sheet.clientHeight, sheet.scrollHeight); el.style.height = height + 'px'; if (!w || !el.isConnected || !currentTheme().slots?.month || !el.checkVisibility()) return;
+    if (height < 340 * scale) { el.replaceChildren(); el.classList.remove('is-drawn'); drawn = ''; return; } // too low for a drawing that stands clear of the words
     const late = coming('month'); if (late) { late.then(draw, e => console.error('month', e)); return; }
     const from = sheet.getBoundingClientRect(), box = x => { const r = x?.getBoundingClientRect(); return r && r.width ? { x: r.left - from.left, y: r.top - from.top + sheet.scrollTop, w: r.width, h: r.height } : null; };
     const head = box(sheet.querySelector('.mn-day')), lead = box(sheet.querySelector('.mn-lead')), rest = box(sheet.querySelector('.mn-rest')); if (!lead) return;

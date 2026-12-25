@@ -74,7 +74,7 @@ try {
       }
       assert.deepEqual(wrong, []); await p.context().close();
     }),
-    () => runner.check('it knows the days on which you wrote, in a note or in a manuscript, and not those of an agent', async () => {
+    () => runner.check('it knows the days on which you wrote, in Your memory or in a manuscript, and not those of an agent', async () => {
       const ms = await post('/api/manuscripts', { title: 'The Lamp' }); assert.ok(ms.manuscript?.id || ms.id);
       await Promise.all(['Europe/London', 'America/Los_Angeles', 'Asia/Tokyo'].map(async (zone) => {
         const p = await open('2027-03-09', { zone }); await drawn(p); await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03');
@@ -83,7 +83,8 @@ try {
     }),
     () => runner.check('beside a panel or in a narrow window there are only the words, and nothing is fetched for the month', async () => {
       const p = await open('2027-03-10', { size: [700, 800] }); await p.waitForSelector('.morning.is-set'); await p.waitForTimeout(300); assert.ok(!await p.isVisible('.mn-month')); assert.deepEqual(p.drawings, []); assert.ok(await p.isVisible('.mn-lead'));
-      await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); assert.deepEqual(p.drawings, ['mordant']); await p.context().close();
+      await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); assert.deepEqual(p.drawings, ['mordant']);
+      await p.setViewportSize({ width: 1280, height: 320 }); await p.waitForFunction(() => !document.querySelector('.mn-month').childElementCount); await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); await p.context().close();
     }),
     () => runner.check("today's piece comes before your eyes once a day, and never where things are to keep still", async () => {
       const moves = (p) => p.evaluate(() => { const x = document.querySelector('.mn-month .is-today'); return getComputedStyle(x).animationName; }); let p = await open('2027-03-11', { motion: true }); await drawn(p); assert.equal(await moves(p), 'mn-today');
