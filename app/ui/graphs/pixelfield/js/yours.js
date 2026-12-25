@@ -4,9 +4,11 @@
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
-   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
-   lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
-export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
+   clouds(): the books' places [{ x, y, r }], or null while they are still moving; sea(): what the window shows of the map with all in
+   view { x, y, w, h }, x and y its middle; ink(): the palette; bring(points, free);
+   lies(where, onMap): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it; onMap() is
+   where it lies among the books, and no way crosses it */
+export const page = ({ eye, clouds, sea, ink, bring, lies }) => (notes) => {
   const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
@@ -14,12 +16,12 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
     if (!all.length) { const v = eye(), h = Math.min(v.h * 0.74, 330 + Math.sqrt(count) * 16) / z; mid ||= { x: v.x, y: v.y }; return { ...mid, w: Math.min(h * 1.35, v.w * 0.86 / z), h }; }
-    const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+    const { x: mx, y: my, w: across, h: down } = sea();
     let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
-    for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
-      const cx = mx + i / 12 * (x1 - x0), cy = my + j / 11 * (y1 - y0); let h = want / Math.sqrt(wide);
+    for (let i = -10; i <= 10; i++) for (let j = -7; j <= 7; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
+      const cx = mx + i / 20 * across, cy = my + j / 14 * down; let h = Math.min(want / Math.sqrt(wide), (across - 2 * Math.abs(cx - mx)) / wide, down - 2 * Math.abs(cy - my));
       for (const c of all) { const dx = Math.abs(c.x - cx), dy = Math.abs(c.y - cy), R = c.r + 22 / z; h = Math.min(h, Math.max((dx - R) * 2 / wide, (dy - R) * 2)); }
-      const far = Math.hypot(i / 6, j / 5), good = h * h * wide * (1 - 0.35 * far); if (h > 0 && (!best || good > best.good)) best = { good, x: cx, y: cy, w: h * wide, h };
+      const far = Math.hypot(i / 10, j / 7), good = h * h * wide * (1 - 0.35 * far); if (h > 0 && (!best || good > best.good)) best = { good, x: cx, y: cy, w: h * wide, h };
     }
     const least = 210 / z; if (!best) best = { x: mx, y: my, w: least, h: least };
     if (best.w * best.h < least * least) { const k = Math.sqrt(least * least / (best.w * best.h)); best.w *= k; best.h *= k; }
@@ -69,7 +71,7 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
   const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
-  lies?.(() => sheet && paper(eye()));
+  lies?.(() => sheet && paper(eye()), () => sheet && [sheet.x - sheet.w / 2 - PAD / laid, sheet.y - sheet.h / 2 - PAD / laid, sheet.x + sheet.w / 2 + PAD / laid, sheet.y + sheet.h / 2 + PAD / laid]);
   const plates = new Map(); document.fonts?.load(`20px ${HAND}`).then((got) => { if (got.length && sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
     const key = text + px + colour; let c = plates.get(key); if (c) return c;
