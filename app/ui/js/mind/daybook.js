@@ -379,9 +379,10 @@ export const wordsOf = m => {
   const k = kept.get(m.id);
   return k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
 };
-/** The day that [[2026-12-22]] or [[Daily/2026-12-22 Tuesday]] means: your days stand here, and not among the notes. */
+/** The day that [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] or a path written for the web means: your days stand here, and not
+    among the notes. server/notes/days-here.mjs asks the same of the files. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(target.split('#')[0].trim().replace(/\.md$/i, '')) || [],
+  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(written(target.split('#')[0].trim().replace(/\.markdown$/i, ''))) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
