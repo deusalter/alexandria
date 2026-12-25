@@ -28,8 +28,8 @@ try {
   await runner.check('names in small letters are not in blackletter', async () => {
     const p = await open('#morning', '.page'); equal(await p.evaluate(() => {
       const box = document.body.appendChild(document.createElement('div')); box.className = 'mind';
-      box.innerHTML = '<div class="gd-names"><button data-kind="work">On the Origin</button></div><h2 class="fi-group">Books</h2><h1 class="mn-day">Friday</h1><div class="pp-row part"><span class="pp-t">Thaw</span></div><h2 class="pp-book">October</h2><h2 class="lib-title long">October</h2><span class="src-when"><small>BC</small></span>';
-      const out = [...box.querySelectorAll('button, h1, h2, .pp-t, small')].filter((e) => /Jacquard/.test(getComputedStyle(e).fontFamily)).map((e) => e.className || e.textContent); box.remove(); return out;
+      box.innerHTML = '<div class="gd-names"><button data-kind="work">On the Origin</button></div><h2 class="fi-group">Books</h2><h1 class="mn-day">Friday</h1><div class="pp-row part"><span class="pp-t">Thaw</span></div><h2 class="pp-book">October</h2><h2 class="lib-title long">October</h2><span class="src-when"><small>BC</small></span><div class="book"><h3 class="blk-h">Usher</h3></div>';
+      const out = [...box.querySelectorAll('button, h1, h2, h3, .pp-t, small')].filter((e) => /Jacquard/.test(getComputedStyle(e).fontFamily)).map((e) => e.className || e.textContent); box.remove(); return out;
     }), [], 'in blackletter'); await p.close();
   });
   await runner.check('what you asked stands under the answer in your face, not in capitals', async () => {

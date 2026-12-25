@@ -974,9 +974,9 @@ html[data-theme=selvedge] .nothing { --no-x: 21%; --no-y: 40%; } html[data-theme
 
 /* Blackletter is for names set large. Smaller than that its O is read as V and its T as U: names in lists, over groups and
    on small labels stand in the book's face, and yours in your own. */
-html[data-theme=selvedge] :is(.gd-names button[data-kind=work], .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title:is(.long, .longer, .longest)) { font-family: var(--f-text); letter-spacing: 0; }
+html[data-theme=selvedge] :is(.gd-names button[data-kind=work], .fi-group, .mn-day, .days-names, .src-when small, .dl-crux, .ar-one h3, .cs-one b, .rt-book, .ix-title, .ix-find, .lib-title:is(.long, .longer, .longest), .book h3.blk-h) { font-family: var(--f-text); letter-spacing: 0; }
 html[data-theme=selvedge] :is(.pp-row.part, .pp-book, .rt-corner h1, .rt-q, .rt-add, .rt.large .rt-ends, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
-html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title.long, .lib-title.longer, .lib-title.longest) { font-weight: 600; }
+html[data-theme=selvedge] :is(.fi-group, .mn-day, .pp-row.part, .pp-book, .lib-title.long, .lib-title.longer, .lib-title.longest, .book h3.blk-h) { font-weight: 600; }
 html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title:is(.long, .longer, .longest) { font-weight: 600; }
 
 /* What you asked, under the answer: your words, in your face, not in capitals. */
