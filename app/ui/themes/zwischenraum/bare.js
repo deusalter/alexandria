@@ -39,9 +39,10 @@ function draw(art, things, w, h, edge, u) {
   };
 }
 
+const seen = new WeakSet(); // the room may be drawn again around a page that stays
 /** Shows the wall beside the list of the trash that is open. */
 export function bare(page) {
-  const leaf = page.querySelector('.nt-leaf'), side = page.querySelector('.nt-side'); if (!leaf || !side) return;
+  const leaf = page.querySelector('.nt-leaf'), side = page.querySelector('.nt-side'); if (!leaf || !side || seen.has(page)) return; seen.add(page);
   const art = kit.h('div', { class: 'z-bare', 'aria-hidden': 'true' }); let things = null, drawn = '', mark = () => {};
   const rows = () => [...leaf.querySelectorAll('.tr-row')], point = () => mark(rows().findIndex((r) => r.matches(':hover') || r.querySelector(':focus-visible')));
   const show = () => { const w = side.clientWidth && art.clientWidth, h = art.clientHeight, key = w + ' ' + h; if (!things || !w || h < 80 || key === drawn) return; drawn = key; mark = draw(art, things, w, h, w - side.clientWidth, kit.scale); point(); };
