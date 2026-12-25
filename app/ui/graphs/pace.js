@@ -10,14 +10,22 @@
 const STEPS = [1, 0.8, 0.64, 0.5, 0.4],
   LONGEST = { travels: 19.5, drifts: 70 }, // milliseconds: sixty a second and fourteen, and a little
   ENOUGH = 9, // pictures that say how it goes
-  AT_FIRST = 30000; // before it is tried otherwise again, and twice as long each time after that
+  HELD = 6, // times that many, one after the other, that say fewer pixels do help
+  AT_FIRST = 30000, // before it is tried otherwise again, and twice as long each time after that
+  SOON = 8000; // the same where fewer pixels seemed not to help
 
 // On average, without the longest: one of them may have waited for something else.
 const usual = all => (all.reduce((sum, ms) => sum + ms, 0) - Math.max(...all)) / (all.length - 1);
 
+// The grain that should do where a picture took so long with this one: half as many pixels each way take a quarter of the time.
+const enough = (takes, step, how) => {
+  const should = STEPS.findIndex(k => takes * (k / STEPS[step]) ** 2 <= LONGEST[how]);
+  return should < 0 ? STEPS.length - 1 : should;
+};
+
 export function createPace() {
   const ways = Object.fromEntries(
-    Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, settled: 0, given: 0, wait: AT_FIRST }]),
+    Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, fewest: Infinity, held: 0, settled: 0, given: 0, wait: AT_FIRST, soon: SOON }]),
   );
   let last = null;
   return {
@@ -34,21 +42,33 @@ export function createPace() {
           way.step--;
           way.settled = now + (way.wait *= 2);
         }
+        // What it took while only the birds drifted says how a first journey would go.
+        const drifts = ways.drifts.whole;
+        if (how === 'travels' && !way.whole && drifts > 2 * LONGEST.travels) {
+          way.whole = drifts;
+          way.step = enough(drifts, 0, how);
+          way.settled = now + way.wait;
+        }
         return;
       }
       if (way.took.push(ms) < ENOUGH + 2) return;
       const takes = usual(way.took.slice(2)); // the first two still hold the change itself
       way.took.length = 0;
-      if (!way.step) way.whole = takes;
+      if (!way.step) {
+        way.whole = takes;
+        if (takes <= LONGEST[how]) way.held = 0;
+        if (takes * 0.85 > way.fewest) way.given = 0; // the pixels do take the time: something else did when they were few
+      } else if (way.held < HELD) way.held = takes <= LONGEST[how] ? way.held + 1 : 0;
       if (takes <= LONGEST[how] || now < way.given) return;
       if (way.step < STEPS.length - 1) {
-        // Straight to the grain that should do, as a picture with half as many pixels each way takes a quarter of the time.
-        const should = STEPS.findIndex(k => takes * (k / STEPS[way.step]) ** 2 <= LONGEST[how]);
-        way.step = should < 0 ? STEPS.length - 1 : Math.max(should, way.step + 1);
-      } else if (takes > way.whole * 0.85) {
-        // It is not the pixels that take the time, so it may have all of them.
+        way.step = Math.max(enough(takes, way.step, how), way.step + 1);
+      } else if (way.held < HELD && takes > way.whole * 0.85) {
+        // It is not the pixels that take the time, so it may have all of them. Or something else kept the computer busy just
+        // then, so they are tried again soon.
         way.step = 0;
-        way.given = now + (way.wait *= 2);
+        way.fewest = takes;
+        way.given = now + way.soon;
+        way.soon *= 2;
         return;
       } else return;
       way.settled = now + way.wait;
