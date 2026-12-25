@@ -33,8 +33,11 @@ export function booksOf(marks) {
   }
   return [...books.values()];
 }
-/** A text in pieces, [[words, whether they were looked for], …], about as long as a line in the column. */
-export const pieces = (text, typed) => marked(text, termsOf(typed), 120);
+/** A text in pieces, [[words, whether they were looked for], …], about as long as a line in the column, with dots where it was cut. */
+export function pieces(text, typed) {
+  const some = marked(text, termsOf(typed), 120), all = some.map(p => p[0]).join('');
+  return [...(text.startsWith(all) ? [] : [['…\u00a0', false]]), ...some, ...(text.endsWith(all) ? [] : [['\u00a0…', false]])];
+}
 
 /** Marks the words that were looked for in these elements, each of which holds one text. It adds nothing to the page. */
 export function light(els, typed) {
