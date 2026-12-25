@@ -257,12 +257,12 @@ export const takenAgain = () => taken && loadTaken();
 on('errands', takenAgain);
 on('two:changed', takenAgain);
 on('proposed:changed', takenAgain);
-/** Those that stand in a chapter: { id, agent, target, text, from, disputed? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation, null for a note that was proposed. disputed: { agent, note }, what the other of two agents holds against it. */
+/** Those that stand in a chapter: { id, agent, target, text, from, disputed?, against? }. `beside` gives the paragraph a passage stands beside: itself, or for a footnote the one it hangs on. from: the errand or the conversation, null for a note that was proposed. disputed: { agent, note }, what the other of two agents holds against it; against, in the same form, what it was said against. */
 export function takenBeside(beside) {
   if (!taken) {
     taken = [];
     loadTaken();
   }
   const at = p => beside(p.place || p.target);
-  return taken.filter(at).map(p => ({ id: p.id, agent: p.agent, target: at(p), text: p.note, from: ofErrand(p) ? p.reason.split(':')[0] : null, disputed: p.disputed || null }));
+  return taken.filter(at).map(p => ({ id: p.id, agent: p.agent, target: at(p), text: p.note, from: ofErrand(p) ? p.reason.split(':')[0] : null, disputed: p.disputed || null, against: p.against || null }));
 }

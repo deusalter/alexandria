@@ -439,6 +439,19 @@ async function run() {
       const again = await drop('Keep/Shut/Secret.md');
       assert.equal((await apiJson(base, 'POST', '/api/notes/trash/restore', { id: again, targetPath: 'Mill/Secret.md' })).json.restored?.path, 'Mill/Secret.md');
       assert.equal(await open('Mill/Secret.md'), false, 'put elsewhere, it is open');
+      // Agents could read it, and then its folder became private: what is allowed to the next of its name is for that one alone.
+      await write('Yard/Plan.md', 'Mine.\n');
+      await write('Yard/Shown.md', 'Anybody.\n');
+      const plan = await drop('Yard/Plan.md'), allow = (rel) => apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:' + rel, allow: true });
+      await access('Yard', false);
+      await write('Yard/Plan.md', 'Another.\n');
+      await allow('Yard/Plan.md');
+      await allow('Yard/Shown.md');
+      const shown = await drop('Yard/Shown.md');
+      await drop('Yard/Plan.md');
+      await comes(plan, 'Yard/Plan.md');
+      await comes(shown, 'Yard/Shown.md');
+      assert.deepEqual([await open('Yard/Plan.md'), await open('Yard/Shown.md')], [false, true], 'a rule went to another note of the same name');
       // Private by its own rule and by its folder's: opening the folder opens neither of the two.
       await write('Nook/Diary.md', 'Mine.\n');
       await only('Nook/Diary.md', true);
