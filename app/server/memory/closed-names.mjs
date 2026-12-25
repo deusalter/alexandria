@@ -800,6 +800,9 @@ function eachText(json, names, { beside, ...how }) {
   }), is];
 }
 
+/** What an agent is sent of one thing of yours: the line that says what it is, and what stands in it. */
+const MATERIAL = /(<archive-material ref="[^"]*"[^>]*>\n)([\s\S]*?)(?=(?:\n\nLinks: [^\n]*)?\n<\/archive-material>)/g;
+
 /**
  * `text` with the names in `names` (what `closedNames` answered) hidden: for what is searched, before it is searched. A title
  * goes with the text it stands over as `beside`: that says what a [label] in it points at. `whole`: nothing was cut from it.
@@ -807,7 +810,17 @@ function eachText(json, names, { beside, ...how }) {
  */
 export function withoutNames(names, text, { beside = '', whole = false, folder = null } = {}) {
   if (!names || typeof text !== 'string' || !MAY_NAME.test(text)) return text;
-  const how = { beside, whole, folder }, [each, json] = eachText(text, names, how);
+  const how = { beside, whole, folder };
+  let out = '', last = 0;
+  // In an answer a canvas, or a part of one, stands within such lines: "Shut\notes.md" in it is two lines of a card, and no path.
+  for (const { index, 1: line, 2: its } of text.matchAll(MATERIAL)) {
+    const [each, json] = eachText(its, names, how), at = index + line.length;
+    if (!json && !/^[^"]*"[^"]*\.canvas"/i.test(line)) continue;
+    out += hideIn(text.slice(last, at), names, { ...how, beside: `${beside}\n\n${its}` }) + hideIn(each, names, { ...how, json: json || 'broken' });
+    last = at + its.length;
+  }
+  if (last) return out + hideIn(text.slice(last), names, how);
+  const [each, json] = eachText(text, names, how);
   return hideIn(each, names, { ...how, json });
 }
 

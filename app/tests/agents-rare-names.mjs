@@ -22,7 +22,7 @@ const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-rare-names-'));
 await ensureArchiveLayout(dir);
 const page = async (rel, text) => { const at = path.join(dir, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(at), { recursive: true }); await fsp.writeFile(at, text); };
 for (const file of ['Shut/Zinnia sums (old).xlsx', 'Shut/Teasel, 2025.xlsx', 'Open/Teasel, Alice.xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt',
-  'Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Open/Quillwort 2025.rc1', 'Open/Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Shut/list.xlsx', 'Open/Harbour list.xlsx', 'Shut/Config.json', 'Shut/_draft.md', 'Open/shut_draft.md']) await page(file, 'x');
+  'Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Open/Quillwort 2025.rc1', 'Open/Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Shut/list.xlsx', 'Open/Harbour list.xlsx', 'Shut/Config.json', 'Shut/_draft.md', 'Open/shut_draft.md', 'Shut/Nettle.md']) await page(file, 'x');
 await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); for (const file of ['Shut/Sorrel.md', 'Shut/Sorrel leaf.md']) await page(file, 'You let this one be read.');
 
 /** Pages by way: what stands in each, and what an agent gets of it. */
@@ -96,8 +96,11 @@ const private_ = [...written, ...written.slice(0, 5).map((at) => at.toUpperCase(
 const words = ['Shut/life balance in Open/Harbour.md', 'We talked about Shut/open doors and read README.md today.', 'Check "Shut/open doors, see Open/Harbour.md" later.', 'See Shut/Seen/New page.md for it.', 'cover:: Shut/Seen/NewPage.md', '- Shut/Seen/NewPage.md',
   'Marigold: see "list.xls" and "zinnia.tx" for it.', 'He said "Home/Shut/Te" and left.', 'Look at list.xls... and Home/Shut/Te... now.'];
 /** Two lines, and what stands before a tab. */
-const lines = ['The door was Shut\nHarbour.md', 'It is Shut\tHarbour.md', 'He said "Shut\nHarbour.md" so', 'Now Shut\nnewpage.md'];
+const lines = ['The door was Shut\nHarbour.md', 'It is Shut\tHarbour.md', 'He said "Shut\nHarbour.md" so', 'Now Shut\nnewpage.md', 'A closed door, Shut\nettle.md', 'Shut\thistle.csv.bak'];
 await page('Open/lines.canvas', JSON.stringify({ nodes: lines.map((text, i) => ({ id: `l${i}`, type: 'text', text })), edges: [] }));
+/** The same where the canvas is the first thing in a list, is broken, or has a private file in it too. */
+const door = JSON.stringify({ nodes: [{ id: 'd', type: 'text', text: 'Marjoram door, Shut\nettle.md' }, { id: 'e', type: 'text', text: 'Kept in Shut/Nettle.md and Shut\\nettle.md\nShut/Nettle.md' }], edges: [] });
+await page('Door/door.canvas', door); await page('Door/broken.canvas', door.slice(0, -13)); await page('Door/board.md', door);
 await page('Aside/words.md', words.join('\n')); await page('Aside/Home-Shut-Te.md', '# Home/Shut/Te\n\nWords.');
 const labels = [['Shut/Open doors in Open/Harbour.md', 'Shut/Open doors in Open/Harbour.md'], ['Shut/Open and Harbour.md', '…'],['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
 await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i === 2 ? { background: '../Foxglove.png' } : {}) })), edges: [] }));
@@ -213,6 +216,11 @@ try {
   await check('words that only look like a path or a file of yours, and two lines of a card, by every door', async () => {
     assert.equal(await read('Aside/words.md'), words.join('\n'));
     assert.deepEqual(JSON.parse(await read('Open/lines.canvas')).nodes.map((node) => node.text), lines);
+    for (const rel of ['Door/door.canvas', 'Door/broken.canvas', 'Door/board.md']) assert.deepEqual([...(await read(rel)).matchAll(/"text": ?("(?:[^"\\]|\\.)*")/g)].map(([, text]) => JSON.parse(text)), ['Marjoram door, Shut\nettle.md', 'Kept in … and …\n…'], rel);
+    for (const [tool, args] of [['list_notes', { folder: 'Door' }], ['search_archive', { query: 'marjoram' }]]) {
+      const some = (await call(tool, args)).split('<archive-material ').filter((one) => one.includes('.canvas"'));
+      assert.ok(some.length === (tool === 'list_notes' ? 2 : 1) && some.every((one) => one.includes('Marjoram door, Shut\\nettle.md') && !/shut[/\\]{1,2}nettle\.md/i.test(one.replace('Marjoram door, Shut\\nettle.md', ''))), `${tool}: ${some.join('')}`);
+    }
     const list = await call('list_notes', { folder: 'Aside' }), found = await call('search_archive', { query: 'marigold' });
     assert.ok(list.includes('title="Aside · Home/Shut/Te"'), list.split('\n').find((line) => line.includes('Home-Shut-Te')));
     assert.ok(list.includes(words.join(' ').slice(0, 130)), list.split('<archive-material ').find((one) => one.includes('Aside/words')));
