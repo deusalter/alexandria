@@ -69,7 +69,8 @@ try {
     const turn = async (key) => { const was = await seen(), end = Date.now() + 15000; await p.keyboard.press(key); while (await seen() === was) { if (Date.now() > end) throw new Error('the page did not turn'); await p.waitForTimeout(50); } };
     const says = (word) => p.waitForFunction((w) => [...document.querySelectorAll('.read-foot button')].some((b) => b.textContent === w), word);
     let turns = 0; while (!(await seen()).includes('Peter Coffin')) { ok(turns++ < 20, 'he is nowhere'); await turn('ArrowRight'); } ok(turns, 'the first page has him already: this checks nothing');
-    await type(p, 'peter coffin'); equal(await p.locator(far).textContent(), 'First met here.'); await p.keyboard.press('Escape'); await p.locator('.read-foot button:text-is("Bookmark")').click(); await says('Bookmarked');
+    // How much of it stands on this page depends on the letters: he is met in its last paragraph, or in one above that.
+    await type(p, 'peter coffin'); const met = await rows(p); ok(met.length ? met.length === 1 && met[0][1].includes('Peter Coffin') : await p.locator(far).textContent() === 'First met here.', await p.locator(far).textContent()); await p.keyboard.press('Escape'); await p.locator('.read-foot button:text-is("Bookmark")').click(); await says('Bookmarked');
     await turn('ArrowLeft'); ok(!(await seen()).includes('Peter Coffin')); await says('Bookmark'); await type(p, 'peter coffin'); equal(await p.locator(far).textContent(), 'Not met yet.');
   });
 
