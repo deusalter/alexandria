@@ -8,6 +8,10 @@ import { atomicWriteFile, atomicWriteJson, copyToTrash, moveToTrash, readJsonIfE
 import { DEFAULT_DISCOVERY_SETTINGS } from '../connections/store.mjs';
 import { hashOf, otherId } from '../given-ids.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
+import { withManuscriptLock } from '../manuscripts/paths.mjs';
+import { settleDraft } from './chapters.mjs';
+import { listOfDraft } from './drafts.mjs';
+import { researchOf } from './research.mjs';
 import { copyIn } from './pages.mjs';
 
 const PATIENCE_MS = 10 * 60 * 1000;
@@ -19,15 +23,19 @@ const PLACES = [
   ['settings', /^discoveries\/(settings)\.json$/],
   ['look', /^compositions\/([a-z0-9-]+)\.json$/],
   ['picture', /^compositions\/([a-z0-9-]+)\.jpg$/],
+  ['draft', /^manuscripts\/(ms-[a-z0-9-]+)\/manuscript\.json$/i],
   ['morning', /^mornings\/(\d{4}-\d{2}-\d{2})\.json$/],
 ];
-/** `{ kind, id }` of a file that an agent made, or null. */
+/** What you and the app write in one file, and where both of two versions can stay. */
+const writtenOf = (rel) => listOfDraft(rel) || researchOf(rel);
+/** `{ kind, id }` of a file that an agent made, or that is settled as those are, or null. */
 export function madeOf(rel) {
   for (const [kind, place] of PLACES) {
     const id = place.exec(rel)?.[1];
     if (id) return { kind, id };
   }
-  return null;
+  const its = writtenOf(rel);
+  return its && { kind: 'written', id: its.id };
 }
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
@@ -203,6 +211,14 @@ async function settleLook(base, file, mine, theirs, id, copyName) {
   return true;
 }
 
+async function settleWritten(base, file, mine, theirs, { both }) {
+  const all = mine === null ? theirs : both(mine, theirs);
+  if (JSON.stringify(all) === JSON.stringify(mine)) return true;
+  if (mine !== null) await copyToTrash(base, file);
+  await atomicWriteJson(file, all);
+  return true;
+}
+
 async function settleMorning(base, file, mine, theirs) {
   if (mine && later(mine, theirs)) return true;
   if (mine) await copyToTrash(base, file);
@@ -223,22 +239,29 @@ export async function settleMade(base, rel, { copyAbs = null, sides = null }) {
     if (one && two && one.equals(two) && !(await fs.stat(copyAbs.replace(/\.jpg$/i, '.json')).catch(() => null))) await moveToTrash(base, copyAbs);
     return true;
   }
-  return withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, async () => {
+  const written = kind === 'written' ? writtenOf(rel) : null;
+  const inTurn = written
+    ? (fn) => written.inTurn(base, fn)
+    : kind === 'draft' ? (fn) => withManuscriptLock(base, id, fn)
+    : (fn) => withArchiveLock(base, NUMBERED[kind] && kind !== 'discovery' ? NUMBERED[kind].folder : /^(?:discovery|settings)$/.test(kind) ? 'connections' : kind, fn);
+  return inTurn(async () => {
     let mine, theirs;
     try {
       [mine, theirs] = sides ? sides.map((text) => JSON.parse(text)) : [await readJsonIfExists(file, null), JSON.parse(await fs.readFile(copyAbs, 'utf8'))];
     } catch {
       return false;
     }
-    if (!isObject(theirs) || (mine !== null && !isObject(mine))) return null;
+    const fits = written?.fits || isObject;
+    if (!fits(theirs) || (mine !== null && !fits(mine))) return null;
+    if (written && mine !== null && written.both(mine, theirs) === null) return null; // two different things: you say which
     // What git wrote into one file is two files from here on, so that neither is lost when it cannot be settled now.
     if (sides) {
-      copyAbs = path.join(path.dirname(file), `${id}.conflict-${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-git.json`);
+      copyAbs = path.join(path.dirname(file), `${path.parse(file).name}.conflict-${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}-git.json`);
       await atomicWriteJson(copyAbs, theirs);
       await atomicWriteJson(file, mine);
     }
-    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
-    if (!(await settle(base, file, mine, theirs, id, path.basename(copyAbs)))) return Boolean(sides);
+    const settle = NUMBERED[kind] ? (...all) => settleNumbered(kind, ...all) : { draft: settleDraft, look: settleLook, morning: settleMorning, settings: settleSettings }[kind];
+    if (written ? !(await settleWritten(base, file, mine, theirs, written)) : !(await settle(base, file, mine, theirs, id, path.basename(copyAbs)))) return Boolean(sides);
     await moveToTrash(base, copyAbs);
     return true;
   });

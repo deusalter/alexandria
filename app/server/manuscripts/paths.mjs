@@ -3,6 +3,7 @@ import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { joinShared } from './shared-numbers.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
@@ -51,15 +52,18 @@ export function lastNumberIn(meta) {
 
 /**
  * The bytes of a file as they go back in the place of `now`. An older `manuscript.json` knows nothing of the chapters that
- * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them.
+ * came after it, so its `nextN` stays where it is now, and no new chapter gets the number of one of them. Nor does it know
+ * which numbers were shared since, and what is closed to agents by that stays closed.
  */
 export function asPutBack(relPath, older, now) {
   if (!now || !/^manuscripts\/[^/]+\/manuscript\.json$/i.test(relPath)) return older;
   try {
     const meta = JSON.parse(older.toString('utf8'));
-    const last = lastNumberIn(JSON.parse(now.toString('utf8')));
-    if (!meta || typeof meta !== 'object' || last <= lastNumberIn(meta)) return older;
-    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1 }, null, 2)}\n`, 'utf8');
+    const current = JSON.parse(now.toString('utf8'));
+    if (!meta || typeof meta !== 'object') return older;
+    const last = Math.max(lastNumberIn(current), lastNumberIn(meta)), shared = joinShared(meta.shared, current?.shared);
+    if (last === lastNumberIn(meta) && JSON.stringify(shared) === JSON.stringify(joinShared(meta.shared))) return older;
+    return Buffer.from(`${JSON.stringify({ ...meta, nextN: last + 1, ...(Object.keys(shared).length ? { shared } : {}) }, null, 2)}\n`, 'utf8');
   } catch {
     return older;
   }

@@ -500,7 +500,14 @@ export function picturesPlace(main, graph) {
     const ids = new Set([BLANK, ...list.map(c => c.id)]);
     for (const [id, s] of sheets) if (!ids.has(id)) (s.el.remove(), sheets.delete(id));
     sheets.set(BLANK, blank);
-    for (const c of list) if (!sheets.has(c.id)) sheets.set(c.id, sheet(c));
+    for (const c of list) {
+      const s = sheets.get(c.id);
+      if (s && JSON.stringify(s.c) === JSON.stringify(c)) continue;
+      const now = sheet(c); // new, or another file under its name
+      s?.el.replaceWith(now.el);
+      now.el.toggleAttribute('data-here', c.id === at);
+      sheets.set(c.id, now);
+    }
     const els = [blank.el, ...list.map(c => sheets.get(c.id).el)];
     els.forEach((el, i) => strip.children[i] !== el && strip.insertBefore(el, strip.children[i] || null));
     for (const [id, s] of sheets) s.foot.inert = id !== at;
@@ -511,6 +518,10 @@ export function picturesPlace(main, graph) {
     if (what === 'making') (blank.draw(), drawOn());
     else if (what === 'worn') for (const s of sheets.values()) s.c && fill(s);
     else if (what === 'gone') draw();
+    else if (what === 'elsewhere') {
+      const i = order().indexOf(at);
+      draw().then(() => gone || sheets.has(at) || bring(order()[i] || order().at(-1)), () => {});
+    }
   });
   draw().then(
     () => {
