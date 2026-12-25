@@ -46,7 +46,11 @@ export async function filesOf(archiveDir) {
 /** What the rules about notes are learnt from, as it is now: another word when a note came, went or has another name. Null without such rules. */
 export async function notesNow(archiveDir) {
   const rules = await readPrivacyDoc(archiveDir);
-  return isAbout(rules) ? hash(JSON.stringify([rules.items, rules.allow, await filesOf(archiveDir)])) : null;
+  if (!isAbout(rules)) return null;
+  const all = await filesOf(archiveDir);
+  const access = agentAccess(rules);
+  const its = await each(all.names.filter((rel) => !access(rel).allowed), (rel) => stampOf(archiveDir, rel));
+  return hash(JSON.stringify([rules.items, rules.allow, all, its]));
 }
 
 /**
@@ -58,6 +62,9 @@ async function readPrints(archiveDir) {
   const is = (x) => x && typeof x === 'object';
   return is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders) ? raw : null;
 }
+
+/** The size of a note and when it was last written, or null when it is gone. */
+const stampOf = (archiveDir, rel) => fs.stat(safeResolve(archiveDir, 'memory', 'notes', rel)).then((st) => [st.size, st.mtimeMs], () => null);
 
 /** What a note holds. One that has the size and the time it had is not read again. */
 async function printOf(archiveDir, rel, known = null) {
@@ -147,10 +154,12 @@ function followed(rules, come, { names, folders }, prints) {
   }
 
   let asked = { rules: null, access: null };
-  const mark = (rel, from) => {
+  const mark = (rel, from, isOther = false) => {
     if (asked.rules !== next) asked = { rules: next, access: agentAccess(next) };
     const access = asked.access(rel);
-    if (!access.allowed || low(access.matchedRule || '') === low(NOTE + rel)) return;
+    const isIts = (x) => low(x || '') === low(NOTE + rel);
+    if (!access.allowed || (!isOther && isIts(access.matchedRule))) return;
+    if (isOther) next = { ...next, allow: next.allow.filter((x) => !isIts(x.ref)) }; // that was for what it held before
     const its = from && next.items.find((x) => low(x.ref) === low(NOTE + from));
     const items = [...next.items.filter((x) => x !== its), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
     next = { ...next, items: its ? [...items, ...copiesLeft({ ...next, items }, from, names)] : items };
@@ -164,7 +173,7 @@ function followed(rules, come, { names, folders }, prints) {
     if (!like.length) continue;
     const went = like.filter(gone);
     for (const from of went) found.add(from);
-    mark(rel, like.length === 1 ? went[0] : null);
+    mark(rel, like.length === 1 ? went[0] : null, !isNew);
   }
   const lost = shut.filter((from) => gone(from) && !found.has(from) && seen.has(low(from)));
   const lostDirs = new Set(lost.map((from) => path.posix.dirname(from)));
@@ -261,12 +270,14 @@ export async function learnNoteRules(archiveDir) {
       const come = await each(all.names, async (rel) => {
         const isNew = !seen.has(rel);
         if (!isNew) {
-          if (!sizes.size || prints.open[rel] || !access(rel).allowed) return null;
+          if (!sizes.size || !access(rel).allowed) return null;
           const st = await fs.stat(safeResolve(archiveDir, 'memory', 'notes', rel)).catch(() => null);
           if (!sizes.has(st?.size)) return null;
         }
         const print = await printOf(archiveDir, rel);
         if (!print) unread.add(rel);
+        // What you opened stays open for as long as it holds what it held.
+        if (!isNew && print && prints.open[rel] && same(print, prints.open[rel])) return null;
         return print && { rel, print, isNew };
       });
       ({ next, found, opened } = followed(rules, come.filter(Boolean), all, prints));
@@ -288,9 +299,10 @@ export async function learnNoteRules(archiveDir) {
       if (!here.has(rel) && byName(rel) && !found.has(rel) && print.size >= SHORT) files[rel] = print;
     }
     const known = { ...prints?.open, ...prints?.files };
+    const own = new Set(next.allow.map((x) => low(x.ref)));
     await each(all.names, async (rel) => {
       const shut = byName(rel);
-      if (!shut && !known[rel] && !opened.has(rel)) return;
+      if (!shut && !known[rel] && !opened.has(rel) && !own.has(low(NOTE + rel))) return;
       // It may have got another name since the names were read: then what it held is still what it is known by.
       const print = await printOf(archiveDir, rel, known[rel]) || known[rel];
       if (print) (shut ? files : open)[rel] = print;
