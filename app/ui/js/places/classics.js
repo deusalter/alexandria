@@ -2,8 +2,10 @@
    after that they are at #library/classics, which Search finds. */
 import { addFrom, addingLine, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
+import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';
+import { menuOpen } from '../menu.js';
 import { announce, toast } from '../pieces.js';
 import { openTarget, redraw, replace } from '../router.js';
 import { shelfSaid } from '../shelf-said.js';
@@ -50,7 +52,7 @@ function plain(el, ctx) {
 /** fitTitle(strip): sets the title there as large as it can be. */
 export function mountClassics(page, app, fitTitle) {
   let sure = null, asking = false; // sure: the archive's books, as they were when the list of the ten was asked for
-  let books = [], guide = [], ctx = null, gone = false, drawn = '', hand = ''; // guide: that one book, or none
+  let books = [], guide = [], ctx = null, gone = false, drawn = '', hand = '', mine = false; // guide: that one book, or none
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf' });
   const strip = h('section', { class: 'lib-hand lib-start' });
@@ -71,9 +73,10 @@ export function mountClassics(page, app, fitTitle) {
     if (!other) { if (yours() && hash === '#library') replace('#library/classics'); }
     else if (came && sure !== A.works) follow(); // it may be one of the ten, come since they were asked for
     else if (came) { bring(arg ? null : other.id); if (gone) return; } // not yet, while a menu is open or you write an address
-    const b = chosen(), left = books.filter(x => x.offered), mine = yours() && !came, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
+    const b = chosen(), left = books.filter(x => x.offered), busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     const pressed = at === all; all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.setAttribute('aria-disabled', left.every(x => adding.has(x.name))); if (pressed && all.hidden) shelf.focus({ preventScroll: true });
-    // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
+    // At first your own books are the main act. Once there is a book, everything stands where it does in the Library, but it does not move while a menu hangs there.
+    mine = yours() && (mine || !came && !menuOpen());
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[2]) lead.append(...own('Add books', 'word').reverse());
     const inHand = JSON.stringify([b.id, b.title, b.author, b.translator, b.yearLabel, !!here(b), busy, mine]), same = inHand === hand; hand = inHand; // drawn again only when it says something else, or its button is said twice
     if (!same) strip.replaceChildren(
@@ -87,6 +90,8 @@ export function mountClassics(page, app, fitTitle) {
     said.point();
   }
   changed = draw;
+  // The press that closed the menu is let finish first: drawn again under it, what you press would not hear it.
+  const pressed = () => { if (!gone) document.querySelector('#main :active') ? setTimeout(pressed, 100) : draw(); }, shut = on('menu:shut', () => setTimeout(pressed));
   const said = shelfSaid(shelf, 'Ten classics', () => ({ id: ctx?.selected, ids: shown().map(b => b.id), more: ctx && [chosen().yearLabel, here(chosen()) ? 'in your books' : ''].filter(Boolean).join(', ') }));
 
   // What came to the archive meanwhile is drawn on the page that is here, so that the focus stays where it is.
@@ -103,7 +108,7 @@ export function mountClassics(page, app, fitTitle) {
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
-    ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
+    ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
@@ -118,5 +123,5 @@ export function mountClassics(page, app, fitTitle) {
   app.onKey(['Home'], () => { if (ctx) ctx.select(shown()[0].id); });
   app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
-  return { follow, destroy: () => { gone = true; line.leave(); said.stop(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
+  return { follow, destroy: () => { gone = true; shut(); line.leave(); said.stop(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
 }

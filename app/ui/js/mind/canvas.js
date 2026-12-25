@@ -6,8 +6,8 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
-import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
+import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
 import { margin } from './margin.js';
@@ -24,7 +24,7 @@ const written = new Map(); // relPath -> rev of what was saved last from here
 const unsaved = new Map(); // relPath -> hands over the moves of a canvas you left before they could be saved
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const svgEl = (tag, attrs) => {
+export const svgEl = (tag, attrs) => {
   const el = document.createElementNS(SVG_NS, tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
@@ -197,7 +197,7 @@ export function patchCanvasPositions(rawText, movedMap) {
   }
 }
 
-const readCanvas = text => {
+export const readCanvas = text => {
   try {
     const it = JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
     return it && typeof it === 'object' && !Array.isArray(it) ? it : null;
@@ -213,14 +213,14 @@ function withMoves(text, moves) {
   return patchCanvasPositions(text, new Map([...moves].filter(([id]) => there.has(id))));
 }
 
-function parseColor(c) {
+export function parseColor(c) {
   const s = String(c ?? '').trim();
   if (COLOR_PRESET_RE.test(s)) return { attr: s, hex: null };
   if (COLOR_HEX_RE.test(s)) return { attr: 'custom', hex: s };
   return { attr: null, hex: null };
 }
 
-function applyCustomColor(el, color) {
+export function applyCustomColor(el, color) {
   if (color && color.hex) {
     el.style.setProperty('--cv', `color-mix(in oklab, var(--ink) 34%, ${color.hex})`);
   }
@@ -247,7 +247,7 @@ function anchorOf(node, side) {
   }
 }
 
-function edgeGeometry(from, to, edge) {
+export function edgeGeometry(from, to, edge) {
   const fSide = edge.fromSide || chooseSide(from, to);
   const tSide = edge.toSide || chooseSide(to, from);
   const a = anchorOf(from, fSide);
@@ -265,7 +265,7 @@ function edgeGeometry(from, to, edge) {
 }
 
 /** currentPath: the file the words are written in, which its links are meant from: the canvas, or the note a card shows. */
-function makeReadOnlyCtx(P, currentPath, picture) {
+export function makeReadOnlyCtx(P, currentPath, picture) {
   const web = s => /^\s*(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -294,6 +294,7 @@ function makeReadOnlyCtx(P, currentPath, picture) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
+                else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
               .catch(() => go(toNote(fallbackPath) + hash));
@@ -323,19 +324,14 @@ function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      const el = ctx.link(file, name);
-      ask('/api/notes/resolve', { target: file, from: currentPath || '' }).then(
-        res => res?.resolvedPath && el.replaceWith(picture(res.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height })),
-        () => {}, // its name stays
-      );
-      return el;
+      return awaits(ctx.link(file, name), file, currentPath, x => picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height }));
     },
     tick: () => {},
   };
   return ctx;
 }
 
-function renderMarkdownInto(container, src, ctx) {
+export function renderMarkdownInto(container, src, ctx) {
   const blocks = blocksOf(src);
   const nodes = [];
   for (const blk of blocks) {
@@ -435,6 +431,26 @@ export async function canvasView(P, n, tools, before = null) {
       labelEl: null,
       labelBg: null,
     }));
+
+  /** What a card is called: a note by its name, words by how they begin. */
+  const nameOf = nd => {
+    const { label, file, url, text } = nd.raw,
+      words = asRead(String(text || '')).replace(/\s+/g, ' ').trim(),
+      has = { group: label, file: file && stem(String(file)), link: url, text: words.length > 60 ? words.slice(0, 60).replace(/\s+\S*$/, '') + ' …' : words }[nd.type];
+    return `${{ group: 'Group', file: 'File', link: 'Link' }[nd.type] || 'Card'} ${has || nd.id}`;
+  };
+  /** The lines between the cards, as they are heard on one of them. */
+  const tiesOf = nd =>
+    edges
+      .filter(e => e.fromNode === nd.id || e.toNode === nd.id)
+      .map(e => {
+        const out = e.fromNode === nd.id,
+          there = (out ? e.toEnd : e.fromEnd) === 'arrow',
+          here = (out ? e.fromEnd : e.toEnd) === 'arrow',
+          way = there === here ? 'Tied to' : there ? 'Leads to' : 'Comes from';
+        return `${way} ${nameOf(byId.get(out ? e.toNode : e.fromNode))}${e.label ? `, “${e.label}”` : ''}.`;
+      })
+      .join(' ');
 
   // Undo / redo stacks of Map<nodeId, {x, y}> snapshots
   const undoStack = [];
@@ -552,13 +568,14 @@ export async function canvasView(P, n, tools, before = null) {
   let tx = 0;
   let ty = 0;
   let zoom = 1;
-  const zoomLabel = h('span', { class: 'cv-zoom-read', 'aria-live': 'polite' }, '100%');
+  const zoomLabel = h('span', { class: 'cv-zoom-read' }, '100%');
   const stage = h('div', { class: 'cv-stage' });
   const viewport = h('div', { class: 'cv', tabindex: '0', role: 'region', 'aria-label': `${titleText} canvas` }, stage);
 
   const applyTransform = () => {
     stage.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${zoom})`;
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    const now = `${Math.round(zoom * 100)}%`;
+    if (zoomLabel.textContent !== now) zoomLabel.textContent = now; // the same is not said again
   };
 
   const fitView = () => {
@@ -745,13 +762,8 @@ export async function canvasView(P, n, tools, before = null) {
       'data-color': nd.color.attr,
       tabindex: '0',
       role: 'group',
-      'aria-label': isGroup
-        ? `Group ${nd.raw.label || nd.id}`
-        : nd.type === 'file'
-          ? `File ${nd.raw.file || nd.id}`
-          : nd.type === 'link'
-            ? `Link ${nd.raw.url || nd.id}`
-            : `Card ${nd.id}`,
+      'aria-label': nameOf(nd),
+      'aria-description': tiesOf(nd) || null,
     };
     const el = h('div', attrs);
     applyCustomColor(el, nd.color);
@@ -799,6 +811,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (err?.status !== 404 || turn !== asked) return;
             shown = null;
             body.replaceChildren(); // the note is gone, its words too
+            ask('/api/notes/resolve', { target: cleanPath, from: P.path }).then(r => r?.chapter && (head.firstChild.href = '#studio/' + r.chapter.id), () => {}); // or it is a chapter now
           });
         el.again();
       }
@@ -1065,7 +1078,7 @@ export async function canvasView(P, n, tools, before = null) {
 
   const leaf = before?.leaf || h('div', { class: 'ns is-canvas' });
   const buttons = () => [...leaf.querySelectorAll('.ns-head button')];
-  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn), viewport);
+  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), h('div', { class: 'cv-end' }, toolbar, moreBtn)), viewport);
   if (before) {
     ({ tx, ty, zoom } = before);
     applyTransform();
@@ -1074,6 +1087,7 @@ export async function canvasView(P, n, tools, before = null) {
   } else {
     P.leaf.append(leaf);
     requestAnimationFrame(fitView);
+    setTimeout(() => zoomLabel.setAttribute('aria-live', 'polite'), 500); // from here on it is you who changes it
     margin(P, n, leaf, null);
   }
 

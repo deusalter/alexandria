@@ -242,6 +242,12 @@ async function run() {
       }
     });
 
+    await check('npm start begins without a warning of Node about its own parts', async () => {
+      const [, ...args] = JSON.parse(await fs.readFile(path.join(APP_DIR, 'package.json'), 'utf8')).scripts.start.split(' ');
+      const { stderr } = await promisify(execFile)(process.execPath, [...args, '--help'], { cwd: APP_DIR, timeout: 20000 });
+      assert.equal(stderr, '');
+    });
+
     await check('an option that does not exist is named, and nothing starts', async () => {
       for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
         const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });

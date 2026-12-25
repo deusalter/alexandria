@@ -140,10 +140,10 @@ await check('a note that comes back while its chapter is put away stands in it w
   await write('Ordinary'); await until(() => kept(30)[0] === 'Ordinary', 'kept'); await remove(); await until(() => !kept(30).length, 'removed');
   await put(p, 32, 30); await undo(p); await until(() => kept(30)[0] === 'Ordinary', 'back in the archive');
   await go(p, 30); equal([await nt.allInnerTexts(), await p.locator(`.book[data-text="${id}"] mark.hl`).count() > 0], [['Ordinary'], true], 'on the page');
-  // One that the archive never had, while you are on your way back to it.
+  // One that the archive refused and never had, while you are on your way back to it.
   await remove(); await until(() => !kept(30).length, 'removed again');
   const NEW = (u) => u.pathname === '/api/annotations';
-  await p.route(NEW, (r) => r.request().method() === 'POST' ? r.abort() : r.continue()); await write('Never kept'); await said(p, 'could not be saved'); await remove(); await p.unroute(NEW);
+  await p.route(NEW, (r) => r.request().method() === 'POST' ? r.fulfill({ status: 507, json: { error: 'Disk is full.' } }) : r.continue()); await write('Never kept'); await said(p, 'Disk is full'); await remove(); await p.unroute(NEW);
   await go(p, 40, 30); let answer = null; const held = new Promise((r) => { answer = r; });
   await p.route(NEW, async (r) => { if (r.request().method() !== 'POST') return r.continue(); await held; await r.continue(); });
   await undo(p); await go(p, 30); equal(await nt.count(), 0, 'not yet'); answer();

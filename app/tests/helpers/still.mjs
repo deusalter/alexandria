@@ -101,6 +101,22 @@ export async function openWatched(browser, srv, { address = '#library', viewport
       await wait(Math.min(150, rest / 2));
     }
   }
+  /** Whether so many ms pass in which no picture of the window is drawn. A blinking cursor is one of the things only this
+      sees: it draws two in a second. The first pictures come because they are asked for, on a busy machine late. */
+  const undrawn = (ms, within = patient(12000)) => recorded((r) => performance.now() - r.last >= ms, within);
+  /** Whether so many pictures are drawn in this time. The first is the recording's own and can come late on a busy machine. */
+  const drawn = (pictures, within) => recorded((r) => r.pictures >= pictures, within);
+  async function recorded(enough, within) {
+    cdp ||= await context.newCDPSession(page);
+    const r = { pictures: 0, last: performance.now() }, until = r.last + within;
+    const shown = ({ sessionId }) => { r.pictures++; r.last = performance.now(); cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {}); };
+    cdp.on('Page.screencastFrame', shown);
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 10, maxWidth: 200, maxHeight: 200 });
+    while (!enough(r) && performance.now() < until) await wait(50);
+    const yes = enough(r);
+    await cdp.send('Page.stopScreencast'); cdp.off('Page.screencastFrame', shown);
+    return yes;
+  }
   /** What the window holds when what nobody needs any more is gone. */
   async function held() {
     cdp ||= await context.newCDPSession(page);
@@ -110,7 +126,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
     return { nodes, listeners, documents, kB: Math.round(usedSize / 1024) };
   }
   return {
-    page, context, sent, errors, quiet, held,
+    page, context, sent, errors, quiet, undrawn, drawn, held,
     look: () => page.evaluate(look),
     go: (hash) => { asked = performance.now(); return page.evaluate((h) => { location.hash = h; }, hash); },
   };
@@ -132,4 +148,5 @@ export async function still(app, name, hash) {
     left = (await app.quiet(name)).armed.filter((t) => !ONCE.test(name1(t)));
     assert.deepEqual(left.map(name1), [], `${name} goes on: ${left.map(name1).join('; ')}`);
   }
+  assert.ok(await app.undrawn(1100), `${name} is drawn again and again`);
 }

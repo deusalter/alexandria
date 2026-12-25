@@ -34,13 +34,19 @@ export function looks(name, before = 'search') {
 export function twin(el) {
   if (!el || el.isConnected) return el || null;
   const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
-  return [...document.querySelectorAll('#main ' + el.tagName)].find(x => says(x) === says(el)) || null;
+  const all = [...document.querySelectorAll('#main ' + el.tagName)], to = el.getAttribute('href');
+  return all.find(x => says(x) === says(el)) || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className)) || null; // a count in a link may be another one now
 }
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
 export function picture(src, attrs) {
   const img = h('img', { alt: '', ...attrs }), load = window.__alexandriaLoadImage;
   if (load) load(img, src); else img.src = src;
   return img;
+}
+/** Some of your words or a book's, short enough to hear, in quotation marks. */
+export function quoted(words, most = 90) {
+  const text = String(words || '').replace(/\u00ad/g, '').replace(/\s+/g, ' ').trim();
+  return '“' + (text.length > most ? text.slice(0, most).replace(/\s+\S*$/, '') + ' …' : text) + '”';
 }
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 /** An agent's straight quotes as a book sets them. For drawing only: what is stored stays as it was written. */
