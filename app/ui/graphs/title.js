@@ -5,23 +5,28 @@ export const ownName = (label, shape) => (shape && label.startsWith(`${shape} ·
 
 const SHORT =
   /(?:^|[\s(])(?:\p{Lu}|Dr|Mr|Mrs|Ms|St|Sr|Jr|Prof|Rev|Hon|Capt|Col|Gen|Lt|Sgt|Mt|Vol|No|Nos|Ch|Pt|pp?|cf|vs|etc|ca?|Bk|Fig|Sec|Op)$/u; // “Dr.” ends nothing
-/** The longest beginning of a text that ends where one can stop: before a colon, a comma or a dash, or with a sentence. */
-function ending(text) {
+/** The longest beginning of a text, in `most` letters, that ends where one can stop: before a colon, a comma or a dash, or with a
+    sentence. A question stays one. */
+function ending(text, most) {
   let end = '';
   for (const m of text.matchAll(/[:;,]\s|\s*[—–]\s*|[.!?]\s/g)) {
-    const till = text.slice(0, m.index);
-    if (m[0][0] !== '.' || !SHORT.test(till)) end = till;
+    const till = text.slice(0, m.index + /^[!?]/.test(m[0]));
+    if (till.length <= most && !(m[0][0] === '.' ? SHORT : /\s(?:or|and)$/i).test(till)) end = till; // nor does “Moby-Dick; or,”
   }
   return end.trim();
 }
+/** A text up to where its last word but one ends. */
+const before = text => /^.*[\p{L}\p{N}\p{M})\]”’'"!?](?=[^\p{L}\p{N}\p{M}]*\s\S*$)/su.exec(text)?.[0] || '';
 /** One text in the room for `most` letters: up to where it can end, if that is not far from the edge; else it is cut, and says so. */
 function cut(text, most) {
   if (text.length <= most) return text;
-  const room = text.slice(0, most + 2),
-    end = ending(room);
-  if (end.length <= most && end.length >= most * 0.6) return end;
-  const letters = text.slice(0, most - 1).replace(/[\uD800-\uDBFF]$/, ''),
-    words = /^.*[\p{L}\p{N}\p{M})\]”’'"!?](?=[^\p{L}\p{N}\p{M}]*\s\S*$)/su.exec(text.slice(0, most))?.[0] || '';
+  const end = ending(text.slice(0, most + 2), most);
+  if (end.length >= most * 0.6) return end;
+  const letters = text.slice(0, most - 1).replace(/[\uD800-\uDBFF]$/, '');
+  const whole = before(text.slice(0, most));
+  let words = whole;
+  while (text[words.length] === '.' && SHORT.test(words)) words = before(words); // not “… and Mr”
+  if (words.length < most / 2) words = whole; // unless there is too little without it
   return (words.length >= most / 2 && words.length < most ? words : letters.trimEnd()) + '…';
 }
 /** A name in the room for `most` letters. Of a chapter with its book both are named, the book without what stands behind its

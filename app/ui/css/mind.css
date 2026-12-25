@@ -1,4 +1,4 @@
-/* Discoveries, Notes, Agents' memory, asking and the agents' hand. Sizes, spaces and times come from scale.css;
+/* Discoveries, Notes, asking and the agents' hand. Sizes, spaces and times come from scale.css;
 faces, inks and marks from the theme. docs/design/mind.md says why it looks as it does. */
 .page.mind { position: absolute; inset: 0; overflow: hidden; color: var(--ground-ink); --soft: var(--ground-soft); }
 .mind h1, .mind h2, .mind p { margin: 0; }
@@ -33,6 +33,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 a.lf-head:hover .lf-book { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .lf-head { flex-direction: row-reverse; }
 .leaf.r .lf-chapter { text-align: left; }
+.leaf:not(.ga-row > *, .dk-pile > *) .lf-head { padding-bottom: var(--s-4); } /* half a line more than between the lines */
 .leaf.r:not(.ga-row > *, .dk-pile > *) .lf-book { text-align: right; } /* a long name on two lines still ends at the page's edge */
 .lf-view { overflow: hidden; margin: 0 var(--s-5) var(--s-4); }
 .lf-text { font-size: var(--t-2); line-height: 1.6; color: var(--ink-soft); }
@@ -183,7 +184,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-date { text-align: right; padding-right: var(--s-4); }
 .db-date b { display: block; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; }
 .db-date span { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
-.today .db-date b { color: var(--accent); font-size: var(--t-6); }
+.today .db-date b { color: var(--accent-ink); font-size: var(--t-6); }
 .db-write { width: 100%; border: 0; background: none; resize: none; font: var(--t-3)/1.55 var(--f-you); padding: 0; min-height: calc(96 * var(--u)); overflow: hidden; }
 .db-write:focus { outline: none; }
 .db-write::placeholder { color: var(--ink-soft); opacity: 1; }
@@ -205,7 +206,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .db-note:is(:hover, :focus-within) .db-do button { opacity: 1; }
 @media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
-.db-day.found .db-date b { color: var(--accent); }
+.db-day.found .db-date b { color: var(--accent-ink); }
 .db-day:focus-visible { outline-offset: -2px !important; box-shadow: none !important; } /* the page begins where it does: outside it the ring is cut */
 /* everything you marked: the words lead, your note stands in from them, and what can be done stands in the space between two */
 .marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-note > .db-from) { margin-top: var(--s-4); }
@@ -306,6 +307,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet img { max-width: 100%; height: auto; display: block; }
 .md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
 .sheet .md-embed:where([data-kind="note"], [data-kind="heading"], [data-kind="block"]) > .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
+.md-embed[data-kind="missing"] { display: inline; }
 .md-embed-from:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .2em; }
 .mind .md-embed-body > * + * { margin-top: .5em; } .md-embed-lost { color: var(--ink-soft); }
 .md-embed-body .md-embed:is([data-kind="note"], [data-kind="heading"], [data-kind="block"], [data-kind="pdf"]) { margin-inline-start: var(--s-4); }
@@ -657,6 +659,7 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 .gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px !important; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent) !important; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-to { font: var(--t-3)/1.35 var(--f-text); text-wrap: pretty; }
+:is(.gc-kind, .gc-to, .gc-why) { overflow-wrap: anywhere; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }
@@ -806,7 +809,7 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
 :is(.dl-a, .dl-side) .ans-body p + p { margin-top: .6em; }
-.dl-again { margin-top: var(--s-2); }
+:is(.dl-again, .dl-unforgotten) { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
@@ -912,11 +915,11 @@ body.on-path #hand { bottom: var(--path-h, 0px); }
 /* a folded chapter: each paragraph left out is a line as long as it is, and opens */
 html .book .shut[data-block] { height: calc(3 * var(--u)); width: calc(100% * var(--long)); margin: calc(5 * var(--u)) 0; padding: 0; text-indent: 0; font-size: 0; line-height: 0; overflow: hidden; background: currentColor content-box; border: solid transparent; border-width: calc(2 * var(--u)) 0; color: var(--ink-soft); opacity: .42; cursor: pointer; box-sizing: content-box; }
 html .book :not(.shut, .text-head, .under[hidden]) + .shut[data-block] { margin-top: calc(.7 * var(--line)); }
-html .book .shut + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
+html .book :is(.shut, .under[hidden]) + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
 html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
 html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
 html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }
-html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
+html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent-ink); }
 @media not (forced-colors: active) { .book.turned [data-block]:not(.shut):focus-visible { outline: none !important; box-shadow: inset 0 2px var(--focus, var(--accent)), inset 0 -2px var(--focus, var(--accent)) !important; } } /* one you opened by keyboard: a frame would be cut at the edges of a turned page */
 html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
@@ -950,108 +953,15 @@ html .dk-pile .leaf p { text-decoration: none; }
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-2); }
 
-/* ---------- Agents' memory ---------- */
 /* An agent's words alone on the page: its own face and ink on the bare ground, never on a leaf. */
 .voice[data-agent=claude] { font-family: var(--f-claude); color: var(--v-claude, var(--p-claude)); }
 .voice[data-agent=codex] { font-family: var(--f-codex); color: var(--v-codex, var(--p-codex)); }
 .voice[data-agent=antigravity] { font-family: var(--f-antigravity); color: var(--v-antigravity, var(--p-antigravity)); }
-/* Beside each other, and under each other where the window is too narrow for the size of your letters. */
-.voices { display: flex; flex-wrap: wrap; row-gap: var(--s-6); padding: var(--s-6) max(var(--edge), calc((100% - 1500 * var(--u)) / 2)) var(--s-7); }
-.page.voices { overflow: hidden auto; }
-.vc { flex: 1 1 calc(180 * var(--u)); box-sizing: border-box; padding: 0 var(--s-5); border-left: 1px solid var(--rule); min-width: 0; }
-.vc:first-child { border: 0; padding-left: 0; }
-.vc:last-child { padding-right: 0; }
-/* One of them forward. */
-:is([data-front="1"] > :nth-of-type(1), [data-front="2"] > :nth-of-type(2), [data-front="3"] > :nth-of-type(3)).vc { flex: 2 1 calc(360 * var(--u)); }
-.mind .vc h2 { font-size: var(--t-3); font-weight: 400; line-height: 1.3; margin-bottom: var(--s-5); }
-.vc h2 button { font: inherit; color: inherit; padding: 0; min-height: var(--control-h); }
-.vc h2 button:hover, .vc h2 button[aria-pressed=true] { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; }
-.cl { margin-bottom: var(--s-5); }
-.cl-say { display: block; text-decoration: none; text-wrap: pretty; }
-.cl-say:hover > span { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
-/* The surer, the larger. A guess is still only a thread. */
-.cl.sure .cl-say { font-size: var(--t-5); line-height: 1.24; }
-.cl.fair .cl-say { font-size: var(--t-4); line-height: 1.34; }
-.cl.guess .cl-say { font-size: var(--t-3); line-height: 1.6; }
-.cl.guess .cl-say > span { text-decoration: underline dotted 1.5px; text-underline-offset: .34em; }
-@media (max-width: 1199px) {
-  .cl.sure .cl-say { font-size: var(--t-4); line-height: 1.34; }
-  .cl.fair .cl-say { font-size: var(--t-3); line-height: 1.45; }
-}
-/* What you said is not so grows small, and your own words stand in its place. */
-.cl[data-status=contested] .cl-say { font-size: var(--t-3); line-height: 1.45; }
-.cl[data-status=contested] .cl-say > span { text-decoration: line-through 1px; }
-.mind .cl[data-status=contested] .cl-reply { font-size: var(--t-4); line-height: 1.34; }
-.mind .cl-reply { margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.45; color: var(--ground-ink); white-space: pre-wrap; }
-.vc .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
-.vc .mbt:not(.main):hover { color: var(--ground-ink); }
-.vc-read { height: auto; min-height: var(--control-h); max-width: calc(100% + var(--s-3)); padding-block: var(--s-1); line-height: 1.25; text-align: left; white-space: normal; text-wrap: balance; }
-.l > .ev > .vc-more { justify-self: end; margin-right: calc(-1 * var(--s-3)); }
-.vc-more { display: flex; margin-bottom: var(--s-4); }
-.vc-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
-.vc-titles { flex: 1 0 100%; list-style: none; margin: var(--s-3) 0 0; padding: 0; font-size: var(--t-1); line-height: 1.7; }
-.vc-ask { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); }
-.mind .vc-ask p { flex: 1 0 100%; margin: 0; font: var(--t-3)/1.45 var(--f-label); color: var(--ground-ink); text-wrap: pretty; }
-.vc-away { font: var(--t-2)/1.4 var(--f-label); color: var(--ground-soft); }
-/* Nothing said yet: the three names, and the one thing to do. */
-.voices.none { align-content: safe center; padding-bottom: var(--s-6); }
-.voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
-.mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
-.voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
-@media (max-width: 859px) { .voices.none { gap: var(--s-6); } .voices.none .vc { flex-basis: 100%; } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
-/* One claim. How much room it has is measured in its own letters (em), which grow with a large window as well. */
-.claimed { container: claimed / inline-size; font-size: calc(16 * var(--u)); display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
-.claimed .fd-foot > a { justify-self: start; margin-left: calc(-1 * var(--s-3)); }
-.claim { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) min(calc(400 * var(--u)), 50%) minmax(0, 1fr); gap: 0 var(--s-6); align-items: center; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); min-height: 0; }
-.cm-side { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); max-height: 100%; padding: var(--s-5) 0; overflow-wrap: anywhere; }
-.mind .cm-side h3 { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); margin: 0 var(--s-3) var(--s-4); }
-.cm-side.l { text-align: right; }
-.ev { overflow-y: auto; scrollbar-width: none; padding: 0 var(--s-3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-5); align-content: start; }
-.ev-of { text-decoration: none; display: grid; gap: var(--s-1); color: inherit; text-align: inherit; justify-items: end; width: 100%; }
-.r > .ev > .ev-of { justify-items: start; }
-.ev-of q { quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ground-ink); text-wrap: pretty; max-width: calc(380 * var(--u)); }
-.mind .ev-note { margin: 0; font-size: var(--t-3); line-height: 1.5; text-wrap: pretty; max-width: calc(380 * var(--u)); }
-.ev-of .ev-title { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
-.ev-of[href]:hover .ev-words { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-/* With nothing against it the claim stands nearer the middle of what is there. */
-.claim.unopposed { grid-template-columns: minmax(0, 1fr) min(calc(440 * var(--u)), 50%) minmax(0, .3fr); }
 /* A note as Search shows it: on the ground, and what is drawn in it stands on that too. */
 .fi-note { --leaf: var(--ground); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); max-width: 62ch; font: 400 var(--t-4)/1.56 var(--f-you); }
 
-/* The room at its sides is for the edge of the label, which lies outside it. */
-.cm-mid { z-index: 2; min-width: 0; max-height: 100%; overflow-y: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--s-5)); padding: var(--s-5); }
-
-.claim .th-say p { font-size: var(--t-5); line-height: 1.28; }
 .mind .th-say :is(p, .voice) { text-align: start; }
-.mind .cm-sure { list-style: none; display: flex; justify-content: center; gap: var(--s-2); margin: var(--s-3) 0; padding: 0; font: var(--t-2)/1.35 var(--f-label); color: var(--ground-soft); }
-.cm-sure li:last-child { color: var(--ground-ink); }
-.cm-sure button { font: inherit; color: inherit; padding: 0; text-decoration: underline dotted 1px; text-underline-offset: .3em; }
-.cm-sure button:is(:hover, [aria-expanded=true]) { text-decoration-style: solid; }
-.mind .cm-why { font-size: var(--t-3); line-height: 1.5; text-align: center; text-wrap: pretty; white-space: pre-line; margin: 0 0 var(--s-3); }
-.cm-why[hidden] { display: none; }
-.cm-sure li + li::before { content: "→"; margin-right: var(--s-2); color: var(--ground-soft); }
-/* What it wrote besides the claim. */
-.cm-more { max-height: 34vh; overflow-y: auto; margin: var(--s-3) 0; padding: 0 var(--s-2); font-size: var(--t-3); line-height: 1.5; }
-.mind .cm-more p { margin: 0 0 var(--s-3); white-space: pre-line; }
-.mind .cm-more .cm-found { padding-left: var(--s-3); border-left: 1px solid var(--rule); }
-.mind .cm-more .cm-from { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); margin-bottom: var(--s-1); }
-.cm-mid .cl-reply, .cm-slip { margin: var(--s-3) 0; }
-.cm-slip[hidden], .cm-mid .cl-reply[hidden] { display: none; }
-.cm-slip textarea { width: 100%; resize: none; overflow: hidden; border: 0; border-left: 2px solid var(--p-you); background: none; color: var(--ground-ink); padding: 0 0 0 var(--s-3); margin: 0 0 var(--s-2); font: var(--t-3)/1.45 var(--f-you); }
-.cm-slip textarea:focus { outline: none; }
 .th-acts .on { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
-
-/* In a window that is wide for the size of the letters the claim is the one large thing, and what speaks for it can be read from where you sit. */
-@media (min-width: 1500px) and (min-height: 760px) {
-@container claimed (min-width: 92em) {
-  .claim { grid-template-columns: minmax(0, 1fr) min(calc(500 * var(--u)), 50%) minmax(0, 1fr); }
-  .claim.unopposed { grid-template-columns: minmax(0, 1fr) min(calc(600 * var(--u)), 50%) minmax(0, .16fr); }
-  .claim[data-brief] .th-say p { font-size: var(--t-6); line-height: 1.22; }
-  .ev-of q, .mind .ev-note { font-size: var(--t-4); line-height: 1.42; max-width: calc(440 * var(--u)); }
-  .ev-of .ev-title { font-size: var(--t-2); }
-  .cm-side .ev { gap: var(--s-6); }
-}
-}
 
 /* ---------- a narrow window ---------- */
 @media (max-width: 859px) {
@@ -1069,24 +979,12 @@ html .dk-pile .leaf p { text-decoration: none; }
   .path > .pa-turn { grid-row: 3; }
   .path > .pa-turn.on { grid-column: 2; }
 }
-/* In a window that is narrow for the size of the letters: with large ones that is a wide one too. 62 of them are 992 at the usual size. */
-@container claimed (max-width: 62em) {
-  /* A claim stands over what speaks for it and against it, and the threads go round by the margins. */
-  .claim, .claim.unopposed { grid-template: max-content max-content / minmax(0, 1fr) minmax(0, 1fr); align-content: safe center; align-items: start; gap: var(--s-3) var(--s-5); overflow: hidden auto; scrollbar-width: none; padding-block: var(--s-3); }
-  .cm-mid { grid-area: 1 / 1 / 2 / 3; max-height: none; overflow: visible; }
-  .cm-side { grid-row: 2; padding: 0; max-height: none; }
-  .cm-side > .ev { overflow: visible; }
-  .cm-side.l { text-align: start; }
-  .cm-side.l .ev-of { justify-items: start; }
-  .cm-side.r { text-align: end; }
-  .cm-side.r .ev-of { justify-items: end; }
-  .claim.unopposed > .cm-side.l { grid-column: 1 / 3; }
-  .claim.unopposed > .cm-side.r { display: none; }
-}
 .pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
-.det-names { grid-column: 2; }
-.det-row:not(.in) > .det-names { display: none; }
-.det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
+.det-row > :is(.det-names, textarea) { grid-area: 1 / 2; }
+.det-names { padding: calc(42 * var(--u)) var(--s-2) var(--s-2); pointer-events: none; }
+.det-row:not(:focus-within) > .det-names { visibility: hidden; }
+.det-names > .tp-names { flex-flow: row wrap; gap: 0 var(--s-4); margin: 0; font-size: var(--t-3); line-height: 1.55; }
+.det-names > .tp-names > * { max-width: 100%; pointer-events: auto; }
 
 /* ---------- beside a question ---------- */
 .terms { font: var(--t-2)/1.5 var(--f-label); min-height: calc(3em + var(--s-3)); margin-top: var(--s-3); }

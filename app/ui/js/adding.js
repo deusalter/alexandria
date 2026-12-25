@@ -4,7 +4,7 @@ import { A, api, refresh } from './archive.js';
 import { afterYou, emit, pressing } from './bus.js';
 import { h } from './dom.js';
 import { menuOpen, openMenu } from './menu.js';
-import { count, toast } from './pieces.js';
+import { announce, count, toast } from './pieces.js';
 import { go, redraw, replace } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -187,6 +187,7 @@ function settle() {
     const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
+    else if (!elsewhere && (n || left)) announce([n && `${count(n, 'book')} added.`, left && `${left} not added.`].filter(Boolean).join(' '));   // seen on the shelf, and heard
     tell();
   }, 200);
 }
@@ -210,7 +211,8 @@ export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
   stopped = false; sending.push(...files); tell(); send();
-  if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
+  const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
+  if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
 }
 export async function addUrl(rawUrl) {
   let url = String(rawUrl || '').trim();

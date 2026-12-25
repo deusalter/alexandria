@@ -29,17 +29,20 @@ async function paces(name, strong) {
         share = () => (window.whole ? window.picture.width / window.whole : 1);
       let seen = 0,
         sheets = 0,
+        birds = 0,
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
           if (t !== seen)
-            [seen, clock, window.points, window.kinds, window.drawing, window.steps, sheets] = [
+            [seen, clock, window.points, window.kinds, window.drawing, window.steps, sheets, window.birds, birds] = [
               t,
               clock + (window.every || Math.max(8, full * share() ** 2)),
               Math.max(...window.drawing),
               window.drawing,
               [0],
               sheets,
+              0,
+              birds,
               0,
             ];
           f(clock);
@@ -50,6 +53,7 @@ async function paces(name, strong) {
       const curves = WebGL2RenderingContext.prototype.drawArraysInstanced;
       WebGL2RenderingContext.prototype.drawArraysInstanced = function (kind, first, points, many) {
         window.drawing.push(points);
+        if (points === 4) birds = Math.max(birds, many);
         return curves.call(this, kind, first, points, many);
       };
       // And how many things that fill the whole picture: in Murmuration the sky, the light, and each step of the birds' flight.
@@ -75,17 +79,28 @@ async function paces(name, strong) {
     must(all === 840 || (all === 420 && name === 'planet'), `at first it is ${all} wide`);
     let least = all;
     await page.mouse.move(210, 140);
+    const travel = async () => {
+      await page.mouse.down();
+      for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
+        await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
+        least = Math.min(least, await wide());
+      }
+    };
     if (name === 'murmuration') {
       await page.waitForFunction(() => window.points === 4); // all the birds fly: no tie is drawn
+      const flock = await page.evaluate(() => window.birds);
+      await travel();
+      await page.mouse.move(214, 143); // one more picture of the journey
+      const birds = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.birds)))));
+      must(strong ? birds === flock : birds > flock * 0.5 && birds < flock * 0.7, `while it travels ${birds} of ${flock} birds are drawn`);
+      await page.mouse.up();
+      await page.waitForFunction(flock => window.birds === flock && window.picture.width === window.whole, flock); // and all of them at rest
+      least = all;
       for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -240);
     }
     const [every, few] = FINEST[name] || [];
     if (every) await page.waitForFunction(every => window.points === every, every); // the birds have landed, and each tie has all its points
-    await page.mouse.down();
-    for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
-      await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
-      least = Math.min(least, await wide());
-    }
+    await travel();
     if (every) {
       await page.mouse.move(214, 143); // one more picture of the journey
       const kinds = await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(window.kinds))))),
