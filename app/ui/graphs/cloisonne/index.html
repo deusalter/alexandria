@@ -230,7 +230,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 #proposal .pb { display: flex; gap: 8px; margin-top: 10px; }
 #fade { position: fixed; inset: 0; background: #070606; opacity: 0; pointer-events: none; z-index: 1; transition: opacity .25s; }
 /* reduced motion: nothing glides; changes are cuts or short fades */
-html.rm *, html.rm *::before, html.rm *::after { transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
+html.rm *, html.rm *::before, html.rm *::after { transition-property: opacity !important; transition-duration: .12s !important; transition-delay: 0s !important; animation: none !important; scroll-behavior: auto !important; }
 html.rm #detail, html.rm #legend, html.rm #proposal { transform: none !important; }
 /* ---- embed mode (?embed=1): edge-to-edge glass, no stone frame or title */
 body.embed #frame, body.embed #title { display: none; }

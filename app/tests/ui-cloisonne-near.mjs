@@ -34,7 +34,7 @@ try {
   const notes = path.join(srv.archiveDir, 'memory', 'notes'),
     write = (folder, name) => {
       fs.mkdirSync(path.join(notes, folder), { recursive: true });
-      fs.writeFileSync(path.join(notes, folder, `${name}.md`), `# ${name}\n\nSet down on the **quay**, see [[${folder} 1|the first]].\n`);
+      fs.writeFileSync(path.join(notes, folder, `${name}.md`), `# ${name}\n\nSet down on the **quay**, see [[${folder} 1|the first]] of 2 * 3 * 4.\n`);
     };
   for (let i = 1; i <= 260; i++) write('Harbour', `Harbour ${i}`);
   for (let i = 1; i <= 90; i++) write('Weather', `Weather ${i}`);
@@ -69,6 +69,7 @@ try {
       const most = [...seen].sort((a, b) => b[1] - a[1])[0];
       return {
         closer: state.zoom,
+        kept: state.nameRects.map(r => r.slice(0, 4)),
         most: most && W.g.clusters[most[0]].name,
         blooms: [...document.querySelectorAll('.bname')].filter(el => +el.style.opacity > 0.9).map(el => ({ name: el.textContent.replace('\n', ' '), box: box(el) })),
         panes: [...document.querySelectorAll('.ins.on')].map(el => ({ name: el.querySelector('.tt').textContent, says: el.querySelector('.qq')?.textContent, box: box(el.querySelector('.ins-card')) })),
@@ -95,10 +96,16 @@ try {
       }
     }
   });
+  await runner.check('a name has as much room kept for it as it takes', () => {
+    for (const [step, { blooms, kept }] of steps.entries())
+      for (const { name, box } of blooms) must(kept.some(k => k[0] <= box[0] + 1 && k[1] <= box[1] + 1 && k[2] >= box[2] - 1 && k[3] >= box[3] - 1), `step ${step}: ${name} takes ${box.map(Math.round)} and has ${kept.map(k => k.map(Math.round)).join(' or ')}`);
+    must(steps.some(s => s.blooms.some(b => b.name === 'The Northern Soundings')), 'the name of the book was never seen');
+  });
   await runner.check('close by, a pane reads as the note does', () => {
     const says = steps.flatMap(s => s.panes.map(p => p.says)).filter(Boolean);
     must(says.length, 'no pane said anything');
-    must(!says.some(s => /[#*[\]]/.test(s)), `with its marks: ${says.find(s => /[#*[\]]/.test(s))}`);
+    must(!says.some(s => /#|\*\*|\[/.test(s)), `with its marks: ${says.find(s => /#|\*\*|\[/.test(s))}`);
+    must(says.some(s => s.includes('2 * 3 * 4')), `the stars of a sum are gone: ${says[0]}`);
     must(says.some(s => s.startsWith('Set down on the quay, see the first')), says[0]);
   });
   await runner.check('in a small folder every note has its name, and the folder too', async () => {

@@ -604,6 +604,7 @@ function quoteOf(i) {
       else if (ty === 'manuscript') q = it.premise;
       else q = ref.startsWith('note:') ? plainWords(A.textOf(ref), W.g.nodes[i].label) : A.textOf(ref);
     } catch (e) { q = null; }
+    if (q && ref.startsWith('note:')) return (W.realText[i] = q);
     if (q) q = String(q).replace(/\*(.+?)\*/g, '$1').replace(/\s+/g, ' ').trim();
   }
   W.realText[i] = q || null;
