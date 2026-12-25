@@ -863,15 +863,12 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     const existingIdx = chapters.findIndex((c) => c && (c.n === chNum || c.id === chId));
     const existing = existingIdx !== -1 ? chapters[existingIdx] : null;
 
-    const title =
-      body.title !== undefined && body.title !== null && body.title.trim() !== ''
-        ? body.title.trim()
-        : existing && existing.title
-          ? existing.title
-          : `Chapter ${chNum}`;
+    // Who says no title saves the words alone: a chapter that is there keeps its title, also when it has none, and its file.
+    const said = typeof body.title === 'string' ? body.title.trim() : '';
+    const title = said || (typeof existing?.title === 'string' ? existing.title : `Chapter ${chNum}`);
 
-    const newFile = `${nn}-${slugify(title, 'chapter')}.md`;
     const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
+    const newFile = !said && oldFile ? oldFile : `${nn}-${slugify(title, 'chapter')}.md`;
     const chapterPath = safeResolve(msDir, newFile);
 
     const { existingPath, existingFile, currentText: currentDiskText } = await readExistingChapterOnDisk(
