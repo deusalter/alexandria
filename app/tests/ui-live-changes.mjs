@@ -23,7 +23,7 @@ try {
   const listening = () => page.waitForFunction(() => performance.getEntriesByType('resource').length && window.__heard, null, { timeout: 10000 });
   await page.addInitScript(() => {
     const Plain = window.EventSource;
-    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
+    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', e => { window.__told = (window.__told || 0) + 1; (window.__news ||= []).push(...JSON.parse(e.data).changes.map(c => [c.kind, c.action, c.id].join(' '))); }); } };
   });
   const start = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); await listening(); read = 0; };
   const onPage = text => page.waitForFunction(t => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), text, { timeout: 10000 });
@@ -270,6 +270,9 @@ try {
     const glosses = page.locator('.page.reader .margin.left .gloss'), has = (text, n = 1) => waitForCondition(async () => await glosses.filter({ hasText: text }).count() === n, `“${text}” should stand there ${n} times`, 10000);
     await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] }));
     await page.route('**/api/summon', r => { keep(); return r.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' }, body: `event: done\ndata: ${JSON.stringify({ summon: talk() })}\n\n` }); });
+    // Here the check writes what the server writes when an agent answers. A file that is gone before the server has looked was never
+    // there for it, and nobody is told: so the next thing is done to it only when this window was told of the last.
+    const told = what => page.waitForFunction(w => window.__news?.includes('summons ' + w + ' s-9200'), what);
     const ask = async () => {
       await start('#reader/' + one);
       await page.waitForSelector(third);
@@ -278,17 +281,18 @@ try {
       await page.locator('.margin.left .dl-line').fill('How deep is it?');
       await page.locator('.margin.left .dl-line').press('Enter');
       await page.waitForFunction(() => document.querySelector('.margin.left .dlg .ans-body')?.innerText.includes('at low water'));
+      await told('added');
     };
     const words = await (async () => { await start('#reader/' + one); return page.locator(third).innerText(); })();
     try {
       await ask();
-      await elsewhere(async () => keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }));
+      await elsewhere(async () => { keep({ who: 'you', text: 'And at high water?' }, { who: 'claude', text: 'Fourteen, when the tide is in.' }); await told('updated'); });
       await page.keyboard.press('Escape');
       await has('when the tide is in'); await has('at low water', 0);
       fs.rmSync(file);
       await has('when the tide is in', 0);
       await ask();
-      await elsewhere(async () => fs.rmSync(file));
+      await elsewhere(async () => { fs.rmSync(file); await told('removed'); });
       await page.keyboard.press('Escape');
       await has('at low water', 0);
       equal(await page.evaluate(s => [document.querySelectorAll('.page.reader .asked').length, document.querySelector(s).innerText], third), [0, words], 'The words it was about are not marked any more, and whole');
