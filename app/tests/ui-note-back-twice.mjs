@@ -55,4 +55,55 @@ for (const [n, seen] of [[21, true], [22, false]]) {
   });
 }
 
+/** Goes to another chapter and waits until the one you were in has left the page, or comes back to it. */
+async function go(p, n, gone) {
+  await p.evaluate((h) => { document.activeElement?.blur(); location.hash = h; }, '#reader/t-moby-dick-' + n);
+  await p.waitForSelector(`.book[data-text="t-moby-dick-${n}"] .blk`);
+  if (gone) await p.waitForFunction((g) => !document.querySelector(`.book[data-text="t-moby-dick-${g}"]`), gone);
+}
+/** This browser has no room for unsaved notes, or has it again. */
+const room = (p, there) => p.evaluate((yes) => {
+  const set = Storage.prototype.kept ||= Storage.prototype.setItem;
+  Storage.prototype.setItem = yes ? set : function (k, v) { if (String(k).startsWith('alexandria.unsaved-notes')) throw new DOMException('full', 'QuotaExceededError'); return set.call(this, k, v); };
+}, there);
+const waiting = (p) => p.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('alexandria.unsaved-notes ')).map((k) => JSON.parse(localStorage[k]).note));
+const undo = async (p) => { await p.evaluate(() => document.activeElement?.blur()); await p.keyboard.press('Control+z'); };
+const said = (p, words) => p.waitForSelector('.saying .read-status >> text=' + words);
+
+await check('without room in this browser yours still stand beside the newer ones', async () => {
+  const { p, nt, id, again } = await broughtBackOnce(23);
+  rewrite('One', 'Theirs'); await until(async () => (await nt.allInnerTexts()).join() === 'Theirs', 'it comes by itself');
+  await room(p, false); await again(); await p.waitForSelector(`.book[data-text="${id}"] .note-conflict`);
+  equal([await nt.innerText(), await p.locator('.note-conflict .nc-body').innerText(), kept(23).join()], ['One and two', 'Theirs', 'Theirs'], 'both on the page');
+});
+
+await check('nor are yours let go when their chapter is not open and there is no room to keep them', async () => {
+  const { p, nt, id } = await broughtBackOnce(24);
+  rewrite('One', 'Theirs'); await go(p, 34, 24);
+  await room(p, false); await undo(p); await said(p, 'could not be brought back');
+  await room(p, true); await undo(p); await said(p, 'Both versions are kept');
+  await go(p, 24); await p.waitForSelector(`.book[data-text="${id}"] .note-conflict`);
+  equal([await nt.innerText(), await p.locator('.note-conflict .nc-body').innerText()], ['One and two', 'Theirs'], 'both on the page');
+});
+
+await check('what you wrote in it since, and the archive does not have, is not written over', async () => {
+  const { p, nt } = await broughtBackOnce(25);
+  await go(p, 35, 25); rewrite('One', 'Theirs'); await go(p, 25); await until(async () => (await nt.allInnerTexts()).join() === 'Theirs', 'as it is now');
+  await p.route('**/api/annotations/*', (r) => r.request().method() === 'PATCH' ? r.abort() : r.continue());
+  await nt.click(); await p.keyboard.press('Control+End'); await p.keyboard.type(' and later'); await said(p, 'could not be saved');
+  await go(p, 35, 25); await undo(p); await said(p, 'could not be brought back');
+  equal(await waiting(p), ['Theirs and later'], 'they wait as they were');
+  await p.unroute('**/api/annotations/*'); await go(p, 25); await until(async () => (await nt.allInnerTexts()).join() === 'Theirs and later', 'on the page');
+});
+
+await check('when it had come to your page by itself, your words show there too', async () => {
+  const { p, nt, id, again } = await broughtBackOnce(26);
+  const quote = await p.evaluate((b) => document.querySelector(`[data-block="${b}"]`)._text.slice(40, 60), id + ':2');
+  const a = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)).find((x) => x.note === 'One');
+  fs.appendFileSync(file, JSON.stringify({ ...a, id: a.id + 'b', start: 40, end: 60, quote, note: 'Other' }) + '\n');   // another window makes a note, and this one looks again
+  await until(async () => (await nt.allInnerTexts()).sort().join() === 'One,Other', 'both have come');
+  await again(); await until(() => kept(26).includes('One and two'), 'in the archive');
+  await until(async () => (await nt.allInnerTexts()).sort().join() === 'One and two,Other', 'on the page'); equal(await p.locator('.note-conflict').count(), 0, 'nothing changed elsewhere');
+});
+
 await t.finish();
