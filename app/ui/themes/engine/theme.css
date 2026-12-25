@@ -253,7 +253,7 @@ html[data-theme=engine] .st-book img { filter: grayscale(1) sepia(.35) contrast(
 .pe-rule { position: absolute; left: 0; top: 0; overflow: visible; fill: none; stroke: var(--ink); }
 html[data-theme=engine] .st-group { margin-top: calc(4 * var(--u)); font-family: var(--f-text); font-style: italic; }
 html[data-theme=engine] .st-book:hover { translate: 0 calc(-5 * var(--u)); }
-html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
+html[data-theme=engine] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=engine] .st-book.yours { border-color: var(--p-you); } html[data-theme=engine] .st-book.yours .st-spine { font-style: italic; color: var(--p-you); }
 html[data-theme=engine] .st-book.offered:not([aria-selected=true], :hover) { --wash: color-mix(in oklab, var(--cloth, var(--leaf)) 9%, var(--leaf)); border-color: color-mix(in srgb, var(--ink) 45%, transparent); } html[data-theme=engine] .st-book.unknown { --wash: transparent !important; border-style: dashed; background: none; }
 
