@@ -1,6 +1,6 @@
 /* What a note says of itself in its own text, the way Dataview writes it: `Seen:: 2026-03-14` on a line, `[height:: 3]` or
    `(height:: 3)` among the words. It is only read. */
-const KEY = String.raw`[\p{L}\p{N}\p{Extended_Pictographic}][-\p{L}\p{N}\p{Extended_Pictographic}\uFE0F_ /]*`,
+const KEY = String.raw`[\p{L}\p{N}\p{Extended_Pictographic}][-\p{L}\p{N}\p{Extended_Pictographic}\uFE0F_ /]{0,80}?`,
   LINE = new RegExp(String.raw`^[\s>]*(?:[-*+]\s+|\d+[.)]\s+)?[*_~]*(${KEY})[*_~]*::(?:\s+(.*))?$`, 'u'),
   AMONG = new RegExp(String.raw`[[(]\s*[*_~]*(${KEY})[*_~]*::((?:\[\[[^\]]*\]\]|[^[\]()])*)[\])]`, 'gu'),
   TASK = /^[\s>]*(?:[-*+]|\d+[.)])\s+\[[^\]]?\]\s/, // what is said of a task is the task's own

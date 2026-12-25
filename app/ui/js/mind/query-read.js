@@ -217,14 +217,14 @@ function here(rows) {
     key = p => String(p).split('#')[0].replace(/\.md$/i, '').replace(/^\.?\//, '').toLowerCase();
   for (const r of rows) {
     if (!names.has(key(r.path))) names.set(key(r.path), r);
-    for (const to of new Set([...r.links, ...r.embeds])) from.set(key(to), [...(from.get(key(to)) || []), r]);
+    for (const to of new Set([...r.links, ...r.embeds].map(key))) from.has(to) ? from.get(to).push(r) : from.set(to, [r]);
   }
   for (const r of rows) if (!names.has(key(stemOf(r.path)))) names.set(key(stemOf(r.path)), r); // a name alone, where no note is there by that path
   const got = { find: to => names.get(key(to)) || null, to: r => (from.get(key(r.path)) || []).filter(x => x !== r) };
   known.set(rows, got);
   return got;
 }
-const plain = s => String(s).replace(/[*_~`]+(?=\S)|(?<=\S)[*_~`]+/g, '').trim().toLowerCase().replace(/\s+/g, '-');
+const plain = s => String(s).replace(/(?<![\p{L}\p{N}])[*_~`]+|[*_~`]+(?![\p{L}\p{N}])/gu, '').trim().toLowerCase().replace(/\s+/g, '-');
 /** A property by its name, or by how Dataview writes that name: `Date seen` is `date-seen` too. */
 function propOf(props, name) {
   if (Object.hasOwn(props, name)) return valueOf(props[name]);
@@ -245,7 +245,7 @@ function meant(said) {
   if (/^[-+]?\d+(?:\.\d+)?$/.test(s)) return Number(s);
   if (/^(?:true|false)$/i.test(s)) return s.toLowerCase() === 'true';
   const span = /^\d/.test(s) && spansIn(s);
-  return span ? { kind: 'span', of: span } : s ? valueOf(s) : null;
+  return span ? { kind: 'span', of: span, said: s } : s ? valueOf(s) : null; // what was written is shown as it was written
 }
 const start = ms => day(new Date(ms).setHours(0, 0, 0, 0), false);
 const FILE = {
@@ -288,6 +288,14 @@ function same(a, b) {
   const [x, y] = [pathIn(a), pathIn(b)];
   return x !== null || y !== null ? x !== null && y !== null && sameNote(x, y) : a === b;
 }
+/** What two values that are the same have in common, to find one among many. */
+function keyOf(v, rows) {
+  if (empty(v)) return '';
+  if (Array.isArray(v)) return `[${v.map(x => keyOf(x, rows)).join()}]`;
+  const note = isLink(v) ? here(rows).find(v.to)?.path : pathIn(v);
+  if (note || isLink(v)) return note ? 'note ' + note : 'link ' + v.to.toLowerCase();
+  return isDay(v) ? 'day ' + v.ms : isLong(v) ? 'long ' + long(v) : typeof v === 'object' ? 'map ' + JSON.stringify(v.of) : typeof v + ' ' + v;
+}
 /** Which of two comes first; things of another kind than each other are not compared. */
 function order(a, b) {
   if (isDay(a) || isDay(b)) {
@@ -322,7 +330,7 @@ function between(a, b) {
   }
   return { kind: 'span', of };
 }
-const lasting = v => v.of.map(({ n, unit }) => `${n} ${UNITS[unit]}${Math.abs(n) === 1 ? '' : 's'}`).join(', ') || '0 days';
+const lasting = v => v.said || v.of.map(({ n, unit }) => `${n} ${UNITS[unit]}${Math.abs(n) === 1 ? '' : 's'}`).join(', ') || '0 days';
 const later = (d, span, way) => span.of.reduce((to, x) => moved(to, `${x.n}${x.unit}`, way), d);
 
 const said = v => (isLong(v) ? lasting(v) : v?.kind === 'page' ? wordsOf(file(v.row)) : v?.kind === 'task' ? v.text : Array.isArray(v) ? v.map(said).join(', ') : wordsOf(v)),
@@ -472,24 +480,25 @@ export function answered(asked, all, self) {
         return Array.isArray(v) ? v.map(y => keep(x, s.name, y)) : [keep(x, s.name, v)];
       });
     else if (s.does === 'group') {
-      const groups = [];
+      const groups = new Map();
       for (const x of got) {
         const key = work(s.of, at(x)),
-          one = groups.find(g => same(g.of.key, key) || (empty(g.of.key) && empty(key)));
-        if (one) one.of.rows.push(x);
-        else groups.push({ kind: 'group', of: { rows: [x], key, [s.name]: key } });
+          name = keyOf(key, rows);
+        if (groups.has(name)) groups.get(name).of.rows.push(x);
+        else groups.set(name, { kind: 'group', of: { rows: [x], key, [s.name]: key } });
       }
-      got = groups.sort((a, b) => sorted(a.of.key, b.of.key));
+      got = [...groups.values()].sort((a, b) => sorted(a.of.key, b.of.key));
       group = { name: s.name, as: s.as };
     }
   }
   if (asked.kind === 'task') {
-    const groups = [];
+    const groups = new Map();
     for (const x of got) {
-      if (x.kind === 'group') groups.push({ of: put(x.of.key), tasks: x.of.rows });
-      else (groups.find(g => g.of.row === x.row) || (groups.push({ of: file(x.row), tasks: [] }), groups.at(-1))).tasks.push(x);
+      if (x.kind === 'group') groups.set(x, { of: put(x.of.key), tasks: x.of.rows });
+      else if (groups.has(x.row)) groups.get(x.row).tasks.push(x);
+      else groups.set(x.row, { of: file(x.row), tasks: [x] });
     }
-    return { kind: 'task', groups: groups.map(g => ({ ...g, tasks: g.tasks.filter(t => t.kind === 'task') })) };
+    return { kind: 'task', groups: [...groups.values()].map(g => ({ ...g, tasks: g.tasks.filter(t => t.kind === 'task') })) };
   }
   const own = x => put(x.kind === 'group' ? x.of.key : x),
     cells = got.map(x => asked.columns.map(c => put(work(c.of, at(x)))));

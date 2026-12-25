@@ -53,6 +53,11 @@ await check('a table: its columns, their names, its order and how many', () => {
   assert.deepEqual(names('LIST FROM "Boats" SORT kind = "ketch" DESC, file.name DESC LIMIT 2'), ['Marten', 'Wren']);
   assert.deepEqual(ask('TABLE height FROM "Boats" LIMIT 1').heads, [{ name: 'Name', as: true }, { name: 'height', as: undefined }]);
 });
+await check('what is the same stands in one group, however it is written', () => {
+  const as = (path, props, fields) => ({ path, size: 1, mtime: 1, tags: [], links: [], embeds: [], props, fields }),
+    got = ask('TABLE length(rows) GROUP BY at', null, [as('A.md', { at: '[[Quay]]' }), as('B.md', { at: '[[Places/Quay|there]]' }), as('Places/Quay.md', { at: '[[nowhere]]' }), as('C.md', { at: '[[Nowhere]]' }), as('D.md', {}), as('E.md', { at: '' }), as('F.md', {}, { At: ['5 m'] }), as('G.md', {}, { at: ['5 minutes'] }), as('H.md', { at: 5 }), as('I.md', { at: '5' })]);
+  assert.deepEqual(got.rows.map(said).map(r => r.join()).sort(), [',2', '5 m,2', '5,1', '5,1', 'Quay,2', 'nowhere,2'].sort());
+});
 await check('groups, and lists taken apart', () => {
   const got = ask('TABLE rows.file.link, length(rows) AS n FROM "Boats" GROUP BY place');
   assert.deepEqual(got.rows.map(said), [[null, ['Old hull'], '1'], ['North quay', ['Marten', 'Wren'], '2'], ['South quay', ['Petrel'], '1']]);
@@ -108,7 +113,10 @@ await check('nothing in it runs, and what is not known is said by name', () => {
 await check('many notes are answered at once', () => {
   const many = Array.from({ length: 4000 }, (_, i) => ({ path: `Many/Note ${i}.md`, size: 1, mtime: i, tags: ['many'], props: { n: i }, links: [`Many/Note ${(i * 7) % 4000}.md`, 'Many/Note 1.md'], embeds: [] })), from = performance.now();
   const got = ask('TABLE length(file.inlinks) AS "Led to" FROM #many SORT length(file.inlinks) DESC, n LIMIT 3', null, many);
-  assert.deepEqual(got.rows[0].map(said), ['Note 1', '3999']); assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`);
+  assert.deepEqual(got.rows[0].map(said), ['Note 1', '3999']);
+  const to = ask('TASK WHERE !completed GROUP BY file.link', null, many.map((r, i) => ({ ...r, tasks: [{ line: 1, status: i % 2 ? ' ' : 'x', done: !(i % 2), text: 'One' }] })));
+  assert.deepEqual([to.groups.length, said(to.groups[1].of)], [2000, 'Note 3']);
+  assert.ok(performance.now() - from < 3000, `${Math.round(performance.now() - from)} ms`);
 });
 closeNoteIndex(root);
 fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
