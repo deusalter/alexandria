@@ -376,7 +376,7 @@ try {
     await waitForCondition(async () => (await errandsNow()).some(e => e.isNew), 'it does not come back');
     await open('#discovery');
     const way = page.locator('.fd-look a[href="#errands"][aria-label="Errands, 1 back"]');
-    ok(await way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word');
+    await waitForCondition(() => way.evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.firstChild); return x.querySelector('.n').getBoundingClientRect().left - r.getBoundingClientRect().right >= 3; }), 'The number stands against the word'); // the page may be drawn again when what stands near is known
     await way.click();
     await page.locator('.ea-row').first().waitFor();
     equal(await page.locator('.ea-row').evaluateAll(all => all.map(r => [r.querySelector('.ea-q').textContent, r.classList.contains('new')])), [['Was anybody told?', true], ['And who saw it?', false], ['Who put the lamp out?', false]], 'The list');
