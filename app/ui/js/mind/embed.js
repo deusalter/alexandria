@@ -497,7 +497,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       parsed.alt || parsed.targetPart,
     );
     // It may have been written a moment ago, or come later.
-    return parsed.filePart ? awaits(lost, parsed.filePart, currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
+    return parsed.filePart ? awaits(lost, plain(parsed.filePart), currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
   }
 
   // Image embed
