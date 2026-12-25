@@ -145,7 +145,11 @@ export function isStructuredArchiveDir(relPrefix) {
     top === 'discoveries' ||
     top === 'proposals' ||
     top === 'privacy' ||
-    top === 'summons'
+    top === 'summons' ||
+    top === 'errands' ||
+    top === 'mornings' ||
+    top === 'compositions' ||
+    /^scholar\/(?:sources|projects)(?:\/|$)/.test(norm)
   );
 }
 
@@ -176,12 +180,13 @@ export function originalNameOf(fileName) {
  * By default (`allowAmbiguous = false`), only UNAMBIGUOUS conflict names match (Syncthing, Dropbox,
  * Alexandria, git, strict OneDrive hostnames) so ordinary user-named notes like `Meditations 2.md`,
  * `Standup 2.md`, `Trip (2).md`, or `Plan - Copy.md` are never hidden or touched.
- * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`).
+ * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`), and `anyStem`
+ * where the app gives every name itself, so that `page 2.json` can only be a copy.
  *
  * Returns `null` for ordinary files, or:
  * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false } = {}) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false, anyStem = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -325,7 +330,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'onedrive',
         originalName: sib,
@@ -344,7 +349,7 @@ export function parseConflictFilename(fileName, siblingNames = null, { allowAmbi
     const stem = m[1];
     const candidate = `${stem}${m[3] || ''}`;
     const sib = findSibling(candidate);
-    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && !GENERIC_NUMBERED_STEM_RE.test(stem.trim())) {
+    if (sib && canonicalPathKey(sib) !== canonicalPathKey(base) && (anyStem || !GENERIC_NUMBERED_STEM_RE.test(stem.trim()))) {
       return {
         provider: 'icloud',
         originalName: sib,
@@ -461,6 +466,12 @@ export function checkPortableFilename(name) {
   return issues;
 }
 
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+}
+
 /**
  * Classify an archive-relative POSIX path into a semantic domain and UI route hint.
  */
@@ -485,12 +496,11 @@ export function classifyArchiveFile(relPath) {
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
-    const chMatch = /^(\d+)/.exec(file);
-    const chKey = chMatch ? String(parseInt(chMatch[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(file);
     return {
       domain: 'manuscript',
       isAppendOnlyJsonl: false,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -498,6 +508,7 @@ export function classifyArchiveFile(relPath) {
     const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', isAppendOnlyJsonl: true, openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours') {
     const file = parts[2] || '';
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);
@@ -505,11 +516,10 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    const agent = parts[2] || '';
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
@@ -533,6 +543,9 @@ export function classifyArchiveFile(relPath) {
   }
   if (top === 'scholar') {
     return { domain: 'scholar', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: '#sources' };
+  }
+  if (top === 'errands') {
+    return { domain: 'errand', isAppendOnlyJsonl: false, openRoute: '#errands' };
   }
   if (top === 'summons') {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };

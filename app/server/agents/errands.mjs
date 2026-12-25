@@ -15,6 +15,7 @@ import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import {
   deleteProposedNote,
@@ -96,17 +97,6 @@ async function change(archiveDir, id, fn, { inRequest = false } = {}) {
   } finally {
     leave();
   }
-}
-
-async function nextId(archiveDir) {
-  let max = 0;
-  for (const dir of [safeResolve(archiveDir, 'errands'), safeResolve(archiveDir, 'trash', 'errands')]) {
-    for (const name of await fs.readdir(dir).catch(() => [])) {
-      const m = /(?:^|-)e-(\d+)\.json$/.exec(name);
-      if (m) max = Math.max(max, Number(m[1]));
-    }
-  }
-  return `e-${String(max + 1).padStart(3, '0')}`;
 }
 
 // ---------- the passages ----------
@@ -847,7 +837,7 @@ export async function sendErrand(archiveDir, body) {
   const rec = await withArchiveLock(archiveDir, 'errands', async () => {
     const now = new Date().toISOString();
     const fresh = {
-      id: await nextId(archiveDir),
+      id: await newId(archiveDir, 'e', 'errands'),
       agent,
       question,
       ...(about ? { about } : {}),
