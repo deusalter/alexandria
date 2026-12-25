@@ -8,7 +8,7 @@ import { hand } from '../hand.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { fold } from '../match.js';
+import { fold, letters, within } from '../match.js';
 import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nothing, nowhere, toast } from '../pieces.js';
@@ -342,24 +342,23 @@ export function column(P) {
     }
     if (mine !== turn) return;
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
-    const words = low(q),
+    const words = letters(q),
       days = A.memories
-        .filter(m => low(m.title + '\n' + (m.text || []).join('\n')).includes(words))
+        .filter(m => within(low(m.title + '\n' + (m.text || []).join('\n')), words))
         .slice(-12)
         .reverse();
     /** The words round the first place it says it, as they are read and not as they are typed. */
     const say = (source, start = 0) => {
       const cut = Math.max(0, source.lastIndexOf(' ', Math.max(0, start - 200))),
         whole = asRead(source.slice(cut).replace(/^[^[\]]*\]\]/, '')).replace(/\s+/g, ' ').trim(),
-        first = Math.max(0, low(whole).indexOf(words)),
+        first = within(low(whole), words)?.[0] ?? 0,
         from = Math.max(0, whole.lastIndexOf(' ', Math.max(0, first - 36))),
         far = first + words.length + 80,
         to = far < whole.length ? whole.lastIndexOf(' ', far) : whole.length,
         text = whole.slice(from, to).trim(),
         parts = [];
       let at = 0;
-      for (let i; (i = low(text).indexOf(words, at)) >= 0; at = i + words.length)
-        parts.push(text.slice(at, i), h('mark', null, text.slice(i, i + words.length)));
+      for (let x; (x = within(low(text), words, at)); at = x[1]) parts.push(text.slice(at, x[0]), h('mark', null, text.slice(...x)));
       return h('span', { class: 'nc-say mk-you' }, cut + from ? '…\u00a0' : '', parts, text.slice(at), to < whole.length ? '\u00a0…' : '');
     };
     // Your marks: on their own page the books that have some, elsewhere the last of them, each leading to its place in the book.
@@ -385,7 +384,7 @@ export function column(P) {
       .concat(
         days.map(m => {
           const text = entire((m.text || []).join(' ')),
-            i = low(text).indexOf(words);
+            i = within(low(text), words)?.[0] ?? -1;
           return h(
             'a',
             { class: 'nc-hit', href: `${HOME}/${m.id}` },
