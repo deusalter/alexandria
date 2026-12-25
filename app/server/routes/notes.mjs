@@ -46,6 +46,7 @@ import {
   listTrashedTemplates,
   restoreTemplate,
 } from '../notes/templates.mjs';
+import { getCast } from '../notes/cast.mjs';
 import { getMentions } from '../notes/mentions.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -251,6 +252,15 @@ export const routes = [
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
       sendJson(res, 200, await getMentions(archiveDir, relPath));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/cast',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const folder = query.get('folder');
+      if (!folder) throw httpError(400, 'Query parameter "folder" is required.');
+      sendJson(res, 200, await getCast(archiveDir, folder, { all: parseBoolParam(query.get('all'), false) }));
     },
   },
   {

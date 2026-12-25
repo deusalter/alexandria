@@ -14,6 +14,7 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
+import { castOf, choose, plates } from './cast.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -423,13 +424,14 @@ async function folderMenu(P, button) {
       label: 'Move',
       act: () => startMoving(P.folder, true),
     },
+    P.faces != null && { label: P.faces ? 'Show as a list' : 'Show as portraits', act: () => { choose(P.folder, !P.faces); P.redrawFolder?.(); } },
     null,
     { label: 'Private', on: !at.allowAgents, act: () => mayRead(P, false) },
     { label: 'Agents may read', on: !!at.allowAgents, act: () => mayRead(P, true) },
     ...(shut ? [{ label: 'Agents may read all of it', act: () => mayRead(P, true, true) }] : []),
     null,
     { label: 'Move to the trash', act: () => throwAway(P.folder, toFolder(parent(P.folder))) },
-  ], { label: 'This folder' });
+  ].filter(x => x !== false), { label: 'This folder' });
 }
 /** One line in the column to write a name on. */
 function nameIt(P, was, done) {
@@ -561,8 +563,9 @@ export async function contents(P) {
     now.scrollTop = top;
     if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
   };
-  const [at, deep] = await Promise.all([
+  const [at, who, deep] = await Promise.all([
     level(P.folder).catch(() => null),
+    castOf(P.folder),
     ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200 }).catch(() => ({ notes: [] })),
   ]);
   if (!P.page.isConnected) return;
@@ -622,7 +625,9 @@ export async function contents(P) {
         : null,
     ].filter(Boolean);
   };
-  const some = rows(deep), here = new Set(deep.notes.map(n => n.path));
+  P.faces = !!who;
+  const cast = who && plates(P.folder, who),
+    some = rows(cast ? { notes: deep.notes.filter(n => cast.rest.includes(n.path)) } : deep), here = new Set(deep.notes.map(n => n.path));
   // What the other computer has and this one has not got yet.
   const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
     .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
@@ -631,11 +636,12 @@ export async function contents(P) {
   P.leaf.append(
     h(
       'div',
-      { class: 'fp scroller' },
+      { class: 'fp scroller' + (cast ? ' cs' : '') },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
+      cast?.el,
       some,
       late,
-      some.length ? null : b('New note', () => newNote(P), 'main big'),
+      cast || some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
 }
