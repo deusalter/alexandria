@@ -2,7 +2,7 @@
    and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { hrefFor } from '../router.js';
 import { apart, placeOfWords } from '../../desk/withheld.js';
 import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
@@ -298,9 +298,10 @@ export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true
 export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
-  const title = d.title ? h('h1', { class: 'th-title' }, d.title) : null,
-    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis)) : title || [below].flat()[0];
-  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
+  const set = d.agent ? curly : (x) => x;   // what an agent wrote; your own words stay as they are
+  const title = d.title ? h('h1', { class: 'th-title' }, set(d.title)) : null,
+    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, set(d.thesis))) : title || [below].flat()[0];
+  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, set(d.wrongIf)) : null;
   const sure =
     d.strength == null
       ? null
