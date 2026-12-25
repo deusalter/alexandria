@@ -1468,7 +1468,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const requestedTo = validateRelPath(toRaw);
 
   return enqueueWrite(archiveDir, async () => {
-    await finishMove(archiveDir); // one that broke off, on a full disk perhaps
+    await finishMove(archiveDir, { letGo: true }); // one that broke off, on a full disk perhaps
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);
@@ -1742,8 +1742,15 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
     wentTo(srcAbs, destAbs);
 
-    // Keep privacy exclusions attached to the moved note/folder
-    await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+    // Keep privacy exclusions attached to the moved note/folder. When they cannot be written it goes back to where they hold.
+    try {
+      await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+    } catch (err) {
+      await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
+      wentTo(destAbs, srcAbs);
+      await endMove(archiveDir);
+      throw err;
+    }
 
     const updatedFiles = [];
     const skippedFiles = [];

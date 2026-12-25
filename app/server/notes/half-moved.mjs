@@ -13,7 +13,8 @@ const planOf = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'note-move
 export const beginMove = (archiveDir, { from, to, isDir, writes }) => atomicWriteJson(planOf(archiveDir), { from, to, isDir, writes });
 export const endMove = (archiveDir) => fs.rm(planOf(archiveDir), { force: true });
 
-export async function finishMove(archiveDir) {
+/** With `letGo` a page that cannot be written keeps its old links, so that it does not hold up the next move for ever. */
+export async function finishMove(archiveDir, { letGo = false } = {}) {
   const plan = await readJsonIfExists(planOf(archiveDir), null).catch((err) => { if (err instanceof SyntaxError) return null; throw err; });
   if (typeof plan?.from === 'string' && typeof plan.to === 'string' && Array.isArray(plan.writes)) {
     const at = (rel) => safeResolve(archiveDir, 'memory', 'notes', ...rel.split('/'));
@@ -21,8 +22,12 @@ export async function finishMove(archiveDir) {
     if ((await statHere(at(plan.to))) && !(await statHere(at(plan.from)))) {
       await updatePrivacyForMove(archiveDir, plan.from, plan.to, plan.isDir);
       for (const { path, was, text } of plan.writes) {
-        const now = await fs.readFile(at(path)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
-        if (now && contentRevision(now) === was) await atomicWriteFile(at(path), text, 'utf8');
+        try {
+          const now = await fs.readFile(at(path)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+          if (now && contentRevision(now) === was) await atomicWriteFile(at(path), text, 'utf8');
+        } catch (err) {
+          if (!letGo) throw err;
+        }
       }
     }
   }

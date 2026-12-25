@@ -165,6 +165,38 @@ try {
     assert.deepEqual(await Promise.all(rounds), rounds.map(() => 3));
   });
 
+  await check('a folder whose rules cannot be written along stays where it is', async () => {
+    const dir = path.join(tmp, 'full');
+    await fs.cp(seed, dir, { recursive: true });
+    const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    setAtomicFsHooks({ rename: async (from, to) => {
+      if (to.endsWith('exclusions.json')) throw Object.assign(new Error('full'), { code: 'ENOSPC' });
+      await fs.rename(from, to);
+    } });
+    await assert.rejects(moveNoteOrFolder(dir, 'Letters', 'Family').finally(resetAtomicFsHooks), (err) => err.statusCode === 507);
+    assert.deepEqual(await notesIn(dir), NOTES);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Letters/Mother.md'), false);
+    await moveNoteOrFolder(dir, 'Letters', 'Family');
+    assert.equal(await isNoteAllowedForAgents(dir, 'Family/Mother.md'), false);
+    closeAllNoteIndexes();
+  });
+
+  await check('a page that cannot be written does not hold up the next move', async () => {
+    const dir = path.join(tmp, 'locked');
+    await fs.cp(seed, dir, { recursive: true });
+    await fs.rename(at(dir, 'Letters/Rent.md'), at(dir, 'Rent.md'));
+    const { beginMove } = await import('../server/notes/half-moved.mjs');
+    const { contentRevision, resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    await beginMove(dir, { from: 'Letters/Rent.md', to: 'Rent.md', isDir: false, writes: [{ path: 'Index.md', was: contentRevision(NOTES['Index.md']), text: 'x' }] });
+    setAtomicFsHooks({ rename: async (from, to) => {
+      if (to.endsWith('Index.md')) throw Object.assign(new Error('read-only'), { code: 'EROFS' });
+      await fs.rename(from, to);
+    } });
+    await moveNoteOrFolder(dir, 'Board.canvas', 'Plan.canvas').finally(resetAtomicFsHooks);
+    assert.ok('Plan.canvas' in await notesIn(dir));
+    closeAllNoteIndexes();
+  });
+
   await check('a move that broke off is ended before the next one', async () => {
     const dir = path.join(tmp, 'two-moves');
     await fs.cp(seed, dir, { recursive: true });
