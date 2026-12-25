@@ -747,8 +747,9 @@ export async function closedNames(archiveDir) {
         try { JSON.parse(row.aliases_json).forEach((a) => add(String(a))); } catch { /* no aliases then */ }
       }
     }
-    // What a private note was called before, unless an open page is called so now. One may have gone this moment.
-    for (const rel of last) if (!pages.has(fold(rel)) && closedAt(rel)) addPath(rel, names, true, open);
+    // What a private note was called before, unless an open page is called so now.
+    // One that went this moment may be that open page, under a name its rule does not know yet.
+    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(rel) && closedAt(rel)) addPath(rel);
     const shutFolders = exclusions.items.filter((x) => x.ref.startsWith('note-folder:') && x.ref !== 'note-folder:.').map((x) => fold(x.ref.slice('note-folder:'.length)));
     const asked = new Set();
     for (const { was, now } of former) {
