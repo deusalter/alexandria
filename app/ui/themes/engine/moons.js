@@ -1,5 +1,6 @@
 // Over each month of your days lies its table of the moon: every evening's moon as it stood, and under each day on which you wrote a
 // red cut, as long as what you wrote. Pressing a day goes to it. The heading of the month makes the room (theme.css), so nothing moves.
+import { on } from '../../js/bus.js';
 import * as kit from '../../js/theme-kit.js';
 
 const NS = 'http://www.w3.org/2000/svg', RAD = Math.PI / 180, f = (x) => Math.round(x * 100) / 100, two = (n) => String(n).padStart(2, '0');
@@ -32,32 +33,48 @@ function table({ w, u, year, month, wrote, most, today }) {
   return el;
 }
 
-/** How much stands on a day of the list, in letters. */
-function lengthOf(row) {
-  const x = kit.A.get(row.dataset.id), field = row.querySelector('textarea.db-write');
-  if (field) return field.value.trim().length;
-  if (x?.turns || x?.voice && !['human', 'you', 'owner'].includes(x.voice)) return 0; // somebody else wrote it, or an agent
+const YOU = ['human', 'you', 'owner'], long = (x) => [].concat(x.text || []).join('\n').trim().length, mine = (x) => !x.turns && (!x.voice || YOU.includes(x.voice));
+/** How much of yours stands in a row of the list, in letters. The field of a day that has words already holds one paragraph of it:
+    such a day is as long as the archive has it, which knows what you write a moment after you wrote it. */
+function lengthOf(row, rows) {
+  const x = kit.A.get(row.dataset.id), first = row.querySelector('textarea.db-write');
+  if (first) return first.value.trim().length; // a day without words yet: this field is all of it
   if (x && 'quote' in x) return (x.note || x.quote || '').length;
-  return [].concat(x?.text || []).join('\n').trim().length || (row.dataset.id === 'today' ? (row.querySelector('.db-text')?.textContent.trim().length || 0) : 0);
+  if (x) return mine(x) ? long(x) : 0; // somebody else wrote it, or an agent
+  if (row.dataset.id !== 'today') return 0;
+  const others = new Set(rows.map((r) => r.dataset.id)); return kit.A.memories.reduce((sum, m) => sum + (m.date === row.dataset.date && mine(m) && !others.has(m.id) ? long(m) : 0), 0);
 }
+/** The longest day in steps, so that all the other cuts do not change with every word of it. */
+const step = (most) => 2 ** (Math.ceil(Math.log2(Math.max(1, most)) * 2) / 2);
 
 let going = null; // the one that looks after the page
 export function moons(main) {
-  const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16; let timer = 0;
+  let timer = 0, writing = 0, at = null; // at: the day you write on
   const here = () => main.isConnected && document.documentElement.dataset.theme === 'engine' && kit.state.route.surface === 'human-memory';
   function look(afresh = false) {
     if (!here()) return stop();
     const list = main.querySelector('.nts.days .db:not(.is-first)'); if (!list) return;
     const heads = [...list.querySelectorAll(':scope > .db-month')]; if (!afresh && heads.every((h) => h.dataset.moons !== undefined)) return;
-    const months = heads.map((head) => { const rows = []; for (let at = head.nextElementSibling; at && !at.matches('.db-month'); at = at.nextElementSibling) if (at.matches('.db-day')) rows.push(at); return { head, rows, is: rows[0]?.dataset.date.slice(0, 7) }; });
-    let most = 1; for (const m of months) { m.wrote = new Map(); for (const row of m.rows) { const size = lengthOf(row), d = +row.dataset.date.slice(8, 10); if (size) m.wrote.set(d, (m.wrote.get(d) || 0) + size); } most = Math.max(most, ...m.wrote.values()); }
-    const u = kit.scale * root, w = list.clientWidth, now = new Date(), all = months.map(({ head, rows, is, wrote }) => {
-      if (!is || rows.some((r) => r.dataset.date.slice(0, 7) !== is)) return [head, null]; // put in another order, by an agent
-      const year = +is.slice(0, 4), month = +is.slice(5, 7) - 1; return [head, table({ w, u, year, month, wrote, most, today: now.getFullYear() === year && now.getMonth() === month ? now.getDate() : 0 })];
-    });
-    for (const [head, svg] of all) { head.dataset.moons = svg ? 'yes' : 'no'; head.querySelector('.pe-moons')?.remove(); if (svg) head.append(svg); }
+    if (heads.length) draw(heads);
+  }
+  let scale = 1; const wrote = new WeakMap(), root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16; // wrote: heading → its days
+  function read(head) {
+    const rows = [], days = new Map(); for (let at = head.nextElementSibling; at && !at.matches('.db-month'); at = at.nextElementSibling) if (at.matches('.db-day')) rows.push(at);
+    for (const row of rows) { const size = lengthOf(row, rows), d = +row.dataset.date.slice(8, 10); if (size) days.set(d, (days.get(d) || 0) + size); }
+    const is = rows[0]?.dataset.date.slice(0, 7); wrote.set(head, { days, is: rows.every((r) => r.dataset.date.slice(0, 7) === is) ? is : null }); // null: put in another order, by an agent
+    return Math.max(1, ...days.values());
+  }
+  /** Draws these months, or all of them when one has a day longer than any before. */
+  function draw(heads, all = heads) {
+    const longest = step(Math.max(...heads.map(read))); if (heads === all) scale = longest; else if (longest > scale) { scale = longest; heads = all; }
+    const u = kit.scale * root, w = all[0].parentElement.clientWidth, now = new Date();
+    const drawn = heads.map((head) => { const { is, days } = wrote.get(head) || {}; if (!is) return null; const year = +is.slice(0, 4), month = +is.slice(5, 7) - 1; return table({ w, u, year, month, wrote: days, most: scale, today: now.getFullYear() === year && now.getMonth() === month ? now.getDate() : 0 }); });
+    heads.forEach((head, i) => { head.dataset.moons = drawn[i] ? 'yes' : 'no'; head.querySelector('.pe-moons')?.remove(); if (drawn[i]) head.append(drawn[i]); });
   }
   const soon = () => { clearTimeout(timer); timer = setTimeout(look, 400, true); };
+  const again = () => { if (!here() || !at?.isConnected) return; let head = at; while (head && !head.matches('.db-month')) head = head.previousElementSibling; if (head?.dataset.moons === 'yes') draw([head], [...head.parentElement.querySelectorAll(':scope > .db-month')]); };
+  const typed = (e) => { at = e.target.closest?.('.db-day') || at; if (e.target.matches?.('textarea.db-write')) { clearTimeout(writing); writing = setTimeout(again, 400); } };
+  const saved = on('notes:changed', again); // the archive has what you wrote
   // The days on the way are measured only once they are in sight: it looks again until the day stands still.
   const goTo = (e) => {
     const list = e.target.closest('.db'), row = list?.querySelector(`.db-day[data-date="${e.detail}"]`); if (!row) return; let left = 6;
@@ -65,6 +82,6 @@ export function moons(main) {
   };
   const watch = new MutationObserver(() => look()); let first = true;
   const wide = new ResizeObserver(() => { if (first) first = false; else soon(); });
-  const stop = () => { watch.disconnect(); wide.disconnect(); clearTimeout(timer); main.removeEventListener('moon', goTo); main.removeEventListener('input', soon); if (going === stop) going = null; };
-  going?.(); going = stop; watch.observe(main, { childList: true, subtree: true }); wide.observe(main); main.addEventListener('moon', goTo); main.addEventListener('input', soon); look(true);
+  const stop = () => { watch.disconnect(); wide.disconnect(); clearTimeout(timer); main.removeEventListener('moon', goTo); main.removeEventListener('input', typed); clearTimeout(writing); saved(); if (going === stop) going = null; };
+  going?.(); going = stop; watch.observe(main, { childList: true, subtree: true }); wide.observe(main); main.addEventListener('moon', goTo); main.addEventListener('input', typed); look(true);
 }

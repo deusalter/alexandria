@@ -48,6 +48,21 @@ try {
     await open(); const today = await page.evaluate(() => new Date().getDate()); await page.locator('.today .db-write').fill('A line for today.'); await waitForCondition(async () => Object.values(await tables())[0].wrote === String(today), 'no cut for today', 5000);
     same(await page.evaluate(() => document.activeElement.matches('.db-write')), true, 'you are still writing'); same(await page.locator('.pe-moons .m-now').count(), 1, 'one today');
   });
+  await runner.check('writing on in a day that has words makes its cut longer, never shorter: today and an older day', async () => {
+    const cutOf = async (month, day) => { const t = (await tables())[month]; return t.cuts[t.wrote.split(' ').indexOf(String(+day))]; }, now = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+    // An archive in which nothing was written today yet.
+    await page.goto('about:blank'); await srv.stop(); srv = await startRealServer(); await authenticateContext(context, srv); write('2024-04-08', 'a'.repeat(400)); write('2024-04-23', 'b'.repeat(100)); write('2024-02-29', 'd'.repeat(400));
+    write(now, 'First.\n\n' + 'e'.repeat(90) + '\n\nThe end.');
+    for (const [day, row] of [[now, '.today'], ['2024-04-23', '[data-date="2024-04-23"]']]) {
+      await open();
+      const month = day.slice(0, 7), date = day.slice(8), was = await cutOf(month, date), others = await page.evaluate((m) => [...document.querySelectorAll('.pe-moons')].filter((e) => e.dataset.month !== m).map((e) => (e.old = true)).length, month);
+      await page.locator(`${row} .sheet`).scrollIntoViewIfNeeded(); await page.locator(`${row} .sheet p`).last().click(); await page.waitForSelector(`${row} textarea`); await page.keyboard.press('End'); await page.keyboard.type(' And'); await page.waitForTimeout(900);
+      const first = await cutOf(month, date); must(first >= was, `${day}: ${was} became ${first}`); await page.keyboard.type(' some more words, enough of them to be seen under the moon.'.repeat(3));
+      await waitForCondition(async () => await cutOf(month, date) > was + .5, `${day}: the cut did not grow`, 8000); same(await page.evaluate(() => document.activeElement.matches('textarea')), true, 'you are still writing');
+      same(await page.evaluate((m) => [...document.querySelectorAll('.pe-moons')].filter((e) => e.dataset.month !== m && e.old).length, month), others, 'tables of other months that stayed');
+      await page.keyboard.press('Escape'); await waitForCondition(() => /under the moon/.test(fs.readFileSync(path.join(srv.archiveDir, 'memory', 'yours', `${day}-entry.md`), 'utf8')), 'it was not saved', 8000);
+    }
+  });
   await runner.check('it goes with the theme and with the page', async () => {
     await page.evaluate(() => document.activeElement.blur()); await page.evaluate(() => AX.userSetTheme('mordant')); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.db-month') && !document.querySelector('.pe-moons'));
     await page.evaluate(() => AX.userSetTheme('engine')); await page.waitForSelector('.pe-moons'); const n = await page.locator('.db-month').count(); same(await page.locator('.pe-moons').count(), n, 'one for each month');
