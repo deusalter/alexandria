@@ -239,6 +239,16 @@ try {
     must(read('Garden/Beds/Sunny wall.md') === 'Another wall.\n', 'the other was written over');
   });
 
+  await runner.check('in the trash each says what it begins with and the day it went, and the keyboard goes on to the next when one is put back', async () => {
+    const post = async (to, body) => must((await fetch(srv.baseUrl + to, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(body) })).ok, to);
+    for (const [name, words] of [['Stones', 'Flat ones, by the gate.'], ['Moss', 'Under the **north** wall.'], ['Ivy', 'Nobody planted it.']]) { await post('/api/notes/file', { path: `Gate/${name}.md`, content: words + '\n' }); await post('/api/notes/trash', { path: `Gate/${name}.md` }); }
+    await at('/trash'); await page.waitForSelector('.tr-row');
+    const rows = await page.locator('.tr-row').evaluateAll(all => all.slice(0, 3).map(r => ['.fp-when', 'b', '.fp-opening', '.fp-in > span'].map(s => r.querySelector(s)?.textContent)));
+    const today = await page.evaluate(() => new Date().getDate()); must(rows.map(r => r.slice(1).join()).join('; ') === 'Ivy,Nobody planted it.,Gate; Moss,Under the north wall.,Gate; Stones,Flat ones, by the gate.,Gate', JSON.stringify(rows)); must(parseInt(rows[0][0], 10) === today && !rows[1][0], 'the day is not said, or said twice: ' + rows.map(r => r[0]));
+    await page.locator('.tr-row', { hasText: 'Ivy' }).getByRole('button', { name: 'Put back' }).press('Enter'); await waitForCondition(() => has('Gate/Ivy.md'), 'not back');
+    await page.waitForFunction(() => !/Ivy/.test(document.querySelector('.tr')?.textContent) && document.activeElement?.closest('.tr-row')?.textContent.includes('Moss')); await page.keyboard.press('Enter'); await waitForCondition(() => has('Gate/Moss.md'), 'the next is not one key away');
+  });
+
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
     const broken = await page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
