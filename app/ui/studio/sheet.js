@@ -21,13 +21,13 @@ const inText = (view) => view.dispatch({ selection: { anchor: view.state.doc.len
 const WORDS = 'first.words', NONE = 'Untitled'; let handing = false;   // the words are kept there while they are nowhere else
 /** The window was closed before the Studio had your first words: they go into the piece they began. */
 export function firstWords(view, ms, store, entitle) {
-  const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!kept || handing || !view || (kept.id ? kept.id !== ms.id : ms.title !== (title || NONE)) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
+  const kept = store.get(WORDS, null), title = kept?.title.trim(); if (!kept || handing || !view || (kept.id ? kept.id !== ms.id : ms.title !== (kept.sent || title || NONE)) || (ms.chapters || []).some((c) => (c.rawText || '').trim())) return;
   store.set(WORDS, null); if (title && title !== ms.title) entitle(title); inText(view); write(view, kept.text);
 }
 
 // o: { ctx, open(id): the Studio over this one, table(all): those there are }
 export function blankSheet(host, { ctx, open, table }) {
-  let kind = 'novel', making = null, made = null, sent = '', going = null, under = null, dead = false, composing = false, hurry = null, at_once = false, before = [], shown = '';
+  let kind = 'novel', making = null, made = null, sent = null, going = null, under = null, dead = false, composing = false, hurry = null, at_once = false, before = [], shown = '';
   const title = h('input', { type: 'text', class: 'blank-title', placeholder: 'Title', 'aria-label': 'Title', autocomplete: 'off', maxlength: '300' }), text = h('textarea', { class: 'blank-text', 'aria-label': 'Text', autocomplete: 'off', rows: '3' }), said = h('p', { class: 'begin-said', role: 'status' }), pick = kinds((id) => { kind = id; });
   const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }), layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), body = h('div', { class: 'reading-body desk-sides' }, layer, left, col, right);
   const page = h('div', { class: 'page reading studio writing-page even narrow blank-sheet' }, h('div', { class: 'blank-paper', 'aria-hidden': 'true' }), furniture, h('div', { class: 'desk-run' }, h('div', { class: 'cm-scroller' }, h('div', { class: 'cm-content ed' }, h('div', { class: 'cm-line ed-opening' }, title), h('div', { class: 'cm-line' }, text)), body))), beside = h('div', { class: 'begin-new blank-beside' }, pick, ctx.bring ? h('a', { class: 'begin-bring', href: ctx.bring }, 'Bring in a draft') : null, said);
@@ -43,7 +43,7 @@ export function blankSheet(host, { ctx, open, table }) {
   // While the sheet is all there is, what goes over its end is scrolled in the text itself.
   const high = () => { text.style.height = 'auto'; const all = text.scrollHeight, room = root.getBoundingClientRect().bottom - text.getBoundingClientRect().top - 24; text.style.height = Math.min(all, Math.max(room, 72)) + 'px'; text.style.overflowY = all > room ? 'auto' : ''; };
 
-  const keep = () => ctx.store.set(WORDS, title.value || text.value ? { title: title.value, text: text.value, ...(made && { id: made.id }) } : null);
+  const keep = () => ctx.store.set(WORDS, title.value || text.value ? { title: title.value, text: text.value, ...(sent !== null && { sent: sent || NONE }), ...(made && { id: made.id }) } : null);
   // What you pasted goes in as it was, with its italics; if you changed it here meanwhile, as you changed it.
   const all = () => (text.value.startsWith(shown) ? [...before, text.value.slice(shown.length)] : [text.value, ...before.filter((x) => typeof x !== 'string' && !x.getData('text/plain'))]);
   // The Studio does not take over in the middle of a sign you are composing, or of the title.
@@ -53,7 +53,7 @@ export function blankSheet(host, { ctx, open, table }) {
   async function start() {
     said.textContent = ''; return going ||= (async () => {
       try {
-        if (!made) { sent = title.value.trim(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
+        if (!made) { sent = title.value.trim(); keep(); made = (await (making = ctx.api('POST', '/api/manuscripts', { title: sent || NONE, kind }))).manuscript; if (!dead) keep(); } await ctx.made?.(made); if (dead) return;
         root.classList.add('blank-over'); handing = true; under = open(made.id); await under.ready; if (dead) return;
         await rested(); if (!dead) handed();
       } catch (e) { handing = false; under?.destroy(); under = null; root.classList.remove('blank-over'); going = null; said.textContent = 'It could not be begun. ' + e.message; }
