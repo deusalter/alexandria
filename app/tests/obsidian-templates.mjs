@@ -7,6 +7,7 @@ import path from 'node:path';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { dryRunObsidianVault, importObsidianVault } from '../server/notes/obsidian.mjs';
+import { templatePlaces } from '../server/notes/obsidian-scan.mjs';
 import { listTemplates, renderTemplateText, saveTemplate, trashTemplate } from '../server/notes/templates.mjs';
 
 let failed = 0;
@@ -137,6 +138,16 @@ try {
     await importObsidianVault(archive, { vaultPath: old, folders: [{ path: '', action: 'notes' }, { path: 'T', action: 'notes' }] });
     dry = await dryRunObsidianVault(archive, { vaultPath: old });
     assert.deepEqual([suggest(dry, 'T'), dry.totals.new], ['notes', 0]);
+  });
+  await check('a folder in the templates that you sent to Notes stays there the next time you look', async () => {
+    const v = put(path.join(tmp, 'inner'), { '.obsidian/templates.json': '{"folder":"Forms"}', 'Forms/Visit.md': 'Who\n', 'Forms/Archive/Old.md': 'A letter\n' });
+    await importObsidianVault(archive, { vaultPath: v, folders: [{ path: '', action: 'notes' }, { path: 'Forms', action: 'templates' }, { path: 'Forms/Archive', action: 'notes' }] });
+    dry = await dryRunObsidianVault(archive, { vaultPath: v });
+    assert.deepEqual([suggest(dry, 'Forms'), suggest(dry, 'Forms/Archive'), dry.totals.new], ['templates', 'notes', 0]);
+  });
+  await check('a folder whose name no template may have still tells two of one name apart', () => {
+    const file = (folder) => ({ relPath: folder + '/Meeting.md', folder, stem: 'Meeting' });
+    assert.deepEqual([...templatePlaces([file('Forms'), file('Forms/Work\\2026')]).values()], ['templates/note/Meeting.md', 'templates/note/Meeting (Work 2026).md']);
   });
   await check('settings that name no folder, one that is not there, or cannot be read, propose nothing', async () => {
     const bad = { none: '{}', empty: '{"folder":""}', top: '{"folder":"/"}', gone: '{"folder":"Elsewhere"}', out: '{"folder":"../vault/Meta"}', broken: '{"folder":', list: '[1]', number: '{"folder":3}' };

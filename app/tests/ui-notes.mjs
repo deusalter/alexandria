@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
 import { brokenWords } from './narrow.mjs';
-import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition, dressAll } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -40,7 +40,31 @@ try {
   put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
   put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
+  // One picture and nothing to read, before all the others by its name; and one of each beside it.
+  fs.mkdirSync(path.join(root, 'Attic'));
+  put('Attic/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  fs.mkdirSync(path.join(root, 'Attic too'));
+  put('Attic too/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  put('Attic too/What it shows.md', 'The bar at low water.\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+
+  // How a note begins, with marks that only mean something in the source.
+  fs.mkdirSync(path.join(root, 'Typed'));
+  put('Typed/fold.md', '<details>\n<summary>More about the <u>harbour</u></summary>\n\nIt is old.\n');
+  put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
+  put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
+  put('Typed/tight.md', 'Boat|Sails\n---|---\nHeron|two\n\nThey are old.\n');
+  put('Typed/code.md', 'Write `<div>one</div>` for <b>one</b> of them.\n');
+  put('Typed/year.md', 'She left in 1990. Then $a + b$ - so she said - was all.\n');
+  put('Typed/part.md', 'See [[Garden/South wall#Soil]] \\*first\\*,&nbsp;then dig.\n');
+  put('Typed/list.md', '1. Bread\n2. Salt\n');
+  put('Typed/tasks.md', 'To do:\n- [ ] Dig\n- [x] Sow\n');
+  put('Typed/plain.md', 'If a < b, use `<br>` and <3 of them.\n');
+
+  // What a vault keeps its pictures in: more of them than are drawn at once, and a file that is none.
+  fs.mkdirSync(path.join(root, 'Prints'));
+  for (let i = 0; i < 63; i++) put(`Prints/View ${i}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${i % 2 ? 300 : 900}" height="600"><rect width="100%" height="100%" fill="#6d8f8a"/></svg>`);
+  put('Prints/Costs.csv', 'a,b\n');
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
@@ -67,6 +91,16 @@ try {
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
   });
 
+  await runner.check('a folder with only pictures comes after those with something to read, and says how many', async () => {
+    await at('');
+    await page.waitForSelector('.nc-dir');
+    const said = await page.$$eval('.nc-dir', l => l.map(e => [...e.querySelectorAll('span, b')].map(x => x.textContent)));
+    const i = said.findIndex(x => x[0] === 'Attic');
+    must(said[i][1] === '1 picture', 'it says ' + said[i][1]);
+    must(i === said.length - 1, 'it comes before ' + said[i + 1]);
+    must(said.find(x => x[0] === 'Attic too')[1] === '1', 'a folder with a note is not counted by its notes');
+  });
+
   await runner.check('names with numbers are counted, and capitals do not come first', async () => {
     await at('/f/Counted');
     await page.waitForFunction(() => document.querySelectorAll('.nc-list .nc-note').length === 7);
@@ -89,6 +123,35 @@ try {
     must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
+    await at('/f/Typed');
+    await row('.fp-row', 'fold').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 10);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    const found = await page.evaluate(async () => (await import('/ui/js/mind/folders.js')).asRead('| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |'));
+    must(found === 'Vessel · Masts · Schooner · two', 'where a table is found: ' + found);
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('.sheet .wl');
+  });
+
+  await runner.check('the pictures of a folder lie on its page, and Back leads to the one you opened', async () => {
+    await at('/f/Prints');
+    const prints = page.locator('a.fp-print'), come = () => page.waitForFunction(() => document.querySelector('.fp-print img')?.naturalWidth > 0);
+    await come();
+    must((await prints.count()) === 60, `${await prints.count()} at once`);
+    must((await page.locator('.fp-print img').count()) < 60, 'those out of sight are read as well');
+    must((await page.textContent('a.fp-file')) === 'Costs.csv', 'the other file is missing');
+    must((await page.locator('.fp .mbt.main').count()) === 0, 'it is taken for an empty folder');
+    await page.locator('.fp > button', { hasText: '3 more' }).click();
+    must((await prints.count()) === 63 && (await page.locator('.fp > button').count()) === 0, 'not all of them came');
+    must((await page.evaluate(() => [...document.querySelectorAll('.fp-print')].indexOf(document.activeElement))) === 60, 'the keyboard is not on the first new one');
+    const last = prints.nth(61), name = await last.getAttribute('aria-label');
+    await last.scrollIntoViewIfNeeded();
+    await last.click();
+    await open('Prints/' + name);
+    await page.goBack();
+    await come();
+    must((await prints.count()) === 63, 'after Back there are fewer');
+    await page.waitForFunction(name => { const at = document.querySelector(`.fp-print[aria-label="${name}"]`).getBoundingClientRect(); return at.top < innerHeight && at.bottom > 0; }, name);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
@@ -248,19 +311,30 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
-    const broken = await page.evaluate(async () => {
+    await dressAll(page);
+    const narrow = '.nts:has(.is-canvas)', stands = () => page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];
       for (const id of themeOrder) {
         wear(id, light);
         const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
         await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
-        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+        const [first, ...next] = words.map(el => { const all = document.createRange(); all.selectNodeContents(el); return all.getBoundingClientRect(); });
+        if (new Set(words.map(el => el.offsetTop)).size !== 1 || next.some((r, i) => r.left - (i ? next[i - 1] : first).right < 6)) out.push(id);
       }
       wear(theme, light);
       return out;
     });
-    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+    const broken = await stands();
+    must(!broken.length, `in ${broken.join(', ')} they take two lines, or run together`);
+    const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
+    put('Foot.canvas', '{"nodes":[],"edges":[]}');
+    await at('/n/Foot.canvas');
+    await page.waitForSelector(`${narrow} .nc-foot`);
+    const beside = await stands();
+    must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
+    await at(was);
+    await page.waitForSelector('.nc-foot');
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {

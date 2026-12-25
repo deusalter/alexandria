@@ -5,8 +5,8 @@ import { A, api, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { calledOf, iso, longDate } from '../mind/daybook.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
@@ -24,7 +24,7 @@ export function named(f) {
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
-    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+    return [calledOf(m) || (day ? longDate(day) : stem), ''];
   }
   if (f.domain === 'manuscript') {
     const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
@@ -152,7 +152,7 @@ export function mount(main, route, ctx) {
     try { await list(); }
     catch { if (!gone) page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'It could not be read'), h('button', { type: 'button', class: 'mbt main big', onclick: () => { page.replaceChildren(head, scroll, side); start(); } }, 'Try again'))); return; }
     if (gone) return;
-    if (!days.length) return page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'No earlier days yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library')));
+    if (!days.length) return page.replaceChildren(nothing('No earlier days yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
     const want = route.query.get('v'), first = days.find(v => v.id === want) || days[0];
     strip = edge(items(), { chosen: first.id, choose: show, plain: true });
     side.replaceChildren(strip.el);
