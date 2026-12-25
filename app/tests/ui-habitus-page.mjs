@@ -12,7 +12,7 @@ try {
 
   // A long chapter: more paragraphs than there are cells.
   const body = Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}. ${'The tide went out over the flats and came back without a word. '.repeat(1 + i % 5)}`);
-  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ chapters: [{ title: 'The Flats', body }, { title: 'The Channel', body: body.slice(0, 3) }] }), 'tides.epub');
+  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ chapters: [{ title: 'The Flats', body }, { title: 'Talk', body: [...Array.from({ length: 60 }, (_, i) => `No, said ${i}.`), ...body.slice(0, 20).map((p) => p.repeat(4))] }, { title: 'The Channel', body: body.slice(0, 3) }] }), 'tides.epub');
 
   await runner.check('the chain beside a chapter is all of the chapter, stands under the bar, and is red where you are', async () => {
     await open('reader/' + work.id); await page.waitForFunction(() => [...document.querySelectorAll('.hb-chain')].some((c) => c.querySelectorAll('.cell').length === 36));
@@ -21,6 +21,20 @@ try {
     ok(now.on[0] && !now.on.at(-1) && now.on.filter(Boolean).length < 12, 'at the top it is not the first cells that are red');
     await page.evaluate(() => { const long = [...document.querySelectorAll('.column')].sort((a, b) => b.offsetHeight - a.offsetHeight)[0], last = [...long.querySelectorAll('[data-block]')].at(-1); last.scrollIntoView({ block: 'end' }); });
     await waitForCondition(async () => { now = await chain(); return now.on.at(-1) && !now.on[0]; }, 'at the end of the chapter its last cell is not red');
+  });
+
+  // Sixty lines of talk and then long paragraphs: letters say little about where a line stands.
+  const uneven = async (how) => {
+    const wrong = () => page.evaluate(() => {
+      const page = [...document.querySelectorAll('.page.reader')].find((p) => /^Talk/.test(p.querySelector('.text-title')?.textContent || '')), cells = [...page.querySelectorAll('.hb-chain .cell')], blocks = [...page.querySelectorAll('.column [data-block]')], from = cells.map((c) => blocks.findIndex((b) => b.dataset.block === c.dataset.from));
+      const top = document.getElementById('head').getBoundingClientRect().bottom, foot = document.querySelector('.read-foot').getBoundingClientRect().top, shown = blocks.map((b) => [...b.getClientRects()].some((r) => r.bottom > top + 30 && r.top < foot - 30 && r.left >= 0 && r.right <= innerWidth));
+      const red = cells.map((c) => c.classList.contains('on')), must = from.map((f, i) => shown.slice(f, from[i + 1]).some(Boolean)), n = red.filter(Boolean).length;
+      return { missing: must.filter((m, i) => m && !red[i]).length, more: n - must.filter(Boolean).length, n };
+    });
+    let last = null; await waitForCondition(async () => { last = await wrong(); return last.n && !last.missing && last.more <= 2; }, how).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(last)}`); });
+  };
+  await runner.check('what is red is what stands in the window, also where short lines and long paragraphs follow each other', async () => {
+    for (const at of [20, 58, 66, 76]) { await page.evaluate((n) => { const p = [...document.querySelectorAll('.page.reader')].find((x) => /^Talk/.test(x.querySelector('.text-title')?.textContent || '')); p.querySelectorAll('.column [data-block]')[n].scrollIntoView({ block: 'center' }); }, at); await uneven(`at paragraph ${at}`); }
   });
 
   await runner.check('the leaf ends with the line under the bar', async () => {
