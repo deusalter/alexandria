@@ -33,9 +33,9 @@ export function month(el, { w, h, u, night, seed, day, days, month: m, left, fre
     const ends = left ? light.createLinearGradient(x0 - 30 * u, 0, x0 + 90 * u, 0) : light.createLinearGradient(x0 + wide + 20 * u, 0, x0 + wide - 130 * u, 0); ends.addColorStop(0, 'rgba(0,0,0,0)'); ends.addColorStop(1, '#000'); light.globalCompositeOperation = 'destination-in'; light.fillStyle = ends; light.fillRect(0, 0, w, h); pen.drawImage(room, 0, 0, w, h);
     fade.addColorStop(0, 'rgba(122,92,58,0)'); fade.addColorStop(1, 'rgba(122,92,58,.3)'); pen.fillStyle = fade; pen.fillRect(0, table, w, h);
   }
-  // Its edge, which is the line under your words.
+  // Its edge, which is the line under your words; with nothing under it, it comes out of the light beside them.
   const edge = Array.from({ length: 81 }, (_, i) => { const x = w * i / 80, q = Math.max(0, Math.min(1, (left ? x - x0 + 70 * u : x0 + wide + 70 * u - x) / (120 * u))); return [x, line + (table - line) * q * q * (3 - 2 * q)]; });
-  pen.strokeStyle = night ? 'rgba(233,169,91,.75)' : 'rgba(96,66,36,.7)'; pen.lineWidth = 1.5 * u; pen.beginPath(); edge.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x, y)); pen.stroke();
+  const brim = night ? '233,169,91' : '96,66,36', full = `rgba(${brim},${night ? .75 : .7})`, out = pen.createLinearGradient(left ? x0 : x0 + wide, 0, left ? x0 + 130 * u : x0 + wide - 130 * u, 0); out.addColorStop(0, `rgba(${brim},0)`); out.addColorStop(1, full); pen.strokeStyle = rule == null ? out : full; pen.lineWidth = 1.5 * u; pen.beginPath(); edge.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x, y)); pen.stroke();
 
   // One flame, painted once.
   const F = 220, fire = document.createElement('canvas'); fire.width = 200; fire.height = 300; const fp = fire.getContext('2d'); if (night) { const flame = (sx, sy, dy) => { const W2 = 46 * sx, H2 = F * sy, y = 262 + dy, c = 100, p = new Path2D(); p.moveTo(c, y); p.bezierCurveTo(c - W2 * 1.1, y - H2 * .05, c - W2 * 1.15, y - H2 * .4, c - W2 * .36, y - H2 * .7); p.bezierCurveTo(c - W2 * .06, y - H2 * .84, c + W2 * .05, y - H2 * .92, c + W2 * .16, y - H2); p.bezierCurveTo(c + W2 * .3, y - H2 * .82, c + W2 * 1.16, y - H2 * .52, c + W2 * 1.02, y - H2 * .24); p.bezierCurveTo(c + W2 * .94, y - H2 * .06, c + W2 * .4, y, c, y); return p; };

@@ -37,9 +37,9 @@ export function month(el, { w, h, u, night, seed, day, days, month: m, left, fre
   const pen = sheet(el, { w, h }), ink = (list, to = pen) => G.draw(to, list, { inks: INKS[night ? 'night' : 'day'], h });
   const rib = (pts) => G.S(new Float32Array(pts), 'earth');
 
-  // The shelf: the line under your words, which runs on to where it stands.
+  // The shelf: the line under your words, which runs on to where it stands. With nothing under it, it begins beside them.
   const level = (x) => { const q = Math.max(0, Math.min(1, (left ? x - free.x + 40 * u : free.x + free.w + 40 * u - x) / (free.w * .34))); return under + (floor - under) * q * q * (3 - 2 * q); };
-  const line = []; for (let x = -30; x <= w + 30; x += 6) line.push(x, level(x) + (G.n1(x * .0075, seed % 91) - .5) * 5 * u + (G.n1(x * .05, 3) - .5) * 1.2 * u, (2.2 + 1.5 * G.n1(x * .015, 7)) * u); ink([rib(line)]);
+  const line = [], begins = (x) => rule != null ? 1 : Math.max(0, Math.min(1, (left ? x - free.x : free.w - x) / (90 * u))); for (let x = -30; x <= w + 30; x += 6) if (begins(x)) line.push(x, level(x) + (G.n1(x * .0075, seed % 91) - .5) * 5 * u + (G.n1(x * .05, 3) - .5) * 1.2 * u, (2.2 + 1.5 * G.n1(x * .015, 7)) * u * begins(x)); ink([rib(line)]);
 
   // The seed, open, and its roots, which go down as it goes up.
   const b = size * .42 * near, old = (day - 1) / (days - 1), roots = [], deep = h - floor, main = [];

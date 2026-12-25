@@ -61,6 +61,14 @@ try {
       await p.evaluate(async () => (await import('/ui/js/themes.js')).setLight('night')); await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.waitForTimeout(200); await drawn(p); const dark = await print(p); assert.notEqual(dark, was);
       await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'tacet' && !document.querySelector('.mn-month .no-colour')); await drawn(p); assert.deepEqual(p.drawings, ['mordant', 'tacet']); assert.notEqual(await print(p), dark); await p.context().close();
     }),
+    () => runner.check('where nothing stands under the line, no line runs through your words', async () => {
+      const p = await open('2027-03-02'), wrong = []; await p.addStyleTag({ content: '.mn-rest { display: none !important }' });
+      for (const [theme, light, side] of [...ALL_THEMES.map((t) => [t, 'day', 'l']), ['mordant', 'night', 'r'], ['lucubration', 'night', 'r']]) {
+        await wear(p, theme, light, side); const n = await p.evaluate(() => { const at = document.querySelector('.mn-day').getBoundingClientRect(); let n = 0; for (const c of document.querySelectorAll('.mn-month canvas')) { const b = c.getBoundingClientRect(), k = c.width / b.width, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, x0 = Math.max(0, Math.round((at.left + at.width * .2 - b.left) * k)), x1 = Math.min(c.width, Math.round((at.right - at.width * .2 - b.left) * k)); for (let y = 0; y < c.height - 1; y++) for (let x = x0; x < x1; x++) if (Math.abs(d[(y * c.width + x) * 4 + 3] - d[((y + 1) * c.width + x) * 4 + 3]) > 30) n++; } return n; });
+        if (n) wrong.push(`${theme} ${light} ${n}`);
+      }
+      assert.deepEqual(wrong, []); await p.context().close();
+    }),
     () => runner.check('it knows the days on which you wrote, in a note or in a manuscript, and not those of an agent', async () => {
       const ms = await post('/api/manuscripts', { title: 'The Lamp' }), id = ms.manuscript?.id || ms.id, p = await open('2027-03-09'); await drawn(p);
       await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03'); const had = await p.evaluate(async () => (await import('/ui/js/store.js')).store.get('month.wrote').days); assert.ok(had.includes(3), `${had}`); assert.ok(!had.includes(27), 'a day of another month'); assert.ok(id); await p.context().close();
