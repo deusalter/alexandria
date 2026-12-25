@@ -76,7 +76,21 @@ try {
     }, shot);
   };
 
+  /** The painted graph as it is with nothing worn. */
+  const byName = async () => {
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
+    await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
+    await page.waitForTimeout(700); // the picture that stood there until then has gone
+    return red();
+  };
+  let plain = 0;
+
   await runner.check('without a painting the five drawings hang there, the one you have in front of you', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`);
+    await page.waitForSelector('#graph-host[data-state=ready]');
+    plain = await byName();
     await open();
     const all = await page.evaluate(() => [...document.querySelectorAll('.sh')].map(s => s.getAttribute('aria-label')));
     must(all.length === 6 && all[0] === 'A blank sheet' && all[1] === 'Cloisonné', all.join());
@@ -149,19 +163,16 @@ try {
           .then(() => page.reload());
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       must(/Embers Under Glass\s*Claude Code/.test(await page.locator('.gfoot-which').innerText()), 'its title is not at the foot');
-      let how = 0; // the picture that stood there until then goes, and a slow computer draws the first one late
-      for (let i = 0; i < 60 && how <= 30; i++) (await page.waitForTimeout(250), (how = await red()));
-      must(how > 30, `it does not wear it${again ? ' after a restart' : ''}: ${how}`);
+      await page.waitForTimeout(700); // the picture that stood there until then has gone
+      let now = 0;
+      for (let i = 0; i < 60 && now <= plain + 15; i++) (await page.waitForTimeout(250), (now = await red())); // a slow computer draws the first one late
+      must(now > plain + 15, `it does not wear it${again ? ' after a restart' : ''}: ${now}, and ${plain} without it`);
     }
   });
 
   await runner.check('a graph chosen by its name takes it off', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Cloisonné');
-    await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
-    await page.waitForSelector('#graph-host[data-state=ready]');
-    await page.waitForTimeout(700);
-    must((await red()) < 25, `it is still worn: ${await red()}`);
+    const now = await byName();
+    must(Math.abs(now - plain) <= 3, `it is still worn: ${now}, and ${plain} before it was`);
   });
 
   let file = null;

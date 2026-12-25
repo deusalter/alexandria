@@ -13,6 +13,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { wrote } from '../writers.mjs';
 import {
   IMPORT_LIMITS,
   decodeXmlBuffer,
@@ -20,6 +21,8 @@ import {
   assertSafeXml,
   assertSafeDomDepth,
 } from '../import-guard.mjs';
+import { keepNumbers } from './keep-numbers.mjs';
+import { placeMarks } from './place-marks.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -116,6 +119,18 @@ export function httpError(statusCode, message) {
 export function stripSoftHyphens(text) {
   return String(text || '').replace(/\u00AD/g, '');
 }
+
+// Chinese and Japanese are written without spaces: where a source file only broke its line between two of their
+// characters (including Extension B+ ideographs and adjacent quotes/dashes/ellipses), the words go on with none.
+// (Korean is not among them: it has spaces.)
+const EAST_CORE = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303F\\uFF01-\\uFF60]';
+const EAST_PUNCT = '[“”‘’—―…]';
+const EAST_WRAP_RE = new RegExp(
+  `(?:(?<=${EAST_CORE})[ \\t]*(?:\\r\\n|\\r|\\n)[ \\t\\r\\n]*(?=${EAST_CORE}|${EAST_PUNCT})|(?<=${EAST_PUNCT})[ \\t]*(?:\\r\\n|\\r|\\n)[ \\t\\r\\n]*(?=${EAST_CORE}))`,
+  'gu'
+);
+export const unwrapEast = (text) => text.replace(EAST_WRAP_RE, '');
+export const joinWrappedLines = (lines) => unwrapEast(lines.join('\n')).replace(/\n/g, ' ');
 
 export function collapseProseWhitespace(text) {
   return stripSoftHyphens(text)
@@ -396,8 +411,9 @@ export async function resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, o
 
   const booksDir = safeResolve(archiveDir, 'books');
 
-  // 1. If exact same source file is already in books/, reuse its workId (unless forceNewId is requested).
-  if (cleanHash && !options.forceNewId) {
+  // 1. If exact same source file is already in books/, reuse its workId (unless forceNewId is requested). Whoever has
+  // just asked an index of all books says so (`sourceIsNew`): each is read here, and that for every book that is added.
+  if (cleanHash && !options.forceNewId && !options.sourceIsNew) {
     let entries = [];
     try {
       entries = (await fs.readdir(booksDir, { withFileTypes: true }))
@@ -500,7 +516,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'calibreKey',
 ];
 
-const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs'];
+const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs', 'calibreTags'];
 
 export function mergePreservedUserMeta(existingMeta, freshMeta) {
   if (!existingMeta || typeof existingMeta !== 'object' || Array.isArray(existingMeta)) {
@@ -1254,6 +1270,7 @@ async function renameDirWithRetry(src, dest) {
   let lastErr;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(src, dest);
       await fs.rename(src, dest);
       return;
     } catch (err) {
@@ -1367,9 +1384,9 @@ export async function writeImportedWork(archiveDir, {
   onBeforeWrite = null,
   onCommit = null,
   signal = null,
-  builtOnly = false, // read the source and hand back its chapters; nothing is written
+  builtOnly = false, // read the source and hand back its chapters, cover and pictures; nothing is written
 }) {
-  if (builtOnly) return { workMeta, builtTexts };
+  if (builtOnly) return { workMeta, builtTexts, cover, assets };
   const checkAbort = () => {
     if (signal && signal.aborted) throw makeWriteAbortError();
   };
@@ -1384,6 +1401,8 @@ export async function writeImportedWork(archiveDir, {
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const existedBefore = await pathExists(bookDir);
+  const kept = await keepNumbers(archiveDir, workMeta, builtTexts); // null for a book that is new here
+  if (kept) ({ meta: workMeta, texts: builtTexts } = kept);
   const metaPath = safeResolve(bookDir, 'meta.json');
 
   // Stage all files in a temporary directory inside .alexandria/import-staging so cancellation
@@ -1555,6 +1574,9 @@ export async function writeImportedWork(archiveDir, {
       }
     });
 
+    // The book is in place by now, so a file of marks that cannot be written does not undo it. The guide takes its own along.
+    const marks = kept && !finalMeta.guide ? await placeMarks(archiveDir, workId, builtTexts.map((t) => t.data)).catch(() => null) : null;
+
     // Auto-place any waiting highlights that belong to this book.
     try {
       const { reconcileWaitingHighlights } = await import('./highlights.mjs');
@@ -1563,7 +1585,7 @@ export async function writeImportedWork(archiveDir, {
       // Never fail a book import because of waiting-highlight reconciliation
     }
 
-    return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
+    return { work: finalMeta, texts: builtTexts.map((t) => t.data.id), ...(marks && (marks.moved || marks.waiting) ? { marks } : {}) };
   } catch (err) {
     await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
     throw err;

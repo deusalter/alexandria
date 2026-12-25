@@ -5,11 +5,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { bare, bareWithPlaces, plain } from '../bare.mjs';
 import { WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
-import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { farFrom, nameWords } from './near.mjs';
+import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -432,7 +434,7 @@ function attachNotesWatcher(archiveDir, entry) {
   try {
     let watcher;
     try {
-      watcher = fs.watch(root, { recursive: true, persistent: false }, onWatchEvent);
+      watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
         watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
@@ -1322,8 +1324,9 @@ export function isFullSyncDone(db) {
  * avoiding a full filesystem walk on every folder open or search keystroke.
  * On first open of an existing saved index after startup, triggers one coalesced
  * background sync so external edits are picked up without blocking the first screen.
+ * `upToDate` waits for that sync: for what must know every note, not only those of the last time.
  */
-export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
+export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   if (force || !isFullSyncDone(db)) {
     const res = await syncNoteIndex(archiveDir);
@@ -1335,6 +1338,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
   if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
     triggerWatcherSync(archiveDir, key, cached);
   }
+  if (upToDate) await cached?.bgSync;
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
@@ -1825,6 +1829,41 @@ function saidAround(all, rawQuery) {
   return { text: lead + said.slice(a, b) + (b < said.length ? '…' : ''), start: lead.length + from - a, end: lead.length + to - a };
 }
 
+/** The same for a note that begins with front matter. What it says itself comes first, and is never cut out together with
+    a piece of that; where the words stand in the front matter only, the line they stand in is shown. */
+function saidInside(all, rawQuery) {
+  const { bodyOffset } = parseFrontMatter(all), own = saidAround(all.slice(bodyOffset), rawQuery);
+  if (own.end > own.start) return own;
+  for (const line of all.slice(0, bodyOffset).split('\n')) {
+    const there = saidAround(line.trim(), rawQuery);
+    if (there.end > there.start) return there;
+  }
+  return own;
+}
+
+/** The notes at these paths, those that are gone left out; shared says another file has the same name. */
+export function queryNamed(db, paths) {
+  const row = db.prepare('SELECT path, folder, name, ext, kind, title, stem_lower, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?');
+  const alike = db.prepare('SELECT COUNT(*) AS c FROM files WHERE stem_lower = ?');
+  const rows = paths.slice(0, 50).map((p) => row.get(p)).filter(Boolean).map((r) => ({ ...r, shared: alike.get(r.stem_lower).c > 1 }));
+  return { total: rows.length, rows };
+}
+
+/** The names near what was typed that are not found yet: the nearest first, then the last written on. */
+function nearRows(db, q, scopeSql, scopeParams, seen) {
+  const typed = q.includes('"') ? [] : nameWords(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const found = [];
+  for (const r of db.prepare(`SELECT f.path, f.title, f.stem_lower, f.mtime_ms FROM files f WHERE 1 ${scopeSql}`).all(...scopeParams)) {
+    if (seen.has(r.path)) continue;
+    const far = Math.min(farFrom(typed, r.title), farFrom(typed, r.stem_lower));
+    if (far <= 2) found.push({ path: r.path, at: r.mtime_ms, far, over: nameWords(r.title).length });
+  }
+  found.sort((a, b) => a.far - b.far || a.over - b.over || b.at - a.at); // then the shortest name: the nearest is never crowded out
+  const row = db.prepare(`SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json FROM files WHERE path = ?`);
+  return found.slice(0, 20).map(({ path: p, far }) => ({ ...row.get(p), far }));
+}
+
 /**
  * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
  * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
@@ -1885,6 +1924,16 @@ export function queryListSearch(
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
+  // Then names that have it with letters left out, or by their first letters: before the words in notes.
+  const near = nearRows(db, q, scopeSql, scopeParams, seen);
+  const add = (rows) => {
+    for (const r of rows) {
+      seen.add(r.path);
+      combined.push({ ...r, match: null });
+    }
+  };
+  add(near.filter((r) => r.far < 2));
+
   // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
   // Those that say it as it was typed come before those that have the words somewhere.
   const matchExpr = buildFtsMatchExpr(q);
@@ -1910,6 +1959,9 @@ export function queryListSearch(
     }
   }
 
+  // A slip is forgiven only when nothing is called what you typed, or says it.
+  if (!combined.length) add(near);
+
   const page = combined.slice(off, off + cap);
   const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
   if (matchExpr && ftsPageRows.length > 0) {
@@ -1920,7 +1972,7 @@ export function queryListSearch(
       const id = r._ftsRowid;
       delete r._ftsRowid;
       Object.assign(r, file.get(r.path), { match: { text: '', start: 0, end: 0 } });
-      try { r.match = saidAround(body.get(id)?.text || '', q); } catch {}
+      try { r.match = (r.has_frontmatter ? saidInside : saidAround)(body.get(id)?.text || '', q); } catch {}
     }
   }
 
@@ -1966,8 +2018,9 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
         f.opening,
         f.words,
         f.mtime_ms AS mtimeMs,
-        notes_fts.said AS said,
-        CASE WHEN notes_fts.said IS NULL THEN snippet(notes_fts, 3, '[[', ']]', '…', 24) END AS snippet,
+        f.has_frontmatter AS front,
+        CASE WHEN f.has_frontmatter THEN coalesce(notes_fts.said, notes_fts.body) ELSE notes_fts.said END AS said,
+        CASE WHEN notes_fts.said IS NULL AND NOT f.has_frontmatter THEN snippet(notes_fts, 3, '[[', ']]', '…', 24) END AS snippet,
         bm25(notes_fts, 0.0, 10.0, 5.0, 1.0) AS rank
       FROM notes_fts
       JOIN files f ON f.path = notes_fts.path
@@ -1975,9 +2028,9 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
       ORDER BY rank ASC
       LIMIT ?
     `).all(...params);
-    return rows.map(({ said, ...r }) => {
+    return rows.map(({ said, front, ...r }) => {
       if (!said) return r;
-      const m = saidAround(said, q);
+      const m = (front ? saidInside : saidAround)(said, q);
       return { ...r, snippet: m.end > m.start ? `${m.text.slice(0, m.start)}[[${m.text.slice(m.start, m.end)}]]${m.text.slice(m.end)}` : m.text };
     });
   } catch {

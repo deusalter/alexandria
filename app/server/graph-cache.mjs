@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { todayIso } from './fs-atomic.mjs';
 import { cachedAgentWork, cachedManuscript, cachedQuestion, naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
@@ -835,12 +836,15 @@ async function computeNoteTermLinks(idx, linkedNotes, noteLinks, texts, manuscri
 function loadGraphArchiveInputs(idx, discoveries) {
   const db = idx.db;
   const works = [];
+  const aside = new Set(); // the guide is about the app: it is one of your books once you have marked something in it
+  const marked = db.prepare('SELECT 1 FROM annotations WHERE work_id = ? LIMIT 1');
   for (const r of db.prepare('SELECT id, title, short, author, year, year_label, acquired, meta_json FROM works ORDER BY dir_name ASC').all()) {
     let subjects = [];
     let motifs = [];
     if (r.meta_json) {
       try {
         const m = JSON.parse(r.meta_json);
+        if (m.guide && !marked.get(r.id)) { aside.add(r.id); continue; }
         if (Array.isArray(m.subjects)) subjects = m.subjects;
         if (Array.isArray(m.motifs)) motifs = m.motifs;
       } catch {}
@@ -860,7 +864,8 @@ function loadGraphArchiveInputs(idx, discoveries) {
 
   const texts = db
     .prepare('SELECT id, work_id AS workId, title, short, n FROM texts ORDER BY dir_name ASC, seq ASC')
-    .all();
+    .all()
+    .filter((t) => !aside.has(t.workId));
 
   const annotations = [];
   const annRows = db
@@ -955,7 +960,7 @@ function buildMinimalCorpusForGraph(archiveData, linkedNotes = [], noteLinks = [
     memory: (archiveData.agentMemory && archiveData.agentMemory[id]) || {},
   }));
   return {
-    meta: { today: new Date().toISOString().slice(0, 10) },
+    meta: { today: todayIso() },
     motifs: [],
     works: archiveData.works || [],
     texts: archiveData.texts || [],

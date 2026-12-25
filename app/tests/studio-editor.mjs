@@ -1,8 +1,9 @@
 // The Studio's editor by itself: the words are kept to the character, chapters cannot be broken by typing, and every
 // change can be taken back. Runs on an empty page, with chapters of a real book where size matters.
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
+import { signsApart } from './helpers/lines.mjs';
 
-const t = await openBare(['css/shell.css', 'css/scale.css']);
+const t = await openBare(['css/shell.css', 'css/scale.css', 'css/desk.css']);
 const TWO = { manuscript: { parts: [{ n: 1, title: 'The Bench' }], chapters: [{ n: 4, title: 'Before' }, { n: 1, title: 'Salt', part: 1 }, { n: 2, title: '', part: 1 }] }, texts: { '04': 'One line.', '01': 'First paragraph here.\n\nSecond *paragraph* here.\n\n***\n\nThird.\n', '02': '' } };
 const open = async (from = TWO, more = {}) => {
   const p = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' });
@@ -23,10 +24,60 @@ await Promise.all([
     const p = await open({ manuscript: m, texts: odd }); equal(Object.fromEntries((await all(p)).map((x) => ['0' + x[0].slice(1), x[2]])), odd, 'texts');
     equal(await p.evaluate(() => ['a\r\nb\r\n', 'a\nb', 'a\r\nb\nc'].map(M.endings)), ['\r\n', '\n', '\n'], 'line endings');
   }),
+  t.runner.check('the arrows stop at every name, also at one that nobody has given yet', async () => {
+    const from = { manuscript: { parts: [{ n: 1, title: '' }], chapters: [{ n: 1, title: 'Salt' }, { n: 2, title: '', part: 1 }, { n: 3, title: '', part: 1 }] }, texts: { '01': 'One line here.', '02': 'Two lines here.', '03': 'Three.' } }, p = await open(from);
+    await p.evaluate((from) => { ed.destroy(); const page = document.getElementById('d').parentNode; page.classList.add('writing-page'); page.style.cssText = '--write: 20px; --line: 32px'; window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: M.join(M.orderOf(from.manuscript), from.texts), unnamed: (i) => 'Chapter ' + i }); window.v = ed.view; }, from);   // its place says "Chapter 3" and has air above and below, as in the Studio
+    const names = async () => (await all(p)).map((x) => x[1]), here = () => p.evaluate(() => { const s = v.state.selection.main, e = M.section(v.state, M.indexAt(v.state, s.head)); return [e.kind[0] + e.n, s.head <= e.head ? 'name' : s.head - e.body, s.empty]; });
+    const way = async (key, n) => { const out = []; for (let i = 0; i < n; i++) { await press(p, key); out.push(await here()); } return out.map((x) => x[0] + ' ' + (x[1] === 'name' ? 'name' : 'words')); };
+    await p.evaluate(() => at('Three.', 3)); equal(await way('ArrowUp', 6), ['c3 name', 'c2 words', 'c2 name', 'p1 name', 'c1 words', 'c1 name'], 'up'); equal(await way('ArrowDown', 6), ['c1 words', 'p1 name', 'c2 name', 'c2 words', 'c3 name', 'c3 words'], 'and down the same way');
+    await p.evaluate(() => at('Three.', 3)); await press(p, 'Shift+ArrowUp'); equal(await here(), ['c3', 'name', false], 'chosen as far as the name'); await press(p, 'ArrowRight', 'ArrowUp'); await p.keyboard.type('Quay'); equal(await names(), ['Salt', '', '', 'Quay'], 'what is written there is the name'); equal(await ch(p, 'c2'), 'Two lines here.', 'and not the words before');
+  }),
+  t.runner.check('a heading takes along all that is under it, and changes places only with those as high in the same scene', async () => {
+    const text = 'Begin.\n\n## One\n\nA.\n\n### Deep\n\nB.\n\n### Deeper\n\nC.\n\n## Two\n\nD[^1].\n\n***\n\n## Three\n\nE.\n\n[^1]: Note.\n', p = await open({ manuscript: { chapters: [{ n: 1, title: 'Salt' }] }, texts: { '01': text } });
+    const move = (k, d) => p.evaluate(([k, d]) => { const t = M.moveHeading(v.state, M.section(v.state, 0), k, d); if (!t) return null; v.dispatch(t); const l = v.state.doc.lineAt(v.state.selection.main.head).text, now = all()[0][2]; K.undo(v); return [now, l, all()[0][2]]; }, [k, d]);
+    equal(await p.evaluate(() => M.headings(v.state, M.section(v.state, 0)).map((x) => [x.level, x.text, x.at, x.up?.text || '', v.state.sliceDoc(x.from, x.to).split('\n').at(-1)])), [[2, 'One', 0, '', 'C.'], [3, 'Deep', 0, 'One', 'B.'], [3, 'Deeper', 0, 'One', 'C.'], [2, 'Two', 0, '', 'D[^1].'], [2, 'Three', 1, '', 'E.']], 'what is under each');
+    equal(await move(0, 1), ['Begin.\n\n## Two\n\nD[^1].\n\n## One\n\nA.\n\n### Deep\n\nB.\n\n### Deeper\n\nC.\n\n***\n\n## Three\n\nE.\n\n[^1]: Note.\n', '## One', text], 'with all under it, and one undo');
+    equal(await move(2, -1), [text.replace('### Deep\n\nB.\n\n### Deeper\n\nC.', '### Deeper\n\nC.\n\n### Deep\n\nB.'), '### Deeper', text], 'a deeper one'); equal([await move(3, 1), await move(4, -1), await move(1, -1), await move(2, 1), await move(9, 1)], [null, null, null, null, null], 'and nowhere else');
+  }),
   t.runner.check('Enter makes a paragraph, Backspace joins it again; the empty line between is never stood in', async () => {
     const p = await open(); await p.evaluate(() => at('paragraph here.', 9)); await press(p, 'Enter'); await p.keyboard.type('Now'); equal((await ch(p, 'c1')).slice(0, 27), 'First paragraph\n\nNowhere.\n\n', 'split, without the space');
     await press(p, 'Home', 'Backspace'); equal((await ch(p, 'c1')).slice(0, 26), 'First paragraphNowhere.\n\nS', 'joined'); await press(p, 'End', 'ArrowRight'); equal(await p.evaluate(() => v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 6)), 'Second', 'one step to the next paragraph');
     await press(p, 'ArrowLeft'); await press(p, 'Delete'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.Second'), 'Delete joins too'); await press(p, 'Shift+Enter'); ok((await ch(p, 'c1')).startsWith('First paragraphNowhere.\nSecond'), 'a single break');
+  }),
+  t.runner.check('Enter in a list goes on with the next item, counts on, and in an empty item comes out of the list', async () => {
+    const goes = async (text, at, keys, want, what, last, then = 'After.') => {
+      const p = await open(last ? { manuscript: { chapters: [{ n: 1, title: 'One' }] }, texts: { '01': text } } : { manuscript: { chapters: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }] }, texts: { '01': text, '02': then } }); await p.evaluate(([at]) => window.at(at, at.length), [at]);
+      for (const k of keys) await (k === 'Enter' ? press(p, k) : p.keyboard.type(k)); equal((await all(p)).map((x) => x[2]), last ? [want] : [want, then], what); return p;
+    };
+    await Promise.all([
+      goes('He took:', 'He took:', ['Enter', '- bread', 'Enter', 'salt', 'Enter', 'a lamp', 'Enter', 'Enter', 'And no more.'], 'He took:\n\n- bread\n- salt\n- a lamp\n\nAnd no more.', 'a list as you write it'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt', 'Enter', 'Enter', 'No more.'], 'He took:\n\n1. bread\n2. salt\n\nNo more.', 'also where the manuscript ends', true),
+      goes('1. one\n\n2. two\n\n3. three\n\nText.', 'one', ['Enter', 'new'], '1. one\n\n2. new\n\n3. two\n\n4. three\n\nText.', 'as far apart as the others, and those below count on').then(async (p) => { await press(p, 'Control+z', 'Control+z', 'Control+z'); equal(await ch(p, 'c1'), '1. one\n\n2. two\n\n3. three\n\nText.', 'and undone'); }),
+      goes('1. one\n   - deep\n2. two', 'deep', ['Enter', 'Enter', 'next'], '1. one\n   - deep\n2. next\n3. two', 'one step out'),
+      goes('1. one\n   1. deep\n2. two\n   2. low', 'deep', ['Enter', 'x'], '1. one\n   1. deep\n   2. x\n2. two\n   2. low', 'the numbers of another item stay'),
+      goes('- one two\n- three', 'one', ['Enter'], '- one\n- two\n- three', 'the words after the caret go along'),
+      goes('- one\n- three', 'one', ['Enter', 'Enter', 'Between.'], '- one\n\nBetween.\n\n- three', 'words between two items'),
+      goes('- one\n  more', 'more', ['Enter', 'two'], '- one\n  more\n- two', 'after a second line of an item'),
+      goes('1986. That was the year.', 'year.', ['Enter', 'Now'], '1986. That was the year.\n\nNow', 'a year begins no list'),
+      goes('He took:', 'He took:', ['Enter', '1. bread', 'Enter', 'salt'], 'He took:\n\n1. bread\n2. salt', 'the next chapter begins with a number, and keeps it', false, '2. The Second Day\n\nWe left.'),
+      goes('1. one\n   - deep', 'deep', ['Enter', 'Enter', 'two'], '1. one\n   - deep\n2. two', 'also one step out', false, 'It was May\n2. and cold.'),
+      goes('- one', 'one', ['Enter', 'two'], '- one\n- two', 'and does not tell how far apart they stand', false, '- other'),
+      ...['## Tuesday', '***', 'Then it was May.', '> He wrote:'].map((t) => goes(`1. bread\n${t}\n2. May was cold.`, 'bread', ['Enter', 'salt'], `1. bread\n2. salt\n${t}\n2. May was cold.`, 'no further than the list goes: ' + t)),
+      goes('- a\n- b\n\n1. c\n2. d', 'c', ['Enter', 'x'], '- a\n- b\n\n1. c\n2. x\n3. d', 'a list below another'),
+      goes('1. one\n\n   More of it.\n\n2. two', 'one', ['Enter', 'x'], '1. one\n\n2. x\n\n   More of it.\n\n3. two', 'past a second paragraph of an item'),
+    ]);
+  }),
+  t.runner.check('the sign of a note stays on the line of its word and its stop, at any width', async () => {
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'Thoreau keeps accounts the way other people keep a diary.[^1] The nails are there, and the lime.\n\nTwo words, and a mark[^2], then more of it “so he said.”[^3][^4] And on, with *another one.*[^5] The end.\n\n' + 'x'.repeat(160) + '.[^6] After.\n\nA thought beside a word<!-- to myself -->[^3]. Two of them[^a-very-long-name-of-a-note-1][^2]. In *italics[^4]*[^5] too, and a word[^1]b[^2] in two halves.' } });
+    await p.addStyleTag({ url: '/ui/css/desk.css' });
+    await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
+    const [n, bad] = await signsApart(p); ok(n > 400, n + ' signs seen'); ok(!bad.length, bad.length + ' of ' + n + ', such as ' + bad.slice(0, 4).join(', '));
+  }),
+  t.runner.check('a word in italics keeps its stop, its quotation marks and its other half, at any width', async () => {
+    const some = ['He has read all of *Walden*, and *Moby-Dick*; most of it.', 'She said “*No*,” and he said “*never*.” Then (*sic*) it went on.', 'An un*believ*able thing, **bold**, and *half*way home.', 'What *a very long evening it was[^1]*. After it, *nothing*—nothing at all, in _Ulysses_.', 'A star\\* and *the* **last *word***.'];
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': some.map((x) => `${x} ${x} ${x}`).join('\n\n') + '\n\n[^1]: Long.' } }); await p.addStyleTag({ url: '/ui/css/desk.css' });
+    await p.evaluate(() => { const d = document.getElementById('d'), w = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'writing-page' })); w.style.cssText = '--write:20px;--line:32px;--f-you:serif;--f-label:sans-serif;width:900px'; d.style.width = '900px'; w.append(d); });
+    const [, bad] = await signsApart(p, { from: 260, step: 3, words: true }); ok(!bad.length, bad.length + ', such as ' + bad.slice(0, 6).join(', ')); equal(await p.evaluate(() => [...document.querySelectorAll('.ed-em')].map((x) => x.textContent).join('').startsWith('WaldenMoby-Dick')), true, 'and it is still in italics');
   }),
   t.runner.check('typing cannot break a chapter’s opening', async () => {
     const p = await open(); await p.evaluate(() => at('First')); await press(p, 'Backspace', 'Backspace'); equal(await all(p), WAS, 'Backspace at the beginning');
@@ -61,6 +112,38 @@ await Promise.all([
     await fresh([[{ kind: 'part', n: 1, title: 'Only' }], {}]); await press(p, 'Control+a', 'Control+a'); await type('Part', [['p1', 'Part', '']], 'only a part'); await run('M.remove(s, 0)'); equal(await all(p), [], 'and none'); await press(p, 'Control+a');
     equal(await p.evaluate(() => { const u = E.packUndo(v.state); ed.destroy(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: M.join([{ kind: 'chapter', n: 1, title: 'A' }], { '01': 'x'.repeat(99) }), undo: u }); window.v = ed.view; return [K.undo(v), all()[0][1]]; }), [false, 'A'], 'a history of other words is dropped');
   }),
+  t.runner.check('the caret goes to no line you cannot see: the empty ones after the last words, and a footnote a chapter begins with', async () => {
+    const T = { '01': 'One.\n\nTwo.\n', '02': '[^1]: Note.\n\nWords[^1].\n\n\n\n', '03': '[^1]: Only.', '04': 'Last.\n' }, from = { manuscript: { chapters: ['A', 'B', 'C', 'D'].map((title, i) => ({ n: i + 1, title })) }, texts: T }, p = await open(from);
+    const put = (f, ...keys) => p.evaluate(([f, from]) => { ed.destroy(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: M.join(M.orderOf(from.manuscript), from.texts) }); window.v = ed.view; ed.focus(); new Function(f)(); v.focus(); }, [f, from]).then(() => press(p, ...keys));
+    const types = async (what, id, want, f, ...keys) => { await put(f, ...keys); await p.keyboard.type('X'); equal(Object.fromEntries((await all(p)).filter((x, i) => x[2] !== T['0' + (i + 1)] || x[1] !== 'ABCD'[i]).map((x) => [x[0], x[2]])), { [id]: want }, what); };
+    await types('to the end of the manuscript', 'c4', 'Last.X\n', 'at("One")', 'Control+End'); await types('and a new paragraph there', 'c4', 'Last.\n\nX\n', 'at("One")', 'Control+End', 'Enter');
+    await types('after everything was chosen', 'c1', 'One.\n\nTwo.X\n', 'at("Two")', 'Control+a', 'ArrowRight'); await types('and before it, past the footnote', 'c2', T['02'].replace('Words', 'XWords'), 'at("Words")', 'Control+a', 'ArrowLeft');
+    await types('Enter at the name', 'c2', T['02'].replace('Words', 'XWords'), 'at("B\\n")', 'Enter'); await types('a step from the name', 'c2', T['02'].replace('Words', 'XWords'), 'at("B\\n", 1)', 'ArrowRight'); await types('going to the chapter', 'c2', T['02'].replace('Words', 'XWords'), 'v.dispatch({ selection: { anchor: M.section(v.state, 1).body } })');
+    await types('Enter where there is only a footnote', 'c3', 'X\n\n[^1]: Only.', 'at("C\\n")', 'Enter'); await put('v.dispatch(M.remove(v.state, 0))'); await p.keyboard.type('X'); equal((await all(p))[0], ['c2', 'B', T['02'].replace('Words', 'XWords')], 'the chapter before was removed');
+    await put('at("D\\n"); v.dispatch(M.remove(v.state, 3))'); await p.keyboard.type('X'); equal((await all(p)).at(-1), ['c3', 'CX', '[^1]: Only.'], 'the last one was removed, and before it stands only a footnote');
+    const tops = () => p.evaluate(() => [...document.querySelectorAll('.cm-line')].slice(0, 6).map((l) => l.className.replace(/cm-\w+ ?|ed-hidden/g, '').trim() + (l.matches('.ed-hidden') ? ' hidden' : '')).join(', '));
+    equal(await tops(), 'ed-opening, ed-p, ed-gap hidden, ed-p ind, ed-gap hidden, ed-opening', 'as it stands'); await put('at("One.", 4)', 'Shift+Enter'); equal(await tops(), 'ed-opening, ed-p, ed-line, ed-gap hidden, ed-p ind, ed-gap hidden', 'the line you have just broken off shows');
+    await p.keyboard.type('X'); equal([(await all(p))[0][2], await tops()], ['One.\nX\n\nTwo.\n', 'ed-opening, ed-p, ed-line, ed-gap hidden, ed-p ind, ed-gap hidden'], 'and keeps its place as you type');
+  }),
+  t.runner.check('after words pasted with their footnote you go on writing after the words, not in the footnote, and what followed them stays in the text', async () => {
+    const p = await open({ manuscript: { parts: [{ n: 1, title: 'New' }], chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'One.\n\nTwo here.' } }), WITH = 'Alpha[^7].\n\n[^7]: Its note.', before = await all(p);
+    const paste = async (f, text = WITH) => { await p.evaluate(([f, text]) => { new Function(f)(); v.focus(); v.dispatch(v.state.replaceSelection(text), { userEvent: 'input.paste' }); }, [f, text]); await p.keyboard.type('X'); const now = await all(p); await p.evaluate(() => { while (K.undo(v)); }); return now; };
+    equal((await paste('at("One.", 4)'))[0][2], 'One.Alpha[^7].X\n\nTwo here.\n\n[^7]: Its note.', 'at the end of a paragraph'); equal(await all(p), before, 'taken back');
+    equal((await paste('at("Two here", 4)'))[0][2], 'One.\n\nTwo Alpha[^7].Xhere.\n\n[^7]: Its note.', 'within one'); equal(await all(p), before, 'taken back');
+    const ALONE = 'Alpha.\n\n[^7]: Its note.'; for (const end of ['', '\n']) equal((await paste('at("Two here", 4)', ALONE + end))[0][2], end ? 'One.\n\nTwo Alpha.\n\n[^7]: Its note.\n\nXhere.' : 'One.\n\nTwo Alpha.X\n\n[^7]: Its note.\n\nhere.', 'words of a footnote whose number did not come');
+    equal((await paste('const s = M.sectionOf(v.state, "chapter", 1); v.dispatch({ selection: { anchor: s.head, head: s.body + 2 } })', ALONE))[0][2], 'Alpha.X\n\n[^7]: Its note.\n\ne.\n\nTwo here.', 'over the end of a name and the first words'); equal(await all(p), before, 'taken back');
+    equal((await paste('v.dispatch({ selection: { anchor: M.sectionOf(v.state, "part", 1).head } })')).at(-1)[2], 'Alpha[^7].X\n\n[^7]: Its note.', 'at the name of a part');
+    const q = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': '[^1]: Opening.\n\nWords here.' } }); await q.evaluate(() => { const i = v.state.doc.toString().indexOf('Words'); v.dispatch({ selection: { anchor: i, head: v.state.doc.length } }); v.focus(); }); await press(q, 'Backspace', 'Backspace', 'Backspace'); await q.keyboard.type('Fresh.'); equal((await all(q))[0][2], '[^1]: Opening.\n\nFresh.', 'an empty line stays below a footnote');
+  }),
+  t.runner.check('paragraphs pasted at the name of a part without chapters become a chapter of it', async () => {
+    const from = { manuscript: { parts: [{ n: 1, title: 'One' }, { n: 2, title: '' }, { n: 3, title: 'Three' }], chapters: [{ n: 1, title: 'A' }, { n: 5, title: 'E', part: 3 }] }, texts: { '01': 'x', '05': 'Old.' } }, TEXT = 'It was a long day, and nobody spoke.\n\nThen it rained.', p = await open(from), before = await all(p);
+    const paste = (at, text) => p.evaluate(([at, text]) => { v.dispatch({ selection: { anchor: new Function('return ' + at)() } }); v.focus(); v.dispatch(v.state.replaceSelection(text), { userEvent: 'input.paste' }); return all(); }, [at, text]), undo = async () => { equal(await p.evaluate(() => { K.undo(v); return all(); }), before, 'one undo'); };
+    equal(await paste('M.sectionOf(v.state, "part", 1).head', TEXT), [before[0], before[1], ['c6', '', TEXT], ...before.slice(2)], 'a new chapter'); await p.keyboard.type('!'); equal((await all(p))[2][2], TEXT + '!', 'and you are at its end'); await press(p, 'Backspace'); equal((await all(p))[2][2], TEXT, 'the letter gone'); await p.evaluate(() => { while (M.sectionOf(v.state, 'chapter', 6)) K.undo(v); }); equal(await all(p), before, 'and the chapter with it');
+    equal(await paste('M.sectionOf(v.state, "part", 2).head', 'The Sea\n\n' + TEXT), [before[0], before[1], ['p2', 'The Sea', ''], ['c6', '', TEXT], ...before.slice(3)], 'its first line names a part without a name'); await undo();
+    equal(await paste('M.sectionOf(v.state, "part", 3).head', TEXT), [...before.slice(0, 4), ['c5', 'E', TEXT + '\n\nOld.']], 'a part with a chapter'); await undo();
+    equal(await paste('M.sectionOf(v.state, "part", 1).head', ' and\nTwo'), [before[0], ['p1', 'One and Two', ''], ...before.slice(2)], 'a name over two lines stays a name'); await undo();
+    const last = await open({ manuscript: { parts: [{ n: 1, title: 'End' }], chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'x' } }); await last.evaluate((t) => { v.dispatch({ selection: { anchor: M.sectionOf(v.state, 'part', 1).name } }); v.focus(); v.dispatch(v.state.replaceSelection(t), { userEvent: 'input.paste' }); }, TEXT); equal(await all(last), [['c1', 'A', 'x'], ['p1', 'End', ''], ['c2', '', TEXT]], 'the last part of all');
+  }),
   t.runner.check('the keys work after a footnote, wherever its words stand', async () => {
     const one = { manuscript: { chapters: [{ n: 1, title: 'A' }, { n: 2, title: 'B' }] }, texts: { '01': 'One[^1].\n\n[^1]: First note.\n[^2]: Second note.\n\nTwo here.', '02': 'Three.' } }, NOTES = '[^1]: First note.\n[^2]: Second note.';
     for (const [key, want] of [['Enter', `One[^1].\n\n${NOTES}\n\n\n\nTwo here.`], ['Shift+Enter', `One[^1].\n\n${NOTES}\n\n\nTwo here.`], ['Backspace', one.texts['01']]]) { const p = await open(one); await p.evaluate(() => at('Two')); await press(p, key); equal(await ch(p, 'c1'), want, key); await p.close(); }
@@ -73,7 +156,7 @@ await Promise.all([
     await p.evaluate(() => v.dispatch(M.joinUp(v.state, 1))); equal((await all(p))[0][2], 'One[^1]. Two[^2].\n\n[^1]: First.\n[^2]: Second.\n\nThree[^3].\n\n[^3]: Third.', 'joined'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
   }),
   t.runner.check('paragraphs pasted where the name stands go into the chapter, whole and in order, and one undo takes them back', async () => {
-    const P1 = 'The tide was out, and nobody had thought to say so to the men who stood along the wall with their hands in their coats, waiting.', P2 = 'Ines counted them twice.';
+    const P1 = 'The tide was out, and nobody had thought to say so to the men who stood along the wall with their hands in their coats, waiting.', P2 = 'Ada counted them twice.';
     const go = (p, text, at) => p.evaluate(([text, at]) => {
       const { v, M } = window, s = () => M.sectionOf(v.state, 'chapter', 1), seen = () => ({ title: s().title, body: M.bodyOf(v.state, s()), n: M.sections(v.state).length }), before = JSON.stringify(seen());
       if (at === 'empty') v.dispatch({ changes: { from: s().name, to: s().head }, userEvent: 'delete' }); const from = JSON.stringify(seen());
@@ -96,7 +179,7 @@ await Promise.all([
     equal([await whole('end'), await whole('head')], [['T1: onenew', 'T2: ', 'T3: three'], ['T1: one', 'T2: new', 'T3: three']], 'to the end of a chapter with another after it');
   }),
   t.runner.check('what you put in place of a selection that begins where a name ends stands there, whole, and nothing is left behind it', async () => {
-    const TWO_P = 'The tide was out, and nobody had said so.\n\nInes counted them twice.';
+    const TWO_P = 'The tide was out, and nobody had said so.\n\nAda counted them twice.';
     const go = (p, n, a, b, text, event = 'input.paste') => p.evaluate(([n, a, b, text, event]) => {
       const s = (k, n) => M.sectionOf(v.state, k, n), was = JSON.stringify(all()), spot = { name: () => s('chapter', n).name, head: () => s('chapter', n).head, end: () => s('chapter', n).end, part: () => s('part', 1).head }, where = (x) => typeof x === 'number' ? s('chapter', n).body + x : x === 'name2' ? s('chapter', n).name + 2 : spot[x]();
       const from = where(a), to = where(b); v.dispatch({ selection: { anchor: from, head: to } }); v.dispatch(v.state.replaceSelection(text), { userEvent: event }); const c = all().find((x) => x[0] === 'c' + n), h = v.state.selection.main.head, out = { title: c[1], body: c[2], caret: v.state.sliceDoc(Math.max(0, h - 4), h), n: all().length }; K.undo(v); out.back = JSON.stringify(all()) === was; return out;
@@ -122,9 +205,48 @@ await Promise.all([
     for (const [w, off] of [['***', 1], ['# ', 0], ['> ', 0]]) { await p.evaluate(([w, off]) => at(w, off), [w, off]); await press(p, 'Control+i', 'Control+b'); } equal(await ch(p, 'c1'), italic, 'nor is anything put into a break or a sign');
     await p.evaluate(() => { const s = M.section(v.state, 0); v.dispatch({ selection: { anchor: s.head } }); }); await press(p, 'Control+i'); equal((await all(p))[0][1], 'Salt ', 'a name'); await p.evaluate(() => { v.dispatch({ selection: { anchor: v.state.doc.length } }); }); await press(p, 'Shift+Enter'); await p.keyboard.type('---'); ok((await ch(p, 'c1')).endsWith('\n---'), 'a rule'); await press(p, 'Shift+Enter'); await p.keyboard.type('<!-- later -->'); ok((await ch(p, 'c1')).endsWith('<!-- later -->'), 'a note: ' + await ch(p, 'c1'));
   }),
+  t.runner.check('Alt with an arrow moves the paragraph you are in, on into the next chapter, with its footnote, and one undo each', async () => {
+    const texts = { '01': 'One.\n\nTwo[^1]\nand on.\n\n***\n\n> Three.\n\n[^1]: Note.\n', '02': '', '03': 'Four[^1].\n\n[^1]: Other.' }, p = await open({ manuscript: { parts: [{ n: 1, title: 'P' }], chapters: [{ n: 1, title: 'A' }, { n: 2, title: 'B', part: 1 }, { n: 3, title: 'C', part: 1 }] }, texts }), was = await all(p), now = async () => (await all(p)).filter((x) => x[0][0] === 'c').map((x) => x[2]), N = '\n\n[^1]: Note.\n';
+    const here = () => p.evaluate(() => v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to || undefined) || v.state.sliceDoc(v.state.selection.main.head, v.state.selection.main.head + 3)), undo = (n) => p.evaluate((n) => { for (let i = 0; i < n; i++) K.undo(v); return all(); }, n);
+    await p.evaluate(() => at('and on.', 4)); await press(p, 'Alt+ArrowUp'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'up, both its lines'); equal(await here(), 'on.', 'the caret in the same word'); await press(p, 'Alt+ArrowUp'); equal((await now())[0].slice(0, 3), 'Two', 'nothing before the first chapter');
+    await press(p, 'Alt+ArrowDown', 'Alt+ArrowDown', 'Alt+ArrowDown'); equal((await now())[0], 'One.\n\n***\n\n> Three.\n\nTwo[^1]\nand on.' + N, 'down, past a break and a quotation'); await press(p, 'Alt+ArrowDown'); equal(await now(), ['One.\n\n***\n\n> Three.\n', 'Two[^1]\nand on.\n\n[^1]: Note.', texts['03']], 'on into an empty chapter'); equal(await here(), 'on.', 'and the caret');
+    await press(p, 'Alt+ArrowDown'); equal((await now()).slice(1), ['', 'Two[^2]\nand on.\n\nFour[^1].\n\n[^1]: Other.\n[^2]: Note.'], 'and into the one after it'); await press(p, 'Alt+ArrowDown', 'Alt+ArrowDown'); equal((await now())[2], 'Four[^1].\n\nTwo[^2]\nand on.\n\n[^1]: Other.\n[^2]: Note.', 'to the end, and no further');
+    equal(await undo(7), was, 'back, one undo each'); await p.evaluate(() => pick('Two', '***')); await press(p, 'Alt+ArrowUp'); equal((await now())[0], 'Two[^1]\nand on.\n\n***\n\nOne.\n\n> Three.' + N, 'all that is chosen'); equal((await here()).replace(/\s+/g, ' '), 'Two[^1] and on. ***', 'and chosen still'); equal(await undo(1), was, 'back');
+    await p.evaluate(() => at('Four')); await press(p, 'Alt+ArrowUp'); equal((await now()).slice(1), ['Four[^1].\n\n[^1]: Other.', ''], 'up into the chapter before'); await press(p, 'Alt+ArrowUp'); equal((await now())[0], texts['01'].trimEnd().replace('[^1]: Note.', 'Four[^2].\n\n[^1]: Note.\n[^2]: Other.'), 'over a part, to the end of that one'); equal(await undo(2), was, 'back');
+    // Chosen line by line with Shift and an arrow, the choice ends where the next paragraph begins: that one is not in it.
+    await p.evaluate(() => { const t = v.state.doc.toString(), a = t.indexOf('One.'); v.dispatch({ selection: { anchor: a, head: t.indexOf('Two[^1]') } }); }); await press(p, 'Alt+ArrowDown'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'only the one that is chosen'); equal(await undo(1), was, 'back');
+    await p.evaluate(() => { const t = v.state.doc.toString(); v.dispatch({ selection: { anchor: t.indexOf('One.') + 4, head: t.indexOf('and on.') } }); }); await press(p, 'Alt+ArrowUp', 'Alt+ArrowUp'); equal((await now())[0], 'Two[^1]\nand on.\n\nOne.\n\n***\n\n> Three.' + N, 'nor one it begins at the end of'); equal(await undo(1), was, 'back');
+  }),
+  t.runner.check('Ctrl B, a word, Ctrl B: the word is bold and you go on plain; the same with italics, and both together', async () => {
+    const b = 'Control+b', i = 'Control+i', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': 'One' } });
+    for (const [keys, is] of [[[' ', b, 'two', b, ' three.'], ' **two** three.'], [[' ', b, 'two ', b, 'three.'], ' **two** three.'], [[' ', i, 'two', i, ', three.'], ' *two*, three.'], [[' ', b, i, 'two', i, b, ' three.'], ' ***two*** three.'], [[' ', b, b, 'two.'], ' two.'], [[' ', b, 'two', b, b, ' and three', b, '.'], ' **two and three**.'], [[' ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], ' **two *three* four five**.'], [[' ', b, 'two ', i, 'three', b, ' four'], ' **two *three*** four']]) {
+      await p.evaluate(() => { const e = v.state.doc.length; v.dispatch({ changes: { from: v.state.doc.toString().indexOf('One') + 3, to: e } }); at('One', 3); }); for (const k of keys) await (k === b || k === i ? p.keyboard.press(k) : p.keyboard.type(k)); equal(await ch(p, 'c1'), 'One' + is, keys.join(' '));
+    }
+  }),
   t.runner.check('italics, quotes and dashes', async () => {
     const p = await open(); await p.evaluate(() => at('First', 2)); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('*First* paragraph'), 'the word'); await press(p, 'Control+i'); ok((await ch(p, 'c1')).startsWith('First paragraph'), 'and off');
     equal(await p.evaluate(() => { at('Third'); return document.querySelector('.ed-em')?.textContent; }), 'paragraph', 'signs hidden'); await p.evaluate(() => at('One')); await p.keyboard.type('"Don\'t--" '); ok((await ch(p, 'c4')).startsWith('“Don’t—” One'), 'curled: ' + await ch(p, 'c4'));
+  }),
+  t.runner.check('a list and a quotation stand as they print, and not a letter of them is changed', async () => {
+    const T = 'Before.\n\n- one\n- two\n  - three\n\nAfter.\n\nMore.\n\n1. first\n2. second\n\n# Name\n\n> quoted\n\nIn the year\n1986. Not a list.', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    const seen = () => p.evaluate(() => [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => [l.textContent, l.className.replace(/cm-line|cm-activeLine/g, '').trim()].join(' | ')));
+    await p.evaluate(() => at('Before.')); const was = await seen();
+    equal(was, ['Before. | ed-p', '• one | ed-li apart', '• two | ed-li', '  • three | ed-li deep1', 'After. | ed-p apart', 'More. | ed-p ind', '1. first | ed-li apart', '2. second | ed-li', 'Name | ed-h', 'quoted | ed-q apart', 'In the year | ed-p apart', '1986. Not a list. | ed-line'], 'each line');
+    await p.evaluate(() => at('two')); equal((await seen())[2], '- two | ed-li', 'the sign itself, where the caret is'); equal(await ch(p, 'c1'), T, 'the words');
+    await press(p, 'Backspace'); equal((await ch(p, 'c1')).slice(0, 19), 'Before.\n\n- one\ntwo\n', 'Backspace before its first letter takes the sign'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'and one undo gives it back');
+  }),
+  t.runner.check('a number a paragraph begins with is never taken by a key', async () => {
+    const T = 'When was it?\n\n1986. That was the year.\n\n+ 5 degrees.', p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } }), go = async (words, off, key) => { await p.evaluate(([w, o]) => at(w, o), [words, off]); await press(p, key); const now = await ch(p, 'c1'); await press(p, 'Control+z'); equal(await ch(p, 'c1'), T, 'one undo'); return now; };
+    equal(await go('1986', 0, 'Backspace'), 'When was it?1986. That was the year.\n\n+ 5 degrees.', 'Backspace before it'); equal(await go('it?', 3, 'Delete'), 'When was it?1986. That was the year.\n\n+ 5 degrees.', 'Delete above it');
+    equal(await go('year.', 5, 'Delete'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'nor a plus'); equal(await go('+ 5', 0, 'Backspace'), 'When was it?\n\n1986. That was the year.+ 5 degrees.', 'by either key');
+  }),
+  t.runner.check('the lines of an item stand under each other, with the caret there or not; what prints as no list shows as none', async () => {
+    const long = ' and so it goes on, over the edge of the page and on to a second line, and then perhaps to a third one as well', T = ['Top.', '- alpha' + long + '\n- beta' + long + '\n  - gamma' + long + '\n    - theta' + long + '\n      - iota' + long + '\n\t- kappa' + long + '\n    12. lambda' + long, '7. delta' + long + '\n12. zeta' + long + '\n   eta' + long, '1986. epsilon' + long, 'Low.'].join('\n\n'), p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': T } });
+    // where the words of the first line begin, and those of the lines under it
+    await p.evaluate(() => { document.getElementById('d').className = 'writing-page'; v.requestMeasure(); }); const lefts = (w) => p.evaluate((w) => { const n = document.createTreeWalker(document.querySelector('.cm-content'), 4); while (n.nextNode()) { const i = n.currentNode.data.indexOf(w); if (i < 0) continue; const r = document.createRange(); r.setStart(n.currentNode, i); r.setEnd(n.currentNode, n.currentNode.length); return [...new Set([...r.getClientRects()].filter((x) => x.width > 1).map((x) => Math.round(x.left)))]; } }, w);
+    for (const w of ['alpha', 'beta', 'gamma', 'theta', 'iota', 'kappa', 'lambda', 'delta', 'zeta', 'epsilon']) { await p.evaluate(() => at('Top.')); const off = await lefts(w); equal(off.length, 1, w + ' stands in one line with what is under it: ' + off); await p.evaluate((w) => at(w, 2), w); equal(await lefts(w), off, w + ' stays where it is when the caret comes'); }
+    const q = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }] }, texts: { '01': '- one\n  goes on\n  and on\nnot this\n\n- - -\n\n    - far in\n\nLow.' } });
+    equal(await q.evaluate(() => { at('Low.'); return [...document.querySelectorAll('.cm-line:not(.ed-hidden, .ed-opening)')].map((l) => l.textContent.trim() + ' | ' + l.className.match(/ed-\w+|in-li/g).join(' ')); }), ['• one | ed-li', 'goes on | ed-line in-li', 'and on | ed-line in-li', 'not this | ed-p', '- - - | ed-p', '- far in | ed-p', 'Low. | ed-p'], 'as they print');
   }),
   t.runner.check('the undo history outlives the editor', async () => {
     const p = await open(); await p.evaluate(() => at('One')); await p.keyboard.type('Kept. '); await press(p, 'Control+a', 'Delete');
