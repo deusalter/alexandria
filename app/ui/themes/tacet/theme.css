@@ -1052,6 +1052,13 @@ html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz"
 
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Your days: a staff runs across the sheet where days lie between, and bears their rests (silence.js). */
+html[data-theme=tacet] .db-day[data-silence] { position: relative; margin-bottom: var(--s-4); padding-bottom: calc(66 * var(--u)); }
+html[data-theme=tacet] .db-day[data-silence] + .db-month { margin-top: var(--s-5); }
+.t-silence { position: absolute; left: 0; bottom: calc(8 * var(--u)); width: 100%; height: calc(33 * var(--u)); grid-column: 1 / -1; pointer-events: none; }
+.t-silence.of { grid-column: -2 / -1; }
+.t-silence .line { fill: var(--rule); } .t-silence .rest { fill: var(--ink); }
+
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
 

@@ -10,6 +10,18 @@ function svg(tag, attrs, parent) {
   return e;
 }
 
+const drawn = []; // what is added to a place once it is there: each looks whether it is its own
+
+// The daybook: the days between two days that have something on them are rests. The room for them is there at once, and
+// silence.js draws them. Where the page does not go by date, as an agent may put it, there is no silence to show.
+const day = (iso) => Date.parse(iso + 'T00:00:00Z') / 864e5;
+drawn.push((main) => {
+  const rows = [...main.querySelectorAll('.nts.days .db:not(.marks) > .db-day')], steps = rows.slice(1).map((r, i) => day(r.dataset.date) - day(rows[i].dataset.date)), way = Math.sign(steps.find((s) => s) || 0);
+  if (!steps.every((s) => s === 0 || Math.sign(s) === way)) return;
+  const quiet = rows.filter((r, i) => Math.abs(steps[i]) > 1 && (r.dataset.silence = Math.abs(steps[i]) - 1));
+  if (quiet.length) import('./silence.js').then((m) => quiet.forEach((r) => m.silence(r)));
+});
+
 /** Where on the staff the years of an archive stand: its own years, in order, from the lowest line to the highest, so that
     every library has a line of its own. A manuscript is still being written, and stands above them all. */
 const yearOf = w => (String(w.id).startsWith('ms-') ? Infinity : Number.isFinite(w.year) ? w.year : null);
@@ -60,6 +72,7 @@ kit.registerTheme({
   swatch: { ground: '#DDE2E3', leaf: '#DDE2E3', ink: '#121419', accent: '#D23417', chips: ['#DDE2E3', '#121419', '#D23417'] },
   graph: 'murmuration',
   reading: 'In the Library every book is a note: higher the later it was written among the books you have, with your manuscripts at the top and a diamond for a book without a year; filled when you have read it, with a dot in it while you are reading, and with a swell under it for your notes. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
+  decorate(main, ctx) { for (const draw of drawn) draw(main, ctx); },
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
