@@ -23,7 +23,6 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { sameName } from '../notes/same-name.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -1031,7 +1030,7 @@ function isAfter(when, since) {
 function matchFormer(ref, archiveMap, { kept = false, at = null } = {}) {
   const [, kind, rel] = /^(note|note-folder):([^#]+)/i.exec(ref || '') || [];
   if (!rel || !archiveMap?.former?.size) return null;
-  const parts = sameName(rel).split('/');
+  const parts = rel.toLowerCase().split('/');
   const ways = [`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : [])];
   for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
   const means = (its) => its && (!its.here || (kept && !isAfter(at, its.at)));

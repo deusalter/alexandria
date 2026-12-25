@@ -131,10 +131,11 @@ export async function formerNames(archiveDir) {
   };
 }
 
-/** The same by reference, for what was written down before: `Map('note:…' or 'note-folder:…' in small letters -> { here, at })`. */
+/** The same by reference, for what was written down before: `get('note:…' or 'note-folder:…')` is `{ here, at }`, however the name is written. */
 export async function formerRefs(archiveDir) {
   const { former, folders } = await formerNames(archiveDir);
-  return new Map([...former.map((x) => [low(NOTE + x.was), x]), ...folders.map((x) => [low(FOLDER + x.was), x])]);
+  const all = new Map([...former.map((x) => [low(NOTE + x.was), x]), ...folders.map((x) => [low(FOLDER + x.was), x])]);
+  return { size: all.size, get: (ref) => all.get(low(ref)) };
 }
 
 /** What a note holds. One that has the size and the time it had is not read again. */
