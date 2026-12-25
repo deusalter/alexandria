@@ -234,7 +234,7 @@ html[data-theme=legenda] .st-book.face:has(img) { background: var(--leaf); }
 .lg-head { inset: 0 0 auto; height: calc(9 * var(--u)); border-bottom: 1px solid var(--ink-soft); }
 /* However it is divided, 18 units of a spine are not for its title: stand.js counts on that. */
 html[data-theme=legenda] .st-spine { inset: calc(9 * var(--u) - 1px) 0 0; grid-template-rows: 100%; font-family: var(--f-text); font-weight: 500; }
-html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(7 * var(--u)) 0 calc(2 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
+html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
 html[data-theme=legenda] [data-mode=case] .st-spine { inset: calc(5 * var(--u) - 1px) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
 html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
 .lg-beast { position: absolute; inset: 36% calc(18 * var(--u)) 18%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }

@@ -24,6 +24,13 @@ await t.runner.check('pencil goes as far up a spine as you have read, also over 
   equal([got.new.hatch.high, got.new.wash], [0, null], 'not begun'); for (const id of ['begun', 'new', 'read']) ok(got[id].pen && got[id].head && got[id].label.wide >= 90, id + ': ' + JSON.stringify(got[id]));
 });
 await t.runner.check('a book you do not have yet is drawn in pen alone', async () => { const got = await shelf([book('offered', { offered: true }), book('mine')], 'mine'); equal([got.offered.pen, got.offered.hatch, got.offered.head, !!got.mine.head], [true, null, null, true], 'offered, and yours'); });
+await t.runner.check('a skin that cannot be made keeps no other waiting, and is made with the next shelf', async () => {
+  const [first, second, again] = await p.evaluate(async () => {
+    const { skin } = await import('/ui/themes/legenda/skins.js'), to = HTMLCanvasElement.prototype.toBlob, ask = (kind) => new Promise((r) => { skin(kind, ['--lg-tomato', '--lg-yolk'], 'a third light', () => r('made')); setTimeout(() => r('none'), 1500); });
+    HTMLCanvasElement.prototype.toBlob = function (give) { HTMLCanvasElement.prototype.toBlob = to; give(null); }; const both = await Promise.all([ask('chart'), ask('mem')]); return [...both, await ask('chart')];
+  });
+  equal([first, second, again], ['none', 'made', 'made'], 'the one that failed, the next, and the first again');
+});
 await t.runner.check('the lines in the picture of a manuscript stay on its sheet', async () => {
   for (const id of ['ms-the-pond-in-winter', 'ms-a', 'ms-the-salt-road', 'ms-zoe', 'ms-the-long-way-round']) {
     await shelf([book(id, { chapters: Array(9).fill({}) })], id); const out = await p.evaluate(() => { const s = document.querySelector('#try .lg-beast svg'), sheet = [...s.querySelectorAll('rect')].at(-1).getBBox(), bars = [...s.querySelectorAll('line')].map((x) => x.getBBox()); return [bars.length, bars.filter((b) => b.x < sheet.x || b.x + b.width > sheet.x + sheet.width || b.y > sheet.y + sheet.height).length]; });
