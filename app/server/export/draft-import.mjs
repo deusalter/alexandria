@@ -12,6 +12,9 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
+import { keepPictures } from '../manuscripts/pictures.mjs';
+import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
+import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -252,7 +255,7 @@ function trimBlankEdgeLines(text) {
 }
 
 function extractFirstWords(text, maxWords = 18) {
-  const cleaned = String(text || '')
+  const cleaned = captioned(String(text || ''))
     .replace(/^\s*#{1,6}\s+/gm, '')
     .replace(/^\s*>\s?/gm, '')
     .replace(/\s+/g, ' ')
@@ -528,11 +531,14 @@ function openSafeZip(buffer) {
     return readEntryBuffer(entry).toString('utf8');
   }
 
+  const readEntryBytes = (targetPath) => { const entry = getEntry(targetPath); return entry && readEntryBuffer(entry); };
+
   return {
     entries,
     entryMap,
     getEntry,
     readEntryBuffer,
+    readEntryBytes,
     readEntryText,
   };
 }
@@ -767,7 +773,7 @@ function finalizeChapters(rawChapters, fallbackTitle) {
       title,
       part,
       text,
-      words: wordCount(text),
+      words: wordCount(captioned(text)),
     };
     if (ch.summary) {
       entry.summary = String(ch.summary).trim();
@@ -781,7 +787,31 @@ function finalizeChapters(rawChapters, fallbackTitle) {
 // Word (.docx) parser
 // ---------------------------------------------------------------------------
 
-const IMAGE_TAG_NAMES = new Set(['blip', 'imagedata', 'pic']);
+/** The pictures in a drawing, one after the other: which file of the document each is (none: a chart), what is cut off its sides, and how it was turned. */
+function drawnPictures(nodes, out = [], above = { mirror: false, turn: 0 }) {
+  const rect = findChild(nodes, 'srcRect');
+  const cutBy = (parts) => (parts.some((x) => x > 0.002) && parts[0] + parts[2] < 1 && parts[1] + parts[3] < 1 ? parts : null);
+  const frame = findChild(nodeChildren(findChild(nodes, 'spPr')), 'xfrm');
+  const flips = (side) => /^(?:1|true|on)$/.test(getAttr(frame, side) || '');
+  // Upside down is left for right, and then half a turn.
+  const quarters = Math.round((Number(getAttr(frame, 'rot')) || 0) / 5400000) + (flips('flipV') ? 2 : 0);
+  const lies = frame ? { mirror: flips('flipH') !== flips('flipV'), turn: ((quarters % 4) + 4) % 4 } : above;
+  for (const node of nodes) {
+    const lname = localName(nodeTag(node) || '');
+    const kids = nodeChildren(node);
+    if (lname === 'blip') {
+      out.push({ type: 'picture', id: getAttr(node, 'embed'), cut: cutBy(['l', 't', 'r', 'b'].map((side) => Math.max(0, Number(getAttr(rect, side)) || 0) / 100000)), ...lies });
+    } else if (lname === 'imagedata') {
+      const share = (s = '') => Math.max(0, parseFloat(s) || 0) / (/f$/.test(s) ? 65536 : /%$/.test(s) ? 100 : 1);
+      out.push({ type: 'picture', id: getAttr(node, 'id') || getAttr(node, 'relid'), cut: cutBy(['cropleft', 'croptop', 'cropright', 'cropbottom'].map((side) => share(getAttr(node, side)))), ...lies });
+    } else if (lname === 'chart' || lname === 'relIds') {
+      out.push({ type: 'picture', id: null });
+    } else if (lname !== 'txbxContent' && lname !== 'Fallback') {
+      drawnPictures(kids, out, lies);
+    }
+  }
+  return out;
+}
 
 function parseXmlFlag(el) {
   if (!el) return null;
@@ -995,6 +1025,8 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
   if (rPr) {
     const rPrKids = nodeChildren(rPr);
     const rStyleEl = findChild(rPrKids, 'rStyle');
+    // The comma the app's own Word file sets between two note marks is not part of what was written.
+    if (getAttr(rStyleEl, 'val') === 'NoteComma' && collectPlainText(children) === ',') return [];
     if (rStyleEl) {
       const charStyle = styles.get(getAttr(rStyleEl, 'val') || '');
       if (charStyle) {
@@ -1051,31 +1083,19 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
       // Reference marker inside footnotes.xml / endnotes.xml itself — skipped.
     } else if (lname === 'commentReference') {
       if (sideEffects) addWarning(sideEffects.warnings, 'Document comments were not imported.');
-    } else if (lname === 'drawing' || lname === 'pict' || lname === 'object') {
-      const subNodes = nodeChildren(child);
-      const txbxNodes = findDescendants(subNodes, 'txbxContent');
-      if (txbxNodes.length > 0 && sideEffects) {
-        for (const txbx of txbxNodes) {
-          sideEffects.textBoxNodes.push(txbx);
-        }
+    } else if (lname === 'drawing' || lname === 'pict' || lname === 'object' || lname === 'AlternateContent') {
+      const kids = nodeChildren(child);
+      const inside = nodeChildren(lname === 'AlternateContent' ? findChild(kids, 'Choice') || findChild(kids, 'Fallback') : child);
+      const boxes = findDescendants(inside, 'txbxContent');
+      let pictures = drawnPictures(inside);
+      // What only a newer Word can draw brings a picture of itself for the others.
+      const instead = boxes.length || pictures.some((x) => x.id) ? [] : drawnPictures(nodeChildren(findChild(kids, 'Fallback')));
+      if (instead.length) pictures = instead;
+      if (boxes.length && sideEffects) {
+        sideEffects.textBoxNodes.push(...boxes);
         addWarning(sideEffects.warnings, 'Text box content was extracted as plain paragraphs.');
-      } else if (sideEffects && hasDescendant(subNodes, IMAGE_TAG_NAMES)) {
-        addWarning(sideEffects.warnings, 'Embedded images were not imported.');
       }
-    } else if (lname === 'AlternateContent') {
-      const altKids = nodeChildren(child);
-      const choice = findChild(altKids, 'Choice') || findChild(altKids, 'Fallback');
-      if (choice) {
-        const txbxNodes = findDescendants(nodeChildren(choice), 'txbxContent');
-        if (txbxNodes.length > 0 && sideEffects) {
-          for (const txbx of txbxNodes) {
-            sideEffects.textBoxNodes.push(txbx);
-          }
-          addWarning(sideEffects.warnings, 'Text box content was extracted as plain paragraphs.');
-        } else if (sideEffects && hasDescendant(nodeChildren(choice), IMAGE_TAG_NAMES)) {
-          addWarning(sideEffects.warnings, 'Embedded images were not imported.');
-        }
-      }
+      tokens.push(...pictures);
     } else if (lname === 'sym') {
       const ch = getAttr(child, 'char');
       if (ch && /^[0-9a-f]+$/i.test(ch)) {
@@ -1124,8 +1144,10 @@ function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects)
         const url = rel ? rel.target : '';
         const linkChildren = [];
         walk(nodeChildren(node), linkChildren);
-        if (linkChildren.length) {
-          target.push({ type: 'link', url, children: linkChildren });
+        const said = linkChildren.filter((t) => t.type !== 'picture');
+        target.push(...linkChildren.filter((t) => t.type === 'picture'));
+        if (said.length) {
+          target.push({ type: 'link', url, children: said });
         }
       } else if (lname === 'oMath' || lname === 'oMathPara') {
         const text = equationText(asElement(node));
@@ -1242,8 +1264,13 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
   let trailingPageBreak = false;
   let sawContent = false;
   const tokens = [];
+  const pictures = []; // a chapter names a picture on a line of its own: before the words of this paragraph, or after
 
   for (const tok of rawTokens) {
+    if (tok.type === 'picture') {
+      pictures.push({ ...tok, after: sawContent, newPage: leadingPageBreak });
+      continue;
+    }
     if (tok.type === 'pageBreak') {
       if (!sawContent) {
         leadingPageBreak = true;
@@ -1279,11 +1306,15 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     isAllBold,
     leadingPageBreak,
     trailingPageBreak,
+    isCaption: /^caption$/i.test(style?.name || styleId),
     tokens,
     plainText,
+    pictures,
     textBoxNodes: sideEffects.textBoxNodes,
   };
 }
+
+const NOTE_PICTURES = 'Pictures in the notes were left out.';
 
 function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap, warnings) {
   const xml = zip.readEntryText(partPath);
@@ -1308,6 +1339,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
         const found = [];
         collectDocxBodyParagraphs([node], styles, numbering, noteRels, found, null);
         for (const x of found) {
+          if (x.pictures.length) addWarning(warnings, NOTE_PICTURES);
           const rendered = x.table ? tableMarkdown(x, null).replace(/\n/g, '\n    ') : renderInlineTokens(x.tokens, null, { escapeInline: true }).trim();
           if (rendered) paras.push(rendered);
         }
@@ -1315,6 +1347,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
       }
       if (kind !== 'p') continue;
       const p = parseDocxParagraph(node, styles, numbering, noteRels, null);
+      if (p.pictures.length) addWarning(warnings, NOTE_PICTURES);
       const rendered = renderInlineTokens(p.tokens, null, { escapeInline: true }).trim();
       if (rendered) paras.push(rendered);
     }
@@ -1366,7 +1399,7 @@ function tableMarkdown({ table, sides }, footnoteHandler) {
 
 /** A Word table with two columns or more, every cell in its place. Null for one that only holds a layout. */
 function readDocxTable(node, styles, numbering, rels, warnings) {
-  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [], said = [];
+  const space = (text) => ({ type: 'text', text, bold: false, italic: false, strike: false }), rows = [], sides = [], said = [], pictures = [];
   for (const tr of partsOf(node, 'tr')) {
     const before = findChild(nodeChildren(findChild(nodeChildren(tr), 'trPr')), 'gridBefore'), cells = Array.from({ length: Math.min(62, Number(getAttr(before, 'val')) || 0) }, () => []);
     for (const tc of partsOf(tr, 'tc')) {
@@ -1375,6 +1408,7 @@ function readDocxTable(node, styles, numbering, rels, warnings) {
       collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, paras, said);
       for (const p of paras) {
         if (p.headingLevel !== null || p.listInfo || p.leadingPageBreak || p.trailingPageBreak) return null;
+        pictures.push(...p.pictures.map((x) => ({ ...x, after: true })));
         if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) continue;
         if (tokens.length) tokens.push(space(' '));
         tokens.push(...p.tokens);
@@ -1393,17 +1427,28 @@ function readDocxTable(node, styles, numbering, rels, warnings) {
   const tokens = rows.flatMap((r, i) => [...(i ? [{ type: 'br' }] : []), ...r.filter((c) => c.length).flatMap((c, k) => [...(k ? [space(' | ')] : []), ...c])]);
   return {
     styleId: '', headingLevel: null, isTitle: false, isSubtitle: false, isSceneBreak: false, isQuote: false, listInfo: null, jc: null, isAllBold: false,
-    leadingPageBreak: false, trailingPageBreak: false, tokens, plainText: tokensPlainText(tokens).trim(), textBoxNodes: [], table: rows, sides,
+    leadingPageBreak: false, trailingPageBreak: false, tokens, plainText: tokensPlainText(tokens).trim(), pictures, textBoxNodes: [], table: rows, sides,
   };
 }
 
 function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warnings) {
+  // Word sets a table's caption above it.
+  const ofTable = (node, p) => {
+    const next = bodyNodes.slice(bodyNodes.indexOf(node) + 1).find((n) => /^(?:p|tbl|sdt)$/.test(localName(nodeTag(n) || '')));
+    return Boolean(next) && localName(nodeTag(next)) === 'tbl' && /^tab(?:le|\.|elle|leau|la|ella|ela|el)?\b/i.test(p.plainText);
+  };
   for (const node of bodyNodes) {
     const tag = nodeTag(node);
     if (!tag) continue;
     const lname = localName(tag);
     if (lname === 'p') {
       const p = parseDocxParagraph(node, styles, numbering, rels, warnings);
+      const over = out.at(-1);
+      if (p.isCaption && over?.pictures.length && !over.plainText && !over.pictures.at(-1).caption && !collectTokenFootnoteIds(p.tokens).length && !ofTable(node, p)) {
+        // What Word sets under a picture is that picture's caption, and stands nowhere else.
+        over.pictures.at(-1).caption = p.tokens;
+        Object.assign(p, { tokens: [], plainText: '' });
+      }
       out.push(p);
       if (p.textBoxNodes && p.textBoxNodes.length > 0) {
         for (const txbx of p.textBoxNodes) {
@@ -1421,11 +1466,13 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
       let addedRow = false;
       for (const tr of partsOf(node, 'tr')) {
         const cellTokenGroups = [];
+        const pictures = [];
         for (const tc of partsOf(tr, 'tc')) {
           const cellParas = [];
           collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, cellParas, warnings);
           const mergedCellTokens = [];
           for (const cp of cellParas) {
+            pictures.push(...cp.pictures.map((x) => ({ ...x, after: true })));
             const hasCellContent = Boolean(cp.plainText || cp.tokens.some((t) => t.type === 'footnote'));
             if (!hasCellContent) continue;
             if (mergedCellTokens.length > 0) {
@@ -1437,8 +1484,8 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
             cellTokenGroups.push(mergedCellTokens);
           }
         }
-        if (cellTokenGroups.length > 0) {
-          addedRow = true;
+        if (cellTokenGroups.length > 0 || pictures.length > 0) {
+          addedRow ||= cellTokenGroups.length > 0;
           const rowTokens = [];
           for (let ci = 0; ci < cellTokenGroups.length; ci++) {
             if (ci > 0) {
@@ -1460,6 +1507,7 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
             trailingPageBreak: false,
             tokens: rowTokens,
             plainText: tokensPlainText(rowTokens).trim(),
+            pictures,
             textBoxNodes: [],
           });
         }
@@ -1509,9 +1557,16 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   }
 
   const chunks = [];
+  let counters = new Map();
   let i = 0;
   while (i < paras.length) {
     const p = paras[i];
+    if (p.picture) {
+      chunks.push(p.picture);
+      i++;
+      continue;
+    }
+    if (!p.listInfo) counters = new Map(); // a picture between two steps of a list does not begin it again
     if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) {
       i++;
       continue;
@@ -1519,7 +1574,6 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.listInfo) {
       const listLines = [];
-      const counters = new Map();
       while (i < paras.length && paras[i].listInfo) {
         const item = paras[i];
         const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
@@ -1582,10 +1636,11 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
         chunks.push(suffix);
       } else {
         let targetIdx = chunks.findIndex(
-          (c) => !isSceneBreakText(c) && !/^\s*(?:`{3,}|~{3,})/.test(c) && !/^<!--[\s\S]*-->$/.test(c.trim())
+          (c) => !isSceneBreakText(c) && !pictureIn(c) && !/^\s*(?:`{3,}|~{3,})/.test(c) && !/^<!--[\s\S]*-->$/.test(c.trim())
         );
         if (targetIdx < 0) targetIdx = 0;
-        chunks[targetIdx] = `${chunks[targetIdx].replace(/[ \t]+$/, '')}${suffix}`;
+        if (pictureIn(chunks[targetIdx])) chunks.push(suffix);
+        else chunks[targetIdx] = `${chunks[targetIdx].replace(/[ \t]+$/, '')}${suffix}`;
       }
       addWarning(
         warnings,
@@ -1674,6 +1729,8 @@ function findPartH1IndicesInDocx(bodyParas) {
   return partIndices;
 }
 
+const leftOutPictures = (n) => (n === 1 ? 'A picture could not be brought in.' : `${n} pictures could not be brought in.`);
+
 function parseDocxBuffer(buffer, filename, options = {}) {
   const warnings = [];
   const zip = openSafeZip(buffer);
@@ -1699,6 +1756,20 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const docRels = parseDocxRels(zip, 'word/_rels/document.xml.rels');
   const notesMap = parseDocxNotes(zip, styles, numbering, warnings);
 
+  // Where a picture stands in the document is read here, and which file of the zip it is.
+  const found = picturesFrom(zip.readEntryBytes);
+  let leftOut = 0;
+  const stand = ({ id, cut, mirror, turn, caption, newPage }) => {
+    const rel = docRels.get(id);
+    const name = rel && !/^external$/i.test(rel.targetMode) ? found.take(path.posix.resolve('/word', rel.target).slice(1), { cut, mirror, turn }) : null;
+    if (!name) leftOut += 1;
+    const said = caption ? renderInlineTokens(caption, null, { escapeInline: true }).replace(/\s+/g, ' ').trim() : '';
+    const line = (words) => `![${words}](${FOLDER}${name})`;
+    // Its caption stands under it as words where the picture cannot come, or could not be read again as a caption.
+    const picture = !name ? escapeMarkdownBlockStart(said) : pictureIn(line(said))?.caption === said ? line(said) : `${line('')}\n\n${escapeMarkdownBlockStart(said)}`;
+    return picture ? [{ picture, newPage, listInfo: null }] : [];
+  };
+
   readNoteCrossReferences(nodeChildren(bodyEl));
   const allParas = [];
   collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
@@ -1706,12 +1777,16 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   // Propagate trailing page breaks, and section ends, onto the next non-empty paragraph.
   let pendingBreak = false;
   let pendingSection = false;
+  let waiting = []; // pictures: they wait for the next words, so that chapters are found by the words alone
   const paras = [];
   for (const p of allParas) {
     if (pendingSection) p.newSection = true;
     pendingSection = Boolean(p.endsSection);
     const hasContent = Boolean(p.plainText || p.tokens.some((t) => t.type === 'footnote'));
+    const own = p.pictures.filter((x) => hasContent && !x.after).flatMap((x) => stand({ ...x, newPage: true }));
+    const loose = p.pictures.filter((x) => !hasContent || x.after).flatMap((x) => stand({ ...x, newPage: !hasContent && (x.newPage || pendingBreak) }));
     if (!hasContent) {
+      waiting.push(...loose);
       if (p.leadingPageBreak || p.trailingPageBreak) pendingBreak = true;
       pendingSection ||= Boolean(p.newSection);
       continue;
@@ -1723,8 +1798,12 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     if (p.trailingPageBreak) {
       pendingBreak = true;
     }
+    p.above = [...waiting, ...own];
+    waiting = loose;
     paras.push(p);
   }
+  if (leftOut) addWarning(warnings, leftOutPictures(leftOut));
+  const everything = [...paras];
 
   let title = coreProps.title || '';
   let subtitle = coreProps.subtitle || '';
@@ -1795,11 +1874,19 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   }
 
   const bodyParas = paras.slice(bodyStart);
+  // The pictures of a title page, or of a closing line, that is not kept go on to the words after it.
+  const stays = new Set(bodyParas);
+  let carried = [];
+  for (const p of everything) {
+    carried.push(...p.above);
+    if (stays.has(p)) { p.above = carried; carried = []; }
+  }
+  const last = [...carried, ...waiting];
   const finalTitle = (typeof options.title === 'string' && options.title.trim()) || title || titleFromFilename(filename);
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
-    const text = leadingTitleFns.length ? renderDocxChapterBlocks([], notesMap, leadingTitleFns, warnings) : '';
+    const text = leadingTitleFns.length || last.length ? renderDocxChapterBlocks(last, notesMap, leadingTitleFns, warnings) : '';
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
@@ -1813,15 +1900,16 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           title: finalTitle,
           part: 1,
           text,
-          words: wordCount(text),
+          words: wordCount(captioned(text)),
         },
       ],
+      pictures: found.all,
       warnings,
     };
   }
 
   if (splitMode === 'none') {
-    const text = renderDocxChapterBlocks(bodyParas, notesMap, leadingTitleFns, warnings);
+    const text = renderDocxChapterBlocks([...bodyParas.flatMap((p) => [...p.above, p]), ...last], notesMap, leadingTitleFns, warnings);
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
@@ -1830,6 +1918,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text }], finalTitle),
+      pictures: found.all,
       warnings,
     };
   }
@@ -1889,6 +1978,15 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   let currentHeadingFns = [...leadingTitleFns];
   let pendingPartFns = [];
   let hasSplit = false;
+  let ahead = []; // pictures that stand before the first words of the chapter to come
+
+  /** A picture above a heading ends the chapter before it, unless a new page began between the two. */
+  function putAbove(p) {
+    const opens = p.above.findIndex((x) => x.newPage);
+    const before = currentTitle === null && currentParas.length === 0 ? 0 : opens < 0 ? p.above.length : opens;
+    currentParas.push(...p.above.slice(0, before));
+    ahead.push(...p.above.slice(before));
+  }
 
   function flushCurrentChapter(defaultTitle = 'Opening') {
     if (currentTitle !== null || currentParas.length > 0) {
@@ -1904,11 +2002,15 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   }
 
   for (let i = 0; i < bodyParas.length; i++) {
-    if (i === bookTitleParaIdx) continue;
     const p = bodyParas[i];
+    if (i === bookTitleParaIdx) {
+      ahead.push(...p.above);
+      continue;
+    }
 
     // Heading 1 Part header with Heading 2 chapters beneath it (works alongside Prologue / Epilogue H1s).
     if (partH1Indices.has(i)) {
+      putAbove(p);
       flushCurrentChapter('Opening');
       const partNum = parts.length + 1;
       parts.push({ n: partNum, title: p.plainText });
@@ -1920,6 +2022,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     }
 
     if (isSplitHeading(p, i, inPartWithH2)) {
+      putAbove(p);
       const nextIsSplit = bodyParas
         .slice(i + 1)
         .some((q, off) => partH1Indices.has(i + 1 + off) || isSplitHeading(q, i + 1 + off, inPartWithH2));
@@ -1942,6 +2045,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
         inPartWithH2 = false;
       }
       currentTitle = p.plainText;
+      currentParas.push(...ahead.splice(0));
       currentHeadingFns = [...currentHeadingFns, ...pendingPartFns, ...collectTokenFootnoteIds(p.tokens)];
       pendingPartFns = [];
       hasSplit = true;
@@ -1952,8 +2056,9 @@ function parseDocxBuffer(buffer, filename, options = {}) {
       currentHeadingFns.push(...pendingPartFns);
       pendingPartFns = [];
     }
-    currentParas.push(p);
+    currentParas.push(...ahead.splice(0), ...p.above, p);
   }
+  currentParas.push(...ahead, ...last);
 
   if (pendingPartFns.length > 0) {
     currentHeadingFns.push(...pendingPartFns);
@@ -1981,6 +2086,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, effectiveFinalTitle),
+    pictures: found.all,
     warnings,
   };
 }
@@ -3658,10 +3764,15 @@ function stripLeadingMatchingH1(text, title) {
   return normalized;
 }
 
+/** A path as a text writes it, with its spaces and letters as they are. */
+function plainPath(s) {
+  try { return decodeURIComponent(s.trim()); } catch { return s.trim(); }
+}
+
 function parseMarkdownZip(zip, filename, options = {}) {
   const warnings = [];
   const mdEntries = [];
-  let hasImageEntries = false;
+  let images = 0;
   for (const entry of zip.entries) {
     if (entry.isDirectory) continue;
     const norm = normalizeZipEntryPath(entry.entryName);
@@ -3669,13 +3780,36 @@ function parseMarkdownZip(zip, filename, options = {}) {
     if (/\.(?:md|markdown)$/i.test(norm)) {
       mdEntries.push({ norm, base: path.posix.basename(norm) });
     } else if (/\.(?:png|jpe?g|gif|webp|svg)$/i.test(norm)) {
-      hasImageEntries = true;
+      images += 1;
     }
   }
   if (mdEntries.length === 0) return null;
-  if (hasImageEntries) {
-    addWarning(warnings, 'Pictures inside the zip were not imported; add them again in the Studio.');
-  }
+  // A picture on a line of its own comes along, when its file lies in the zip. An example of code is left as it is.
+  const eachPicture = (text, from, put) => {
+    let fence = '';
+    return text.split('\n').map((line) => {
+      const [, mark, more] = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line) || [];
+      if (fence) {
+        if (mark?.startsWith(fence) && !more.trim()) fence = '';
+        return line;
+      }
+      if (mark) { fence = mark; return line; }
+      const m = /^\s{0,3}!\[(.*)\]\(<?([^()<>]+?)>?(?:\s+(?:"[^"]*"|'[^']*'))?\)\s*$/.exec(line);
+      if (!m || /^(?:[a-z][a-z\d+.-]*:|[/\\#])/i.test(m[2])) return line;
+      const where = path.posix.join(path.posix.dirname(from), plainPath(m[2]));
+      return put(line, where.startsWith('..') ? '' : where, m[1]) ?? line;
+    }).join('\n');
+  };
+  const missing = new Set(); // what a text names in vain keeps its name, or it would show another picture
+  const found = picturesFrom(zip.readEntryBytes, missing);
+  const withPictures = (all) => {
+    for (const { text, from } of all) eachPicture(text, from, (line, where) => { const p = pictureIn(line); if (p && !(where && zip.getEntry(where))) missing.add(p.name); });
+    return all.map(({ text, from }) => eachPicture(text, from, (_line, where, said) => {
+      const name = where && found.take(where), put = name && `![${said}](${FOLDER}${name})`;
+      return put && pictureIn(put) ? put : null;
+    }));
+  };
+  const told = () => { if (images > found.all.size) addWarning(warnings, leftOutPictures(images - found.all.size)); return { pictures: found.all }; };
 
   // Prefer README.md at the shallowest depth as the manifest of a by-chapter Markdown export.
   const readmeEntry = mdEntries
@@ -3735,8 +3869,9 @@ function parseMarkdownZip(zip, filename, options = {}) {
   // Single-file Markdown zip (e.g. single Markdown export bundled with pictures)
   const nonReadmeMds = mdEntries.filter((e) => e.norm !== readmeEntry?.norm);
   if (readmeChapterOrder.length === 0 && nonReadmeMds.length === 1) {
-    const raw = decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings);
-    return parseMarkdownDraft(raw, nonReadmeMds[0].base || filename, options, warnings);
+    const raw = normalizeNewlines(decodeTextBuffer(zip.readEntryBuffer(zip.getEntry(nonReadmeMds[0].norm)), warnings));
+    const [text] = withPictures([{ text: raw, from: nonReadmeMds[0].norm }]);
+    return { ...parseMarkdownDraft(text, nonReadmeMds[0].base || filename, options, warnings), ...told() };
   }
 
   let chapterSpecs = [...readmeChapterOrder];
@@ -3781,8 +3916,10 @@ function parseMarkdownZip(zip, filename, options = {}) {
       title: chTitle || titleFromFilename(path.posix.basename(spec.path)),
       part,
       text: chBody,
+      from: spec.path,
     });
   }
+  withPictures(rawChapters).forEach((text, i) => { rawChapters[i].text = text; });
 
   if (rawChapters.length === 0) {
     throw httpError(400, 'Zip archive contains no Markdown chapters.');
@@ -3819,6 +3956,7 @@ function parseMarkdownZip(zip, filename, options = {}) {
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, title),
+    ...told(),
     warnings,
   };
 }
@@ -3985,13 +4123,19 @@ function buildPreviewResult(parsed) {
       text: ch.text,
       ...(ch.summary ? { summary: ch.summary } : {}),
     })),
+    ...(parsed.pictures?.size ? { pictures: toldOf(parsed.pictures) } : {}),
     warnings: Array.isArray(parsed.warnings) ? [...parsed.warnings] : [],
   };
 }
 
-export async function previewDraftBuffer(buffer, filename, options = {}) {
+/** The preview of a draft, and the pictures in it. */
+export async function previewDraftWithPictures(buffer, filename, options = {}) {
   const parsed = await parseDraftBuffer(buffer, filename, options);
-  return buildPreviewResult(parsed);
+  return { preview: buildPreviewResult(parsed), pictures: parsed.pictures || new Map() };
+}
+
+export async function previewDraftBuffer(buffer, filename, options = {}) {
+  return (await previewDraftWithPictures(buffer, filename, options)).preview;
 }
 
 export async function previewDraftPath(filePath, options = {}) {
@@ -4065,7 +4209,9 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
       })
     : [];
 
+  const pictures = wanted(parsed.chapters, parsed.pictures);
   const { msId, msDir } = await allocateManuscriptDir(archiveDir, title);
+  await keepPictures(msDir, pictures);
   const today = todayIso();
   const chapterMetaList = [];
   const chapters = [];
@@ -4078,7 +4224,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');
-    const chWords = wordCount(chText);
+    const chWords = wordCount(captioned(chText));
     const chPart = Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1;
 
     // Preserve the person's prose verbatim, atomically.
@@ -4129,7 +4275,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
   return { manuscript, chapters };
 }
 
-export async function commitDraftSplit(archiveDir, split) {
+export async function commitDraftSplit(archiveDir, split, pictures = null) {
   if (!split || typeof split !== 'object' || Array.isArray(split)) {
     throw httpError(400, 'Draft split must be an object.');
   }
@@ -4178,6 +4324,7 @@ export async function commitDraftSplit(archiveDir, split) {
       kind: normalizeKind(split.kind),
       parts: normalizedParts,
       chapters: normalizedChapters,
+      pictures,
     },
     { premise: split.premise }
   );

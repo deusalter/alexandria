@@ -43,14 +43,6 @@ try {
       await close();
     }),
 
-    runner.check('What you answer to a claim is not lost when it cannot be kept', async () => {
-      const { page, go, on, button, close } = await open('#agent-memory/claude/am-1', '.claim .th-acts'), box = page.locator('.cm-slip textarea');
-      const now = await refuse(page, '**/reply'); await button('.claim', 'Not so').click(); await page.keyboard.type('Only in winter.'); await page.keyboard.press('Enter'); await page.waitForSelector('.cl-reply:not([hidden])'); now();
-      await box.waitFor(); equal(await box.inputValue(), 'Only in winter.', 'the words');
-      ok(await page.evaluate(() => Math.min(...[...document.querySelectorAll('.claim svg path')].map((p) => p.getBoundingClientRect().left)) > document.querySelector('.cm-side.l .ev-words').getBoundingClientRect().right), 'the thread goes round the words'); await box.fill('Only in deep winter.'); await go('#library', '.lib-lead'); await go('#agent-memory/claude/am-1', '.cm-slip textarea'); equal(await box.inputValue(), 'Only in deep winter.', 'the words you changed'); await page.unroute('**/reply'); await box.press('Enter'); await page.waitForFunction(() => document.querySelector('.cl-reply:not([hidden])')?.textContent === 'Only in deep winter.' && !document.querySelector('.cm-slip textarea'));
-      ok((await on()) !== 'body', 'the keyboard'); await close();
-    }),
-
     runner.check('[ and ] pressed quickly go as many steps, and a word typed into nothing still does nothing', async () => {
       const { page, close } = await open('#discovery/d-005', '.thought'), at = () => page.evaluate(() => location.hash); await page.waitForTimeout(800);
       const all = [await at()]; for (let i = 0; i < 3; i++) { await page.keyboard.press(']'); await page.waitForTimeout(60); all.push(await at()); }

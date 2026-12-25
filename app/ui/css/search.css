@@ -8,6 +8,7 @@
 .fi-field .word[hidden] { display: none; }
 .fi-field input::placeholder { color: var(--ground-soft); opacity: 1; }
 .fi-chips { margin: 0 var(--edge); font-size: var(--t-3); line-height: var(--l-3); } .fi-chips > * { padding-top: var(--s-3); flex-wrap: wrap; }
+.fi-instead { display: flex; align-items: baseline; gap: var(--s-4); margin: 0; overflow-wrap: anywhere; }
 /* What you came for is a page, and the list stands beside it. */
 .fi-body { --page: calc((100vw - 2 * var(--edge) - var(--s-5)) * .64); display: grid; grid-template-columns: minmax(0, 1fr) var(--page); gap: var(--s-5); min-height: 0; padding: 0 var(--edge); }
 

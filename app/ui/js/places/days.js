@@ -36,7 +36,7 @@ export function mount(main, route, ctx) {
   const home = () => (away() ? '#days' : ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory');
   const there = () => (away() ? '#days' : open.openRoute || home());
   function name() {
-    if (all.domain === 'manuscript' || ofBook()) return named({ domain: all.domain, path: path || all.path })[0];
+    if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
     return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);

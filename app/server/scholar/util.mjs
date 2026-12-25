@@ -33,6 +33,9 @@ export function assertSafeId(value, label = 'id') {
   return value;
 }
 
+/** Whether a book says of its author only that nobody knows who it was. In print it then begins with its title. */
+export const isNameless = (author) => /^unknown(?: author)?$/i.test(String(author ?? '').trim());
+
 export function nowIso() {
   return new Date().toISOString();
 }

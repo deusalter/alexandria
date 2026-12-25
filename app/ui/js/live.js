@@ -10,7 +10,7 @@ import { state } from './state.js';
 
 // What the page holds. Remembered settings and the files of your notes folder are not part of it. The note and the
 // manuscript you have open follow their own files: they are told of every change at once ('elsewhere').
-const HELD = new Set(['work', 'text', 'annotation', 'manuscript', 'memory', 'agent-memory', 'summons', 'discovery']);
+const HELD = new Set(['work', 'text', 'annotation', 'manuscript', 'memory', 'summons', 'discovery']);
 const GATHER = 250; // one saving often touches several files
 
 let news = [];       // changes told of and not read yet
@@ -38,7 +38,7 @@ function inHand(where) {
 }
 /** Notes is open at your days, and not at a note or a folder. */
 const days = () => document.querySelector('#main .page.days');
-/** Shows what came. Discoveries and Agents' memory have seen to themselves when the archive was read, and the Reader
+/** Shows what came. Discoveries have seen to themselves when the archive was read, and the Reader
     changes only the marks that differ; the others are drawn again, with the keyboard where it was. */
 function show() {
   if (state.place?.follow) { state.place.follow(); return; }
