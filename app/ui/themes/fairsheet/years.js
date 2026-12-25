@@ -29,7 +29,7 @@ function draw(page, all, W, H, u) {
   const same = new Map(); for (const s of [...all].sort((p, q) => p.gaps - q.gaps)) {
     const nth = same.get(s.year) || 0; same.set(s.year, nth + 1); const x = reach(thick(at(s.year)), at(s.year)), y = at(s.year), r = (10 + 4.5 * nth) * u, open = Math.min(6, s.gaps);
     // Out to sea, and to either side of it, a bearing for each thing that is missing.
-    const arcs = []; let from = open ? 25 : 0; if (!open) arcs.push(`M${f(x + r)} ${f(y)}A${f(r)} ${f(r)} 0 1 1 ${f(x + r)} ${f(y - .01)}`);
+    const arcs = []; let from = open ? 25 : 0; if (!open) arcs.push(`M${f(x + r)} ${f(y)}a${f(r)} ${f(r)} 0 1 1 ${f(-2 * r)} 0a${f(r)} ${f(r)} 0 1 1 ${f(2 * r)} 0`);
     for (let i = 0; i < open; i++) { const to = from + 360 / open - 50, p = (d) => { const t = d * Math.PI / 180; return f(x + r * Math.cos(t)) + ' ' + f(y + r * Math.sin(t)); }; arcs.push(`M${p(from)}A${f(r)} ${f(r)} 0 ${to - from > 180 ? 1 : 0} 1 ${p(to)}`); from = to + 50; }
     const g = make('g', { class: 'light', 'data-year': s.year, 'data-gaps': s.gaps, 'data-y': f(y) }, make('circle', { class: 'glow', cx: f(x), cy: f(y), r: f(r) }), make('path', { class: 'ring', d: arcs.join('') }), make('circle', { class: 'lamp', cx: f(x), cy: f(y), r: f(2.6 * u) })); s.light = g; svg.append(g);
   }
