@@ -9,6 +9,7 @@ import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, propsEnd, section, sectionOf, sections, split, wordsIn } from './text.js';
 import { makeEditor } from './editor.js';
+import { CALL } from './setting.js';
 import { enter } from './keys.js';
 import { opened as begun } from './caret.js';
 import { openDraft } from './draft.js';
@@ -132,8 +133,14 @@ export function mount(host, route, ctx) {
   // ---- going somewhere ----
   // The opening of a chapter comes to the head of the page, with air above its name; a place inside one to its upper third.
   const air = () => Math.round(geo.line * 2.75);
+  // The first line of the text itself after a chapter's properties: past the empty lines and a remark that stands before it.
+  function wordsFrom(props, s) {
+    const doc = st().doc; let n = doc.lineAt(props).number + 1, remark = false;
+    for (; n < doc.lines && doc.line(n).to < s.end; n++) { const t = doc.line(n).text; if (CALL.test(t)) remark = true; else if (!t.trim()) remark = false; else if (!(remark && t.startsWith('>'))) break; }
+    return doc.line(Math.min(n, doc.lines)).from;
+  }
   function go(pos, { focus = true, to = pos, y } = {}) {
-    pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos ? propsEnd(st(), s) : 0; if (props && props < s.end) pos = to = props + 1;   // below the properties, which stay folded
+    pos = Math.min(pos, st().doc.length); const s = section(st(), indexAt(st(), pos)), opening = s && pos <= s.body, props = s && pos === s.body && to === pos ? propsEnd(st(), s) : 0; if (props && props < s.end) pos = to = wordsFrom(props, s);   // to the words below the properties, which stay folded
     const a = { pos: opening ? s.pos : pos, how: { y: 'start', yMargin: y ?? (opening ? air() : geo.H * .3) } }; view.dispatch({ selection: { anchor: pos, head: Math.min(to, st().doc.length) }, effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); if (focus) view.focus(); }
   // Coming to the writing with Tab, the caret is where you see it.
   function sight() { if (dead || !shown()) return; const pos = st().selection.main.head, r = view.coordsAtPos(pos), box = page.getBoundingClientRect(); if (r && r.top >= box.top && r.bottom <= box.bottom) return; const a = { pos, how: { y: 'start', yMargin: geo.H * .42 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); }

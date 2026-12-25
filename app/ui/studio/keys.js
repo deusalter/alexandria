@@ -55,7 +55,8 @@ function nextItem(st, r) {
 
 export function enter({ state: st, dispatch }) {
   const r = st.selection.main, { here, lead } = around(st, r.from), item = here.li && nextItem(st, r);
-  if (here.kind === 'props') { dispatch(st.update(st.replaceSelection('\n'), { userEvent: 'input', scrollIntoView: true })); return true; }   // another line of them if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
+  if (here.kind === 'props') { dispatch(st.update(st.replaceSelection('\n'), { userEvent: 'input', scrollIntoView: true })); return true; }   // another line of them
+  if (item) { dispatch(st.update({ ...item, userEvent: 'input', scrollIntoView: true })); return true; }
   if (here.e) {
     const s = section(st, indexAt(st, r.from)), l = st.field(places)[s.i + 1], { at, gap } = s.kind === 'chapter' ? opened(st, s) : { at: l ? l.pos + l.len : s.head };
     dispatch(st.update(gap ? { changes: { from: at, insert: gap }, ...caret(at), userEvent: 'input' } : caret(at))); return true;
@@ -96,6 +97,7 @@ function ahead({ state: st, dispatch }) {
 // Up into a name that nobody has given yet: what hides the mark before it would carry the caret over it, to the words above.
 const up = (more) => (view) => {
   const st = view.state, r = st.selection.main; if (!more && !r.empty) return false; const to = view.moveVertically(r, false), i = indexAt(st, r.head); let s = section(st, i); if (s && r.head <= s.head) s = section(st, i - 1);
+  const props = propsEnd(st, section(st, i)); if (!more && props && r.head > props && to.head <= props) { view.dispatch({ selection: EditorSelection.cursor(props), scrollIntoView: true, userEvent: 'select' }); return true; }   // into the properties from below: at their last line
   if (!s || s.name < s.head || to.head >= s.pos) return false;
   view.dispatch({ selection: more ? EditorSelection.range(r.anchor, s.name, to.goalColumn) : EditorSelection.cursor(s.name, 1, undefined, to.goalColumn), scrollIntoView: true, userEvent: 'select' }); return true;
 };

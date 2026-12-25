@@ -25,7 +25,7 @@ async function open(chapter = 1) {
 // The lines as they stand on the page, without the folded ones.
 const shown = (p) => p.evaluate(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].map((l) => l.textContent));
 const line = async (p, has) => (await shown(p)).find((x) => x.includes(has)) ?? '';
-const put = (p, words, off = 0) => p.evaluate(([words, off]) => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf(words) + off }, scrollIntoView: true }); v.focus(); }, [words, off]);
+const put = (p, words, off = 0) => p.evaluate(([words, off]) => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf(words) + off }, scrollIntoView: true, userEvent: 'select' }); v.focus(); }, [words, off]);
 const head = (p) => p.evaluate(() => AX.state.page.view.state.selection.main.head);
 const doc = (p) => p.evaluate(() => AX.state.page.view.state.doc.toString());
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -40,8 +40,8 @@ await check('a chapter reads like prose: one line for its properties, no bracket
   ok(all.includes('Before revising') && all.includes('Check Flood chronology twice.'), 'the callout without its sign: ' + JSON.stringify(all));
   ok(all.includes('Broken [[ here and [[]] there.'), 'what is no link stays as written: ' + JSON.stringify(all));
   ok(!all.some((x) => /type: chapter|\[!note\]|---/.test(x)), 'nothing else of them: ' + JSON.stringify(all));
-  equal(await p.locator('.writing-page .ed-link').count(), 4, 'four links are marked');
-  ok((await head(p)) > PROPS.length - 3, 'the caret begins below the properties');
+  equal(await p.locator('.writing-page .ed-link').count(), 5, 'the links are marked');
+  ok((await head(p)) > (await doc(p)).indexOf('Ilse Varnham|'), 'the caret begins in the text, below the properties and the remark before it');
   equal(await p.locator('.read-foot .read-n').innerText(), '22 words', 'the words that are read');
   equal(a.files()['01'], ONE, 'the file is as it was');
 });
@@ -85,8 +85,8 @@ await check('the properties open when you walk or press into them, and are never
   ok((await shown(p)).includes('revised · Ilse Varnham') && !(await shown(p)).includes('status: revised'), 'folded again');
   await p.locator('.writing-page .ed-says').click();
   await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].some((l) => l.textContent === 'status: revised'));
-  await put(p, '> [!note]'); await p.keyboard.press('Backspace'); await p.waitForTimeout(1200);
-  equal(a.files()['01'], ONE, 'Backspace below them changes nothing');
+  await put(p, 'אמר'); await p.keyboard.press('Backspace'); await p.waitForTimeout(1200);
+  equal(a.files()['02'], DRAFT.chapters[1].text, 'Backspace below them changes nothing');
 });
 
 await check('properties that say nothing worth reading leave no line, and right to left reads the same', async () => {

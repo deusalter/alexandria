@@ -1,7 +1,7 @@
 // How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
 // line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is. So do
 // the brackets of a link, the sign of a callout and the properties above a chapter. Only the drawing: the text stays.
-import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect } from '../vendor/codemirror/state.js';
+import { Facet, RangeSet, RangeSetBuilder, RangeValue, StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, keymap, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
 import { places, indexAt, propsEnd, section } from './text.js';
@@ -161,9 +161,11 @@ const redraw = StateEffect.define();
 // o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, follow(target) opens what a link names, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
-  const draw = (view) => {
-    const st = view.state, sel = st.selection, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
-    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to)), others = st.facet(signs).flatMap((f) => f(st));
+  // sel: the selection the signs show for. live: whether a caret counts. It does once you put it somewhere yourself; where
+  // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
+  const draw = (view, sel, live) => {
+    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => (live || !r.empty) && r.from <= b && r.to >= a);
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to, sel.main.empty ? sel.main.head : -1)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
     let fold = null, call = null;                    // the properties of the chapter we are in, the callout we are in
@@ -179,7 +181,7 @@ export function setting(o = {}) {
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (kind === 'props') {
-        if (!fold || line.from > fold.end) { const s = section(st, indexAt(st, line.from)), end = propsEnd(st, s), open = !o.still && sel.ranges.some((r) => r.from <= end && r.to >= s.body); fold = { body: s.body, end, open, says: open ? '' : summaryOf(st.sliceDoc(s.body, end)) }; }
+        if (!fold || line.from > fold.end) { const s = section(st, indexAt(st, line.from)), end = propsEnd(st, s), open = touch(s.body, end); fold = { body: s.body, end, open, says: open ? '' : summaryOf(st.sliceDoc(s.body, end)) }; }
         if (!fold.open) { if (line.from === fold.body && fold.says) { cls.push('ed-fold'); deco.push(Decoration.replace({ widget: new Sign('ed-says', fold.says) }).range(line.from, line.to)); } else { cls.push('ed-hidden'); attributes['aria-hidden'] = 'true'; } }
       }
       let remark = null;                             // a callout, and whether this is its first line
@@ -218,16 +220,19 @@ export function setting(o = {}) {
   };
   const drawn = ViewPlugin.fromClass(class {
     constructor(view) {
-      Object.assign(this, draw(view)); this.down = this.waits = false; const page = view.dom.ownerDocument.defaultView;
+      this.sel = view.state.selection; this.live = this.yours = this.down = this.waits = false;
+      Object.assign(this, draw(view, this.sel, this.live)); const page = view.dom.ownerDocument.defaultView;
       this.up = () => { if (!this.down) return; this.down = false; if (this.waits) { this.waits = false; page.setTimeout(() => view.dom.isConnected && view.dispatch({ effects: redraw.of(null) })); } };
-      page.addEventListener('pointerup', this.up, true); page.addEventListener('pointercancel', this.up, true); page.addEventListener('dragend', this.up, true); page.addEventListener('blur', this.up); this.page = page;
+      for (const e of ['pointerup', 'pointercancel', 'dragend']) page.addEventListener(e, this.up, true); page.addEventListener('blur', this.up); this.page = page;
     }
     update(u) {
+      if (!(u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length))) return;
+      if (u.selectionSet) this.yours = u.transactions.some((t) => t.annotation(Transaction.userEvent) !== undefined);
       // While the button is down nothing opens or closes: what you press must not move away under the pointer.
-      if (this.down && u.selectionSet && !u.docChanged && !u.viewportChanged) { this.waits = true; return; }
-      if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length)) Object.assign(this, draw(u.view));
+      if (!this.down) { this.sel = u.state.selection; this.live = this.yours; } else { if (u.docChanged) this.sel = this.sel.map(u.changes); if (u.selectionSet) this.waits = true; }
+      Object.assign(this, draw(u.view, this.sel, this.live));
     }
-    destroy() { this.page.removeEventListener('pointerup', this.up, true); this.page.removeEventListener('pointercancel', this.up, true); this.page.removeEventListener('dragend', this.up, true); this.page.removeEventListener('blur', this.up); }
+    destroy() { for (const e of ['pointerup', 'pointercancel', 'dragend']) this.page.removeEventListener(e, this.up, true); this.page.removeEventListener('blur', this.up); }
   }, { eventObservers: { pointerdown(e) { if (e.button === 0) this.down = true; } }, decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
   if (!o.follow) return drawn;
   // Alt Enter, or a press with Ctrl (⌘), opens what the link names.
