@@ -84,7 +84,7 @@ export function makeSuggesting(room) {
   function tell(states) { for (const [id, s] of states) owed.set(id, s); send(); }
   function send() {
     clearTimeout(retry); if (telling || !owed.size) return telling; const now = new Map(owed);
-    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
+    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; room.settled?.(); if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
   }
 
   // ---- taking and leaving ----
