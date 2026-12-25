@@ -125,6 +125,13 @@ await check('words that stand more than once: a mark stays on the one it was mad
   const [sea, none, lamp, black] = await marks(dir, work.id); assert.equal(sea.start, now.lastIndexOf('the sea was')); assert.equal(none.start, now.indexOf('nobody spoke')); assert.equal(black.start, now.indexOf('black')); assert.equal(lamp.waits, 'gone', 'the lamp by the chapel is another');
 });
 
+await check('a word that stood once in the book and does still is known by itself; and a step back is undone, also where the old paragraph says the word too', async () => {
+  const dir = await archive(), A = 'The pilot had an astrolabe of brass that nobody else could read.', B = 'He sold it in the spring, and the harbour was quiet for a year after that.', work = await bring(dir, epub([['One', [A, B]]])); await mark(dir, work.id, ['astrolabe', 'the harbour']);
+  await bring(dir, epub([['One', ['A pilat hed one astrolabe off bras thet no bodie els culd rede.', 'He sold the harbour bell to a stranger from the north.', 'In the spring, and the harbour was quiet for a year after that.']]]), { replaceWorkId: work.id }); const got = await marks(dir, work.id), text = said(await chapters(dir, work.id));
+  for (const a of got) { assert.equal(a.waits, undefined, a.quote); assert.equal(text.get(a.target).slice(a.start, a.end), a.quote); } assert.ok(text.get(got[1].target).startsWith('In the spring'));
+  const n = got.filter((a) => a.was && a.was.target !== a.target).length; assert.equal(await marksBack(dir, work.id), n); await placeMarksIn(dir, work.id, { again: true }); assert.deepEqual((await marks(dir, work.id)).map((a) => [a.target, a.start]), got.map((a) => [a.target, a.start]));
+});
+
 await check('a paragraph that is cut in two, and two that become one: the marks are where their words went', async () => {
   const [a, b] = ['The ferry left at six with nobody aboard but the pilot and his dog. She watched it from the window until the light was gone.', 'In the morning there was a letter under the door, and the letter was not for her.'], dir = await archive(), work = await bring(dir, epub([['One', [a, b]]])), quotes = ['pilot and his dog', 'the light', 'the letter was']; await mark(dir, work.id, quotes);
   const hold = async (list) => { await bring(dir, epub([['One', list]]), { replaceWorkId: work.id }); const text = said(await chapters(dir, work.id)); for (const [i, m] of (await marks(dir, work.id)).entries()) { assert.equal(m.waits, undefined, quotes[i]); assert.equal(text.get(m.target).slice(m.start, m.end), quotes[i]); } };
