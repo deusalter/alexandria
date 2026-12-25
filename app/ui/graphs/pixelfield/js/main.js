@@ -4,8 +4,11 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { FIRST_YEAR } from '../../years.js';
 import { HOSTED } from '../../hosted.js';
+import { thread, writeKey } from '../../key.js';
+import { composeFor, facts, lettering, moments, hexOf, ON_LIGHT } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
+import { createCame, EVER } from '../../came.js';
 import { page } from './yours.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the blue field; your notes are the page in the middle (yours.js)
@@ -61,7 +64,7 @@ for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 
 const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
+const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toLocaleDateString('sv'));
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);
@@ -315,10 +318,16 @@ function splatCurrents() {
   AGG.flowArr = new Float32Array(pts); R.setFlow(AGG.flowArr);
 }
 function buildTraces(station) {
+  const made = traces(station, (p) => p.n, () => 1);
+  AGG.routeArr = made.routes; R.setRoutes(AGG.routeArr); AGG.termArr = made.terms; R.setTerms(AGG.termArr);
+}
+// how many bridges a pair has, and how much of its trace is laid (looking back, not all of either)
+function traces(station, count, laid) {
   // red traces: one orthogonal staircase per bridged pair, with its elbow at a hashed point along the way
   const rv = [];
   for (const p of AGG.red) {
-    const thick = p.n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
+    const n = count(p); if (!n) continue;
+    const thick = n <= 2 ? 1 : 2, dir = p.fwd * 2 >= p.n ? 1 : 0;   // ants run the way most of its bridges point
     const hh = (n) => { const x = Math.sin((p.a * 31 + p.b * 17 + n * 7.3) * 12.9898) * 43758.5453; return x - Math.floor(x); };
     const f1 = 0.3 + 0.4 * hh(1), mx = p.ax + (p.bx - p.ax) * f1, my = p.ay + (p.by - p.ay) * f1;
     const knots = [[p.ax, p.ay], [mx, my], [p.bx, p.by]];
@@ -328,19 +337,18 @@ function buildTraces(station) {
       if (Math.abs(x1 - x0) >= Math.abs(y1 - y0)) { vs.push([x1, y0]); } else { vs.push([x0, y1]); }
       vs.push([x1, y1]);
     }
-    let arc = 0;
+    let arc = 0; const whole = vs.reduce((s, q, i) => s + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), part = laid(p) * whole, from = dir ? 0 : whole - part, to = dir ? part : whole;
     for (let i = 0; i + 1 < vs.length; i++) {
       const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
-      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(p.n, 255);
-      rv.push(x0, y0, arc, pk, p.ax, p.ay, p.bx, p.by, x1, y1, arc + len, pk, p.ax, p.ay, p.bx, p.by); arc += len;
+      const axis = Math.abs(x1 - x0) >= Math.abs(y1 - y0) ? 0 : 1, pk = thick + 4 * axis + 8 * dir + 16 * Math.min(n, 255), a = clamp((from - arc) / len, 0, 1), b = clamp((to - arc) / len, 0, 1);
+      if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk, p.ax, p.ay, p.bx, p.by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk, p.ax, p.ay, p.bx, p.by); arc += len;
     }
     p.verts = vs;
   }
-  AGG.routeArr = new Float32Array(rv); R.setRoutes(AGG.routeArr);
   // stations: a red square on each motif that sends or receives bridges; its side grows with the count
   const tv = [];
   for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, station[c] <= 6 ? 3 : 5, 4);
-  AGG.termArr = new Float32Array(tv); R.setTerms(AGG.termArr);
+  return { routes: new Float32Array(rv), terms: new Float32Array(tv) };
 }
 
 // ------------------------------------------------------------------ renderer
@@ -354,6 +362,31 @@ catch (err) {
   throw err;
 }
 R.setGraph({ N, E, attr, enodes: T.edges, eattr, order: rest, bridges });
+
+// ------------------------------------------------------------------ looking back (../../came.js)
+// The land, the currents and the red traces are printed again for the moment that is shown, twenty times a second while
+// it moves; the things and their lines are found by the card.
+const came = createCame(g, { wake: () => sched.wake() });
+const isThere = (i) => !came.on || came.there(i) >= 0.5;
+const past = { at: came.at, version: 0, flow: null, routes: null, printed: 0, first: new Float32Array(C).fill(-9) };
+const begun = (c) => (came.on ? clamp((came.at - past.first[c]) / 0.35, 0, 1) : 1);   // of a shape's title
+function lookBack(now) {
+  if (!state.loaded || AGG.gen || state.original || (!came.on && past.at === came.at)) return;
+  if (past.version !== came.version) {
+    past.version = came.version; R.setCame(came); past.first.fill(EVER);
+    for (let i = 0; i < N; i++) past.first[comm[i]] = Math.min(past.first[comm[i]], came.things[i]);
+    for (const p of [...AGG.pairs, ...AGG.red]) p.came = came.tieList(p.edges);
+  } else if (past.at === came.at && past.flow === AGG.flowArr && past.routes === AGG.routeArr) return;
+  if (came.on && past.at !== came.at && now - past.printed < 48) return;
+  past.printed = now; past.at = R.back = came.at; past.flow = AGG.flowArr; past.routes = AGG.routeArr;
+  if (!came.on) { R.setFlow(AGG.flowArr); R.setRoutes(AGG.routeArr); R.setTerms(AGG.termArr); R.computeField(bounds, FS1, FS2, false); return; }
+  for (const p of AGG.pairs) p.came ??= came.tieList(p.edges); for (const p of AGG.red) p.came ??= came.tieList(p.edges);
+  const flow = AGG.flowArr.slice(), each = AGG.pairs.length ? flow.length / AGG.pairs.length : 0;
+  AGG.pairs.forEach((p, k) => { const share = came.upTo(p.came) / p.n; if (share < 1) for (let q = k * each + 3, end = (k + 1) * each; q < end; q += 4) flow[q] *= share; });
+  const station = new Float32Array(C); for (const p of AGG.red) { const n = came.upTo(p.came); station[p.a] += n; station[p.b] += n; }
+  const made = traces(station, (p) => came.upTo(p.came), (p) => clamp((came.at - p.came[0]) / 0.7, 0, 1));
+  R.setFlow(flow); R.setRoutes(made.routes); R.setTerms(made.terms); R.computeField(bounds, FS1, FS2, false);
+}
 
 // ------------------------------------------------------------------ view state
 let Wc = innerWidth, Hc = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
@@ -389,15 +422,16 @@ function handleResize() {
 
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
+const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
   const y0 = Math.min(world.fy0, world.my0 ?? world.fy0), y1 = Math.max(world.fy1, world.my1 ?? world.fy1);
   const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
   z0 = EMBED
-    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24) / (h * 1.06))
+    ? Math.min((Wc - 20) / (w * 1.04), (Hc - 24 - foot()) / (h * 1.06))
     : Math.min((Wc - 40) / (w * 1.04), (Hc - 52) / (h * 1.05));
-  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0), z: z0 };
+  home = { x: (x0 + x1) / 2 + (EMBED ? 0 : 8 / z0), y: (y0 + y1) / 2 - (EMBED ? 0 : 4 / z0) + foot() / 2 / z0, z: z0 };
   if (snap) { cam.x = home.x; cam.y = home.y; cam.logZ = cam.tLogZ = Math.log(z0); }
 }
 const ratio = () => zoom() / z0;
@@ -437,12 +471,13 @@ function semantics(r, P) {
   return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeMinN, routeCull };
 }
 function sizeOf(i, sem, focusOn) {
-  const f = focus[i] / 255, focused = focusOn && f > 0.6;
-  if (rank[i] >= sem.showCount && !focused) return 0;
-  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK);
+  const f = focus[i] / 255, focused = focusOn && f > 0.6, fresh = came.on ? came.isNew(i) : 0;
+  if (!isThere(i) || (rank[i] >= sem.showCount && !focused && fresh < 0.4)) return 0;
+  let s = sem.sizeMin + 2 * Math.floor((attr[4 * i + 2] / 255) * sem.sizeK) + 2 * Math.floor(fresh * 1.9);
   if (focusOn && f < 0.3) s = 1;
   if (focused) s = Math.max(s, 3);
-  return Math.min(s, 13);
+  // In a composition what you have chosen shows by its filling whose it is: about as large on the glass at 1:1, 1:2 and from afar.
+  return made && focusOn && f > 0.99 ? Math.max(s, sem.sizeMin > 1 ? 17 : sem.sizeK > 3 ? 11 : 7) : Math.min(s, 13);
 }
 function viewFor(P) {
   const pd = Pdev(P), z = zoom(), scale = (z * dpr) / pd;
@@ -475,7 +510,7 @@ function syncFocus() {
     focusNode = -1; focusRel = null; focus.fill(60); focus[src[linkEdge]] = focus[dst[linkEdge]] = 255; focusEdgeList = [linkEdge];
   } else if (selected >= 0 || (!hasAlone() && hover >= 0 && (shownP <= 2 || state.fromNode != null))) {
     const i = selected >= 0 ? selected : hover; focusNode = i; focus.fill(60); focusRel = relationsOf(i);
-    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = 255; focusEdgeList = focusRel.drawn.map((p) => p[1]);
+    for (const [j] of focusRel.all) focus[j] = 200; focus[i] = i === selected ? 255 : 250; focusEdgeList = focusRel.drawn.map((p) => p[1]);
   } else if (litSet) {
     focusNode = -1; focusRel = null; focus.fill(60); for (const j of litSet) focus[j] = 220; focusEdgeList = [];
   } else { focusNode = -1; focusRel = null; focus.fill(128); focusEdgeList = []; }
@@ -528,7 +563,27 @@ function stepDust(t, dt) {
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
 const bmpCache = new Map();
-function pal() { return (!state.original && ARR.st.ink) || PALETTES[palI]; }
+function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI]; }
+/* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
+let made = null, wears = 0;
+async function wear(composition) {
+  let c = composition && composeFor('pixelfield', composition);
+  let look = null, lines = null;
+  if (c) {
+    const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
+    const plate = (land) => moments(c.parts.plate, REDUCED).flatMap((time) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 })));
+    const l = lettering(plate(0));
+    if (!l.dark) c = composeFor('pixelfield', composition, ON_LIGHT.pixelfield);
+    const dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
+    const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
+    const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
+    look = { id: 'made' + ++wears, name: c.title, note: '', paper: l.halo, ink: l.ink, field: middle(plate(0.7)), agent: readable(ties[1]), red: readable(ties[2]), dust: l.soft, dark: l.dark };
+    lines = { ties: new Float32Array(ties.flat()), yours: l.dark ? [1, 1, 1] : [0, 0, 0] };
+  }
+  if (!await R.wear(c, c && facts(g, A.works, { kept: c.groups }))) return false;
+  made = look; if (c) Object.assign(R.made, lines);
+  applyPalette(); return true;
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
@@ -953,9 +1008,9 @@ function drawOverlay(v, sem, now) {
     }) };
     stepped.to.forEach((to, i) => { if (to) to.forEach((n, k) => { laid[i].placed.q[k] = n; }); });
     for (const [i, { c, placed, bx, by, rr }] of laid.entries()) {
-      state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
+      if (begun(c.k) > 0.5) state.titleHits.push({ c: c.k, x0: placed.q[0], y0: placed.q[1], x1: placed.q[2], y1: placed.q[3], stepped: !!stepped.to[i] });
       const b = placed.b, x = placed.q[0], y = placed.q[1];
-      const tf = sem.titleFade;
+      const tf = sem.titleFade * begun(c.k); if (tf < 0.03) continue;
       // Quiet 1-px leader tick when an outer-ring title sits clear of its motif core
       if (placed.ci >= 12 && b.tag[0] === 'T' && tf > 0.4) {
         const qx = clamp(bx, x, x + b.w), qy = clamp(by, y, y + b.h);
@@ -976,7 +1031,7 @@ function drawOverlay(v, sem, now) {
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
     const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
-    if (ctxC >= 0) {
+    if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
       const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
@@ -1011,9 +1066,13 @@ function drawOverlay(v, sem, now) {
       const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
-      const x = Math.round(clamp(ex - bw / 2, x0, x1 - bw)), y = Math.round(clamp(ey - bh / 2, y0, y1 - bh));
-      const q = [x - 1, y - 1, x + bw + 1, y + bh + 1];
-      if (hit(q)) continue;
+      const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
+      // beside the page of your notes, where it would lie on that
+      const places = [[px, py], ...(page ? [[page[0] - bw - 2, py], [page[2] + 2, py], [px, page[1] - bh - 2], [px, page[3] + 2]] : [])];
+      const q = places.filter(([a, b]) => a >= x0 && b >= y0 && a + bw <= x1 && b + bh <= y1).map(([a, b]) => [Math.round(a), Math.round(b)])
+        .map(([a, b]) => [a - 1, b - 1, a + bw + 1, b + bh + 1]).find((r) => !hit(r));
+      if (!q) continue;
+      const x = q[0] + 1, y = q[1] + 1;
       occ.push(q); letterOcc.push(q); state.atEdge.push(q);
       if (K > 1) {
         octx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1150,6 +1209,7 @@ let REDUCED = reducedMQ.matches;
 if (reducedMQ.addEventListener) reducedMQ.addEventListener('change', (e) => { REDUCED = e.matches; });
 function develop(el, show, ms = 420, done) {
   clearInterval(el._dev);
+  el.style.pointerEvents = show ? '' : 'none';   // it is closed from the first moment, though it can be seen for a while
   if (!state.deco || REDUCED) { el.hidden = !show; el.style.maskImage = el.style.webkitMaskImage = ''; done && done(); return; }
   el.hidden = false;
   const frames = Math.max(2, Math.round(ms / 1000 * 12)); let k = 0;
@@ -1296,7 +1356,7 @@ function pickNode(sx, sy) {
 }
 function clusterAt(sx, sy) {
   const [wx, wy] = toWorld(sx, sy); let best = -1, bd = Infinity;
-  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd) { bd = d; best = c.k; } }
+  for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd && begun(c.k) > 0.5) { bd = d; best = c.k; } }
   return best;
 }
 function titleAt(sx, sy) {
@@ -1499,7 +1559,6 @@ function toggleDeco() {
   state.deco = !state.deco;
   if (!state.deco) state.dustHLUntil = performance.now() + 1100;   // the leaving dust is shown once, in red, so you see what was ornament
   $('#decoState').textContent = state.deco ? 'ON' : 'OFF';
-  const db = $('#legend [data-leg="deco"]'); if (db) db.textContent = `DECORATION: ${state.deco ? 'ON' : 'OFF'}`;
   document.body.classList.toggle('nodeco', !state.deco);
   flash(state.deco ? 'DECORATION ON' : 'DECORATION OFF — DUST LEAVES IN RED; ONLY DATA REMAINS');
 }
@@ -1519,7 +1578,6 @@ function applyPalette(old) {
   const p = pal(), r = document.documentElement.style;
   r.setProperty('--paper', p.paper); r.setProperty('--ink', p.ink); r.setProperty('--field', p.field); r.setProperty('--red', p.red); r.setProperty('--agent', p.agent);
   document.body.classList.toggle('dark', p.dark); document.body.classList.toggle('cyan', p.id === 'cyan');
-  const ib = $('#legend [data-leg="ink"]'); if (ib) ib.textContent = `INK: ${p.name}`;
   bmpCache.clear(); labelPlan = []; lastDeclutter = 0;
   if (old && state.deco && !REDUCED) { state.palOld = old; state.wipeT = performance.now(); }
   else state.palOld = null;
@@ -1763,13 +1821,22 @@ function toggleLegend(force) {
   develop($('#legend'), state.legend, 320);
 }
 $('#helpBtn').addEventListener('click', () => toggleLegend());
-$('#legend').addEventListener('click', (e) => {
-  if (e.target.closest('[data-close="legend"]')) { toggleLegend(); return; }
-  const act = e.target.closest('[data-leg]'); if (!act) return;
-  if (act.dataset.leg === 'ink') cyclePalette();
-  else if (act.dataset.leg === 'deco') toggleDeco();
-  else if (act.dataset.leg === 'ambient') { toggleLegend(false); toggleAmbient(); }
-});
+$('#legend').addEventListener('click', (e) => { if (e.target.closest('.shut')) toggleLegend(false); });
+{
+  const sign = (m, w = 66) => `<canvas data-m="${m}" width="${w}" height="21"></canvas>`;
+  // its ties go by what they are, and only those that are there are named
+  const between = (e) => comm[src[e]] !== comm[dst[e]], across = bridges.some(between), is = (kind) => g.edges.some((e) => e.kind === kind), named = (there, ...row) => (there ? [row] : []);
+  writeKey(mine.whole || g, {
+    name: 'Pixelfield', notes: sign('lines'), strand: thread('var(--ink)', 'var(--paper)'),
+    things: [[sign('tone'), 'more things, denser'], ...named(across, sign('station'), 'discoveries in a book')],
+    thing: (t) => sign(`g${TYPES.indexOf(t)}_${t === 'discovery' ? 3 : t === 'hypothesis' ? 2 : 1}`, 27),
+    hand: (p) => sign('g0_' + PROVS.indexOf(p), 27),
+    ties: [
+      ...named(g.edges.some((_, e) => between(e)), sign('current'), 'many ties together'), ...named(across, sign('trace'), 'discoveries between books'),
+      ...named(g.edges.some((e) => !['inferred', 'bridges'].includes(e.kind)), sign('solid'), 'yours or a book’s'), ...named(is('inferred'), sign('inf'), 'supposed by an agent'), ...named(is('bridges'), sign('bridge'), 'one discovery'),
+    ],
+  });
+}
 function drawLegend() {
   const p = pal(), S = 3;
   document.querySelectorAll('#legend canvas[data-m]').forEach((cv) => {
@@ -1779,14 +1846,12 @@ function drawLegend() {
     const ord = [0, 4, 2, 6, 1, 5, 3, 7];
     if (m === 'solid') for (let k = 2; k < w - 2; k++) px(k, Math.round(h / 2 + (k - w / 2) * 0.18), p.ink);
     if (m === 'inf') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.45) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
-    if (m === 'inf9') for (let k = 2; k < w - 2; k++) { if ((ord[k & 7] + 0.5) / 8 <= 0.9) px(k, Math.round(h / 2 - (k - w / 2) * 0.18), p.agent); }
     if (m === 'bridge') for (let k = 2; k < w - 2; k++) if (((k % 6) + 6) % 6 < 4) px(k, Math.round(h / 2 + (k - w / 2) * 0.1), p.red);
     if (m === 'tone') { const L = [0, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 3 / 4, 1]; for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) { const t = L[Math.min(6, Math.floor(xx / w * 7))]; if ((BAYER8[yy & 7][xx & 7] + 0.5) / 64 < t) px(xx, yy, p.field); } }
     if (m === 'current') { for (let cx = 0; cx < w; cx += 4) for (let cy = 0; cy < h; cy += 4) { const t = Math.exp(-((cy + 2 - h / 2) ** 2) / 18) * (0.35 + 0.65 * cx / w); const sd = Math.round(Math.sqrt(t) * 4); const o = (4 - sd) >> 1; for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) if (cx + o + xx < w && cy + o + yy < h) px(cx + o + xx, cy + o + yy, p.field); } }
+    if (m === 'lines') [[1, [7, 5, 4]], [3, [4, 9, 3]], [5, [8, 4]]].forEach(([yy, runs]) => { let xx = 2; for (const run of runs) { for (let k = 0; k < run; k++) px(xx + k, yy, p.ink); xx += run + 1; } });   // your notes: a line for each
     if (m === 'trace') { const y1 = 4, y2 = h - 4, xm = 11; for (let k = 2; k <= xm; k++) if (k % 12 < 10) px(k, y1, p.red); for (let yy = y1; yy <= y2; yy++) px(xm, yy, p.red); for (let k = xm; k < w - 2; k++) if (k % 12 < 10) { px(k, y2, p.red); px(k, y2 - 1, p.red); } }
     if (m === 'station') { for (const [cx2, sd] of [[5, 3], [14, 5]]) for (let yy = 0; yy < sd; yy++) for (let xx = 0; xx < sd; xx++) px(cx2 + xx, Math.floor(h / 2 - sd / 2) + yy, p.red); }
-    if (m === 'gen') { for (const [cx2, gen] of [[5, 0], [15, 1]]) for (let yy = -2; yy <= 2; yy++) for (let xx = -2; xx <= 2; xx++) if (!gen || ((xx + yy) & 1) === 0) px(cx2 + xx, Math.floor(h / 2) + yy, p.ink); }
-    if (m === 'dust') { const r = mulberry(3); for (let k = 0; k < 14; k++) px(Math.floor(r() * w), Math.floor(r() * h), p.dust); }
     if (m.startsWith('g')) { // glyph sample: g<type>_<prov>
       const [t, pv] = m.slice(1).split('_').map(Number), r = 3, cx = Math.floor(w / 2), cy = Math.floor(h / 2);
       for (let yy = -r; yy <= r; yy++) for (let xx = -r; xx <= r; xx++) {
@@ -1992,7 +2057,7 @@ function frame(now, dt, wind) {
     }
   }
 
-  stepArrangement(now);
+  stepArrangement(now); lookBack(now);
   // camera, ambient
   if (state.ambient) ambientTick(now);
   const moving = updateCamera(dt, now); state.camMoving = moving;
@@ -2051,7 +2116,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = flowGain();
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -2152,9 +2217,9 @@ function plateFit(inset = pressInset()) {
   const wb = (ARR.st && ARR.st.sort && ARR.world) ? ARR.world : world;
   const w = Math.max(1, wb.fx1 - wb.fx0), h = Math.max(1, wb.fy1 - wb.fy0);
   const availW = Math.max(280, Wc - inset - (EMBED ? 20 : 40));
-  const availH = EMBED ? Hc : (Hc - 120);
+  const availH = EMBED ? Hc - foot() : (Hc - 120);
   const z = Math.min(availW / (w * 1.06), availH / (h * 1.06));
-  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2, z };
+  return { x: (wb.fx0 + wb.fx1) / 2 - (inset / 2) / z, y: (wb.fy0 + wb.fy1) / 2 + foot() / 2 / z, z };
 }
 function adjustForPress(open) {
   if (!state.loaded) return;
@@ -2295,7 +2360,7 @@ function setList(list, ms, opts = {}) {
   if ((st.ink ? st.ink.id : null) !== prevInk) applyPalette(opts.instant ? null : oldCols);
   if (st.develop && !ARR.devT0.has(st.develop.id)) ARR.devT0.set(st.develop.id, opts.instant ? performance.now() - 20000 : performance.now());
   for (const c of CL) c.lastPlace = null;
-  renderStamp(); renderPress(); renderLegendArr();
+  renderStamp(); renderPress(); drawLegend();
 }
 function stepArrangement(now) {
   const a = ARR.anim; if (!a || state.original) return;
@@ -2914,12 +2979,6 @@ function schedulePressCollapse() {
   }, 7000);
 }
 $('#press').addEventListener('pointermove', () => { if (!$('#press').hidden && !ARR.pressCollapsed) schedulePressCollapse(); });
-function renderLegendArr() {
-  const el = $('#legArr'); if (!el) return; const notes = encNotes(ARR.st);
-  el.hidden = !notes.length; el.innerHTML = notes.length ? `<div class="sec">CHANGED BY AN AGENT — HOLD ${HOSTED ? 'U' : 'O'} FOR ORIGINAL</div>${notes.map((t) => `<div class="row"><span style="grid-column:1/3">${esc(t.toUpperCase())}</span></div>`).join('')}` : '';
-  drawLegend();
-}
-
 // --- the press log: narrower, collapsible to a strip, and shifts the plate beside it when open
 const VERB_WORDS = { gather: 'gathered', part: 'parted the others from', promote: 'promoted', fold: 'folded away', sort: 're-sorted the field by', ink: 're-inked the plate', screen: 'changed the screen to', plate: 'finished the plate with', develop: 'developed', mask: 'masked all but', frame: 'framed', note: 'annotated', look: 'looked at', keep: 'kept the view', clear: 'cleared' };
 function plainWords(d) {
@@ -3098,6 +3157,7 @@ function handKey(e) {
   return false;
 }
 window.graph = {
+  wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },
@@ -3108,12 +3168,14 @@ window.graph = {
   views: () => ARR.views.map((v) => v.name),
   restore: (name) => { sched.wake(); return restoreView(name); },
   original: (on) => { sched.wake(); return showOriginal(on); },
+  ...mine.through(came.door),
 };
 const segDist = (px, py, ax, ay, bx, by) => { const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 1e-6 ? clamp(((px - ax) * dx + (py - ay) * dy) / l2, 0, 1) : 0; return Math.hypot(px - (ax + t * dx), py - (ay + t * dy)); };
 function pickLink(x, y) {
   const v = state.view, sem = state.sem; if (!v || !sem || !state.loaded) return -1;
   let best = -1, near = 7;
   const test = (e, stub) => {
+    if (came.on && came.tieThere(e) < 0.5) return;
     const [ax, ay] = toBuf(v, X[src[e]], Y[src[e]]), [bx, by] = toBuf(v, X[dst[e]], Y[dst[e]]);
     const x0 = bufToCss(v, ax), y0 = bufToCss(v, ay), x1 = bufToCss(v, bx), y1 = bufToCss(v, by);
     if (x < Math.min(x0, x1) - 8 || x > Math.max(x0, x1) + 8 || y < Math.min(y0, y1) - 8 || y > Math.max(y0, y1) + 8) return;
@@ -3140,11 +3202,11 @@ function bringPoints(pts, free, near = z0 * 6.2) {
   flyTo(cx - (fx - Wc / 2) / z, cy - (fy - Hc / 2) / z, z, { ms: 700 });
 }
 const joinApp = () => mine.join({
-  graph: g, sched, pickLink,
+  graph: g, sched, pickLink, ink: () => made && [made.ink, made.paper],
   choose: (i) => { if (i < 0 && linkEdge < 0) lastFree = null; return i >= 0 ? select(i) : deselect(); },
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
-  at(i) { if (i < 0 || i >= N || !state.view) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = toBuf(v, X[i], Y[i]), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
   view: () => { syncFly(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3236,7 +3298,7 @@ applyPalette(null);
 function isBusy() {
   if (mine.busy()) return true;
   const now = performance.now();
-  if (!loadDone || AGG.gen) return true;
+  if (!loadDone || AGG.gen || past.at !== came.at) return true;
   if (ARR.anim || ARR.proposal) return true;
   if (ARR.st.develop && !state.original && !REDUCED) {
     const t0d = ARR.devT0.get(ARR.st.develop.id) || 0;

@@ -102,7 +102,8 @@ export function makePictures(room) {
     const view = room.view(), st = view.state, s = section(st, indexAt(st, place.at)); if (s?.kind !== 'chapter') throw new Error('Its place is gone.'); const follow = st.selection.main.head === place.at; let line = st.doc.lineAt(Math.max(s.body, place.at)); const blank = !line.text.trim();
     while (!blank && line.to < s.end && line.number < st.doc.lines && st.doc.line(line.number + 1).text.trim()) line = st.doc.line(line.number + 1);
     const from = blank ? line.from : line.to, before = st.sliceDoc(Math.max(s.body, from - 2), from), after = st.sliceDoc(line.to, Math.min(s.end, line.to + 2)), lead = from === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n', tail = !after || after === '\n\n' ? '' : after.startsWith('\n') ? '\n' : '\n\n';
-    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, ...(follow ? { selection: { anchor: from + lead.length + 2 }, effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }), scrollIntoView: true } : {}), userEvent: 'structure' }); place.at = from + lead.length + 2;
+    const all = [...coming], next = all.slice(all.indexOf(place) + 1).filter((q) => q.at >= s.body && q.at <= (blank ? line.to : from) && !/\n[ \t]*\n/.test(st.sliceDoc(Math.min(q.at, from), from)));   // those you brought to the same paragraph later stand under this one
+    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, ...(follow ? { selection: { anchor: from + lead.length + 2 }, effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }), scrollIntoView: true } : {}), userEvent: 'structure' }); place.at = from + lead.length + 2; for (const q of next) q.at = place.at;
   }
   const bring = (files) => { const w = bringing(files).finally(() => work.delete(w)); work.add(w); return w; };
   // You have left the draft. What it had is saved first.
@@ -115,21 +116,21 @@ export function makePictures(room) {
     const { at, insert } = spotFor(bodyOf(view.state, s), was, kept.src); view.dispatch({ changes: { from: s.body + at, insert }, userEvent: 'structure' }); return true;
   }
   async function bringing(files) {
-    const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.'); const place = { at: view.state.selection.main.head }; coming.add(place);
+    const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.'); const place = { at: view.state.selection.main.head }; coming.add(place); view.focus();   // now, and not when it has come: you may be in Find by then
     for (const file of files) {
       try {
         const body = await ready(file), r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures?name=${encodeURIComponent(file.name || '')}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body }), kept = await r.json(); if (!r.ok) throw new Error(kept.error); if (dead) { await late(kept, place); continue; }
         sizes.set(kept.name, [kept.width, kept.height]); put(kept.src, place);
       } catch (e) { (dead ? room.toast : room.say)?.(`${file.name || 'The picture'} could not be brought in.${/^(The source image|InvalidState|EncodingError)/.test(e.name + e.message) || !e.message ? '' : ' ' + e.message}`); }
     }
-    coming.delete(place); if (!dead) view.focus();
+    coming.delete(place);
   }
   const field = h('input', { type: 'file', accept: TAKEN, multiple: true, hidden: true, 'aria-hidden': 'true', onchange: () => { const files = [...field.files]; field.value = ''; if (files.length) bring(files); } }); room.root.append(field);
   const over = (e) => { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; };
   const drop = (e, view) => { const files = [...e.dataTransfer.files]; if (!files.length) return false; e.preventDefault(); const some = files.filter(isPicture); if (!some.length) { room.say('Only pictures can be put in the page.'); return true; } const pos = under(view, e.clientX, e.clientY); view.dispatch({ selection: { anchor: pos } }); bring(some); return true; };
-  // The margins of the page take a picture too. What lies over it (a panel, an older version, the book beside it) does not.
-  const margin = (what) => (e) => { const view = room.view(); if (view && !dead && !e.defaultPrevented && e.target.closest?.('.writing-page') && !e.target.closest('.desk-then')) what(e, view); }; room.root.addEventListener('dragover', margin(over)); room.root.addEventListener('drop', margin(drop));
-  const extensions = [whole, EditorView.updateListener.of((u) => { if (u.docChanged) for (const p of coming) p.at = u.changes.mapPos(p.at, 1); }), Prec.highest(keymap.of([{ key: 'Enter', run: enter }, { key: 'Shift-Enter', run: enter }, ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: beside(-1) })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: beside(1) }))])),
+  // The margins of the page take a picture too. What lies over it (a panel, an older version, the book beside it) does not, nor a conversation in the margin.
+  const margin = (what) => (e) => { const view = room.view(); if (view && !dead && !e.defaultPrevented && e.target.closest?.('.writing-page') && !e.target.closest('.desk-then, .dlg, .summon')) what(e, view); }; room.root.addEventListener('dragover', margin(over)); room.root.addEventListener('drop', margin(drop));
+  const extensions = [whole, EditorView.updateListener.of((u) => { if (u.docChanged) for (const p of coming) p.at = u.changes.mapPos(p.at, -1); /* you go on writing there, and it does not go along */ }), Prec.highest(keymap.of([{ key: 'Enter', run: enter }, { key: 'Shift-Enter', run: enter }, ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: beside(-1) })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: beside(1) }))])),
     Prec.high(EditorView.domEventHandlers({
       paste(e) { const files = [...e.clipboardData.files].filter(isPicture); if (!files.length || e.clipboardData.getData('text/plain')) return false; e.preventDefault(); bring(files); return true; },
       dragover: over, drop,

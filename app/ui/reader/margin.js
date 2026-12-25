@@ -1,7 +1,7 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
 // the left, in every layout; only on a spread the book's notes to the left page stand beside it, as in a printed book. Items never overlap. When they would be pushed far from their lines, they fold instead.
 const NS = 'http://www.w3.org/2000/svg';
-const GAP = 14, FAR = 200, LONG = 500, FEW = 5;   // as they are at 1280; on a large screen they grow with what stands there
+const GAP = 14, FAR = 200, LONG = 500, FEW = 5, ROW = 12;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
@@ -17,6 +17,11 @@ const topOf = (it) => {
 // What is folded can be opened by keyboard too.
 export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
 
+// Two that belong to one line of your page stand in the order of their words: a number is raised, and not every one as high as the next.
+function inRow(list, near) {
+  for (let i = 0, j; i < list.length; i = j) { for (j = i + 1; j < list.length && list[j]._y - list[i]._y < near;) j++; const row = list.slice(i, j); if (j - i > 1 && row.every((x) => x.from != null)) list.splice(i, j - i, ...row.sort((a, b) => a.from - b.from)); }
+  return list;
+}
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
@@ -33,7 +38,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
   for (const side of ['left', 'right']) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
-    const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), z = grown(shown), gap = GAP * z;
+    const z = grown(items), shown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));
     // On a spread your notes and marks for the left page stand across the right one: a number joins them to their words.
