@@ -62,6 +62,12 @@ try {
     fail = false; await page.unroute('**/api/discoveries?*');
     let n = 0; await page.route('**/api/discoveries?*', (r) => ++n === 2 ? r.abort() : r.continue()); await open('kept'); await waitForCondition(async () => await page.locator('.p-two[data-printed]').count() === 3, 'no sheets after one failure', 8000); must(n >= 2, 'it was asked once'); await page.unroute('**/api/discoveries?*');
   });
+  await runner.check('a list you leave before its sheets are printed has them when you come back', async () => {
+    await page.addInitScript(() => { window.requestIdleCallback = (f) => setTimeout(() => f({ timeRemaining: () => 0 }), 60); }); // a slow computer
+    await open('kept'); await page.waitForSelector('.p-two:not([data-printed])', { state: 'attached' }); const go = (kind) => page.evaluate((k) => { location.hash = '#discovery/' + k; }, kind);
+    await go('contested'); await page.waitForFunction(() => document.querySelector('.ix-row') && !document.querySelector('.ix-row[data-id="d-001"]')); await go('kept'); await page.waitForSelector('.ix-row[data-id="d-001"]');
+    await waitForCondition(async () => await page.locator('.p-two[data-printed]').count() === 3, 'they stay blank', 12000);
+  });
   await runner.check('it changes with the light, and goes with the theme', async () => {
     await open('kept'); await page.waitForSelector('.p-two'); const ink = () => page.evaluate(() => { const c = document.querySelector('.p-two'), d = c?.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; d && i < d.length; i += 4) if (d[i + 3]) return [...d.slice(i, i + 3)].join(); return ''; }), day = await ink();
     await page.keyboard.press('d'); await waitForCondition(async () => { const n = await ink(); return n && n !== day; }, 'the ink of the day by night', 5000);
