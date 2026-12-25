@@ -1867,7 +1867,7 @@ function frame(now, dt, wind, real = dt) {
   const probeInFlight = !!(R.pr && R.pr.fence);
   if (forceL || (!camMoving && !labelSettled && probeInFlight) || labelT > (camMoving ? 0.05 : 0.12)) {
     labelT = 0;
-    const pr = R.probe(S, C);
+    const pr = R.probe(S, C, camMoving && !forceL);
     L.place(labelSet(), toScreen, notesInFront(routeScreenPoints()), pr, 28, camMoving || forceL);
     if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
   }
