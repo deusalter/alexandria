@@ -22,8 +22,8 @@ async function open(theme, hash, late = 120) {
     const was = new Map(), told = (window.changed = []);
     window.seenAt = null;
     const look = () => {
-      const main = document.getElementById('main');
-      const words = [...document.querySelectorAll('#head .wordmark, #places a, #tools .tool, #main h1, #main h2, #main .blk')].filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getClientRects().length).slice(0, 60);
+      const main = document.getElementById('main'), held = main?.getAnimations().some(a => a.playState === 'paused'); // where its movement begins nothing of it is seen
+      const words = [...document.querySelectorAll('#head .wordmark, #places a, #tools .tool, #main h1, #main h2, #main .blk, #main .cm-line, #main button, #main a')].filter(el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !(held && main.contains(el)) && el.getClientRects().length).slice(0, 160);
       if (words.length && main?.firstElementChild) window.seenAt ??= performance.now();
       for (const el of words) {
         const r = el.getBoundingClientRect(), now = [r.left, r.width, r.height].map(Math.round), before = was.get(el);
@@ -44,12 +44,31 @@ const rested = page => page.evaluate(async () => { await document.fonts.ready; f
 
 try {
   const work = fs.readdirSync(path.join(archive, 'books'))[0];
-  for (const hash of ['#library', '#reader/' + work]) await runner.check(`${hash.split('/')[0]} opens in its own faces in every theme, and no word changes its width or place afterwards`, async () => {
+  for (const hash of ['#library', '#reader/' + work, '#morning']) await runner.check(`${hash.split('/')[0]} opens in its own faces in every theme, and no word changes its width or place afterwards`, async () => {
     const wrong = [];
     for (const theme of ALL_THEMES) {
       const { ctx, page } = await open(theme, hash);
       const changed = await rested(page);
       if (changed.length) wrong.push(`${theme}: ${changed.slice(0, 3).join('; ')}`);
+      await ctx.close();
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  await runner.check('nor does one on any place you go to for the first time', async () => {
+    const wrong = [], draft = fs.readdirSync(path.join(archive, 'manuscripts'))[0];
+    for (const theme of ['mordant', 'habitus', 'tacet']) {
+      const { ctx, page } = await open(theme, '#library');
+      await rested(page);
+      for (const hash of ['#reader/' + work, '#morning', '#studio/' + draft, '#human-memory', '#discovery', '#sources', '#settings']) {
+        await page.evaluate(async to => {
+          const before = document.querySelector('#main > *'); window.changed.length = 0; location.hash = to;
+          while (document.querySelector('#main > *') === before || !document.querySelector('#main > *')) await new Promise(r => requestAnimationFrame(r));
+          for (const end = performance.now() + 600; performance.now() < end;) await new Promise(r => requestAnimationFrame(r));
+        }, hash);
+        const changed = await rested(page);
+        if (changed.length) wrong.push(`${theme} ${hash.split('/')[0]}: ${changed.slice(0, 4).join('; ')}`);
+      }
       await ctx.close();
     }
     assert.deepEqual(wrong, []);
