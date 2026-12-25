@@ -5,19 +5,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startRealServer, launchBrowser, authenticateContext, createRunner, createSampleEpub, importEpubApi, pressShortcut, waitForCondition, REPO_ROOT, dressAll } from './ui-harness.mjs';
 import { brokenWords } from './narrow.mjs';
-import { inLanes } from './helpers/lanes.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const themes = fs.readdirSync(path.join(REPO_ROOT, 'app', 'ui', 'themes'));
-const browser = await launchBrowser(), pageErrors = [];
+const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
+const open = async (page, hash, query = '') => { await page.goto(`${srv.baseUrl}/ui/index.html?nohint${query}${hash}`, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); };
+const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return d.state || d; };
+const worn = (page) => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
 
-await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what agents changed|^the lamp of/], async (check, after) => {
-  const srv = await startRealServer();
-  after(() => srv.stop());
-  const open = async (page, hash, query = '') => { await page.goto(`${srv.baseUrl}/ui/index.html?nohint${query}${hash}`, { waitUntil: 'load' }); await page.waitForSelector('#main .page'); };
-  const saved = async () => { const d = await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json(); return d.state || d; };
-  const worn = (page) => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, light: document.documentElement.dataset.light }));
-
+try {
   await importEpubApi(srv.baseUrl, createSampleEpub());
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
   await authenticateContext(ctx, srv);
@@ -27,7 +23,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
   page.on('pageerror', (e) => pageErrors.push(e.message));
   await open(page, '#library', '&theme=mordant&light=day');
 
-  await check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
+  await runner.check('the bar says the same nine words in every theme, whole and on one line, from 900 to 2560 wide', async () => {
     await dressAll(page);
     for (const width of [900, 1024, 1280, 1920, 2560]) {
       await page.setViewportSize({ width, height: 800 });
@@ -51,7 +47,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await check('in the smallest windows the bar stands on two lines, no higher, inside the margins, and is not in small print', async () => {
+  await runner.check('in the smallest windows the bar stands on two lines, no higher, inside the margins, and is not in small print', async () => {
     for (const width of [600, 700, 799]) {
       await page.setViewportSize({ width, height: 800 });
       const wrong = await page.evaluate(async (list) => {
@@ -76,7 +72,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await check('in a small window what is read aloud and what is not saved stand in the bar beside the rest, and its name gives way to them', async () => {
+  await runner.check('in a small window what is read aloud and what is not saved stand in the bar beside the rest, and its name gives way to them', async () => {
     const wrong = []; for (const width of [600, 800, 880]) { await page.setViewportSize({ width, height: 800 });
     wrong.push(...(await page.evaluate(async (list) => {
       const out = [], html = document.documentElement, was = html.dataset.theme, id = (x) => document.getElementById(x), head = id('head'), heard = id('heard'), unsent = id('unsent'), box = (e) => e.getBoundingClientRect(), kept = [heard, unsent].map((e) => [e, e.hidden, [...e.childNodes]]);
@@ -93,7 +89,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.setViewportSize({ width: 1280, height: 800 }); ok(!wrong.length, wrong.slice(0, 8).join('; '));
   });
 
-  await check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
+  await runner.check('in a small window Settings has its parts in a row, and no word is broken or cut in any theme', async () => {
     await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page, '#settings/look'); const wrong = []; // how a card grows is not what is looked at
     for (const width of [600, 800]) for (const t of themes) {
       await page.setViewportSize({ width, height: 800 });
@@ -107,7 +103,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.emulateMedia({ forcedColors: null, reducedMotion: null }); await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(!wrong.length, wrong.join('; '));
   });
 
-  await check('in the smallest window the translator of a book is named whole or not at all', async () => {
+  await runner.check('in the smallest window the translator of a book is named whole or not at all', async () => {
     await page.setViewportSize({ width: 600, height: 800 }); await page.evaluate(async () => { const { A } = await import('/ui/js/archive.js'); A.works.forEach((w) => Object.assign(w, { author: 'Dante Alighieri', translator: 'Henry Wadsworth Longfellow' })); }); const seen = [];
     for (const t of themes) {
       await page.evaluate((t) => { window.AX.userSetTheme(t); location.hash = '#settings/look'; }, t); await page.waitForSelector('.page.settings'); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForSelector('.page.library .lib-by span + span'); await page.evaluate(() => document.fonts.ready);
@@ -120,7 +116,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.evaluate(() => window.AX.userSetTheme('mordant')); await page.setViewportSize({ width: 1280, height: 800 }); await open(page, '#library'); ok(seen.every((x) => / whole, left out$/.test(x)), seen.join('; '));
   });
 
-  await check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
+  await runner.check('what agents changed is said in the bar beside everything else, and Step back can be pressed, at every width in every theme', async () => {
     const direct = (list) => page.evaluate((l) => window.alexandria.direct(l), list), by = (agent, verb, params, target = { surface: 'library' }) => ({ agent, verb, target, params, reason: 'Because.' });
     const steps = [[by('claude', 'library.order', { by: 'author' })], [by('codex', 'tokens.tune', { leading: 1.7 }, {})], [by('antigravity', 'tokens.tune', { size: 21 }, {})]];
     for (const some of steps) {
@@ -160,14 +156,14 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
   });
 
-  await check('the bar marks where you are, and only there', async () => {
+  await runner.check('the bar marks where you are, and only there', async () => {
     for (const [hash, name] of [['#library', 'Library'], ['#human-memory', 'Notes'], ['#settings', 'Settings']]) {
       await open(page, hash);
       const here = await page.locator('#head [aria-current]').allInnerTexts(); ok(here.join() === name, `${hash} marks ${here}`);
     }
   });
 
-  await check('the keyboard stays on a place in the bar when the light or the theme changes', async () => {
+  await runner.check('the keyboard stays on a place in the bar when the light or the theme changes', async () => {
     await open(page, '#library', '&theme=mordant&light=day');
     for (const [what, change] of [['the light', async () => (await import('/ui/js/themes.js')).toggleLight()], ['the theme', async () => (await import('/ui/js/themes.js')).setTheme('proof')]]) {
       await page.locator('#places a[href="#graph"]').focus(); await page.evaluate(change); await page.waitForTimeout(300);
@@ -184,7 +180,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
   });
 
-  await check('the key of a place leads into its page from everything in the bar', async () => {
+  await runner.check('the key of a place leads into its page from everything in the bar', async () => {
     for (const from of ['#to-search', '#ask', '#to-settings', '.wordmark']) for (const [key, place] of [['1', 'library'], ['Alt+5', null]]) {
       if (!place && from !== '#ask') continue; // held with Alt it is the same key
       await open(page, '#settings'); await page.keyboard.press('Tab'); // two figures in a row would be typing
@@ -193,7 +189,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
       await waitForCondition(() => page.evaluate(() => !!document.activeElement.closest('#main')), `from ${from} with ${key} the keyboard is still in the bar`);
     }
   });
-  await check('every command has a name and a key of its own, and Settings lists it', async () => {
+  await runner.check('every command has a name and a key of its own, and Settings lists it', async () => {
     await open(page, '#settings/keys');
     const { all, sheet } = await page.evaluate(async () => { const { commands, keyLabel } = await import('./js/commands.js');
       return { all: commands().map((c) => ({ id: c.id, name: c.name, group: c.group, keys: (c.keys || []).map((k) => [k, keyLabel(k)]) })), sheet: document.querySelector('.set-sheet').textContent }; });
@@ -201,14 +197,14 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     for (const c of all) { ok(c.name && c.group, c.id); if (c.keys.length) ok(sheet.includes(c.name) && c.keys.every(([, label]) => sheet.includes(label)), `${c.name} is not listed`); }
   });
 
-  await check('keys are called what they are called on the keyboard', async () => {
+  await runner.check('keys are called what they are called on the keyboard', async () => {
     const said = await page.evaluate(async () => { const { keyName } = await import('./js/commands.js');
       const press = (key, o = {}) => keyName(new KeyboardEvent('keydown', { key, ...o }));
       return [press('g'), press('D', { shiftKey: true }), press('?', { shiftKey: true }), press('k', { ctrlKey: true }), press('k', { metaKey: true }), press('ArrowLeft', { altKey: true }), press('©', { altKey: true, code: 'KeyG' }), press('@', { ctrlKey: true, altKey: true, modifierAltGraph: true }), press('Escape')]; });
     ok(said.join('; ') === 'G; Shift D; ?; Ctrl K; Ctrl K; Alt ←; Alt G; @; Esc', said.join('; '));
   });
 
-  await check('Ctrl+comma opens Settings from a text field too, and Esc goes back to where you were', async () => {
+  await runner.check('Ctrl+comma opens Settings from a text field too, and Esc goes back to where you were', async () => {
     await open(page, '#human-memory'); await page.keyboard.press('Control+,'); await page.waitForSelector('.page.settings');
     await page.keyboard.press('Escape'); await page.waitForFunction(() => location.hash.startsWith('#human-memory'));
     await page.evaluate(() => { const i = document.createElement('input'); i.id = 'probe'; document.getElementById('main').append(i); i.focus(); });
@@ -216,14 +212,14 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     ok((await worn(page)).theme === 'mordant', 'a letter typed in a field changed the theme');
   });
 
-  await check('the bar’s buttons open what they say', async () => {
+  await runner.check('the bar’s buttons open what they say', async () => {
     await open(page, '#library'); await page.click('#to-search'); await page.waitForSelector('#finder:not([hidden]) input'); await page.keyboard.press('Escape');
     await page.click('#to-settings'); await page.waitForSelector('.page.settings'); await page.click('.set-nav >> text=Archive');
     await page.waitForFunction((dir) => document.querySelector('.set-path')?.textContent === dir, srv.archiveDir);
     ok(/1 book/.test(await page.locator('.set-archive').innerText()), 'the archive does not say what it holds');
   });
 
-  await check('a theme chosen in Settings is worn at once, keeps the page where it was, and is there tomorrow', async () => {
+  await runner.check('a theme chosen in Settings is worn at once, keeps the page where it was, and is there tomorrow', async () => {
     await open(page, '#settings/look'); ok(await page.locator('.look').count() === themes.length, 'a theme is missing');
     await page.locator('.look[data-id=tacet]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'tacet');
     ok(await page.locator('.look[aria-checked=true]').getAttribute('data-id') === 'tacet', 'not marked'); ok(await page.locator('#head').isVisible(), 'the bar went away');
@@ -231,12 +227,12 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await open(page, ''); ok((await worn(page)).theme === 'tacet', `wears ${(await worn(page)).theme}`);
   });
 
-  await check('arrows move through the themes', async () => {
+  await runner.check('arrows move through the themes', async () => {
     await open(page, '#settings/look'); await page.locator('.look[aria-checked=true]').focus(); await page.keyboard.press('ArrowLeft');
     const now = await worn(page); ok(now.theme !== 'tacet', 'still tacet'); await page.keyboard.press('ArrowRight'); ok((await worn(page)).theme === 'tacet', 'did not come back');
   });
 
-  await check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
+  await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
     for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
@@ -248,7 +244,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await page.locator('.look[data-id="mordant"]').click();
   });
 
-  await check('day, night, or as the computer is set', async () => {
+  await runner.check('day, night, or as the computer is set', async () => {
     const pick = (id) => page.locator(`.choice [data-id=${id}]`).click(), light = async () => (await worn(page)).light;
     await pick('day'); ok(await light() === 'day', 'day'); await pick('night'); ok(await light() === 'night', 'night');
     await page.emulateMedia({ colorScheme: 'light' }); await pick('computer'); ok(await light() === 'day', 'does not follow the computer');
@@ -259,7 +255,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await waitForCondition(async () => (await saved())['light.computer'] === false, 'D did not take the choice back');
   });
 
-  await check('Mordant’s stains end before the line where words begin, at every size and while the window changes', async () => {
+  await runner.check('Mordant’s stains end before the line where words begin, at every size and while the window changes', async () => {
     const p = await ctx.newPage(); await p.setViewportSize({ width: 1280, height: 800 }); await open(p, '#human-memory', '&theme=mordant&light=day'); await p.waitForSelector('.m-washes.is-wet');
     for (const [width, height] of [[1280, 800], [1199, 800], [1024, 720], [1040, 1000], [1280, 960], [1280, 1024], [1600, 900], [1920, 1080], [2560, 1440]]) { // one page, resized, and nobody goes anywhere
       await p.setViewportSize({ width, height }); await p.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
@@ -273,7 +269,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await p.close();
   });
 
-  await check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
+  await runner.check('the lamp of Lucubration does not shine on the words of the bar, on one line, on two and at twice the text size', async () => {
     const told = [];
     for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
       const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
@@ -298,7 +294,7 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     ok(!faint.length, faint.map((w) => `${w.word} (${w.at}): ${w.least}`).join(', '));
   });
 
-  await check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
+  await runner.check('the light you chose stays when you change the theme, by its spine, by T and after a reload', async () => {
     const wear = async (id) => { await page.locator(`.look[data-id=${id}]`).click(); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, id); return (await worn(page)).light; };
     await page.emulateMedia({ reducedMotion: 'reduce' }); await open(page, '#settings/look'); await wear('mordant'); await page.locator('.choice [data-id=night]').click();
     for (const id of themes) ok(await wear(id) === 'night', `${id} opened by day`);
@@ -308,18 +304,18 @@ await inLanes(runner.check, [/^in (a|the) small|^Mordant|^the bar says/, /^what 
     await open(page, '#library'); ok((await worn(page)).light === 'night', 'forgotten after a reload'); await page.emulateMedia({ reducedMotion: null });
   });
 
-  await check('an archive that kept a light for each theme goes on in the light of the one you wear', async () => {
+  await runner.check('an archive that kept a light for each theme goes on in the light of the one you wear', async () => {
     const put = (key, value) => fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify(value === undefined ? { key } : { key, value }) });
     await page.goto('about:blank'); for (const [k, v] of [['light', undefined], ['light.computer', false], ['theme', 'mordant'], ['light.mordant', 'night'], ['light.glossa', 'day']]) await put(k, v);
     ok(!('light' in await saved()), 'the server still has the new one'); await open(page, '#settings/look'); ok((await worn(page)).light === 'night', 'not as it was left');
     await page.locator('.look[data-id=glossa]').click(); await page.waitForFunction(() => document.documentElement.dataset.theme === 'glossa'); ok((await worn(page)).light === 'night', 'glossa took its old light');
   });
 
-  await check('Alexandria reopens where you were reading, not in Settings', async () => {
+  await runner.check('Alexandria reopens where you were reading, not in Settings', async () => {
     await open(page, '#human-memory'); await waitForCondition(async () => (await saved()).lastPlace === '#human-memory', 'the place was not saved');
     await open(page, '#settings'); await open(page, ''); ok((await page.evaluate(() => location.hash)).startsWith('#human-memory'), 'opened elsewhere');
   });
-});
-await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
-await browser.close();
+
+  await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
+} finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

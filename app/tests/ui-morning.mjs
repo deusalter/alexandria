@@ -6,29 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { brokenWords } from './narrow.mjs';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, patient, waitForCondition } from './ui-harness.mjs';
-import { inLanes } from './helpers/lanes.mjs';
 
-const runner = createRunner(), browser = await launchBrowser(), errors = [];
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')), put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
+const runner = createRunner(), browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+const context = async (day, o = {}) => { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London', ...o }); await authenticateContext(c, srv); if (day) await c.clock.install({ time: new Date(day) }); return c; };
+const start = async (day, hash = '', query = '') => { const p = await (await context(day)).newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}${hash}`); await p.waitForSelector('#main .page'); return p; };
+const where = (p) => p.evaluate(() => location.hash), stands = (p) => p.waitForSelector('.morning.is-set'), lead = (p) => p.getAttribute('.page.morning', 'data-lead');
+const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), kept = (test, msg) => waitForCondition(() => { try { return test(state()); } catch { return false; } }, msg);
+const text = (p, sel) => p.locator(sel).first().evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
 
-// The longest begin where the others have come to: with a book read, a chapter begun, a find and a question. They take a copy of that archive.
-let work, ms, handOver; const handed = new Promise((r) => { handOver = r; });
-await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the page an agent made/, /^a window left open|^what you wrote while/], async (check, after, copies) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')); if (copies) fs.cpSync(await handed, dir, { recursive: true, filter: (f) => path.basename(f) !== '.alexandria' }); else after(() => handOver(dir));
-  const put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
-  const srv = await startRealServer({ archiveDir: dir, keepArchive: true });
-  const context = async (day, o = {}) => { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London', ...o }); await authenticateContext(c, srv); if (day) await c.clock.install({ time: new Date(day) }); return c; };
-  const start = async (day, hash = '', query = '') => { const p = await (await context(day)).newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}${hash}`); await p.waitForSelector('#main .page'); return p; };
-  const where = (p) => p.evaluate(() => location.hash), stands = (p) => p.waitForSelector('.morning.is-set'), lead = (p) => p.getAttribute('.page.morning', 'data-lead');
-  const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), kept = (test, msg) => waitForCondition(() => { try { return test(state()); } catch { return false; } }, msg);
-  const text = (p, sel) => p.locator(sel).first().evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
-  after(async () => { await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); });
-
-  await check('with nothing in the archive the Library opens, and the page sends you there', async () => {
+try {
+  await runner.check('with nothing in the archive the Library opens, and the page sends you there', async () => {
     const p = await start('2027-03-01T08:00:00Z'); assert.equal(await p.evaluate(() => document.documentElement.dataset.surface), 'library');
     await p.keyboard.press('0'); await p.waitForFunction(() => location.hash === '#library'); await p.context().close();
   });
 
-  await check('a sentence is found where the caret stands, and nothing in it is changed', async () => {
+  await runner.check('a sentence is found where the caret stands, and nothing in it is changed', async () => {
     const p = await start(null, '#library'), r = await p.evaluate(async () => {
       const m = await import('/ui/js/morning.js'), at = (s) => { const i = s.indexOf('|'); return m.brokenAt(s.replace('|', ''), i); };
       return {
@@ -80,7 +73,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.context().close();
   });
 
-  await check('no two days are the same: another thing leads, and the same one takes the other side', async () => {
+  await runner.check('no two days are the same: another thing leads, and the same one takes the other side', async () => {
     const p = await start(null, '#library'), pages = await p.evaluate(async () => { const { compose } = await import('/ui/js/morning.js'), out = [], two = [];
       for (const [list, have] of [[out, ['writing', 'reading', 'found', 'question']], [two, ['writing', 'reading']]]) for (let i = 1; i < 29; i++) list.push(compose({ day: `2027-02-${String(i).padStart(2, '0')}`, have, past: [...list], last: 'reading' }));
       return { out, two, one: compose({ day: '2027-02-02', have: ['reading'], past: [{ lead: 'reading', side: 'l' }] }) }; });
@@ -88,8 +81,8 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     assert.equal(new Set(pages.out.map((x) => x.lead)).size, 4, 'something never leads'); assert.deepEqual([pages.one.lead, pages.one.side], ['reading', 'r']); await p.context().close();
   });
 
-  if (!copies) ({ work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'));
-  await check('after you wrote and read, the next day opens on both, at the very words', async () => {
+  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'); let ms;
+  await runner.check('after you wrote and read, the next day opens on both, at the very words', async () => {
     const made = await fetch(`${srv.baseUrl}/api/manuscripts`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Keeper', kind: 'novel' }) }); ms = (await made.json()).manuscript; assert.ok(ms?.id, 'no manuscript');
     const p = await start('2027-03-01T20:00:00Z', `#studio/${ms.id}`); await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:nth-last-child(1 of .cm-line)'); await p.keyboard.type('The keeper kept two books. The tides would not stay in their column. They ran over into');
     await kept((s) => s['place.' + ms.id]?.at > 80, 'the caret was not kept'); await p.waitForTimeout(0); await waitForCondition(() => JSON.stringify(fs.readdirSync(path.join(dir, 'manuscripts', ms.id)).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(path.join(dir, 'manuscripts', ms.id, f), 'utf8'))).includes('ran over into'), 'your words were not kept');
@@ -104,7 +97,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await q.goBack(); await stands(q); assert.equal(await where(q), '#morning'); await kept((s) => s.lastPlace.startsWith('#studio') && s.morning?.page?.day === '2027-03-02', 'the day was not kept'); await q.context().close();
   });
 
-  await check('it opens once a day, before four it is still yesterday, and not at all if you would rather go on', async () => {
+  await runner.check('it opens once a day, before four it is still yesterday, and not at all if you would rather go on', async () => {
     let p = await start('2027-03-02T18:00:00Z'); assert.ok((await where(p)).startsWith('#studio'), 'twice in one day'); await p.context().close();
     p = await start('2027-03-03T03:10:00Z'); assert.ok((await where(p)).startsWith('#studio'), 'at ten past three in the night'); await p.context().close();
     p = await start('2027-03-02T21:00:00Z', '#settings/look'); await p.getByRole('radio', { name: 'Where you stopped' }).click(); await kept((s) => s.opens === 'left', 'the choice was not kept'); await p.context().close();
@@ -112,7 +105,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     p = await start('2027-03-03T10:00:00Z', '#settings/look'); await p.getByRole('radio', { name: 'The morning page' }).click(); await kept((s) => s.opens === 'morning', 'the choice was not kept'); await p.context().close();
   });
 
-  await check('a find and a question of your own stand on it for one day, each opening where it is', async () => {
+  await runner.check('a find and a question of your own stand on it for one day, each opening where it is', async () => {
     const blocks = (await (await fetch(`${srv.baseUrl}/api/texts/t-${work.id.slice(2)}-2`, { headers: srv.headers })).json()).blocks.filter((b) => b.kind !== 'h');
     const node = (b, quote) => ({ ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote, role: '' });
     put('discoveries/d-001.json', { id: 'd-001', date: '2027-03-04', agent: 'claude', kind: 'resonance', title: 'Marks', thesis: 'Both trust a mark more than a memory.', explanation: '', strength: .8, status: 'new', motifs: [], answers: [], wrongIf: '', nodes: [node(blocks[0], 'an empty bay where soundings stop'), node(blocks[1], 'leaves doubt visible')] });
@@ -127,7 +120,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     p = await start('2027-03-05T09:00:00Z', '#morning'); await stands(p); assert.equal(await p.locator('.mn-found, .mn-question').count(), 0, 'shown on a second day'); await kept((s) => s.morning.page.day === '2027-03-05', 'the day was not kept'); await p.context().close();
   });
 
-  await check('on a day with nothing new it is not yesterday’s page again: words you marked lead, or it does not open', async () => {
+  await runner.check('on a day with nothing new it is not yesterday’s page again: words you marked lead, or it does not open', async () => {
     let p = await start('2027-03-06T09:00:00Z'); assert.ok(!(await where(p)).startsWith('#morning'), 'the same page with another date'); await p.context().close();
     put('mornings/2027-03-07.json', { day: '2027-03-07', agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day: '2027-03-07', lead: 'question', order: ['reading'], question: { text: 'What else did they leave on the chart?', about: `t-${work.id.slice(2)}-2:1`, words: 'Nothing on a nautical chart speaks louder than an empty bay where soundings stop.' } }, why: '' }] });
     p = await start('2027-03-07T09:00:00Z'); await p.waitForSelector('.morning.is-set .mn-lead.mn-question[data-agent=claude]'); await kept((s) => s.morning.page.day === '2027-03-07' && s.morning.page.theirs, 'the day was not kept'); await p.context().close(); // unless an agent found another to make of it
@@ -136,7 +129,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.click('.mn-lead .mn-it'); await p.waitForFunction((quote) => location.hash.startsWith('#reader/') && [...document.querySelectorAll('.reader .blk')].some((el) => { const b = el.getBoundingClientRect(); return el.textContent.replace(/\u00ad/g, '').includes(quote) && b.top >= 0 && b.bottom <= innerHeight; }), quote); await kept((s) => s.morning.page.marked, 'not kept'); await p.context().close();
   });
 
-  await check('where you stopped rests after three mornings, and is back once you have been there', async () => {
+  await runner.check('where you stopped rests after three mornings, and is back once you have been there', async () => {
     const was = state(), p = await start('2027-04-20T09:00:00Z', '#library'), r = await p.evaluate(async (work) => {
       const { today } = await import('/ui/js/morning.js'), { store } = await import('/ui/js/store.js'), now = new Date(); store.set('morning', null); await today(now); const { stood } = store.get('morning').page;
       const pages = (n, o = {}) => Array.from({ length: n }, (_, i) => ({ day: `2027-04-${10 + i}`, lead: 'found', side: 'l', stood, ...o })), on = async (past) => { store.set('morning', { past }); const made = await today(now); return { kinds: made.things.map((t) => t.kind).sort().join(), rests: Object.keys(store.get('morning').page.rests || {}).join() }; };
@@ -145,9 +138,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.evaluate(async (was) => { const { store } = await import('/ui/js/store.js'); store.set('morning', was.morning); store.set('opened', was.opened); }, was); await kept((s) => s.opened === was.opened && JSON.stringify(s.morning) === JSON.stringify(was.morning), 'not put back'); await p.context().close();
   });
 
-  if (!copies) handOver(dir);
-
-  await check('nobody waits for a page that was asked for: it takes the place of yours when it comes, or waits where you left', async () => {
+  await runner.check('nobody waits for a page that was asked for: it takes the place of yours when it comes, or waits where you left', async () => {
     const p = await start('2027-03-12T09:00:00Z', '#morning'); await stands(p); let let_go; const asked = [], words = () => p.locator('.mn-sheet').evaluate((el) => { const x = el.cloneNode(true); x.querySelectorAll('.mn-plate').forEach((b) => b.remove()); return x.textContent.replace(/\s+/g, ' ').trim(); }), answer = (q) => `event: done\ndata: ${JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['writing'], question: { text: q, about: `${ms.id}/01`, words: 'They ran over into' } }, why: '' }] })}\n\n`;
     await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await p.route('**/api/arrange', async (r) => { asked.push(r.request().postDataJSON()); const body = await new Promise((go) => { let_go = go; }); await (body ? r.fulfill({ contentType: 'text/event-stream', body }) : r.fulfill({ status: 500, json: { error: 'No.' } })); });
     const ask = async (n, left = '') => { let_go = null; await p.click('#ask'); await p.waitForSelector('.dlg textarea, .live-ask textarea, textarea'); assert.equal(await p.evaluate(() => document.activeElement.value), left, 'what stands in the box'); await p.keyboard.press('Control+A'); await p.keyboard.type('Compose another page'); await p.keyboard.press('Enter'); for (let i = 0; i < 100 && asked.length < n; i++) await p.waitForTimeout(50); assert.equal(asked.length, n); assert.equal(await p.locator('.live-arrange-card').count(), 0, 'a card to watch'); };
@@ -179,7 +170,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     const sorts = await p.evaluate(async () => { const { shouldArrange } = await import('/ui/js/arrange.js'); return ['Lead with the lake', 'Compose another page', 'Could you put the lake first?', 'Is there another word for slate?', 'What should I put next', 'Did I start this page too early?', 'Begin with my draft', 'Give me another word for slate', 'Tell me how to begin the second chapter', 'Put my draft at the bottom', 'Put the question on the left', 'Put my note under the book', 'Move the book to the right', 'Take the discovery off', 'Could you move the book to the left?', 'Should I move the storm to the second chapter?', 'What did I leave under the book?', 'I want to move the storm up to chapter two', 'Remind me where the captain set foot on the island', 'Take me back to the first chapter', 'I want to put the storm before chapter two', 'Please, put the lake first'].map((x) => shouldArrange(x, 'morning')); }); assert.deepEqual(sorts, [true, true, true, false, false, false, true, false, false, true, true, true, true, true, true, false, false, false, false, false, false, true]); await p.context().close();
   });
 
-  await check('the page an agent made is laid once and signed, its question in its own voice, and one Step back leaves yours', async () => {
+  await runner.check('the page an agent made is laid once and signed, its question in its own voice, and one Step back leaves yours', async () => {
     const id = `t-${work.id.slice(2)}-2`, quote = 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', bar = (p) => text(p, '#stamp'), made = (day, params) => put(`mornings/${day}.json`, { day, agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day, ...params }, why: 'Your draft waits for it.' }] });
     made('2027-03-09', { lead: 'question', side: 'right', order: ['passage', 'writing'], passage: { ref: `${id}:2`, quote }, question: { text: 'Who asked them to stay in the column?', about: `${ms.id}/01`, words: 'The keeper kept two books.' } });
     let p = await start('2027-03-09T09:00:00Z'); await p.waitForSelector('.morning.is-set .mn-question[data-agent=claude]'); assert.equal(await lead(p), 'question');
@@ -210,7 +201,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     made('2027-03-13', { lead: 'question', order: ['writing'], question: { text: 'And the third?', about: `${ms.id}/01`, words: 'The keeper kept three books.' } }); p = await start('2027-03-13T09:00:00Z', '#morning'); await p.waitForSelector('.morning.is-set .mn-lead.mn-writing'); assert.equal(await p.locator('.mn-question').count(), 0, 'a question about words that are gone'); assert.match(await bar(p), /Claude.*Step back$/); await p.context().close();
   });
 
-  await check('whatever leads, everything can be read without scrolling, and no word is cut', async () => {
+  await runner.check('whatever leads, everything can be read without scrolling, and no word is cut', async () => {
     const long = `They ran over into ${'the margin and the next day and the day after that, and '.repeat(9)}then stopped.`, save = async (content) => { const res = await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/chapters/1`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ text: content }) }); assert.ok(res.ok, await res.text()); };
     // A book of one chapter with its title in capitals, and a passage that goes on for long.
     const back = 'In the evening the wind came round, and the boats that had gone out before noon were still beyond the point, and the women stood on the wall with their shawls over their heads and counted the sails, and somebody said seven, and somebody else said six, and a child who could not count yet said that there was one more, very small, close under the island, and it was true, though nobody saw it but the child.';
@@ -281,7 +272,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     for (const n of [44, 24]) for (const theme of ['mordant', 'habitus', 'glossa', 'zwischenraum']) await look(theme, ['question', 'writing', 'reading', 'found'], 'd-001', 0, { ...ask, words: walk.split(' ').slice(0, n).join(' ') });
     await p.setViewportSize({ width: 600, height: 800 }); await look('mordant', ['question', 'reading'], 'd-001', 600, ask); await p.context().close();
   });
-  await check('two books something was found in stand at the two sides, the theme draws the line between them past the words, and it draws the day', async () => {
+  await runner.check('two books something was found in stand at the two sides, the theme draws the line between them past the words, and it draws the day', async () => {
     const p = await start('2027-09-29T09:00:00Z', '#library'), themes = fs.readdirSync(new URL('../ui/themes', import.meta.url)).filter((x) => fs.existsSync(new URL(`../ui/themes/${x}/theme.js`, import.meta.url))); assert.ok(themes.length > 10);
     const look = (theme, side, found) => p.evaluate(async ([theme, side, found]) => { const { store } = await import('/ui/js/store.js'), { setTheme } = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'), { A } = await import('/ui/js/archive.js'), raf = () => new Promise((r) => requestAnimationFrame(r));
       const [one, two] = ['A Long Walk', 'Die Wahlverwandtschaften'].map((t) => A.works.find((w) => w.title === t).id), node = (id, quote) => ({ ref: `t-${id.slice(2)}-1:1`, quote }), find = { agent: 'claude', kind: 'resonance', status: 'new', answers: [], date: '2027-09-29', thesis: 'Both distrust what is written down too easily: one because it stops us remembering, the other because it stops us seeing.' };
@@ -313,7 +304,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.setViewportSize({ width: 1000, height: 1000 }); for (const theme of ['mordant', 'fairsheet']) { const r = await look(theme, 'l', 'd-two'); assert.deepEqual([r.books, r.lines, r.wrong.filter((x) => x !== 'it scrolls')], [0, 2, []], theme + ', in a narrow window'); }
     await p.context().close();
   });
-  await check('a window left open over night opens the day when you come back, and takes nothing from you', async () => {
+  await runner.check('a window left open over night opens the day when you come back, and takes nothing from you', async () => {
     const NIGHT = 16 * 3600e3, day = (p) => text(p, '.mn-day'), back = (p) => p.evaluate(() => dispatchEvent(new Event('focus'))), still = async (p, hash, why) => { await p.waitForTimeout(400); assert.equal(await where(p), hash, why); };
     const p = await start('2027-04-01T17:00:00Z', '#morning'); await stands(p); assert.equal(await day(p), 'Thursday 1 April'); put('mornings/2027-04-02.json', { day: '2027-04-02', agent: 'claude', do: [{ agent: 'claude-code', verb: 'morning.compose', target: { surface: 'morning' }, params: { day: '2027-04-02', lead: 'question', order: ['writing'], question: { text: 'Is the lamp still lit?', about: `${ms.id}/01`, words: 'The tides would not stay in their column.' } }, why: '' }] });
     const next = (date) => p.waitForFunction((date) => document.querySelector('.morning.is-set .mn-day')?.textContent === date, date);
@@ -334,7 +325,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.keyboard.press('Alt+0'); await stands(p); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'left'))); await leave(9, '#library'); await back(p); await still(p, '#library', 'you had chosen where you stopped'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('opens', 'morning'))); await kept((s) => s.opens === 'morning', 'not kept'); await p.context().close();
   });
 
-  await check('what you wrote a moment ago is on the page, straight from the Studio and while it stands open', async () => {
+  await runner.check('what you wrote a moment ago is on the page, straight from the Studio and while it stands open', async () => {
     const p = await start('2027-05-03T20:00:00Z', `#studio/${ms.id}`), write = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words);
       await waitForCondition(() => p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'), { sectionOf } = await import('/ui/studio/text.js'), st = window.AX.state.page.view.state, at = store.get('place.' + id); return sectionOf(st, at.kind, at.n).pos + at.at === st.selection.main.head; }, ms.id), 'the caret was not kept'); };
     await write(' He hung the lamp in the upper'); await p.keyboard.press('Alt+0'); await stands(p); assert.match(await text(p, '.mn-writing .mn-words'), /He hung the lamp in the upper/, 'the words from before');
@@ -343,7 +334,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await waitForCondition(() => p.evaluate(async () => { const { today } = await import('/ui/js/morning.js'); return (await today(new Date())).things.find((t) => t.kind === 'writing').words.includes('upper window and'); }), 'kept, and not known to the page'); await p.context().close();
   });
 
-  await check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
+  await runner.check('what you wrote last may be a note: it stands without its marks, and once you write in the Studio your draft is back', async () => {
     const note = (name) => path.join(dir, 'memory/notes/Sea', name + '.md'), words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); };
     put('memory/notes/Sea/Buoys.md', '---\ntags: [sea]\n---\nWhat they mark.\n\n## Channel\n\n- [ ] Ask at the harbour.\n\nThe red ones stand to the left.\n');
     let p = await start('2027-06-01T09:00:00Z', '#human-memory/n/Sea/Buoys.md'); await p.locator('.sheet [role=checkbox]').click(); await waitForCondition(() => fs.readFileSync(note('Buoys'), 'utf8').includes('[x] Ask'), 'the box was not ticked');
@@ -360,7 +351,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     // A note that is gone is passed over.
     p = await start('2027-06-02T10:00:00Z', '#library'); await p.evaluate(() => import('/ui/js/store.js').then(({ store }) => store.set('last.note', { path: 'Sea/Nowhere.md', at: 4 }))); await again(p); assert.match(await text(p, '.mn-writing .mn-of'), /^The Keeper/); await p.context().close();
   });
-  await check('and so may one of your days; and a sentence you left the Studio with at once is there', async () => {
+  await runner.check('and so may one of your days; and a sentence you left the Studio with at once is there', async () => {
     const words = '.mn-writing .mn-words', again = async (p) => { await p.keyboard.press('Alt+0'); await stands(p); }, p = await start('2027-06-03T20:00:00Z', '#human-memory');
     await p.locator('.today .db-write').click(); await p.keyboard.type('Fog all day. Who lit the lamp before he came?'); await again(p);
     assert.equal(await text(p, words), 'Who lit the lamp before he came?'); assert.equal(await text(p, '.mn-writing .mn-of'), await p.evaluate(async () => (await import('/ui/js/archive.js')).date('2027-06-03'))); assert.ok(!(await p.locator('.mn-question').allTextContents()).join().includes('Who lit the lamp'), 'the same words stand on it twice');
@@ -371,7 +362,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.evaluate(() => { const v = window.AX.state.page.view, at = v.state.selection.main.head, words = ' The lamp burned on'; v.dispatch({ changes: { from: at, insert: words }, selection: { anchor: at + words.length }, userEvent: 'input.paste' }); location.hash = '#morning'; }); await stands(p);
     assert.equal(await text(p, words), 'The lamp burned on'); assert.equal(await text(p, '.mn-writing .mn-before'), 'He slept.'); await p.context().close();
   });
-  await check('a book goes on from the word you had reached; one without words is its name and the page; and one that is gone leaves you in the one before', async () => {
+  await runner.check('a book goes on from the word you had reached; one without words is its name and the page; and one that is gone leaves you in the one before', async () => {
     const at = (id) => 't-' + id.slice(2) + '-1', meta = JSON.parse(fs.readFileSync(path.join(dir, 'books', work.id, 'meta.json'), 'utf8')), words = path.join(dir, 'books', work.id, 'text'), first = fs.readdirSync(words).map((f) => JSON.parse(fs.readFileSync(path.join(words, f), 'utf8'))).find((t) => t.id === at(work.id)).blocks.find((b) => /^Every coast/.test(b.text));
     put('books/w-ledger/meta.json', { ...meta, id: 'w-ledger', title: 'Ledger', short: 'Ledger', author: 'Harbour Clerk', acquired: '2027-06-30', scanned: true, sourceFormat: 'pdf', pageCount: 2, toc: [{ textId: 't-ledger-1', title: 'Ledger', chars: 100 }], textIds: ['t-ledger-1'] });
     put('books/w-ledger/text/t-ledger-1.json', { id: 't-ledger-1', workId: 'w-ledger', n: 1, title: 'Ledger', blocks: [{ id: 't-ledger-1:1', n: 1, kind: 'p', text: 'This PDF appears to be scanned pages with no text layer.' }, { id: 't-ledger-1:2', n: 2, kind: 'pdf-page', page: 1, pageLabel: 'xi', text: '' }, { id: 't-ledger-1:3', n: 3, kind: 'pdf-page', page: 2, pageLabel: 'xii', text: '' }] });
@@ -385,7 +376,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.click('.mn-reading'); await p.waitForSelector('.reading-host .page'); const told = () => p.evaluate(async ([id, w]) => { const { store } = await import('/ui/js/store.js'); return store.get('last.reader', null) === id && [store.get('place.' + w, null)?.block]; }, [at(work.id), work.id]);
     await waitForCondition(told, 'the book did not open'); assert.deepEqual(await told(), [first.id], 'it opens at the head of the chapter, and your place in it is lost'); await p.context().close();
   });
-  await check('a chapter that has only its name stands by its name, and a question that stood as what you wrote is not asked again', async () => {
+  await runner.check('a chapter that has only its name stands by its name, and a question that stood as what you wrote is not asked again', async () => {
     const words = '.mn-writing .mn-words', p = await start('2027-07-05T20:00:00Z', '#studio/' + ms.id), again = async () => { await p.keyboard.press('Alt+0'); await stands(p); }; await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End');
     await p.keyboard.press('Control+Enter'); await p.keyboard.type('Bread in a Cloth'); await again(); assert.deepEqual([await text(p, words), await text(p, '.mn-writing .mn-of')], ['Bread in a Cloth', ms.title]); assert.ok((await text(p, '.mn-writing .mn-before')).length > 3, 'without what stands before it');
     await p.click('.mn-writing'); await p.waitForFunction((id) => location.hash === `#studio/${id}/02`, ms.id); await p.waitForSelector('.cm-content'); await p.focus('.cm-content'); await p.keyboard.press('Control+End'); await p.keyboard.type('She came on the thirtieth day'); await again(); assert.equal(await text(p, words), 'She came on the thirtieth day'); assert.match(await text(p, '.mn-writing .mn-of'), /Bread in a Cloth$/);
@@ -396,7 +387,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
       const day = A.memories.find((m) => m.id === 'h-2027-06-03'), was = day.text; day.text = ['Who lit the [[Lamp|lamp]] before he came?']; store.set('morning', null); const plain = (await today(new Date(2027, 6, 7, 9))).things.find((t) => t.kind === 'question').words; day.text = was; if (plain !== 'Who lit the lamp before he came?') out.push('h-2027-06-03 as ' + plain); return out; });
     assert.equal(asked[0], 'h-2027-06-03', 'it is the newest you asked'); assert.ok(!asked.slice(1).includes('h-2027-06-03'), 'asked again: ' + asked); await p.context().close();
   });
-  await check('what you wrote while the archive was being read again is on the page, and stays there', async () => {
+  await runner.check('what you wrote while the archive was being read again is on the page, and stays there', async () => {
     const p = await start('2027-05-05T20:00:00Z', `#studio/${ms.id}`), type = async (words) => { await p.waitForSelector('.cm-content'); await p.click('.cm-content .cm-line:last-child'); await p.keyboard.press('Control+End'); await p.keyboard.type(words); };
     const onDisk = (words) => waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${ms.id}/draft`, { headers: srv.headers })).text()).includes(words), `not saved: ${words}`);
     // The archive is read now, and what was read comes when it is let go; so does what is sent to be saved.
@@ -414,7 +405,7 @@ await inLanes(runner.check, [/^whatever leads|^two books/, /^nobody waits|^the p
     await p.goBack(); save = gate(); await type(' stopped'); await p.keyboard.press('Alt+0'); await stands(p); await waitForCondition(() => save.met, 'not sent'); await older(); assert.match(await known(), /twice and stopped/, 'the older words came back when you had left');
     const g = save; save = null; g.open(); await onDisk('twice and stopped'); await p.context().close();
   });
-});
-await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
-await browser.close();
+
+  await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));
+} finally { await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);

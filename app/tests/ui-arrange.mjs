@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, pressShortcut } from './ui-harness.mjs';
-import { inLanes } from './helpers/lanes.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-arrange-'));
@@ -38,7 +37,8 @@ fs.writeFileSync(
   })
 );
 
-const browser = await launchBrowser();
+let srv = null;
+let browser = null;
 const pageErrors = [];
 
 function makeSse(events) {
@@ -61,9 +61,8 @@ async function openAskAndSubmit(page, text, agentId = 'claude') {
   await input.press('Enter');
 }
 
-await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|network)/], async (check, after) => {
-  const srv = await startRealServer();
-  after(() => srv.stop(true));
+try {
+  srv = await startRealServer();
   const importRes = await fetch(`${srv.baseUrl}/api/import`, {
     method: 'POST',
     headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
@@ -81,6 +80,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   const readerUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${textId}`;
   const graphUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`;
 
+  browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
@@ -93,7 +93,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   }));
 
   // 1. Reader arrangement applied through the hand & Step back restores
-  await check('Reader arrangement applies through the hand and Step back restores', async () => {
+  await runner.check('Reader arrangement applies through the hand and Step back restores', async () => {
     let arrangeCalls = 0;
     let summonCalls = 0;
 
@@ -221,7 +221,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 2. Partial refusal shows "n applied, m refused" only when refused > 0
-  await check('partial refusal shows "1 applied, 1 refused" and Step back restores --text-size', async () => {
+  await runner.check('partial refusal shows "1 applied, 1 refused" and Step back restores --text-size', async () => {
     await page.route('**/api/arrange', route => {
       route.fulfill({
         status: 200,
@@ -294,7 +294,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 3. Graph place arrangement routes to /api/arrange, applies via graph.direct, and Step back restores
-  await check('Graph place arrangement applies via graph.direct and Step back restores', async () => {
+  await runner.check('Graph place arrangement applies via graph.direct and Step back restores', async () => {
     let capturedBody = null;
 
     await page.route('**/api/arrange', route => {
@@ -386,7 +386,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 4. Network failure on /api/arrange shows one plain error line and leaves page untouched
-  await check('network failure on /api/arrange shows one plain error line and leaves page untouched', async () => {
+  await runner.check('network failure on /api/arrange shows one plain error line and leaves page untouched', async () => {
     await page.route('**/api/arrange', route => route.abort('internetdisconnected'));
 
     try {
@@ -441,7 +441,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 5. A question in the Reader goes to /api/summon, and so does a sentence that only names a quiet or a day (not /api/arrange)
-  await check('what is no order routes to /api/summon in the Reader and not to /api/arrange', async () => {
+  await runner.check('what is no order routes to /api/summon in the Reader and not to /api/arrange', async () => {
     let summonCalls = 0;
     let arrangeCalls = 0;
 
@@ -508,7 +508,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // Which is which, in many sentences: tests/orders.mjs. Here only that the page asks it, with its own themes.
-  await check('the page knows an order from a question, and its themes by their names', async () => {
+  await runner.check('the page knows an order from a question, and its themes by their names', async () => {
     const got = await page.evaluate(async () => {
       const { shouldArrange } = await import('/ui/js/arrange.js');
       return ['Switch to Fair Sheet', 'Switch to the present tense', '@claude make it darker', '@claude which theme does he return to'].map(x => shouldArrange(x, 'reader'));
@@ -517,7 +517,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back
-  await check('extended shell options apply in browser, survive reload and archive redraws, and Step back persists', async () => {
+  await runner.check('extended shell options apply in browser, survive reload and archive redraws, and Step back persists', async () => {
     const libraryUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`;
     await page.goto(libraryUrl, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
@@ -595,7 +595,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 7. Graph arrangement survives reload and archive:changed redraw, and arrangeState sends lastOpen
-  await check('graph arrangement survives reload and archive redraw, and arrangeState sends lastOpen', async () => {
+  await runner.check('graph arrangement survives reload and archive redraw, and arrangeState sends lastOpen', async () => {
     await page.goto(readerUrl, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForTimeout(200);
@@ -671,7 +671,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 8. Pressing D keeps an agent-chosen theme while toggling light, and clicking Daybook or pressing N supersedes a Notes list filter
-  await check('pressing D keeps agent theme while toggling light, and Daybook / N supersedes Notes list filter', async () => {
+  await runner.check('pressing D keeps agent theme while toggling light, and Daybook / N supersedes Notes list filter', async () => {
     const libraryUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`;
     await page.goto(libraryUrl, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
@@ -744,7 +744,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
   });
 
   // 8b. Hand panel disabled when idle, keyboard Hold keeps focus, and D preserves kept-view light and Step back consistency
-  await check('hand panel disables idle controls, holds with Space without losing focus, and D keeps saved view light intact', async () => {
+  await runner.check('hand panel disables idle controls, holds with Space without losing focus, and D keeps saved view light intact', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     await page.evaluate(() => window.alexandria.revert());
@@ -886,7 +886,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
     await page.click('.choice [data-id="day"]');
   });
 
-  await check('beside the agents\' hand a place has all its buttons in reach, and the hand shows plainly when there is nothing to step back', async () => {
+  await runner.check('beside the agents\' hand a place has all its buttons in reach, and the hand shows plainly when there is nothing to step back', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     await page.keyboard.press('h');
@@ -923,7 +923,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
     await page.waitForSelector('#hand[hidden]', { state: 'attached', timeout: 5000 });
   });
 
-  await check('the hand tells the latest first in the app\'s own words, and Step back can be pressed again and again', async () => {
+  await runner.check('the hand tells the latest first in the app\'s own words, and Step back can be pressed again and again', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     await page.evaluate(() => {
@@ -973,7 +973,7 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
     same((await hand()).at, 'main', 'In the bar, with nothing left to step back, the focus is on');
   });
 
-  await check('the bar and the hand say only what is so: after Keep, with a long name, from an agent that has no hand here, and after U', async () => {
+  await runner.check('the bar and the hand say only what is so: after Keep, with a long name, from an agent that has no hand here, and after U', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint&fresh=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
     await page.evaluate(name => {
@@ -1002,10 +1002,17 @@ await inLanes(runner.check, [/^(hand panel|Reader|what is no order|partial|netwo
     await page.keyboard.press('Escape');
     if (wrong.length) throw new Error(wrong.join('; '));
   });
-});
-await runner.check('zero uncaught page errors', async () => {
-  if (pageErrors.length) throw new Error(pageErrors.join(' | '));
-});
-await browser.close();
-fs.rmSync(epubDir, { recursive: true, force: true });
+
+  // 9. Zero uncaught page errors
+  await runner.check('zero uncaught page errors', async () => {
+    if (pageErrors.length) throw new Error(pageErrors.join(' | '));
+  });
+
+  await ctx.close();
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop(true);
+  fs.rmSync(epubDir, { recursive: true, force: true });
+}
+
 process.exit(runner.finish() ? 1 : 0);
