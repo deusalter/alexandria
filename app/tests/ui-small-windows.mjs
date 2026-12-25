@@ -60,7 +60,29 @@ try {
     const p = pages[2]; await go(p, 'human-memory/n/Reading%2FClassical%20Dialogues.md');
     const where = () => p.evaluate(() => { const top = (s) => document.querySelector(s).getBoundingClientRect().top; return { at: document.querySelector('.nts').scrollTop, leaf: top('.nt-leaf'), list: top('.nc-list') }; });
     let w = await where(); assert.equal(w.at, 0); assert.ok(w.leaf < w.list, JSON.stringify(w));
-    await p.fill('.nc-find', 'fog'); await p.waitForSelector('.nc-hit, .nc-list .nc-note'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w)); await p.fill('.nc-find', '');
+    await p.fill('.nc-find', 'fog'); await p.waitForSelector('.nc-hit, .nc-list .nc-note'); w = await where(); assert.ok(w.list < w.leaf, JSON.stringify(w));
+    await p.locator('.nc-list a', { hasText: 'Fog Signals' }).first().click(); await p.waitForFunction(() => /Fog/.test(document.querySelector('.nt-leaf .ns-title')?.value || document.querySelector('.nt-leaf .ns-title')?.textContent || '')); await still(p);
+    w = await where(); assert.ok(w.at === 0 && w.leaf < 200 && w.leaf < w.list, `what you open stands under what was found: ${JSON.stringify(w)}`); await p.fill('.nc-find', '');
+  });
+
+  await runner.check('you see the name of a new chapter as you type it, in a low window too', async () => {
+    const wrong = [];
+    for (const [i, p] of pages.entries()) {
+      await go(p, DRAFT); await p.locator('.read-foot').getByRole('button', { name: 'Contents', exact: true }).click(); await p.getByRole('button', { name: 'New chapter', exact: true }).click(); await p.keyboard.type('Ice'); await still(p);
+      const sees = await p.evaluate(() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.value === 'Ice' && document.elementFromPoint(r.left + 20, r.bottom - 3) === e; }); if (!sees) wrong.push(SIZES[i].join('×'));
+      await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+    }
+    assert.deepEqual(wrong, []);
+  });
+
+  await runner.check('the strip has the name of a book you have begun, and all of its buttons', async () => {
+    const wrong = [];
+    for (const [i, p] of pages.entries()) {
+      await go(p, `reader/t-${WALDEN}-3`); await p.keyboard.press('PageDown'); await still(p); await go(p, 'library'); await p.locator(`#book-w-${WALDEN}`).click(); await still(p);
+      const title = await p.evaluate(() => { const r = document.querySelector('.lib-title').getBoundingClientRect(), b = document.querySelector('.lib-book').getBoundingClientRect(), g = document.querySelector('.lib-go').getBoundingClientRect(); return document.querySelector('.lib-title').textContent.includes('Walden') && r.width > 40 && r.top >= b.top - 2 && r.bottom <= b.bottom + 2 && r.right <= g.left + 1 && g.right <= innerWidth; });
+      if (!title) wrong.push(SIZES[i].join('×'));
+    }
+    assert.deepEqual(wrong, []);
   });
 
   await runner.check('it holds in the other themes, whose letters are wider', async () => {

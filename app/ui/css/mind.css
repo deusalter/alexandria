@@ -1141,7 +1141,7 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
   .nts .nc-top { order: 0; } .nts > :is(.nt-leaf, .nothing) { order: 1; } .nts .nc-list { order: 2; overflow: visible; mask-image: none; margin-right: 0; padding: var(--s-3) 0 0; } .nts .nc-foot { order: 3; }
   .nts > .nt-leaf { height: calc(100% - var(--action-h) - 2 * var(--s-3)); margin-top: var(--s-3); } .nts > .nothing { height: calc(100% - var(--action-h)); min-height: calc(300 * var(--u)); margin-inline: calc(-1 * var(--edge)); --no-x: var(--edge); }
    .nts > .nothing .no-words > :first-child { max-width: 5em; }
-  .nts > .nt-col:has(.nc-find:not(:placeholder-shown)) > :is(.nc-list, .nc-foot) { order: 0; }
+  .nts.seeking > .nt-col > :is(.nc-list, .nc-foot) { order: 0; }
   /* Discoveries */
   .finds .th-title { font-size: var(--t-5); } .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); } .fd-look { flex-wrap: wrap; } .fd-look > a { margin-right: 0; } .fd-kinds ~ .fd-look .fd-what { display: none; }
   /* the Graph */
