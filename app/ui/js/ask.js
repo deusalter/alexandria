@@ -628,7 +628,7 @@ function summaryOf(o, s) {
     ...existing,
     id: o.id,
     agent: s.agent || (firstAgent && firstAgent.by) || existing.agent || o.view.agent,
-    date: s.date || existing.date || new Date().toISOString().slice(0, 10),
+    date: s.date || existing.date || new Date().toLocaleDateString('sv'),
     anchor,
     prompt: typeof s.prompt === 'string' ? s.prompt : (firstYou ? firstYou.text : (existing.prompt || '')),
     response,

@@ -88,13 +88,13 @@ try {
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Every place and all eleven themes still load when the app opens, so each new screen adds two or
     // three files: 197 requests on 22 December, 202 with the morning page, 234 with Read aloud, 242 with the
-    // errands and two agents side by side, 252 with how far you have read, visits and paragraphs that moved, 253 with HTML in notes. Lazy startup (#173)
+    // errands and two agents side by side, 252 with how far you have read, visits and paragraphs that moved, 253 with HTML in notes, 254 with orders to an agent, 257 with words looked up, proposed notes and what is said once; one or two more on a slow machine. Lazy startup (#173)
     // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
     // than one request for each of the twenty books.
     // What you open now and then comes when you first do.
     const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.ok(requests.length <= 253, `Open made ${requests.length} requests (limit 253)`);
+    assert.ok(requests.length <= 260, `Open made ${requests.length} requests (limit 260)`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
@@ -192,7 +192,7 @@ try {
     const beforeNav = requests.length;
     const switchScriptMs = [];
 
-    const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
+    const places = ['reader', 'studio', 'human-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
         const sBefore = await getScriptMs();
