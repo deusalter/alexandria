@@ -40,6 +40,7 @@ import { getTextById, loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { ofErrand } from '../../ui/desk/passage.js';
 import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
+import { keepNumbersFor } from '../manuscripts/draft.mjs';
 import {
   getExternalMcpStatus,
   changeExternalLimits,
@@ -454,6 +455,7 @@ export const routes = [
       }
       const ref = typeof body.ref === 'string' ? body.ref.trim() : '';
       if (!ref) throw httpError(400, 'ref is required.');
+      if (body.allow === true || body.excluded !== false) await keepNumbersFor(archiveDir, ref);
       let exclusions;
       if (body.allow === true) {
         exclusions = await setAllowance(archiveDir, ref, true, {
