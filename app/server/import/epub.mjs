@@ -1450,7 +1450,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const rawLang = extractXmlText(getMetadataField(metaNode, 'language'));
   const language = normalizeLanguage(rawLang);
   const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
-  const sourceHash = computeSourceHash(buf);
+  // A Kindle file is read as the EPUB it would be: what is kept and compared is the file itself.
+  const source = options.source || { buffer: buf, format: 'epub' };
+  const sourceHash = computeSourceHash(source.buffer);
   const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
   const { workSlug, workId } = await resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
 
@@ -2396,8 +2398,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     progress: 0,
     timesRead: 0,
     note: '',
-    edition: 'EPUB',
-    sourceFormat: 'epub',
+    edition: source.format.toUpperCase(),
+    sourceFormat: source.format,
     sourceFilename: filename,
     sourceHash,
     fingerprint: computeFingerprint(title, author),
@@ -2415,8 +2417,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   return writeImportedWork(archiveDir, {
     workMeta,
-    sourceBuffer: buf,
-    sourceExt: '.epub',
+    sourceBuffer: source.buffer,
+    sourceExt: `.${source.format}`,
     cover: coverImg,
     assets: extractedAssets,
     builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),

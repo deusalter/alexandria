@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { COMMON } from '../ui/js/match.js';
+import { COMMON, bestIn, fold, isSmall, termsOf } from '../ui/js/match.js';
 import { apart, bare, forIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -278,13 +278,16 @@ export function parseSearchQuery(rawQuery) {
 
 /** All the words one after another as they were typed, or null where that says no more than the words themselves. */
 function wordsAsTyped(clipped, phrases, terms, lastKind) {
-  if (phrases.length + terms.length < 2 || CJK_RE.test(clipped)) return null;
-  const words = tokenizeWords(clipped.replace(/"/g, ' '));
   const last = lastKind === 'term' ? terms[terms.length - 1] : lastKind === 'compound' ? phrases[phrases.length - 1] : null;
-  const grows = Boolean(last && last.prefix);
+  const grows = Boolean(last && last.prefix), one = phrases.length + terms.length < 2;
+  if ((one && !grows) || CJK_RE.test(clipped)) return null;
+  const words = tokenizeWords(clipped.replace(/"/g, ' ')), phrase = words.join(' ');
+  // The last word may still be growing: "of the sea" is said by "of the season" too, but where it is said to the letter comes first.
   return {
-    fts: forIndex(words.join(' '), grows),
-    re: new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}${grows ? '[\\p{L}\\p{N}]*' : '(?![\\p{L}\\p{N}])'}`, 'gu'),
+    one,
+    whole: forIndex(phrase, false),
+    fts: forIndex(phrase, grows),
+    re: new RegExp(`(?<![\\p{L}\\p{N}])${words.join('[^\\p{L}\\p{N}]+')}${grows ? '([\\p{L}\\p{N}]*)' : '(?![\\p{L}\\p{N}])'}`, 'gu'),
     first: words[0],
   };
 }
@@ -327,7 +330,7 @@ function textMatchesAllParsed(rawText, parsed) {
   return true;
 }
 
-/** Where the words stand in a text. `met`, if given, is told which of them were found, and 'as typed' for all in a row. */
+/** Where the words stand in a text. `met`, if given, is told which of them were found, 'as typed' for all in a row, and 'whole' where the last of them ends there. */
 function findMatchRangesInText(rawText, parsed, met = null) {
   if (!rawText) return [];
   const { norm, ascii, mapStart, mapEnd } = normalizeTextForMatch(rawText);
@@ -338,11 +341,12 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   const typed = parsed.asTyped;
   if (typed && norm.indexOf(typed.first) !== -1) {
     for (const m of norm.matchAll(typed.re)) {
-      const nEnd = m.index + m[0].length - 1;
-      if (ascii) spans.push({ start: m.index, end: nEnd + 1, isPhrase: true, asTyped: true });
-      else if (nEnd < mapEnd.length) spans.push({ start: mapStart[m.index], end: mapEnd[nEnd], isPhrase: true, asTyped: true });
+      const nEnd = m.index + m[0].length - 1, whole = !m[1];
+      if (ascii) spans.push({ start: m.index, end: nEnd + 1, isPhrase: true, asTyped: true, whole });
+      else if (nEnd < mapEnd.length) spans.push({ start: mapStart[m.index], end: mapEnd[nEnd], isPhrase: true, asTyped: true, whole });
       met?.add('as typed');
-      if (spans.length >= 50) break;
+      if (whole) met?.add('whole');
+      if (spans.length >= 50 && (whole || spans.length >= 400)) break;
     }
   }
 
@@ -350,27 +354,27 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
     if (norm.indexOf(ph.words[0]) === -1) continue;
-    const re = ph.re;
+    const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
-    let m;
+    let m, some = 0;
     while ((m = re.exec(norm)) !== null) {
       const nStart = m.index;
       const nEnd = m.index + m[0].length - 1;
       met?.add(ph);
       if (ascii) {
-        spans.push({ start: nStart, end: nEnd + 1, isPhrase: true });
+        spans.push({ start: nStart, end: nEnd + 1, isPhrase, small });
       } else if (nStart < mapStart.length && nEnd < mapEnd.length) {
-        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase: true });
+        spans.push({ start: mapStart[nStart], end: mapEnd[nEnd], isPhrase, small });
       }
-      if (spans.length >= 200) break;
+      if (++some >= 200) break; // of each: a word that is everywhere leaves room for the others
     }
   }
 
   // 2. Individual terms (exact word or prefix; CJK/Kana match as unspaced substrings)
   for (const t of parsed.terms) {
     const w = t.word;
-    const isCjk = CJK_RE.test(w);
-    let pos = 0;
+    const isCjk = CJK_RE.test(w), small = isSmall(w);
+    let pos = 0, some = 0;
     while ((pos = norm.indexOf(w, pos)) !== -1) {
       const beforeOk = isCjk || pos === 0 || !isWordCharAt(norm, pos - 1);
       const endPos = pos + w.length;
@@ -382,15 +386,16 @@ function findMatchRangesInText(rawText, parsed, met = null) {
         const afterOk = isCjk || t.prefix || matchEnd >= norm.length || !isWordCharAt(norm, matchEnd);
         if (afterOk) {
           met?.add(t);
+          some++;
           if (ascii) {
-            spans.push({ start: pos, end: matchEnd, isPhrase: false });
+            spans.push({ start: pos, end: matchEnd, isPhrase: false, small });
           } else if (pos < mapStart.length && matchEnd - 1 < mapEnd.length) {
-            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false });
+            spans.push({ start: mapStart[pos], end: mapEnd[matchEnd - 1], isPhrase: false, small });
           }
         }
       }
       pos += w.length;
-      if (spans.length >= 400) break;
+      if (some >= 400) break;
     }
   }
 
@@ -405,7 +410,9 @@ function findMatchRangesInText(rawText, parsed, met = null) {
     if (cur.start <= prev.end) {
       if (cur.end > prev.end) prev.end = cur.end;
       prev.isPhrase = prev.isPhrase || cur.isPhrase;
+      prev.small = prev.small && cur.small;
       prev.asTyped = prev.asTyped || cur.asTyped;
+      prev.whole = prev.whole || cur.whole;
     } else {
       merged.push(cur);
     }
@@ -513,14 +520,19 @@ function blockPlainText(b) {
   return extra.join(' ');
 }
 
-/** How well a paragraph answers: as typed before all else, then by how many of the words it has, then by how often. */
-const weigh = (ranges, met) =>
-  (met.has('as typed') ? 1e6 : 0) + met.size * 1000 + Math.min(999, ranges.filter((r) => r.isPhrase).length * 10 + ranges.length);
+/** How many of the words that tell were found: "the" and its like say nothing of a passage. */
+const tellsIn = (met) => [...met].filter((x) => typeof x === 'object' && !isSmall(x.word || x.text)).length;
+/** How well a paragraph answers: as typed before all else, then by how many of the words that tell it has, then of the
+ *  small ones, then by how often. However many small ones there are, they never stand for one that tells. */
+function weigh(ranges, met) {
+  const tell = tellsIn(met), words = [...met].filter((x) => typeof x === 'object').length, big = ranges.filter((r) => !r.small), of = big.length ? big : ranges;
+  return (met.has('as typed') ? 1e9 : 0) + (met.has('whole') ? 1e9 : 0) + tell * 1e6 + (words - tell) * 1000 + Math.min(999, of.filter((r) => r.isPhrase).length * 10 + of.length);
+}
 
 function pickBestBlockInChapter(blocks, footnotes, parsed) {
   let best = null;
-  const wantedUnits = parsed.phrases.length + parsed.terms.length;
-  const enough = (met) => (parsed.asTyped ? met.has('as typed') : met.size === wantedUnits);
+  const wantedUnits = parsed.phrases.length + parsed.terms.length, wanted = tellsIn(new Set([...parsed.phrases, ...parsed.terms]));
+  const enough = (met) => (parsed.asTyped ? met.has(parsed.asTyped.grown ? 'as typed' : 'whole') : met.size === wantedUnits);
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     const txt = blockPlainText(b);
@@ -530,20 +542,20 @@ function pickBestBlockInChapter(blocks, footnotes, parsed) {
     if (ranges.length === 0) continue;
     const score = weigh(ranges, met);
     if (!best || score > best.score) {
-      best = { blockId: b.id, text: txt, ranges, score };
+      best = { blockId: b.id, text: txt, ranges, score, tells: tellsIn(met) };
       if (enough(met)) return best; // no later paragraph says more
     }
   }
-  if ((!best || parsed.asTyped) && Array.isArray(footnotes)) {
+  if ((!best || parsed.asTyped || best.tells < wanted) && Array.isArray(footnotes)) {
     for (let i = 0; i < footnotes.length; i++) {
       const fn = footnotes[i];
       const txt = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
       if (!txt) continue;
       const met = new Set();
       const ranges = findMatchRangesInText(txt, parsed, met);
-      if (ranges.length > 0 && (!best || met.has('as typed'))) {
-        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met) };
-        if (enough(met) || !parsed.asTyped) break;
+      if (ranges.length > 0 && (!best || ((met.has('as typed') || tellsIn(met) > best.tells) && weigh(ranges, met) > best.score))) {
+        best = { blockId: fn.id, text: txt, ranges, score: weigh(ranges, met), tells: tellsIn(met) };
+        if (enough(met)) break;
       }
     }
   }
@@ -859,7 +871,9 @@ function hydrateHit(row, parsed, chapterMap) {
     }
   }
 
-  const main = ranges.find((r) => r.asTyped) || ranges[0]; // the words as typed, where they stand so
+  // The words as typed, where they stand so, or else where those that tell are closest together.
+  const best = ranges.length > 1 && !ranges.some((r) => r.asTyped) && bestIn(fold(matchText), termsOf(parsed.raw));
+  const main = ranges.find((r) => r.whole) || ranges.find((r) => r.asTyped) || (best && ranges.find((r) => r.start <= best[0] && best[0] < r.end)) || ranges[0];
   if (main) {
     hit.start = main.start;
     hit.end = main.end;
@@ -878,11 +892,11 @@ function hydrateHit(row, parsed, chapterMap) {
   return hit;
 }
 
-/** What has the words one after another as they were typed: in its text, or, if it is no chapter of a book, in its name. */
-function saidAsTyped(idx, parsed, kindOf) {
-  if (!parsed.asTyped) return new Set();
+/** What has the words one after another as they were typed (`fts`): in its text, or, if it is no chapter of a book, in its name. */
+function saidAsTyped(idx, fts, kindOf) {
+  if (!fts) return new Set();
   try {
-    const having = (column) => idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{${column}} : ${parsed.asTyped.fts}`).map((r) => r.rowid);
+    const having = (column) => idx.db.prepare('SELECT rowid FROM search_fts WHERE search_fts MATCH ?').all(`{${column}} : ${fts}`).map((r) => r.rowid);
     return new Set([...having('content'), ...having('title').filter((id) => kindOf(id) !== 1)]);
   } catch {
     return new Set();
@@ -1268,15 +1282,17 @@ export async function searchArchive(archiveDir, opts = {}) {
     const deepIds = [];
 
     const { dense, maxDocId, kindCode, workIdx, authorIdx, sparseMap, guideIdx } = meta;
-    if (guideIdx) {
-      const inGuide = (r) => (dense ? workIdx[r.doc_id] : sparseMap.get(r.doc_id)?.wi) === guideIdx;
-      ftsRows = [...ftsRows.filter((r) => !inGuide(r)), ...ftsRows.filter(inGuide)];
-    }
+    const inGuide = (id) => guideIdx > 0 && (dense ? workIdx[id] : sparseMap.get(id)?.wi) === guideIdx;
+    if (guideIdx) ftsRows = [...ftsRows.filter((r) => !inGuide(r.doc_id)), ...ftsRows.filter((r) => inGuide(r.doc_id))];
 
-    // The words as they were typed come before the same words scattered about, each part in the order of its rank.
-    const asTyped = saidAsTyped(idx, parsed, (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc));
-    if (asTyped.size) ftsRows = [...ftsRows.filter((r) => asTyped.has(r.doc_id)), ...ftsRows.filter((r) => !asTyped.has(r.doc_id))];
-    const mixed = (rows) => [...interleaveByWork(rows.filter((c) => asTyped.has(c.docId))), ...interleaveByWork(rows.filter((c) => !asTyped.has(c.docId)))];
+    // The words as they were typed, to the letter and then with the last of them still growing, come before the same words
+    // scattered about, each part in the order of its rank. One word alone is not looked up twice: it grows wherever it is found.
+    const typed = parsed.asTyped, kindOf = (id) => (dense ? kindCode[id] : sparseMap.get(id)?.kc);
+    const whole = saidAsTyped(idx, typed?.whole, kindOf), asTyped = !typed || typed.one || typed.fts === typed.whole ? whole : saidAsTyped(idx, typed.fts, kindOf);
+    const part = (id) => (typed?.one && inGuide(id) ? 2 : whole.has(id) ? 0 : asTyped.has(id) ? 1 : 2);
+    const inParts = (rows, idOf) => [0, 1, 2].map((n) => rows.filter((r) => part(idOf(r)) === n));
+    if (asTyped.size) ftsRows = inParts(ftsRows, (r) => r.doc_id).flat();
+    const mixed = (rows) => inParts(rows, (c) => c.docId).flatMap(interleaveByWork);
 
     for (let i = 0; i < ftsRows.length; i++) {
       const docId = ftsRows[i].doc_id;
@@ -1364,8 +1380,8 @@ export async function searchArchive(archiveDir, opts = {}) {
       .map((r) => r.text_id);
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
-    const scattered = { ...parsed, asTyped: null };
-    const hits = pageRows.map((row) => hydrateHit(row, asTyped.has(row.doc_id) ? parsed : scattered, chapterMap));
+    const scattered = { ...parsed, asTyped: null }, growing = { ...parsed, asTyped: { ...typed, grown: true } };
+    const hits = pageRows.map((row) => hydrateHit(row, whole.has(row.doc_id) ? parsed : asTyped.has(row.doc_id) ? growing : scattered, chapterMap));
 
     return {
       query: parsed.raw,

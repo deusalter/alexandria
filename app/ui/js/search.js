@@ -6,7 +6,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from '
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
-import { COMMON, fold, holds, marked, seek, termsOf } from './match.js';
+import { COMMON, bestIn, fold, holds, holdsWhole, marked, saysIt, seek, telling, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
@@ -90,10 +90,10 @@ async function chapters(words, signal) {
 /** Your notes, those called so before those that say so, and files that are no notes after them. */
 async function notes(words, signal) {
   const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(fold(words).includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
-  const loose = termsOf(words).map(t => ({ ...t, whole: false }));
+  const terms = termsOf(words), loose = terms.map(t => ({ ...t, whole: false }));
   const all = some.map(n => {
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: mine ? (called ? 1 : 2) : 3 };
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holdsWhole(fold(name), loose) ? 1 : 1.5) : 2 + saysIt([fold(said)], terms).how / 4 }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -103,7 +103,7 @@ async function readNote(x, was) {
   if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
   if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
-  const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
+  const at = Math.max(0, saysIt(all.map(b => fold(asRead(src.slice(b.start, b.end)))), terms).at);
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
   for (const n of said) {
@@ -182,9 +182,9 @@ function find(typed) {
   if (!things) things = gather();
   const got = askFor(typed), { instead } = got, terms = termsOf(instead || typed), loose = terms.map(t => ({ ...t, whole: false })); // instead: what was looked for, where your words found hardly anything
   for (const x of [...things, ...doable(), ...inside()]) {
-    if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
-    const i = x.quiet ? -1 : x.inside ? x.inside.findIndex(p => holds(p, terms)) : -1;
-    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
+    if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: (at === 0 ? 0 : 1) + (holdsWhole(x.folded, loose) ? 0 : .5) }); continue; }
+    const { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
+    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 4, ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
   }
   for (const id in hits) hits[id].sort((a, b) => !!(a.last || a.work?.guide) - !!(b.last || b.work?.guide) || a.rank - b.rank); // what came with Alexandria after your own
   const { chapters, notes, words: all, total: every, why } = got;
@@ -390,7 +390,7 @@ function startFor(s, at, before) {
 }
 /** A paragraph as it is shown: from a sentence at most `before` letters ahead of your words where they stand further down in it, and about `most` letters of it. */
 function excerpt(s, before, most = Infinity) {
-  const folded = fold(s), telling = terms.filter(t => !COMMON.has(t.s)), at = Math.min(...(telling.length ? telling : terms).map(t => seek(folded, t)).filter(i => i >= 0), s.length);
+  const at = bestIn(fold(s), terms)?.[0] ?? s.length;
   const from = at < s.length ? startFor(s, at, before) : 0; let to = s.length;
   if (to - from > most * 1.3) { const end = s.slice(from, from + most).search(/\s\S*$/); to = from + (end > (at < s.length ? at - from : 0) ? end : most); if (/[\uDC00-\uDFFF]/.test(s[to])) to++; } // where no space follows your words, as in Japanese, it ends anywhere
   return (from ? '…\u00A0' : '') + s.slice(from, to) + (to < s.length ? '\u00A0…' : '');
@@ -399,8 +399,8 @@ function excerpt(s, before, most = Infinity) {
 const foldedOf = new WeakMap(), inFold = b => foldedOf.get(b) ?? (foldedOf.set(b, fold(b.text)), foldedOf.get(b));
 const FEW = 40; // as many are drawn at once, and more when you come near the last
 function places(read, chapter) {
-  const all = read.filter(b => holds(inFold(b), terms)), telling = terms.filter(t => !COMMON.has(t.s));
-  return (all.length ? all : read.filter(b => telling.some(t => seek(inFold(b), t) >= 0))).map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+  const all = read.filter(b => holds(inFold(b), terms)), tell = telling(terms);
+  return (all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0))).map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
 }
 function listOf(some) {
   const el = h('div', { class: 'fi-places' });
@@ -410,7 +410,7 @@ function listOf(some) {
 let standing = null; // { x, typed, at }: what is shown, what was typed then, and how far down it was put
 /** Brings the first of your words into view in what stands beside the list, when they are further down than it shows. Where you have moved in it yourself, it stays. */
 function inSight() {
-  const telling = terms.filter(t => !COMMON.has(t.s)), by = telling.length ? telling : terms, says = m => { const s = fold(m.textContent); return by.some(t => seek(s, t) >= 0); };
+  const by = telling(terms), says = m => { const s = fold(m.textContent); return by.some(t => seek(s, t) >= 0); };
   const word = ([...see.querySelectorAll('mark:not(.hl)')].find(m => says(m) && ![...m.querySelectorAll('mark')].some(says)) || see.querySelector('mark.hl'))?.getClientRects()[0], box = see.getBoundingClientRect();
   if (word) see.scrollTop += Math.max(0, Math.min(word.bottom + word.height - box.bottom, word.top - box.top));
   standing.at = see.scrollTop;
