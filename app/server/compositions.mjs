@@ -2,7 +2,7 @@
    compositions/<id>.json and the picture of it on their own graph, <id>.jpg. Asking for one sends the agent what the
    graph is, its groups in numbers, and the picture; the app draws what comes back and asks again with that picture. */
 import fs from 'node:fs/promises';
-import { compose, numbered, PARTS } from '../ui/graphs/composed.js';
+import { compose, facts, hidden, numbered, PARTS } from '../ui/graphs/composed.js';
 import { again, ask } from '../ui/graphs/telling.js';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './agents/cli.mjs';
 import { loadArchive } from './archive.mjs';
@@ -84,6 +84,19 @@ export async function listCompositions(archiveDir) {
   );
   return all.filter(Boolean).sort((a, b) => (a.made < b.made ? 1 : a.made > b.made ? -1 : a.id < b.id ? -1 : 1));
 }
+/** What nobody would find in it. Your notes in folders have a place of their own, which nothing an agent composed changes;
+    only in the window are they panes among the panes. */
+function hides(made, graph, works) {
+  const own = graph.clusters.map(c => made.graph !== 'cloisonne' && c.kind === 'folder'),
+    at = own.map((is, i) => i - own.slice(0, i).filter(Boolean).length),
+    now = new Map(); // where each thing went
+  const nodes = graph.nodes.filter((n, i) => !own[n.cluster] && now.set(i, now.size)).map(n => ({ ...n, cluster: at[n.cluster] || 0 })),
+    edges = graph.edges
+      .filter(e => now.has(e.source) && now.has(e.target))
+      .map(e => ({ source: now.get(e.source), target: now.get(e.target) }));
+  const drawn = { nodes, edges, clusters: graph.clusters.filter((_, i) => !own[i]) };
+  return hidden(made, facts(drawn, works, { kept: made.groups }), nodes);
+}
 // One after another: two of the same title at the same moment would take the same name.
 let turn = Promise.resolve();
 export function keepComposition(archiveDir, given) {
@@ -96,6 +109,9 @@ async function keepNow(archiveDir, { composition, agent, wish, picture }) {
     jpeg = readPicture(picture),
     by = normalizeAgentId(agent);
   if (!by) throw refusal(400, 'A composition is signed by the agent who made it: claude, codex or antigravity.');
+  const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]),
+    lost = hides(made, graph, archive.works);
+  if (lost) throw refusal(422, lost);
   await ensureDir(safeResolve(archiveDir, DIR));
   const base = slugify(made.title, 'untitled');
   let id = base;
@@ -167,7 +183,8 @@ function fromBefore(made, graph, careful) {
   return { made: out, told };
 }
 
-/** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it.
+/** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it. from: the id
+    of a kept one that is to be changed.
     tell(event, data): 'colour' { name, hex } and 'title' { title } while it is still writing. Resolves to
     { composition }, { refused, attempt } when the app cannot draw what it wrote (attempt goes along when it is asked to mend it), or { done: true } when it leaves it as it is. */
 export async function askForComposition(archiveDir, body, { signal, tell = () => {}, runner = null } = {}) {
@@ -185,12 +202,18 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
     throw refusal(400, `That composition is for the ${before.graph}, and not for the ${body.graph}.`);
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const [graph, archive] = await Promise.all([getCachedGraph(archiveDir), loadArchive(archiveDir)]);
+  if (body.from) await known(archiveDir, String(body.from));
+  const had = body.from ? readComposition(await readJsonIfExists(placeOf(archiveDir, String(body.from), 'json'))) : null;
+  if (had && had.graph !== body.graph) throw refusal(400, 'That picture is of another graph.');
   const withheld = await privateGroups(archiveDir, graph);
   if (withheld.size && !body.nameless) throw refusal(409, 'Something here is private: the picture has to be made without the names.');
-  const groups = numbered(graph, before?.groups),
-    how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish };
-  const was = fromBefore(attempt, body.graph, (await getExclusions(archiveDir)).items.length > 0),
-    why = refused && was.told(refused);
+  // As soon as anything here is private, nothing that was said of your things goes along: it may name what is private by now.
+  const careful = (await getExclusions(archiveDir)).items.length > 0,
+    was = fromBefore(attempt, body.graph, careful),
+    why = refused && was.told(refused),
+    have = had && fromBefore({ ...had, reason: undefined }, body.graph, careful).made;
+  const groups = numbered(graph, (before || had)?.groups),
+    how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish, have };
   const prompt =
     before || refused ? again(body.graph, graph, was.made, { ...how, round, rounds, refused: why }) : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
@@ -206,6 +229,7 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
         title: how.nameless ? 'A picture of your graph, without the names' : 'A picture of your graph, with the names on it',
         text: how.nameless ? '' : told.join('\n'),
       },
+      ...(had ? [{ ref: null, kind: 'composition', title: 'The picture you want changed', text: JSON.stringify(have) }] : []),
       ...(wish ? [{ ref: null, kind: 'wish', title: 'What you asked for', text: wish }] : []),
       ...(before || refused
         ? [{ ref: null, kind: 'composition', title: 'What it had made', text: [JSON.stringify(was.made), why].filter(Boolean).join('\n') }]
@@ -253,7 +277,10 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   if (!made) return { refused: 'It was not one JSON object.', attempt };
   if (made.done && before) return { done: true };
   try {
-    return { composition: { ...readComposition({ ...made, graph: body.graph, groups }), agent, ...(wish ? { wish } : {}) } };
+    const read = readComposition({ ...made, graph: body.graph, groups }),
+      lost = hides(read, graph, archive.works);
+    if (lost) return { refused: lost, attempt: made };
+    return { composition: { ...read, agent, ...(wish ? { wish } : {}) } };
   } catch (e) {
     return { refused: e.message, ...(lengthOf(made) <= LONGEST ? { attempt: made } : {}) };
   }
