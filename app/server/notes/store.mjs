@@ -50,6 +50,7 @@ import {
 } from './privacy.mjs';
 import { beginMove, endMove, finishMove } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
+import { openingOf } from './opening.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
 // OS-illegal characters (always refused)
@@ -537,6 +538,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -548,6 +550,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -586,6 +589,7 @@ export async function getNotesTree(
         name: childName,
         notes: 0,
         attachments: 0,
+        pictures: 0,
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
@@ -621,6 +625,7 @@ export async function getNotesTree(
       if (entry) {
         entry.notes += n;
         entry.attachments += a;
+        entry.pictures += Number(r.pictures) || 0;
         entry.words += w;
         if (m > entry.maxMtime) entry.maxMtime = m;
       }
@@ -645,6 +650,7 @@ export async function getNotesTree(
       ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
+      pictures: c.pictures,
       words: c.words,
       updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
       mtimeMs: c.maxMtime || null,
@@ -1496,7 +1502,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     // Validate privacy document BEFORE mutating anything on disk so a corrupt privacy file
     // can never leave a move half-completed.
-    await readPrivacyDoc(archiveDir);
+    const rulesBefore = JSON.stringify(await readPrivacyDoc(archiveDir));
 
     // Case-only rename on Windows/macOS needs special care because lstat(destAbs) finds srcAbs!
     const isCaseOnlyRename =
@@ -1742,14 +1748,17 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
     wentTo(srcAbs, destAbs);
 
-    // Keep privacy exclusions attached to the moved note/folder. When they cannot be written it goes back to where they hold.
+    // Keep privacy exclusions attached to the moved note/folder. When they cannot be written it goes back to where they
+    // hold; when they are written all the same, and only that was not certain, it is where they hold already.
     try {
       await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
     } catch (err) {
-      await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
-      wentTo(destAbs, srcAbs);
-      await endMove(archiveDir);
-      throw err;
+      if (JSON.stringify(await readPrivacyDoc(archiveDir)) === rulesBefore) {
+        await (isCaseOnlyRename ? renameLetters : moveFileOrDirAtomic)(destAbs, srcAbs);
+        wentTo(destAbs, srcAbs);
+        await endMove(archiveDir);
+        throw err;
+      }
     }
 
     const updatedFiles = [];
@@ -1896,11 +1905,19 @@ export async function trashPath(archiveDir, relPath) {
   });
 }
 
+/** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const entries = await readTrashEntries(archiveDir);
+  const note = /\.(?:md|markdown|txt)$/i;
+  const all = (await readTrashEntries(archiveDir)).reverse(), at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
   // One that has not gone yet, or has come back already, is not in the trash.
-  const there = await Promise.all(entries.map((e) => pathStat(safeResolve(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/')))));
-  return { items: entries.filter((_, i) => there[i]).reverse() };
+  const there = await Promise.all(all.map((e) => pathStat(at(e)))), items = all.filter((_, i) => there[i]);
+  for (let i = 0; i < items.length; i += 24) {
+    await Promise.all(items.slice(i, i + 24).map(async (e) => {
+      if (e.isDir) e.holds = (await fsp.readdir(at(e)).catch(() => [])).filter((f) => note.test(f)).sort((a, b) => a.localeCompare(b)).slice(0, 8).map((f) => f.replace(note, ''));
+      else if (note.test(e.trashRelPath)) Object.assign(e, await openingOf(at(e), archiveDir));
+    }));
+  }
+  return { items };
 }
 
 /**

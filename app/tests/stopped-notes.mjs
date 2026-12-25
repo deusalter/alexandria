@@ -181,6 +181,16 @@ try {
     closeAllNoteIndexes();
   });
 
+  await check('a folder goes where its rules are, also when the disk was not sure to have them', async () => {
+    const dir = path.join(tmp, 'unsure');
+    await fs.cp(seed, dir, { recursive: true });
+    const { resetAtomicFsHooks, setAtomicFsHooks } = await import('../server/fs-atomic.mjs');
+    setAtomicFsHooks({ syncDir: async (of) => { if (path.basename(of) === 'privacy') throw Object.assign(new Error('io'), { code: 'EIO' }); } });
+    await moveNoteOrFolder(dir, 'Letters', 'Family').finally(resetAtomicFsHooks);
+    for (const rel of Object.keys(await notesIn(dir))) assert.equal(await isNoteAllowedForAgents(dir, rel), !rel.includes('/'), rel);
+    closeAllNoteIndexes();
+  });
+
   await check('a page that cannot be written does not hold up the next move', async () => {
     const dir = path.join(tmp, 'locked');
     await fs.cp(seed, dir, { recursive: true });

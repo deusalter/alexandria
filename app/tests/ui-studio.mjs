@@ -62,6 +62,10 @@ const checks = [
     await p.evaluate(() => { AX.state.page.view.scrollDOM.dispatchEvent(new Event('scroll')); requestAnimationFrame(() => document.fonts.dispatchEvent(new Event('loadingdone'))); AX.userSetTheme('glossa'); }); await settle(p); await p.waitForTimeout(200); await near('a face that comes while the page is set anew'); equal(await caret(p), 'ine 7.12', 'the caret');
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.keyboard.press('Alt+ArrowLeft'); await here(p); await p.waitForTimeout(200); equal(await caret(p), 'ine 7.12', 'after the Library'); ok(await p.evaluate(() => { const v = AX.state.page.view, r = v.coordsAtPos(v.state.selection.main.head); return r && r.top > 60 && r.top < 700; }), 'and in sight');
   }),
+  () => check('a version kept a moment ago is as long as the manuscript is now, whatever signs stand among the words', async () => {
+    const a = await t.archive({ title: 'Signs', chapters: [{ n: 1, title: 'One', text: '# Low Water\n\nThe tide — all of it — went out.[^1]\n\n***\n\n- And in.\n\n<!-- a note -->\n\n[^1]: Twice a day.' }] }), p = await open(a, `/${t.MS}/01`); await here(p); await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'Kept' });
+    await p.keyboard.press('Alt+v'); await p.waitForSelector('.desk-panel[aria-label=Versions] .eg-row'); let x; await within(async () => { x = await p.$$eval('.desk-panel[aria-label=Versions] .eg-line', (l) => l.map((e) => [Math.round(e.querySelector('i').getBoundingClientRect().width), !!e.querySelector('u')])); return x.length === 2 && x[0][0] > 20 && x[0][0] === x[1][0] && !x[0][1]; }, 'both of one length, nothing added').catch((e) => { throw new Error(e.message + JSON.stringify(x)); });
+  }),
   () => check('a number key brings you here and the next one takes you on; once you write, numbers are words', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`); await here(p); await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.evaluate(() => document.activeElement?.blur());
     const inText = () => p.waitForFunction(() => document.activeElement?.closest('.cm-content')); const was = (await words(await (async () => { await p.waitForTimeout(800); await p.keyboard.press('3'); await here(p); await inText(); return p; })())).join('|');
@@ -343,6 +347,11 @@ const checks = [
     await p.keyboard.press('Enter'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.activeElement.matches('.vs-ch[aria-pressed=true]') && document.activeElement.textContent.startsWith('Toll')); equal(await p.evaluate(() => document.querySelector('.desk-then ins').textContent), 'The second', 'its words'); await p.keyboard.press('Enter'); equal(await p.evaluate(() => document.activeElement.className), 'desk-then', 'into the text');
     const at = () => p.evaluate(() => document.activeElement.className); await p.keyboard.press('Escape'); equal(await at(), 'vs-ch', 'back to the chapter'); await p.keyboard.press('Escape'); equal(await at(), 'eg-list', 'to the edge'); await p.keyboard.press('Escape'); await p.waitForFunction(() => document.querySelector('.desk-then').hidden && document.activeElement.closest('.cm-content')); equal(a.files()['01'].includes('No one at all'), true, 'and to your words, as they were');
   }),
+  () => check('versions: a chapter that says its name once more as a heading shows it once there too', async () => {
+    const a = await t.archive(), p = await open(a, `/${t.MS}/03`), change = (from, to) => p.evaluate(([from, to]) => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf(from); v.dispatch({ changes: { from: at, to: at + from.length, insert: to }, userEvent: 'input.type' }); }, [from, to]); await here(p);
+    await change('Windows line.', '# Sea\n\nWindows line.'); await within(() => a.files()['03'].includes('# Sea'), 'saved'); await a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name: 'One' }); await change('Another.', 'Another sea.'); await within(() => a.files()['03'].includes('Another sea.'), 'and again');
+    await p.keyboard.press('Alt+v'); await p.waitForSelector('.desk-then:not([hidden]) ins'); equal(await p.$$eval('.desk-then .then-in > *', (l) => l.map((x) => x.textContent.trim()).filter((x) => /^(# )?Sea$/.test(x))), ['Sea'], 'its name');
+  }),
   () => check('versions: Enter goes to the chapter you are shown, an empty line is no change, and what cannot be read cannot be brought back', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), keep = (name) => a.api('POST', `/api/manuscripts/${t.MS}/versions`, { name }), focus = () => p.evaluate(() => document.activeElement.className + ' ' + (document.activeElement.querySelector?.('.pp-t')?.textContent || '')); await here(p); await keep('One');
     await put(p, 'Nobody'); await p.keyboard.type(' else'); await put(p, 'Another.'); await p.keyboard.press('Enter'); await within(() => a.files()['01'].includes('Nobody else'), 'saved'); await put(p, 'Second.'); await p.keyboard.type(' And a third.'); await within(() => a.files()['02'].includes('And a third.'), 'saved too');
@@ -440,6 +449,12 @@ const checks = [
       const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch }); await here(p); ok(await lies(p), 'there before you write'); await put(p, 'before light'); await p.keyboard.type(', then'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); ok(!(await lies(p)), 'gone while you write');
       if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await p.close();
     }
+  }),
+  () => check('a face that comes before your words do is counted: the lines are as long as when the page is set again', async () => {
+    // In Engine no other face comes after it, which would have the page set again anyway.
+    const a = await t.archive(), c = await t.context(); let come; const face = new Promise((r) => { come = r; }); await c.route('**/*.woff2', async (r) => { await face; await r.continue().catch(() => {}); });
+    const p = t.watch(await c.newPage()); await p.route('**/draft', async (r) => { come(); await p.evaluate(() => document.fonts.ready); await r.continue(); }); await p.goto(`${a.base}/ui/index.html?theme=engine&light=day&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await here(p); await settle(p);
+    const long = () => p.evaluate(() => document.querySelector('.writing-page').style.getPropertyValue('--measure')), was = await long(); ok(parseFloat(was) > 0, 'a measure'); await p.setViewportSize({ width: 1280, height: 640 }); await settle(p); equal(was, await long(), 'the length of the lines'); await p.close();
   }),
 ];
 await Promise.all([0, 1, 2, 3].map(async () => { while (checks.length) await checks.shift()(); }));
