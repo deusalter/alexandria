@@ -193,7 +193,8 @@ try {
   });
 
   await check('what an agent notes for itself is named nowhere, and what it quotes of yours is still shown', async () => {
-    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (t-x:1): Twelve fathoms, over mud.\nThe bar moves.\nReader reply: Not the bay, the bar.' };
+    const texts = path.join(dir, 'books', work.id, 'text'), chapter = JSON.parse(fs.readFileSync(path.join(texts, fs.readdirSync(texts).sort()[0]), 'utf8'));
+    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nReader reply: Not the bay, the bar.' };
     await setExclusion(dir, 'all:agent-memory'); await setExclusion(dir, 'cl-u-07');
     await recordOutbound(dir, { agent: 'claude', items: [{ ref: 'h-1', kind: 'memory', title: 'The pier', text: 'Slate water.' }, { ...its, kind: 'agent-memory:understanding', title: 'The book turns on the bay.', text: 'The book turns on the bay.' }], excluded: [{ ref: 'cl-u-08', matchedExclusion: 'note-folder:Garden', title: 'The beds are a map.' }], promptChars: 12 });
     await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ...its, kind: 'agent-memory:understanding' }], promptChars: 12 });
@@ -202,8 +203,9 @@ try {
     await start(); const sent = page.locator('.see-open'), first = i => page.locator('.see-entry').nth(i).locator('.see-sent').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => [...x.children].slice(0, 2).map(y => y.textContent))), [['Antigravity', 'Its own notes'], ['Codex', 'Its own notes'], ['Claude Code', 'The pier']], 'Sent');
     for (const i of [0, 1, 2]) await sent.nth(i).click();
-    const quoted = ['t-x:1 | Twelve fathoms, over mud.', 'What you answered | Not the bay, the bar.'];
-    equal([await first(0), await first(1), await first(2)], [['Its own notes', ...quoted], [...quoted, 'Its own notes'], ['The pier | Slate water.', 'Its own notes']], 'What went');
+    const quoted = [`The Northern Soundings · ${chapter.title} · ¶1 | Twelve fathoms, over mud.`, 'What you answered | Not the bay, the bar.'];
+    await page.locator('.see-of', { hasText: '¶1' }).nth(1).waitFor();
+    equal([await first(0), await first(1), await first(2)], [['Its own notes', ...quoted], quoted, ['The pier | Slate water.', 'Its own notes']], 'What went');
     ok(!/remember|memory|cl-u-0/i.test(await page.locator('#main').innerText()), 'the page names what an agent keeps: ' + /.*(remember|memory|cl-u-0).*/i.exec(await page.locator('#main').innerText()));
   });
 

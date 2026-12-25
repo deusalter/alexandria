@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, date } from '../archive.js';
+import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
@@ -190,6 +190,13 @@ const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const titled = x => { const t = A.get(x.ref), w = x.workId && A.get(x.workId); return x.title && x.title !== x.ref ? x.title : (t && t.title) || (w && w.title) || x.ref || ''; };
 
+/** The same for one of which only its place was written down: the book, the chapter and the paragraph. */
+function placed(x) {
+  if (!x.ref || (x.title && x.title !== x.ref)) return titled(x);
+  const id = chapterOf(x.ref); if (!id) return named(x.ref, '', new Set()).name;
+  const t = knownOf(id), n = x.ref.split(':')[1]; return t ? [A.get(t.workId)?.title, t.title, /^\d+$/.test(n) ? '¶' + n : ''].filter(Boolean).join(' · ') : 'A book';
+}
+
 export function sent(host) {
   const list = h('div', { class: 'see-list' }); host.append(list);
   const open = new Set();
@@ -207,7 +214,7 @@ export function sent(host) {
     const no = (r.excluded || []).filter(x => r.tool && x.ref === r.tool), kept = (r.excluded || []).filter(x => !no.includes(x)); // a call that was refused holds nothing back: it was never let in
     const what = [r.unsent ? 'Not sent' : no.length ? 'Refused' : '', r.query ? `“${r.query}”` : '', ...(names.length || !items.some(isIts) ? names : [ITS_OWN])].filter(Boolean);
     return row(id, [r], what.join(' · ') || (/^conversation/.test(r.purpose || '') ? 'Only your question' : 'No passages'), '', () =>
-      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...passages(items), ...(items.some(isIts) ? [under(ITS_OWN)] : []), ...held(kept)]);
+      [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...passages(items), ...(items.some(isIts) && names.length ? [under(ITS_OWN)] : []), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
   const passages = items => items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])).map(passage);
@@ -234,8 +241,9 @@ export function sent(host) {
     return h('div', { class: 'see-entry' }, say, body);
   }
   function passage(x) {
-    const href = x.ref && hrefFor(x.ref), name = titled(x);
-    return h('div', { class: 'see-passage' }, h(href ? 'a' : 'span', { class: 'see-of', href }, name), h('p', null, x.text || x.excerpt || ''));
+    const href = x.ref && hrefFor(x.ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
+    const chapter = chapterOf(x.ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
+    return h('div', { class: 'see-passage' }, of, h('p', null, x.text || x.excerpt || ''));
   }
   load();
 }
