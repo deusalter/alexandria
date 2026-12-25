@@ -19,6 +19,7 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
+const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
 const FIRST = ['disagree', 'cannot-say', undefined, 'agree'];
 
 const drafts = new Map(); // conversation -> { words, open }: a reply you have not sent
@@ -87,7 +88,7 @@ function one(page, id, chosenId, note) {
       err => {
         if (!page.isConnected || c) return;
         const gone = err.status === 404;
-        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
+        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
       },
     );
   function take(next) {
@@ -147,7 +148,7 @@ function one(page, id, chosenId, note) {
     head.querySelector('h1').focus({ preventScroll: true });
   }
 
-  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), takenAgain()), sorry));
+  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = ''), setTimeout(() => (spoken.textContent = DONE[state]), 20), takenAgain()), sorry));
   const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -183,11 +184,11 @@ function one(page, id, chosenId, note) {
       'div',
       { class: 'ec-acts' },
       x.state === 'taken' || x.state === 'left'
-        ? [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide(p, said, 'open'))]
+        ? [h('span', { class: 'th-verdict' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide(p, said, 'open'))]
         : [b('Take', () => decide(p, said, 'taken'), 'main'), b('Leave', () => decide(p, said, 'left'))],
     );
   const word = (p, by, text, bare) =>
-    h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
+    h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), 'aria-description': agentName(by) + (by !== p.by && p.said ? ', ' + STANCE[p.said.stance] : ''), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
   /** For the ear: the words it rests on. The eye has the book for that. */
   const heard = x => (x.evidence.length ? x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`)) : h('p', { class: 'ec-none' }, 'No passage'));
   const point = p => {
@@ -238,21 +239,30 @@ function one(page, id, chosenId, note) {
   }
 
   // ---------- the page ----------
-  let drawn = '';
+  let drawn = '',
+    headed = [];
   function draw() {
     const top = rows.scrollTop,
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
-    head.replaceChildren(
+    const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
         h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
-    );
+    ];
+    // While they answer this is drawn many times. The question is not put there anew, or it would be read out each time.
+    asks.forEach((part, i) => {
+      const is = round.asked.id + part.outerHTML;
+      if (is === headed[i]) return;
+      headed[i] = is;
+      if (head.children[i]) head.children[i].replaceWith(part);
+      else head.append(part);
+    });
     if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
     fold();
     spread.classList.toggle('whole', whole);

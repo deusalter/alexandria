@@ -659,7 +659,7 @@ async function measureNextChapter(srv, page, corpus, runs, theme) {
   // Pick a book with at least runs + 1 chapters (or the most chapters available).
   let chosenWork = null;
   let chapters = [];
-  for (const w of corpus.works || []) {
+  for (const w of (corpus.works || []).filter((x) => !x.guide)) {
     if ((w.chapterCount || 0) >= runs + 1) {
       chosenWork = w;
       break;
@@ -685,7 +685,7 @@ async function measureNextChapter(srv, page, corpus, runs, theme) {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=${encodeURIComponent(theme)}&light=day&fresh=1#reader/${encodeURIComponent(chapters[0])}`, {
     waitUntil: 'load',
   });
-  await page.waitForSelector('.page.reader .blk', { timeout: 15000 });
+  await page.waitForSelector('.book .blk, .page.reader .blk', { timeout: 15000 });
 
   const steps = Math.min(runs, chapters.length - 1);
   for (let i = 0; i < steps; i++) {
@@ -697,26 +697,29 @@ async function measureNextChapter(srv, page, corpus, runs, theme) {
       { timeout: 5000, polling: 20 }
     ).catch(() => {});
 
-    const dt = await page.evaluate(async (expectedId) => {
-      const btn = [...document.querySelectorAll('.live-chap-nav button')].find((b) => /Next/.test(b.textContent || ''));
-      if (!btn || btn.disabled) return null;
-      const t0 = performance.now();
-      btn.click();
-      await new Promise((resolve) => {
-        const check = () => {
-          const cur = window.AX && window.AX.state && window.AX.state.route && window.AX.state.route.arg;
-          const blk = document.querySelector('.page.reader .blk');
-          if (cur === expectedId && blk) {
-            requestAnimationFrame(() => resolve());
-          } else {
-            requestAnimationFrame(check);
-          }
+    // From the key that turns the chapter to the picture with its words.
+    await page.evaluate((id) => {
+      window.__turned = new Promise((resolve) => {
+        setTimeout(() => resolve(null), 12000);
+        const pressed = (e) => {
+          if (e.key !== ']') return;
+          removeEventListener('keydown', pressed, true);
+          const t0 = performance.now();
+          const look = () => {
+            const { route, page: shown } = window.AX.state;
+            const there = (shown?.id === id || route?.arg === id) && document.querySelector(`.book[data-text="${id}"] .blk, .page.reader .blk`);
+            if (there) requestAnimationFrame(() => resolve(performance.now() - t0));
+            else requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
         };
-        requestAnimationFrame(check);
+        addEventListener('keydown', pressed, true);
       });
-      return performance.now() - t0;
     }, nextId);
-    if (typeof dt === 'number') samples.push(dt);
+    await page.keyboard.press(']');
+    const dt = await page.evaluate(() => window.__turned);
+    if (dt === null) throw new Error(`The next chapter (${nextId}) did not come`);
+    samples.push(dt);
   }
   const load = cpuLoadBetween(c0, cpuSnapshot());
   return { stats: summarize(samples), load, details: { workId: chosenWork.id, steps } };

@@ -378,10 +378,9 @@ html[data-theme=glossa] mark.hl.k-question {
   text-decoration-style: dashed;
   text-decoration-thickness: 1.3px;
 }
-html[data-theme=glossa] mark.hl.lit,
-html[data-theme=glossa] .flash {
-  outline: 1px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=glossa] mark.hl.lit {
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 2.4px;
 }
 
 /* Tethers: solid vermilion for you, dotted Wuxing ink for agents */
@@ -455,6 +454,7 @@ html[data-theme=glossa] .mk-agent[data-agent=claude] {
   hyphens: auto;
   -webkit-hyphens: auto;
 }
+html[data-theme=glossa] :is(.ec-say, .du-say).mk-agent { text-align: start; } /* a claim is a line or two */
 html[data-theme=glossa] .mk-agent[data-agent=codex] {
   font-family: var(--f-codex);
   font-size: 12.5px;
@@ -516,6 +516,7 @@ html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
   padding-left: 12px;
 }
 /* What an agent says is read, so it is in ink; its sign, its name and its links keep its colour */
+html[data-theme=glossa] .gloss .gf { text-align: start; } /* a question of a line and a half is not stretched to the edge */
 html[data-theme=glossa] .gloss :is(.gt, .gx) { color: color-mix(in srgb, var(--ink) 90%, var(--a)); }
 html[data-theme=glossa] .gloss .gt {
   font-weight: 600;

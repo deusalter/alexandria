@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
@@ -30,7 +31,7 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 /* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
-const unsaved = k => k.text !== k.was;
+const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
 let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
 /** How much is written on a day of yours. */
 const length = id => {
@@ -61,6 +62,7 @@ async function send(k) {
   const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
+    wroteIn({ day: k.id, date: (A.get(k.id) || {}).date || iso() }, k.was, text);
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
@@ -107,6 +109,7 @@ async function begin() {
   const text = (f.sent = f.text);
   try {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
+    wroteIn({ day: entry.id, date: f.date }, f.given || '', text);
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
     f.has?.(entry.id);
@@ -130,7 +133,7 @@ addEventListener('beforeunload', e => {
   let safe = true;
   for (const k of new Set(kept.values()))
     if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
-  if (fresh && !fresh.id && fresh.text.trim())
+  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) // emptied while it is on its way, it would come back
     safe =
       !fresh.making &&
       last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
@@ -139,7 +142,7 @@ addEventListener('beforeunload', e => {
   if (!safe) e.preventDefault();
 });
 
-const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));
 keeps(async () => {
   const all = () => [...new Set(kept.values())];
   for (let i = 0; i < 3 && loose(); i++) {
@@ -358,7 +361,11 @@ function yours(P, m) {
       s.destroy();
     });
     still.replaceWith(s.el);
-    if (box >= 0) return s.el.querySelectorAll('.md-box')[box]?.click();
+    if (box >= 0) {
+      const it = s.el.querySelectorAll('.md-box')[box];
+      it?.focus({ preventScroll: true });
+      return it?.click();
+    }
     if (!at) return s.el.lastChild.click();
     let under = document.elementFromPoint(at.clientX, at.clientY);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs

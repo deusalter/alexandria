@@ -304,7 +304,8 @@ html[data-theme=tacet] .pn {
   display: none;
 }
 
-html[data-theme=tacet] .blk:where(:not(.letter, .blk-quote)) {
+/* paragraphs only: verses, quotations, letters and pictures keep the space of the page */
+html[data-theme=tacet] p.blk {
   margin-bottom: 0.35em;
 }
 
@@ -352,10 +353,9 @@ html[data-theme=tacet] mark.hl.k-question {
   text-decoration-thickness: 2px;
 }
 
-html[data-theme=tacet] mark.hl.lit,
-html[data-theme=tacet] .flash {
-  outline: 2px solid var(--p-you);
-  outline-offset: 2px;
+html[data-theme=tacet] mark.hl.lit {
+  text-decoration-color: var(--p-you);
+  text-decoration-thickness: 3px;
 }
 
 /* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
@@ -558,6 +558,11 @@ html[data-theme=tacet] .mk-agent.mk-inferred::after {
   border-left-style: dotted;
   border-left-width: 2.5px;
 }
+
+/* A claim's words stand under their heading, nearer than an answer's: its band and bracket are narrower, and keep clear of the first letter. */
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::before { width: 9px; }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent[data-agent=claude]::before { background-size: 9px calc(100% - 8px); }
+html[data-theme=tacet] :is(.du-say, .ec-say).mk-agent::after { left: 11px; width: 2.5px; }
 
 html[data-theme=tacet] .mk-agent .who {
   padding-bottom: 4px;

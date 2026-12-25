@@ -1,5 +1,6 @@
 /* Choosing on the page of a note as in one text: from the paragraph you write in on into the next, by keyboard or with
    the mouse, or all of it. The page stays drawn; what you take out, cut, copy or write over is its Markdown, to the letter. */
+import { linksByName } from './markdown.js';
 import { lettersIn, lettersOf } from './places.js';
 
 const LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+(?:\[.\]\s+)?|#{1,6}\s+|(?:>\s?)+)?/,
@@ -19,7 +20,7 @@ export function chooser(page) {
     if (!known.get(d)?.D.runs.every(r => d.contains(r.node))) {
       // or a diagram, an embedded note has been drawn in it since
       const src = page.src.slice(page.moved(b.start), page.moved(b.start) + b.end - b.start),
-        L = lettersOf({ ...b, start: 0, end: src.length }, src),
+        L = lettersOf({ ...b, start: 0, end: src.length }, src, linksByName(page.src)),
         D = lettersIn(d);
       known.set(d, { L: L && L.text === D.text ? L : null, D });
     }
@@ -136,6 +137,9 @@ export function chooser(page) {
     }
     let from = whole(a) ? start(a) : a.from,
       to = whole(z) || z.last ? end(z) : z.to;
+    // What is left of a heading keeps the line under it.
+    const under = z.last && z.L?.under;
+    if (under && z.L.to.at(-1) <= under.to && from > start(z) + z.L.from.find(x => x >= under.from)) to = start(z) + under.to;
     if (!across && a.L.shut) {
       // Words of a program: all of it goes with its fence, a part of it stays between.
       if (a.first && z.last) from = start(a);
@@ -162,7 +166,7 @@ export function chooser(page) {
       next = marks.filter(m => m.from === to),
       cut = marks.filter(m => m.from < from && from < m.to && to >= m.to),
       into = marks.filter(m => m.from < to && to < m.to && from <= m.from);
-    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), cut, into, next, pair };
+    return { from, to, words, bare: z.first || z.next ? Math.max(from, page.src.lastIndexOf('\n', to - 1) + 1) : to, a: a.i, z: z.i, all: from === start(a) && to === end(z), below: across && a.last && !!a.L.under, cut, into, next, pair };
   }
   /** What stands around the place where a stretch went: the signs that were cut are closed, or go on on the other side.
       → [the words before it again from `a`, the words after it again up to `b`, a, b] */
@@ -198,12 +202,15 @@ export function chooser(page) {
     const [x, y] = [blocks[c.a], blocks[c.z]],
       line = (src.indexOf('\n', end) + 1 || src.length + 1) - 1;
     const part = x !== y && (x.kind === 'quote') !== (y.kind === 'quote') && line < y.end;
+    // The last words of a heading go on in what they are joined to, without the line that stood under them.
+    if (x !== y && y.kind === 'head' && line < y.end) return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + src.slice(end, line), a, y.end, shut.length];
     return [shut + (words ? '' : src.slice(a, c.from)), src.slice(c.to, b) + (lost.length ? '' : again) + after + (part ? src.slice(end, line) + '\n' : ''), a, part ? line : end, shut.length];
   }
 
   // ---------- what you do with it ----------
   function copy(c) {
-    const all = page.src.slice(c.from, c.bare),
+    const it = page.src.slice(c.from, c.bare),
+      all = c.below ? it.replace(/^[^\S\n]*\n[^\n]*/, '') : it, // from behind a heading on, the line under it stays with it
       [, up, words, down] = /^([^\S\n]*)([\s\S]*?)([^\S\n]*)$/.exec(all);
     return (c.cut.length ? up : '') + c.cut.map(m => m.open).join('') + (c.cut.length ? '' : up) + words + (c.into.length ? '' : down) + c.into.toReversed().map(m => m.close).join('') + (c.into.length ? down : '');
   }
