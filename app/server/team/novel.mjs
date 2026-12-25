@@ -44,6 +44,17 @@ export async function sayNovel(archiveDir, id, body) {
   return novelOf(archiveDir, id);
 }
 
+/** Where a path is once `from` is called `to`: that itself, or something under it. */
+export const renamed = (path, from, to) => (path.toLowerCase() === from.toLowerCase() ? to : under(path, from) ? to + path.slice(from.length) : path);
+/** A folder that belongs to the novel has another name: it still belongs to it, also when you had never said so. */
+export async function folderRenamed(archiveDir, id, from, to) {
+  await withManuscriptLock(archiveDir, id, async () => {
+    const file = filePath(archiveDir, id); let said = null; try { said = JSON.parse(await fs.readFile(file, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return; }
+    if (!said) { const { title } = await metaOf(archiveDir, id); if (/\.md$/i.test(from) || keyOf(nameOf(from)) !== keyOf(title || '') || (await novelOf(archiveDir, id)).folders.length) return; return atomicWriteJson(file, { folders: [to], showFirst: false }); }
+    if (!Array.isArray(said.folders)) return; const folders = said.folders.map((f) => (typeof f === 'string' ? renamed(f, from, to) : f)); if (folders.some((f, i) => f !== said.folders[i])) await atomicWriteJson(file, { ...said, folders });
+  });
+}
+
 /** The novel a note belongs to: { novel } or, when that cannot be told, { among: [{ id, title }] } to choose from once. */
 export async function novelOfNote(archiveDir, path) {
   const rel = validateRelPath(path), notes = await everyNote(archiveDir), all = [];
