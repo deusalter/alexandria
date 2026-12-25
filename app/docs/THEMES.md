@@ -130,7 +130,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 
 ## 5. What a theme may not change
 
-- **Where navigation sits.** The bar is at the top: the seven places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
+- **Where navigation sits.** The bar is at the top: the six places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
 - **The keys.** One list (`js/everywhere.js`), the same in every theme. A theme adds no keys.
 - **Position is identity.** Your notes on the right of the text (or under their paragraph); agents on the left. No agent word on your side, no word of yours on theirs.
 - **Reading limits.** Body text 17–24 px; leading 1.45–1.8; measure 56–72 characters; body text against its page between 7:1 and 16:1. Nothing behind body text but flat leaf.
@@ -147,7 +147,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 | `tokens.tune` | `params:` any of `size` 17–24, `leading` 1.45–1.8, `measure` 56–72, `warmth` −1…1, `contrast` 0.85–1 | And the result must keep body text at 7:1 or above; the check is computed on the live colours. |
 | `layout.arrange` | `target: { region }`: `notes` `{place: margin \| inline}`, `glosses` `{state: margin \| folded}`, `chrome` `{state: normal \| quiet}`, `chapters` `{state: open \| folded}`, `graph` `{graph: id}` | Your notes never to the left; glosses and chapters folded, never hidden; regions `marks`/`provenance` always refused. |
 | `library.order`, `library.pull` | `{ by: acquired \| author \| title \| year \| marked }`; `{ query }`, `{ ids, label? }`, or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
-| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`), `agent-memory` or `discovery`; which list or group is open, and in what order | |
+| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`) or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
 | `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, in a chapter the person wrote or on a page of their daybook (not yet a note in a folder). The leaves are the books'; the title and the signature are the agent's. |
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |

@@ -396,7 +396,6 @@ export const ALL_PLACES = [
   '#reader',
   '#studio',
   '#human-memory',
-  '#agent-memory',
   '#discovery',
   '#graph',
 ];

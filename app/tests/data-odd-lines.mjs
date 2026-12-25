@@ -65,9 +65,9 @@ try {
     return { status: res.status, text };
   };
   for (const [url, ...holds] of [
-    ['/api/corpus.json', 'A mark of mine.', 'Why is it still?', 'A claim.'],
+    ['/api/corpus.json', 'A mark of mine.', 'Why is it still?'],
     ['/api/corpus.js'],
-    ['/api/graph', 's-1', 'cl-h-01', 'cl-r-01', 'd-001'],
+    ['/api/graph', 's-1', 'd-001'],
     ['/api/graph/timeline', '2025-04-11'],
     [`/api/links?ref=${A}`, 's-1'],
     ['/api/links?ref=s-1'],
@@ -134,7 +134,7 @@ try {
     const box = { window: {}, console, fetch };
     vm.runInNewContext((await get('/api/corpus.js')).text, box, { filename: 'corpus.js' });
     const A = box.window.ALEXANDRIA;
-    const ids = ['w-sea', 'p-sea-1', 't-w-sea-1', A.memories[0].id, 'a-001', 'ms-one', 'ms-one/01', 'c-ann', 'cl-u-01', 'cl-h-01', 'cl-r-01', 's-1', 's-2', 'd-001'];
+    const ids = ['w-sea', 'p-sea-1', 't-w-sea-1', A.memories[0].id, 'a-001', 'ms-one', 'ms-one/01', 'c-ann', 's-1', 's-2', 'd-001'];
     for (const id of ids) {
       assert.ok(A.get(id), `${id} is missing`);
       for (const ask of ['label', 'textOf', 'refsFrom', 'backlinks', 'provenanceOf', 'dateOf']) A[ask](id);
