@@ -426,6 +426,15 @@ async function run() {
       assert.equal(verse.text.slice(verse.em[0][0], verse.em[0][1]), 'white');
     });
 
+    await check('the lines of a poem keep their steps, also when they are made with spaces that hold or were typed', async () => {
+      const { extractHtmlDocument } = await import('../server/import/html-extract.mjs'), n = (k) => '&nbsp;'.repeat(k);
+      const steps = (html) => { const it = extractHtmlDocument(`<html><body><h1>One</h1>${html}</body></html>`, { sourcePath: 'a.xhtml' }).items.find((x) => x.kind === 'verse'); assert.equal(it.text, it.lines.map((l) => l.text).join('\n')); return it.lines.map((l) => [l.indent || 0, l.text]); };
+      assert.deepEqual(steps(`<p>Lord, who createdst man in wealth and store,<br/>${n(3)}Though foolishly he lost the same,<br/>${n(6)}Decaying more and more,<br/>${n(9)}Till he became<br/>${n(12)}Most poor.</p>`).map(([k]) => k), [0, 1, 2, 3, 4]);
+      assert.deepEqual(steps(`<p>${n(4)}Glory be to God for dappled things,<br/>${n(4)}For skies of couple-colour<br/>${n(8)}<i>as</i> a brinded cow;<br/>${n(4)}For rose-moles all in stipple</p>`), [[0, 'Glory be to God for dappled things,'], [0, 'For skies of couple-colour'], [1, 'as a brinded cow;'], [0, 'For rose-moles all in stipple']]);
+      assert.deepEqual(steps('<div class="poem"><p>Tyger Tyger, burning bright,<br/>&#8195;In the forests of the night;</p></div>'), [[0, 'Tyger Tyger, burning bright,'], [1, 'In the forests of the night;']]);
+      assert.deepEqual(steps('<pre>  A line that is set\n      as it was typed\n  and one more</pre>'), [[0, 'A line that is set'], [1, 'as it was typed'], [0, 'and one more']]);
+    });
+
     // 2. EPUB 2 RTL Arabic fixture with nested NCX TOC and non-Latin slug
     await check('EPUB 2 RTL Arabic book preserves dir=rtl, NCX nested TOC, cover, and unique non-Latin slug', async () => {
       const res = await importEpubBuffer(tmpArchive, buildRtlEpub2(), 'arabic-voyage.epub');
