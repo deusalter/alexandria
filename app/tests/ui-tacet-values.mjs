@@ -39,5 +39,9 @@ try {
     await open(id('Half')); await page.keyboard.type('eighth'); await page.waitForFunction(() => document.querySelectorAll('.page-panel .pp-row.chapter').length === 1 && document.querySelector('.page-panel .t-value')?.dataset.value === '3');
     await open(id('Half'), 'mordant'); assert.equal(await page.locator('.t-value').count(), 0);
   });
+  await runner.check('the notes go with the theme while the contents are open, and come back with it', async () => {
+    await open(id('Half')); const wear = async (theme) => { await page.evaluate(async (t) => (await import('/ui/js/themes.js')).setTheme(t), theme); await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme); }, shown = () => page.locator('.page-panel .t-value:visible').count(), all = await shown(); assert.ok(all >= names.length);
+    await wear('mordant'); assert.equal(await page.locator('.page-panel .pp-row.chapter:visible').count(), all, 'the contents are still open'); assert.equal(await shown(), 0); await wear('tacet'); await page.waitForFunction((n) => [...document.querySelectorAll('.page-panel .t-value')].filter((e) => e.getClientRects().length).length === n, all);
+  });
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);
