@@ -106,6 +106,7 @@ try {
       await open(theme); await lookInside(library); await main('Bring in 3 books');
       await page.keyboard.press('End'); await page.keyboard.press('Space'); await main('Bring in 2 books');
       const said = await page.locator('.shelf [aria-selected=true]').first().getAttribute('aria-description'); must(/^left out/.test(said), `${theme} says of it: ${said}`);
+      await page.keyboard.press('Space'); await main('Bring in 3 books'); await page.keyboard.press('Space'); await main('Bring in 2 books'); // at once: it is no typing
       await word('Bring it in').click(); await main('Bring in 3 books');
       await choose('Order', 'by series'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
       await word('Leave out the series').click(); await main('Bring in 1 book');

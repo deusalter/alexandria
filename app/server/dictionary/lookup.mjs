@@ -33,7 +33,7 @@ export function languageOf(said) {
 const readJson = (file) => fs.readFile(file, 'utf8').then((raw) => JSON.parse(raw.replace(/^\uFEFF/, ''))).catch(() => null);
 
 /** The chapter of a book with this id: named by its number as a rule, and looked for if it is not. */
-async function chapterOf(folder, textId) {
+export async function chapterOf(folder, textId) {
   const n = /-(\d+)$/.exec(textId);
   const usual = n && await readJson(safeResolve(folder, `${n[1].padStart(3, '0')}.json`));
   if (usual?.id === textId) return usual;
@@ -168,10 +168,11 @@ export async function lookUp(archiveDir, asked) {
     if (other.entries.length) { word = hyphened; result = other; }
   }
   // An English book has Latin in it: a word that English does not know and Latin does is looked up as Latin.
-  if (builtIn && !result.entries.length && isLatin(keyOf(joined.replace(/^['’‘]+|['’‘]+$/g, ''), 'la'))) {
+  const plain = (joined || '').replace(/^['’‘]+|['’‘]+$/g, '');
+  if (builtIn && !result.entries.length && isLatin(keyOf(plain, 'la'))) {
     language = languageOf('la');
     builtIn = false;
-    result = await meanings(joined);
+    result = await meanings(plain);
   }
   const { entries, skipped } = result;
   const answer = { word, language, dictionary: builtIn || result.covered, found: entries.length > 0, entries };

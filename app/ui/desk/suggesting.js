@@ -4,8 +4,9 @@
 import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
-import { altKey, keyed } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { altKey, keyLabel, keyed } from '../js/commands.js';
+import { h, quoted } from '../js/dom.js';
+import { announce } from '../js/pieces.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
 import { anchor, locate, runs } from './passage.js';
 
@@ -76,7 +77,7 @@ export function makeSuggesting(room) {
     if (changed) sides.soon();
   }
   const soon = () => { if (!due) { due = true; queueMicrotask(draw); } };
-  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) tell(e.value); soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.state.field(field) !== u.startState.field(field)) { for (const t of u.transactions) for (const e of t.effects) if (e.is(settle)) { tell(e.value); if (t.isUserEvent('undo')) queueMicrotask(() => after('Undone.')); else if (t.isUserEvent('redo')) queueMicrotask(() => announce('Done again.')); } soon(); } else if (u.viewportChanged || u.geometryChanged) soon(); } });
 
   // ---- what was decided goes to the archive ----
   const owed = new Map(); let telling = null, retry = 0;
@@ -87,16 +88,23 @@ export function makeSuggesting(room) {
   }
 
   // ---- taking and leaving ----
+  // Said when a key brings you to one, because what is drawn over the line is not heard: whose, what would change, why.
+  function told() {
+    const { state } = room.view(), list = open(state), x = current(state); if (!x) return '';
+    const what = !x.ok ? 'You have changed these words since.' : x.instead ? `${quoted(x.words)} would become ${quoted(x.instead)}.` : `${quoted(x.words)} would be taken out.`;
+    return `${room.agentName(x.agent)}, ${list.indexOf(x) + 1} of ${list.length}: ${what}${x.why ? ' ' + x.why : ''}`;
+  }
+  const after = (word) => announce([word, told() || 'No more suggestions.'].join(' '));
   const see = (x) => { room.to(x.from); };
-  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); return true; }
+  function next(by = 1) { const { state } = room.view(), list = open(state), cur = current(state), at = state.selection.main.head; if (!list.length) return false; const i = cur ? list.indexOf(cur) + by : by > 0 ? list.findIndex((x) => x.from >= at) : list.findLastIndex((x) => x.from < at); see(list[i < 0 ? (by > 0 ? 0 : list.length - 1) : i % list.length]); const x = current(room.view().state); announce([told(), x?.ok ? `${keyLabel('Alt T')} takes it, ${keyLabel('Alt L')} leaves it.` : x ? `${keyLabel('Alt L')} leaves it.` : ''].filter(Boolean).join(' ')); return true; }
   // On to the one that follows, if there is one further on.
   function on(from) { const view = room.view(), list = open(view.state), x = list.find((y) => y.from >= from) || list[0]; if (x) see(x); else view.focus(); }
   function take(ids) {
     const view = room.view(), want = new Set(ids); let floor = -1; const list = open(view.state).filter((x) => want.has(x.id) && x.ok && x.from >= floor && ((floor = x.to), true)); if (!list.length) return false; const at = list[0].from;
     view.dispatch({ changes: list.flatMap((x) => x.runs.map((r) => ({ from: x.from + r.from, to: x.from + r.to, insert: r.insert }))), effects: settle.of(new Map(list.map((x) => [x.id, 'taken']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.take' });
-    if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); on(at); return true;
+    on(at); if (list.length > 1) room.say(`${many(list.length, 'change')} taken.`); else after('Taken.'); return true;
   }
-  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); return true; }
+  function leave(ids) { const view = room.view(), want = new Set(ids), list = open(view.state).filter((x) => want.has(x.id)); if (!list.length) return false; view.dispatch({ effects: settle.of(new Map(list.map((x) => [x.id, 'left']))), annotations: isolateHistory.of('full'), userEvent: 'suggestion.leave' }); on(list[0].from); after('Left as it was.'); return true; }
   const takeAlike = () => { const { state } = room.view(), x = current(state); return !!x && take(alike(state, x).map((y) => y.id)); };
   const doing = { n: () => next(1), N: () => next(-1), t: () => { const x = current(room.view().state); return !!x && take([x.id]); }, T: takeAlike, l: () => { const x = current(room.view().state); return !!x && leave([x.id]); } };
   const onKey = (e) => {
@@ -128,7 +136,7 @@ export function makeSuggesting(room) {
     trouble = ''; if (where && !where.length) { trouble = 'There are no words here.'; return strip.draw(); }
     const ctrl = new AbortController(), name = room.agentName(who), it = run = { text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
     const over = (text, bad) => { if (run !== it) return; run = null; if (dead) return; if (bad) trouble = text; strip.draw(); room.say(text, it.added ? { word: 'Next', fn: () => next(1) } : null); }, reading = () => { if (run === it && !dead) { strip.draw(); room.say(it.text, { word: 'Stop', fn: () => it.stop() }, true); } };
-    strip.draw(); if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
+    if (!await room.save()) return over('These words are not in the archive yet.', true); if (run !== it || dead) return; strip.close(); room.view().focus(); reading();
     room.hear(url + '/ask', { agent: who, ask: what, where }, {
       ctrl, otherwise: 'message', onFail: (m) => over(m, true), unfinished: () => over('The answer was broken off.', true),
       onEvent(kind, data) {
