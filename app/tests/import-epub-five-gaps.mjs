@@ -103,9 +103,15 @@ try {
       author: 'G. Author',
       files: [
         { href: 'title.xhtml', body: '<h1>To the Ends of the Earth</h1><h2>By G. Author</h2>' },
+        { href: 't.xhtml', body: '<h1>To My Children at Home</h1><h2>A Novel</h2>' },
+        { href: 'part1.xhtml', body: '<h1>To the People of New York</h1>' },
         {
           href: 'ded.xhtml',
           body: '<h3>To my dear Husband, George Henry Lewes, in this nineteenth year of our blessed union.</h3>',
+        },
+        {
+          href: 'dedication.xhtml',
+          body: '<h2>For Anne</h2><nav epub:type="toc"><ol><li><a href="ch1.xhtml">Chapter 1</a></li></ol></nav>',
         },
         {
           href: 'ch1.xhtml',
@@ -115,14 +121,20 @@ try {
     });
     const res = await importEpubBuffer(dir, epub, 'middlemarch-like.epub');
     const chs = await readChapters(dir, res.work.id);
-    assert.equal(chs.length, 2, `Expected Dedication + Chapter 1, got ${chs.map((c) => c.title)}`);
+    assert.equal(chs.length, 3, `Expected 2 Dedications + Chapter 1, got ${chs.map((c) => c.title)}`);
     assert.equal(chs[0].title, 'Dedication');
     assert.equal(chs[0].blocks[0].kind, 'p');
     assert.equal(
       chs[0].blocks[0].text,
       'To my dear Husband, George Henry Lewes, in this nineteenth year of our blessed union.'
     );
-    assert.ok(!chs.some((c) => c.title === 'To the Ends of the Earth'), 'Title page must remain skipped');
+    assert.equal(chs[1].title, 'Dedication');
+    assert.deepEqual(
+      chs[1].blocks.map((b) => [b.kind, b.text]),
+      [['p', 'For Anne']],
+      'Heading-only dedication with contents nav must not leave an empty list block'
+    );
+    assert.ok(!chs.some((c) => /Ends of the Earth|Children at Home|People of New York/.test(c.title)), 'Title pages and part dividers must remain skipped');
   });
 
   // 2. Short dedication (<20 words) sharing its file with the contents is kept
@@ -169,6 +181,10 @@ try {
             <p>静かな\n<em>朝の</em>\n<span>海を</span>\n<a href="#x">見る</a>。</p>
             <p>English\n<em>word</em> stays spaced.</p>
             <p>漢字 <ruby>読<rt>よ</rt></ruby> intentional space stays.</p>
+            <p>地址：北京市<br/>\n海淀区</p>
+            <p>王小明<br/>\n二〇二四年</p>
+            <p>春はあけぼの<br/>\n夏は夜</p>
+            <p>第一<br />\n<em>第二</em></p>
           `,
         },
       ],
@@ -181,6 +197,10 @@ try {
     assert.equal(texts[1], '静かな朝の海を見る。');
     assert.equal(texts[2], 'English word stays spaced.');
     assert.equal(texts[3], '漢字 読 intentional space stays.');
+    assert.equal(texts[4], '地址：北京市 海淀区');
+    assert.equal(texts[5], '王小明 二〇二四年');
+    assert.equal(texts[6], '春はあけぼの 夏は夜');
+    assert.equal(texts[7], '第一 第二');
   });
 
   // 4. ISO 639-2 `eng` language code & drawn dropcap with line break in bare <div> splits "A LARGE"
@@ -230,6 +250,13 @@ try {
             <div class="initial">O</div>
             <a id="anchor_1"></a>
             <p>ut in the harbour a bell sounded.</p>
+            <div class="initial">B</div>
+            <p>The first morning was cold.</p>
+            <p class="cap">Q</p>
+            <p>Where were you that night?</p>
+            <div class="initial">O</div>
+            <div class="pagebreak"><p>nce upon a time.</p></div>
+            <p>Then came the night.</p>
           `,
         },
       ],
@@ -242,6 +269,13 @@ try {
       'Once upon a winter evening the bells rang.',
       'Over the hills the mist lay thick.',
       'Out in the harbour a bell sounded.',
+      'B',
+      'The first morning was cold.',
+      'Q',
+      'Where were you that night?',
+      'O',
+      'nce upon a time.',
+      'Then came the night.',
     ]);
   });
 } finally {

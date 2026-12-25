@@ -753,7 +753,9 @@ function listEnd(items, from) {
 const isList = (items, from) => listEnd(items, from) > from;
 
 const DEDICATION_LABEL_RE = /^(?:dedication|epigraph|in memoriam)$/i;
-const DEDICATION_TEXT_RE = /^(?:to\s+(?:my|our)\s+\p{L}|dedicated\s+to\b|in\s+(?:loving\s+|affectionate\s+)?memory\s+of\b|to\s+the\s+(?:memory|readers?|friends?|people|children|women|men)\b)/iu;
+const DEDICATION_TEXT_RE = /^(?:to\s+(?:my|our)\s+\p{L}|dedicated\s+to\b|in\s+(?:loving\s+|affectionate\s+)?memory\s+of\b)/iu;
+const IMPLICIT_HEADING_DEDICATION_RE = /^(?:to\s+(?:my|our)\s+(?:dear|beloved|dearest|loving|late|friend|friends|wife|husband|mother|father|sister|brother|children|son|daughter|parents|family|readers?)\b|dedicated\s+to\b|in\s+(?:loving\s+|affectionate\s+)?memory\s+of\b)/i;
+const TITLE_SUBTITLE_OR_BYLINE_RE = /^(?:by\s+\p{L}|a\s+(?:novel|romance|story|tale|memoir|biography|history|play|poem|comedy|tragedy)\b)/iu;
 
 function isShortDedicationPiece(piece) {
   const words = wordsIn(piece);
@@ -784,20 +786,27 @@ function promoteHeadingOnlyDedication(items, fullPath, tocLabel, metaFlags) {
     /(?:^|\/)dedication\b/.test(pathLower) ||
     DEDICATION_LABEL_RE.test(labelLower) ||
     (headings.length >= 2 && headings.some((h) => DEDICATION_LABEL_RE.test(cleanHeadingTitle(h.text))));
-  const hasFormulaDed = headings.some((h) => countTextWords(h.text) >= 4 && DEDICATION_TEXT_RE.test(cleanHeadingTitle(h.text)));
+  const looksLikeTitlePair = headings.some((h) => TITLE_SUBTITLE_OR_BYLINE_RE.test(cleanHeadingTitle(h.text)));
+  const hasFormulaDed =
+    !looksLikeTitlePair &&
+    headings.length === 1 &&
+    countTextWords(headings[0].text) >= 6 &&
+    IMPLICIT_HEADING_DEDICATION_RE.test(cleanHeadingTitle(headings[0].text));
   if (!hasExplicitDed && !hasFormulaDed) return null;
 
   let keptLabelHeading = false;
   let promoted = 0;
-  const nextItems = items.map((it) => {
-    if (it.kind !== 'h') return it;
-    if (!keptLabelHeading && DEDICATION_LABEL_RE.test(cleanHeadingTitle(it.text)) && headings.length >= 2) {
-      keptLabelHeading = true;
-      return it;
-    }
-    promoted++;
-    return { ...it, kind: 'p' };
-  });
+  const nextItems = items
+    .filter((it) => it.kind !== 'list')
+    .map((it) => {
+      if (it.kind !== 'h') return it;
+      if (!keptLabelHeading && DEDICATION_LABEL_RE.test(cleanHeadingTitle(it.text)) && headings.length >= 2) {
+        keptLabelHeading = true;
+        return it;
+      }
+      promoted++;
+      return { ...it, kind: 'p' };
+    });
   if (promoted === 0) return null;
   return { items: nextItems, defaultTitle: keptLabelHeading ? '' : 'Dedication' };
 }

@@ -698,10 +698,12 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   if (inside.length !== 1) return false;
   let named = isDropcapNode(block, cssHints);
   let letter = null;
+  let looseText = false;
   if (inside[0].type === 'text') {
     if (!named) return false;
     const raw = collapseProseWhitespace(inside[0].data);
     if (!/^[“"‘'«]?\p{Lu}$/u.test(raw)) return false;
+    looseText = true;
     letter = { type: 'tag', name: 'span', attribs: { class: 'dropcap' }, children: [{ type: 'text', data: raw }] };
   } else if (isElement(inside[0])) {
     letter = inside[0];
@@ -724,9 +726,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   const said = collapseProseWhitespace(image ? getAttr(letter, 'alt') : extractPlainTextSimple(letter));
   const rest = extractPlainTextSimple(next).replace(/^[\s“"‘'«]+/, '');
   if (!/^[“"‘'«]?\p{Lu}$/u.test(said) || !/^\p{L}/u.test(rest)) return false;
-  // Any picture that is called by one letter is the first of a word, when the paragraph goes on in the middle of one.
-  // Of "T was" too, where the letter left is no word, and stands nowhere else or the book has "it".
-  if (!named && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(/^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
+  // Any picture that is called by one letter (or loose text in a block like `<div class="initial">B</div>`) is the first
+  // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
+  if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
   if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
@@ -821,6 +823,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
     let spaceOutsideDropcap = false;
     let spaceBreaksLine = false;   // a source file's own line break after the letter, as often inside a word as not
     let pendingLineBreak = false;  // any \r or \n seen in the pending whitespace run (for CJK wraps across inline tags)
+    let pendingFromBr = false;     // an explicit <br> break in the pending whitespace run (never collapsed in CJK)
 
     const pushChar = (ch, flags) => {
       const pos = out.length;
@@ -860,6 +863,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
         if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
           if (seenNonSpace) {
             pendingSpace = true;
+            if (seg.fromBr) pendingFromBr = true;
             if (ch === '\n' || ch === '\r') pendingLineBreak = true;
             if (!seg.dropcap) {
               spaceOutsideDropcap = true;
@@ -886,9 +890,10 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
               : (!spaceBreaksLine || (wordAfter !== '' && twoWords(out.at(-1), wordAfter)));
             const itsOwnWord = spaceOutsideDropcap && apart && /^\p{L}$/u.test(ch) && /^[“"‘'«]?[AIOÀY]$/u.test(out);
             const suppressAfterDropcap = !itsOwnWord && dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
-            // A source line break right next to an inline tag (<ruby>, <em>, <span>, <a>) between CJK characters adds no space.
+            // A source line break right next to an inline tag (<ruby>, <em>, <span>, <a>) between CJK characters adds no space,
+            // unless the author placed an explicit <br> break there.
             let suppressEastWrap = false;
-            if (pendingLineBreak && out.length > 0) {
+            if (pendingLineBreak && !pendingFromBr && out.length > 0) {
               const prevCp = out.length >= 2 && (out.charCodeAt(out.length - 1) & 0xfc00) === 0xdc00 ? out.slice(-2) : out.slice(-1);
               const nextCp = String.fromCodePoint(str.codePointAt(i));
               suppressEastWrap =
@@ -908,6 +913,7 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
             spaceOutsideDropcap = false;
             spaceBreaksLine = false;
             pendingLineBreak = false;
+            pendingFromBr = false;
           }
           seenNonSpace = true;
           pushChar(ch, seg);
@@ -1118,7 +1124,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (preserveBreaks) {
         segments.push({ lineBreak: true, indent: state.indent });
       } else {
-        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0 });
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0, fromBr: true });
       }
       return;
     }
@@ -3199,7 +3205,7 @@ export function extractHtmlDocument(html, {
         const ep = getEpubType(c);
         const r = getAttr(c, 'role').trim().toLowerCase();
         if (cls.includes('pagenum') || cls.includes('pagebreak') || cls.includes('x-ebookmaker-pageno') || ep.includes('pagebreak') || r === 'doc-pagebreak') {
-          return true;
+          return !hasBlockDescendant(c, footnoteNodeSet) && collapseProseWhitespace(extractPlainTextSimple(c)).length <= 16;
         }
         return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
       };
