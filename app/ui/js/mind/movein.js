@@ -32,7 +32,7 @@ export function moveIn(P) {
       goOn: S.report.stopped && S.folders ? copy : null,
     });
   else if (S.run) copying(P.page);
-  else if (S.folders) notebooks(P.page, P.app, S, { redraw, copy, close: backOut });
+  else if (S.folders) notebooks(P.page, P.app, S, { redraw, copy, close: backOut, open: () => ((S = null), go(HOME)) });
   else {
     where(P.page);
     underWay();

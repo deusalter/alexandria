@@ -21,6 +21,9 @@ export function beginning(s, most) {
   return end > most * .45 ? asRead(some.slice(0, end)) : opening(some);
 }
 
+/** How many letters of the note the others lead to, of a sentence that leads there, and of each day or note below: fewer where the page is lower. */
+const LETTERS = [[300, 150, 170], [240, 110, 110], [180, 80, 70]];
+
 /** page, S: what movein.js knows, with its report. acts: { open(), again(), goOn() or null }. */
 export function arrival(page, S, { open, again, goOn }) {
   page.className = 'page mind even ar';
@@ -47,31 +50,47 @@ export function arrival(page, S, { open, again, goOn }) {
   );
   title.focus({ preventScroll: true });
 
-  let seen = null, // what there is to see, once it is there
+  let got = null, // what there is to see, once it is there
+    size = '',
     shown = -1;
+  /** As much of each as lets all of them be seen at once; where that cannot be, the page scrolls. */
+  function notes() {
+    size = [main.clientWidth, main.clientHeight].join();
+    for (const most of [...LETTERS, LETTERS[0]]) {
+      main.replaceChildren(...pageOf(got, most));
+      if (main.scrollHeight <= main.clientHeight + 1) break;
+    }
+    thread(main);
+  }
   /** One of the lists takes the place of the notes, and gives it back. */
   function show(i) {
     shown = i === shown ? -1 : i;
     words.forEach((w, j) => w.setAttribute('aria-expanded', String(j === shown)));
-    if (shown < 0) return main.replaceChildren(...(seen || []));
+    main.classList.remove('come');
+    if (shown < 0) return got && notes();
     const [label, rows] = lists[shown];
     main.replaceChildren(h('ul', { class: 'ar-list', 'aria-label': label }, rows.slice(0, 400).map(x => h('li', null, x())), rows.length > 400 ? h('li', null, `and ${num(rows.length - 400)} more`) : null));
     main.scrollTop = 0;
   }
   api('GET', '/api/notes/import/obsidian/arrival')
-    .then(got => {
-      if (!page.isConnected) return;
-      seen = pageOf(got);
-      if (shown < 0) main.replaceChildren(...seen);
-      thread(main);
+    .then(now => {
+      got = now;
+      main.classList.add('come');
+      if (page.isConnected && shown < 0) notes();
     })
     .catch(e => console.error(e)); // what came is said below all the same
-  const watch = new ResizeObserver(() => (page.isConnected ? thread(main) : watch.disconnect()));
+  const watch = new ResizeObserver(() => {
+    if (!page.isConnected) return watch.disconnect();
+    if (!got || shown >= 0 || size === [main.clientWidth, main.clientHeight].join()) return;
+    main.classList.remove('come');
+    if (main.contains(document.activeElement)) thread(main); // what you hold stays under your hands
+    else notes();
+  });
   watch.observe(main);
 }
 
 // ---------- the notes themselves ----------
-function pageOf({ days, linked, picture: pic, latest }) {
+function pageOf({ days, linked, picture: pic, latest }, [much, sentence, some]) {
   const out = [];
   const lead = linked || latest[0];
   const rest = latest.filter(n => n !== lead);
@@ -84,18 +103,18 @@ function pageOf({ days, linked, picture: pic, latest }) {
       h(
         'section',
         { class: 'ar-lead' },
-        h('a', { class: 'ar-note', href: toNote(lead.path) }, h('h2', null, lead.title), lead.begins ? h('p', { class: 'mk-you' }, beginning(lead.begins, pic ? 300 : 420)) : null),
-        linked ? h('ul', { class: 'ar-from', 'aria-label': count(linked.count, 'note leads there', 'notes lead there') }, linked.from.map(f => h('li', null, h('a', { href: toNote(f.path) }, h('span', { class: 'mk-you' }, beginning(f.sentence, 150)), h('b', null, f.title)))), linked.count > linked.from.length ? h('li', { class: 'ar-more' }, h('a', { href: toNote(lead.path) }, `${num(linked.count - linked.from.length)} more`)) : null) : null,
+        h('a', { class: 'ar-note', href: toNote(lead.path) }, h('h2', null, lead.title), lead.begins ? h('p', { class: 'mk-you' }, beginning(lead.begins, pic ? much : much * 1.4)) : null),
+        linked ? h('ul', { class: 'ar-from', 'aria-label': count(linked.count, 'note leads there', 'notes lead there') }, linked.from.map(f => h('li', null, h('a', { href: toNote(f.path) }, h('span', { class: 'mk-you' }, beginning(f.sentence, sentence)), h('b', null, f.title)))), linked.count > linked.from.length ? h('li', { class: 'ar-more' }, h('a', { href: toNote(lead.path) }, `${num(linked.count - linked.from.length)} more`)) : null) : null,
       ),
     );
-  const under = [...days.map(day), ...rest.map(n => h('a', { class: 'ar-one', href: toNote(n.path) }, h('h3', null, n.title), h('p', { class: 'mk-you' }, beginning(n.begins, 170))))].slice(0, 4);
+  const under = [...days.map(d => day(d, some)), ...rest.map(n => h('a', { class: 'ar-one', href: toNote(n.path) }, h('h3', null, n.title), h('p', { class: 'mk-you' }, beginning(n.begins, some))))].slice(0, 4);
   if (under.length) out.push(h('div', { class: 'ar-under', 'data-many': under.length }, under));
   out.forEach((el, i) => el.style.setProperty('--nth', i));
   return out;
 }
-function day(d) {
+function day(d, some) {
   const at = /^\d{4}-\d\d-\d\d$/.test(d.date) ? new Date(d.date + 'T12:00') : null;
-  return h('a', { class: 'ar-one ar-day', href: `${HOME}/${d.id}` }, at ? h('h3', { 'aria-label': date(d.date) }, h('b', null, at.getDate()), h('span', null, at.toLocaleDateString('en', { weekday: 'long' }), h('br'), at.toLocaleDateString('en', { month: 'long', year: 'numeric' }))) : null, h('p', { class: 'mk-you' }, beginning(d.begins, 170)));
+  return h('a', { class: 'ar-one ar-day', href: `${HOME}/${d.id}` }, at ? h('h3', { 'aria-label': date(d.date) }, h('b', null, at.getDate()), h('span', null, at.toLocaleDateString('en', { weekday: 'long' }), h('br'), at.toLocaleDateString('en', { month: 'long', year: 'numeric' }))) : null, h('p', { class: 'mk-you' }, beginning(d.begins, some)));
 }
 /** A line of yours runs from the note to each sentence that leads there. */
 function thread(main) {

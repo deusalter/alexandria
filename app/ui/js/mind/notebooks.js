@@ -5,7 +5,7 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { announce } from '../pieces.js';
 import { fitTitle, shelve } from '../places/library.js';
-import { opening } from './folders.js';
+import { beginning } from './arrival.js';
 
 const THIN = 30; // units: a year stands above it
 export const TO = { notes: 'Notes', daybook: 'Your days', manuscript: 'Studio', sources: 'Library', templates: 'Templates', exclude: 'Leave out' };
@@ -60,7 +60,7 @@ export function shelfOf(S) {
       bulk, heightMm: 196 + Math.min(44, Math.log2(1 + notes + files) * 5),
       offered: to === 'exclude',
       latest: of.flatMap(x => x.latest || []).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4),
-      odd: S.odd.filter(x => x.kind !== 'canvas' && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path) })),
+      odd: S.odd.filter(x => x.kind !== 'canvas' && (x.kind !== 'templater' || to === 'templates') && of.some(o => o.path === (up(x.path) || ''))).map(x => ({ ...x, name: last(x.path).replace(/\.(?:md|markdown)$/i, '') })),
       state: { new: sum('new'), changed: sum('changed'), same: sum('same'), conflict: sum('conflict') },
     });
   }
@@ -98,7 +98,7 @@ function asThick(books, page, shelf) {
   const mm = b => {
     const u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1,
       high = Math.max(150, Math.min(560, (page.clientHeight - shelf.offsetTop) / u - 264)),
-      free = shelf.clientWidth / u - 112 - groups * 20 - high * 0.7 - books.length * (THIN + 3);
+      free = shelf.clientWidth / u - 112 - groups * 34 - high * 0.7 - books.length * (THIN + 3);
     return (THIN + Math.min(84, Math.sqrt(b.bulk) * 0.7, (Math.max(0, free) * Math.sqrt(b.bulk)) / root)) / ((1.02 * high) / 250);
   };
   for (const b of books) Object.defineProperty(b, 'spineMm', { get: () => mm(b), enumerable: true });
@@ -124,13 +124,19 @@ function leftBehind(skipped) {
 }
 export const yearsOf = (a, b) => (!a && !b ? '' : (a || b).slice(0, 4) === (b || a).slice(0, 4) ? (b || a).slice(0, 4) : `${a.slice(0, 4)}–${b.slice(0, 4)}`);
 
-/** Draws it. acts: { redraw(), copy(), close() }. */
-export function notebooks(page, app, S, { redraw, copy, close }) {
+/** Draws it. acts: { redraw(), copy(), close(), open() }. */
+export function notebooks(page, app, S, { redraw, copy, close, open }) {
   page.className = 'page library even nb';
   const { books, groups } = shelfOf(S),
     mayRead = p => chosen(S.may, p, false),
     asks = b => !b.never && !['exclude', 'templates'].includes(b.to); // agents are never given templates
   const inHand = () => books.find(b => b.id === ctx.selected);
+  // All that comes, wherever you look, and whether any of it is not here yet.
+  const all = S.in ? shelfOf({ ...S, in: '' }).books : books,
+    sum = (k, of = all.filter(b => !b.offered)) => of.reduce((n, b) => n + (b.state?.[k] ?? b[k] ?? 0), 0),
+    fresh = sum('new') + sum('changed') + sum('conflict'),
+    here = sum('same') > 0,
+    done = here && !fresh && !S.touched;
 
   // ----- choosing -----
   /** A choice goes for all that is in a folder. For what lies loose it goes for that alone: the folders beside it keep theirs. */
@@ -163,12 +169,13 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
 
   // ----- the line above -----
   const path = S.in ? S.in.split('/') : [];
-  const all = h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may|*', 'aria-label': 'Agents may read all of it', onclick: () => letAll(all.getAttribute('aria-checked') !== 'true') }, dots(), 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
+  const every = h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may|*', 'aria-label': 'Agents may read all of it', onclick: () => letAll(every.getAttribute('aria-checked') !== 'true') }, dots(), 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
   const lead = h(
     'div',
     { class: 'lib-lead' },
     h('h1', null, path.length ? h('button', { type: 'button', class: 'nb-up', onclick: () => ((S.in = ''), redraw()) }, last(S.path)) : last(S.path), path.map((name, i) => [h('i', { 'aria-hidden': 'true' }, ' / '), i < path.length - 1 ? h('button', { type: 'button', class: 'nb-up', onclick: () => ((S.in = path.slice(0, i + 1).join('/')), redraw()) }, name) : name])),
-    h('div', { class: 'lib-do' }, books.some(asks) ? all : null, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Cancel')),
+    h('p', { class: 'nb-all' }, [count(sum('notes'), 'note'), count(sum('files'), 'other file'), here ? (fresh ? `${num(fresh)} new or changed` : 'here already') : null].filter(Boolean).join(' · ')),
+    h('div', { class: 'lib-do' }, books.some(asks) ? every : null, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Cancel')),
   );
   const shelf = h('div', { class: 'shelf' }),
     strip = h('section', { class: 'lib-hand nb-hand' });
@@ -177,7 +184,7 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
   // ----- the shelf -----
   const first = books.find(b => !b.offered && !b.loose) || books[0];
   const ctx = {
-    all: books, groups, works: books, bare: true, sort: 'where', selected: books.some(b => b.id === S.hand) ? S.hand : first.id, matches: null,
+    all: books, groups, works: books, bare: true, close: true, above: 48, sort: 'where', selected: books.some(b => b.id === S.hand) ? S.hand : first.id, matches: null,
     select(id) {
       const other = id !== ctx.selected;
       ctx.selected = S.hand = id;
@@ -202,7 +209,8 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
       el.querySelectorAll(':scope > :is(.nb-slip, .nb-edge)').forEach(x => x.remove());
       if (!b.author && !may) continue;
       const cells = shelf.classList.contains('cells'),
-        slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots() : null, (cells ? [b.author] : b.author.split('–')).map(y => y && h('b', null, y)));
+        years = !cells ? b.author.split('–') : el.textContent.includes(b.author) ? [] : [b.author], // some themes say them themselves
+        slip = h('span', { class: 'nb-slip', 'aria-hidden': 'true' }, may ? dots() : null, years.map(y => h('b', null, y)));
       if (cells) underName(el, slip);
       el.append(slip);
       if (!cells) el.append(h('i', { class: 'nb-edge', 'aria-hidden': 'true', style: { '--sheets': Math.round(2 + Math.min(18, Math.sqrt(b.bulk) / 12)) } }));
@@ -214,13 +222,13 @@ export function notebooks(page, app, S, { redraw, copy, close }) {
       read = come.filter(x => mayRead(x.path)).length,
       going = S.folders.filter(f => chosen(S.to, f.path, 'notes') !== 'exclude'),
       key = document.activeElement?.dataset?.key;
-    all.setAttribute('aria-checked', String(read === 0 ? false : read === come.length ? true : 'mixed'));
+    every.setAttribute('aria-checked', String(read === 0 ? false : read === come.length ? true : 'mixed'));
     const may = asks(b) && h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may', 'aria-checked': String(mayRead(b.path)), 'aria-label': `Agents may read ${b.title}`, onclick: () => let_(b, !mayRead(b.path)) }, 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
     const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k) }))) }, TO[b.to], arrow());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, saidOf(b)), b.never ? null : h('div', { class: 'nb-does' }, to, may, b.inside ? h('button', { type: 'button', class: 'word', 'data-key': 'in', onclick: () => ctx.open(b.id) }, 'Look inside') : null)),
       inside(b),
-      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'data-key': 'copy', disabled: !going.length, onclick: copy }, 'Copy them in')),
+      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'data-key': 'copy', disabled: !going.length, onclick: done && !S.touched ? open : copy }, done && !S.touched ? 'Open them' : 'Copy them in')),
     );
     fitTitle(strip);
     if (key) strip.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
@@ -248,6 +256,7 @@ function underName(el, slip) {
     at = range.getBoundingClientRect(),
     left = /^(start|left)$/.test(getComputedStyle(words[0].parentElement).textAlign);
   slip.classList.add('under');
+  if (box.width > box.height * 2.5) return slip.classList.add('end'); // a cell no higher than its line: at the end of it
   slip.classList.toggle('left', left);
   Object.assign(slip.style, { top: at.bottom - box.top + 'px', left: (left ? at.left : at.left + at.width / 2) - box.left + 'px' });
 }
@@ -259,5 +268,5 @@ const saidOf = b =>
 /** What lies open: the notes written last, as they begin. Of what stays behind, what it is. */
 function inside(b) {
   const list = b.never ? b.names.map(x => ({ title: x.path, begins: x.why, said: true })) : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
-  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, h('b', { class: 'mk-you' }, x.title), x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : opening(x.begins)) : null)));
+  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, h('b', { class: 'mk-you' }, x.title), x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
 }

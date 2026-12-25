@@ -12,6 +12,7 @@
        lit(books, look)  after books were drawn or another was chosen: [{ el, w, b }] of those on the page
        title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page, and look.name(book) its words
        draw(w, b, look)  what is in a cell b.w by b.h
+   A page says in ctx: close, cells may be a little smaller, to be seen all at once; above, the room in units it needs over each for words of its own.
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
@@ -73,7 +74,7 @@ export function grid(el, ctx, { least, most, tall, grow, good, across, down, hea
     look.size = w => Math.min(usual, own(w));
     const least = (at.sizes || sizesFor(b.w / u)).at(-1) * u; look.name = w => (own(w) > least ? titleOf(w) : shorten(titleOf(w), at.wide * u, at.high * u, least, look.measure, at.leading));
   };
-  const low = o => (ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
+  const low = o => (ctx.close ? { least: least * .84 } : ctx.alone ? { H: Math.min(o.H, 350 * o.u), caseH: Math.min(o.caseH, 350 * o.u), most: Math.min(most, 400), middle: false } : {}); // beside its details
   stand(el, ctx, { ...how, ready: title && sizing, lay: o => layGrid({ ...o, least, most, tall, grow, good, across, down, head, middle, ...low(o) }) });
 }
 
