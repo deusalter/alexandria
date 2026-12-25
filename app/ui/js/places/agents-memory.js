@@ -119,6 +119,7 @@ const put = c => {
 
 /** What you said to it, whichever word it was sent with. */
 const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
+const unsaid = new Map(); // claim → the words to it that could not be kept: they stand in the field again
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
 async function reply({ id }, stance, text = '') {
   const c = known.items.find(x => x.id === id);
@@ -144,6 +145,7 @@ async function reply({ id }, stance, text = '') {
     else if (there()) put(item);
   } catch (e) {
     if (last() && there()) put(mine.was);
+    if (last() && text) unsaid.set(id, text);
     failed(e);
   }
   if (last()) latest.delete(id);
@@ -431,7 +433,7 @@ function one(page, c, ctx) {
   const right = () => (stanceOf(c) === 'right' && !c.reply.text ? reply(c, null) : reply(c, 'right'));
   const notSo = () => {
     if (!slip.hidden) return;
-    if (stanceOf(c) === 'not-so' && !c.reply.text) return reply(c, null);
+    if (stanceOf(c) === 'not-so' && !c.reply.text && !unsaid.has(c.id)) return reply(c, null);
     const box = h('textarea', {
       rows: 2,
       class: 'mk-you',
@@ -441,8 +443,9 @@ function one(page, c, ctx) {
       spellcheck: 'true',
     });
     const had = (stanceOf(c) === 'not-so' && c.reply.text) || '';
-    box.value = had;
+    box.value = unsaid.get(c.id) ?? had;
     close = (saved = false) => {
+      unsaid.delete(c.id);
       slip.hidden = true;
       acts.hidden = false;
       slip.replaceChildren();
@@ -457,6 +460,7 @@ function one(page, c, ctx) {
       document.querySelectorAll('.claim .th-acts button')[1]?.focus({ preventScroll: true });
     };
     box.addEventListener('input', () => {
+      if (unsaid.has(c.id)) unsaid.set(c.id, box.value);
       box.style.height = 'auto';
       box.style.height = box.scrollHeight + 'px';
       settle();
@@ -569,7 +573,7 @@ function one(page, c, ctx) {
         if (y < view.top || y > view.bottom) continue;
         const within = Math.max(m.top + 16, Math.min(y, m.bottom - 16)),
           half = (m.top + m.bottom) / 2;
-        if (view.top >= m.bottom) {
+        if (isLeft ? view.right > m.left : view.left < m.right) {
           // A narrow window: the evidence lies under the claim.
           if (isLeft) thread(canvas, words.left - 9, y, m.left - 4, half, 'l', (o.left + m.left) / 2);
           else thread(canvas, words.right + 9, y, m.right + 4, half, 'r', (o.right + m.right) / 2);
@@ -580,6 +584,7 @@ function one(page, c, ctx) {
       }
     }
   }
+  if (unsaid.has(c.id)) notSo();
   settle();
   document.fonts.ready.then(settle);
   const watch = new ResizeObserver(settle);
@@ -589,5 +594,5 @@ function one(page, c, ctx) {
   onKey(['x', 'X'], () => forget(c));
   onKey(['ArrowRight', ']'], () => to(i + 1));
   onKey(['ArrowLeft', '['], () => to(i - 1));
-  return { destroy: () => watch.disconnect(), focus: () => acts.querySelector('button') };
+  return { destroy: () => watch.disconnect(), focus: () => (slip.hidden ? acts : slip).querySelector('textarea, button') };
 }

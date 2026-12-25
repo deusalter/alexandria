@@ -179,6 +179,11 @@ try {
     all = await told({ scanned: true, machineReading: true }); assert.ok(all.includes(QUOTE), 'words read out of the pictures are missing');
   });
 
+  await check('a chapter that has only its name can stand on the page', async () => {
+    const { dir, put } = archive(), state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')); put('manuscripts/ms-salt/manuscript.json', { id: 'ms-salt', title: 'The Salt Year', kind: 'novel', chapters: [{ n: 1, title: 'Two books', file: '01.md' }, { n: 2, title: 'Bread', file: '02.md' }] }); put('manuscripts/ms-salt/02.md', '');
+    put('state.json', { ...state, 'last.studio': 'ms-salt/02', 'place.ms-salt': { n: 2, kind: 'chapter', at: 10 } }); let all = ''; await composeMorning(dir, { day: '2026-12-23', runner: async ({ prompt }) => { all += prompt; return 'nothing'; } }); assert.match(all, /writing:/);
+  });
+
   await check('with one book and nothing else, the second morning is not led by what led the first', async () => {
     const { dir, put } = archive(); for (const d of ['manuscripts', 'memory', 'notes', 'books/w-shore']) fs.rmSync(path.join(dir, d), { recursive: true, force: true });
     const read = { 'last.reader': 't-sea-1', 'place.w-sea': { textId: 't-sea-1', block: 't-sea-1:1', at: 0 } }, ask = (text) => ({ text, about: '@There you stand' }), told = []; put('state.json', { ...read, morning: { page: { day: '2026-12-22', lead: 'writing', theirs: { lead: 'reading' } }, past: [] } });
