@@ -615,7 +615,7 @@ function listAt(lines, i, options) {
       } else if (/^(?: {2}|\t)/.test(line)) {
         const marks = isFenceLine(line)?.[1][0];
         if (marks) fence = !fence ? marks : fence === marks ? '' : fence;
-        const rest = within ? outBy(line, within) : line.trim();
+        const rest = within ? outBy(line, within) : line.trimStart();
         own.push(within && !fence && !/^\s/.test(rest) && own.at(-1).trim() ? `  ${rest}` : rest);   // it goes on with the words above it
       } else break;
     }

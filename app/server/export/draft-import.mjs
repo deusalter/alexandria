@@ -990,9 +990,12 @@ function parseDocxNumbering(zip) {
     for (const [ilvl, kind] of lvls.entries()) {
       numFormats.set(`${numId}:${ilvl}`, kind);
     }
+    numFormats.set(`${numId}:of`, absId);
     for (const own of findChildren(nodeChildren(num), 'lvlOverride')) {
       const from = getAttr(findChild(nodeChildren(own), 'startOverride'), 'val');
-      if (from != null) numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:from`, Number(from));
+      if (from == null) continue;
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:from`, Number(from));
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:anew`, true);
     }
   }
   return numFormats;
@@ -1222,7 +1225,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
       const numId = numIdEl ? (getAttr(numIdEl, 'val') ?? '') : '';
       if (numId && numId !== '0') {
         const kind = numbering.get(`${numId}:${ilvl}`) || 'unordered';
-        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId, from: numbering.get(`${numId}:${ilvl}:from`) };
+        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId, of: numbering.get(`${numId}:of`) ?? numId, from: numbering.get(`${numId}:${ilvl}:from`), anew: numbering.has(`${numId}:${ilvl}:anew`) };
       }
     }
 
@@ -1306,6 +1309,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     isSceneBreakStyle,
     endsSection,
     isQuote,
+    quoted: Boolean(listInfo && style?.isQuote),
     listInfo,
     jc: jc || (style ? style.jc : null),
     isAllBold,
@@ -1562,7 +1566,8 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   }
 
   const chunks = [];
-  let counters = new Map();
+  const counters = new Map(); // Word counts on over the words between two items of one list
+  const begun = new Set();
   let i = 0;
   while (i < paras.length) {
     const p = paras[i];
@@ -1571,7 +1576,6 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       i++;
       continue;
     }
-    if (!p.listInfo) counters = new Map(); // a picture between two steps of a list does not begin it again
     if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) {
       i++;
       continue;
@@ -1580,17 +1584,22 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
     if (p.listInfo) {
       const listLines = [];
       const room = []; // the room each number or point takes: what stands inside its item begins after it
+      const before = p.quoted ? '> ' : '';
       let shown = null;
-      while (i < paras.length && paras[i].listInfo) {
+      while (i < paras.length && paras[i].listInfo && paras[i].quoted === p.quoted) {
         const item = paras[i];
         const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
         if (lineText) {
-          const { level, ordered, numId, from } = item.listInfo;
-          const key = `${numId}:${level}`;
+          const { level, ordered, numId, of = numId, from, anew } = item.listInfo;
+          // Two numberings of one kind are one list, unless the second says that it begins anew: other programs write them so.
+          const fresh = anew && !begun.has(`${numId}:${level}`);
+          begun.add(`${numId}:${level}`);
+          const key = `${of}:${level}`;
+          if (fresh) counters.delete(key);
           // A list inside an item begins again under the next one, and another list after this one stands apart from it.
-          for (const k of counters.keys()) if (k.startsWith(`${numId}:`) && Number(k.slice(numId.length + 1)) > level) counters.delete(k);
-          if (shown && level === 0 && shown.ordered && ordered && shown.numId !== numId) listLines.push('');
-          if (level === 0) shown = item.listInfo;
+          for (const k of counters.keys()) if (k.startsWith(`${of}:`) && Number(k.slice(of.length + 1)) > level) counters.delete(k);
+          if (shown && level === 0 && shown.ordered && ordered && (fresh || shown.of !== of)) listLines.push(before.trimEnd());
+          if (level === 0) shown = { ordered, of };
           let mark = '-';
           if (ordered) {
             const num = counters.has(key) ? counters.get(key) + 1 : from ?? 1;
@@ -1601,7 +1610,9 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
           const indent = ' '.repeat(room.reduce((sum, w) => sum + (w || 0), 0));
           while (room.length < level) room.push(0);
           room[level] = mark.length + 1;
-          listLines.push(`${indent}${mark} ${lineText}`);
+          // A line ended inside an item goes on under its words.
+          const lines = lineText.split(/\s*\n\s*/).join(`  \n${before}${indent}${' '.repeat(room[level])}`);
+          listLines.push(`${before}${indent}${mark} ${lines}`);
         }
         i++;
       }

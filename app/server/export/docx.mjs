@@ -386,7 +386,9 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     }
 
     if (block.type === 'list') {
-      const numId = block.ordered ? ctx.addOrderedList(block.start, level) : 1, left = 720 + 360 * level;
+      const numId = block.ordered ? ctx.addOrderedList(block.start, level) : 1, left = 720 + 360 * (level + (isQuote ? 1 : 0));
+      // A number of two or three figures begins further out, so that its words stand under those of the others.
+      const last = block.ordered ? String(block.start + (block.items || []).length - 1).length : 1, hanging = 360 + 120 * Math.min(4, last - 1);
       const all = block.items || [], airy = ctx.preset === 'essay' && level === 0, above = airy && blocks[at - 1]?.type !== 'list', below = airy && blocks[at + 1]?.type !== 'list';
       for (const [ii, itemBlocks] of all.entries()) {
         for (let bi = 0; bi < itemBlocks.length; bi++) {
@@ -394,9 +396,9 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
           if (itemBlock.type === 'paragraph') {
             const runs = renderInlines(itemBlock.inlines, ctx, chapterFootnotes, {}, true);
             out.push(renderParagraph(runs, {
-              pStyle: 'ListParagraph',
+              pStyle: isQuote ? 'QuoteList' : 'ListParagraph',
               way: itemBlock,
-              ...(bi === 0 ? { numId, ilvl: level, ...(level ? { ind: { left, hanging: 360 } } : {}) } : { ind: { left } }),
+              ...(bi === 0 ? { numId, ilvl: level, ...(level || isQuote || last > 1 ? { ind: { left, hanging } } : {}) } : { ind: { left } }),
               ...((b, a) => (b || a ? { spacing: { ...(b ? { before: 160 } : {}), ...(a ? { after: 160 } : {}) } } : {}))(above && ii === 0 && bi === 0, below && ii === all.length - 1 && bi === itemBlocks.length - 1),
             }));
           } else {
@@ -692,6 +694,18 @@ function buildStylesXml({ preset, font, book }) {
       <w:spacing w:before="0" w:after="${isMs ? 0 : 80}" w:line="${bodyLine}" w:lineRule="auto"/>
       <w:ind w:left="720" w:hanging="360"/>
     </w:pPr>
+  </w:style>
+
+  <w:style w:type="paragraph" w:styleId="QuoteList">
+    <w:name w:val="Quote List"/>
+    <w:basedOn w:val="ListParagraph"/>
+    <w:pPr>
+      <w:ind w:left="1080" w:right="${isMs ? 720 : 480}" w:hanging="360"/>
+    </w:pPr>
+    <w:rPr>
+      <w:sz w:val="${quoteSz}"/>
+      <w:szCs w:val="${quoteSz}"/>
+    </w:rPr>
   </w:style>
 
   <w:style w:type="paragraph" w:styleId="Bibliography">
