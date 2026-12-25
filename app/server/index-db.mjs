@@ -8,6 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
+import { nameOfNote } from './notes/markdown.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -685,8 +686,8 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
     ? fm.aliases.map(String)
     : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
 
-  const title = (typeof fm.title === 'string' && fm.title.trim())
-    || (headings.length > 0 && headings[0].level === 1 ? headings[0].text : stem);
+  const underlined = /^ {0,3}(?![#>|`~-])(\S.*)\r?\n {0,3}=+[ \t]*$/m; // A heading, with a line of === below it
+  const title = nameOfNote(fm.title, stem.normalize('NFC'), headings.find((h) => h.level === 1)?.text || (ext === '.md' && underlined.exec(body)?.[1].trim()));
 
   const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
@@ -4928,9 +4929,11 @@ export class ArchiveIndex extends EventEmitter {
       }
       return { ...c, fileRel: `memory/notes/${c.rel}`, st };
     });
+    if (this.closed || !this.db) return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
 
     const toUpdate = [];
     const toRemove = [];
+    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file'; // an older index called them by their first heading
     for (const item of statted) {
       if (item.skippedSyncArtifact) continue;
       if (!item.st || !item.st.isFile()) {
@@ -4939,7 +4942,7 @@ export class ArchiveIndex extends EventEmitter {
         }
         continue;
       }
-      if (!isSameStat(item.st, existingFiles.get(item.fileRel))) {
+      if (anew || !isSameStat(item.st, existingFiles.get(item.fileRel))) {
         toUpdate.push(item);
       }
     }
@@ -4955,6 +4958,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (toUpdate.length === 0 && toRemove.length === 0) {
+      if (anew) this.setMeta('notes_called_by', 'file');
       return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
     }
 
@@ -5070,6 +5074,7 @@ export class ArchiveIndex extends EventEmitter {
       });
       this._linksResolved = true;
     }
+    if (anew) this.setMeta('notes_called_by', 'file');
 
     return { scanned: statted.length, updated, removed, changes };
   }
