@@ -1285,6 +1285,23 @@ await check('chapters, theses, reports, volumes and series stand as each manual 
   const { volume, ...single } = paper, alone = await list(single); assert.ok(alone.notes.includes('<i>Signs</i>, no. 4 (1989): 1–8.') && alone.dates.includes('<i>Signs</i>, no. 4: 1–8.'), JSON.stringify(alone));
 });
 
+await check('a report without a number, numbers that bring their word along, and quotation marks that close together or belong to another language', async () => {
+  const lines = async (style, item) => (await printed(style, { id: 'x', author: [{ family: 'Roe', given: 'Ann' }], issued: { 'date-parts': [[1986]] }, ...item })), line = async (...a) => (await lines(...a))[1];
+  const report = { type: 'report', title: 'How Much', publisher: 'Bell' }, book = { type: 'book', title: 'Old', volume: 'Vol. 2', publisher: 'P' };
+  assert.equal(await line('apa', { ...report, genre: 'Technical Memorandum' }), 'Roe, A. (1986). <i>How Much</i> (Technical Memorandum). Bell.');
+  assert.equal(await line('apa', { ...report, number: 'No. 12' }), 'Roe, A. (1986). <i>How Much</i> (No. 12). Bell.'); assert.equal(await line('mla', { ...report, number: 'No. 12' }), 'Roe, Ann. <i>How Much</i>. No. 12, Bell, 1986.');
+  assert.equal(await line('apa', book), 'Roe, A. (1986). <i>Old</i> (Vol. 2). P.'); assert.equal(await line('chicago-note-bibliography', book), 'Roe, Ann. <i>Old</i>. Vol. 2. P, 1986.');
+  for (const [title, bib, note] of [
+    ['What Is “Art”', '“What Is ‘Art.’”', '“What Is ‘Art,’”'], ['What Is “Art?”', '“What Is ‘Art?’”', '“What Is ‘Art?’”'],
+    ['Goethes „Faust“ und Gretchen', '“Goethes „Faust“ und Gretchen.”', '“Goethes „Faust“ und Gretchen,”'],
+    ['A “‘Nested’ Case”', '“A ‘“Nested” Case.’”', '“A ‘“Nested” Case,’”'], ['For the Readers’', '“For the Readers’.”', '“For the Readers’,”'],
+  ]) {
+    const paper = { type: 'article-journal', title, 'container-title': 'Signs', volume: '9' };
+    assert.deepEqual(await lines('chicago-note-bibliography', paper), [`Ann Roe, ${note} <i>Signs</i> 9 (1986).`, `Roe, Ann. ${bib} <i>Signs</i> 9 (1986).`]);
+    assert.equal(await line('mla', paper), `Roe, Ann. ${bib} <i>Signs</i>, vol. 9, 1986.`);
+  }
+});
+
 await check('unsigned pieces stand in the list by their first letter, not by their quotation marks', async () => {
   const sources = [
     { id: 'z', type: 'entry-encyclopedia', title: 'Whale', 'container-title': 'Britannica', issued: { 'date-parts': [[1911]] } },

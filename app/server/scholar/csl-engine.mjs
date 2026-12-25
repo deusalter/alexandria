@@ -657,6 +657,31 @@ function appendSmartText(runs, text, punctuationInQuote) {
   appendSmartRun(runs, { text }, punctuationInQuote);
 }
 
+/** How many closing quotation marks a text ends with. An apostrophe at the end of a word is none: “The Readers’”. */
+function closingMarks(text) {
+  const open = [];
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const closes = (c === '”' && open.at(-1) === '“') || (c === '’' && open.at(-1) === '‘' && !/[\p{L}\p{N}]/u.test(text[i + 1] || ''));
+    if (closes) open.pop();
+    else if (c === '“' || c === '‘') open.push(c);
+    count = closes ? count + 1 : 0;
+  }
+  return Math.max(1, count);
+}
+
+/** The runs without the last `count` signs. */
+function withoutEnd(runs, count) {
+  const out = [...runs];
+  while (count > 0 && out.length) {
+    const last = out.pop();
+    if (last.text.length > count) out.push({ ...last, text: last.text.slice(0, -count) });
+    count -= last.text.length;
+  }
+  return out;
+}
+
 function appendSmartRun(runs, run, punctuationInQuote) {
   if (!run || !run.text) return;
   let text = run.text;
@@ -667,11 +692,13 @@ function appendSmartRun(runs, run, punctuationInQuote) {
     // Move comma/period inside closing American quotation mark if enabled,
     // and never insert ',' or '.' after '?' or '!' inside a closing quote.
     if (pLast === '”' && (nFirst === ',' || nFirst === '.')) {
-      if (prevChar === nFirst || prevChar === '?' || prevChar === '!') {
+      // Inside all the marks that close here: “What Is ‘Art.’”
+      const before = runsToText(runs), marks = closingMarks(before), inner = marks > 1 ? before.at(-marks - 1) : prevChar;
+      if (inner === nFirst || inner === '?' || inner === '!') {
         text = text.slice(1);
       } else if (punctuationInQuote) {
-        const lastRun = runs[runs.length - 1];
-        lastRun.text = lastRun.text.slice(0, -1) + nFirst + '”';
+        const lastRun = runs[runs.length - 1], kept = withoutEnd(runs, marks);
+        runs.splice(0, runs.length, ...kept, { ...lastRun, text: nFirst + before.slice(-marks) });
         text = text.slice(1);
       }
     } else if (
@@ -690,8 +717,14 @@ function appendSmartRun(runs, run, punctuationInQuote) {
   runs.push({ ...run, text });
 }
 
-/** Marks inside what is set in quotation marks are the other kind: “Notes on ‘Quoted’ Titles”. */
-const quotedWithin = (runs) => runs.map((r) => (/[“”]/.test(r.text) ? { ...r, text: r.text.replace(/“/g, '‘').replace(/”/g, '’') } : r));
+/**
+ * Marks inside what is set in quotation marks are the other kind, both of a pair: “Notes on ‘Quoted’ Titles”,
+ * “A ‘“Nested” Case’”. Marks of other languages („Faust“) stay as they are, and so does an apostrophe.
+ */
+const quotedWithin = (runs) => runs.map((r) => (/[„‟]/.test(r.text) ? r : {
+  ...r,
+  text: r.text.replace(/“([^“”]*)”/g, (_, inner) => `‘${inner.replace(/‘([^‘]*?)’(?![\p{L}\p{N}])/gu, '“$1”')}’`),
+}));
 
 function wrapAffixes(runs, attrs, locale, item = null) {
   if (!runs.length) return [];
@@ -1604,6 +1637,13 @@ function renderNode(el, item, ctx) {
   return { runs: [], varsAttempted: 0, varsRendered: 0 };
 }
 
+// A number that brings its word along ("Vol. 2") does not get it twice from the term before it.
+const SAID_ALREADY = {
+  volume: /^(?:vols?|volumes?)(?:\.\s*|\s+)(?=\S)/i,
+  issue: /^(?:nos?|nrs?|numbers?|issues?)(?:\.\s*|\s+)(?=\S)/i,
+  number: /^(?:nos?|nrs?|numbers?)(?:\.\s*|\s+)(?=\S)/i,
+};
+
 function renderSequence(nodes, item, ctx, delimiter = '', { secondFieldAlign = false } = {}) {
   const expanded = expandTransparentNodes(nodes, item, ctx);
   const renderedParts = [];
@@ -1615,7 +1655,9 @@ function renderSequence(nodes, item, ctx, delimiter = '', { secondFieldAlign = f
     varsAttempted += res.varsAttempted;
     varsRendered += res.varsRendered;
     if (res.runs.length) {
-      renderedParts.push({ runs: res.runs, display: child.attrs?.display || '' });
+      const word = SAID_ALREADY[renderedParts.at(-1)?.term];
+      if (word?.test(res.runs[0].text)) res.runs = [{ ...res.runs[0], text: res.runs[0].text.replace(word, '') }, ...res.runs.slice(1)];
+      renderedParts.push({ runs: res.runs, display: child.attrs?.display || '', term: child.tag === 'text' ? child.attrs?.term : '' });
     }
   }
 
