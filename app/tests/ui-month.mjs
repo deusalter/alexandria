@@ -47,8 +47,9 @@ try {
   { const p = await open('2027-03-01', { hash: '#library' }); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', id); }, text); await p.waitForTimeout(600); await p.context().close(); }
 
   const days = [['2027-03-01', 'l', 'day', 'reading', [1280, 800]], ['2027-03-14', 'r', 'night', 'found', [1280, 800]], ['2027-03-31', 'l', 'day', 'found', [1920, 1080]], ['2027-02-28', 'r', 'day', 'reading', [900, 700]]].map(([day, side, light, lead, size]) => () => runner.check(`${day} at ${size.join(' by ')}, by ${light}: every theme draws its month, large, and no word stands on it`, async () => {
-      const p = await open(day, { size }), wrong = [];
-      for (const theme of ALL_THEMES) { await wear(p, theme, light, side, lead, true); const s = await look(p); if (s.wide < .3 || s.high < .4 || s.ink < 400 || s.on.length || s.scrolls > 0 || s.over > 0) wrong.push(`${theme}: ${JSON.stringify(s)}`); }
+      const p = await open(day, { size }), wrong = [], took = [];
+      for (const theme of ALL_THEMES) { await wear(p, theme, light, side, lead, true); const s = await look(p); if (s.wide < .3 || s.high < .4 || s.ink < 400 || s.on.length || s.scrolls > 0 || s.over > 0) wrong.push(`${theme}: ${JSON.stringify(s)}`); took.push(`${theme} ${await p.evaluate(() => Math.round(performance.getEntriesByName('month').at(-1).duration))}`); }
+      console.log(`       ms to draw it on ${day} at ${size.join(' × ')}: ${took.join(', ')}`);
       assert.deepEqual(wrong, []); assert.equal(await p.getAttribute('.mn-month', 'aria-hidden'), 'true'); assert.equal(await p.textContent('.mn-month'), ''); assert.ok(await p.isVisible('h1.mn-day')); await p.context().close();
     })), others = [
     () => runner.check('every day it is another drawing, and all day the same one; the date is larger at the end of the month', async () => {
