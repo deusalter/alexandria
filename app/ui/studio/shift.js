@@ -9,7 +9,7 @@ function blocks(st, s) {
   for (let l = st.doc.lineAt(s.body); ; l = st.doc.line(l.number + 1)) { const note = /^\[\^[^\]\s]+\]:/.test(l.text) || (!!out.at(-1)?.note && /^(\t| {2,})\S/.test(l.text)); if (!l.text.trim()) open = null; else if (open && open.note === note) open.to = l.to; else out.push(open = { from: l.from, to: l.to, note }); if (l.to >= s.end || l.number === st.doc.lines) return out; }
 }
 export const shift = (d) => ({ state: st, dispatch }) => {
-  const r = st.selection.main, i = indexAt(st, r.from), s = section(st, i); if (!s || s.kind !== 'chapter' || r.from < s.body || r.to > s.end) return false;
+  const r = st.selection.main, i = indexAt(st, r.from), s = section(st, i); if (!s || s.kind !== 'chapter' || r.from < s.body || (r.to > s.end && r.to > (section(st, i + 1)?.head ?? -1))) return false;   // chosen from the last line down, it reaches into the name below, and none of that goes along
   const all = blocks(st, s), mine = all.filter((b) => !b.note && (r.empty ? b.to >= r.from && b.from <= r.to : b.to > r.from && b.from < r.to));   // one the choice only touches is not chosen
   if (!mine.length) return true;
   const { from } = mine[0], { to } = mine.at(-1), text = st.sliceDoc(from, to), rest = all.filter((b) => !b.note), beside = d < 0 ? rest.findLast((b) => b.to < from) : rest.find((b) => b.from > to), within = (p) => Math.min(Math.max(from, p) - from, long); let long = to - from;
