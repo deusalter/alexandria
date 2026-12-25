@@ -292,9 +292,9 @@ await runner.check('packaging: macOS menu conventions and macos-desktop.yml work
   assert.ok(welcomePreload.includes('desktop-mac'), 'macOS setup preload must mark html.desktop-mac');
 
   const besideSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'studio', 'beside.js'), 'utf8');
-  const agentsSeeSrc = await fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', 'agents-see.js'), 'utf8');
+  const agentsSrc = (await Promise.all(['agents-see.js', 'agents-own.js'].map((f) => fsp.readFile(path.join(APP_DIR, 'ui', 'js', 'places', f), 'utf8')))).join('\n');
   assert.ok(/key(Label|ed)\('Alt B'/.test(besideSrc), 'Studio beside close tooltip must format Alt B via keyLabel or keyed');
-  assert.ok(agentsSeeSrc.includes("keyLabel('Ctrl C')"), 'Agents copy toast must format Ctrl C via keyLabel');
+  assert.ok(!/Press (Ctrl|Alt)/.test(agentsSrc), 'Settings, Agents must name a key via keyLabel');
   for (const file of ['suggesting.js', 'quoting.js']) {
     const src = await fsp.readFile(path.join(APP_DIR, 'ui', 'desk', file), 'utf8');
     assert.ok(!/(?<!(keyLabel|keyed)\()'Alt |\(Alt /.test(src), `Desk ${file} must write Alt keys via keyLabel`);
@@ -396,7 +396,7 @@ async function buildTempPackagedApp(stageRoot) {
 
   // Stage app.asar contents without starter-library/ or devDependencies.
   await fsp.copyFile(path.join(APP_DIR, 'package.json'), path.join(asarSrc, 'package.json'));
-  for (const dir of ['desktop', 'server', 'ui']) {
+  for (const dir of ['desktop', 'server', 'guide', 'ui']) {
     await fsp.cp(path.join(APP_DIR, dir), path.join(asarSrc, dir), { recursive: true });
   }
   const runtimePkgs = await collectRuntimePackages(APP_DIR);
@@ -473,6 +473,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       // Empty Library opens on Ten classics loaded from resources/starter-library/.
       const actBtn = mainPage.locator('.lib-act');
       await actBtn.waitFor({ state: 'visible', timeout: 25000 });
+      await mainPage.keyboard.press('ArrowRight'); // the guide stands before the ten
+      await mainPage.waitForFunction(() => /^Add /.test(document.querySelector('.lib-act')?.ariaLabel || ''), null, { timeout: 10000 });
       assert.equal((await actBtn.textContent()).trim(), 'Add');
       await actBtn.click();
 
@@ -498,6 +500,12 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
         { timeout: 30000, polling: 50 }
       );
 
+      // The guide lies inside app.asar: F1 puts it on the shelf and opens it, with its pictures.
+      await mainPage.keyboard.press('F1');
+      await mainPage.waitForFunction(() => /^#reader\/t-the-guide-/.test(location.hash) && document.querySelectorAll('.page.reader .blk').length > 2, null, { timeout: 30000, polling: 50 });
+      await mainPage.evaluate(() => { location.hash = '#reader/t-the-guide-1'; });
+      await mainPage.waitForFunction(() => [...document.querySelectorAll('.page.reader .plate img')].some((i) => i.complete && i.naturalWidth > 100), null, { timeout: 30000, polling: 50 });
+
       assert.deepEqual(failedHttp, [], `Unexpected HTTP errors in packaged app: ${failedHttp.join(', ')}`);
       assert.deepEqual(pageErrors, [], `Unexpected page errors in packaged app: ${pageErrors.join('; ')}`);
       await appInst.close();
@@ -507,6 +515,8 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
       await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
     }
   });
+} else {
+  console.log('SKIP packaging live: needs Windows, Electron and the built app (windows-desktop.yml runs it)');
 }
 
 const failed = runner.finish();
