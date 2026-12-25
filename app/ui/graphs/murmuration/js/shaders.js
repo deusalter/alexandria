@@ -214,6 +214,7 @@ vec3 provInk(int p){ return p == 0 ? INK_BOOK : p == 1 ? INK_HUMAN : p == 2 ? IN
 // Every bird is worked out once, into a point of four textures (FLIGHT_FS), and then drawn as a square (BIRD_VS). Where it is
 // and how it looks takes far longer to find out than where its corners are.
 export const FLIGHT_FS = `#version 300 es
+#undef F_PIXELS                           // a point here is a bird: there are no pixels to measure (F_LINE in formula.js)
 precision highp float; precision highp int; precision highp sampler2D;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW, uSel, uSel2, uHov;
