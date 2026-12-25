@@ -37,11 +37,12 @@ export function makePlate(o) {
     el.hidden = false; k = 1; measure(); const r = home(); if (r) { pic.classList.add('still'); fly(r); } void el.offsetWidth; if (mine !== turn) return;
     img.classList.add('lent'); el.classList.add('here'); put(); el.focus({ preventScroll: true });
   }
-  // at once: something else is coming in its place.
+  // once: something else is coming in its place. Returns where the keyboard came from, if it was here.
   function close(once = false) {
-    if (!own) return; const img = own, back = from, had = !once && el.contains(document.activeElement), r = !once && home(), mine = ++turn; drop(); el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
+    if (!own) return null; const img = own, had = el.contains(document.activeElement) ? (from === document.body ? img : from) : null, r = !once && home(), mine = ++turn; drop(); el.classList.remove('here', 'closer'); pic.classList.remove('still'); if (r) fly(r); own = from = null;
     const done = () => { if (img !== own) img.classList.remove('lent'); if (mine === turn) { el.hidden = true; pic.removeAttribute('src'); } }; if (once) done(); else Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)).then(done);
-    if (had) o.onClose(back === document.body ? img : back);
+    if (had && !once) o.onClose(had);
+    return had;
   }
 
   stage.addEventListener('pointerdown', (e) => { if (!own || e.button) return; e.preventDefault(); el.focus({ preventScroll: true }); hand = { x: e.clientX, y: e.clientY, far: 0 }; stage.setPointerCapture(e.pointerId); });

@@ -162,7 +162,7 @@ export function mount(host, route, ctx) {
     const it = { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 };
     const was = visit.on; if (visit.holds(at)) { if (!book.work.guide) store.set('visiting', { ...it, work: book.work.id, began: visit.began, sought }); return; }
     if (was && visit.met) trail = [];   // you have read up to it
-    if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it);
+    if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
   }
   let sayTimer = 0;
   function say(text, act, long) {
@@ -324,7 +324,7 @@ export function mount(host, route, ctx) {
   // A page turned by a key is seen; this is for who does not see it: where you are, once the page has come to rest.
   function turned(d) { const was = flow.active?.id; return Promise.resolve(flow.turn(d)).then(() => { const p = !dead && flow.place(); if (p) ctx.announce?.([p.textId !== was && nameOf(book.chapter(p.textId)), flow.type.turned ? `Page ${p.sheet} of ${p.sheets}` : `${Math.round(p.book * 100)}% of the book`].filter(Boolean).join('. ')); }); }
   // True when the key was the Reader's.
-  function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false; keys(e, () => { mine = true; plate.close(true); e.preventDefault(); }); return mine; }
+  function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
     const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow();
@@ -371,14 +371,16 @@ export function mount(host, route, ctx) {
     came.clear(); clearTimeout(dimmed); for (const el of some) { const r = rangeOf(el, el === from ? p.start : 0, el === there ? end : el._text.length); if (r) came.add(r); el.classList.add('came'); }
     dimmed = setTimeout(() => { came.clear(); for (const el of some) el.classList.remove('came'); }, 1400); return some.length > 0;
   }
+  // You come back to an address where you were reading, not looking something up. Its state says at which words: none for the opening of a chapter, and nothing at all when you had not rested there.
+  const yours = (r) => { const st = r.state; return r.query?.get?.('at') || r.visit || (st && 'visit' in st) ? false : st ? 'block' in st : !!r.restored; };
   async function show(r, again = () => show(r)) {
     named = r.arg; const mine = asked = { coming: true, passage: null };   // the address you came by says it already
-    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = !!st?.block && !('visit' in st);   // own: you were reading there, not looking something up
+    const q = r.query?.get?.('at'), st = r.state, kept = store.get(KEY.place, null) || { textId: store.get(KEY.last, null) }; let id = r.arg && book.chapter(r.arg) ? r.arg : null, p = null; const voice = !!id && r.restored && kept.left === id && !!book.chapter(kept.textId), own = yours(r);
     const visited = visit.comes(!!id && !voice && !!(q || r.visit || (st && 'visit' in st)), voice || own ? null : id, q ? null : st?.visit);
     if (voice) p = { ...kept, was: true };   // you go Back to the page you left, and the voice has read on
     else if (id && q) { mine.passage = id; const a = ctx.A.annotations?.find((x) => x.id === q) || ctx.A.get(q), s = Number(r.query.get('start')) || 0, e = Number(r.query.get('end')) || 0, to = r.query.get('to');   // a mark made just now is not in the index yet
        p = a?.quote && a.target ? { textId: id, block: a.target, start: a.start, end: a.end, flash: a.id } : { textId: id, block: q, start: s, ...(to ? { to, until: e } : e > s ? { end: e } : {}), flash: q }; p.sought = [p.block, p.to || p.block]; }
-    else if (id && st?.block) p = { textId: id, block: st.block, at: st.at || 0, was: true, sought: st.sought };
+    else if (id && st && 'block' in st) p = { textId: id, block: st.block, at: st.at || 0, was: true, sought: st.sought };
     else if (visited) p = { ...visited, was: true };
     else if (kept && book.chapter(kept.textId) && (!id || (id === kept.textId && id === last && !r.fresh))) p = { ...kept, was: true };
     p ||= { textId: id || book.chapters[0].id }; sought = p.sought || null;
@@ -615,8 +617,10 @@ export function mount(host, route, ctx) {
   if (ocrFoot) ready.then(() => { if (!dead) pollOcr(); });
 
   return {
-    ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; },
-    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || (r.restored && r.state?.block)) { clearTimeout(sheetKept); flow.rejoin(); const hop = () => { leave(r.arg); show(r, hop).then((there) => { if (!there && !dead) trail.pop(); }); }; hop(); } return true; },
+    ready, flow, notes, key, work: book.work.id, get visiting() { return visit.on; }, get at() { return at; },
+    show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at') || r.restored) { clearTimeout(sheetKept); flow.rejoin();
+      // Back in the same chapter takes back the step that led to the passage, and is none itself.
+      const same = r.restored && r.arg === flow.active?.id && yours(r), hop = () => { let step = null; if (!same) leave(r.arg); else if (trail.at(-1)?.textId === r.arg && trail.at(-1).to === r.arg) step = trail.pop(); show(r, hop).then((there) => { if (there || dead) return; if (!same) trail.pop(); else if (step) trail.push(step); }); }; hop(); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { plate.close(true); const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); panel.again(); passage.again(); tellPlace(); paint(); aloud?.draw(); if (flow.active) ctx.opened?.(flow.active); },
     // The archive was read again: marks made, changed or taken away elsewhere, and what agents say, are followed on the pages that are here.

@@ -62,7 +62,15 @@ await check('the app’s Back leaves a passage of the chapter you are reading, a
   for (const around of [0, 300]) {
     await p.waitForFunction((b) => AX.state.route.state?.block === b, spot); await go(p, `#reader/${C}42?at=${C}42:20`); await at(spot, false); await p.waitForSelector('.way-back');
     if (around) { await roll(p, around); await p.waitForFunction(() => !location.hash.includes('?')); equal((await kept(p)).visit, C + '42', 'looking around'); }
-    await p.evaluate(() => history.back()); await at(spot); equal(await kept(p), HERE, 'your place again');
+    await p.evaluate(() => history.back()); await at(spot); await p.waitForFunction(() => !document.querySelector('.way-back')); equal(await kept(p), HERE, 'your place again');
+  }
+  // The opening of a chapter is a place too, also when you had not rested there before you looked something up.
+  for (const [n, rests] of [[100, true] /* the passage is so near that it is no visit */, [104, true], [104, false]]) {
+    const id = C + n, own = { place: id, last: id, all: id, visit: null }, says = n + (rests ? '' : ', at once');
+    if (rests) { await go(p, '#reader/' + id); await active(p, id); await p.waitForFunction((id) => { const r = AX.state.route; return r.arg === id && r.state && 'block' in r.state && r.state.block === null; }, id); await go(p, `#reader/${id}?at=${id}:6`); }
+    else await p.evaluate((id) => new Promise((done) => { location.hash = '#reader/' + id; const on = () => { if (AX.state.page?.id === id && AX.store.get('place.w-moby-dick')?.textId === id) { location.hash = `#reader/${id}?at=${id}:6`; done(); } else requestAnimationFrame(on); }; on(); }), id);
+    await p.waitForFunction(() => AX.state.page.flow.place().block && location.hash.includes('?at=')); if (n === 104) equal((await kept(p)).visit, id, says);
+    await p.evaluate(() => history.back()); await at(null); await p.waitForFunction(() => !AX.store.get('visiting', null)); equal([await p.evaluate(() => AX.state.page.id), await kept(p)], [id, own], 'the opening of ' + says); ok(!/where you were/.test(await p.textContent('.read-foot')), 'nothing leads back to the passage of ' + says);
   } await p.close();
 });
 await check('a book you have not begun stays so when you look something up in it', async () => {

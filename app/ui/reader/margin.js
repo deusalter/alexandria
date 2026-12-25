@@ -6,7 +6,7 @@ const tall = (it) => it.el.getBoundingClientRect().height;
 // How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
 /** What stands beside the page is brought into sight, where its margin holds more than the page and scrolls. */
 export function bring(el) {
-  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = el.currentCSSZoom || 1, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
+  const m = el.parentElement; if (!m?.classList.contains('brim')) return; const z = m.currentCSSZoom || 1 /* of the margin that is scrolled, not of the note in it, which is drawn larger on a large screen */, r = el.getBoundingClientRect(), b = m.getBoundingClientRect(), over = Math.min(0, r.top - b.top), under = Math.max(0, r.bottom - b.bottom);
   m.scrollTop += (over || Math.min(under, r.top - b.top)) / z;   // the whole of it, or as much as there is room for from its first line
 }
 const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;

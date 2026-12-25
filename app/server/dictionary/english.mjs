@@ -116,8 +116,9 @@ const rank = (key, [, text, pos]) => (SIDE.test(text) ? 3 : VERBS.has(key) ? (/^
  * And what ends as only verbs do is a form of the verb: "dried", "uttering", "awoke".
  */
 const ADJECTIVES = new Set(['hale', 'scant', 'weary']);
+const formOf = (word, form) => { const last = form.split(/[-\s]/).pop(); return /(?:ed|ing|oken?)$/i.test(last) && last.slice(0, 2).toLowerCase() === word.slice(0, 2).toLowerCase(); }; // of "whale-fishing", "fish" and not "whale"
 const much = (word, form) => ([kind, { length }]) => (kind === 'n' ? length : kind !== 'v' ? length / 1.5
-  : form && /(?:ed|ing|oken?)$/i.test(form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
+  : form && formOf(word, form) ? 1e3 : length > 7 ? length / 2.4 : length > 1 && !ADJECTIVES.has(word) ? .8 : 0);
 
 /** Everything kept under one key, each entry signed with where it comes from. */
 function entriesAt(dict, key, spelled, form = null) {
