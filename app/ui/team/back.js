@@ -3,6 +3,7 @@
 import { h, md } from '../js/dom.js';
 import { runs } from '../desk/passage.js';
 import { crossing, plies } from './plies.js';
+import { asWide } from './thread.js';
 
 export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];
 const MOST = 7, FEW = 4, LIVE = ['made', 'waiting'], live = (l) => l.filter((e) => LIVE.includes(e.state)), base = (p) => p.split('/').at(-1).replace(/\.md$/i, '');
@@ -54,12 +55,12 @@ export function makeBack(room) {
   /** What it wants to know from the web. Each question is yours to change or to strike out, and none goes before you say so. */
   const typed = new Map(); function asks(r) {
     const go = word('', () => room.act(r, 'look', { looks: [...all.children].map((x) => ({ id: x.dataset.id, text: x.firstChild.value.trim() })).filter((q) => q.text) })), all = h('div', { class: 'thr-looks', 'data-agent': r.agent }), tell = () => { go.textContent = [...all.children].some((x) => x.firstChild.value.trim()) ? 'Look it up' : 'Go on without'; };
-    for (const l of r.looks) { const key = r.id + l.id, was = typed.get(key); if (l.state !== 'asked' || was === null) continue; const t = h('textarea', { rows: 1, maxlength: 600, 'aria-label': 'A question for the web', oninput: () => { typed.set(key, t.value); tall(); tell(); } }), tall = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }; t.value = was ?? l.text; requestAnimationFrame(tall);
+    for (const l of r.looks) { const key = r.id + l.id, was = typed.get(key); if (l.state !== 'asked' || was === null) continue; const t = h('textarea', { rows: 1, maxlength: 600, 'aria-label': 'A question for the web', oninput: () => { typed.set(key, t.value); tall(); tell(); } }), tall = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }; t.value = was ?? l.text; asWide(t, tall);
       const x = h('div', { class: 'thr-look is-asked', 'data-id': l.id }, t, h('button', { type: 'button', class: 'thr-strike', 'aria-label': 'Strike out: ' + l.text, title: 'Strike it out', onclick: () => { typed.set(key, null); const next = (x.nextElementSibling || x.previousElementSibling)?.querySelector('.thr-strike') || go; x.remove(); tell(); next.focus({ preventScroll: true }); } })); all.append(x); }
     tell(); return [all, h('div', { class: 'thr-acts' }, named(r.agent), go)];
   }
   /** What was looked up, and where it was found. */
-  const hostOf = (u) => new URL(u).hostname.replace(/^www\./, ''), looked = (r) => h('div', { class: 'thr-looks', 'data-agent': r.agent }, r.looks.filter((l) => l.state !== 'left').map((l) => h('div', { class: 'thr-look is-' + l.state, 'data-agent': l.by || r.agent }, h('p', null, l.text), l.found?.length ? h('p', { class: 'thr-at' }, l.found.map((f) => [h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', title: f.title + '\n' + f.says }, hostOf(f.url)), ' '])) : l.state === 'going' ? '' : h('p', { class: 'thr-notice' }, l.problem || 'Nothing was found.'))));
+  const hostOf = (u) => new URL(u).hostname.replace(/^www\./, ''), looked = (r) => h('div', { class: 'thr-looks', 'data-agent': r.agent }, r.looks.filter((l) => l.state !== 'left').map((l) => h('div', { class: 'thr-look is-' + l.state, 'data-agent': l.by || r.agent }, h('p', null, l.text), l.found?.length ? h('p', { class: 'thr-at' }, l.found.map((f) => [h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', title: f.title + '\n' + f.says }, hostOf(f.url).split('.').flatMap((s, i) => (i ? ['.', h('wbr'), s] : s))), ' '])) : l.state === 'going' ? '' : h('p', { class: 'thr-notice' }, l.problem || 'Nothing was found.'))));
   /** In which chapters it wrote, by their names, when that is not only the one before your eyes. */
   function places(r) {
     const l = [...Map.groupBy(r.changes.filter((c) => c.n && !c.beyond && c.state === 'made'), (c) => c.n)].sort(([a], [b]) => a - b); if (!l.length || (!room.here && l.length === 1 && l[0][0] === r.about.n)) return '';

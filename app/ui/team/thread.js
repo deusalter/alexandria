@@ -4,6 +4,8 @@ import { h, shape } from '../js/dom.js';
 
 const seedOf = (s) => { let n = 7; for (const c of s) n = (n * 31 + c.codePointAt(0)) % 997; return n; };
 const APART = 13;
+/** Measures a field you write in anew whenever its column is wider or narrower than it was, so that no line of it is cut. */
+export function asWide(el, measure) { let was = 0; new ResizeObserver(() => { const now = el.clientWidth; if (now && now !== was) { was = now; requestAnimationFrame(measure); } }).observe(el); }
 let kit = null; const fetched = () => import('../studio/strand.js').then((m) => { kit = m; });      // with the first thread, and not before
 
 // o: { slot(name, el, ctx, plain), coming(name), press(id), go() }. draw(line, { name, wide, knots: [{ id, f, by, state, label, here, further }], working }).
