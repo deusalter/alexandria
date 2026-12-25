@@ -125,7 +125,7 @@ export function mount(host, route, ctx) {
   /** Puts g where the card stood, open if you had it open, with the keyboard if it was there; or takes the card away. */
   function change(P, it, g) {
     const old = it.el, at = old.contains(document.activeElement), open = old.querySelector('.gloss-toggle[aria-expanded=true]'), asked = it.anchor?.matches?.('.asked') && it.anchor;
-    if (!g) { flow.drop(P, old); if (asked) { const p = asked.parentNode; asked.replaceWith(...asked.childNodes); p?.normalize(); } }
+    if (!g) { flow.drop(P, old); for (const m of asked ? [asked, ...(asked.rest || [])] : []) { const p = m.parentNode; m.replaceWith(...m.childNodes); p?.normalize(); } }
     else { flow.swap(P, it, g.el); it.agent = g.agent; if (it.said && g.target && g.target !== it.block) Object.assign(it, { block: g.target, anchor: P.blocks.get(g.target).el }); if (open) g.el.querySelector('.gloss-toggle[aria-expanded]')?.click(); }
     if (at) (g?.el.querySelector('.gloss-toggle') || g?.el.querySelector('button, a') || P.col).focus({ preventScroll: true });
   }

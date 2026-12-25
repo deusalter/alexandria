@@ -407,6 +407,15 @@ try {
     await page.waitForSelector('.md-embed[data-kind="missing"]');
     fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt eight.\n');
     await part.getByText('At eight.').waitFor();
+    // In the middle of a sentence, what is not there keeps to the line.
+    fs.writeFileSync(path.join(root, 'Within.md'), 'Look in ![[Tides#Nowhere]] first.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Within.md`);
+    await page.waitForSelector('.md-embed[data-kind="missing"]');
+    const lines = await page.evaluate(() => { const p = document.querySelector('.md-embed[data-kind="missing"]').closest('p'); return p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight); });
+    must(lines < 1.5, `the sentence is broken into ${lines} lines`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Wall.md`);
+    await part.getByText('At eight.').waitFor();
     // An answer that comes late does not take the place of a newer one.
     let asked = 0;
     const late = new Promise(done => page.route('**/api/notes/file?path=Tides.md', async r => {
