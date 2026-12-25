@@ -63,8 +63,8 @@ try {
     const note = (to, n) => `<a href="${to}"><sup>${n}</sup></a>`;
     const [salt, bread] = await bring({ 'one.xhtml': `<h2 id="c1">Of Salt${note('#n1', 1)}</h2><p>${LONG}</p><h2 id="c2">Of Bread</h2><p>More${note('#n2', 2)} here. ${LONG}</p><div class="footnotes"><p id="n1">1. On salt.</p><p id="n2">2. On bread.</p></div>` }, [['Of Salt1', 'one.xhtml#c1'], ['Of Bread', 'one.xhtml#c2']]);
     assert.deepEqual([salt, bread].map((c) => [c.title, c.footnotes.map((n) => n.paragraphs[0])]), [['Of Salt', ['On salt.']], ['Of Bread', ['On bread.']]]); assert.deepEqual(contentsOf.map((e) => e.label), ['Of Salt', 'Of Bread']);
-    const [whole] = await bring({ 'one.xhtml': `<h2>Of Salt${note('notes.xhtml#n9', 9)}</h2><p>${LONG}</p>`, 'two.xhtml': `<h2>Of Bread</h2><p>${LONG}</p>`, 'notes.xhtml': '<div class="footnotes"><p id="n9">9. Late.</p></div>' }, [['1. Of Salt9', 'one.xhtml'], ['Of Bread', 'two.xhtml']]);
-    assert.equal(whole.title, 'Of Salt'); assert.deepEqual(contentsOf.map((e) => e.label), ['1. Of Salt', 'Of Bread'], 'where they lead to a file');
+    const [whole] = await bring({ 'one.xhtml': `<h2>Of Salt${note('notes.xhtml#n9', 9)}</h2><p>${LONG}</p>`, 'two.xhtml': `<h2>Of Bread</h2><p>${LONG}</p>`, 'notes.xhtml': '<div class="footnotes"><p id="n9">9. Late.</p></div>' }, [['1. OF SALT9', 'one.xhtml'], ['Of Bread', 'two.xhtml']]);
+    assert.equal(whole.title.toLowerCase(), 'of salt'); assert.deepEqual(contentsOf.map((e) => e.label.toLowerCase()), ['1. of salt', 'of bread'], 'where they lead to a file, in capitals too');
   });
   await check('notes in a list of terms that nothing announces keep all their paragraphs, and marks that are letters', async () => {
     const call = (n) => `<a href="notes.xhtml#x${n}"><sup>${n}</sup></a>`, [one, ...more] = await bring({
@@ -72,6 +72,26 @@ try {
       'notes.xhtml': '<h1>Notes</h1><dl><dt><a id="x1">1.</a></dt><dd><p>First of two.</p><p>Second of two.</p></dd><dt><a id="xa">a.</a></dt><dd>A letter.</dd><dt><a id="x1a">1a.</a></dt><dd>Both.</dd></dl>',
     }, [['One', 'one.xhtml']]);
     assert.deepEqual(one.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['First of two.', 'Second of two.']], ['a', ['A letter.']], ['1a', ['Both.']]]); assert.ok(said(one)[0].startsWith('A word of it, a second and a third. The road'), said(one)[0].slice(0, 60)); assert.equal(more.length, 0);
+  });
+  await check('a list that says what A, B and x stand for is no list of notes: the sentence that leads to it keeps its words', async () => {
+    const to = (n) => `<a href="#${n.toLowerCase()}">${n}</a>`, terms = '<dl><dt id="a">A</dt><dd>The first point on the line.</dd><dt id="b">B</dt><dd>The second.</dd><dt id="x">x</dt><dd>The length nobody knows.</dd></dl>';
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>From ${to('A')} to ${to('B')}, let ${to('x')} equal the length of the road. ${LONG}</p>${terms}` }, [['One', 'one.xhtml']]);
+    assert.ok(said(one)[0].startsWith('From A to B, let x equal the length of the road.'), said(one)[0].slice(0, 60)); assert.deepEqual(one.footnotes, []); assert.ok(['The first point on the line.', 'The second.', 'The length nobody knows.'].every((w) => said(one).join('\n').includes(w)), 'what they stand for');
+    const back = (n) => `<dt><a id="n${n}" href="#r${n}">${n}</a></dt><dd>Of the word ${n}.</dd>`, [two] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word<a id="r1" href="#n1">1</a> and another<a id="r2" href="#n2">2</a>. ${LONG}</p><dl>${back(1)}${back(2)}</dl>` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(two.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['Of the word 1.']], ['2', ['Of the word 2.']]], 'a list one can go back from is one'); assert.ok(said(two)[0].startsWith('A word and another. '), said(two)[0].slice(0, 40));
+  });
+  await check('a note with an empty line in it is one note, whole, in the same file or another; notes in one heap are a note each', async () => {
+    const note = (n, to) => `<a id="fn${n}" href="${to}#r${n}">${n}.</a>`, call = (n, to) => `<a id="r${n}" href="${to}#fn${n}"><sup>${n}</sup></a>`, two = (n, to) => `<p>${note(n, to)} First paragraph of ${n}.<br/><br/>Second paragraph of ${n}.</p>`;
+    const [far, ...more] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word${call(1, 'notes.xhtml')} in the text. ${LONG}</p>`, 'notes.xhtml': `<h1>Notes</h1>${two(1, 'one.xhtml')}` }, [['One', 'one.xhtml'], ['Notes', 'notes.xhtml']]);
+    assert.deepEqual(far.footnotes.map((n) => n.paragraphs.join(' ')), ['First paragraph of 1. Second paragraph of 1.']); assert.deepEqual(more.map((c) => c.title), []);
+    const [near] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word${call(1, '')} in the text. ${LONG}</p>${two(1, '')}` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(near.footnotes.map((n) => n.paragraphs.join(' ')), ['First paragraph of 1. Second paragraph of 1.']); assert.equal(near.blocks.length, 1, said(near).slice(1).join('|'));
+    const [heap] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word${call(1, '')} and one more${call(2, '')}. ${LONG}</p><div>${note(1, '')} The first.<br/><br/>${note(2, '')} The second.</div>` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(heap.footnotes.map((n) => n.paragraphs), [['The first.'], ['The second.']]); assert.equal(heap.blocks.length, 1, said(heap).slice(1).join('|'));
+  });
+  await check('an empty line within a table leaves its words apart', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>${LONG}</p><table><tr><td><p>Cell A.<br/><br/>Cell B.</p></td><td>Right</td></tr></table>` }, [['One', 'one.xhtml']]);
+    assert.ok(!/A\.Cell/.test(JSON.stringify(one.blocks)) && /Cell A\./.test(JSON.stringify(one.blocks)), JSON.stringify(one.blocks.at(-1)).slice(0, 200));
   });
   await check('the way back to the text, before the words of a note, is left out', async () => {
     const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word<a id="t1" href="#f1"><sup>1</sup></a> and another<a id="t2" href="#f2"><sup>2</sup></a>. ${LONG}</p><div class="footnotes"><div class="footnote"><a id="f1"></a><b>Footnote 1</b>: <a href="#t1">(return)</a><p>Written in the winter.</p></div><p class="footnote"><a id="f2"></a>2. <a href="#t2">(return)</a> Written later.</p></div>` }, [['One', 'one.xhtml']]);

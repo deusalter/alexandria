@@ -1652,7 +1652,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   }
   const called = (file, name, label) => {
     const own = ownWords.get(`${file}#${name || ''}`), said = String(label || '').trim();
-    return !own ? label : !own.was || lettersOf(own.was) === lettersOf(said) ? own.text : said.endsWith(own.was) ? said.slice(0, -own.was.length) + own.text : label;
+    return !own ? label : !own.was || lettersOf(own.was) === lettersOf(said) ? own.text : said.toLowerCase().endsWith(own.was.toLowerCase()) ? said.slice(0, -own.was.length) + own.text : label;
   };
   captionsUnderPictures(extractedDocs.map((d) => d.docData));
   const ledTo = new Map([...tocByFile].map(([file, entries]) => [file, new Set(entries.map((e) => e.fragment || ''))]));

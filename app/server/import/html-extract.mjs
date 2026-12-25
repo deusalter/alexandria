@@ -371,7 +371,8 @@ export function cutMarker(text, { markerStart, markerEnd }) {
 // Older books write their notes as plain paragraphs. What tells them from the text is that they are called: somewhere
 // before them a short mark, "66" or "[66]", is a link to them, and they begin with that same mark. All such links of the
 // files given to it, in reading order: `file#fragment` -> [{ mark, id, file, at, inText }]. `id` is where the call itself
-// can be found again, `file` and `at` where it stands, `inText` that words stand before it in its line.
+// can be found again, `file` and `at` where it stands, `inText` that words stand before it in its line, `raised` that it is
+// written as a note is called, above the line, in brackets or by its name: "from A to B" can lead to a list of letters.
 const CALL_RE = /<a\b([^>]*)>((?:(?!<\/?a\b)[\s\S]){0,160}?)<\/a\s*>/gi;
 const MARK_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?$/i;
 const LINE_START_RE = /^[\s\S]*<\/?(?:p|div|li|ul|ol|dl|dt|dd|h[1-6]|br|hr|table|tr|td|th|blockquote|pre|section|aside|body)\b[^>]*>/i;
@@ -389,7 +390,7 @@ export function collectNoteCalls(html, sourcePath = '', out = new Map()) {
     const key = `${to.targetPath.toLowerCase()}#${to.frag}`;
     if (!out.has(key)) out.set(key, []);
     const line = src.slice(Math.max(0, m.index - 400), m.index).replace(/^[^<>]*>/, '').replace(LINE_START_RE, '').replace(/<[^>]*>/g, '');
-    out.get(key).push({ mark, id: attr(m[1], 'id') || attr(m[1], 'name'), file, at: m.index, inText: /\p{L}/u.test(line) });
+    out.get(key).push({ mark, id: attr(m[1], 'id') || attr(m[1], 'name'), file, at: m.index, inText: /\p{L}/u.test(line), raised: /<sup\b/i.test(m[2]) || /<sup\b[^>]*>\s*$/i.test(src.slice(Math.max(0, m.index - 80), m.index)) || /^[[(*†‡§]/.test(said.trim()) || NOTE_NAME_RE.test([attr(m[1], 'class'), attr(m[1], 'epub:type'), attr(m[1], 'role')].join(' ')) });
   }
   return out;
 }
@@ -1705,9 +1706,10 @@ function heaps(kids, indents) {
   return said;
 }
 /** Where a file parts its paragraphs with empty lines, or pushes them in with hard spaces, in one heap of text, each is a
- *  paragraph. The lines of a poem stay together, and a note stays one. */
-function partHeaps(node, cssHints) {
-  if (isVerseElement(node) || isFootnoteContainerNode(node) || isFootnotesWrapperNode(node)) return;
+ *  paragraph. The lines of a poem stay together, a note (`notes`: those that were found) stays one, and a table as it is.
+ *  Gives back what it has parted. */
+function partHeaps(node, cssHints, notes, out = []) {
+  if (notes.has(node) || isVerseElement(node) || isFootnoteContainerNode(node) || isFootnotesWrapperNode(node) || tagName(node) === 'table') return out;
   if (/^(?:p|div|section|article|center|blockquote|body)$/.test(tagName(node)) && countElements(node, (el) => tagName(el) === 'br')) {
     const own = (node.children || []).some((k) => isElement(k) && BLOCK_DESCENDANT_TAGS.has(tagName(k))), verse = !own && looksLikeVerseParagraph(node, cssHints);
     const parts = [];   // blocks as they are, and what stands between two of them
@@ -1721,21 +1723,26 @@ function partHeaps(node, cssHints) {
       const { id, ...like } = node.attribs || {}, real = (n) => (n.like ? made(n.like, n.like.name, n.nodes.map(real), n.attribs) : n);
       adopt(node, parts.flatMap((p) => (p.apart ? p.runs.map((run) => made(node, 'p', run.map(real), tagName(node) === 'p' ? like : {})) : p.raw)));
       if (tagName(node) === 'p') node.name = 'div';
+      out.push(node);
     }
   }
-  for (const k of node.children || []) if (isElement(k) && !FORBIDDEN_TAGS.has(tagName(k))) partHeaps(k, cssHints);
+  for (const k of node.children || []) if (isElement(k) && !FORBIDDEN_TAGS.has(tagName(k))) partHeaps(k, cssHints, notes, out);
+  return out;
 }
 
 const NOTE_TERM_RE = /^[[(]?\s*(\d{1,5}[a-z]?|[*†‡§]{1,5}|[a-z])\s*[\])]?[.:]?$/i;
-/** Notes that stand in a list of terms, their mark as the term and their words as what it means, are a list of notes. */
-function notesAmongTerms(node, isCalled, within = false) {
+/** Notes that stand in a list of terms, their mark as the term and their words as what it means, are a list of notes. Where
+ *  nothing around the list says that they are, the links to it have to: each is written as a note is called, or can be gone
+ *  back to from there. A list that says what A, B and x stand for is none, whatever leads to it. */
+function notesAmongTerms(node, callsOf, within = false) {
   for (const el of node.children || []) {
     if (!isElement(el) || FORBIDDEN_TAGS.has(tagName(el))) continue;
     const here = within || isFootnotesWrapperNode(el);
-    if (tagName(el) !== 'dl') { notesAmongTerms(el, isCalled, here); continue; }
+    if (tagName(el) !== 'dl') { notesAmongTerms(el, callsOf, here); continue; }
     const kids = (el.children || []).filter(isElement), terms = kids.filter((k) => tagName(k) === 'dt');
     if (!terms.length || kids[0] !== terms[0] || kids.some((k, i) => !/^d[td]$/.test(tagName(k)) || (tagName(k) === 'dt' && (!NOTE_TERM_RE.test(extractPlainTextSimple(k).trim()) || !kids[i + 1] || tagName(kids[i + 1]) !== 'dd')))) continue;
-    if (!here && !terms.some((k) => [...collectAnchorIds(k)].some(isCalled))) continue;
+    const calls = here ? [] : terms.flatMap((k) => [...collectAnchorIds(k)].flatMap((id) => callsOf(id).map((c) => c.raised || NOTE_NAME_RE.test(id) || (c.id && leadsBack(el, c.id)))));
+    if (!here && !(calls.length && calls.every(Boolean))) continue;
     const notes = [];
     for (const k of kids) {
       if (tagName(k) === 'dt') { notes.push(made(k, 'li', [], { ...k.attribs })); notes.at(-1).term = k; continue; }
@@ -1809,8 +1816,7 @@ export function extractHtmlDocument(html, {
   // language. Where both could be, "ALONG" and "A LONG", nothing is changed.
   const twoWords = (letter, word) => /^[AIOÀY]$/u.test(letter) && times(word) > 1 && !times(letter + word) && !isWord((letter + word).toLowerCase());
 
-  notesAmongTerms({ children: [body] }, (id) => noteCalls.has(`${sourcePath.toLowerCase()}#${id}`));
-  partHeaps(body, mergedCss);
+  notesAmongTerms({ children: [body] }, (id) => noteCalls.get(`${sourcePath.toLowerCase()}#${id}`) || []);
 
   // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
   const footnoteNodeSet = new Set();
@@ -1882,6 +1888,7 @@ export function extractHtmlDocument(html, {
         continue;
       }
       if (!isElement(ch)) continue;
+      if (footnoteNodeSet.has(ch) && !taken.has(ch)) { pendingAnchorIds = []; trailing = namesAfter.get(ch) || []; continue; }   // found the first time
       const tag = tagName(ch);
       if (FORBIDDEN_TAGS.has(tag) || isPgBoilerplateNode(ch)) {
         pendingAnchorIds = [];
@@ -1988,6 +1995,8 @@ export function extractHtmlDocument(html, {
   } else {
     collectFootnotesInChildren(body);
   }
+  // Only now, so that a note of several paragraphs is one. In a heap of text there can be notes too, each now by itself.
+  for (const heap of partHeaps(body, mergedCss, footnoteNodeSet)) collectFootnotesInChildren(heap);
 
   // Step 2: Walk DOM in document order
   const items = [];
