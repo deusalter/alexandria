@@ -59,7 +59,7 @@ import {
   whoIsAsked,
 } from '../connections/while-writing.mjs';
 import { lookForOne } from '../connections/finding.mjs';
-import { nearYours } from '../connections/near.mjs';
+import { nearOfMorning, nearYours } from '../connections/near.mjs';
 import { giveWay, sawPair } from '../connections/thoughts-kept.mjs';
 import { CALLS } from '../connections/reads.mjs';
 
@@ -300,6 +300,15 @@ export const routes = [
       if (typeof key !== 'string' || !key || key.length > 2000) throw httpError(400, 'Which pair lay open?');
       await sawPair(archiveDir, key, todayIso());
       sendJson(res, 200, { ok: true });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/discoveries/near/morning',
+    async handler(_req, res, { archiveDir, query, sendJson, httpError }) {
+      const day = query.get('day') || '';
+      if (!/^\d{4}-\d\d-\d\d$/.test(day)) throw httpError(400, 'Which day?');
+      sendJson(res, 200, await nearOfMorning(archiveDir, day, { pick: query.get('pick') === '1' }));
     },
   },
   {

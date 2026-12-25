@@ -56,6 +56,7 @@
 .mn-rest .mn-writing .mn-before { margin-bottom: var(--s-1); }
 .mn-rest .mn-reading .mn-plate { flex: 0 0 calc(150 * var(--u)); height: calc(210 * var(--u)); } .mn-text { flex: 1; min-width: 0; }
 .mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }
+.mn-thought.is-near { min-height: calc(44 * var(--u)); } .mn-lead .mn-thought.is-near { min-height: calc(72 * var(--u)); } .mn-rest .mn-thought.is-near { margin: 0; } .is-near > .mn-of { margin: 0; padding: var(--s-2) 0; }
 
 /* What leads is never written over the rule: where nothing else helps, it gets the height it has, and the page is scrolled. */
 .morning .mn-sheet.is-grown { grid-template-rows: auto max-content auto; } [data-lead=writing][data-side=r]:not([data-rest="0"]) .mn-sheet.is-grown { grid-template-rows: auto auto max-content; }

@@ -32,7 +32,7 @@ const DRAW = {
   ],
   found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
-      i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
+      i && t.near ? h('span', { class: 'mn-thought is-near' }, t.closed ? h('span', { class: 'mn-of' }, 'Private') : null) : i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, curly(t.thought)), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
       h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, most)), of(e.name, e.part)),
     ]),
   ],
@@ -109,12 +109,15 @@ function thread(el, big) {
   const inked = x => { const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }; // where the words are, not the room they were given
   const [one, two] = [...el.querySelectorAll('.mn-end')].map(inked), mid = inked(el.querySelector('.mn-thought')), y = mid.top + mid.height * .36, g = 12 * u;
   let d;
-  if (big) {
+  if (el.querySelector('.is-near:empty') || (el.querySelector('.is-near') && !big)) { // no thought stands between them: the thread runs from the one to the other
+    const x1 = big ? (one.left + one.right) / 2 : one.left + 6 * u, x2 = big ? (two.left + two.right) / 2 : x1, y1 = one.bottom + g, y2 = two.top - g, k = big ? 0 : g;
+    d = `M${at(x1, y1)}C${at(x1 + k, y1 + (y2 - y1) * .6, x2 + k, y2 - (y2 - y1) * .6, x2, y2)}`;
+  } else if (big) {
     const right = one.left > two.left, near = right ? mid.right : mid.left, far = right ? mid.left : mid.right, s = right ? 1 : -1; // the first passage is at the right: the thread comes down on that side
     const x1 = near + s * 96 * u, x2 = far - s * 96 * u, y1 = one.bottom + g, y2 = two.top - g, n = near + s * g, f = far - s * g;
     d = `M${at(x1, y1)}C${at(x1, y1 + (y - y1) * .6, n + (x1 - n) * .6, y, n, y)}M${at(f, y)}C${at(f + (x2 - f) * .6, y, x2, y2 - (y2 - y) * .6, x2, y2)}`;
   } else { const x = one.left + 6 * u, y1 = one.bottom + g * .7, y2 = two.top - g * .6; d = `M${at(x, y1)}C${at(x + g, y1 + (y2 - y1) * .3, x + g, y1 + (y2 - y1) * .7, x, y2)}`; }
-  el.append(h('span', { class: 'mn-thread voice', 'data-agent': el.dataset.agent, 'aria-hidden': 'true' }, svg('svg', {})));
+  el.append(h('span', { class: 'mn-thread' + (el.dataset.agent ? ' voice' : ''), 'data-agent': el.dataset.agent, 'aria-hidden': 'true' }, svg('svg', {})));
   el.lastChild.firstChild.append(svg('path', { d }));
 }
 

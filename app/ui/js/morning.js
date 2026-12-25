@@ -30,7 +30,7 @@ export async function opensHere(now = new Date()) {
   if (!again) store.set('opened', day);
   const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
-  const made = plan(now, null, (await Promise.all([comingBack(day), lastNote()]))[0]);
+  const made = plan(now, null, await gathered(day));
   return !!made && (!made.page.same || !!(await madeFor(day)));
 }
 
@@ -293,6 +293,18 @@ function found(id, shown) {
   const d = all.find(x => x.id === id) || all.sort((a, b) => (`${a.date} ${a.id}` < `${b.date} ${b.id}` ? 1 : -1))[0];
   return d && d.status !== 'dismissed' ? foundAs(d) : null;
 }
+/** When no agent has found anything new: a pair found on this computer (server/connections/near.mjs), if there is a good one, or null.
+    It may be private. So it is not kept with the page, which lies in the archive, and no agent hears that it stands there (standing). */
+export let nearest = null;
+let owed = null; // the day whose answer came too late: it may stand there when you come back to the page
+async function nearBy(day) {
+  const kept = store.get('morning', null) || {}, fresh = kept.page?.day !== day, pick = fresh || owed === day, before = new Set((fresh && kept.page ? [...(kept.past || []), kept.page] : kept.past || []).flatMap(p => [p.found, p.theirs?.found]));
+  if ((A.discoveries || []).some(d => d.status === 'new' && !before.has(d.id))) return null;
+  const late = new Promise(done => { setTimeout(done, 2500, { pair: null, late: true }); }), { pair, late: slow } = await Promise.race([api('GET', `/api/discoveries/near/morning?day=${day}${pick ? '&pick=1' : ''}`).catch(() => ({ pair: null })), late]);
+  owed = pick && slow ? day : null;
+  const t = pair && foundAs({ id: 'near', nodes: [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })) });
+  return t && { ...t, id: null, near: pair.key, closed: pair.closed };
+}
 /** The last question in something you wrote, or ''. */
 export function askedIn(text) {
   const all = sentences(String(text || '')).map(s => text.slice(...s).trim()).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
@@ -363,7 +375,7 @@ function plan(now, by = null, back = null) {
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
-  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown) || nearest, question(page && page.question, shown, wrote)].filter(Boolean);
   if (!places.length && !things.length) return null;
   const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
@@ -420,10 +432,12 @@ export function keepMark(t, change) {
 /** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a
     word of yours or of a book is in it: what an agent may read of them, the server gives it (server/morning.mjs). */
 export let standing = null;
+/** What has to be asked for before the page is planned. Gives the marks that come back. */
+const gathered = async day => (await Promise.all([comingBack(day), lastNote(), nearBy(day).then(t => { nearest = t; })]))[0];
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
-  const made = plan(now, await withWords(by), (await Promise.all([comingBack(dayOf(now)), lastNote()]))[0]);
+  const made = plan(now, await withWords(by), await gathered(dayOf(now)));
   if (made) await Promise.all(made.things.map(t => t.load && t.load()));
-  standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
+  standing = made && { side: made.page.side, things: made.things.filter(t => !t.near).map(t => ({ kind: /^(shelf|marked)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }

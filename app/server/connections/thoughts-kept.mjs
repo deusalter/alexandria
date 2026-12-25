@@ -26,14 +26,15 @@ const OF_YOURS = 900, OF_MARKS = 300; // the newest
 const QUIET = 10_000; // ms since you last did something
 const SAVED = 15_000; // ms between two savings
 const PAUSE = 8; // ms at a time in the app's own process
-const OURS = new Set(['yours.json', 'shown.json']);
+const OURS = new Set(['yours.json', 'shown.json', 'mornings.json']);
 const SHOWN = 400; // pairs that lay open, the last ones
+const MORNINGS = 30;
 const FINE = 256; // steps of a number that is kept in a byte
 
 const rooms = new Map(); // archive -> its thoughts in memory
 export function roomOf(archiveDir) {
   const key = path.resolve(archiveDir);
-  if (!rooms.has(key)) rooms.set(key, { dir: key, books: new Map(), own: null, ownNew: false, active: 0, reading: null, reader: null, stopped: false, read: 0, without: false, besideBooks: null, weighed: 0, pairs: null, shown: null, saving: null, known: new Map(), byThought: false, key: '', going: null, timer: null });
+  if (!rooms.has(key)) rooms.set(key, { dir: key, books: new Map(), own: null, ownNew: false, active: 0, reading: null, reader: null, stopped: false, read: 0, without: false, besideBooks: null, weighed: 0, pairs: null, shown: null, mornings: null, saving: null, known: new Map(), byThought: false, key: '', going: null, timer: null });
   return rooms.get(key);
 }
 /** You type, turn a page, or look at a graph. */
@@ -191,6 +192,15 @@ export async function sawPair(archiveDir, key, date) {
   for (const k of [...shown.keys()].slice(0, -SHOWN)) shown.delete(k);
   room.saving = (room.saving || Promise.resolve()).then(() => (room.stopped ? null : atomicWriteJson(file(room, 'shown.json'), { made: MADE, shown: Object.fromEntries(shown) }))).catch(() => {});
   await room.saving;
+}
+
+/** Which pair stood on the morning page, by the day: a print of it. */
+export const isPrintOf = (print, key) => print === hash(key);
+export const morningsOf = (archiveDir) => { const room = roomOf(archiveDir); return (room.mornings ??= kept(room, 'mornings.json').then((x) => new Map(Object.entries(x?.days || {})))); };
+export async function keepMorning(archiveDir, date, key) {
+  const room = roomOf(archiveDir), days = await morningsOf(archiveDir);
+  days.set(date, hash(key));
+  if (!room.stopped) await atomicWriteJson(file(room, 'mornings.json'), { made: MADE, days: Object.fromEntries([...days].slice(-MORNINGS)) }).catch(() => {});
 }
 
 /** Weighs and reads what has not been yet: what you wrote, the books that were weighed, then the others, one after the

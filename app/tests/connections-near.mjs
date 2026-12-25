@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getImportQueue } from '../server/import/queue.mjs';
 import { closeAllArchiveIndexes, loadArchive, withArchiveIndex } from '../server/archive.mjs';
-import { nearYours } from '../server/connections/near.mjs';
+import { nearOfMorning, nearYours } from '../server/connections/near.mjs';
 import { getIndexCache } from '../server/connections/passages.mjs';
 import { giveWay, readOn, roomOf, sawPair, stopReading, thoughtsOf } from '../server/connections/thoughts-kept.mjs';
 import { cuts, isList, nearOf, placeOf, weights, wordsOf } from '../server/connections/thoughts.mjs';
@@ -137,6 +137,14 @@ await check('what lay open on another day comes after what never did', async () 
   put('memory/notes/Porter.md', 'Nobody pays the porter for an evening, he told us, and the gardener who does the watching and the watering of his beans is a richer man.\n'); again(); fs.rmSync(file('shown.json'), { force: true });
   const { pairs } = await without(() => nearYours(dir, { patient: false })); assert.ok(pairs.length > 1, String(pairs.length)); await sawPair(dir, pairs[0].key, '2026-12-25'); const at = async (date) => (await without(() => nearYours(dir, { patient: false, date }))).pairs.map((p) => p.key).indexOf(pairs[0].key);
   assert.equal(await at('2026-12-25'), 0); assert.equal(await at('2026-12-26'), pairs.length - 1); again(); assert.equal(await at('2026-12-26'), pairs.length - 1, 'forgotten after a start');
+});
+
+await check('on some mornings the best that never lay open stands on the page: a good one, for the whole day, and not two days in a row', async () => {
+  const { pairs } = await without(() => nearYours(dir, { patient: false })); assert.ok(pairs.length > 1); const lie = (worth, byThought = true) => { again(); Object.assign(roomOf(dir), { byThought, going: Promise.resolve(), pairs: pairs.slice(0, 2).map((p, i) => ({ ...p, worth: worth - i / 100, of: [{ ref: p.left.ref }, { ref: p.right.ref }] })) }); };
+  fs.rmSync(file('shown.json'), { force: true }); const at = async (day, pick = true) => (await nearOfMorning(dir, day, { pick })).pair?.key ?? null;
+  lie(0.7, false); assert.equal(await at('2027-03-01'), null, 'found by its words alone'); lie(0.55); assert.equal(await at('2027-03-01'), null, 'a weak one'); lie(0.7); assert.equal(await at('2027-03-01', false), null, 'the page of the day is made already');
+  assert.equal(await at('2027-03-01'), pairs[0].key); await sawPair(dir, pairs[0].key, '2027-03-01'); lie(0.7); assert.equal(await at('2027-03-01', false), pairs[0].key, 'it does not hold for the day');
+  assert.equal(await at('2027-03-02'), null); assert.equal(await at('2027-03-03'), pairs[1].key); assert.ok(!/note:|ms-ferry/.test(fs.readFileSync(file('mornings.json'), 'utf8')));
 });
 
 stopReading(dir); closeAllArchiveIndexes(); (await import('../server/notes/index-db.mjs')).closeAllNoteIndexes();

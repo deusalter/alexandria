@@ -16,6 +16,7 @@ import { join, keepSettled, leaf, readFor, settleLeaf, thread, threads, wholeOf 
 import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { passageOf } from '../mind/things.js';
+import { nearest } from '../morning.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -74,6 +75,7 @@ function keepNear(page) {
   });
 }
 let nearAt = null; // the one that lies open
+let cameBy = null; // the address you came by from the morning page
 let shownNow = null; // the last one the server was told of: on another day it comes after what never lay open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
@@ -396,9 +398,14 @@ function draw(page, r) {
   if (looking && looking.ended) looking = null; // read, and left behind
   if (r.arg === 'look') return choose(page);
   if (KINDS[r.arg]) return index(page, r.arg);
+  // From the morning page: the pair that stood there. What you turn to then stays.
+  if (r.arg === 'near' && nearest && cameBy !== state.route) {
+    cameBy = state.route;
+    nearAt = nearest.near;
+  }
   const arg = openAt(r.arg),
     group = arranged().group;
-  const d = known.items.find(x => x.id === arg) || (KINDS[group] && ofKind(group)[0]) || ofKind('new')[0];
+  const d = r.arg === 'near' ? null : known.items.find(x => x.id === arg) || (KINDS[group] && ofKind(group)[0]) || ofKind('new')[0];
   if (d) {
     if (r.arg !== d.id) {
       if (asking) asking.at = d.id;
@@ -409,7 +416,7 @@ function draw(page, r) {
   if (!known.near || known.nearOld) keepNear(page);
   else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
   // When you have answered all of them, what was found here by what it says goes on.
-  if (known.items.length) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
+  if (known.items.length && (known.near || r.arg !== 'near')) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
   return known.near.length ? nearby(page) : choose(page);
 }

@@ -18,7 +18,7 @@ import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
 import { sameWords, yourDrafts, yourMarks, yourWords } from './look.mjs';
 import { getIndexCache, privacyEntryFor } from './passages.mjs';
 import { canonicalPairKey, createYieldBudget, extractContentTokens, extractRawWords, stemWord } from './text-utils.mjs';
-import { readOn, roomOf, shownOf, thoughtsOf } from './thoughts-kept.mjs';
+import { isPrintOf, keepMorning, morningsOf, readOn, roomOf, shownOf, thoughtsOf } from './thoughts-kept.mjs';
 import { isList, nearOf, towards, wordsOf } from './thoughts.mjs';
 
 const NEAREST = 25, NEAREST_OF_YOURS = 15; // looked at closely for each
@@ -170,6 +170,24 @@ export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient
   const pairs = await Promise.all(some.map(async ({ of, ...p }) => { room.known.set(p.key, of); return { ...p, closed: await isClosed(of) }; }));
   const before = room.known.get(open);
   return { pairs, more: late || Boolean(room.reading), late, byThought: Boolean(room.byThought), open: before ? { key: open, closed: await isClosed(before) } : null };
+}
+
+const GOOD = 0.6, DAYS_BETWEEN = 2;
+/** For the morning page: the best pair that never lay open, if it is good enough, and at most every other day; or null.
+    { pair, late }. late: it has not been looked for yet, and may be asked for again. It holds for the day. pick: there is no page for this day yet, so one may be chosen. */
+export async function nearOfMorning(archiveDir, day, { pick = false, wait = 2000, patient = true } = {}) {
+  const { late } = await nearYours(archiveDir, { most: 0, wait, patient });
+  const room = roomOf(archiveDir), days = await morningsOf(archiveDir), all = (room.byThought && room.pairs) || [], had = days.get(day);
+  let pair = had && all.find((p) => isPrintOf(had, p.key));
+  if (!had && pick) {
+    const last = [...days.keys()].filter((d) => d < day).sort().at(-1), shown = await shownOf(archiveDir);
+    if (!last || Date.parse(day) - Date.parse(last) >= DAYS_BETWEEN * 86_400_000) pair = all.find((p) => p.worth >= GOOD && !shown(p.key));
+    if (pair) await keepMorning(archiveDir, day, pair.key);
+  }
+  if (!pair) return { pair: null, late: late && !room.pairs };
+  const { of, ...p } = pair;
+  room.known.set(p.key, of);
+  return { pair: { ...p, closed: !(await checkRefsPrivacy(archiveDir, of)).allowed }, late: false };
 }
 
 const NOW_AND_THEN = 5 * 60_000;
