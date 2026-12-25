@@ -51,7 +51,7 @@ try {
   });
   await runner.check('a drawing in a note can be read on the ground it stands on, in the theme you are in; only what was found is unfolded', async () => {
     await post('/api/notes/file', { path: 'Coast/Gate.md', content: 'The sluicegate, drawn:\n\n```mermaid\nflowchart LR\n  A[Sluicegate] --> B[Basin]\n```\n\n> [!question]- Answer\n> It is ==the tide== of course.\n\n> [!note]- Weight\n> Here $gravitas = 9$ stands.\n' });
-    const colours = () => page.evaluate(() => { const r = document.querySelector('.fi-note svg .node rect'); return r && [getComputedStyle(r).fill, getComputedStyle(document.querySelector('#finder')).backgroundColor]; }), same = (why) => waitForCondition(async () => { const c = await colours(); return c && c[0] === c[1]; }, why, 15000);
+    const colours = () => page.evaluate(() => { const r = document.querySelector('.fi-note svg .node rect'); return r && [getComputedStyle(r).fill, getComputedStyle(document.querySelector('.fi-see')).backgroundColor]; }), same = (why) => waitForCondition(async () => { const c = await colours(); return c && c[0] === c[1]; }, why, 15000);
     await type('sluicegate'); await same('a box stands on another ground than the note'); await waitForCondition(async () => await page.locator('.fi-note .md-call.is-folded').count() === 2, 'what was not found was unfolded'); // the note is read again when the archive says it has changed, and is away for a moment
     await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); const theme = await page.evaluate(() => { const d = document.documentElement.dataset, was = d.theme; d.theme = 'zwischenraum'; return was; });
     await page.keyboard.press('Control+k'); await same('it is still drawn for the theme before'); await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
@@ -147,7 +147,7 @@ try {
     const shown = async () => { await page.waitForSelector('.fi-places'); return page.locator('.fi-see .fi-text, .fi-place').evaluateAll((all) => all.map((p) => Number(/^Paragraph (\d+)/.exec(p.textContent)?.[1] ?? -1))); };
     await type('"says nothing more"'); const some = await shown(), before = await page.locator('.fi-see .fi-text').count(); ok(some.length > 20 && some.length < 60 && before > 1 && before < 8, `${before} and ${some.length} of them`);
     ok(some.every((n, i) => n === some[0] + i), 'they are not in their order: ' + some.join(' ')); ok(await page.locator('.fi-place').first().locator('mark').innerText() === 'says nothing more', 'what was found is not marked');
-    await page.locator('.fi-go .primary').focus(); await page.keyboard.press('Tab'); const at = () => page.evaluate(() => Number(/^Paragraph (\d+)/.exec(document.activeElement.textContent)?.[1] ?? -1)); ok(await at() === before, 'Tab does not lead there: ' + await at());
+    await page.waitForSelector('.fi-see .whole'); await page.locator('.fi-go .primary').focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); /* past the line of the whole book */ const at = () => page.evaluate(() => Number(/^Paragraph (\d+)/.exec(document.activeElement.textContent)?.[1] ?? -1)); ok(await at() === before, 'Tab does not lead there: ' + await at());
     for (let i = 0; i < 60; i++) await page.keyboard.press('ArrowDown'); ok(await at() === before + 60, 'the arrows end at ' + await at()); await page.keyboard.press('ArrowUp'); ok(await page.locator('#finder [aria-selected=true]').getAttribute('data-i') === '0', 'the list went along');
     await waitForCondition(async () => { await page.locator('.fi-see').evaluate((el) => { el.scrollTop = el.scrollHeight; }); return (await shown()).at(-1) === 149; }, 'the last place is not reached');
     await page.keyboard.press('Tab'); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'Tab does not go round'); await page.keyboard.press('Shift+Tab'); ok(await at() === before + 59, 'the way back is lost');
@@ -516,6 +516,24 @@ try {
     const missed = []; page.on('response', (r) => { if (r.url().includes('/api/texts/') && r.status() === 404) missed.push(r.url()); });
     await page.evaluate((id) => { location.hash = '#reader/' + id; }, book.work.id); await page.waitForSelector('.book'); await page.waitForTimeout(500);
     ok(!missed.length, 'asked for a chapter by a book’s name: ' + missed.join(' '));
+  });
+  await runner.check('the whole book stands above the passage as one line: the arrows go along it from place to place, and Enter goes there', async () => {
+    const tide = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Tide Tables', author: 'Ada Wick', chapters: [{ title: 'Slack', body: Array(6).fill('Nothing moved on the water all that day.') }, { title: 'Flood', body: ['The wherry came in.', ...Array(5).fill('Fog lay over the bar.'), 'The wherry left again before noon.'] }, { title: 'Ebb', body: ['Grey morning.', 'They saw a wherry aground.'] }] }), 'tide.epub');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload(); await page.waitForSelector('.page.library'); // the same address: ask again for the books
+    await waitForCondition(async () => (await type('wherry')).filter((r) => /Tide Tables/.test(r)).length === 2, 'its two chapters are not found');
+    const line = page.locator('.fi-see .whole'), says = (k) => line.getAttribute('aria-' + k), chapter = () => page.locator('.fi-title').innerText(), row = () => page.locator('.fi-hit[aria-selected=true]').innerText();
+    await page.waitForSelector('.whole-here path'); ok(await says('valuemax') === '3' && await says('label') === 'wherry in Tide Tables', `${await says('valuemax')}, ${await says('label')}`);
+    await line.focus(); await page.keyboard.press('Home'); await waitForCondition(async () => /came in/.test(await seen()), 'not the first place'); ok(await says('valuetext') === 'Flood, 1 of 3', await says('valuetext'));
+    await page.keyboard.press('ArrowRight'); await waitForCondition(async () => await says('valuenow') === '2' && await page.locator('.fi-text').first().innerText().then((t) => /left again/.test(t)), 'the second is not the next: ' + await seen());
+    ok(await line.evaluate((e) => e === document.activeElement), 'the keyboard has left the line');
+    await page.keyboard.press('ArrowRight'); await waitForCondition(async () => await chapter() === 'Ebb', 'not on to the next chapter'); ok(/Ebb/.test(await row()), 'the list is still at ' + await row());
+    const at = await page.evaluate(() => { const m = document.querySelector('.whole-at').getBoundingClientRect(), w = document.querySelector('.whole').getBoundingClientRect(); return (m.left - w.left) / w.width; }); ok(at > .7 && at < 1, 'marked at ' + at);
+    await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok(await page.evaluate(() => location.hash) === `#reader/${tide.texts[2]}?at=${tide.texts[2]}:2`, await page.evaluate(() => location.hash));
+    // In what you write it is the same, and nothing stands above what is in no book.
+    const { manuscript } = await post('/api/manuscripts', { title: 'Ferrymen', kind: 'novel' }); await fetch(`${srv.baseUrl}/api/manuscripts/${manuscript.id}/chapters/1`, { method: 'PUT', headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify({ title: 'Oars', text: 'He had one skiff.\n\nIt rained.\n\nThe skiff was gone.' }) });
+    await waitForCondition(async () => (await type('skiff')).some((r) => /Oars, Ferrymen/.test(r)), 'the draft is not found'); await page.waitForSelector('.whole-here path'); ok(await says('valuemax') === '2', 'in the draft: ' + await says('valuemax'));
+    await line.focus(); await page.keyboard.press('End'); await waitForCondition(async () => /^The skiff was gone/.test(await page.locator('.fi-text').first().innerText()), 'not its last place: ' + await seen());
+    await type('harbourmaster'); await waitForCondition(async () => /spoke of lanterns/.test(await seen()), 'the note is not shown'); ok(!await line.count(), 'a line over a note'); await page.keyboard.press('Escape');
   });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
