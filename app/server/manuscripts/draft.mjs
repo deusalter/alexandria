@@ -603,6 +603,12 @@ export async function getDraft(archiveDir, msId) {
   return buildDraftResponse(archiveDir, msId);
 }
 
+function changedElsewhere(changed, reordered = false) {
+  const err = httpError(409, 'One or more chapters changed on disk since you last loaded them.');
+  err.payload = { error: err.message, changed, ...(reordered && { reordered }) };
+  return err;
+}
+
 /**
  * PUT /api/manuscripts/:id/draft
  * Body: `{ base, order, texts, orderRev? }`
@@ -737,16 +743,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
 
     if (reordered || Object.keys(changed).length > 0) {
-      const err = httpError(
-        409,
-        'One or more chapters changed on disk since you last loaded them.'
-      );
-      err.payload = {
-        error: err.message,
-        changed,
-        ...(reordered && { reordered }),
-      };
-      throw err;
+      throw changedElsewhere(changed, reordered);
     }
 
     // Determine whether this save makes any real change, and whether a >200-word drop occurs.
@@ -917,7 +914,12 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, prevRead?.file || oldFile);
             if (existing && prevRead?.exists && oldFile !== targetFile) await renameKeepingCopy(archiveDir, prevRead.fullPath, targetPath);
           }
-          await atomicWriteFile(targetPath, newBuf);
+          // Another program may have written it since it was read above: then both texts are shown to you, as when it had before.
+          const was = prevRead?.exists && (existing || isSameFileName(oldFile, targetFile)) ? prevRead.buf : null;
+          await atomicWriteFile(targetPath, newBuf, null, { beforeRename: async () => {
+            const now = await fs.readFile(targetPath).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+            if (now && !was?.equals(now)) throw changedElsewhere({ [nn]: { text: now.toString('utf8'), rev: hashBytes(now) } });
+          } });
           await cacheChapterStat(targetPath, chRev, chWords);
           if (!existing && oldFile && !isSameFileName(oldFile, targetFile)) {
             filesToTrashAfterMeta.push(oldFile);

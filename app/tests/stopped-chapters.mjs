@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { createNamedVersion, getDraft, restoreVersion, saveDraft } from '../server/manuscripts/index.mjs';
 import { createManuscript } from '../server/writes.mjs';
 import { everyStep } from './helpers/every-step.mjs';
@@ -64,6 +65,23 @@ try {
     await send('The quay at night.\n');
     await send('The quay at night.\n');
     await assert.rejects(send('The quay by day.\n'), (err) => err.statusCode === 409);
+  });
+
+  await check('what another program writes in a chapter while a save is on its way is not written over', async () => {
+    const dir = path.join(tmp, 'meanwhile');
+    await fs.cp(seed, dir, { recursive: true });
+    const file = path.join(dir, 'manuscripts', id, '01-quay.md');
+    const body = { base, order: [{ n: 1, title: 'Quay' }, { n: 2, title: 'Toll' }], texts: { '01': 'Mine.\n' } };
+    setAtomicFsHooks({ writeAll: async (fh, buf) => {
+      if (buf.toString('utf8') === 'Mine.\n') await fs.writeFile(file, 'Theirs.\n');
+      await fh.writeFile(buf);
+    } });
+    const err = await saveDraft(dir, id, body).then(() => null, (e) => e).finally(resetAtomicFsHooks);
+    assert.equal(err?.statusCode, 409);
+    assert.equal(err.payload.changed['01'].text, 'Theirs.\n');
+    assert.equal(await fs.readFile(file, 'utf8'), 'Theirs.\n');
+    await saveDraft(dir, id, { ...body, base: { ...base, '01': err.payload.changed['01'].rev } });
+    assert.equal(await fs.readFile(file, 'utf8'), 'Mine.\n');
   });
 
   await check('going back to a version leaves each chapter in one file, and can be done again', async () => {
