@@ -2,12 +2,16 @@
 // It stands over the left margin and covers none of the text. Moving through it moves the page behind.
 import { capitals, h, printed } from './set.js';
 import { runs } from '../js/script.js';
+import { pattern } from './book.js';
 
-// o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, highlight(q), onClose() }
+/** Where a paragraph stands in its chapter: its number. The chapter itself is before all of them, a note at its foot after them. */
+export const numberOf = (block) => (block && block.includes(':') ? Number(/:(\d+)$/.exec(block)?.[1] ?? Infinity) : -1);
+
+// o: { host, book, here(), width(), go(place), back(), stay(), bookmarks(), notes(), earlier: where your notes are as they were, or null, page: where they stand on a page of their own, or null, highlight(q), onClose() }
 export function makePanel(o) {
   let tab = 'contents', rows = [], on = -1, open = false, moved = false, wait = 0, drawn = null, coming = '';   // drawn: the words the list was made for; coming: what still waits for the book's, 'words' or a 'place'
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find in this book', placeholder: 'Find', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'pp-list' });
-  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
+  const tabs = h('div', { class: 'pp-tabs', role: 'tablist' }), foot = o.earlier ? h('div', { class: 'pp-foot', hidden: true }, o.page ? h('a', { href: o.page }, 'As a page') : null, h('a', { href: o.earlier }, 'Earlier days')) : null, list = h('div', { class: 'pp-list', id: 'pp-list', role: 'listbox', tabindex: '-1' }), count = h('span', { class: 'pp-count', role: 'status' });
   const el = h('aside', { class: 'page-panel even', 'aria-label': 'Contents', hidden: true }, h('div', { class: 'pp-top' }, field, count), tabs, list, ...(foot ? [foot] : [])); o.host.append(el);
   const NAMES = { contents: 'Contents', bookmarks: 'Bookmarks', notes: 'Notes' };
 
@@ -23,8 +27,19 @@ export function makePanel(o) {
     tabs.replaceChildren(...kinds.map((k) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), tabindex: k === tab ? '0' : '-1', onclick: () => { tab = k; draw(); field.focus(); } }, NAMES[k])));
     if (q) find(q);
     else if (tab === 'contents') { list.append(...o.book.chapters.map(chapterRow)); const i = o.book.chapters.findIndex((c) => c.id === here?.textId); if (i >= 0) { rows[i].classList.add('here'); rows[i].setAttribute('aria-current', 'location'); select(i, false); } }
-    else for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, x.note) : null, h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang))) : head(x)));
+    else { for (const g of grouped(tab === 'notes' ? o.notes() : o.bookmarks())) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x)) : head(x))); if (here) nearest(here); }
     o.highlight(q);
+  }
+  const noted = (x, painted = [x.note]) => [x.note ? h('span', { class: 'pp-note', ...runs(x.note) }, painted) : null, x.quote || !x.note ? h('span', { class: 'pp-q', ...runs(x.quote) }, printed(x.quote || '', o.book.lang)) : null];
+  // The list opens at where you are: at the last of them you have come to, or at the first.
+  function nearest(here) {
+    const nth = (p) => o.book.chapters.findIndex((c) => c.id === p.textId), at = [nth(here), numberOf(here.block), here.at || 0];
+    const far = rows.findLastIndex(({ _place: p }) => { const x = [nth(p), numberOf(p.block), p.start ?? p.at ?? 0], i = x.findIndex((n, i) => n !== at[i]); return i < 0 || x[i] < at[i]; }); select(Math.max(0, far), false);
+  }
+  // Your own words are found too: they stand first, with those of the book they are about.
+  function inNotes(q) {
+    const re = pattern(q); if (!re) return [];
+    return o.notes().flatMap((x) => { const m = x.note && [...x.note.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [x.note.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, x.note.slice(at)] }]; });
   }
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
   function grouped(xs) { const m = Map.groupBy(xs, (x) => x.textId); return o.book.chapters.filter((c) => m.has(c.id)).map((c) => [c.id, ...m.get(c.id)]); }
@@ -39,9 +54,10 @@ export function makePanel(o) {
     const names = o.book.named(q).slice(0, 8), hits = q.length > 1 || /[^\x00-\x7f]/.test(q) ? o.book.find(q) : [], named = places(q);
     coming = !named ? 'place' : !hits ? 'words' : ''; if (coming) o.book.words().then(() => { if (open && field.value.trim() === q) draw(); }, (e) => { if (open && field.value.trim() === q) count.textContent = e.message; });
     for (const x of named || []) list.append(head(x.textId), row(x, 'words', h('span', { class: 'pp-q', ...runs(x.quote || q) }, printed(x.quote || q, o.book.lang))));
-    list.append(...names.map(chapterRow));
+    list.append(...names.map(chapterRow)); const own = inNotes(q);
+    for (const g of grouped(own)) list.append(...g.map((x, i) => i ? row(x, 'words', ...noted(x, x.painted)) : head(x)));
     for (const g of grouped(hits || [])) list.append(...g.map((x, i) => i ? row(x, 'words', foundLine(x)) : head(x)));
-    count.textContent = !hits ? '' : hits.length ? String(hits.length) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
+    const many = (hits?.length || 0) + own.length; count.textContent = !hits ? '' : many ? String(many) + (hits.length >= 400 ? '+' : '') : names.length || !named || named.length ? '' : 'Not in this book';
   }
 
   function select(i, move = true) {

@@ -7,6 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
+import { finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -170,6 +171,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       if (a.date && (!book || a.workId === book) && (book || only === 'marks' ? a.note || a.quote : (a.note || '').trim())) days.push({ date: a.date, id: a.id, a });
   days.sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
   if (only === 'marks') asRead(days);
+  const one = only === 'marks' && book && A.get(book); // the marks of one book: its name stands over them
   if (order === 'chronological') days.reverse();
   const heading = grouped(days, order);
 
@@ -209,7 +211,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const paragraphs = s => s.split(/\r?\n\s*\r?\n/).map(p => p.trim()).filter(Boolean).join('\n\n'),
     coming = m => mine && !mine.id && mine.making && m?.date === today && paragraphs((m.text || []).join('\n\n')) === paragraphs(mine.sent);
   let from = '';
-  for (const x of days) {
+  const fill = some => { for (const x of some) {
     if ((own && x.id === own.id) || coming(x.m)) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), () => length(x.id));
     else {
@@ -218,7 +220,19 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       add(x, inBook(x.a, book, only === 'marks' ? (here === from ? 'said' : 'over') : 'under'), () => (x.a.note || x.a.quote || '').length);
       from = here;
     }
-  }
+  } };
+  // Among your marks only those stay that have the words you look for in the column.
+  const narrow = typed => {
+    const yes = typed && finder(typed), some = yes ? days.filter(x => yes(x.a)) : days;
+    head = last = from = '';
+    at.length = 0;
+    scroll.replaceChildren(...(one ? [h('h1', { class: 'db-book' }, h('a', { href: '#library/' + book, ...runs(one.title) }, one.short || one.title))] : []));
+    fill(some);
+    if (typed && !some.length) scroll.append(h('div', { class: 'mind-empty' }, h('p', null, `No marks with “${typed}”`)));
+    light(scroll.querySelectorAll('.db-quote q, .db-note > .mk-you'), typed);
+  };
+  if (only === 'marks' && days.length) narrow(P.find.value.trim());
+  else fill(days);
   if (!writing && !days.length)
     scroll.append(
       h(
@@ -239,11 +253,21 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
-  if (writing || days.length) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
+  if (writing || (days.length && !one)) P.leaf.append(h('h1', { class: 'sr-only' }, only === 'marks' ? 'Marks' : 'Notes'));
   if (scroll.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
     import('./enhance.js').then(m => m.enhance(scroll)).catch(() => {});
   }
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  const edge = !order || order === 'reverse' || order === 'chronological' ? foreEdge(P, scroll, at) : null;
+  if (only === 'marks' && days.length) {
+    let shown = P.find.value.trim();
+    P.narrow = typed => {
+      if (typed === shown) return;
+      narrow(shown = typed);
+      scroll.scrollTop = 0;
+      edge?.();
+    };
+    P.stop.push(() => light([], ''));
+  }
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -547,7 +571,7 @@ function writeToday(P, has) {
   });
   return h('div', { class: 'db-new' }, box, names);
 }
-/* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
+/* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. Returns what draws it again. */
 function foreEdge(P, scroll, days) {
   let first = null; // the newest day with a line
   const to = row => (scroll.scrollTop = row === first ? 0 : row.offsetTop - 60),
@@ -651,4 +675,5 @@ function foreEdge(P, scroll, days) {
     clearTimeout(soon);
     if (grew === later) grew = () => {};
   });
+  return draw;
 }
