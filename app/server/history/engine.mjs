@@ -916,8 +916,9 @@ function withoutPages(m, isGone) {
 }
 
 /**
- * What was forgotten, each time in a file of its own: `history/forgotten/<id>.json`, { at, pages, files }.
- * pages: the prints of every name the page had. A day from before `at` gives it up whenever it is there: it may have been
+ * What was forgotten, each time in a file of its own: `history/forgotten/<id>.json`, { at, pages, files, parts, renames }.
+ * pages: the prints of every name the page had. parts: a name that another note had too, and from when until when it was the
+ * name of this one, `{ page, after, until }`. renames: the prints of the lines that name it (`renamed.mjs`). A day from before `at` gives it up whenever it is there: it may have been
  * unreadable then, or come later from another computer. files: kept copies that are still to be removed; a file may be
  * locked, or the app stopped halfway, and no day names them any more. Nothing can make such a record again, so it is no cache.
  */
@@ -937,6 +938,8 @@ async function readForgotten(archiveDir) {
       at: String(rec.at || ''),
       pages,
       files: list('files', (x) => /^(?:history\/objects\/[^/\\]+|\.trash)\/[^/\\]+$/.test(x) && !hasPathTraversal(x)),
+      parts: (Array.isArray(rec.parts) ? rec.parts : []).filter((x) => x && ['page', 'after', 'until'].every((k) => typeof x[k] === 'string')),
+      renames: list('renames', Boolean),
       written: JSON.stringify(rec),
     });
   });
@@ -945,13 +948,17 @@ async function readForgotten(archiveDir) {
 
 /** `(day, path)` gives the records that take this page out of this day: it was forgotten then or later. */
 function forgettingOf(records) {
-  const byPrint = new Map(); // the print of a page -> the records that forget it
-  for (const r of records) for (const p of r.pages) byPrint.set(p, [...(byPrint.get(p) || []), r]);
+  const byPrint = new Map(); // the print of a page -> the records that forget it, and of which days
+  const add = (p, x) => byPrint.set(p, [...(byPrint.get(p) || []), x]);
+  for (const r of records) {
+    for (const p of r.pages) add(p, { r, after: null, until: r.at });
+    for (const { page, after, until } of r.parts || []) add(page, { r, after, until });
+  }
   const known = new Map();
   return (m, p) => {
     if (!byPrint.size) return [];
     if (!known.has(p)) known.set(p, pagePrints(p).flatMap((print) => byPrint.get(print) || []));
-    return known.get(p).filter((r) => String(m.at) <= r.at);
+    return known.get(p).filter((x) => String(m.at) <= x.until && (x.after === null || String(m.at) > x.after)).map((x) => x.r);
   };
 }
 
@@ -984,8 +991,8 @@ export async function readDay(archiveDir, snapshotId) {
 const SHARED = 'shared'; // instead of names that other pages had too: no day can tell from them whose words it has
 async function writeForgotten(archiveDir, r) {
   const file = safeResolve(forgottenDir(archiveDir), r.name);
-  const rec = { at: r.at, pages: r.pages, files: r.files };
-  if (!r.files.length && !r.pages.some((p) => p !== SHARED)) await fs.unlink(file).catch(() => {});
+  const rec = { at: r.at, pages: r.pages, files: r.files, ...(r.parts?.length ? { parts: r.parts } : {}), ...(r.renames?.length ? { renames: r.renames } : {}) };
+  if (!r.files.length && !r.parts?.length && !r.pages.some((p) => p !== SHARED)) await fs.unlink(file).catch(() => {});
   else if (JSON.stringify(rec) !== r.written) await atomicWriteJson(file, rec);
   r.written = JSON.stringify(rec);
 }
@@ -998,6 +1005,8 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
   const done = { removedObjects: 0, removedCopies: 0, freedBytes: 0, stuck: [] };
   if (!records.length) return done;
   const forgetting = forgettingOf(records);
+  const renames = new Set(records.flatMap((r) => r.renames || []));
+  if (renames.size) await forgetRenames(archiveDir, await getMachineHistoryTag(archiveDir), renames).catch(() => {}); // or the next time
   for (const m of manifests) {
     const day = m._whole || m;
     const left = withoutPages(day, (p) => forgetting(m, p).length > 0);
@@ -1552,11 +1561,16 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const pages = [];
     const trashed = [];
     const ownKeys = new Set(); // every name these pages had, and no other page
+    const at = new Date().toISOString();
+    const parts = []; // and those that another note had before or after
     for (const t of targetList) {
       const page = await pageOf(base, t, manifests);
       const copies = await copiesOf(base, manifests, page);
       pages.push(page);
       for (const p of copies.paths) if (!copies.shared.has(pageKey(p))) ownKeys.add(pageKey(p));
+      (page.names || []).forEach(({ name, since }, i, all) => {
+        if (copies.shared.has(pageKey(name))) parts.push({ page: pagePrint(name), after: since, until: i ? all[i - 1].since : at });
+      });
       trashed.push(...(await listForgettableTrashCopies(base, t, copies, manifests)));
     }
 
@@ -1583,28 +1597,32 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     // Copies of the page in `.trash/` are listed among its earlier days, so they go with them. What is to go is written down
     // before the days let go of it.
     const rec = {
-      name: `${new Date().toISOString().replace(/[-:.]/g, '')}-${crypto.randomBytes(4).toString('hex')}.json`,
-      at: new Date().toISOString(),
-      // Of a name that another page had too, a day that cannot be read does not say whose words it has. It gives up nothing.
+      name: `${at.replace(/[-:.]/g, '')}-${crypto.randomBytes(4).toString('hex')}.json`,
+      at,
+      // Of a chapter's name that another page had too, a day that cannot be read does not say whose words it has. It gives up nothing.
       pages: ownKeys.size ? [...ownKeys].map(pagePrint) : [SHARED],
       files: [...trashed.map((name) => `.trash/${name}`), ...[...removedObjRefs].map((obj) => `history/objects/${obj}`)],
+      parts,
+      renames: [...new Set(pages.flatMap((page) => page.names?.lines || []))],
     };
     const ours = (pages) => pages.some((p) => rec.pages.includes(p));
     const earlier = await readForgotten(base);
     for (const e of earlier) {
       if (!e.pages.every((p) => rec.pages.includes(p))) continue;
       rec.files = [...new Set([...rec.files, ...e.files])]; // the same page once more: one record is enough
+      rec.parts.push(...e.parts);
+      rec.renames = [...new Set([...rec.renames, ...e.renames])];
       if (e.at > rec.at) rec.at = e.at; // by the clock of another computer
       e.files = [];
       e.pages = [SHARED];
+      e.parts = [];
+      e.renames = [];
     }
     await writeForgotten(base, rec);
     for (const [fname, updated] of changed) {
       await atomicWriteJson(safeResolve(daysDir, fname), updated);
       updatedSnapshots += 1;
     }
-    const named = pages.flatMap((page) => page.names?.lines || []);
-    if (named.length) await forgetRenames(base, named);
     // stuck: kept copies of what was forgotten that are still on the disk
     const gone = await finishForgetting(base, [rec, ...earlier], manifests, manifests._unreadable);
     let { removedObjects, freedBytes } = gone;
