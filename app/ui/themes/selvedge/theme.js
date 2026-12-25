@@ -290,6 +290,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
       const { h } = kit, now = Date.now(), rod = 12;
