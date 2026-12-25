@@ -96,9 +96,10 @@ export function vine(el, ctx) {
   if (coils) g.append(line(coils, .85));
 
   // A pair of leaves for a note: one to its words, one away from them. Yours keep each its colour; at a footnote of the book they are bare.
+  const colourOf = (it, i) => { const m = P.chapter?.marks?.find((x) => x.id === it.id); return (m ? G.hashStr(m.block + ':' + m.start) : it.leaf ?? i) % 5; }; // by where the note stands in the book, so that it is the same tomorrow
   const leaves = (into, all, from, x) => all.forEach((it, i) => {
     if (it._top == null) return; const y = from + (it._top + 10) * z; if (y > foot) return;
-    const at = x ?? xAt(y + 8 * z), pig = it.kind === 'book' ? null : (it.leaf ?? i) % 5, pair = [[-1, Math.min(17 * z, at + (x == null ? 0 : bodyR.left - pageR.left) - marginRight - 4 * z)], [1, Math.min(18 * z, pageR.width - at - (x == null ? 0 : bodyR.left - pageR.left) - 6 * z)]];
+    const at = x ?? xAt(y + 8 * z), pig = it.kind === 'book' ? null : colourOf(it, i), pair = [[-1, Math.min(17 * z, at + (x == null ? 0 : bodyR.left - pageR.left) - marginRight - 4 * z)], [1, Math.min(18 * z, pageR.width - at - (x == null ? 0 : bodyR.left - pageR.left) - 6 * z)]];
     for (const [side, long] of pair) if (long > 6 * z) { const turn = side < 0 ? 212 : -30, a = turn * Math.PI / 180, y0 = y + (side < 0 ? 9 : 5) * z; into.append(piece('leaf', pig, at + Math.cos(a) * long / 2, y0 + Math.sin(a) * long / 2, turn, long / 26 / z, look)); }
   });
   if (P.layer) { // the text runs under the vine: the leaves go with it
