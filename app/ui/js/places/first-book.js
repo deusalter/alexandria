@@ -9,7 +9,7 @@ import { keyLabel } from '../commands.js';
 import { h } from '../dom.js';
 import { openGuide } from '../guide.js';
 import { hand } from '../hand.js';
-import { announce, toast } from '../pieces.js';
+import { announce } from '../pieces.js';
 import { go, openTarget } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { store } from '../store.js';
@@ -20,15 +20,15 @@ const same = (a, b) => a.toLowerCase().replace(/^the /, '') === b.toLowerCase().
 
 /** otherwise(): what stands here when the books cannot be told. Returns what to do when you leave. */
 export function firstBook(host, otherwise) {
-  const list = h('div', { class: 'first-list', role: 'listbox', 'aria-label': 'Books', tabindex: '0' }), over = h('header', { class: 'first-over' }), leaf = h('div', { class: 'first-leaf' }), act = h('button', { type: 'button', class: 'primary', onclick: () => read() }, 'Read');
-  const sheet = h('section', { class: 'first-sheet' }, over, leaf, h('div', { class: 'first-do' }, act)), page = h('div', { class: 'page first-book even' }, h('div', { class: 'first-side' }, list, h('button', { type: 'button', class: 'word', onclick: chooseFiles }, 'Add your own')), sheet);
+  const list = h('div', { class: 'first-list', role: 'listbox', 'aria-label': 'Books', tabindex: '0' }), over = h('header', { class: 'first-over' }), leaf = h('div', { class: 'first-leaf' }), act = h('button', { type: 'button', class: 'primary', onclick: () => read() }, 'Read'), said = h('p', { role: 'alert' });
+  const sheet = h('section', { class: 'first-sheet' }, over, leaf, h('div', { class: 'first-do' }, act, said)), page = h('div', { class: 'page first-book even' }, h('div', { class: 'first-side' }, list, h('button', { type: 'button', class: 'word', onclick: chooseFiles }, 'Add your own')), sheet);
   let books = [], pages = {}, at = 0, busy = false, dead = false, flow = null, shown = null, turn = 0; host.append(page);
 
   async function read() {
     const b = books[at]; if (busy || !b) return; if (b.name === 'guide') return void openGuide(); // the guide is put there by itself
-    busy = true; act.textContent = 'Adding…'; act.setAttribute('aria-disabled', 'true'); announce(`Adding ${b.title}.`);
+    busy = true; said.textContent = ''; act.textContent = 'Adding…'; act.setAttribute('aria-disabled', 'true'); announce(`Adding ${b.title}.`);
     try { const { work } = await api('POST', '/api/starters/' + b.name); await refresh(); if (!dead) go(pages[b.name] ? `#reader/t-${work.id.slice(2)}-${pages[b.name][0].text}` : openTarget(work.id)); }
-    catch (e) { toast(e.message); busy = false; act.textContent = 'Read'; act.removeAttribute('aria-disabled'); }
+    catch (e) { said.textContent = e.message; busy = false; act.textContent = 'Read'; act.removeAttribute('aria-disabled'); }
   }
   /** Its first page, from the Reader's own hand. The one before it stays until this one is set. */
   async function set() {
@@ -41,12 +41,12 @@ export function firstBook(host, otherwise) {
     if (dead || mine !== turn) { next.destroy(); run.remove(); return; }
     flow?.destroy(); shown?.remove(); flow = next; shown = run; run.classList.remove('coming'); measured();
   }
-  const measured = () => { if (flow?.geo) sheet.style.setProperty('--first-w', flow.geo.measure + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
+  const measured = () => { const col = shown?.querySelector('.column'); if (col) sheet.style.setProperty('--first-in', Math.round(col.getBoundingClientRect().left - sheet.getBoundingClientRect().left) + 'px'); }, sized = new ResizeObserver(() => requestAnimationFrame(measured)); sized.observe(leaf);
   const line = () => { [...list.children].forEach((row, i) => i !== at && row.lastChild.replaceChildren()); handLine(list.children[at].lastChild, books[at].title); };
   function draw() {
-    const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; // as a title page has it: Moby-Dick; whole, and smaller, or, The Whale
+    const b = books[at], [name, second] = b.title.split(/(?<=;) /); last = b.name; said.textContent = ''; // as a title page has it: Moby-Dick; whole, and smaller, or, The Whale
     [...list.children].forEach((row, i) => row.setAttribute('aria-selected', String(i === at))); list.setAttribute('aria-activedescendant', 'first-' + at); list.children[at].scrollIntoView({ block: 'nearest' }); act.setAttribute('aria-label', 'Read ' + b.title);
-    over.replaceChildren(h('h1', { class: 'first-title' + (name.length > 14 ? ' long' : '') }, name.split(/(\S+-\S+)/).map((x, i) => (i % 2 ? h('span', null, x) : x)), second ? [' ', h('small', null, second)] : null), h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : ''))); line(); set();
+    over.replaceChildren(h('h1', { class: 'first-title' + (name.length > 14 ? ' long' : '') }, name.split(/(\S+-\S+)/).map((x, i) => (i % 2 ? h('span', null, x) : x)), second ? [' ', h('small', null, second)] : null), h('p', { class: 'first-by' }, b.author + (b.translator ? ', translated by ' + b.translator : ''))); line(); return set();
   }
   const to = i => { if (busy || i === at || !books[i]) return; at = i; draw(); };
   page.addEventListener('keydown', e => {
@@ -56,8 +56,8 @@ export function firstBook(host, otherwise) {
   const off = on('theme', () => { if (page.isConnected && books.length) { line(); set(); } });
   Promise.all([api('GET', '/api/starters'), api('GET', '/api/starters/first-pages')]).then(([got, first]) => {
     if (dead) return; pages = first; books = [...(got.guide ? [{ ...got.guide, name: 'guide' }] : []), ...got.books]; if (!books.length) throw new Error('none'); at = Math.max(0, books.findIndex(b => b.name === last));
-    list.append(...books.map((b, i) => h('div', { class: 'first-row', role: 'option', id: 'first-' + i, 'aria-label': `${b.title}, ${b.author}`, onclick: () => to(i), ondblclick: read }, h('b', null, b.short || b.title), h('i', { 'aria-hidden': 'true' })))); page.classList.add('here');
-    draw(); if (document.activeElement === document.body) list.focus({ preventScroll: true });
+    list.append(...books.map((b, i) => h('div', { class: 'first-row', role: 'option', id: 'first-' + i, 'aria-label': `${b.title}, ${b.author}`, onclick: () => to(i), ondblclick: read }, h('b', null, b.short || b.title), h('i', { 'aria-hidden': 'true' }))));
+    return draw().finally(() => { page.classList.add('here'); if (!dead && document.activeElement === document.body) list.focus({ preventScroll: true }); });
   }).catch(() => { if (!dead) page.replaceWith(otherwise()); });
   return () => { dead = true; off(); sized.disconnect(); flow?.destroy(); page.remove(); };
 }
