@@ -18,10 +18,10 @@ async function check(name, fn) {
 const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-cast-')), notes = path.join(dir, 'memory', 'notes');
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const FILES = {
-  'Novel/Characters/Ada.md': '---\nrole: ferrywoman\n---\n![[Ada face.png|200]]\n\nShe rows.\n',
-  'Novel/Characters/Bram.md': '---\nRole: "[[Smith]]"\nportrait: "[[Bram by day.png]]"\n---\nHe waits.\n\n![[Ada face.png]]\n',
+  'Novel/Characters/Ada.md': `---\nrole: ferrywoman\nsaid:\n${'  - a line\n'.repeat(45)}---\n![[Ada face.png|200]]\n\nShe rows.\n`,
+  'Novel/Characters/Bram.md': '---\nRole: "[[Smith]]"\nportrait: \'![Bram](faces/Bram%20by%20day.png "by day")\'\n---\nHe waits.\n\n![[Ada face.png]]\n',
   'Novel/Characters/Corrie.md': '---\nimage: https://example.org/face.png\n---\nKeeps the inn.\n',
-  'Novel/Characters/Minor/Dog.md': '---\ncover: Novel/Characters/faces/Dog%20face.png\navatar: ../faces/Dog face.png\n---\nNobody’s. See [[Ada]], and [[Ada]] again.\n',
+  'Novel/Characters/Minor/Dog.md': '---\ncover: Novel/Characters/faces/Dog%20face.png\n---\nNobody’s. See [[Ada]], and [[Ada]] again.\n',
   'Novel/Characters/Elm.md': `A tree.\n${'\nMore about it.\n'.repeat(30)}\n![[Ada face.png]]\n`,
   'Novel/One.md': '[[Ada]] and [[Bram]] and [[Bram]].\n',
   'Novel/Two.md': '[[Ada]].\n',

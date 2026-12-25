@@ -7,6 +7,12 @@ const KEY = 'notes.faces', // folder → true or false, where you chose otherwis
   FRONT = 3;
 const chosen = folder => (store.get(KEY, null) || {})[folder];
 export const choose = (folder, faces) => store.set(KEY, { ...store.get(KEY, null), [folder]: faces });
+/** A folder has another name, and what you chose for it and for those in it goes along. */
+export function castMoved(from, to) {
+  const all = Object.entries(store.get(KEY, null) || {}),
+    now = all.map(([f, faces]) => [f === from || f.startsWith(from + '/') ? to + f.slice(from.length) : f, faces]);
+  if (now.some(([f], i) => f !== all[i][0])) store.set(KEY, Object.fromEntries(now));
+}
 
 /** Who is in this folder, or null when it is read as a list. */
 export async function castOf(folder) {
@@ -23,7 +29,7 @@ export function plates(folder, all) {
     who = all.filter(n => !about(n)),
     front = who.length > FRONT * 2 && who[FRONT - 1].from > who.at(-1).from ? FRONT : 0;
   return {
-    rest: all.filter(about).map(n => n.path),
+    rest: all.filter(about),
     el: h(
       'div',
       { class: 'cs-all' },
@@ -42,7 +48,7 @@ function plate(n, first) {
       if (!x.isIntersecting) return;
       near.disconnect();
       face.append(picture('/api/notes/raw?path=' + encodeURIComponent(n.picture), { decoding: 'async', onerror: () => face.replaceWith(drawn()) }));
-    }, { rootMargin: '600px' });
+    }, { rootMargin: '600px', scrollMargin: '600px' });
     near.observe(face);
   }
   const says = n.is ? opening(n.is) : '',

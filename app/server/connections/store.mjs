@@ -7,6 +7,7 @@
 //   usage.jsonl      append-only log of agent calls for strict daily ceiling enforcement
 // Rebuildable index cache: <archive>/.alexandria/discoveries-index.json (safe to delete anytime).
 
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -533,6 +534,7 @@ export async function trashDiscovery(archiveDir, id) {
       }
     }
     const beforeDirMtime = await readDirMtime(discDir);
+    wrote(srcPath);
     await fs.rename(srcPath, destPath);
     await applyCacheMutation(archiveDir, `${id}.json`, null, beforeDirMtime);
     return { ok: true, id, trashedTo: `trash/discoveries/${destName}` };

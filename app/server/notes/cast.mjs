@@ -27,16 +27,16 @@ function said(properties, names) {
   }
   return '';
 }
-/** The file a property names: [[Face.png]], ![](Face.png) or Face.png. An address in the web is none. */
+/** The file a property names, as it is written and as an address says it: [[Face.png]], ![](Face.png) or Face.png. An address in the web is none. */
 function fileIn(value) {
   const wiki = /^!?\[\[([^\]|#]+)[^\]]*\]\]$/.exec(value),
-    link = /^!?\[[^\]]*\]\(<?([^)>]+)>?\)$/.exec(value),
-    target = (wiki?.[1] || link?.[1] || value).trim();
-  if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(target)) return '';
+    link = /^!?\[[^\]]*\]\(\s*(?:<([^>]+)>|(.+?))(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)$/.exec(value),
+    target = (wiki?.[1] || link?.[1] || link?.[2] || value).trim();
+  if (/^[a-z][a-z\d+.-]*:|^\/\//i.test(target)) return [];
   try {
-    return link ? decodeURIComponent(target) : target;
+    return [target, decodeURIComponent(target)];
   } catch {
-    return target;
+    return [target];
   }
 }
 
@@ -67,14 +67,17 @@ export async function getCast(archiveDir, folder, { all = false } = {}) {
     leads = db.prepare('SELECT COUNT(DISTINCT source_path) AS n FROM links WHERE resolved_path = ? AND source_path <> ?'),
     lookup = getCachedLookup(archiveDir, db);
   const notes = rows.map((r) => {
-    const target = fileIn(said(r.properties, PICTURE)),
-      named = target && resolveLinkTarget(lookup, { target }, r.path).resolvedPath;
+    const named = fileIn(said(r.properties, PICTURE))
+        .filter(Boolean)
+        .map(target => resolveLinkTarget(lookup, { target }, r.path).resolvedPath)
+        .find(isPicture),
+      head = JSON.stringify(r.properties, null, 1).split('\n').length; // about as many lines as its properties take
     return {
       path: r.path,
       title: r.title,
       opening: r.opening,
       is: said(r.properties, IS),
-      picture: isPicture(named) ? named : shown.get(r.path, TOP)?.path || null,
+      picture: named || shown.get(r.path, head + TOP)?.path || null,
       from: leads.get(r.path, r.path).n,
     };
   });

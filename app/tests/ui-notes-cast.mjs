@@ -71,6 +71,15 @@ try {
     await menu('Show as portraits');
     await one.nth(2).waitFor();
   });
+  await runner.check('what you chose goes along when the folder has another name', async () => {
+    await page.locator('.nc-more').click();
+    await page.locator('.menu-list button', { hasText: 'Rename' }).click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Chapters');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/f/Chapters'));
+    await one.nth(2).waitFor();
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   await browser?.close();
