@@ -150,6 +150,8 @@ export function wroteIn(where, was, text) {
 export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
+  const made = store.get('morning', null), note = made?.page?.note, now = note?.startsWith('note:') && newName(note.slice(5), { from, to }); // or it stands on the page of today (js/morning.js)
+  if (now) store.set('morning', { ...made, page: { ...made.page, note: 'note:' + now } });
 }
 export async function lastNotes() {
   const paths = store.get('lately', []).filter(x => x[0] !== '#');
