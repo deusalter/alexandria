@@ -17,7 +17,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
-import { parseFrontMatter } from '../notes/markdown.mjs';
+import { nameOfNote, parseFrontMatter } from '../notes/markdown.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
@@ -28,7 +28,7 @@ import {
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
 const WALK_CONCURRENCY = 16;
 const READ_CONCURRENCY = 16;
@@ -627,7 +627,7 @@ export function parseLinkedNoteContent(raw, relPath, {
   const aliases = isMarkdown ? parseAliasesFromMeta(fm.data) : [];
   const year = parseYearFromMeta(fm.data, relPath, mtimeMs);
 
-  let firstHeading = '';
+  let firstHeading = ''; // of the first level: a note that nobody named is called by it
   const rawLinksSet = new Set();
   const rawParas = [];
 
@@ -761,7 +761,7 @@ export function parseLinkedNoteContent(raw, relPath, {
         flushParagraph();
         // If a heading had an inline/trailing comment (`# Shoals <!-- hidden`), still record the clean visible title
         if (!firstHeading && proseTrimmed) {
-          const atxClean = /^#{1,6}[ \t]+/.exec(proseTrimmed);
+          const atxClean = /^#[ \t]+/.exec(proseTrimmed);
           if (atxClean) {
             const rest = proseTrimmed.slice(atxClean[0].length);
             let hEnd = rest.length;
@@ -789,7 +789,7 @@ export function parseLinkedNoteContent(raw, relPath, {
 
       // Setext heading underline turns the previous single line into a heading
       if (paraLineCount === 1 && /^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$/.test(line)) {
-        if (!firstHeading && paraStart >= 0 && paraEnd > paraStart) {
+        if (!firstHeading && line.includes('=') && paraStart >= 0 && paraEnd > paraStart) {
           firstHeading = text.slice(paraStart, paraEnd).trim();
         }
         paraStart = -1;
@@ -803,7 +803,7 @@ export function parseLinkedNoteContent(raw, relPath, {
       const atxPrefix = /^#{1,6}[ \t]+/.exec(trimmed);
       if (atxPrefix) {
         flushParagraph();
-        if (!firstHeading) {
+        if (!firstHeading && /^#[ \t]/.test(trimmed)) {
           const rest = trimmed.slice(atxPrefix[0].length);
           let hEnd = rest.length;
           while (hEnd > 0 && rest[hEnd - 1] === '#') hEnd--;
@@ -862,7 +862,7 @@ export function parseLinkedNoteContent(raw, relPath, {
   }));
 
   return {
-    title: fmTitle || firstHeading || stem || baseName,
+    title: nameOfNote(fmTitle, stem, firstHeading) || baseName,
     folder,
     year,
     aliases,
