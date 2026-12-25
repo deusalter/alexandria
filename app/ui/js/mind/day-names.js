@@ -29,7 +29,7 @@ function real(y, m, d) {
 }
 /** Words and numbers, without the days of the week and what stands between a day and its month. */
 const partsOf = s => (s.match(/\p{L}[\p{L}\p{M}]*|\d+/gu) || []).map(low).filter(w => /\d/.test(w) || names().months.has(w) || !(names().week.has(w) || /^(st|nd|rd|th|er|of|de|del|den|the|[年月日년월일])$/.test(w)));
-const monthOf = s => { const [a, b, more] = partsOf(s); return more || (s.match(/[\p{L}\p{M}]+/gu) || []).some(w => !names().months.has(low(w))) ? 0 : (names().months.get(a) || (/^\d{1,2}$/.test(a || '') && (!b || names().months.get(b) === +a) ? +a : 0)); };
+const monthOf = s => { const [a, b, more] = partsOf(s); return more || (s.match(/[\p{L}\p{M}]+/gu) || []).some(w => !names().months.has(low(w)) && !/^[月월]$/.test(w)) ? 0 : (names().months.get(a) || (/^\d{1,2}$/.test(a || '') && (!b || names().months.get(b) === +a) ? +a : 0)); };
 
 /**
  * The days that a path without its ending can mean by its name: one, none, or two for 03-04-2026, where nothing says which
@@ -64,10 +64,10 @@ export function daysNamed(path, monthFirst = null) {
 const slug = s => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
 /** Which of these days ({ date, source }, its file) a link to a daily note means that is not called 2026-03-01: the one that came from a note of that name, or one of that day when only one day can be meant. */
 export function dayCalled(target, days) {
-  const dates = daysNamed(target);
+  const dates = daysNamed(target), either = [...dates, ...daysNamed(target, true), ...daysNamed(target, false)]; // 03.04.2026 may have been the fourth of March
   if (!dates.length) return null;
-  const name = slug(target.split('/').at(-1)), of = days.filter(d => dates.includes(d.date));
-  return of.find(d => String(d.source || '').toLowerCase().startsWith(`${d.date}-${name}`)) || (dates.length === 1 && of[0]) || null;
+  const name = slug(target.split('/').at(-1)), of = days.filter(d => either.includes(d.date));
+  return of.find(d => String(d.source || '').toLowerCase().startsWith(`${d.date}-${name}`)) || (dates.length === 1 && of.find(d => d.date === dates[0])) || null;
 }
 
 /** What a format of Obsidian's daily notes (YYYY/MM-MMMM/YYYY-MM-DD) says of the paths made with it: path -> day, or null. */
