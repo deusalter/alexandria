@@ -78,6 +78,7 @@ kit.registerTheme({
     ornament(container, ctx) {
       if (['graph', 'reader', 'studio', 'questions'].includes(ctx.surface)) return; // a chosen question reaches to the edge itself
       container.append(kit.h('i', { class: 'pe-stave' }), kit.h('i', { class: 'pe-stave far' }));
+      if (ctx.surface === 'human-memory' && !/^(n|f|new|trash|templates|words|movein)(\/|$)/.test(kit.state.route.arg || '')) import('./moons.js').then((m) => m.moons(document.getElementById('main')), () => {}); // over each month of your days
     },
 
     // The leaf lies on a toothed wheel, which turns with your reading: the chapter goes once round it, each paragraph a cut in
