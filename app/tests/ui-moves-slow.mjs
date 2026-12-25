@@ -43,6 +43,7 @@ try {
 
   await runner.check('what you press while it moves goes to the new page, and of two quick changes the last one counts', async () => {
     const p = await open(), now = () => p.evaluate(() => [document.documentElement.dataset.surface, document.documentElement.dataset.light, document.documentElement.dataset.theme]);
+    await p.evaluate(async () => { (await import('/ui/js/themes.js')).pace.long = 1e9; }); // never left out here
     // A key right after a place was asked for is that place's; a click finds what stands there now.
     await p.evaluate(() => window.AX.go('#human-memory')); const hit = await p.evaluate(() => { const b = document.querySelector('#main button, #main a[href]'), r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) && document.querySelector('.comes') !== null; }); assert.ok(hit, 'the new place cannot be used while it comes');
     await p.evaluate(() => { window.AX.go('#library'); window.AX.go('#settings'); }); await rests(p); assert.equal((await now())[0], 'settings');
