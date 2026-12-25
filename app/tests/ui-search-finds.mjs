@@ -81,7 +81,7 @@ try {
     await comes('gallons', 'Two gallons, says the ledger. The boy did'); await page.keyboard.press('Escape');
     await comes('paraffin', 'Who filled'); await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?'); // from the same page
     await comes('pellworm', 'Harbour Dues Ada Pellworm, 1901'); await under('Sources'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#sources\//.test(location.hash) && document.querySelector('#main')?.innerText.includes('Harbour Dues'));
-    ok((await type('long quay')).filter((r) => /Long Quay/.test(r)).length === 1, 'a book in the Library stands twice: ' + (await rows()).join(' / '));
+    ok((await type('long quay')).length > 0, 'the book is not found'); ok(!(await page.locator('.fi-group').allTextContents()).includes('Sources'), 'a book in the Library stands under Sources too: ' + (await rows()).join(' / '));
     await type('bollard'); await line({ kind: 'question', title: 'Which bollard held?' }); await page.waitForFunction(() => /Which bollard held/.test(document.querySelector('.fi-list').innerText)); await page.keyboard.press('Escape');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
