@@ -25,7 +25,7 @@ try {
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
   const page = await ctx.newPage(), looks = []; page.setDefaultTimeout(8000); page.on('pageerror', (e) => errors.push(e.message));
-  await page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); // on any computer
+  const agentHere = () => page.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await agentHere(); // on any computer
   await page.route('**/api/discoveries/look', (r) => { looks.push(r.request().postDataJSON()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: none\ndata: {"reason":"Nothing worth your time."}\n\n' }); });
   const open = async (hash = 'discovery') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html#${hash}`); await page.waitForSelector('.finds .join, .finds .mind-empty [href]'); }, settings = () => call('GET', '/api/discoveries/settings');
   const line = page.locator('.fd-ask'), lifted = () => page.locator('.lf-words').allInnerTexts(), no = () => line.getByRole('button', { name: 'No', exact: true });
@@ -111,7 +111,7 @@ try {
     const sent = []; for (const to of ['summon', 'arrange', 'two']) await page.route('**/api/' + to, (r) => { sent.push(r.request().postData()); return r.fulfill({ contentType: 'text/event-stream', body: 'event: done\ndata: {}\n\n' }); });
     await page.evaluate((x) => { const w = [...document.querySelectorAll('.lf-words')].find((e) => e.innerText === x); getSelection().selectAllChildren(w); }, BUTTON); await page.keyboard.press('@'); await page.locator('.dlg textarea').first().fill('Why do these two belong together?'); await page.keyboard.press('Enter');
     for (let i = 0; i < 100 && !sent.length; i += 1) await page.waitForTimeout(50); assert.ok(sent.length, 'nothing was asked'); assert.ok(!/button|Toll|Grandfather|silver/.test(sent.join()), sent.join()); await page.keyboard.press('Escape');
-    await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: true }); await page.getByRole('button', { name: 'Ask Claude Code' }).waitFor(); assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.locator('.th-verdict').count(), 0); for (const to of ['discoveries/settings', 'agents', 'summon', 'arrange', 'two']) await page.unroute('**/api/' + to);
+    await call('PUT', '/api/notes/privacy', { folder: 'Ferry', allowAgents: true }); await page.getByRole('button', { name: 'Ask Claude Code' }).waitFor(); assert.ok((await lifted()).includes(BUTTON)); assert.equal(await page.locator('.th-verdict').count(), 0); for (const to of ['discoveries/settings', 'agents', 'summon', 'arrange', 'two']) await page.unroute('**/api/' + to); await agentHere();
     fs.rmSync(path.join(dir, 'memory/notes/Ferry'), { recursive: true }); fs.rmSync(path.join(dir, 'memory/notes/To do.md')); for (const f of ['manuscripts', 'books']) fs.rmSync(path.join(dir, f), { recursive: true, force: true });
   });
 

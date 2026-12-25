@@ -108,6 +108,7 @@ const INSTALL_HINT = {
 
 const PROBE_TIMEOUT_MS = 5_000;
 const PROBE_CACHE_TTL_MS = 30_000;
+const MISSING_TTL_MS = 2_000;
 /* A long answer is no broken one. So what is counted is how long nothing comes at all; a caller who cannot wait that long
    says how long it waits for the whole. */
 const QUIET_MS = 300_000;
@@ -360,9 +361,13 @@ export async function probeSingleAgent(agentId, force = false) {
 
 export async function probeAllAgents(force = false) {
   const now = Date.now();
-  if (!force && probeCache && now - probeCacheAt < PROBE_CACHE_TTL_MS) {
+  // With one missing you may just have installed it: they are looked for again as soon as you come back.
+  const missing = probeCache?.some((a) => !a.installed);
+  if (!force && probeCache && now - probeCacheAt < (missing ? MISSING_TTL_MS : PROBE_CACHE_TTL_MS)) {
     return probeCache;
   }
+  for (const [id, { at, result }] of singleProbeCache) if (!result.installed && now - at >= MISSING_TTL_MS) singleProbeCache.delete(id);
+  if (missing) probeCache = null;
   if (probeInFlight) return probeInFlight;
   probeInFlight = Promise.all(AGENT_IDS.map((id) => probeSingleAgent(id, force)))
     .then((results) => {

@@ -8,7 +8,7 @@ import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
-import { comingBack, getIt, noneHere } from '../no-agent.js';
+import { comingBack, getIt, whoIs } from '../no-agent.js';
 import { PLACES, lastText, redraw } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
@@ -94,7 +94,8 @@ function agents(host) {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
     rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; if (!here.includes(id)) said.after(getIt(id)); });
     // Nobody is asked about who is not here, and what you allowed before can still be taken back.
-    if (!here.length) { list.classList.add('no-agent'); away = comingBack(async () => { if (list.isConnected && !await noneHere()) redraw(); }); }
+    list.dataset.here = here.join(' ') || 'none';
+    if (here.length < AGENTS.length) away = comingBack(async () => { const now = await whoIs(); if (now && list.isConnected && AGENTS.some(id => now.includes(id) !== here.includes(id))) redraw(); });
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
   return () => { closed.stop(); went.stop(); away?.(); };

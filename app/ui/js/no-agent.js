@@ -12,13 +12,13 @@ const MAKERS = {
 const leads = (id, words, more) => h('a', { href: MAKERS[id], target: '_blank', rel: 'noreferrer noopener', ...more }, words);
 /** For the row of one of them. */
 export const getIt = id => leads(id, 'Get it', { class: 'word', 'aria-label': 'Get ' + agentName(id) });
-/** For any place that needs one. */
-export const getOne = () => {
-  const [a, b, c] = AGENTS.map(id => leads(id, agentName(id), { class: 'mk-name', 'data-agent': id }));
-  return h('span', { class: 'get-one' }, 'Get ', a, ', ', b, ' or ', c, '.');
+/** For any place that needs one: those of the three that can do what is done there. */
+export const getOne = (can = AGENTS) => {
+  const all = AGENTS.filter(id => can.includes(id)).map(id => leads(id, agentName(id), { class: 'mk-name', 'data-agent': id }));
+  return h('span', { class: 'get-one' }, 'Get ', all.flatMap((a, i) => [i === 0 ? '' : i === all.length - 1 ? ' or ' : ', ', a]), '.');
 };
-/** Whether there is none. False while the server cannot say. */
-export const noneHere = () => api('GET', '/api/agents').then(got => !(Array.isArray(got) ? got : got.agents).some(a => a.installed), () => false);
+/** Which of them are here, or null while the server cannot say. */
+export const whoIs = () => api('GET', '/api/agents').then(got => (Array.isArray(got) ? got : got.agents).filter(a => a.installed).map(a => a.id), () => null);
 /** fn, when you come back to this window, perhaps with one of them installed. Returns the way to stop. */
 export function comingBack(fn) {
   addEventListener('focus', fn);
