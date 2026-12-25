@@ -54,10 +54,16 @@ export function watched(name, change) {
   const root = document.documentElement, from = performance.now(); turning?.skipTransition(); root.style.viewTransitionName = ''; root.dataset.moves = name;
   const it = turning = document.startViewTransition(async () => { if (performance.now() - from > pace.long) rests = performance.now() + pace.rest; await change(); if (turning === it) root.style.viewTransitionName = 'none'; });
   it.ready.catch(() => {}); // skipped, because another came
-  // For a frame or two the page is neither the old one nor the new, and the browser gives a click to nobody. What stands there next has it.
-  const pass = async e => { if (e.target !== root || !e.isTrusted) return; await it.ready.catch(() => {}); requestAnimationFrame(() => requestAnimationFrame(() => {
-    const el = document.elementFromPoint(e.clientX, e.clientY); if (!el || el === root) return;
-    el.closest('a[href], button, input, textarea, select, [tabindex], [contenteditable=true]')?.focus(); el.dispatchEvent(new MouseEvent('click', e)); })); };
+  // For a frame or two the page is neither the old one nor the new, and the browser gives a click to nobody. What can be pressed there next has it.
+  const pass = async e => {
+    if (e.target !== root || !e.isTrusted) return;
+    await it.ready.catch(() => {});
+    const give = () => {
+      const el = document.elementFromPoint(e.clientX, e.clientY), can = el?.closest('a[href], button, input, textarea, select, [tabindex], [role=option], [contenteditable=true]');
+      if (!can && turning === it) requestAnimationFrame(give); else if (can) { can.focus(); el.dispatchEvent(new MouseEvent('click', e)); }
+    };
+    requestAnimationFrame(give);
+  };
   document.addEventListener('click', pass, true);
   it.finished.catch(() => {}).finally(() => { document.removeEventListener('click', pass, true); if (turning === it) { turning = null; delete root.dataset.moves; root.style.viewTransitionName = ''; } });
   return it.updateCallbackDone;
