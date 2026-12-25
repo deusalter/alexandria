@@ -379,6 +379,11 @@ export const UNREADABLE = 'The agent’s answer could not be read.';
 /** The agent's trouble and not that of the passages: they can be looked at again as soon as it is over. */
 export const isAgentsTrouble = (err) => ['quota', 'signed_out', 'not_installed', 'outdated', 'offline', 'busy'].includes(err?.errorCode);
 
+const notInstalled = (agentId) => {
+  const { message, code } = classifyCliError(agentId, { installed: false });
+  return Object.assign(new Error(message), { errorCode: code, statusCode: 503 });
+};
+
 async function resolveInstalledJudgeBin(agentId) {
   let info = await probeSingleAgent(agentId, false);
   if (!info || !info.installed || !info.bin) {
@@ -421,10 +426,7 @@ export async function runIsolatedAgentPrompt({
     }
     if (signal?.aborted) throw Object.assign(new Error('Discovery check cancelled.'), { aborted: true });
     if (!activeRunner) resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
-    if (!activeRunner && !resolvedBin) {
-      const { message, code } = classifyCliError(agentId, { installed: false });
-      throw Object.assign(new Error(message), { errorCode: code, statusCode: 503 });
-    }
+    if (!activeRunner && !resolvedBin) throw notInstalled(agentId);
   } catch (err) {
     if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
     throw err;
@@ -1123,10 +1125,7 @@ export async function invokeAgentWithAudit({
     }
     preResolvedBin = await resolveInstalledJudgeBin(agentId);
     if (!preResolvedBin) {
-      const err = new Error(`Agent ${agentId} is not installed.`);
-      err.statusCode = 503;
-      err.dispatched = false;
-      throw err;
+      throw Object.assign(notInstalled(agentId), { dispatched: false });
     }
   }
 

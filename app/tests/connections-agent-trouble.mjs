@@ -8,8 +8,9 @@ import path from 'node:path';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { lookForOne } from '../server/connections/finding.mjs';
+import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
 import { runIsolatedAgentPrompt } from '../server/connections/judge.mjs';
-import { updateDiscoverySettings } from '../server/connections/store.mjs';
+import { getDiscoverySettings, updateDiscoverySettings } from '../server/connections/store.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-trouble-'));
 let failed = 0;
@@ -40,6 +41,18 @@ for (const [name, trouble, told] of [['at its limit', 'You’ve hit your limit �
   });
 }
 
+await check('looking by itself, it leaves the day’s calls to you while the agent is at its limit', async (dir) => {
+  await updateDiscoverySettings(dir, { mode: 'daily', ceiling: 10, respectBattery: false, idleSeconds: 30 });
+  let now = Date.now();
+  const calls = says(new Error('You’ve hit your limit · resets 8pm')), sched = createDiscoveryScheduler({ archiveDir: dir, nowFn: () => now });
+  for (let i = 0; i < 16; i++) { now += 15 * 60_000; await sched.tick(); } // four hours of being away
+  assert.ok(calls() >= 1 && calls() <= 2, `asked ${calls()} times`);
+  assert.ok((await getDiscoverySettings(dir)).remainingToday >= 8, 'what is left is yours');
+  const back = says('What fun.');
+  await lookForOne(dir, { ...PAIR, maxAttempts: 1 });
+  assert.equal(back(), 1);
+});
+
 await check('an answer that cannot be read is called that, and nothing of its form is told', async (dir) => {
   for (const answer of ['What fun.', '{"connect":"maybe"}', '{"connect":true,"title":"x"}']) for (const where of [PAIR, ONE]) {
     says(answer);
@@ -56,6 +69,7 @@ await check('an agent that is not here is called by its name', async (dir) => {
     const err = await runIsolatedAgentPrompt({ agent: 'claude', prompt: 'Why?', archiveDir: dir }).catch((e) => e);
     assert.match(err.message, /^Claude Code is not installed on this computer\./);
     assert.equal(err.errorCode, 'not_installed');
+    await assert.rejects(lookForOne(dir, PAIR), /^Error: Claude Code is not installed on this computer\./);
   } finally { for (const [k, v] of Object.entries(env)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
