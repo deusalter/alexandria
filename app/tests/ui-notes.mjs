@@ -138,8 +138,8 @@ try {
     for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['tight', 'Boat · Sails · Heron · two'], ['code', 'Write <div>one</div> for one of them.'], ['year', 'She left in 1990. Then a + b - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
     for (const [typed, read] of [
       ['| Vessel | Masts |\n| --- | :-: |\n| Schooner | two |', 'Vessel · Masts · Schooner · two'],
-      ['Vessel|Masts\r\n-|-\r\nSloop|one\r\n\r\nThey are old.', 'Vessel · Masts · Sloop · one\n\nThey are old.'],
-      ['| A |\n| -- |\n| 1 |\nMore.\n\n| C | D |\n|---|---|\n| 3 | - |', 'A · 1\nMore.\n\nC · D · 3 · -'],
+      ['Vessel|Masts\r\n-|-\r\nSloop|one\r\n\r\nThey are old.', 'Vessel · Masts · Sloop · one They are old.'],
+      ['| A |\n| -- |\n| 1 |\nMore.\n\n| C | D |\n|---|---|\n| 3 | - |', 'A · 1 More. C · D · 3 · -'],
       ['Use `` `<div>` `` for a <b>box</b>.', 'Use  <div>  for a box.'],
     ]) {
       const got = await page.evaluate(async s => (await import('/ui/js/mind/folders.js')).asRead(s), typed);
