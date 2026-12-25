@@ -61,15 +61,23 @@ export function canvasStill(P, path, text, picture) {
     const [a, z] = [byId.get(e?.fromNode), byId.get(e?.toNode)];
     if (!a || !z) continue;
     const at = c => ({ ...c, x: c.x - left, y: c.y - top }),
-      line = edgeGeometry(at(a), at(z), e, cards.filter(c => c.raw.type !== 'group').map(at), e.label ? String(e.label).length * 6.5 + 12 : 0),
+      way = (w, t) => edgeGeometry(at(a), at(z), e, cards.filter(c => c.raw.type !== 'group').map(at), w, t),
+      line = way(),
       g = tone(svgEl('g', { class: 'cv-edge' }), e.color);
     g.append(svgEl('path', { d: line.d, fill: 'none', 'marker-end': e.toEnd === 'none' ? null : `url(#${mark})`, 'marker-start': e.fromEnd === 'arrow' ? `url(#${mark})` : null }));
     lines.append(g);
-    if (e.label) names.push(h('span', { class: 'cv-said', style: { left: line.midX + 'px', top: line.midY + 'px' } }, String(e.label)));
+    if (e.label) names.push({ el: h('span', { class: 'cv-said', style: { left: line.midX + 'px', top: line.midY + 'px' } }, String(e.label)), way });
   }
   // Groups lie under everything, the names of the lines above it.
-  stage.append(...cards.filter(c => c.raw.type === 'group').map(card), lines, ...cards.filter(c => c.raw.type !== 'group').map(card), ...names);
-  const fit = new ResizeObserver(() => (stage.style.transform = `scale(${el.clientWidth / wide})`));
+  stage.append(...cards.filter(c => c.raw.type === 'group').map(card), lines, ...cards.filter(c => c.raw.type !== 'group').map(card), ...names.map(n => n.el));
+  const fit = new ResizeObserver(() => {
+    stage.style.transform = `scale(${el.clientWidth / wide})`;
+    // Only now is it known how much room the words take, so only now can they stand clear of the cards.
+    for (const n of names) {
+      const line = n.way(n.el.offsetWidth, n.el.offsetHeight);
+      Object.assign(n.el.style, { left: line.midX + 'px', top: line.midY + 'px' });
+    }
+  });
   fit.observe(el);
   P.stop?.push(() => fit.disconnect());
   return el;

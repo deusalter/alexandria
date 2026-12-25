@@ -248,7 +248,7 @@ function anchorOf(node, side) {
 }
 
 /** cards, wide: where the words of an arrow, so wide, are not to lie. They stand in its middle, or at the free place next to it. */
-export function edgeGeometry(from, to, edge, cards = [], wide = 0) {
+export function edgeGeometry(from, to, edge, cards = [], wide = 0, tall = 26) {
   const fSide = edge.fromSide || chooseSide(from, to);
   const tSide = edge.toSide || chooseSide(to, from);
   const a = anchorOf(from, fSide);
@@ -261,11 +261,11 @@ export function edgeGeometry(from, to, edge, cards = [], wide = 0) {
   const d = `M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}`;
   const at = (t, p, q, r, s) => (1 - t) ** 3 * p + 3 * (1 - t) ** 2 * t * q + 3 * (1 - t) * t * t * r + t ** 3 * s;
   const on = t => [at(t, a.x, c1x, c2x, b.x), at(t, a.y, c1y, c2y, b.y)];
-  const free = ([x, y]) => !cards.some(c => x + wide / 2 > c.x && x - wide / 2 < c.x + c.width && y + 13 > c.y && y - 13 < c.y + c.height);
+  const free = ([x, y]) => !cards.some(c => x + wide / 2 > c.x && x - wide / 2 < c.x + c.width && y + tall / 2 > c.y && y - tall / 2 < c.y + c.height);
   let mid = on(0.5);
   if (wide && !free(mid))
-    for (let i = 1; i < 24; i++) {
-      const next = [0.5 + i / 50, 0.5 - i / 50].map(on).find(free);
+    for (let i = 1; i < 96; i++) {
+      const next = [0.5 + i / 200, 0.5 - i / 200].map(on).find(free);
       if (next) {
         mid = next;
         break;
@@ -672,16 +672,17 @@ export async function canvasView(P, n, tools, before = null) {
       const to = byId.get(e.toNode);
       if (!from || !to || !e.pathEl) continue;
       const w = e.labelEl ? Math.max(28, (e.labelEl.getComputedTextLength?.() || e.label.length * 7.2) + 14) : 0;
-      const g = edgeGeometry(from, to, e, solid, w);
+      const tall = e.labelEl ? Math.max(22, Math.round((parseFloat(getComputedStyle(e.labelEl).fontSize) || 12) * 1.8)) : 0; // the words grow with the window
+      const g = edgeGeometry(from, to, e, solid, w, tall + 4);
       e.pathEl.setAttribute('d', g.d);
       if (e.labelEl) {
         e.labelEl.setAttribute('x', String(Math.round(g.midX)));
         e.labelEl.setAttribute('y', String(Math.round(g.midY)));
         if (e.labelBg) {
           e.labelBg.setAttribute('x', String(Math.round(g.midX - w / 2)));
-          e.labelBg.setAttribute('y', String(Math.round(g.midY - 11)));
+          e.labelBg.setAttribute('y', String(Math.round(g.midY - tall / 2)));
           e.labelBg.setAttribute('width', String(Math.round(w)));
-          e.labelBg.setAttribute('height', '22');
+          e.labelBg.setAttribute('height', String(tall));
         }
       }
     }
