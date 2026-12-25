@@ -1081,4 +1081,4 @@ html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */
-html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-new(root) { mask: linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 260px), transparent 0), repeating-linear-gradient(-56deg, #000 0 7px, transparent 8px 13px), linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 170px), transparent calc(var(--laid) * (100% + 260px))); mask-composite: add, intersect; }
+html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 260px), transparent 0), repeating-linear-gradient(-56deg, #000 0 7px, transparent 8px 13px), linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 170px), transparent calc(var(--laid) * (100% + 260px))); --comes-by: add, intersect; }

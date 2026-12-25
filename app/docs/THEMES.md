@@ -130,7 +130,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 
 ### How a page comes
 
-Another place, another light and another theme are laid over what you saw in the theme's own manner: Mordant's runs over the paper like a wash, Habitus opens a lens, Fair Sheet is unrolled. It is one rule at the end of `theme.css`, a mask for `.comes` and for `[data-moves=light]::view-transition-new(root)`, in which `--laid` runs from 0 to 1. At 0 nothing of the new page may be seen, and at 1 all of it. Between the two one edge, or a narrow band, goes over the page: never stripes or a pattern of light and dark over all of it, which hurts some eyes when day turns into night (Proof's dots are 7 px and read as a grey). How long it takes is not the theme's to say. `tests/ui-moves.mjs` holds each theme to this.
+Another place, another light and another theme are laid over what you saw in the theme's own manner: Mordant's runs over the paper like a wash, Habitus opens a lens, Fair Sheet is unrolled. It is one rule at the end of `theme.css`, a mask, `--comes` (and `--comes-by`, its `mask-composite`), for `.comes` and for `[data-moves=light]::view-transition-old(root)`, in which `--laid` runs from 0 to 1. At 0 nothing of the new page may be seen, and at 1 all of it. Between the two one edge, or a narrow band, goes over the page: never stripes or a pattern of light and dark over all of it, which hurts some eyes when day turns into night (Proof's dots are 7 px and read as a grey). How long it takes is not the theme's to say. `tests/ui-moves.mjs` holds each theme to this.
 
 ## 5. What a theme may not change
 

@@ -32,16 +32,30 @@ export function chooseLight(light, show = now) {
 }
 
 let turning = null, waits = null;
-/** Where you ask for another light or another theme, it is laid over the old one in the manner of the theme (css/mind.css). Without View
-    Transitions, over the Graph, or when you want less motion, it just happens. */
+/** Another light or another theme is laid over the old one in the manner of the theme (css/mind.css), where you ask for it. */
 export function turn(change) {
   waits?.();
-  if (!document.startViewTransition || document.hidden || state.route?.surface === 'graph' || matchMedia('(prefers-reduced-motion: reduce)').matches) { change(); return; }
-  turning?.skipTransition(); document.documentElement.dataset.moves = 'light';
+  if (!moves()) { change(); return; }
   // The browser asks for the change a moment later; whoever needs it before that calls waits().
-  const show = waits = () => { if (waits === show) { waits = null; change(); } }, it = turning = document.startViewTransition(show);
+  const show = waits = () => { if (waits === show) { waits = null; change(); } }; watched('light', show);
+}
+
+// ---------- movement ----------
+// It never makes you wait. Where the last page took long to draw, or the browser takes long to begin, a change just happens.
+export const pace = { long: 120, rest: 60000 }; let took = 0, rests = 0;
+/** How long a page took to draw, in ms. */
+export const drew = ms => { took = ms; };
+export const quick = () => took < pace.long && performance.now() > rests;
+/** Whether a change may be watched: not without View Transitions, not over the Graph, and not when you want less motion. */
+export const moves = () => !!document.startViewTransition && !document.hidden && state.route?.surface !== 'graph' && quick() && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Makes a change under a picture of the page as it was, which is then taken away (css/mind.css, data-moves). The new page itself is no picture, so that it
+    can be used at once. Resolves when the change is made. */
+export function watched(name, change) {
+  const root = document.documentElement, from = performance.now(); turning?.skipTransition(); root.style.viewTransitionName = ''; root.dataset.moves = name;
+  const it = turning = document.startViewTransition(async () => { if (performance.now() - from > pace.long) rests = performance.now() + pace.rest; await change(); if (turning === it) root.style.viewTransitionName = 'none'; });
   it.ready.catch(() => {}); // skipped, because another came
-  it.finished.catch(() => {}).finally(() => { if (turning === it) { turning = null; delete document.documentElement.dataset.moves; } });
+  it.finished.catch(() => {}).finally(() => { if (turning === it) { turning = null; delete root.dataset.moves; root.style.viewTransitionName = ''; } });
+  return it.updateCallbackDone;
 }
 
 /** Puts a theme and a light on the page. Remembers nothing and draws nothing. */

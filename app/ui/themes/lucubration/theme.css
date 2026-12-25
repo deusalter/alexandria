@@ -1161,4 +1161,4 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 /* People: the lamp lights the whole sheet */
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
 /* How another place, or another light, comes: the light spreads from the candle. */
-html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=light]::view-transition-new(root) { mask: radial-gradient(circle at 62% 58%, #000 calc(var(--laid) * 190% - 70%), transparent calc(var(--laid) * 190%)); }
+html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 62% 58%, #000 calc(var(--laid) * 190% - 70%), transparent calc(var(--laid) * 190%)); }

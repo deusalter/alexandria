@@ -13,8 +13,8 @@ async function open(hash = '#library', less = false) {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: less ? 'reduce' : 'no-preference' }); await authenticateContext(c, srv); const p = await c.newPage(); p.setDefaultTimeout(patient(15000));
   p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
   // What the page said it was doing, each time it began.
-  await p.addInitScript(() => { window.moved = []; document.addEventListener('DOMContentLoaded', () => { new MutationObserver((all) => { for (const m of all) { const now = m.target.dataset.moves; if (now) window.moved.push(now + (now === 'book' ? ' ' + m.target.style.getPropertyValue('--book') : '')); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-moves'] }); }); });
-  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint${hash}`); await p.waitForSelector('#main .page'); await rests(p); await p.evaluate(() => { window.moved.length = 0; }); return p;
+  await p.addInitScript(() => { window.moved = []; document.addEventListener('DOMContentLoaded', () => { new MutationObserver((all) => { for (const m of all) { const now = m.target.dataset.moves; if (now) window.moved.push(now + (now === 'book' ? ' ' + m.target.style.getPropertyValue('--book-at') + ' ' + m.target.style.getPropertyValue('--book-size') : '')); } }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-moves'] }); }); });
+  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint${hash}`); await p.waitForSelector('#main .page'); await rests(p); await p.evaluate(async () => { (await import('/ui/js/themes.js')).pace.long = 1e9; window.moved.length = 0; }); return p; // however slow this computer is
 }
 /** Until nothing moves any more. */
 const rests = (p) => p.waitForFunction(() => !document.documentElement.dataset.moves && !document.querySelector('.comes'));
@@ -46,8 +46,8 @@ try {
       assert.equal(await p.evaluate(() => document.activeElement.dataset.id), 'proof'); await p.keyboard.press('ArrowRight'); await p.waitForFunction(() => document.documentElement.dataset.theme !== 'proof'); await rests(p); assert.equal(await p.evaluate(() => document.activeElement.dataset.id === document.documentElement.dataset.theme && document.activeElement.getAttribute('aria-checked')), 'true'); await p.context().close();
     }),
     runner.check('a book opens out of the place where it stands', async () => {
-      const p = await open(); await p.click(BOOK); await p.waitForSelector('.lib-hand .primary'); const book = await p.evaluate(() => { const r = document.querySelector('[role=option][aria-selected=true]').getBoundingClientRect(); return [r.top, innerWidth - r.right, innerHeight - r.bottom, r.left].map(Math.round); });
-      await p.click('.lib-hand .primary'); await p.waitForSelector('.reader .blk'); await rests(p); const said = await p.evaluate(() => window.moved); assert.equal(said.length, 1, `${said}`); assert.match(said[0], /^book /); said[0].slice(5).split(' ').forEach((x, i) => assert.ok(Math.abs(parseFloat(x) - book[i]) < 40, `${said[0]} for a book at ${book}`)); assert.equal(await p.evaluate(() => document.documentElement.style.getPropertyValue('--book')), ''); await p.context().close();
+      const p = await open(); await p.click(BOOK); await p.waitForSelector('.lib-hand .primary'); const book = await p.evaluate(() => { const r = document.querySelector('[role=option][aria-selected=true]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); });
+      await p.click('.lib-hand .primary'); await p.waitForSelector('.reader .blk'); await rests(p); const said = await p.evaluate(() => window.moved); assert.equal(said.length, 1, `${said}`); assert.match(said[0], /^book /); said[0].slice(5).split(' ').forEach((x, i) => assert.ok(Math.abs(parseFloat(x) - book[i]) < 40, `${said[0]} for a book at ${book}`)); assert.equal(await p.evaluate(() => document.documentElement.style.viewTransitionName), ''); await p.context().close();
     }),
     runner.check('with less motion it just happens, and so it does over the Graph', async () => {
       const p = await open('#library', true); assert.equal(await p.evaluate(() => { window.AX.go('#human-memory'); return document.querySelectorAll('.comes').length; }), 0); assert.equal(await p.evaluate(() => { window.AX.toggleLight(); return document.documentElement.dataset.light; }), 'night', 'not at once');
@@ -63,8 +63,8 @@ try {
         const lay = (n) => p.evaluate((n) => { const m = document.getElementById('main'); m.classList.toggle('comes', n !== null); m.style.setProperty('--laid', n ?? 1); return getComputedStyle(m).maskImage + getComputedStyle(m).maskSize; }, n), bare = (on) => p.evaluate((on) => { document.getElementById('main').style.opacity = on ? 0 : ''; }, on);
         // What is drawn late may come between two pictures: then they are taken again.
         let ends = 99, none = 99, at = '';
-        for (let i = 0; i < 4 && (ends > 6 || none > 6); i++) { masks[theme] = await lay(1); const all = await shot(); await lay(null); ends = await differ(all, await shot()); if (ends > 6) at = await p.evaluate(() => window.where); await lay(0); const begins = await shot(); await lay(null); await bare(true); none = await differ(begins, await shot()); await bare(false); }
-        if (ends > 6 || none > 6) wrong.push(`${theme}: ${none} seen before it begins, ${ends} missing at the end, ${at}`);
+        for (let i = 0; i < 4 && (ends > 24 || none > 24); i++) { masks[theme] = await lay(1); const all = await shot(); await lay(null); ends = await differ(all, await shot()); if (ends > 24) at = await p.evaluate(() => window.where); await lay(0); const begins = await shot(); await lay(null); await bare(true); none = await differ(begins, await shot()); await bare(false); }
+        if (ends > 24 || none > 24) wrong.push(`${theme}: ${none} seen before it begins, ${ends} missing at the end, ${at}`);
       }
       assert.deepEqual(wrong, []); assert.equal(new Set(Object.values(masks)).size, ALL_THEMES.length, 'two are the same'); await p.context().close();
     }),

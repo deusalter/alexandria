@@ -282,4 +282,4 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 /* People: the lines are the vines here */
 html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 /* How another place, or another light, comes: a wash runs over the paper, wet at its edge. */
-html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-new(root) { mask: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }
+html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }

@@ -22,7 +22,7 @@ import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
 
@@ -108,7 +108,7 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
     if (!waited) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -127,7 +127,9 @@ function render({ restore = null, keepScroll = false, waits = false } = {}) {
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
-  if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
+  // How long it takes until it can be seen says whether there is time for movement (themes.js).
+  if (booted) drew(performance.now() - began); if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
+  if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
