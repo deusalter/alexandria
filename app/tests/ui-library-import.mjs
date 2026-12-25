@@ -37,7 +37,7 @@ try {
     if (/Ines Varley|The Unlit Coast/i.test(txt) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty real archive');
     }
-    if (!/Add your own/.test(txt)) throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120));
+    await page.getByRole('button', { name: 'Add your own' }).waitFor({ timeout: 6000 }).catch(() => { throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120)); }); // it comes with the ten, a moment after the page
   });
 
   // 2. Empty states on other places do not throw
