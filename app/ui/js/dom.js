@@ -34,7 +34,8 @@ export function looks(name, before = 'search') {
 export function twin(el) {
   if (!el || el.isConnected) return el || null;
   const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
-  return [...document.querySelectorAll('#main ' + el.tagName)].find(x => says(x) === says(el)) || null;
+  const all = [...document.querySelectorAll('#main ' + el.tagName)], to = el.getAttribute('href');
+  return all.find(x => says(x) === says(el)) || (to && all.find(x => x.getAttribute('href') === to && x.className === el.className)) || null; // a count in a link may be another one now
 }
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
 export function picture(src, attrs) {

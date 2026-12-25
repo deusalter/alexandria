@@ -48,6 +48,8 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 
 - **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst second there can be, not by watching, so it can refuse a little too much and should never let through what flashes. What goes up or down by less than a tenth, of all the light there is, is no flash. `tests/formula.mjs` counts how often many formulas truly go up and down, many of them made up by chance, and compares.
 - **Nothing breaks the drawing.** Dividing by nothing, a root of less than nothing and the like come to a plain number.
+- **Names can be read.** The app works the formulas out where names stand, writes the names light or dark after what it finds, and puts a firm halo behind them where the ground alone would leave less than 4.5 to 1.
+- **Whose it is stays plain.** What you wrote stands in your hand, and what an agent supposed is dotted. A composition can give them colours. It cannot change their form.
 - **A small text stays a small shader.** At most 1,200 characters, 60 levels, 16 colours in a row, and numbers up to a million.
 
 ## A composition
@@ -64,7 +66,7 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 ```
 
 - `colours` are at most 16, and `names` at most 24: a name is a formula that others may use.
-- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
+- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration, the stars, the sky and the engraved figures of Uranographia, the plate and the marks of Pixelfield. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
 - Text is never a formula's business. The names of your books keep the graph's own ink and halo.
 
 ## How one is made
@@ -76,6 +78,10 @@ You open *Pictures* in the Graph (`#graph/pictures`, or `P`), write what you hav
 3. What comes back is read and checked by the server before anything is drawn. If it is refused, the agent is told why, with what it wrote.
 4. The app draws it, takes the picture, and the agent looks at what it made. It mends it or says it is done: twice at most.
 5. Only then is it shown sharp, and kept.
+
+To have one **changed**, press *Change* under it. The blank sheet is laid over it like tracing paper, you write what should be different, and the agent gets the composition itself along with the picture. What it makes is kept beside the first, which stays as it was.
+
+After the paintings hang the five drawings as they are. *Wear* gives you one of them, and *Paint* lays the blank sheet over it.
 
 An agent that looks and thinks takes from one minute to several. You can do something else meanwhile, or stop it: then nothing is kept.
 
