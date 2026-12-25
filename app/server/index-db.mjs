@@ -842,9 +842,10 @@ const TOLD_OF = [
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
-const CANVAS_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base)$/i;
+/** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
+const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv)$/i;
 /** Whether no table holds it, and it is told of all the same. */
-const isUntabled = (rel) => Boolean(toldOf(rel)) || CANVAS_RE.test(rel);
+const isUntabled = (rel) => Boolean(toldOf(rel)) || SHOWN_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
 function toldOf(rel) {
   for (const [kind, place] of TOLD_OF) {
@@ -2664,7 +2665,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedMemPaths = new Set();
     const touchedLinkedNoteRels = new Set();
     const touchedOthers = new Map();
-    const touchedCanvases = new Set();
+    const touchedShown = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
     let scanBooksMeta = false;
@@ -2744,8 +2745,8 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
-            } else if (/^\.(?:canvas|csv|tsv|base)$/.test(ext)) {
-              touchedCanvases.add(rel);
+            } else if (SHOWN_RE.test(rel)) {
+              touchedShown.add(rel);
             } else {
               scanAllLinkedNotes = true;
             }
@@ -2769,10 +2770,10 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const changes = [...syncChanges];
-    // A canvas, a base or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
+    // A canvas, a picture or another file that a note can show is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
     // read: it is told of again only when it is another than the last time.
-    for (const rel of touchedCanvases) {
-      const { folder, news } = await this._newsOfCanvas(rel);
+    for (const rel of touchedShown) {
+      const { folder, news } = await this._newsOfShown(rel);
       if (folder) scanAllLinkedNotes = true;
       changes.push(...news);
     }
@@ -3062,8 +3063,8 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  /** What is new of a canvas, a base or a list of values; `folder` when it is one of that name. */
-  async _newsOfCanvas(rel) {
+  /** What is new of a file that a note can show; `folder` when it is one of that name. */
+  async _newsOfShown(rel) {
     const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
     if (st?.isDirectory()) return { folder: true, news: [] };
     const now = st ? `${st.mtimeMs}:${st.size}` : null;
@@ -3076,7 +3077,7 @@ export class ArchiveIndex extends EventEmitter {
   /** What is new of those among these files that no table holds. */
   async _newsBeside(rels) {
     const news = await this._newsOf(rels.map((rel) => [rel, toldOf(rel)]).filter(([, other]) => other));
-    for (const rel of rels) if (CANVAS_RE.test(rel)) news.push(...(await this._newsOfCanvas(rel)).news);
+    for (const rel of rels) if (SHOWN_RE.test(rel)) news.push(...(await this._newsOfShown(rel)).news);
     return news;
   }
 
