@@ -83,7 +83,6 @@ kit.registerTheme({
     reader: 'Plan',
     studio: 'Fair sheet',
     'human-memory': 'Leadline',
-    'agent-memory': 'Reports',
     discovery: 'Notices',
     graph: 'Chart',
   },
