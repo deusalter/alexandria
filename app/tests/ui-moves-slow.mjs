@@ -30,13 +30,14 @@ try {
       while (performance.now() - from < at + 700) { await frame(); const now = performance.now(); gap = Math.max(gap, now - last); last = now; } return [at, gap, moved]; }, [what, to]);
     // The same app, with the same transitions, and only what this measures left out: no page is quick enough.
     const moves = (on) => p.evaluate(async (on) => { const { pace } = await import('/ui/js/themes.js'); pace.long = on ? 120 : -1; }, on);
-    const middle = (all) => all.sort((a, b) => a - b)[all.length >> 1];
     const WAYS = { 'to Notes': [['place', 'human-memory'], ['place', 'library']], 'to the Library': [['place', 'library'], ['place', 'human-memory']], 'to night': [['light', 'night'], ['light', 'day']], 'into a book': [['book', '#reader/' + id], ['place', 'library']] };
     for (const [name, [way, back]] of Object.entries(WAYS)) {
       const got = { without: [], with: [] }; if (name === 'to the Library') await once('place', 'human-memory'); else await once('place', 'library');
       for (let i = 0; i < 5; i++) for (const how of ['without', 'with']) { await moves(how === 'with'); got[how].push(await once(...way)); await rests(p); await moves(false); await once(...back); await rests(p); }
-      const [plain, moved] = ['without', 'with'].map((m) => [0, 1].map((k) => Math.round(middle(got[m].map((x) => x[k]))))); said.push(`${name}: ${plain[0]} ms, with movement ${moved[0]} ms; longest without a picture ${plain[1]} ms, with movement ${moved[1]} ms (${got.with.map((x) => `${Math.round(x[0])}${x[2] ? ' moved' : ''}`).join(', ')})`);
-      if (moved[0] > plain[0] * 1.25 + 60) late.push(said.at(-1));
+      // The quickest of the five says what it costs: another program on the same machine makes a change slower, and never quicker.
+      const all = (m, k) => got[m].map((x) => Math.round(x[k])), least = (m, k) => Math.min(...all(m, k));
+      said.push(`${name}: ${least('without', 0)} ms, with movement ${least('with', 0)} ms (${all('without', 0).join(', ')}; with ${got.with.map((x) => Math.round(x[0]) + (x[2] ? ' moved' : '')).join(', ')}); longest without a picture ${least('without', 1)} ms, with movement ${least('with', 1)} ms`);
+      if (least('with', 0) > least('without', 0) * 1.25 + 60) late.push(said.at(-1));
     }
     console.log(said.join('\n')); assert.deepEqual(late, []); await p.context().close();
   });
