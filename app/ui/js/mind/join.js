@@ -192,6 +192,31 @@ export function midLeaf(n) {
   return el;
 }
 
+/** The lines of an element's text alone: an element in it would count as one tall line. */
+function linesOf(el) {
+  const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), lines = [];
+  while (texts.nextNode()) {
+    const range = document.createRange();
+    range.selectNodeContents(texts.currentNode);
+    lines.push(...range.getClientRects());
+  }
+  return lines;
+}
+/** Where a thread from the page to its right meets what an agent said, level with y as far as it can, between top and foot:
+    the edge of its patch, or where a theme draws none, the end of the line that reaches furthest. */
+export function endOf(say, y, top, foot) {
+  const s = rect(say), high = Math.max(s.top, top), low = Math.min(s.bottom, foot);
+  const patch = [null, '::before', '::after'].some(part => {
+    const drawn = getComputedStyle(say, part);
+    return (!part || parseFloat(drawn.width) > s.width * 0.8) && !/^transparent$|, 0\)$/.test(drawn.backgroundColor);
+  });
+  const lines = patch ? [] : linesOf(say).filter(l => l.width && l.top > high - 2 && l.bottom < low + 2);
+  if (!lines.length) return [s.right, Math.max(high + 12, Math.min(y, low - 12))];
+  const furthest = Math.max(...lines.map(l => l.right)), off = l => Math.abs(l.top + l.height / 2 - y);
+  const line = lines.filter(l => furthest - l.right < 14).reduce((x, l) => (off(l) < off(x) ? l : x));
+  return [furthest + 9, line.top + line.height / 2];
+}
+
 /** Settles leaves now, and again when their room or a typeface changes, for as long as el is on the page. */
 export function keepSettled(el, settle) {
   const again = () => {
@@ -226,15 +251,7 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
   for (const p of text.children) {
     const r = rect(p);
     if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
-    // The lines of its text alone: an element in it would count as one tall line.
-    const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
-      lines = [];
-    while (texts.nextNode()) {
-      const range = document.createRange();
-      range.selectNodeContents(texts.currentNode);
-      lines.push(...range.getClientRects());
-    }
-    for (const l of lines) {
+    for (const l of linesOf(p)) {
       if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
       if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top - 3); // its tallest letters stand a little above it
     }
