@@ -31,7 +31,7 @@ export function mount(main, r, ctx) {
   if (kind === 'movein') {
     let back = null;
     fetched(import('../mind/movein.js'), m => {
-      m.moveIn({ page });
+      m.moveIn({ page, app: ctx });
       back = m.backOut;
     });
     ctx.onKey(['Escape'], () => back?.());
