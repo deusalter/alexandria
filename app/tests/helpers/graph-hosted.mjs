@@ -601,7 +601,7 @@ async function folderNames() {
           y: Math.sin(i * 0.698) * h * 0.4,
           r: h * 0.1,
         }));
-        const painter = sheet({ eye: () => size, clouds: () => clouds, ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
+        const painter = sheet({ eye: () => size, clouds: () => clouds, sea: () => ({ x: 0, y: 0, w: size.w / size.home, h: size.h / size.home }), ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
           count,
           folders: list,
           weight: many(),
