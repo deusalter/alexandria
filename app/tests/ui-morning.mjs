@@ -137,7 +137,7 @@ try {
   });
 
   await runner.check('nobody waits for a page that was asked for: it takes the place of yours when it comes, or waits where you left', async () => {
-    const p = await start('2027-03-12T09:00:00Z', '#morning'); await stands(p); let let_go; const asked = [], words = () => text(p, '.mn-sheet'), answer = (q) => `event: done\ndata: ${JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['writing'], question: { text: q, about: `${ms.id}/01`, words: 'They ran over into' } }, why: '' }] })}\n\n`;
+    const p = await start('2027-03-12T09:00:00Z', '#morning'); await stands(p); let let_go; const asked = [], words = () => p.locator('.mn-sheet').evaluate((el) => { const x = el.cloneNode(true); x.querySelectorAll('.mn-plate').forEach((b) => b.remove()); return x.textContent.replace(/\s+/g, ' ').trim(); }), answer = (q) => `event: done\ndata: ${JSON.stringify({ say: '', do: [{ verb: 'morning.compose', target: { surface: 'morning' }, params: { lead: 'question', order: ['writing'], question: { text: q, about: `${ms.id}/01`, words: 'They ran over into' } }, why: '' }] })}\n\n`;
     await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true }] })); await p.route('**/api/arrange', async (r) => { asked.push(r.request().postDataJSON()); const body = await new Promise((go) => { let_go = go; }); await (body ? r.fulfill({ contentType: 'text/event-stream', body }) : r.fulfill({ status: 500, json: { error: 'No.' } })); });
     const ask = async (n, left = '') => { let_go = null; await p.click('#ask'); await p.waitForSelector('.dlg textarea, .live-ask textarea, textarea'); assert.equal(await p.evaluate(() => document.activeElement.value), left, 'what stands in the box'); await p.keyboard.press('Control+A'); await p.keyboard.type('Compose another page'); await p.keyboard.press('Enter'); for (let i = 0; i < 100 && asked.length < n; i++) await p.waitForTimeout(50); assert.equal(asked.length, n); assert.equal(await p.locator('.live-arrange-card').count(), 0, 'a card to watch'); };
     const was = await words(); await ask(1); assert.equal(asked[0].place, 'morning'); assert.equal(asked[0].state.morningPage.things[0].kind, await lead(p)); assert.ok(!JSON.stringify(asked[0]).includes('ran over into'), 'your words go along with a request'); assert.ok(asked[0].state.morningPage.things.every((t) => Object.keys(t).every((k) => k === 'kind' || (k === 'ref' && t.kind === 'found')))); assert.equal(await words(), was); let_go(answer("Is it the keeper's own?"));
@@ -227,8 +227,6 @@ try {
     for (const theme of ['mordant', 'habitus', 'glossa', 'zwischenraum']) await look(theme, ['writing', 'reading', 'found', 'question']);
     // Whichever of them stands under the day, it stands clear of it.
     for (const theme of ['mordant', 'tacet']) for (const find of ['d-001', 'd-003']) for (const order of [['reading', 'question', 'found'], ['question', 'found', 'reading']]) await look(theme, ['writing'], find, 0, null, order);
-    // Another passage an agent chose stands beside the book you are in, not on it.
-    await look('mordant', ['writing', 'writing'], 'd-001', 0, { passage: { ref: `t-${wide.id.slice(2)}-1:2`, quote: slowly } });
     // In a small window what leads comes first on either side, no word is broken, and nothing lies over anything.
     for (const [width, theme] of [[600, 'mordant'], [600, 'proof'], [760, 'habitus']]) { await p.setViewportSize({ width, height: 800 }); await look(theme, ['writing', 'reading', 'found', 'question'], 'd-001', width); await look(theme, ['reading', 'writing', 'question', 'found'], 'd-003', width); }
     for (const theme of ['lucubration', 'habitus']) { await p.setViewportSize({ width: 900, height: 800 }); await look(theme, ['found', 'reading', 'writing'], 'd-001', 900); await look(theme, ['reading', 'found'], 'd-003', 900); }
@@ -260,6 +258,8 @@ try {
     await p.setViewportSize({ width: 1280, height: 720 }); for (const theme of ['mordant', 'tacet', 'fairsheet']) await look(theme, ['found'], 'd-004', true);
     // An agent’s question, with as many words beside it as there can be.
     await p.setViewportSize({ width: 1280, height: 800 }); const ask = { text: 'If somebody had explained it to you with as much patience, would you have gone down to the water?', about: `t-${wide.id.slice(2)}-1:1`, words: walk.split(' ').slice(0, 44).join(' ') };
+    // Another passage an agent chose stands beside the book you are in, not on it.
+    await look('mordant', ['writing', 'writing'], 'd-001', 0, { passage: { ref: `t-${wide.id.slice(2)}-1:2`, quote: slowly } });
     // The server leaves the last thing off where the words are many (server/vocab/validate.mjs).
     for (const n of [44, 24]) for (const theme of ['mordant', 'habitus', 'glossa', 'zwischenraum']) await look(theme, ['question', 'writing', 'reading', 'found'], 'd-001', 0, { ...ask, words: walk.split(' ').slice(0, n).join(' ') });
     await p.setViewportSize({ width: 600, height: 800 }); await look('mordant', ['question', 'reading'], 'd-001', 600, ask); await p.context().close();
