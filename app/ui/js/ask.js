@@ -357,11 +357,13 @@ function show(o) {
   draw(o);
   return o;
 }
-/** The words wear the colour of the agent that answers, every piece of them. */
+/** The words wear the colour of the agent that answers, every piece of them; until it is known who is here, of the one that answered last. */
 function wear(o) {
-  if (o.at && o.at.item) o.at.item.agent = o.view.agent;
-  if (o.mark && o.view.agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = o.view.agent;
+  const agent = o.view.agent || lastOf(o)?.by;
+  if (o.at && o.at.item) o.at.item.agent = agent;
+  if (o.mark && agent) for (const m of [o.mark, ...(o.mark.rest || [])]) m.dataset.agent = agent;
 }
+const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
@@ -372,7 +374,7 @@ function draw(o, notice) {
 async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
-  const have = installed(map), last = [...o.turns].reverse().find(t => t.by !== 'you');
+  const have = installed(map), last = lastOf(o);
   o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
   draw(o);
 }
