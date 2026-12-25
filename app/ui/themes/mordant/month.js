@@ -14,11 +14,11 @@ const BLOOM = [[.34, .5, .84], [.56, .3, .7], [.97, .78, .18], [.95, .46, .62], 
 export function month(el, { w, h, u, night, seed, day, days, month: m, left, free, rule, wrote }) {
   const r = G.rng(seed * 7 + 3), way = left ? -1 : 1, floor = Math.max(h * (.52 + .08 * (day - 1) / (days - 1)), Math.min(h * .74, rule ?? h * .7)), under = rule ?? floor;
   const top = 30 * u, high = floor - top;
-  const size = Math.sqrt(free.w * high / days) * 1.1, chance = Array.from({ length: days + 1 }, () => [r(), r(), r(), r()]), lo = free.x + (left ? -10 : 14) * u, hi = free.x + free.w + (left ? -14 : 10) * u, N = 400;
+  const size = Math.sqrt(free.w * high / days) * 1.1, chance = Array.from({ length: days + 1 }, () => [r(), r(), r(), r()]), lo = free.x + (left ? -10 : 14) * u, hi = free.x + free.w + (left ? -14 : 10) * u, rise = Math.max(.4, .88 - 1.75 * size / high), N = 400; // the flower at its tip has its room above it
   // The way the stem will have gone by the end of the month: to the words, away from them, and to them again; so many days of it.
   const grow = (wide, until) => {
     const path = []; let s = 0;
-    for (let i = 0; i <= N; i++) { const t = i / N, x = way * wide * Math.sin(t * Math.PI * 2.42) * (.72 + .34 * t) + (G.n1(t * 9, seed % 53) - .5) * 26 * u * t, y = -high * (.1 + .84 * t ** .96) - Math.sin(t * Math.PI * 4.84) * high * .035; if (i) s += Math.hypot(x - path[i - 1][0], y - path[i - 1][1]); path.push([x, y, s]); }
+    for (let i = 0; i <= N; i++) { const t = i / N, x = way * wide * Math.sin(t * Math.PI * 2.42) * (.72 + .34 * t) + (G.n1(t * 9, seed % 53) - .5) * 26 * u * t, y = -high * (.1 + rise * t ** .96) - Math.sin(t * Math.PI * 4.84) * high * .035; if (i) s += Math.hypot(x - path[i - 1][0], y - path[i - 1][1]); path.push([x, y, s]); }
     const total = s, node = (n) => { const at = total * Math.min(1, (n - .1) / days); let i = 1; while (i < N && path[i][2] < at) i++; const a = path[i - 1], b = path[i], q = (at - a[2]) / (b[2] - a[2] || 1), l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return { x: a[0] + (b[0] - a[0]) * q, y: a[1] + (b[1] - a[1]) * q, dx: (b[0] - a[0]) / l, dy: (b[1] - a[1]) / l, i }; };
     const leaves = []; for (let n = 1; n <= until; n++) {
       const p = node(n), c = chance[n], side = n % 2 ? 1 : -1, old = Math.min(1, (until - n) / 5), flower = n % 5 === 0 || n === days || (until === days && n % 5 === 2); let ang = Math.atan2(p.dy, p.dx) + side * (1.12 + .4 * c[0] + .2 * old);
@@ -32,7 +32,7 @@ export function month(el, { w, h, u, night, seed, day, days, month: m, left, fre
     return { path, leaves, near, x0, x1 };
   };
   // It winds as far to the sides as it has room on its last day.
-  let wide = free.w * .2; for (let i = 0; i < 8; i++) { const all = grow(wide * 1.12, days); if ((all.x1 - all.x0) * all.near >= (hi - lo) * .995 || all.near < .9) break; wide *= 1.12; }
+  let wide = free.w * .2; for (let i = 0; i < 8; i++) { const all = grow(wide * 1.12, days); if ((all.x1 - all.x0) * all.near >= (hi - lo) * .995 || all.near < .8) break; wide *= 1.12; }
   const { path, leaves, near, x0, x1 } = grow(wide, day), fx = Math.max(lo - x0 * near, Math.min(hi - x1 * near, free.x + free.w * (left ? .56 : .44))), X = (x) => fx + x * near, Y = (y) => floor + y * near, fine = Math.min(1.25, .55 + .3 * near);
   const pen = sheet(el, { w, h }), ink = (list, to = pen) => G.draw(to, list, { inks: INKS[night ? 'night' : 'day'], h });
   const rib = (pts) => G.S(new Float32Array(pts), 'earth');

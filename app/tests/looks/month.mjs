@@ -16,7 +16,7 @@ const lay = async ([lead, side, day]) => {
     const id = w.toc.filter((t) => t.chars > 2000)[1].textId, t = await A.loadText(id), b = t.blocks.filter((x) => x.text?.length > 300)[2]; store.set('last.reader', id); store.set('place.' + w.id, { textId: id, block: b.id, at: b.text.indexOf('. ', 80) + 2 }); store.set('lastPlace', '#studio/' + ms.id + '/02');
     const all = ['writing', 'reading', 'found', 'marked', 'question'].filter((k) => k !== lead), turn = { writing: ['reading', 'question', 'found'], reading: ['writing', 'found', 'question'], found: ['reading', 'writing', 'question'], question: ['reading', 'found', 'writing'], marked: ['reading', 'question'] }[lead] || [];
     const an = A.annotations.find((a) => a.note && a.workId.includes('moby') && a.quote?.length > 40); store.set('morning', { past: [], page: { day, lead, side, ...(lead === 'marked' && an ? { marked: [{ id: an.id, work: an.workId, seen: true }] } : {}), order: [...turn, ...all.filter((k) => !turn.includes(k))] } });
-  } else store.set('morning', null);
+  }
   store.set('month.wrote', null); go('#settings'); await new Promise((r) => setTimeout(r, 120)); go('#morning');
 };
 export default async ({ page, shot, place, theme, light, base }) => {
