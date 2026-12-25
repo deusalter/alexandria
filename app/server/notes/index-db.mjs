@@ -266,7 +266,6 @@ export async function openNoteIndex(archiveDir) {
     watchDirty: false,
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
-    recentInAppPaths: new Map(),
     lookup: null,
   };
   dbCache.set(key, entry);
@@ -289,82 +288,36 @@ export function getCachedLookup(archiveDir, db) {
   }
   return buildLookupFromDb(db);
 }
-export function markInAppPath(archiveDir, relPath) {
-  const entry = dbCache.get(path.resolve(archiveDir));
-  if (!entry || !relPath) return;
-  const now = Date.now();
-  const norm = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-  entry.recentInAppPaths.set(norm, now + 600);
-  const parent = path.posix.dirname(norm);
-  if (parent && parent !== '.') {
-    entry.recentInAppPaths.set(parent, now + 600);
-  }
-  if (entry.recentInAppPaths.size > 256) {
-    for (const [k, exp] of entry.recentInAppPaths) {
-      if (exp <= now) entry.recentInAppPaths.delete(k);
-    }
-  }
-}
 
-async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
+/**
+ * Whether the index holds these files as they are on the disk: then there is nothing to look for, as after each save in
+ * the app. Runs in the line of the writes, so no save is caught half done. What changes inside a folder is told under
+ * its own name; of the folder itself only its names are compared.
+ */
+async function isTakenIn(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
-  const now = Date.now();
-  const lookupStmt = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ? OR lower(path) = ? LIMIT 1');
+  const byPath = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const names = entry.db.prepare('SELECT name FROM files WHERE folder = ?');
+  const isFolder = entry.db.prepare('SELECT 1 FROM folders WHERE path = ?');
   for (const rel of pendingFiles) {
-    const keyLower = rel.toLowerCase();
-    const exp = entry.recentInAppPaths?.get(keyLower);
-    if (!exp || exp <= now) return false;
-    let absPath;
-    try {
-      absPath = safeResolve(root, rel);
-    } catch {
-      return false;
-    }
+    const row = byPath.get(rel);
     let st = null;
     try {
-      st = await fsp.lstat(absPath);
+      st = await fsp.lstat(safeResolve(root, rel));
     } catch (err) {
-      if (!err || err.code !== 'ENOENT') return false;
+      if (err?.code !== 'ENOENT') return false;
     }
     if (!st) {
-      // File removed on disk: self-echo only if already removed from index
-      const row = lookupStmt.get(rel, keyLower);
-      if (row) return false;
-      continue;
-    }
-    if (st.isDirectory()) {
-      // Parent directory mtime notification from atomicWriteFile on Windows: still check
-      // whether an external file appeared or changed inside this folder.
-      let dirEntries;
-      try {
-        dirEntries = await fsp.readdir(absPath, { withFileTypes: true });
-      } catch {
-        return false;
-      }
-      for (const ent of dirEntries) {
-        if (!ent.isFile()) continue;
+      if (row || isFolder.get(rel)) return false;
+    } else if (st.isDirectory()) {
+      if (rel && !isFolder.get(rel)) return false;
+      const known = new Set(names.all(rel).map((x) => x.name));
+      for (const ent of await fsp.readdir(safeResolve(root, rel), { withFileTypes: true })) {
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
-        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookupStmt.get(childRel, childRel.toLowerCase());
-        if (!childRow) return false;
-        let childSt;
-        try {
-          childSt = await fsp.lstat(path.join(absPath, ent.name));
-        } catch {
-          return false;
-        }
-        if (Math.round(childSt.mtimeMs) !== childRow.mtime_ms || childSt.size !== childRow.size) {
-          return false;
-        }
+        if (ent.isDirectory() ? !isFolder.get(rel ? `${rel}/${ent.name}` : ent.name) : ent.isFile() && !known.delete(ent.name)) return false;
       }
-      continue;
-    }
-    if (!st.isFile()) return false;
-    const row = lookupStmt.get(rel, keyLower);
-    if (!row) return false;
-    if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
-      return false;
-    }
+      if (known.size > 0) return false;
+    } else if (!row || Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) return false;
   }
   return true;
 }
@@ -417,9 +370,9 @@ function attachNotesWatcher(archiveDir, entry) {
       latest.pendingWatchUnknown = false;
 
       if (!pendingUnknown && pendingFiles.length > 0) {
-        isBatchSelfEcho(archiveDir, latest, pendingFiles)
-          .then((selfEcho) => {
-            if (!selfEcho) triggerWatcherSync(archiveDir, key, entry);
+        enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, pendingFiles))
+          .then((taken) => {
+            if (!taken) triggerWatcherSync(archiveDir, key, entry);
           })
           .catch(() => {
             triggerWatcherSync(archiveDir, key, entry);
@@ -1436,7 +1389,6 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
 
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
-  markInAppPath(archiveDir, relPath);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
   const st = await fsp.stat(absPath);
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
@@ -1496,8 +1448,6 @@ export async function applyMoveIndexUpdate(
   } = {}
 ) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of deletedPaths) markInAppPath(archiveDir, p);
-  for (const p of updatedPaths) markInAppPath(archiveDir, p);
 
   const root = notesRootDir(archiveDir);
   const uniqueUpdated = [...new Set(updatedPaths)];
@@ -1596,7 +1546,6 @@ export async function applyMoveIndexUpdate(
  */
 export async function removeIndexedPaths(archiveDir, relPaths) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of relPaths) markInAppPath(archiveDir, p);
   const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
   const leafKeys = new Set();
   for (const p of relPaths) {
