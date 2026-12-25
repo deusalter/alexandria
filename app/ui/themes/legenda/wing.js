@@ -66,11 +66,12 @@ export function wing(page) {
   const edge = page.querySelector('.nt-side > .fe'); if (!edge || edge.dataset.wing) return;
   const el = kit.h('div', { class: 'lg-wing', 'aria-hidden': 'true' }); edge.before(el); let was = '', size = '', soon = 0, lines = [], seen = '';
   const band = kit.shape('svg', { class: 'lg-ring' }); band.append(kit.shape('path', { fill: 'var(--lg-yolk)', stroke: 'var(--accent)', 'stroke-linejoin': 'round' }), kit.shape('path', { fill: 'none', stroke: 'var(--accent)', 'stroke-linecap': 'round' }));
-  // Which days you see changes as you move; where their lines stand was measured when they were drawn.
-  const round = () => { const on = lines.filter(([i]) => i.classList.contains('on')), key = on.length ? [on[0][1], on.at(-1)[1]] : null, is = String(key) + size; if (is === seen) return; seen = is; band.style.display = key ? '' : 'none'; if (key) ring(band, key, lines.at(-1)[1], kit.scale); };
+  // Which days you see changes as you move; where their lines stand is measured when these are made.
+  const measure = () => { lines = [...edge.querySelectorAll('i')].map((i) => [i, i.offsetTop]); };
+  const round = () => { if (lines.length && !lines[0][0].isConnected) measure(); const on = lines.filter(([i]) => i.classList.contains('on')), key = on.length ? [on[0][1], on.at(-1)[1]] : null, is = String(key) + size; if (is === seen) return; seen = is; band.style.display = key ? '' : 'none'; if (key) ring(band, key, lines.at(-1)[1], kit.scale); };
   const now = () => {
     if (!edge.isConnected) { watch.disconnect(); sized.disconnect(); moved.disconnect(); return; }
-    size = [kit.scale, edge.clientWidth, edge.clientHeight].join(); const key = size + [...edge.children].map((x) => (x.tagName === 'I' ? x.offsetTop + ':' + x.offsetWidth : x.textContent)).join(); lines = [...edge.querySelectorAll('i')].map((i) => [i, i.offsetTop]); if (key === was) { seen = ''; round(); return; }
+    size = [kit.scale, edge.clientWidth, edge.clientHeight].join(); const key = size + [...edge.children].map((x) => (x.tagName === 'I' ? x.offsetTop + ':' + x.offsetWidth : x.textContent)).join(); measure(); if (key === was) { seen = ''; round(); return; }
     was = key; draw(el, edge, kit.scale); if (lines.length) el.append(band); seen = ''; round(); edge.dataset.wing = '';
   };
   const again = () => { clearTimeout(soon); if (was && size === [kit.scale, edge.clientWidth, edge.clientHeight].join()) soon = setTimeout(now, 900); else soon = setTimeout(now); };

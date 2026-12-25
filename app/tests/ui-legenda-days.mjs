@@ -5,14 +5,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openStudio } from './helpers/studio.mjs';
 
-const t = await openStudio(), check = t.runner.check, a = await t.archive(), long = await t.archive(), one = await t.archive(), now = await t.archive(), half = await Promise.all([150, 185, 420].map(async (n) => ({ n, a: await t.archive() }))), five = await t.archive();
+const t = await openStudio(), check = t.runner.check, a = await t.archive(), long = await t.archive(), one = await t.archive(), now = await t.archive(), half = await Promise.all([150, 185, 420].map(async (n) => ({ n, a: await t.archive() }))), five = await t.archive(), late = await t.archive();
 const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
 // When, and how many letters: the longest is 1,600. No two are so near each other that one covers the next.
 const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-07-30', 1600], ['2025-05-02', 25], ['2024-11-14', 900]];
 for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters); for (let i = 0; i < 400; i++) day(long.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300); day(one.dir, '2025-03-03', 200);
 
 const back = (i) => new Date(Date.UTC(2025, 11, 20) - i * 864e5).toISOString().slice(0, 10); // the same end, and more or fewer days before it
-for (const { n, a } of half) for (let i = 0; i < n; i++) day(a.dir, back(i), 300 + (i * 37) % 60); for (let i = 0; i < 23; i++) day(five.dir, back(i * 5), i === 5 ? 1600 : 100);
+for (const { n, a } of half) for (let i = 0; i < n; i++) day(a.dir, back(i), 300 + (i * 37) % 60); for (let i = 0; i < 185; i++) day(late.dir, back(i), 300); for (let i = 0; i < 23; i++) day(five.dir, back(i * 5), i === 5 ? 1600 : 100);
 
 const open = async (from, { light = 'day', theme = 'legenda', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.nt-side .fe', { state: 'attached' }); await p.evaluate(() => document.fonts.ready); return p; };
 const wing = (p) => p.waitForSelector('.fe[data-wing] i', { state: 'attached' }).then(() => p.waitForSelector('.lg-wing canvas'));
@@ -59,6 +59,11 @@ await Promise.all([
   }),
   check('what you write makes the feather of today, and it is drawn anew when you rest', async () => {
     const p = await open(now); await wing(p); const before = (await look(p)).out; await p.locator('.today .db-write').first().fill('stone ice '.repeat(400)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n, before.length + 1); let out = []; for (let i = 0; i < 40 && !(out[0]?.far > .96); i++) { await p.waitForTimeout(200); ({ out } = await look(p)); } ok(out[0].far > .96, 'today is the longest: ' + out[0].far); ok(out[3].far < before[2].far - .1, 'the others are shorter beside it'); await p.context().close();
+  }),
+  check('when you scroll right after writing, the ring is at the days you see, though the wing is not drawn anew yet', async () => {
+    const p = await open(late); await wing(p); const old = await p.evaluate(() => { const set = setTimeout; window.setTimeout = (f, ms, ...x) => (ms === 900 ? 0 : set(f, ms, ...x)); window.line0 = document.querySelector('.fe i'); window.wing0 = document.querySelector('.lg-wing canvas'); return document.querySelectorAll('.fe i').length; }); // it never rests
+    await p.locator('.today .db-write').first().fill('stone ice '.repeat(30)); await p.waitForFunction((n) => !line0.isConnected && document.querySelectorAll('.fe i').length === n + 1, old); await p.evaluate(() => { const d = document.querySelector('.db'); d.scrollTop = d.scrollHeight; }); await p.waitForFunction(() => [...document.querySelectorAll('.fe i')].at(-1).classList.contains('on')); await p.evaluate(() => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go))));
+    const [same, away] = await p.evaluate(() => { const on = [...document.querySelectorAll('.fe i.on')].at(-1).getBoundingClientRect().top, b = document.querySelector('.lg-ring path').getBoundingClientRect(); return [document.querySelector('.lg-wing canvas') === wing0, Math.max(0, b.top - on, on - b.bottom)]; }); equal(same, true, 'not drawn anew'); ok(away < 2, `the ring is ${away} px from the last day you see`); await p.context().close();
   }),
   check('with one day there is none, and nothing of it stays in another theme or place', async () => {
     const q = await open(one); await q.waitForTimeout(500); equal(await q.locator('.lg-wing canvas').count(), 0); await q.context().close();
