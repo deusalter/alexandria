@@ -96,7 +96,7 @@ try {
     assert.deepEqual(await quoting('t-nowhere-1'), []);
     const headers = { 'X-Alexandria-Token': srv.token || '', 'Content-Type': 'application/json' }, res = await fetch(`http://127.0.0.1:${srv.port}/api/notes/file`, { method: 'POST', headers, body: JSON.stringify({ path: 'new.md', content: '> What is mended twice is loved\n' }) });
     assert.equal(res.ok, true);
-    assert.deepEqual((await quoting('t-sayings-1')).map((q) => q.notes.map((n) => n.path)), [['marks.md', 'sayings.md'], ['new.md']]);
+    assert.deepEqual((await quoting('t-sayings-1')).map((q) => q.notes.map((n) => n.path)), [['marks.md', 'sayings.md'], ['new.md'], ['far.md'], ['far.md']]);
   });
   await check('no note is changed by it', () => { for (const [name, text] of Object.entries(notes)) assert.equal(fs.readFileSync(path.join(dir, 'memory/notes', name), 'utf8'), text); });
   await check('a long note is read quickly', () => {
