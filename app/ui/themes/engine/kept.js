@@ -1,5 +1,6 @@
 // The index of your discoveries: at either end of a row its book is a wheel, cut into its chapters, each as wide as it is long and
 // ruled as far as you have read. The chapter the passage stands in is filled in the colour of who found it, and an arrow stands at it.
+import { on } from '../../js/bus.js';
 import * as kit from '../../js/theme-kit.js';
 import { wholeOf } from '../../js/mind/join.js';
 
@@ -21,6 +22,14 @@ export function round(ref) {
 
 /** How large a wheel is in a row of this height, or 0 where a small one stands; and how far its hole goes. */
 const large = (ix, high, u) => { const size = Math.min(140 * u, high - 12 * u); return ix.classList.contains('few') && size >= 96 * u ? size : 0; }, inner = (size, u) => size / 2 - 21 * u;
+let ink = {}, prints = new Map(); // of this light and this size of the window
+/** The picture of a small wheel. Two passages of one chapter have the same. */
+function print(rim, lines, here, agent, size, u) {
+  const key = [agent, here, lines].join(); if (prints.has(key)) return prints.get(key);
+  const el = document.createElement('canvas'), sharp = window.devicePixelRatio || 1, pen = el.getContext('2d'); el.width = el.height = Math.ceil(size * sharp); pen.scale(sharp, sharp);
+  const disc = new Path2D(rim); pen.fillStyle = ink.leaf; pen.fill(disc); pen.strokeStyle = ink.ink; pen.globalAlpha = .75; pen.lineWidth = .5 * u; pen.stroke(new Path2D(lines)); pen.globalAlpha = 1;
+  if (here) { pen.fillStyle = ink[agent] || ink.accent; pen.fill(new Path2D(here), 'evenodd'); } pen.lineWidth = .9 * u; pen.stroke(disc); prints.set(key, el.toDataURL()); return prints.get(key);
+}
 /** size: across, in pixels; u: one pixel, scaled. Small ones have no teeth and no ruling. */
 function wheel({ cuts, at, read }, size, u, agent) {
   const c = size / 2, small = size < 60 * u, R = c - u, root = small ? R : R - 4 * u, out = small ? R : root - 3 * u, inn = small ? R * .55 : inner(size, u), D = (p) => p * TAU - TAU / 4;
@@ -37,18 +46,15 @@ function wheel({ cuts, at, read }, size, u, agent) {
     here = piece(inn, out, mid - wide / 2, mid + wide / 2) + (small ? '' : `M${pt(tip, mid)}L${pt(base, mid - side)}L${pt(base, mid + side)}Z`);
   }
   const data = { agent, cuts: cuts.length, from: at < 0 ? null : f(cuts[at][0] * 360), to: at < 0 ? null : f(cuts[at][1] * 360), read: f(read) }, dress = (el) => { for (const k in data) if (data[k] != null) el.dataset[k] = data[k]; el.setAttribute('aria-hidden', 'true'); return el; };
-  if (small) { // a picture, not a drawing: there may be forty of them in sight
-    const el = dress(kit.h('canvas', { class: 'pe-book small', style: { width: size + 'px', height: size + 'px' } })), sharp = window.devicePixelRatio || 1, pen = el.getContext('2d'), css = getComputedStyle(document.documentElement), ink = (name) => css.getPropertyValue(name).trim();
-    el.width = el.height = Math.ceil(size * sharp); pen.scale(sharp, sharp); const disc = new Path2D(rim); pen.fillStyle = ink('--leaf'); pen.fill(disc); pen.strokeStyle = ink('--ink'); pen.globalAlpha = .75; pen.lineWidth = .5 * u; pen.stroke(new Path2D(lines + ring(inn)));
-    pen.globalAlpha = 1; if (here) { pen.fillStyle = ink('--p-' + agent) || ink('--accent'); pen.fill(new Path2D(here), 'evenodd'); } pen.lineWidth = .9 * u; pen.stroke(disc); return el;
-  }
+  if (small) return dress(kit.h('img', { class: 'pe-book small', alt: '', src: print(rim, lines + ring(inn), here, agent, size, u), style: { width: size + 'px', height: size + 'px' } })); // a picture, not a drawing: there may be hundreds of them
   const el = document.createElementNS(NS, 'svg'); for (const [k, v] of [['class', 'pe-book'], ['width', f(size)], ['height', f(size)]]) el.setAttribute(k, v);
   el.innerHTML = `<path class="k-disc" d="${rim}"/><path class="k-hair" d="${ruled}"/><path class="k-ln" d="${lines + ring(out) + ring(inn)}"/><path class="k-here" fill-rule="evenodd" d="${here}"/>`; dress(el);
   return el;
 }
 
 export function kept(main) {
-  const drawn = new Map(), beside = kit.h('div', { class: 'pe-beside', 'aria-hidden': 'true' }); let ix = null, now = '', big = false;
+  const drawn = new Map(), beside = kit.h('div', { class: 'pe-beside', 'aria-hidden': 'true' }); let ix = null, list = null, now = '', big = false; // list: the one the wheels were last drawn for, also while another theme is worn
+  const placed = new Map(), tops = new Set(); // id → where its row stands, for the small ones that are on the page
   const root = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
   const here = () => main.isConnected && document.documentElement.dataset.theme === 'engine' && kit.state.route.surface === 'discovery' && INDEX.test(kit.state.route.arg || '');
   /** The wheel of one side of a row: drawn once. */
@@ -56,21 +62,30 @@ export function kept(main) {
     const key = id + '\n' + side; if (!drawn.has(key)) { const d = kit.A.discoveries.find((x) => x.id === id), r = d && round(d.nodes[side]?.ref); drawn.set(key, r ? wheel(r, size, k, d.agent) : null); }
     return drawn.get(key);
   };
+  /** While you scroll the wheels are drawn between two pictures: a row comes long before it is in sight. */
+  let idle = 0; const soon = () => { if (!here()) return list?.isConnected ? undefined : stop(); if (!ix?.isConnected || !beside.firstChild) return look(); idle ||= window.requestIdleCallback(() => { idle = 0; look(); }, { timeout: 120 }); };
   function look() {
     if (!here()) return stop();
     const is = main.querySelector('.ix'), rows = is ? [...is.querySelectorAll('.ix-body > .ix-row')] : []; if (!rows.length) { beside.replaceChildren(); return; }
-    const k = kit.scale * root, high = parseFloat(rows[0].style.height), size = large(is, high, k), key = [high, k, is.className, innerWidth, window.devicePixelRatio, kit.state.light].join(), other = is !== ix || key !== now;
-    if (other) { drawn.clear(); beside.replaceChildren(); ix = is; now = key; is.querySelector('.ix-view').append(beside); }
+    const k = kit.scale * root, high = parseFloat(rows[0].style.height), size = large(is, high, k), key = [high, k, is.className, innerWidth, window.devicePixelRatio, kit.state.light, rows[0].parentElement.style.height].join(), other = is !== ix || key !== now;
+    if (other) { drawn.clear(); prints = new Map(); const css = getComputedStyle(document.documentElement); ink = Object.fromEntries(['leaf', 'ink', 'accent', 'p-claude', 'p-codex', 'p-antigravity'].map((x) => [x.replace('p-', ''), css.getPropertyValue('--' + x).trim()])); placed.clear(); tops.clear(); beside.replaceChildren(); ix = list = is; now = key; is.querySelector('.ix-view').append(beside); }
     // Large ones hold the names of their books, where all of them have room in one.
     const bare = size ? rows.filter((r) => !r.querySelector('.pe-book')) : [], names = bare.flatMap((r) => [...r.querySelectorAll('.ix-book')]);
     if (!size) big = false; else if (other) { for (const n of names) n.classList.add('in-wheel'); big = names.every((n) => { const t = document.createRange(); t.selectNodeContents(n); const b = t.getBoundingClientRect(); return Math.hypot(b.width, b.height) <= 2 * inner(size, k) - 14 * k; }); }
-    if (big) { names.forEach((name, i) => { const it = of(bare[i >> 1].dataset.id, i % 2, size, k); name.classList.toggle('in-wheel', !!it); if (it) name.append(it); }); beside.replaceChildren(); return; }
+    if (big) { names.forEach((name, i) => { const it = of(bare[i >> 1].dataset.id, i % 2, size, k); name.classList.toggle('in-wheel', !!it); if (it) name.append(it); }); return; }
     for (const n of names) n.classList.remove('in-wheel');
-    // Else a small one stands at the edge, beside each name. Those that are there stay where they are while the list scrolls.
-    const stay = new Set(); for (const row of rows) for (const side of [0, 1]) { const it = of(row.dataset.id, side, 26 * k, k); if (!it) continue; stay.add(it); const top = parseFloat(row.style.top) + high / 2 - 13 * k + 'px'; if (it.style.top !== top) it.style.top = top; if (!it.isConnected) { it.dataset.id = row.dataset.id; it.classList.toggle('far', !!side); beside.append(it); } }
-    for (const it of [...beside.children]) if (!stay.has(it)) it.remove();
+    // Else a small one stands at the edge, beside each name. It lies in the page that scrolls, so it goes along by itself: only a row that
+    // was never in sight has something done for it. When what you look for puts another row in its place, all are laid anew.
+    let fresh = rows.filter((r) => placed.get(r.dataset.id) !== r.style.top); if (!fresh.length) return;
+    if (fresh.some((r) => placed.has(r.dataset.id) || tops.has(r.style.top))) { placed.clear(); tops.clear(); beside.replaceChildren(); fresh = rows; }
+    const some = []; for (const row of fresh) { placed.set(row.dataset.id, row.style.top); tops.add(row.style.top); for (const side of [0, 1]) { const it = of(row.dataset.id, side, 26 * k, k); if (it) { it.style.top = parseFloat(row.style.top) + high / 2 - 13 * k + 'px'; it.dataset.id = row.dataset.id; it.classList.toggle('far', !!side); some.push(it); } } }
+    beside.append(...some);
+    // Those that are far away go: hundreds of them would be asked at every step of a scroll whether they are in sight.
+    if (beside.childElementCount > 160) { const mid = parseFloat(rows[rows.length >> 1].style.top); for (const it of [...beside.children]) if (Math.abs(parseFloat(it.style.top) - mid) > 30 * high) { const top = placed.get(it.dataset.id); placed.delete(it.dataset.id); tops.delete(top); it.remove(); } }
   }
-  const watch = new MutationObserver(look), stop = () => { watch.disconnect(); beside.remove(); if (going === stop) going = null; };
+  const watch = new MutationObserver(soon), stop = () => { watch.disconnect(); unthemed(); window.cancelIdleCallback(idle); beside.remove(); if (going === stop) going = null; };
+  // While you type in Find the page itself waits with another theme: the wheels go at once, and come back with this one.
+  const unthemed = on('theme', () => setTimeout(() => { if (here()) return look(); if (going !== stop) return; beside.remove(); for (const x of main.querySelectorAll('.pe-book')) { x.parentElement.classList.remove('in-wheel'); x.remove(); } ix = null; }));
   going?.(); going = stop; watch.observe(main, { childList: true, subtree: true }); look();
 }
 let going = null; // the one that looks after the page

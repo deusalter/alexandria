@@ -50,10 +50,16 @@ try {
   });
   await runner.check('in a long list each row in sight has its two, small, also after scrolling, and none twice', async () => {
     await open('new'); same(await clear(), [], 'new');
-    for (const top of [0, 900, 2400, 0]) { await page.evaluate((y) => { document.querySelector('.ix-view').scrollTop = y; }, top); await page.evaluate(() => new Promise((go) => requestAnimationFrame(() => requestAnimationFrame(go)))); const w = await wheels(); must(Object.keys(w).length > 8, 'rows'); for (const [id, [l, r]] of Object.entries(w)) { must(l.length === 1 && r.length === 1 && l[0].small, `${id} at ${top}`); same(l[0].from, ['0', '36', '144', '288'][id.slice(2) % 4], id); } }
+    for (const top of [0, 900, 2400, 0]) { await page.evaluate((y) => { document.querySelector('.ix-view').scrollTop = y; }, top); await page.evaluate(() => new Promise((go) => setTimeout(go, 250))); const w = await wheels(); must(Object.keys(w).length > 8, 'rows'); for (const [id, [l, r]] of Object.entries(w)) { must(l.length === 1 && r.length === 1 && l[0].small, `${id} at ${top}`); same(l[0].from, ['0', '36', '144', '288'][id.slice(2) % 4], id); } }
+  });
+  await runner.check('what you look for has its own wheels at its rows, and nothing is drawn again for rows that were in sight', async () => {
+    await page.locator('.ix-find').fill('Thought 3'); await page.waitForFunction(() => document.querySelectorAll('.ix-row').length < 12); await page.waitForTimeout(300); same(await clear(), [], 'found'); const n = await page.locator('.ix-row').count(); same(await page.locator('.pe-book').count(), 2 * n, 'wheels');
+    await page.locator('.ix-find').fill(''); await page.waitForFunction(() => document.querySelectorAll('.ix-row').length > 12); await page.waitForTimeout(300); same(await clear(), [], 'all again');
+    const drawn = () => page.evaluate(() => window.canvases ??= (() => { const make = document.createElement.bind(document); let n = 0; document.createElement = (t, ...x) => { if (t === 'canvas' || t === 'img') n++; return make(t, ...x); }; return () => n; })()).then(() => page.evaluate(() => canvases()));
+    const go = async () => { for (const top of [0, 1200, 2400, 1200, 0]) { await page.evaluate((y) => { document.querySelector('.ix-view').scrollTop = y; }, top); await page.waitForTimeout(200); } }; await go(); const was = await drawn(); await go(); same(await drawn(), was, 'pictures made');
   });
   await runner.check('they go with the theme and with the page', async () => {
-    await page.evaluate(() => AX.userSetTheme('mordant')); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.ix-row')); same(await page.locator('.pe-book').count(), 0, 'in another theme');
+    await page.evaluate(() => AX.userSetTheme('mordant')); await page.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.ix-row') && !document.querySelector('.pe-book'), null, { timeout: 5000 });
     await page.evaluate(() => { document.querySelector('.ix-view').scrollTop = 500; }); await page.waitForTimeout(150); same(await page.locator('.pe-book').count(), 0, 'after scrolling there');
     await page.evaluate(() => AX.userSetTheme('engine')); await page.waitForSelector('.pe-book'); await page.evaluate(() => AX.go('#library')); await page.waitForSelector('.st-book'); await page.evaluate(() => AX.go('#discovery/kept')); await page.waitForSelector('.pe-book'); same(await page.locator('.pe-book').count(), 3, 'when you come back');
   });
