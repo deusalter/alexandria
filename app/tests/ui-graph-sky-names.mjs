@@ -87,6 +87,28 @@ try {
     must(Math.hypot(bx - x, by - y) < 2, `it was at ${[x, y].map(Math.round)} and is at ${[bx, by].map(Math.round)}`);
   });
 
+  await runner.check('all of the sky, and what a tie leads to, leave it there too', async () => {
+    const [i, [x, y]] = await page.evaluate(() =>
+      Array.from({ length: 200 }, (_, i) => [i, window.graph.at(i)])
+        .filter(s => s[1])
+        .sort((a, b) => b[1][0] - a[1][0])[0],
+    );
+    const card = 1280 - x + 60,
+      at = () => page.evaluate(i => window.graph.at(i), i);
+    await page.mouse.click(x, y);
+    await control('room', { right: card, bottom: 64 });
+    await control('whole');
+    const [now] = await at();
+    must(now < 1280 - card, `with all of the sky it is at ${Math.round(now)}, and the card begins at ${Math.round(1280 - card)}`);
+    const tie = await page.evaluate(i => window.ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }).edges.findIndex(e => e.source === i || e.target === i), i);
+    must(tie >= 0, 'nothing is tied to it');
+    await control('link', { id: tie });
+    await control('clear', { back: true });
+    await control('room', { right: 0, bottom: 64 });
+    const [bx, by] = await at();
+    must(Math.hypot(bx - x, by - y) < 2, `it was at ${[x, y].map(Math.round)} and is at ${[bx, by].map(Math.round)}`);
+  });
+
   await runner.check('a note under the pointer stays there while you come nearer', async () => {
     // It starts within a few pixels of the pointer, and what is near is drawn apart. No star of a book is beside it.
     await control('nearer');

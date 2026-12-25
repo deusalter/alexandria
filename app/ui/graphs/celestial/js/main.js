@@ -4157,6 +4157,7 @@ function frame(now, dt, wind) {
   updateFocus(dt);
   basis();
   projectAll();
+  if (afterwards && !cam.fly) { const free = afterwards; afterwards = null; freed(free); }
   render();
   drawOverlay();
   mine.frame(dt, wind);
@@ -4187,6 +4188,7 @@ function isBusy() {
   if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
   if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
   if (Math.abs(lastScopeT - cam.scope) > 1e-3) return true;
+  if (HOSTED && (afterwards || Math.abs(st.hostOff[0] - lastOffT0) > 0.2 || Math.abs(st.hostOff[1] - lastOffT1) > 0.2)) return true;
   if (Math.abs(lastOffT0 - cam.off[0]) > 0.2 || Math.abs(lastOffT1 - cam.off[1]) > 0.2) return true;
   if (Math.abs(lastFT - st.focusOn) > 0.003 || Math.abs(lastFcT - st.focusClusterOn) > 0.003) return true;
   if (focusDirty || hoverCand !== st.hover || labelsFading) return true;
@@ -4273,10 +4275,10 @@ function bringPoints(pts, free, around = 0.25) {
   turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
 }
 // What you have chosen does not stay under the card that tells of it: the sky moves aside, and back when you let go of it.
-let aside = null;
+let aside = null, afterwards = null;   // afterwards: while the view still travels, this waits
 function freed(free) {
   hostFree = free;
-  const at = (st.link >= 0 ? [sky.src[st.link], sky.dst[st.link]] : [st.sel]).filter((i) => i >= 0 && sth[i] < thetaMax() - 0.05); if (cam.fly || !at.length) return;
+  const at = (st.link >= 0 ? [sky.src[st.link], sky.dst[st.link]] : [st.sel]).filter((i) => i >= 0 && sth[i] < thetaMax() - 0.05); if (cam.fly) { afterwards = free; return; } if (!at.length) return;
   const [ox, oy] = st.hostOff, room = 46, xs = at.map((i) => sx[i] - cam.off[0] + ox), ys = at.map((i) => sy[i] + cam.off[1] - oy);
   const by = (vs, from, to) => (Math.min(...vs) < from ? from - Math.min(...vs) : Math.max(...vs) > to ? to - Math.max(...vs) : 0);
   if (xs.some((x) => x < 0 || x > W) || ys.some((y) => y < 0 || y > H)) return;   // you have moved it out of sight yourself
@@ -4292,7 +4294,7 @@ const joinApp = () => mine.join({
   light: (set) => { st.lit = set; setFocus(-1); },
   bring: (list, free) => bringPoints(list.map((i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]), free, sky.rho[comm[list[0]]]),
   at(i) { if (i < 0 || i >= n || !epochVis(i)) return null; basis(); const p = project(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], {}); return p.th < thetaMax() - 0.05 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H ? [p.x, p.y] : null; },
-  view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: cam.off.slice() }; },
+  view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: (aside && aside.to === st.hostOff ? aside.from : st.hostOff).slice() }; },
   giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
   move(dx, dy) { cam.fly = null; cam.anchor = null; basis(); const cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1]; pin(unproject(cx, cy), cx - dx * W, cy - dy * H); },
   zoom: (times) => zoomBy(Math.log(times)),
