@@ -3,13 +3,16 @@
 import assert from 'node:assert/strict';
 import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation, flushArchiveWatchChanges, notifyArchiveChanged } from '../server/archive.mjs';
 import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { broadcastArchiveChange } from '../server/events.mjs';
+import { answerFor } from '../server/writers.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
 let failed = 0;
@@ -310,7 +313,7 @@ async function run() {
     // 3d. Long-running scoped mutation (e.g. /api/summon) must not silence unrelated SSE events
     await check('unrelated disk edits still stream on /api/events while a long-running summon mutation is open', async () => {
       const startIdx = sse1.events.length;
-      beginArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
+      beginArchiveMutation(tmpArchive, ['summons']);
       try {
         await atomicWriteFile(
           path.join(tmpArchive, 'memory', 'notes', 'Research', 'DuringSummon.md'),
@@ -325,6 +328,133 @@ async function run() {
       } finally {
         await endArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
       }
+    });
+
+    // 3e. A window skips what bears its own name, so nobody else's change may bear it: the window would never show it.
+    const halfSent = async (method, pathname, name, body) => { // the rest of what the window sends is still on its way
+      let answered;
+      const done = new Promise((resolve, reject) => { answered = { resolve, reject }; });
+      const sending = http.request(`${base}${pathname}`, {
+        method,
+        headers: { ...authHeaders, 'Content-Type': 'application/json', 'Content-Length': body.length, ...(name && { 'X-Alexandria-Client': name }) },
+      }, (res) => {
+        let text = '';
+        res.on('data', (part) => { text += part; });
+        res.on('end', () => answered.resolve({ status: res.statusCode, text }));
+      });
+      sending.on('error', answered.reject);
+      const index = getActiveArchiveIndex(tmpArchive);
+      const open = () => index._pendingFullMutations + [...index._pendingMutationScopes.values()].reduce((sum, n) => sum + n, 0);
+      const before = open();
+      sending.write(body.slice(0, 5));
+      for (let i = 0; open() === before; i++) {
+        assert.ok(i < 500, 'the window should be sending');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return () => { sending.end(body.slice(5)); return done; };
+    };
+    await check('what others change while a window is saving does not bear the name of that window', async () => {
+      const metaPath = path.join(bookDir, 'meta.json');
+      const theRest = await halfSent('PUT', '/api/state', 'win-saving', JSON.stringify({ key: 'library.order', value: 'title' }));
+      const told = async (from) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'), 15_000, from)).data.clientId;
+      let status;
+      try {
+        const patch = (title, name) => fetch(`${base}/api/works/w-sea`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(name && { 'X-Alexandria-Client': name }) }, body: JSON.stringify({ title }),
+        });
+        let from = sse1.events.length;
+        assert.equal((await patch('Sea Ledger, a Second Book')).status, 200);
+        assert.equal(await told(from), undefined, 'changed by a script');
+        from = sse1.events.length;
+        assert.equal((await patch('Sea Ledger, a Third Book', 'win-other')).status, 200);
+        assert.equal(await told(from), 'win-other', 'changed in another window');
+        from = sse1.events.length;
+        await atomicWriteJson(metaPath, { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), title: 'Sea Ledger, a Fourth Book' });
+        await notifyArchiveChanged(tmpArchive, ['books']);
+        assert.equal(await told(from), undefined, 'changed by the server itself, as when a book you added has been read');
+      } finally {
+        ({ status } = await theRest());
+      }
+      assert.equal(status, 200);
+    });
+
+    await check('what no table holds is told of too, with its kind: once for each change, and by the name of the window that wrote it', async () => {
+      const files = {
+        'privacy/exclusions.json': ['rules', ''], 'discoveries/d-700.json': ['discovery', 'd-700'], 'errands/e-700.json': ['errand', 'e-700'],
+        'compositions/c-700.json': ['composition', 'c-700'], 'mornings/2026-05-01.json': ['morning', '2026-05-01'], 'templates/note/Plan.md': ['template', ''],
+        'scholar/sources/s-700.json': ['research', ''], 'scholar/projects/p-700/notes/rn-700.md': ['research', ''],
+      };
+      const of = (rel) => (e) => e.event === 'change' && e.data.changes.some((c) => c.relPath === rel);
+      const write = async (rel, words) => { const file = path.join(tmpArchive, ...rel.split('/')); await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, words); };
+      const start = sse1.events.length;
+      await Promise.all(Object.keys(files).map((rel) => write(rel, '{}')));
+      for (const [rel, [kind, id]] of Object.entries(files)) {
+        const { data } = await sse1.waitFor(of(rel), 10_000, start);
+        const said = data.changes.find((c) => c.relPath === rel);
+        assert.deepEqual([said.kind, said.id, said.action, data.clientId], [kind, id, 'updated', undefined], rel);
+      }
+      await fs.rm(path.join(tmpArchive, 'errands', 'e-700.json'));
+      await sse1.waitFor((e) => of('errands/e-700.json')(e) && e.data.changes.some((c) => c.kind === 'errand' && c.action === 'removed'), 10_000, start);
+      // Written in a window: that one knows.
+      const from = sse1.events.length;
+      const res = await fetch(`${base}/api/privacy/exclusions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Alexandria-Client': 'win-rules' }, body: JSON.stringify({ ref: 'w-sea' }) });
+      assert.equal(res.status, 200);
+      const { data } = await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'rules'), 10_000, from);
+      assert.equal(data.clientId, 'win-rules');
+      await fetch(`${base}/api/privacy/exclusions?ref=w-sea`, { method: 'DELETE' });
+    });
+
+    await check('what the app told of itself, as the steps of an errand, is not told again when its file is found', async () => {
+      const file = (id) => path.join(tmpArchive, 'errands', `${id}.json`);
+      const from = sse1.events.length;
+      for (const step of [1, 2]) {
+        await fs.writeFile(file('e-710'), JSON.stringify({ step }));
+        broadcastArchiveChange(tmpArchive, [{ kind: 'errand', action: 'change', id: 'e-710' }]);
+      }
+      await flushArchiveWatchChanges(tmpArchive);
+      await fs.writeFile(file('e-711'), '{}'); // this one nobody has told of
+      const said = (id) => (e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'errand' && c.id === id);
+      await sse1.waitFor(said('e-711'), 10_000, from);
+      assert.equal(sse1.events.slice(from).filter(said('e-710')).length, 2);
+      await fs.writeFile(file('e-710'), '{"step":"by hand"}');
+      await sse1.waitFor((e) => said('e-710')(e) && e.data.changes.some((c) => c.relPath === 'errands/e-710.json'), 10_000, from);
+    });
+
+    await check('what somebody else writes at the same moment does not bear the name of a window, in whatever folder', async () => {
+      const toldOf = async (id, start) => (await sse1.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === id), 5_000, start)).data.clientId;
+      let start = sse1.events.length;
+      const manuscript = (title, name) => halfSent('POST', '/api/manuscripts', name, JSON.stringify({ title }));
+      const two = [await manuscript('Made in This Window', 'win-one'), await manuscript('Made by a Script', null)];
+      const index = getActiveArchiveIndex(tmpArchive);
+      let look;
+      index._syncQueue = index._syncQueue.then(() => new Promise((resolve) => { look = resolve; })); // it looks once both have written
+      const made = [];
+      for (const theRest of two) made.push(JSON.parse((await theRest()).text).manuscript);
+      look();
+      assert.equal(await toldOf(made[1].id, start), undefined, 'made by a script, found together with what a window made');
+
+      const mark = (id) => nodeFs.appendFileSync(path.join(tmpArchive, 'notes', 'w-sea.jsonl'), `${JSON.stringify({ id, work: 'w-sea', text: 't-sea-1', kind: 'mark', made: '2026-12-22' })}\n`);
+      for (const [pathname, name] of [['/api/agent-memory/read', 'win-reading'], ['/api/conversations/nobody/turns', 'win-asking']]) {
+        const theRest = await halfSent('POST', pathname, name, '{"agent":"nobody"}');
+        start = sse1.events.length;
+        mark(`a-${name}`);
+        assert.equal(await toldOf(`a-${name}`, start), undefined, 'written by another program while an agent is at work');
+        await theRest();
+      }
+      const wide = await halfSent('POST', '/api/privacy/preview', 'win-anywhere', '{"agent":"nobody"}'); // where it writes is not known
+      start = sse1.events.length;
+      mark('a-meanwhile');
+      await wide();
+      assert.equal(await toldOf('a-meanwhile', start), undefined, 'written by another program while a window waited for its answer');
+
+      start = sse1.events.length;
+      const metaPath = path.join(bookDir, 'meta.json');
+      const titled = async (title) => atomicWriteJson(metaPath, { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), title });
+      await answerFor('win-one', () => titled('Sea Ledger, a Fifth Book'), async () => {
+        await titled('Sea Ledger, a Sixth Book');
+        await notifyArchiveChanged(tmpArchive, ['books']);
+      });
+      assert.equal(await toldOf('w-sea', start), undefined, 'one file, written by a window and then by the server');
     });
 
     // 4. Last-Event-ID replays missed events across reconnects
@@ -377,6 +507,19 @@ async function run() {
     });
 
     // 4b. External files written into the same folder while live saves are running are never missed
+    await check('a file in a folder made since the start is told of again after a save replaced it, and so is a folder made anew', async () => {
+      const dir = path.join(tmpArchive, 'memory', 'notes', 'Tides'), file = path.join(dir, 'Ebb.md'), rel = 'Tides/Ebb.md';
+      const told = async (doing) => { const from = sse2.events.length; await doing(); await sse2.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.relPath === rel), 15_000, from); };
+      const settled = () => new Promise((r) => setTimeout(r, 400)); // whatever is still told of the last one
+      nodeFs.mkdirSync(dir); await told(() => nodeFs.writeFileSync(file, 'First.\n'));
+      for (const n of [1, 2]) {
+        await settled(); await told(() => atomicWriteFile(file, `Replaced ${n}.\n`));
+        await settled(); await told(() => nodeFs.writeFileSync(file, `Written into it ${n}.\n`));
+      }
+      await settled(); nodeFs.rmSync(dir, { recursive: true }); nodeFs.mkdirSync(dir); await told(() => nodeFs.writeFileSync(file, 'Anew.\n'));
+      await settled(); await told(() => atomicWriteFile(file, 'Anew, replaced.\n')); await settled(); await told(() => nodeFs.writeFileSync(file, 'Anew, written into.\n'));
+    });
+
     await check('external files written beside live saves are always indexed, and watcher errors recover', async () => {
       const yoursDir = path.join(tmpArchive, 'memory', 'yours');
       await fs.mkdir(yoursDir, { recursive: true });
@@ -559,15 +702,15 @@ async function run() {
       const watchers = [];
       let writeBeforeNextWatch = false;
       let writtenInGap = false;
-      // On Linux, Node watches a folder tree by calling fs.watch again for each folder: heed the outer call only.
+      // On Linux every folder has a watcher of its own (watch-tree.mjs): heed that of the outer one.
       nodeFs.watch = (...args) => {
-        if (args[1]?.recursive && writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
+        if (writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
           writeBeforeNextWatch = false;
           nodeFs.writeFileSync(path.join(gapNotes, 'InTheGap.md'), '# In the gap\n');
           writtenInGap = true;
         }
         const w = origWatch.apply(nodeFs, args);
-        if (args[1]?.recursive && path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
+        if (path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
         return w;
       };
       try {
@@ -587,6 +730,35 @@ async function run() {
         nodeFs.watch = origWatch;
         await flushAndCloseNoteIndex(gapArchive);
         await fs.rm(gapArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
+    // 4c. The first window after a start: nobody has listened yet when its page is made
+    await check('what is written while the first window after a start is still opening is told to it', async () => {
+      const freshArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-events-first-'));
+      let fresh = null;
+      let first = null;
+      try {
+        await ensureArchiveLayout(freshArchive);
+        fresh = await startServer({ archiveDir: freshArchive, port: 0, host: '127.0.0.1' });
+        const freshBase = `http://127.0.0.1:${fresh.port}`;
+        const headers = { 'X-Alexandria-Token': fresh.token };
+        const heardBy = async () => /"heard":"([^"]+)"/.exec(await (await rawFetch(`${freshBase}/api/corpus.js`, { headers })).text())?.[1];
+        const heard = await heardBy();
+        assert.ok(heard, 'the first page is not told where to begin');
+        await atomicWriteJson(path.join(freshArchive, 'books', 'w-early', 'meta.json'), { id: 'w-early', title: 'Early', author: 'Nobody' });
+        const deadline = Date.now() + 15_000; // until the server knows of it, so that listening comes surely after it
+        while ((await heardBy()) === heard) {
+          assert.ok(Date.now() < deadline, 'the server never heard of the change');
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        first = openSse(`${freshBase}/api/events?lastEventId=${encodeURIComponent(heard)}`, headers);
+        const told = await first.waitFor((e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'w-early'), 15_000);
+        assert.equal(told.data.clientId, undefined, 'it is told as somebody\'s own');
+      } finally {
+        if (first) first.close();
+        if (fresh) await fresh.close().catch(() => {});
+        await fs.rm(freshArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 

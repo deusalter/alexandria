@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { PARTS } from '../ui/graphs/composed.js';
+import { dayOf } from './manuscripts/days.mjs';
 import {
   safeResolve,
   ensureDir,
@@ -32,6 +33,9 @@ import {
   matchExclusion,
   recordOutbound,
 } from './memory/index.mjs';
+import { stateForAgents } from './graph-private.mjs';
+import { untilGone } from './http.mjs';
+import { morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -47,6 +51,8 @@ const SHELL_VERBS = new Set([
   'thread.follow',
   'page.fold',
   'desk.set',
+  'morning.compose',
+  'draft.aim',
   'graph.direct',
   'graph.compose',
   'graph.wear',
@@ -97,7 +103,7 @@ function enqueueSave(archiveDir, fn) {
 
 // ---------- CLI execution (delegated to the single isolated launcher in agents/cli.mjs) ----------
 
-async function runCliAgent({ agent, bin, prompt, typed, archiveDir, signal, onProgress, useMcp = true }) {
+async function runCliAgent({ agent, bin, prompt, typed, archiveDir, outboundId, signal, onProgress, useMcp = true }) {
   let notifiedReceiving = false;
   const fullText = await streamAgentReply({
     agent,
@@ -105,6 +111,7 @@ async function runCliAgent({ agent, bin, prompt, typed, archiveDir, signal, onPr
     prompt,
     typed,
     archiveDir,
+    outboundId,
     signal,
     useMcp,
     timeoutMs: ARRANGE_TIMEOUT_MS,
@@ -301,6 +308,8 @@ const ARCHIVE_REF_VERBS = new Set([
   'page.fold',
   'library.group',
   'desk.set',
+  'morning.compose',
+  'draft.aim',
 ]);
 /** Verbs that are only offered to an agent when the page that asks says it can carry them out. */
 const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']);
@@ -311,6 +320,8 @@ const ARCHIVE_VERB_CLAUSES = {
   'page.fold': 'fold a chapter to key paragraphs',
   'library.group': 'group Library works by an idea',
   'desk.set': 'set reference material beside a chapter',
+  'morning.compose': 'compose the morning page',
+  'draft.aim': 'show a target for a manuscript',
   'graph.compose': 'paint the graph as they see fit',
 };
 
@@ -506,6 +517,7 @@ export function buildArrangePrompt({
   shellVocab = null,
   retryError = null,
   useMcp = false,
+  morning = null, // the brief of the morning page, when that is what is asked about
 }) {
   const canonicalAgent = canonicalizeAgent(agent, shellVocab || vocab) || 'claude';
   const persona = AGENT_PERSONAS[canonicalAgent] || AGENT_PERSONAS.claude;
@@ -534,9 +546,11 @@ export function buildArrangePrompt({
   const hasVerb = (v) => Boolean(supportedSet && supportedSet.has(v));
   const shellHints = [];
   if (hasVerb('desk.set')) shellHints.push('put notes/passages beside the open chapter -> desk.set');
+  if (hasVerb('draft.aim')) shellHints.push(`a target for a manuscript, a length by a day or words in a day -> draft.aim (today is ${dayOf(Date.now())})`);
   if (hasVerb('passages.gather')) shellHints.push('compare passages or contradicting notes side by side -> passages.gather');
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
+  if (hasVerb('morning.compose')) shellHints.push('what the morning page begins with and holds -> morning.compose');
   shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
@@ -586,6 +600,7 @@ export function buildArrangePrompt({
     }
   }
   sections.push(locationLines.join('\n'));
+  if (morning) sections.push(`--- The morning page (morning.compose) ---\n${morning}`);
 
   if (isGraphPlace) {
     const graphVocabBlock = [`--- Graph Vocabulary (${resolvedGraph}) ---`];
@@ -911,6 +926,7 @@ function sanitizeStateForPrivacy(state, exclusions, archiveMap) {
  * Streams SSE events: progress { stage, message }, then done { id, say, do, refused, scope, graph, agent, ms } or error { message }.
  */
 export async function handleArrange(req, res, archiveDir, body, opts = {}) {
+  const { signal } = untilGone(res);
   let payload = body;
   if (payload === undefined) {
     try {
@@ -940,7 +956,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const place = typeof payload.place === 'string' && payload.place.trim() ? payload.place.trim() : 'reader';
   const graph = typeof payload.graph === 'string' && payload.graph.trim() ? payload.graph.trim().toLowerCase() : null;
-  const state = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null;
+  // What stands on the morning page goes through the brief (morning.mjs), which knows what is kept from agents, and never into the prompt as it came.
+  const given = payload.state && typeof payload.state === 'object' && !Array.isArray(payload.state) ? payload.state : null, { morningPage = null, ...told } = given || {};
+  const state = given && told;
 
   const injectedRunner = typeof opts?.runner === 'function' ? opts.runner : customAgentRunner;
   let agentBin = null;
@@ -987,7 +1005,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const exclusions = await getExclusions(resolvedArchiveDir);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
-  const { cleanState, excludedRefs } = sanitizeStateForPrivacy(state, exclusions, archiveMap);
+  const page = await stateForAgents(resolvedArchiveDir, state);
+  const { cleanState, excludedRefs } = sanitizeStateForPrivacy(page.state, exclusions, archiveMap);
+  excludedRefs.push(...page.excluded);
 
   let promptState = cleanState;
   const clientAdvertisesArchiveVerbs = Array.isArray(cleanState?.supportedVerbs)
@@ -1003,6 +1023,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     }
   }
 
+  const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir, { standing: morningPage }) : null;
+
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
 
   const firstPrompt = buildArrangePrompt({
@@ -1011,6 +1033,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     place,
     graph,
     state: promptState,
+    morning: morning?.text,
     vocab: isGraphPlace ? graphVocab : shellVocab,
     shellVocab,
     retryError: null,
@@ -1045,7 +1068,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       text: promptState.archiveContext,
     });
   }
-  await recordOutbound(resolvedArchiveDir, {
+  if (morning) ledgerItems.push(...morning.items);
+  if (signal.aborted) return;
+  const sent = await recordOutbound(resolvedArchiveDir, {
     agent,
     purpose: 'arrange',
     place,
@@ -1067,32 +1092,21 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const startedAt = Date.now();
   let finished = false;
-  let aborted = false;
-  const abortController = new AbortController();
 
   const sendSse = (eventName, dataObj) => {
-    if (aborted || res.writableEnded) return;
+    if (signal.aborted || res.writableEnded) return;
     res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
   };
 
   const endSse = () => {
     finished = true;
-    res.off('close', onCloseClient);
-    if (!aborted && !res.writableEnded) {
+    if (!signal.aborted && !res.writableEnded) {
       res.end();
     }
   };
 
-  const onCloseClient = () => {
-    if (!finished) {
-      aborted = true;
-      abortController.abort();
-    }
-  };
-  res.on('close', onCloseClient);
-
   const onProgress = (stageOrObj, maybeMessage) => {
-    if (aborted || finished) return;
+    if (signal.aborted || finished) return;
     if (stageOrObj && typeof stageOrObj === 'object') {
       sendSse('progress', stageOrObj);
     } else if (typeof stageOrObj === 'string') {
@@ -1105,8 +1119,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   sendSse('progress', { stage: 'thinking', message: 'Thinking…' });
 
-  const executeAttempt = async (attempt, retryError) => {
-    const prompt = attempt === 1 && !retryError
+  const executeAttempt = async (attempt, retryError, otherPrompt = null) => {
+    const prompt = otherPrompt || (attempt === 1 && !retryError
       ? firstPrompt
       : buildArrangePrompt({
           agent,
@@ -1114,11 +1128,12 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           place,
           graph,
           state: promptState,
+          morning: morning?.text,
           vocab: isGraphPlace ? graphVocab : shellVocab,
           shellVocab,
           retryError,
           useMcp: useMcpForArrange,
-        });
+        }));
 
     if (injectedRunner) {
       const out = await injectedRunner({
@@ -1126,7 +1141,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         prompt,
         attempt,
         archiveDir: resolvedArchiveDir,
-        signal: abortController.signal,
+        signal,
         onProgress,
       });
       return typeof out === 'string' ? out : out == null ? '' : String(out);
@@ -1138,7 +1153,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       prompt,
       typed: rawRequest.trim(),
       archiveDir: resolvedArchiveDir,
-      signal: abortController.signal,
+      outboundId: attempt === 1 && !otherPrompt ? sent.id : null, // asked again, the first has left
+      signal,
       onProgress,
       useMcp: useMcpForArrange,
     });
@@ -1175,20 +1191,30 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           scope: activeScope,
           graph,
           agent,
-          state,
+          state: cleanState, // what it refuses names the groups there are, and goes back to the agent
           archiveIndex,
+          unread: await unreadIn(resolvedArchiveDir, allowedList),
+          beside: morning?.beside, // the words a question on the morning page is about
         })
       : { valid: [], refused: [] };
-    return {
+    const all = {
       valid: Array.isArray(validation?.valid) ? validation.valid : [],
       refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
     };
+    // A question on the morning page is held against its words a second time before anybody sees it.
+    for (const d of all.valid.filter((x) => x.verb === 'morning.compose' && x.params.question)) {
+      const wrong = await morning.look(d, (prompt) => executeAttempt(1, null, prompt));
+      if (!wrong) continue;
+      all.valid = all.valid.filter((x) => x !== d);
+      all.refused.push({ index: allowedList.findIndex((x) => x?.verb === d.verb), verb: d.verb, param: 'question', value: d.params.question.text, reason: `The question cannot be used: ${wrong}` });
+    }
+    return all;
   };
 
   try {
     let attempts = 1;
     let raw = await executeAttempt(1, null);
-    if (aborted) return;
+    if (signal.aborted) return;
 
     sendSse('progress', { stage: 'parsing', message: 'Checking arrangement…' });
     let extracted = extractJsonObject(raw);
@@ -1213,7 +1239,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
       attempts = 2;
       raw = await executeAttempt(2, retryFeedback);
-      if (aborted) return;
+      if (signal.aborted) return;
 
       sendSse('progress', { stage: 'parsing', message: 'Checking arrangement…' });
       extracted = extractJsonObject(raw);
@@ -1229,7 +1255,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       }
     }
 
-    if (aborted) return;
+    if (signal.aborted) return;
 
     const ms = Date.now() - startedAt;
 
@@ -1285,9 +1311,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     });
     endSse();
   } catch (err) {
-    if (aborted || err?.aborted) {
+    if (signal.aborted || err?.aborted) {
       finished = true;
-      res.off('close', onCloseClient);
       return;
     }
     sendSse('error', { message: err?.message || String(err) });

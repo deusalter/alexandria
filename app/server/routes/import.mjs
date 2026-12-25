@@ -4,7 +4,7 @@ import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../archive.mjs';
 import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
-import { getImportQueue } from '../import/queue.mjs';
+import { getImportQueue, placesOf } from '../import/queue.mjs';
 import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
 import {
   listWaitingHighlights,
@@ -22,6 +22,7 @@ import {
   dryRunCalibreLibrary,
   runCalibreImport,
   readCalibreBookCover,
+  readCalibreColours,
   findCalibreLibraryPath,
 } from '../import/calibre.mjs';
 
@@ -61,6 +62,9 @@ async function sendImageFile(res, filePath, httpError) {
   res.writeHead(200, headers);
   res.end(data);
 }
+
+/** What an import touched. The highlights that waited for a book say so themselves. */
+const changedBy = (result) => (result?.kind === 'highlights' ? ['notes'] : placesOf(result?.work));
 
 function parseCollectionsHeader(raw) {
   if (typeof raw !== 'string' || !raw.trim()) return [];
@@ -172,7 +176,8 @@ export const routes = [
       const onChange = (evt) => {
         if (evt.type === 'item') writeEvent('item', { item: evt.item });
         else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
-        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items });
+        else if (evt.type === 'snapshot') writeEvent('snapshot', { items: evt.items, away: evt.away });
+        else if (evt.type === 'away') writeEvent('away', { away: evt.away });
       };
       queue.on('change', onChange);
 
@@ -277,6 +282,14 @@ export const routes = [
       const folder = typeof body.folder === 'string' ? body.folder : body.path;
       const result = await dryRunCalibreLibrary(archiveDir, { folder });
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/calibre/colours',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const { folder, ids } = await readJsonBody(req);
+      sendJson(res, 200, await readCalibreColours(archiveDir, { folder, ids }));
     },
   },
   {
@@ -401,7 +414,7 @@ export const routes = [
             ...(collections ? { collections } : {}),
             allowOutsideArchive: false,
           });
-          await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
+          await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
           sendJson(res, 200, result);
           return;
         } catch (err) {
@@ -424,7 +437,7 @@ export const routes = [
         const result = await importBuffer(archiveDir, buf, filename, {
           ...(collections.length ? { collections } : {}),
         });
-        await notifyArchiveChanged(archiveDir, result && result.kind === 'highlights' ? ['notes'] : ['books']).catch(() => {});
+        await notifyArchiveChanged(archiveDir, changedBy(result)).catch(() => {});
         sendJson(res, 200, result);
       } catch (err) {
         const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;

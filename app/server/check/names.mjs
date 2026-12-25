@@ -22,7 +22,7 @@ const plain = (id) => {
   return words ? words[0].toUpperCase() + words.slice(1) : id;
 };
 
-async function read(file, inCloud) {
+async function readFile(file, inCloud) {
   const stat = await statOrNull(file);
   if (!stat || stat.size > MOST_BYTES || isOnlineOnly(stat, inCloud)) return { stat, text: '' };
   return { stat, text: await fs.readFile(file, 'utf8').catch(() => '') };
@@ -38,9 +38,13 @@ function firstWords(text) {
 }
 
 /** The name for a listed entry, with the day it is of when it has one (Settings writes that as dates are written
- *  there), or nothing when the file's own name says it best (your notes, say). */
-export async function nameFor(base, item, inCloud) {
-  const rel = item.target || item.file;
+ *  there), or nothing when the file's own name says it best (your notes, say). `was` has the words of what is gone. */
+export async function nameFor(base, item, inCloud, was = new Map()) {
+  const rel = item.known || item.target || item.file;
+  const read = async (file, cloud) => {
+    const own = was.get(path.relative(base, file).split(path.sep).join('/'));
+    return own === undefined ? readFile(file, cloud) : { stat: null, text: own };
+  };
   const parts = rel.split('/');
   const [top, id] = parts;
   const stem = path.posix.basename(rel).replace(/\.[^.]+$/, '');
@@ -51,8 +55,12 @@ export async function nameFor(base, item, inCloud) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
+  if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
-  if (top === 'books' && parts.length > 2) return (await titleOf(id)) || plain(id);
+  if (top === 'books' && parts.length > 1) {
+    const title = (await titleOf(id)) || plain(id);
+    return parts[2] === 'meta.json' && !item.whole ? `The details of ${title}` : title; // the book itself is still there
+  }
   if (top === 'memory' && parts[1] === 'agents' && parts.length > 3) return `What ${plain(parts[2])} keeps`;
   if (top === 'memory' && parts[1] === 'yours') {
     const day = /^\d{4}-\d{2}-\d{2}/.exec(stem)?.[0];
@@ -69,9 +77,10 @@ export async function nameFor(base, item, inCloud) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);
     const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(id);
     if (parts[2] === 'manuscript.json') return `The chapters of ${title}`;
-    const n = Number(/^\d+/.exec(stem)?.[0]);
+    const chapters = Array.isArray(meta?.chapters) ? meta.chapters : [];
+    const n = chapters.find((c) => c?.file === parts[2])?.n || Number(/^\d{1,3}(?!\d)/.exec(stem)?.[0]);   // more digits are a year or a date
     if (!n) return null;
-    const chapter = Array.isArray(meta?.chapters) ? meta.chapters.find((c) => c?.n === n)?.title : null;
+    const chapter = chapters.find((c) => c?.n === n)?.title;
     return chapter ? `${chapter}, in ${title}` : `Chapter ${n} of ${title}`;
   }
   return null;
