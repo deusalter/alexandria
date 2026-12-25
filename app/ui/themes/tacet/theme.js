@@ -12,6 +12,16 @@ function svg(tag, attrs, parent) {
 
 const drawn = []; // what is added to a place once it is there: each looks whether it is its own
 
+// The daybook: the days between two days that have something on them are rests. The room for them is there at once, and
+// silence.js draws them. Where the page does not go by date, as an agent may put it, there is no silence to show.
+const day = (iso) => Date.parse(iso + 'T00:00:00Z') / 864e5;
+drawn.push((main) => {
+  const rows = [...main.querySelectorAll('.nts.days .db:not(.marks) > .db-day')], steps = rows.slice(1).map((r, i) => day(r.dataset.date) - day(rows[i].dataset.date)), way = Math.sign(steps.find((s) => s) || 0);
+  if (!steps.every((s) => s === 0 || Math.sign(s) === way)) return;
+  const quiet = rows.filter((r, i) => Math.abs(steps[i]) > 1 && (r.dataset.silence = Math.abs(steps[i]) - 1));
+  if (quiet.length) import('./silence.js').then((m) => quiet.forEach((r) => m.silence(r)));
+});
+
 /** Where on the staff the years of an archive stand: its own years, in order, from the lowest line to the highest, so that
     every library has a line of its own. A manuscript is still being written, and stands above them all. */
 const yearOf = w => (String(w.id).startsWith('ms-') ? Infinity : Number.isFinite(w.year) ? w.year : null);
