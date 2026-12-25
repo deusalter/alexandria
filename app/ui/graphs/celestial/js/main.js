@@ -13,6 +13,8 @@ import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../..
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
+import { toSky, linesOf, LEAD } from './plate.js';
+import { plateOfFigures } from './engrave.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the constellations; your notes are the Milky Way (yours.js)
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
@@ -61,7 +63,12 @@ canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('T
 // ------------------------------------------------------------------------------------------ the sky
 await document.fonts.ready;
 await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
-const sky = buildSky(A, N, SEED);
+// It is laid out for this window (plate.js), and keeps that shape in any other.
+const PLATE = { w: window.innerWidth || 1280, h: window.innerHeight || 736 }; PLATE.us = Math.max(1, Math.min(1.44, Math.min(PLATE.w, PLATE.h) / 1000));
+const NAME_FACE = '"IM Fell English SC"', TRACK = 0.13, faceWide = new Map();
+/** How wide a name is, one point high. */
+function nameWide(text) { if (!faceWide.has(text)) { ctx.font = `100px ${NAME_FACE}`; faceWide.set(text, ctx.measureText(text).width / 100 + TRACK * ([...text].length - 1)); } return faceWide.get(text); }
+const sky = buildSky(A, N, SEED, { win: PLATE, measure: nameWide, foot: HOSTED ? { w: 352, h: 34 } : { w: 0, h: 0 }, river: () => (mine.count ? PLATE.h * (0.05 + 0.026 * Math.min(1, mine.count / 240)) : 0) });
 const { g, T, n, E, C, pos, comm } = sky;
 const curYr = new Date().getFullYear();
 const maxYr = Math.max(
@@ -90,7 +97,10 @@ const attrTex = dataTex(gl, gl.RGBA32F, gl.RGBA, gl.FLOAT, texW, texW, attrData)
 const focusData = new Uint8Array(texW * texW).fill(128);
 const focusTarget = new Float32Array(n).fill(128), focusShown = new Float32Array(n).fill(128);
 const focusTex = dataTex(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, texW, texW, focusData);
-const fieldTex = dataTex(gl, gl.R16F, gl.RED, gl.FLOAT, sky.fig.W, sky.fig.H, sky.fig.data, gl.LINEAR);
+const cutPlate = plateOfFigures(sky.fig.names, sky.fig.flips), fieldTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, fieldTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, cutPlate.canvas); gl.generateMipmap(gl.TEXTURE_2D);
+for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+cutPlate.canvas.width = 1;
 
 // programs
 const plain = await programs.ready();
@@ -104,10 +114,11 @@ async function wear(composition) {
 }
 /** Names that can be read on this sky, now and whenever it changes, and the other lines, which keep to its light. */
 function letter(parts) {
-  const sky = parts.sky, under = (from, to) => moments(sky, reduceMotion).flatMap((time) => spots(120, 1.2).filter(([x, y]) => Math.hypot(x, y) >= from && Math.hypot(x, y) < to).map(([x, y], k) => {
-     const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
-    return sky.value('colour', { x, y, time, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: +(k % 4 === 3) }); }));
-  const l = lettering(under(0, 0.88)), rim = lettering(under(0.89, 1.1)), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
+  const back = parts.sky, wide = PLATE.w / PLATE.h, corner = Math.hypot(wide, 1), per = sky.per / (PLATE.h / 2);
+  const under = (list) => moments(back, reduceMotion).flatMap((time) => list.map(([x, y], k) => {
+    const d = Math.hypot(x, y), th = d / per, s = Math.sin(th) / (d || 1);
+    return back.value('colour', { x, y, time, gx: -y * s, gy: -x * s, gz: Math.cos(th), edge: d / corner, outside: 0, starry: +(k % 4 === 3) }); }));
+  const all = spots(180, wide), l = lettering(under(all)), rim = lettering(under(all.filter(([x, y]) => Math.abs(x) > wide * 0.88 || Math.abs(y) > 0.84))), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
   const col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
   const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
   const ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(parts.ties, { strength, agent }, 0.8))));
@@ -167,26 +178,24 @@ const vC = edgeVAO(listE.filter((e) => sky.edgeFlags[e] & 1), stripE);   // the 
 const lineSegs = [];
 const eq = (ra, dec) => [Math.cos(dec) * Math.cos(ra), Math.cos(dec) * Math.sin(ra), Math.sin(dec)];
 function addArc(pts, style) { for (let i = 0; i + 1 < pts.length; i++) lineSegs.push(pts[i], pts[i + 1], style); }
-for (let d = -20; d <= 80; d += 10) {
-  const pts = []; for (let a = 0; a <= 360; a += 2.5) pts.push(eq(a * DEG, d * DEG));
-  addArc(pts, d === 0 ? [1.1, 1, 1, 0] : [0.7, 1, 0, 0]);
+const LEAN = 71 * DEG, NET_N = [-Math.sin(LEAN), 0, Math.cos(LEAN)], NET_S = [Math.cos(LEAN), 0, Math.sin(LEAN)], NET_W = [0, 1, 0];   // the pole, the way south from the middle, and the west
+/** A place of the net on the sphere: hours to the left as one sees them from below, as on the old charts. */
+const net = (ra, dec) => { const c = Math.cos(dec) * Math.cos(ra), t = Math.cos(dec) * Math.sin(ra), n_ = Math.sin(dec); return [0, 1, 2].map((q) => NET_S[q] * c + NET_W[q] * t + NET_N[q] * n_); };
+const netOf = (w) => { const c = w[0] * NET_S[0] + w[2] * NET_S[2], t = w[1], n_ = w[0] * NET_N[0] + w[2] * NET_N[2]; return [Math.atan2(t, c), Math.asin(Math.max(-1, Math.min(1, n_)))]; };
+for (let d = -55; d <= 85; d += 5) {
+  const main = d % 10 === 0, pts = []; for (let a = -84; a <= 84; a += 3) pts.push(net(a * DEG, d * DEG));
+  addArc(pts, main ? [d === 0 ? 1.3 : 0.8, 1, d === 0 ? 1 : 0, 0] : [0.55, 0.42, 0, 0]);
 }
-for (let h = 0; h < 24; h++) {
-  const top = h % 6 === 0 ? 90 : 80, pts = [];
-  for (let d = -27; d <= top; d += 2) pts.push(eq(h * 15 * DEG, Math.min(d, top) * DEG));
-  addArc(pts, [h % 6 === 0 ? 0.85 : 0.65, 1, 0, 0]);
+for (let a = -90; a <= 90; a += 5) {
+  const main = a % 15 === 0, pts = [], top = main ? 85 : 75; for (let d = -55; d <= top; d += 4) pts.push(net(a * DEG, Math.min(d, top) * DEG));
+  addArc(pts, main ? [0.8, 1, 0, 0] : [0.55, 0.42, 0, 0]);
 }
 {
-  const pts = []; for (let l = 0; l <= 360; l += 1.5) pts.push(eclToEq([Math.cos(l * DEG), Math.sin(l * DEG), 0]));
-  addArc(pts, [1.4, 1, 2, 0]);
-  const pts2 = []; for (let l = 0; l <= 360; l += 1.5) { const b = 0.55 * DEG; pts2.push(eclToEq([Math.cos(l * DEG) * Math.cos(b), Math.sin(l * DEG) * Math.cos(b), Math.sin(b)])); }
-  addArc(pts2, [0.7, 1, 2, 0]);
-  for (let l = 0; l < 360; l += 5) {              // the ladder between the two ecliptic lines
-    const a = eclToEq([Math.cos(l * DEG), Math.sin(l * DEG), 0]);
-    const bb = (l % 30 === 0 ? 1.3 : 0.55) * DEG;
-    const b = eclToEq([Math.cos(l * DEG) * Math.cos(bb), Math.sin(l * DEG) * Math.cos(bb), Math.sin(bb)]);
-    lineSegs.push(a, b, [l % 30 === 0 ? 1.0 : 0.7, 1, 3, 0]);
-  }
+  // the road of the sun, a golden band with its degrees, from the upper left to the lower right
+  const P0 = norm3([-0.93, 0.355, 0.115]), Q0 = norm3(cross3([0, 0, 1], P0)), R0 = cross3(P0, Q0);
+  const at = (l, b) => [0, 1, 2].map((q) => (R0[q] * Math.cos(l) + Q0[q] * Math.sin(l)) * Math.cos(b) + P0[q] * Math.sin(b)), HALF = 0.42 * DEG;
+  for (const side of [-1, 1]) { const pts = []; for (let l = -90; l <= 90; l += 2) pts.push(at(l * DEG, side * HALF)); addArc(pts, [0.9, 1, 2, 0]); }
+  for (let l = -90; l < 90; l += 2) { const long = l % 10 === 0; lineSegs.push(at(l * DEG, -HALF * (long ? 2.1 : 1)), at(l * DEG, HALF * (long ? 2.1 : 1)), [long ? 1 : 0.7, 1, 3, 0]); if ((l / 2) & 1) lineSegs.push(at(l * DEG, 0), at((l + 2) * DEG, 0), [2.6, 0.8, 3, 0]); }
 }
 const lineCount = lineSegs.length / 3;
 {
@@ -390,38 +399,27 @@ function cometPt(F, sx, sy) {
   return [F.H[0] * cs + tx * sn, F.H[1] * cs + ty * sn, F.H[2] * cs + tz * sn];
 }
 
-// order: an agent may turn each constellation's cap about the ecliptic pole (rigidly) to reorder the zodiac
-const basePos = pos.slice(), baseCentre = sky.centre.map((v) => v.slice()), baseE1 = sky.e1s.map((v) => v.slice()), baseE2 = sky.e2s.map((v) => v.slice());
+// order: an agent may lay the plate in another order: the largest first, or each beside the one it has most to do with.
+// Every constellation then goes to its new place as it is, with its stars; your notes and the net of the sky stay.
+const basePos = pos.slice(), firstStands = sky.centre.map((c, k) => [c.slice(), sky.e1s[k].slice(), sky.e2s[k].slice()]);
 const ECL_POLE = eclToEq([0, 0, 1]);
-const ordAng = new Float32Array(C), ordApplied = new Float32Array(C);
-let orderVersion = 0, orderMovedAt = -1;
-function rotAbout(k, a) { const c = Math.cos(a), s = Math.sin(a), t = 1 - c, [x, y, z] = k; return [t * x * x + c, t * x * y - s * z, t * x * z + s * y, t * x * y + s * z, t * y * y + c, t * y * z - s * x, t * x * z - s * y, t * y * z + s * x, t * z * z + c]; }
-const mv = (R, v) => [R[0] * v[0] + R[1] * v[1] + R[2] * v[2], R[3] * v[0] + R[4] * v[1] + R[5] * v[2], R[6] * v[0] + R[7] * v[1] + R[8] * v[2]];
-function orderTargets(by) {
-  const out = new Float32Array(C); if (!by) return out;
-  const lon = (c) => { const v = eqToEcl(baseCentre[c]); return Math.atan2(v[1], v[0]); };
-  const cs = [...Array(C).keys()].filter((c) => c !== sky.pole);
-  if (cs.length <= 1) return out;
-  const slots = cs.map(lon).sort((a, b) => a - b);
-  let seq;
-  if (by === 'size') seq = cs.slice().sort((a, b) => sky.members[b].length - sky.members[a].length);
-  else { seq = [cs.slice().sort((a, b) => sky.members[b].length - sky.members[a].length)[0]]; const left = new Set(cs.filter((c) => c !== seq[0])); while (left.size) { const cur = seq[seq.length - 1]; let b = -1; for (const c of left) if (b < 0 || sky.affinity[cur][c] > sky.affinity[cur][b]) b = c; seq.push(b); left.delete(b); } }
-  seq.forEach((c, k) => { let d = slots[k] - lon(c); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; out[c] = d; });
-  return out;
+const turnOf = ([c, right, up]) => qFromBasis(right.map((v) => -v), up, c), firstTurns = firstStands.map(turnOf);
+let turns = firstTurns.map((q) => q.slice()), orderFrom = turns, orderTo = turns, orderT = 1, orderShown = 1;
+function orderTurns(by) {
+  if (!by || C < 2) return firstTurns;
+  let seq = [...Array(C).keys()].sort((a, b) => sky.members[b].length - sky.members[a].length || a - b);
+  if (by !== 'size') { const left = new Set(seq.slice(1)); seq = [seq[0]]; while (left.size) { const cur = seq[seq.length - 1]; let b = -1; for (const c of left) if (b < 0 || sky.affinity[cur][c] > sky.affinity[cur][b]) b = c; seq.push(b); left.delete(b); } }
+  return sky.place(seq).map(turnOf);
 }
 function applyOrder() {
-  let changed = false;
+  if (orderShown === orderT) return;
+  orderShown = orderT; turns = orderFrom.map((q, c) => (orderT >= 1 ? orderTo[c].slice() : qSlerp(q, orderTo[c], orderT)));
   for (let c = 0; c < C; c++) {
-    if (Math.abs(ordAng[c] - ordApplied[c]) < 1e-6) continue;
-    changed = true; ordApplied[c] = ordAng[c];
-    const R = rotAbout(ECL_POLE, ordAng[c]);
-    for (const i of sky.members[c]) { const v = mv(R, [basePos[3 * i], basePos[3 * i + 1], basePos[3 * i + 2]]); pos[3 * i] = v[0]; pos[3 * i + 1] = v[1]; pos[3 * i + 2] = v[2]; posData[4 * i] = v[0]; posData[4 * i + 1] = v[1]; posData[4 * i + 2] = v[2]; }
-    sky.centre[c] = mv(R, baseCentre[c]); sky.e1s[c] = mv(R, baseE1[c]); sky.e2s[c] = mv(R, baseE2[c]);
-    const ext = sky.rho[c] * FIG_EXT;
+    const R = qMul(turns[c], qConj(firstTurns[c])), [c0, r0, u0] = firstStands[c], ext = sky.rho[c] * FIG_EXT;
+    for (const i of sky.members[c]) { const v = qRot(R, [basePos[3 * i], basePos[3 * i + 1], basePos[3 * i + 2]]); pos[3 * i] = v[0]; pos[3 * i + 1] = v[1]; pos[3 * i + 2] = v[2]; posData[4 * i] = v[0]; posData[4 * i + 1] = v[1]; posData[4 * i + 2] = v[2]; }
+    sky.centre[c] = qRot(R, c0); sky.e1s[c] = qRot(R, r0); sky.e2s[c] = qRot(R, u0);
     figInst.set([...sky.centre[c], ...sky.e1s[c].map((x) => x * ext), ...sky.e2s[c].map((x) => x * ext)], c * 14);
   }
-  if (!changed) return;
-  orderVersion++; orderMovedAt = performance.now();
   gl.bindTexture(gl.TEXTURE_2D, posTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RGBA, gl.FLOAT, posData);
   gl.bindBuffer(gl.ARRAY_BUFFER, figIB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, figInst);
 }
@@ -499,11 +497,10 @@ const PAL = [
 
 // ------------------------------------------------------------------------------------------ targets & sizing
 let W = 1, H = 1, dpr = 1, fine = 1, grain = 1, scene = null, dens = null, mips = [];
-let prevLogFar = null, namePlan = null, uiBoxesDirty = true, uiBoxesCache = [], uiBoxesAt = -1e9, cachedErrataW = 0, pristineSavedView = null;
-const cleanPlanCache = new Map();
+let prevLogFar = null, uiBoxesDirty = true, uiBoxesCache = [], uiBoxesAt = -1e9, cachedErrataW = 0, pristineSavedView = null;
 const uiScale = () => Math.max(1, Math.min(1.44, Math.min(W, H) / 1000));
-const rimPad = () => Math.round(58 * uiScale());
-const scaleFar = () => Math.max(120, Math.min(W, H) * 0.5 - rimPad()) / THETA_CHART;
+/** So large that the plate fills the window. */
+const scaleFar = () => Math.max(120, Math.min(W / PLATE.w, H / PLATE.h) * sky.per);
 /** The canvas the sky is drawn on. grain: fewer pixels while it moves, where a computer needs that (../../pace.js). */
 function pixels() {
   dpr = fine * grain; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
@@ -529,7 +526,6 @@ function resize() {
     }
   }
   prevLogFar = newLogFar;
-  namePlan = null;
   uiBoxesDirty = true;
 }
 resize();
@@ -557,11 +553,11 @@ function qFromBasis(R, U, F) {     // columns of a rotation matrix → quaternio
   else { const s = Math.sqrt(1 + m22 - m00 - m11) * 2; q = [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s]; }
   return qNorm(q);
 }
-// a view that looks at dir with celestial north up (or, at the pole, with RA 0h down)
+// a view that looks at dir with the head of the plate up
 function lookQ(dir) {
   const F = norm3(dir);
-  let up = [0, 0, 1];
-  if (Math.abs(dot3(F, up)) > 0.995) up = [-1, 0, 0];
+  let up = [-1, 0, 0];
+  if (Math.abs(dot3(F, up)) > 0.995) up = [0, 0, 1];
   const R = norm3(cross3(up, F)), U = cross3(F, R);
   return qFromBasis(R, U, F);
 }
@@ -1809,208 +1805,60 @@ function overlayColors() {
   return COL[st.theme];
 }
 const ROMAN = ['XXIV', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII'];
+/** The frame of the plate: a bar of degrees all round the window, with the hours and degrees where the net of the sky meets it.
+    It stays where it is, and what is written on it goes with the sky. */
+function drawFrame(cl, us, alpha, occ) {
+  if (alpha < 0.02 || cam.k > 0.5) return;
+  const day = made ? !made.letters.dark : st.theme === 1, ink_ = made ? made.rim.ink.replace(/1\)$/, '') : day ? 'rgba(74,48,28,' : 'rgba(214,190,134,', page = made ? made.col.halo : day ? 'rgba(233,222,197,' : 'rgba(6,10,20,';
+  const o = 6 * us, a0 = 8.5 * us, a1 = 13.5 * us, i0 = 16 * us, box = (d) => ctx.strokeRect(d, d, W - 2 * d, H - 2 * d);
+  ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = page + (made ? '0.55)' : '0.9)');
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.rect(i0, i0, W - 2 * i0, H - 2 * i0); ctx.fill('evenodd');
+  ctx.strokeStyle = ink_ + '0.9)'; ctx.lineWidth = 1.5 * us; box(o); ctx.lineWidth = 0.7 * us; box(a0); box(a1);
+  const agents = arrNow().agents; if (agents.length) { ctx.strokeStyle = agentCss(agents[agents.length - 1], 0.95); ctx.lineWidth = 1.4 * us; } box(i0);
+  // where the lines of the net cross each side: [place along it, value in degrees]
+  const crossings = (side, step) => {
+    const flat_ = side < 2, long = flat_ ? W : H, out = [], parts_ = Math.ceil(long / 36); let v0 = null, s0 = 0;
+    for (let q = 0; q <= parts_; q++) {
+      const t = i0 + (long - 2 * i0) * q / parts_, g_ = netOf(unproject(flat_ ? t : side === 2 ? i0 : W - i0, flat_ ? (side ? H - i0 : i0) : t)); let v = g_[flat_ ? 0 : 1] / DEG;
+      if (v0 !== null) { if (flat_) { while (v - v0 > 180) v -= 360; while (v - v0 < -180) v += 360; } const lo = Math.min(v0, v), hi = Math.max(v0, v); if (hi - lo < 90) { const list = []; for (let k = Math.ceil(lo / step - 1e-9); k * step < hi - 1e-9; k++) list.push(k); if (v < v0) list.reverse(); for (const k of list) out.push([s0 + (t - s0) * (k * step - v0) / (v - v0), k * step]); } }
+      v0 = v; s0 = t;
+    }
+    return out;
+  };
+  const near = scale() / sky.per, fineStep = near > 9 ? 0.5 : near > 3 ? 1 : near > 1.6 ? 2.5 : 5, font = `${Math.round(10.5 * us)}px "Old Standard TT"`, fsN = Math.round(10.5 * us);
+  ctx.fillStyle = ink_ + '0.85)';
+  for (let side = 0; side < 4; side++) {
+    const flat_ = side < 2, long = flat_ ? W : H, ends = [[i0, NaN], ...crossings(side, fineStep), [long - i0, NaN]];
+    for (let q = 0; q + 1 < ends.length; q++) {
+      const v = Number.isNaN(ends[q][1]) ? (ends[q + 1][1] ?? 0) - fineStep * 0.5 : ends[q + 1] && !Number.isNaN(ends[q + 1][1]) ? (ends[q][1] + ends[q + 1][1]) / 2 : ends[q][1] + fineStep * 0.5;
+      if (!(Math.floor(v / fineStep + 1e-6) & 1)) continue;
+      const from = ends[q][0], len = ends[q + 1][0] - from, at = side % 2 ? (flat_ ? H : W) - a1 : a0; if (flat_) ctx.fillRect(from, at, len, a1 - a0); else ctx.fillRect(at, from, a1 - a0, len);
+    }
+  }
+  for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {   // the corners: a star in a square
+    const m = (o + i0) / 2, cx = x ? W - m : m, cy = y ? H - m : m, r = (i0 - o) / 2; ctx.fillStyle = page + '1)'; ctx.fillRect(cx - r, cy - r, 2 * r, 2 * r); ctx.strokeStyle = ink_ + '0.9)'; ctx.lineWidth = 0.8 * us; ctx.strokeRect(cx - r, cy - r, 2 * r, 2 * r);
+    ctx.fillStyle = ink_ + '0.95)'; ctx.beginPath(); for (let k = 0; k < 16; k++) { const t = k * Math.PI / 8, d = k % 2 ? r * 0.3 : r * (k % 4 ? 0.62 : 0.92); ctx.lineTo(cx + Math.cos(t) * d, cy + Math.sin(t) * d); } ctx.fill();
+  }
+  ctx.restore();
+  const hourStep = near > 3 ? 5 : 15, degStep = near > 3 ? 2 : 10, two = (v) => String(v).padStart(2, '0');
+  for (let side = 0; side < 4; side++) for (const [at, v] of crossings(side, side < 2 ? hourStep : degStep)) {
+    let text; if (side < 2) { const m = Math.round(((v / 15 + 5) % 24 + 24) % 24 * 60), h_ = Math.floor(m / 60) % 24; text = ROMAN[h_] + (m % 60 ? ' ' + two(m % 60) : ''); } else text = (v < -1e-6 ? '−' : '') + Math.abs(Math.round(v)) + '°';
+    const w = measure(font, text), x = side < 2 ? at - w / 2 : side === 2 ? i0 + 5 * us : W - i0 - 5 * us - w, y = side === 0 ? i0 + 12 * us : side === 1 ? H - i0 - 5 * us : at + 4 * us;
+    if (x < i0 + 3 || x + w > W - i0 - 3 || y < i0 + 9 * us || y > H - i0 - 3 || (HOSTED && x < 390 && y > H - 66) || !occ.free(x - 5, y - fsN, x + w + 5, y + 3)) continue;
+    occ.claim(x - 5, y - fsN, x + w + 5, y + 3); drawLabelSprite(text, x, y, font, fsN, made ? made.rim.ink : ink_ + '0.95)', made && made.rim.halo, alpha * 0.85, made ? RIM : 0);
+  }
+}
+const nameLines = new Map();
+/** The name of a constellation under its figure, in a bow, as an engraver writes it. It is as large as there is room for on the
+    plate, and grows a little less than the figure when one comes nearer. */
+function nameUnder(c, p, R) {
+  const q = sky.name[c], text = nameText(c), key = c + text, near = scale() / sky.per, fs = Math.max(9, Math.min(44, q.size * Math.pow(near, near < 1 ? 0.75 : 0.6)));
+  if (!nameLines.has(key)) nameLines.set(key, linesOf(text, q.size, q.wide + 1, nameWide));
+  const lines = nameLines.get(key), font = `${fs}px ${NAME_FACE}`, at = p.y + R * 1.02 + fs * 0.95, bow = Math.max(620, q.wide * near * 3.4), out = [], boxes = []; let y1 = 0;
+  lines.forEach((line, k) => { const L = arcLayoutPre(arcMeasure(line, font, fs * TRACK), p.x, at - bow, bow + k * fs * LEAD, Math.PI / 2, true); out.push(L); boxes.push(...arcGlyphBoxes(L, fs, 3, true)); y1 = at + k * fs * LEAD; });
+  return { lines: out, boxes, fs, foot: y1 + fs * 0.4, bow: bow + (lines.length - 1) * fs * LEAD, mid: at - bow };
+}
 let shown = new Map();
-// the engraved figure's field at a world direction (CPU copy of the atlas): > 0.5 is inside the figure's outline
-function figAt(c, w, useBase = false) {
-  const Cc = useBase ? baseCentre[c] : sky.centre[c], d = Math.max(-1, Math.min(1, dot3(w, Cc))), a = Math.acos(d);
-  const ext = sky.rho[c] * FIG_EXT; if (a > ext * 1.42) return 0;
-  const sn = Math.sin(a) || 1e-9, dir = [(w[0] - Cc[0] * d) / sn, (w[1] - Cc[1] * d) / sn, (w[2] - Cc[2] * d) / sn];
-  const e1 = useBase ? baseE1[c] : sky.e1s[c], e2 = useBase ? baseE2[c] : sky.e2s[c];
-  const u = a * dot3(dir, e1) / ext, v = a * dot3(dir, e2) / ext;
-  if (Math.abs(u) >= 1 || Math.abs(v) >= 1) return 0;
-  const col = c % FIG_COLS, row = Math.floor(c / FIG_COLS);
-  const px = Math.floor(col * FIG_RES + (u * 0.5 + 0.5) * FIG_RES), py = Math.floor(row * FIG_RES + (v * 0.5 + 0.5) * FIG_RES);
-  return sky.fig.data[py * sky.fig.W + px] || 0;
-}
-// constellation names along the parallels: placed by score against star discs, the figures and each other,
-// computed in a pole-centred frame (canonical opening orientation when clean so the resting chart is identical
-// across idle rotation, panel resizes, reduced motion, stepBack, revert, and Hold U).
-// Where an agent has painted the figures they are no lines but colour, and a name across one cannot be read: it looks further round, and
-// one that finds no quiet ground waits for the opera glass.
-const ACROSS_MAX = 0.08;     // the part of its letters that may touch a painted figure
-function nameTrack(text, fs, isPole = false) {
-  if (text.length > 18) return fs * 0.14;
-  if (text.length > 13) return fs * 0.20;
-  return fs * (isPole ? 0.28 : 0.26);
-}
-function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
-  if (C === 0) return new Map();
-  const cell = 8, gridR = Math.ceil(plateR / cell) + 4, gw = gridR * 2 + 1, gh = gw, grid = new Float32Array(gw * gh);
-  const tm = (canonical ? THETA_CHART : thetaMax()) - 0.05;
-  const sc = scale(), mir = mirror();
-  // Canonical opening basis lookQ([0,0,1]): R=[0,1,0], U=[-1,0,0], F=[0,0,1], pole at (0,0)
-  const projP = canonical
-    ? (wx, wy, wz) => {
-        const vx = wy, vy = -wx, vz = wz;
-        const th = Math.acos(Math.max(-1, Math.min(1, vz))), q = Math.hypot(vx, vy);
-        const f = q > 1e-9 ? th * sc / q : 0;
-        return { x: vx * f * mir, y: -vy * f, th };
-      }
-    : (wx, wy, wz) => { const p = project(wx, wy, wz, {}); return { x: p.x - pole.x, y: p.y - pole.y, th: p.th }; };
-  const unprojP = canonical
-    ? (px, py) => {
-        const x = px * mir, y = -py, rr = Math.hypot(x, y), th = rr / sc;
-        if (rr < 1e-9) return [0, 0, 1];
-        const vx = (x / rr) * Math.sin(th), vy = (y / rr) * Math.sin(th), vz = Math.cos(th);
-        return [-vy, vx, vz];
-      }
-    : (px, py) => unproject(px + pole.x, py + pole.y);
-  const zf = canonical ? 1 : zoomF;
-  for (let k = 0; k < Math.min(n, 6000); k++) {
-    const i = order[k];
-    if (!canonical && !epochVis(i)) continue;
-    let px, py, th;
-    if (canonical) {
-      const p = projP(basePos[3 * i], basePos[3 * i + 1], basePos[3 * i + 2]);
-      px = p.x; py = p.y; th = p.th;
-    } else {
-      px = sx[i] - pole.x; py = sy[i] - pole.y; th = sth[i];
-    }
-    if (th > tm) continue;
-    const r = starR(i, zf) * 1.4 + 2, w8 = (7 - sky.mag[i]) * (7 - sky.mag[i]) / 6;
-    const c0 = Math.floor((px - r) / cell) + gridR, c1 = Math.floor((px + r) / cell) + gridR;
-    const r0 = Math.floor((py - r) / cell) + gridR, r1 = Math.floor((py + r) / cell) + gridR;
-    for (let y = Math.max(0, r0); y <= Math.min(gh - 1, r1); y++) for (let x = Math.max(0, c0); x <= Math.min(gw - 1, c1); x++) grid[y * gw + x] += w8;
-  }
-  const starCost = (x, y, fs) => {
-    let s = 0;
-    const c0 = Math.floor((x - fs * 0.4) / cell) + gridR, c1 = Math.floor((x + fs * 0.4) / cell) + gridR;
-    const r0 = Math.floor((y - fs * 0.5) / cell) + gridR, r1 = Math.floor((y + fs * 0.3) / cell) + gridR;
-    for (let yy = Math.max(0, r0); yy <= Math.min(gh - 1, r1); yy++) for (let xx = Math.max(0, c0); xx <= Math.min(gw - 1, c1); xx++) s += grid[yy * gw + xx];
-    return s;
-  };
-  const centres = canonical ? baseCentre : sky.centre;
-  const e2s = canonical ? baseE2 : sky.e2s;
-  const near = (w) => { const out = []; for (let c = 0; c < C; c++) if (Math.acos(Math.max(-1, Math.min(1, dot3(w, centres[c])))) < sky.rho[c] * FIG_EXT * 1.4) out.push(c); return out; };
-  const plan = new Map();
-  const placedGlyphs = exclBoxes.map((b) => [b[0] - pole.x, b[1] - pole.y, b[2] - pole.x, b[3] - pole.y]);
-  // Pre-claim the pole constellation arch title so inner ring labels never lose to it in drawOverlay()
-  if (sky.pole >= 0 && centres[sky.pole]) {
-    const pc = sky.pole, cc = centres[pc], p = projP(cc[0], cc[1], cc[2]);
-    if (p.th <= tm) {
-      const e = [cc[0] * Math.cos(sky.rho[pc]) + e2s[pc][0] * Math.sin(sky.rho[pc]), cc[1] * Math.cos(sky.rho[pc]) + e2s[pc][1] * Math.sin(sky.rho[pc]), cc[2] * Math.cos(sky.rho[pc]) + e2s[pc][2] * Math.sin(sky.rho[pc])];
-      const p2 = projP(e[0], e[1], e[2]), R = Math.hypot(p2.x - p.x, p2.y - p.y);
-      const { font, fs } = fontOf(pc);
-      const pText = canonical ? clusterName[pc].toUpperCase() : nameText(pc);
-      const m = arcMeasure(pText, font, nameTrack(pText, fs, true));
-      let bestPole = null;
-      const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      for (const rm of [1.10, 1.24, 1.38, 1.50]) for (const mid of [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2]) {
-        const flp = mid > 0, rr = Math.min(maxRr, R * rm + fs * 0.45);
-        const cand = arcLayoutPre(m, p.x, p.y, rr, mid, flp);
-        let cost = Math.abs(rm - 1.16) * 2.2 + Math.abs(mid + Math.PI / 2) * 1.8 + (flp ? 3.0 : 0);
-        for (const [, gx, gy] of cand.out) {
-          cost += starCost(gx, gy - fs * 0.3, fs) * 1.4;
-          const w = unprojP(gx, gy - fs * 0.3);
-          const f = figAt(pc, w, canonical);
-          if (f > 0.16) cost += 12 * Math.min(1, (f - 0.16) * 3.5);
-        }
-        if (!bestPole || cost < bestPole.cost) bestPole = { cost, rm, mid, flp, cand };
-      }
-      if (bestPole) {
-        const pad = Math.max(16, Math.round(fs * 0.95));
-        for (const gb of arcGlyphBoxes(bestPole.cand, fs, pad, true)) placedGlyphs.push(gb);
-        plan.set(pc, { poleRm: bestPole.rm, poleMid: bestPole.mid, poleFlp: bestPole.flp, cost: bestPole.cost });
-      }
-    }
-  }
-  const hitsPlaced = (gbs) => {
-    for (let i = 0; i < gbs.length; i++) {
-      const a = gbs[i];
-      for (let j = 0; j < placedGlyphs.length; j++) {
-        const b = placedGlyphs[j];
-        if (a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]) return true;
-      }
-    }
-    return false;
-  };
-  const own = (c) => made && /^c-(memory|manuscripts|notes)$/.test(g.clusters[c].id);   // some names have to wait there: yours come first
-  const byRho = Array.from({ length: C }, (_, c) => c).filter((c) => c !== sky.pole).sort((a, b) => own(b) - own(a) || sky.rho[b] - sky.rho[a]);
-  for (const c of byRho) {
-    const cc = centres[c], p = projP(cc[0], cc[1], cc[2]);
-    if (p.th > tm) continue;
-    const e = [cc[0] * Math.cos(sky.rho[c]) + e2s[c][0] * Math.sin(sky.rho[c]), cc[1] * Math.cos(sky.rho[c]) + e2s[c][1] * Math.sin(sky.rho[c]), cc[2] * Math.cos(sky.rho[c]) + e2s[c][2] * Math.sin(sky.rho[c])];
-    const p2 = projP(e[0], e[1], e[2]), R = Math.hypot(p2.x - p.x, p2.y - p.y);
-    const dist = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x);
-    const flip = Math.sin(ang) > 0.05, { font, fs } = fontOf(c), text = canonical ? clusterName[c].toUpperCase() : nameText(c);
-    const m = arcMeasure(text, font, nameTrack(text, fs, false));
-    const krList = [0.92, 1.12, 1.32, 1.55, 0.78, ...(made ? [1.8, 2.1] : [])];
-    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27, ...(made ? [0.36, -0.36] : [])];
-    const spanMax = 1.78;
-    const searchSlot = (padBox) => {
-      let best = null;
-      for (const side of [1, -1]) for (const kr of krList) for (const da of daList) {
-        const curFlip = Math.sin(ang + da) > 0.05;
-        const Rl = side > 0 ? dist + R * kr + (curFlip ? fs * 0.95 : fs * 0.25) : dist - R * kr - (curFlip ? fs * 0.1 : fs * 0.9);
-        const outerMargin = exclBoxes.length ? fs * 1.45 : fs * 1.35;
-        if (Rl < fs * 2.6 || Rl > plateR - outerMargin) continue;
-        const L = arcLayoutPre(m, 0, 0, Rl, ang + da, curFlip);
-        if (L.span > spanMax) continue;
-        const gbs = arcGlyphBoxes(L, fs, padBox, true);
-        if (hitsPlaced(gbs)) continue;
-        let cost = 0, across = 0;
-        for (const [, x, y, rot] of L.out) {
-          const gx = x + Math.sin(rot) * fs * 0.35;
-          const gy = y - Math.cos(rot) * fs * 0.35;
-          cost += starCost(gx, gy, fs);
-          const w = unprojP(gx, gy);
-          const eclZ = Math.abs(eqToEcl(w)[2]);
-          const eclLim = 0.048;
-          if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
-          let on = 0; for (const k of near(w)) { const f = figAt(k, w, canonical); on = Math.max(on, f); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
-          if (on > 0.2) across++;
-        }
-        if (made && across > L.out.length * ACROSS_MAX) continue;
-        cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
-        if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
-      }
-      return best;
-    };
-    let best = searchSlot(11);
-    if (!best || best.cost > 0.6) {
-      const alt = searchSlot(7);
-      if (alt && (!best || alt.cost + 0.15 < best.cost)) best = alt;
-    }
-    if (!best) best = searchSlot(5);
-    if (best) {
-      for (const gb of best.gbs) placedGlyphs.push(gb);
-      plan.set(c, { dRl: best.Rl - dist, side: best.side, kr: best.kr, da: best.da, flip: best.flip, cost: best.cost });
-    } else plan.set(c, { skip: true, cost: best ? best.cost : -1 });
-  }
-  return plan;
-}
-function computeAgentRim(plateR, cx0, cy0, plateA, us) {
-  const a = arrNow();
-  const lead = a.agents.length ? (a.lead || a.agents[a.agents.length - 1]) : null;
-  if (!lead || plateA <= 0.05) return null;
-  const activeProp = !st.pristine && hand ? hand.proposal : null;
-  const propOnly = Boolean(activeProp && !activeProp.snap.agents.length);
-  const keptAgents = activeProp ? activeProp.snap.agents : a.agents;
-  let lastRev = -1;
-  if (hand) for (let k = hand.log.length - 1; k >= 0; k--) if (hand.log[k].d.verb === 'revert') { lastRev = k; break; }
-  const nErr = hand ? hand.log.slice(lastRev + 1).filter((e) => !e.refused && !e.proposal).length : 0;
-  let rimLabel;
-  if (propOnly) {
-    rimLabel = `PROPOSED BY ${AGENTS[activeProp.agent].name.toUpperCase()} · PREVIEW, NOT YET KEPT`;
-  } else if (activeProp) {
-    rimLabel = `EMENDED BY ${keptAgents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · PROPOSAL BY ${AGENTS[activeProp.agent].name.toUpperCase()}`;
-  } else {
-    rimLabel = `EMENDED BY ${a.agents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · ${liveTodayLabel().toUpperCase()} · ${nErr} ${nErr === 1 ? 'ERRATUM' : 'ERRATA'}`;
-  }
-  const rimFs = Math.round(12 * us);
-  const rimFont = `${rimFs}px "IM Fell English SC"`;
-  const rimR = plateR - 15 * us;
-  const rimL = arcLayout(rimLabel, cx0, cy0, rimR, Math.PI / 2, rimFont, 2.4, true);
-  const rimBoxes = arcGlyphBoxes(rimL, rimFs, 7, true);
-  // Place agent seal inline right before the left end of the rim inscription (along the rim band, never over inner constellations)
-  const sealR = Math.round(8 * us);
-  const sealAng = Math.PI / 2 + rimL.span * 0.5 + (sealR + 10 * us) / Math.max(rimR, 60);
-  const sealX = cx0 + (rimR - 1 * us) * Math.cos(sealAng);
-  const sealY = cy0 + (rimR - 1 * us) * Math.sin(sealAng);
-  const sealBox = [sealX - sealR - 7, sealY - sealR - 7, sealX + sealR + 7, sealY + sealR + 7];
-  return { lead, a, propOnly, rimLabel, rimL, rimBoxes, sealX, sealY, sealR, sealBox, key: `${lead}:${rimLabel.length}` };
-}
-const yearLabs = []; let yearStyle = "";
 const agentFigSegs = new Map();
 const agentSealBoxes = [];
 function ptSegD2(px, py, x0, y0, x1, y1) {
@@ -2020,7 +1868,6 @@ function ptSegD2(px, py, x0, y0, x1, y1) {
   return dx * dx + dy * dy;
 }
 function drawOverlay() {
-  yearLabs.length = 0;
   agentFigSegs.clear();
   agentSealBoxes.length = 0;
   const cl = overlayColors();
@@ -2033,7 +1880,6 @@ function drawOverlay() {
   const grow = Math.min(1, st.growT / 2.4);
   const cx0 = W / 2 + cam.off[0], cy0 = H / 2 - cam.off[1];
   const plateR = tm * scale() * (1 - cam.k) + cam.k * 1e5;
-  const poleness = smooth(Math.cos(25 * DEG), Math.cos(4 * DEG), B.F[2]);
 
   // Unified spatial occupancy grid for ALL labels, titles, asterisms, compass tags, notes, Bayer letters, and UI chrome
   const occCell = 48, occW = Math.ceil(W / occCell) + 2, occH = Math.ceil(H / occCell) + 2;
@@ -2112,23 +1958,6 @@ function drawOverlay() {
   }
   const occ = { free: occFree, claim: occClaim, discHits, us };
 
-  // ---- rim: hour numerals, in the sky's own direction
-  if (plateA > 0.01 && poleness > 0.01) {
-    const isVellum = st.theme === 1 && arrNow().ink && arrNow().ink.tint === 'vellum';
-    const fgRim = made ? made.rim.ink : st.theme === 1 && !isVellum ? 'rgba(40,30,22,0.9)' : cl.grid + '0.92)';
-    const rimAl = plateA * poleness * grow;
-    const rFs = Math.round(13 * us);
-    const font = `${rFs}px "Old Standard TT"`;
-    for (let h = 0; h < 24; h++) {
-      const p = project(...eq(h * 15 * DEG, -10 * DEG), {});
-      let dx = p.x - cx0, dy = p.y - cy0; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
-      const R = plateR + 34 * us, x = cx0 + dx * R, y = cy0 + dy * R;
-      const s = ROMAN[h];
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(dy, dx) + (dy > 0.2 ? -Math.PI / 2 : Math.PI / 2));
-      drawLabelSprite(s, -measure(font, s) / 2, 4, font, rFs, fgRim, made && made.rim.halo, rimAl, made ? RIM : 0);
-      ctx.restore();
-    }
-  }
   // ---- the dome's horizon: compass points and the place
   if (cam.k > 0.05) {
     const h = horizonBasis();
@@ -2143,48 +1972,6 @@ function drawOverlay() {
     const sd = h.N.map((x) => -x), p = project(sd[0], sd[1], sd[2], {});
     if (p.th < tm - 0.02) { ctx.font = `italic ${Math.round(13 * us)}px "IM Fell English"`; const t = 'the horizon — what is below it is still there'; ctx.fillText(t, p.x - measure(ctx.font, t) / 2, p.y + 40); }
   }
-  // ---- the ecliptic and the equator, collected now and drawn after titles/labels only where free in occ
-  const arcLabels = [];
-  if (grow > 0.3) {
-    const arcPts = (fn, l0, l1) => { const pts = []; for (let l = l0; l <= l1; l += 1) { const p = project(...fn(l * DEG), {}); if (p.th > tm - 0.1) return pts.length > 4 ? pts : []; pts.push([p.x, p.y]); } return pts; };
-    const eclF = (l) => eclToEq([Math.cos(l), Math.sin(l), 0]);
-    const ao = arrNow().order;
-    const eclText = ao ? `THE ECLIPTIC · NOT BY YEARS: BY ${ao.by === 'size' ? 'SIZE' : 'KINSHIP'}, AS ${AGENTS[ao.agent].name.toUpperCase()} ORDERED IT` : 'THE ECLIPTIC · THE ORDER OF THE YEARS';
-    const fsArc = Math.round((zl < 2 ? 10.5 : 12) * us);
-    const fontArc = `${fsArc}px "IM Fell English SC"`;
-    const eclSlots = ao ? [14, 104, 194, 284, 54, 144, 234, 324] : [14, 104, 194, 284];
-    for (const l0 of eclSlots) {
-      const pts = arcPts(eclF, l0, l0 + 62);
-      if (pts.length < 5) continue;
-      const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
-      if (span > W * 1.2) continue;
-      arcLabels.push({ pts, text: eclText, font: fontArc, fs: fsArc, isAg: !!ao, col: ao ? 'AG:' + ao.agent : cl.ecl, al: ao ? Math.min(1, 0.95 * grow) : (0.62 * grow * (1 - 0.7 * wNear)), maxShow: ao ? 2 : 2, group: 'ecl' });
-    }
-    for (let l0 = 45; l0 < 360; l0 += 120) {
-      const pts = arcPts((l) => eq(l, 0.9 * DEG), l0, l0 + 32);
-      if (pts.length < 5) continue;
-      const span = Math.hypot(pts[pts.length - 1][0] - pts[0][0], pts[pts.length - 1][1] - pts[0][1]);
-      if (span > W * 1.2) continue;
-      arcLabels.push({ pts, text: 'THE EQUATOR', font: fontArc, fs: fsArc, isAg: false, col: cl.grid, al: 0.62 * grow * (1 - 0.7 * wNear), maxShow: 3, group: 'eq' });
-    }
-    // the years along the ecliptic: collected now, drawn after titles only where free
-    ctx.font = `italic ${Math.round(12 * us)}px "Old Standard TT"`;
-    const firstOfYear = new Map(); yearLabs.length = 0;
-    for (let c = 0; c < C; c++) if (c !== sky.pole && st.epochShown > sinceNow[c]) {
-      const v = eqToEcl(sky.centre[c]); const l = Math.atan2(v[1], v[0]);
-      const key = ((l - 0.35) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-      const f = firstOfYear.get(sky.since[c]);
-      if (!f || key < f[0]) firstOfYear.set(sky.since[c], [key, l - sky.rho[c] * 0.9]);
-    }
-    yearStyle = cl.ecl + (0.85 * grow * (1 - 0.6 * wNear)) + ')';
-    for (const [y, [, l]] of firstOfYear) {
-      const b = -2.6 * DEG;
-      const p = project(...eclToEq([Math.cos(l) * Math.cos(b), Math.sin(l) * Math.cos(b), Math.sin(b)]), {});
-      if (p.th > tm - 0.1 || p.x < 0 || p.x > W || p.y < 0 || p.y > H) continue;
-      const s = fmtYear(y), w = measure(ctx.font, s); yearLabs.push([s, p.x - w / 2, p.y + 4, [p.x - w / 2 - 4, p.y - 10, p.x + w / 2 + 4, p.y + 8]]);
-    }
-  }
-
   // ---- the sun of the ambient years
   if (st.sunA > 0.01) {
     const p = project(...sunDir(st.sunYear), {});
@@ -2213,29 +2000,9 @@ function drawOverlay() {
     occClaim(r.left - 24, r.top - 24, r.right + 24, r.bottom + 24);
   }
 
-  // ---- Priority 0.5: agent rim arc, lettering, and seal — claimed in occ BEFORE constellation titles & planNames
-  const rimInfo = computeAgentRim(plateR, cx0, cy0, plateA, us);
-  const rimExclBoxes = [];
-  if (rimInfo) {
-    ctx.save();
-    rimInfo.a.agents.forEach((ag, k) => {
-      const span = (2 * Math.PI) / rimInfo.a.agents.length, a0 = -Math.PI / 2 + k * span + 0.02, a1 = a0 + span - 0.04;
-      ctx.strokeStyle = agentCss(ag, (rimInfo.propOnly ? 0.65 : 0.9) * plateA);
-      ctx.lineWidth = rimInfo.propOnly ? 1.8 : 2.4;
-      ctx.setLineDash(rimInfo.propOnly ? [3, 5] : [10, 3, 2, 3]);
-      ctx.beginPath(); ctx.arc(cx0, cy0, plateR - 6, a0, a1); ctx.stroke();
-    });
-    ctx.setLineDash([]);
-    arcDraw(rimInfo.rimL, cl.halo + '0.82)', agentCss(rimInfo.lead, 1), 0.95 * plateA);
-    drawSeal(rimInfo.lead, rimInfo.sealX, rimInfo.sealY, rimInfo.sealR, plateA);
-    ctx.restore();
-    arcClaim(rimInfo.rimBoxes);
-    occClaim(rimInfo.sealBox[0], rimInfo.sealBox[1], rimInfo.sealBox[2], rimInfo.sealBox[3]);
-    titleClaim(rimInfo.rimBoxes);
-    titleRects.push(rimInfo.sealBox);
-    for (const b of rimInfo.rimBoxes) rimExclBoxes.push(b);
-    rimExclBoxes.push(rimInfo.sealBox);
-  }
+  // ---- Priority 0.5: the frame of the plate
+  if (HOSTED) occClaim(26, H - 66, 384, H - 14);   // where Find is
+  drawFrame(cl, us, grow, occ);
 
   // ---- Empty archive: quiet centered plate legend, no stars or NaNs. With notes of yours alone the river is all of the sky.
   if (n === 0) {
@@ -2252,29 +2019,6 @@ function drawOverlay() {
 
   // ---- Priority 1: constellation titles & subtitles (focused & renamed first; NEVER collide with each other, rim, UI, or agent figures)
   const nameA = grow * (0.95 - 0.55 * wNear);
-  const pole = project(0, 0, 1, {});
-  const alongParallels = C > 0 && wFar > 0.5 && pole.th < tm && cam.k < 0.5;
-  if (alongParallels) {
-    const flatK = cam.k < 1e-3 ? 0 : 1;
-    const isCleanFlat = flatK === 0 && stereoShown < 1e-3 && !rimInfo && !orderBy && !nameKey() && st.epochShown > (TODAY_EPOCH - 0.95) && B.F[2] > 0.995;
-    const key = isCleanFlat
-      ? [made ? 'painted' : 'clean', Math.round(scale() * 20), Math.round(us * 100), mirror()].join('|')
-      : [made ? 'painted' : '', Math.round(scale() * 20), Math.round(us * 100), mirror(), Math.round(stereoShown * 50), Array.from({ length: C }, (_, c) => { const q = project(...sky.centre[c], {}); return Math.sin(Math.atan2(q.y - pole.y, q.x - pole.x)) > 0.05 ? 1 : 0; }).join(''), st.epochShown > (TODAY_EPOCH - 0.95) ? 1 : Math.floor(st.epochShown), orderBy || 'year', nameKey(), rimInfo ? rimInfo.key : '', flatK].join('|');
-    if (isCleanFlat && cleanPlanCache.has(key)) {
-      if (!namePlan || namePlan.key !== key) namePlan = { key, ver: orderVersion, plan: cleanPlanCache.get(key) };
-    } else {
-      const nowMs = performance.now();
-      const settled = flatK === 0 && !cam.fly && !cam.dragging && Math.abs(cam.logST - cam.logS) < 0.003 && Math.abs(stereoTarget - stereoShown) < 0.002 && (isCleanFlat || reduceMotion || nowMs - orderMovedAt > 120) && nowMs - wheelGesture.lastT > 280;
-      if (!namePlan || (namePlan.key !== key && settled)) {
-        const plateScale = Math.max(0.84, Math.min(1, Math.min(W, H) / 900));
-        const fontOf = (c) => { const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1; const txt = nameText(c); const lenScale = txt.length > 18 ? 0.88 : 1; const fs = Math.round(Math.max(9.5, Math.min(32, (7.5 + 8 * big) * lenScale * plateScale * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl))))); return { fs, font: `${fs}px "IM Fell English SC"` }; };
-        const flatPlateR = tm * scale();
-        const plan = planNames(pole, flatPlateR, fontOf, isCleanFlat ? [] : rimExclBoxes, isCleanFlat);
-        namePlan = { key, ver: orderVersion, plan };
-        if (isCleanFlat) cleanPlanCache.set(key, plan);
-      }
-    }
-  }
   const al = alone(), alC = al ? new Set([...al].map((i) => comm[i])) : null;
   const aCur = arrNow();
   const byRho = Array.from({ length: C }, (_, c) => c).sort((x, y) => {
@@ -2290,11 +2034,7 @@ function drawOverlay() {
     const p2 = project(e[0], e[1], e[2], {});
     const R = Math.hypot(p2.x - p.x, p2.y - p.y);
     if (p.x + R < -50 || p.x - R > W + 50 || p.y + R < -50 || p.y - R > H + 50) continue;
-    const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1;
-    const text = nameText(c);
-    const lenScale = (alongParallels && text.length > 18) ? 0.88 : 1;
-    const plateScale = alongParallels ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
-    const fs = Math.round(Math.max(alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
+    const text = nameText(c), under = nameUnder(c, p, R), fs = under.fs;
     let alpha = nameA * (st.focusClusterOn > 0.01 ? (c === st.focusCluster ? 1 : 1 - 0.55 * st.focusClusterOn) : 1);
     if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
     else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
@@ -2304,41 +2044,10 @@ function drawOverlay() {
     const font = `${fs}px "IM Fell English SC"`;
     const arN = aCur.names[c];
     let L = null, gBoxes = null, tBoxes = null, bestRr = 0, bestMid = -Math.PI / 2, bestFlip = false;
-    if (alongParallels && c === sky.pole && namePlan && namePlan.plan.get(c)) {
-      const pl = namePlan.plan.get(c);
-      const m = arcMeasure(text, font, nameTrack(text, fs, true));
-      const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      const rr = Math.min(maxRr, R * pl.poleRm + fs * 0.45);
-      const cand = arcLayoutPre(m, p.x, p.y, rr, pl.poleMid, pl.poleFlp);
-      const gb = arcGlyphBoxes(cand, fs, 6, true);
-      const tb = arcGlyphBoxes(cand, fs, Math.max(16, Math.round(fs * 0.95)), true);
-      if (arcFree(gb) && titleFree(tb)) { L = cand; gBoxes = gb; tBoxes = tb; bestRr = rr; bestMid = pl.poleMid; bestFlip = pl.poleFlp; }
-    } else if (alongParallels && c !== sky.pole) {
-      const dx = p.x - pole.x, dy = p.y - pole.y, dist = Math.hypot(dx, dy), ang = Math.atan2(dy, dx);
-      const pl = namePlan && namePlan.plan.get(c);
-      if (pl && !pl.skip) {
-        const m = arcMeasure(text, font, nameTrack(text, fs, false));
-        const curFlip = Math.sin(ang + pl.da) > 0.05;
-        const Rl = pl.side != null
-          ? (pl.side > 0 ? dist + R * pl.kr + (curFlip ? fs * 0.95 : fs * 0.25) : dist - R * pl.kr - (curFlip ? fs * 0.1 : fs * 0.9))
-          : dist + pl.dRl;
-        const cand = arcLayoutPre(m, pole.x, pole.y, Rl, ang + pl.da, curFlip);
-        const gb = arcGlyphBoxes(cand, fs, 4, true);
-        const tb = arcGlyphBoxes(cand, fs, 6, true);
-        if (arcFree(gb) && titleFree(tb)) { L = cand; gBoxes = gb; tBoxes = tb; bestFlip = curFlip; }
-        else {
-          // fallback inward if planned outer placement is temporarily blocked by newly added agent rim
-          const curFlip0 = Math.sin(ang) > 0.05;
-          const RlIn = dist - R * 0.9 - (curFlip0 ? fs * 0.1 : fs * 0.9);
-          if (RlIn > fs * 2.6 && RlIn < plateR - fs) {
-            const candIn = arcLayoutPre(m, pole.x, pole.y, RlIn, ang, curFlip0);
-            const gbIn = arcGlyphBoxes(candIn, fs, 4, true);
-            const tbIn = arcGlyphBoxes(candIn, fs, 5, true);
-            if (candIn.span <= 1.78 && arcFree(gbIn) && titleFree(tbIn)) { L = candIn; gBoxes = gbIn; tBoxes = tbIn; bestFlip = curFlip0; }
-          }
-        }
-      }
-    } else {
+    let below = 0, all_ = 0; for (const l of under.lines) for (const [, gx, gy] of l.out) { all_++; if (gx > 20 && gx < W - 20 && gy < H - 22) below++; }
+    const whole_ = below >= all_ * (zl < 0.5 ? 0.3 : 0.9);
+    if (whole_ && titleFree(under.boxes)) { gBoxes = tBoxes = under.boxes; bestRr = under.bow; bestMid = Math.PI / 2; bestFlip = true; }
+    else if (!whole_ && zl > 0.5) {
       const segs = agentFigSegs.get(c) || [];
       const rMults = segs.length ? [1.08, 1.18, 1.28, 0.98] : [1.02, 1.13, 1.24, 0.93];
       const angs = [-Math.PI / 2, -Math.PI / 2 - 0.34, -Math.PI / 2 + 0.34, -Math.PI / 2 - 0.68, -Math.PI / 2 + 0.68, Math.PI / 2, Math.PI / 2 - 0.36, Math.PI / 2 + 0.36];
@@ -2382,14 +2091,14 @@ function drawOverlay() {
         }
       }
     }
-    if (!L) continue;
+    if (!gBoxes) continue;
     arcClaim(gBoxes);
     if (tBoxes) titleClaim(tBoxes);
-    const haloN = cl.halo + (alongParallels && !arN ? '0.82)' : '0.88)');
+    const haloN = cl.halo + '0.86)', first_ = L || under.lines[0];
     const fgN = arN ? agentCss(arN.agent, 1) : cl.name + '1)';
-    arcDraw(L, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
+    for (const l of L ? [L] : under.lines) arcDraw(l, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
     // Subtitle first (so the rename seal never crowds it)
-    if (zl > 1.0 && zl < 4.5 && !alongParallels && bestRr > 0) {
+    if (zl > 1.0 && zl < 4.5 && bestRr > 0) {
       const subFs = Math.round(Math.max(11, fs * 0.48));
       const f2 = `italic ${subFs}px "IM Fell English"`;
       const sub = arN
@@ -2397,7 +2106,7 @@ function drawOverlay() {
         : `${sky.abbr[c]} · ${fmtYear(sky.since[c])} · ${sky.members[c].length} ${sky.members[c].length === 1 ? 'star' : 'stars'}`;
       const subR = bestFlip ? bestRr + fs * 1.32 : bestRr - fs * 1.32;
       if (subR > 36) {
-        const subL = arcLayout(sub, p.x, p.y, subR, bestMid, f2, 0.55, bestFlip);
+        const subL = arcLayout(sub, p.x, L ? p.y : under.mid, subR, bestMid, f2, 0.55, bestFlip);
         const subB = arcGlyphBoxes(subL, subFs, 4, true);
         if (arcFree(subB)) {
           arcDraw(subL, cl.halo + '0.90)', arN ? agentCss(arN.agent, 1) : cl.name + '1)', alpha * (arN ? 0.85 : 0.76));
@@ -2407,8 +2116,8 @@ function drawOverlay() {
       }
     }
     // Agent reading marker on renamed constellation: carry the agent's sigil seal cleanly outside the first glyph
-    if (arN && L.out.length) {
-      const first = L.out[0], nextG = L.out[Math.min(2, L.out.length - 1)];
+    if (arN && first_.out.length) {
+      const first = first_.out[0], nextG = first_.out[Math.min(2, first_.out.length - 1)];
       const dx = first[1] - nextG[1], dy = first[2] - nextG[2], l = Math.hypot(dx, dy) || 1;
       const sr = Math.max(6.5, Math.min(9.5, fs * 0.34));
       const sxS = first[1] + (dx / l) * (fs * 0.95 + sr + 6), syS = first[2] + (dy / l) * (fs * 0.95 + sr + 6) - fs * 0.25;
@@ -2568,11 +2277,11 @@ function drawOverlay() {
 
   // ---- Priority 6: Bayer Greek letters (checked against ALL claimed labels in occ)
   const greekMax = zl < 1.2 ? 3 : zl < 3 ? 12 : 24;
-  const greekA = grow * (0.55 + 0.45 * smooth(0.4, 1.4, zl));
+  const greekA = grow * smooth(0.5, 1.4, zl);
   const greekFs = Math.round((zl > 1.4 ? 14 : 11) * us);
   const greekCanonFont = '16px "GFS Didot"', greekSc = greekFs / 16;
   const greekFg = cl.greek + '1)', greekHalo = cl.halo + '0.78)';
-  for (let c = 0; c < C; c++) {
+  for (let c = 0; c < C && greekA > 0.02; c++) {
     const list = sky.brightest[c];
     for (let b = 0; b < Math.min(greekMax, list.length); b++) {
       const i = list[b]; if (!inView(i)) continue;
@@ -2620,49 +2329,6 @@ function drawOverlay() {
       if (!occFree(x - 3, y - 12 * us, x + w + 3, y + 4)) continue;
       occClaim(x - 3, y - 12 * us, x + w + 3, y + 4); k++;
       drawLabelSprite(txt, x, y, fontD, fsD, cl.star[provIdx[j]] + '0.9)', cl.halo + '0.85)', st.focusOn, 3.0);
-    }
-  }
-  // ---- Priority 7b: ecliptic & equator arc labels — drawn ONLY where completely free of titles, stars, and other labels
-  if (arcLabels.length) {
-    const shownByGrp = { ecl: 0, eq: 0 };
-    for (const al_ of arcLabels) {
-      if (shownByGrp[al_.group] >= al_.maxShow) continue;
-      for (const at of [0.5, 0.3, 0.7]) {
-        const L = pathTextLayout(al_.text, al_.pts, at, al_.font, 2.2);
-        if (!L) continue;
-        const boxes = arcGlyphBoxes(L, al_.fs, 4, true);
-        if (!arcFree(boxes) || !titleFree(boxes)) continue;
-        let hitStar = false;
-        for (let g = 0; g < boxes.length; g += 2) {
-          const b = boxes[g];
-          if (discHits(b[0] + 2, b[1] + 2, b[2] - 2, b[3] - 2)) { hitStar = true; break; }
-        }
-        if (hitStar) continue;
-        const fg = al_.isAg ? agentCss(al_.col.slice(3), 1) : al_.col + '1)';
-        pathTextDraw(L, fg, cl.halo + '0.86)', al_.al);
-        arcClaim(boxes);
-        shownByGrp[al_.group]++;
-        break;
-      }
-    }
-  }
-  if (yearLabs.length && !arrNow().order && orderBy === null) {
-    const yFs = Math.round(12 * us), fY = `italic ${yFs}px "Old Standard TT"`;
-    const yAl = 0.85 * grow * (1 - 0.6 * wNear);
-    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', made && cl.halo + '0.88)', yAl, made ? 3.2 : 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
-  }
-  const gridA = (0.55 + 0.3 * wFar) * grow * (1 - 0.6 * wNear);
-  if (gridA > 0.02) {
-    const dFs = Math.round(11 * us), fDecl = `italic ${dFs}px "Old Standard TT"`;
-    for (const ra of [0, 12]) for (let d = -20; d <= 80; d += 20) {
-      if (ra === 12 && d > 0) continue;
-      const p = project(...eq(ra * 15 * DEG + 0.6 * DEG, d * DEG + 0.8 * DEG), {});
-      if (p.th > tm - 0.08 || p.x < 10 || p.x > W - 30 || p.y < 14 || p.y > H - 10) continue;
-      const s = (d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d) + '°';
-      const w = measure(fDecl, s);
-      if (!occFree(p.x + 1, p.y - 13, p.x + w + 5, p.y)) continue;
-      occClaim(p.x + 1, p.y - 13, p.x + w + 5, p.y);
-      drawLabelSprite(s, p.x + 3, p.y - 3, fDecl, dFs, cl.grid + '1)', made && cl.halo + '0.88)', 0.82 * gridA, made ? 3.2 : 0);
     }
   }
   if (bundleCounts.length) {
@@ -2770,7 +2436,7 @@ function render() {
   if (C > 0 && figA > 0.001 && !OFF.has('fig')) {
     gl.useProgram(P.fig.p); setProj(P.fig); if (made) dress(gl, P, P.fig, mt, reduceMotion, 5);
     bindTex(0, fieldTex); gl.uniform1i(P.fig.u.uField, 0);
-    gl.uniform2f(P.fig.u.uFieldTexel, 1 / sky.fig.W, 1 / sky.fig.H);
+    gl.uniform2f(P.fig.u.uFieldTexel, 1 / cutPlate.W, 1 / cutPlate.H);
     gl.uniform1f(P.fig.u.uFig, figA); gl.uniform1f(P.fig.u.uTheme, st.theme);
     gl.uniform1f(P.fig.u.uZoomL, Math.max(0, zl * 0.85)); gl.uniform1f(P.fig.u.uDpr, dpr);
     gl.uniform1f(P.fig.u.uFocusC, st.focusCluster); gl.uniform1f(P.fig.u.uFocusOn, st.focusClusterOn > 0.5 ? 1 : 0);
@@ -2781,7 +2447,7 @@ function render() {
     gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
     if (show.figA.some((x) => x > 0.002)) {
       // the agents' figures: the same burin, the agent's own skeleton, ink and stippled double outline
-      bindTex(0, agentFieldTex); gl.uniform1i(P.fig.u.uMode, 1);
+      bindTex(0, agentFieldTex); gl.uniform1i(P.fig.u.uMode, 1); gl.uniform2f(P.fig.u.uFieldTexel, 1 / sky.fig.W, 1 / sky.fig.H);
       gl.drawArraysInstanced(gl.TRIANGLES, patch.first, patch.points, C);
       // Antigravity's comet veil: translucent luminous coma + twin tails rendered behind stars and relation lines
       if (!st.pristine) {
@@ -2860,7 +2526,7 @@ function render() {
   if (milky > 0.001 && n > 0) {
     gl.useProgram(P.splat.p); setProj(P.splat);
     gl.uniform1i(P.splat.u.uPos, 0); gl.uniform1i(P.splat.u.uTexW, texW);
-    gl.uniform1f(P.splat.u.uRad, 2.6 * DEG); gl.uniform1f(P.splat.u.uEpoch, st.epochShown);
+    gl.uniform1f(P.splat.u.uRad, 1.1 * DEG); gl.uniform1f(P.splat.u.uEpoch, st.epochShown);
     gl.bindVertexArray(vaoSplat); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
   }
 
@@ -2897,13 +2563,8 @@ function render() {
   gl.uniform2f(Cp.u.uVP, canvas.width, canvas.height); gl.uniform2f(Cp.u.uOff, cam.off[0] * dpr, cam.off[1] * dpr);
   gl.uniform1f(Cp.u.uTheme, st.theme); gl.uniform1f(Cp.u.uDeco, deco); gl.uniform1f(Cp.u.uBloomAmt, bloomOn ? show.bloom : 0);
   gl.uniform1f(Cp.u.uExposure, show.exp); gl.uniform1f(Cp.u.uTime, mt);
-  const plateR = thetaMax() * scale() * dpr;
-  const plate = (1 - cam.k) * (1 - smooth(1.2, 2.6, zl));
-  gl.uniform1f(Cp.u.uPlateR, plateR); gl.uniform1f(Cp.u.uPlate, plate * grow);
-  basis();
-  const p0 = project(...eq(0, -10 * DEG), {});
-  gl.uniform1f(Cp.u.uRimRot, Math.atan2(-(p0.y - (H / 2 - cam.off[1])), (p0.x - (W / 2 + cam.off[0])) * mirror()));
-  gl.uniform1f(Cp.u.uRimTicks, smooth(Math.cos(25 * DEG), Math.cos(4 * DEG), B.F[2]));
+  // the edge of the plate is where its corners are when all of it is seen
+  gl.uniform1f(Cp.u.uPlateR, Math.hypot(PLATE.w, PLATE.h) / 2 * scale() / sky.per * dpr); gl.uniform1f(Cp.u.uPlate, (1 - cam.k) * (1 - smooth(0.3, 1.5, zl)) * grow);
   gl.uniform1f(Cp.u.uMirror, mirror());
   const densBoost = (n > 0 && n < 3000) ? Math.min(2.4, Math.pow(5000 / n, 0.45)) : Math.min(1, Math.pow(5000 / Math.max(1, n), 0.80));
   gl.uniform1f(Cp.u.uDensGain, 0.085 * densBoost); gl.uniform1f(Cp.u.uMilky, milky);
@@ -3009,7 +2670,7 @@ const TINTS = {
   },
 };
 const DEFAULT_TINT = { sky: [1, 1, 1], milk: [1, 1, 1], paper: [1, 1, 1], lines: [1, 1, 1], figInk: [1, 1, 1], rimInk: [1, 1, 1], rimCol: [0.80, 0.72, 0.52], plateTint: [0.93, 0.955, 0.985] };
-let orderBy = null, ordTarget = new Float32Array(C);
+let orderBy = null;
 const arrNow = () => (st.pristine || !hand ? EMPTY_ARR : hand.arr);
 const agentCss = (a, al = 1) => { const c = AGENTS[a] ? AGENTS[a].ink[st.theme] : [1, 1, 1]; return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${al})`; };
 let arrEasing = false, labelsFading = false, sched = null;
@@ -3060,12 +2721,8 @@ function updateArrangement(dt, instant = false) {
   const th = !made && a.ink && a.ink.condition != null ? a.ink.condition : condition();
   if (th !== st.theme) setTheme(th, instant);
   const by = a.order ? a.order.by : null;
-  if (by !== orderBy) { orderBy = by; ordTarget = orderTargets(by); }
-  const ko = instant || reduceMotion ? 1 : 1 - Math.exp(-dt / 0.55);
-  for (let c = 0; c < C; c++) {
-    if (Math.abs(ordTarget[c] - ordAng[c]) < 1.5e-3 || ko >= 1) ordAng[c] = ordTarget[c];
-    else { ordAng[c] += (ordTarget[c] - ordAng[c]) * ko; moving = true; }
-  }
+  if (by !== orderBy) { orderBy = by; orderFrom = turns; orderTo = orderTurns(by); orderT = 0; orderShown = -1; }
+  if (orderT < 1) { orderT += (1 - orderT) * (instant || reduceMotion ? 1 : 1 - Math.exp(-dt / 0.55)); if (orderT > 0.998) orderT = 1; else moving = true; }
   arrEasing = moving;
   applyOrder();
   for (let c = 0; c < Math.min(C, 48); c++) {
@@ -4040,7 +3697,7 @@ if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
   setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
-window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
+window.__atlas = { figures: () => sky.fig.names.map((f, c) => clusterName[c] + ': ' + f), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastZoomedCls = null, lastErrataCls = null;
 let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
 function frame(now, dt, wind) {
@@ -4117,13 +3774,6 @@ function frame(now, dt, wind) {
     cam.off[1] += (offT1 - cam.off[1]) * offK;
     if (Math.abs(offT0 - cam.off[0]) < 0.2) cam.off[0] = offT0;
     if (Math.abs(offT1 - cam.off[1]) < 0.2) cam.off[1] = offT1;
-  }
-  // the sky turns when nobody is touching it (decoration); a held star is tracked (clock drive)
-  const idle = st.time - st.lastInput > 3 && !cam.fly && !cam.dragging && st.sel < 0 && !alone() && !pointer.near && !(st.ambient && ACTS[amb.act] === 'dome') && !leafOpen && !reduceMotion && !st.pristine;
-  if (idle && st.decoShown > 0.01 && wind > 0 && PINNED_T === null && Q.get('turn') !== '0') {
-    const rate = (2 * Math.PI / 3600) * (wFar + 0.12 * (1 - wFar)) * st.decoShown * wind;
-    cam.q = qNorm(qMul(qAxis([0, 0, 1], siderealSign * rate * dt), cam.q)); basis();
-    st.lst += siderealSign * rate * dt;
   }
   const fT = focusNode() >= 0 || alone() ? 1 : 0; lastFT = fT;
   st.focusOn += (fT - st.focusOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.15));
@@ -4285,6 +3935,7 @@ window.addEventListener('message', (e) => {
     else if (m.op === 'stepBack') { ok = !!window.graph.stepBack(); }
     else if (m.op === 'legend') { toggleLegend(m.on != null ? !!m.on : !st.legend); if (sched) sched.wake(); ok = true; }
     else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
+    else if (m.op === 'late') { st.userTheme = m.on ? 0 : 1; setTheme(condition()); sched.wake(); ok = true; }   // night outside, or day
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
