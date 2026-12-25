@@ -61,7 +61,7 @@ function stayed(now, was, all) {
   const n = now.length - b - a, m = was.length - b - a, wide = m + 1, small = n * m <= 4e6, long = small ? new Uint16Array((n + 1) * wide) : null;
   if (small) for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) long[i * wide + j] = now[a + i] === was[a + j] ? long[(i + 1) * wide + j + 1] + 1 : Math.max(long[(i + 1) * wide + j], long[i * wide + j + 1]);
   let put = [], gone = [];
-  const settle = () => { let from = 0; for (const i of put) { const k = gone.findIndex((s, k) => k >= from && putRight(now[i], s)); if (k >= 0) { old[i] = true; from = k + 1; } } put = []; gone = []; };
+  const settle = () => { let from = 0; for (const i of put) { const k = gone.slice(from, from + 20).findIndex(s => putRight(now[i], s)); if (k >= 0) { old[i] = true; from += k + 1; } } put = []; gone = []; };
   for (let i = 0, j = 0; i < n || j < m;) {
     if (i < n && j < m && now[a + i] === was[a + j]) { settle(); old[a + i++] = true; j++; }
     else if (i < n && (j >= m || !small || long[(i + 1) * wide + j] >= long[i * wide + j + 1])) put.push(a + i++);

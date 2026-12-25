@@ -102,10 +102,12 @@ At eleven at night, after a day of writing, a page that says where you stopped y
 
 - It is set to be read, in two columns when there is much of it: as much as there is room for, from a whole sentence on, up to where you stopped, where the caret stands. The sentence you went on from in the morning is soft, because it was there before. More room between two paragraphs says that something older stands between them.
 - It is only the text you were in last: the chapter, the note or the day. Never several, and nothing out of another.
-- What was written that day is what does not stand in the text the day began with: every sitting in a draft begins with a version, and the history has a copy of your pages from each day. Quotations, tasks and headings are left out. When it cannot be told, or words came in whole that day, pasted or from an agent, the page stands as it did in the morning. With less than forty words too.
+- What was written that day is what was not in the text the day began with: every sitting in a draft begins with a version, and the history has a copy of your pages from each day. The two are laid side by side, sentence by sentence, in their order: "No." is new where the scene has one more of it, though the book is full of them. A sentence put right, by hand or by *Replace*, is still the old one; a long one that was moved, also from another chapter, too. Quotations, tasks and headings are left out.
+- A note that was empty when you began to write in it that day is all of that day. Of another the last copy from before the day counts, not the one of the day itself, which may be made after you have begun.
+- When it cannot be told, the page stands as it did in the morning; also when a page or more was pasted in at once that day, or something came from an agent, and with less than forty words. Less than a page that you paste counts as yours, as it does everywhere in the app.
 - The evening begins when your days at that draft usually end, by the last fourteen of them, never before five or after two; at eight, as long as there are fewer than five, and for notes and days. It is over at four, with the day.
 - The rest of the page stays, but for an older note. If you have asked an agent for another page since, that one stands.
-- It opens by itself once an evening, when you start the app, and one `Enter` is in your text. A window that stands open is never taken from you. *Where you stopped* in Settings holds for it too.
+- It opens by itself once an evening, when you start the app, and one `Enter` is in that text, also when you were somewhere else last. A window that stands open is never taken from you. *Where you stopped* in Settings holds for it too.
 - The sentence you stopped at has its morning all the same: the page of the next day does not count the evening.
 
 ## Coming and going
