@@ -52,7 +52,7 @@ import {
 } from '../notes/templates.mjs';
 import { getCast } from '../notes/cast.mjs';
 import { getMentions } from '../notes/mentions.mjs';
-import { getQuotedPassages } from '../notes/quoted.mjs';
+import { getQuotedPassages, getQuotingNotes } from '../notes/quoted.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -276,6 +276,15 @@ export const routes = [
       const folder = query.get('folder');
       if (!folder) throw httpError(400, 'Query parameter "folder" is required.');
       sendJson(res, 200, await getCast(archiveDir, folder, { all: parseBoolParam(query.get('all'), false) }));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/quoting',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const textId = query.get('textId');
+      if (!textId) throw httpError(400, 'Query parameter "textId" is required.');
+      sendJson(res, 200, await getQuotingNotes(archiveDir, textId));
     },
   },
   {

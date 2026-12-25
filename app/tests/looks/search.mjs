@@ -11,7 +11,7 @@ export async function prepare(dir) {
   line('rn-3', 'evidence', 'His name is in the oil book on nine Sundays.', 'rn-1');
 }
 
-const LOOK = ['who lit', 'oil book', 'marsh'];
+const LOOK = (process.env.LOOK_FOR || 'who lit,oil book,marsh,until 1890,noon').split(',');
 export default async ({ page, shot }) => {
   for (const words of LOOK) {
     if (!(await page.locator('#finder').isVisible())) await page.keyboard.press('Control+k');
