@@ -41,7 +41,7 @@ try {
   await runner.check('one word may be missing when the others tell enough, and not most of them', async () => {
     const one = await type('smith compass zebra'); ok(one.join(' / ') === '# Notes / Smith, People', one.join(' / '));
     const often = await type('kiln juniper zebra'); ok(often[0] === 'Nothing found', 'words that most of the notes have answer without the one that nothing has: ' + often.join(' / '));
-    const most = await type('smith zebra walrus'); ok(most.join(' / ') === 'Nothing found / # New note / smith zebra walrus', most.join(' / '));
+    const most = await type('mends zebra walrus'); ok(most.join(' / ') === 'Nothing found / # New note / mends zebra walrus', 'one of three: ' + most.join(' / '));
   });
   await runner.check('an Enter pressed before it is here opens nothing that only nearly has your words, and makes no note', async () => {
     let go; const held = new Promise((r) => { go = r; }), before = await at(); await page.route('**/api/search?*', async (route) => { await held; await route.continue(); });
