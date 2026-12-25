@@ -55,6 +55,8 @@ try {
       await page.waitForSelector('.nb .nb-slip', { state: 'attached' });
       await page.click('.lib-do [data-key="may|*"]');
       await page.click('.mind-menu >> text="all of it"');
+      await page.focus('.nb .shelf'); // and the frame round the one in hand is seen
+      await page.keyboard.press('ArrowRight');
       let wrong = null;
       await waitForCondition(async () => {
         wrong = await page.evaluate(() => {
@@ -66,7 +68,7 @@ try {
                 b = box(el);
               return { left: a.left, right: a.right, top: Math.max(a.top, b.top), bottom: Math.min(a.bottom, b.bottom) };
             },
-            over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1,
+            over = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5,
             seen = x => x.width && x.height;
           const all = [...document.querySelectorAll('.nb [role=option]')],
             slips = all.flatMap(o => [...o.querySelectorAll('.nb-slip > *')].map(x => ({ of: o.getAttribute('aria-label').split(',')[0], at: box(x) })).filter(x => seen(x.at)));
@@ -77,6 +79,13 @@ try {
               w = parseFloat(getComputedStyle(x).borderTopWidth);
             return [{ of: 'a frame', at: { left: a.left, right: a.right, top: a.top, bottom: a.top + w } }];
           });
+          const chosen = document.querySelector('.nb [role=option][aria-selected=true]'),
+            ring = getComputedStyle(chosen);
+          if (ring.outlineStyle === 'none') return 'no frame round the one in hand';
+          const c = box(chosen),
+            out = parseFloat(ring.outlineOffset),
+            thick = parseFloat(ring.outlineWidth);
+          if (!chosen.querySelector('.nb-slip.under')) frames.push({ of: 'the frame round the one in hand', at: { left: c.left - out, right: c.right + out, top: c.top - out - thick, bottom: c.top - out } });
           const tabs = [...document.querySelectorAll('.nb .lg-tabs i')].map(x => ({ of: 'a tab', at: box(x) }));
           const shelf = box(document.querySelector('.nb .shelf'));
           if (all.length < 19 && !document.querySelector('.nb .shelf[data-scrolls=true]')) return `${all.length} things`;

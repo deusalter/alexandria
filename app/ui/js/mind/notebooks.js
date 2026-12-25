@@ -194,7 +194,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
   // ----- the shelf -----
   const first = books.find(b => !b.offered && !b.loose) || books[0];
   const ctx = {
-    all: books, groups, works: books, bare: true, close: true, above: 48, sort: 'where', selected: books.some(b => b.id === S.hand) ? S.hand : first.id, matches: null,
+    all: books, groups, works: books, bare: true, close: true, above: 50, sort: 'where', selected: books.some(b => b.id === S.hand) ? S.hand : first.id, matches: null,
     select(id) {
       const other = id !== ctx.selected;
       ctx.selected = S.hand = id;
