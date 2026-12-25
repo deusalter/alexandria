@@ -56,8 +56,8 @@ const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () =>
    each chapter. They come a moment after the rest, and the last forty are kept while the archive stays as it is. */
 const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null, inflightMore = null, sofar = null; // wanted: Enter was pressed before they came. sofar: what is here while the rest is on its way
 const hitOf = x => {
-  const w = A.get(x.workId) || {}, book = w.short || w.title, it = { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), hash: x.open, work: w };
-  if (!x.textId) return { ...it, name: book, under: w.author || '', text: [it.line].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
+  const w = A.get(x.workId) || {}, book = w.short || w.title, said = x.snippet.map(s => s[0]).join(''), it = { group: 'words', line: said.replace(/…$/, ''), hash: x.open, work: w };
+  if (!x.textId) return { ...it, name: book, under: w.author || '', text: [said].filter(Boolean) }; // the book itself: what it is about says it, or who wrote it
   return { ...it, under: joined([book, x.subtitle !== w.title && x.subtitle]), chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block };
 };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */

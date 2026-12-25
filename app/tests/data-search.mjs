@@ -581,13 +581,14 @@ async function run() {
       try {
         await ensureArchiveLayout(dir);
         const book = (id, more) => atomicWriteJson(path.join(dir, 'books', id, 'meta.json'), { id, title: 'Long Quay', short: 'Quay', author: 'Ada Wick', year: 1901, ...more });
-        await book('w-quay', { subjects: ['Sea stories', 'Keeper, Lighthouse (Fictitious character) -- Fiction', 'Harbours in art'], note: 'My aunt gave me this one.\n\nThe binding is loose.', passages: [{ id: 'p-1', text: 'Every bell has two voices.' }] });
+        await book('w-quay', { subjects: ['Sea stories', 'Keeper, Lighthouse (Fictitious character) -- Fiction', 'Harbours in art'], note: 'My aunt gave me this one.\n\nThe binding -- an old one -- is loose.', passages: [{ id: 'p-1', text: 'Every bell has two voices.' }] });
         await book('w-bare', { title: 'Nothing Said', author: 'Bo Marsh' });
         const said = async (q) => (await searchArchive(dir, { q })).hits.map((h) => [h.id, h.snippetHtml, h.snippet.filter(([, is]) => is).map(([s]) => s).join('|')]);
         assert.deepEqual(await said('fictitious'), [['w-quay', 'Keeper, Lighthouse (<mark>Fictitious</mark> character), Fiction', 'Fictitious']]);
         assert.deepEqual(await said('harbours'), [['w-quay', '<mark>Harbours</mark> in art', 'Harbours']], 'the one that has the word, not the first');
         assert.deepEqual(await said('sea lighthouse'), [['w-quay', '<mark>Sea</mark> stories', 'Sea']], 'words from two of them');
         assert.match((await said('aunt'))[0][1], /My <mark>aunt<\/mark> gave me this one/);
+        assert.match((await said('loose'))[0][1], /-- an old one -- is <mark>loose/, 'your words as you wrote them');
         assert.match((await said('voices'))[0][1], /two <mark>voices<\/mark>/);
         assert.deepEqual(await said('wick'), [['w-quay', 'Ada <mark>Wick</mark>', 'Wick']]);
         assert.deepEqual(await said('marsh'), [['w-bare', 'Bo <mark>Marsh</mark>', 'Marsh']]);

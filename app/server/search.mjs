@@ -773,8 +773,9 @@ function wordsAbout(idx, row) {
   } catch {
     // Its name is still there.
   }
-  const said = [work?.note, ...(work?.subjects || []), ...(work?.passages || []).map((p) => p?.text), row.author];
-  return said.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.replace(/\s+--\s+/g, ', ')); // a library writes “Whales -- Fiction”
+  const words = (list) => list.filter((s) => typeof s === 'string' && s.trim());
+  const subjects = words(work?.subjects || []).map((s) => s.replace(/\s+--\s+/g, ', ')); // a library writes “Whales -- Fiction”
+  return [...words([work?.note]), ...subjects, ...words([...(work?.passages || []).map((p) => p?.text), row.author])];
 }
 
 function hydrateHit(row, parsed, chapterMap, idx) {
