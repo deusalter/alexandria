@@ -33,7 +33,8 @@ export function blankSheet(host, { ctx, open, table }) {
   const kept = ctx.store.get(WORDS, null); if (kept) { title.value = kept.title || ''; text.value = kept.text || ''; }
 
   function dress() {
-    if (!root.clientWidth) return; page.style.removeProperty('width'); const { scale, write, line, wide } = letters(page, { ...TYPE, ...fit({ ...TYPE, ...ctx.store.get('type.studio', {}) }) }, ctx), W = root.clientWidth, side = Math.round(Math.min(104 * scale, Math.max(22 * scale, (W - wide) / 2 - 24 * scale))), measure = Math.min(wide, W - 2 * side - 12);
+    if (!root.clientWidth) return; page.style.removeProperty('width'); page.classList.remove('blank-sheet'); const its = page.getBoundingClientRect(), whole = root.getBoundingClientRect(); page.classList.add('blank-sheet'); root.style.setProperty('--blank-x', Math.round(its.left + its.right - whole.left - whole.right) / 2 + 'px');   // some themes set the page of the Studio off the middle
+    const { scale, write, line, wide } = letters(page, { ...TYPE, ...fit({ ...TYPE, ...ctx.store.get('type.studio', {}) }) }, ctx), W = root.clientWidth, side = Math.round(Math.min(104 * scale, Math.max(22 * scale, (W - wide) / 2 - 24 * scale))), measure = Math.min(wide, W - 2 * side - 12);
     for (const [k, v] of Object.entries({ write, line, measure, gutter: Math.round(30 * scale), 'margin-w': 0 })) for (const el of [root, page]) el.style.setProperty('--' + k, v + 'px'); const w = measure + 12 + 2 * side; root.style.setProperty('--blank-w', w + 'px'); page.style.width = w + 'px'; root.classList.toggle('blank-close', (W - measure - 2 * side) / 2 < 170 * scale); high();
     furniture.replaceChildren(); layer.replaceChildren(); ctx.furniture?.({ page, furniture, body, col, left, right, layer, items: { left: [], right: [] }, notes: () => [], progress: 0, title: '', onProgress: null, onNotes: null });
   }
