@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { importEpubBuffer } from '../server/epub.mjs';
 import { startServer } from '../server/index.mjs';
+import { firstPage } from '../server/starters.mjs';
+import { BEGINS } from '../scripts/first-pages.mjs';
 
 let failed = 0;
 const check = async (name, fn) => { try { await fn(); console.log('PASS ' + name); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.message}`); } };
@@ -33,14 +35,12 @@ await check('one that came another way, as the desktop app adds them, is known t
   assert.equal((await get('/api/starters')).body.books.find((b) => b.name === 'walden').workId, work.id); assert.equal((await add('walden')).body.work.id, work.id);
   assert.equal((await fs.readdir(path.join(dir, 'books'))).length, 3);
 });
-await check('the first words of each, and of the guide, stand in it word for word, where Read opens it', async () => {
-  const { books, guide } = (await get('/api/starters')).body, wrong = [];
-  await Promise.all(books.map(async (b) => {
-    const { work } = (await add(b.name)).body, id = `t-${work.id.slice(2)}-${b.opens.text}`, at = path.join(dir, 'books', work.id, 'text'); assert.equal(work.opens, undefined, 'the book itself keeps nothing of it');
-    for (const f of await fs.readdir(at)) { const t = JSON.parse(await fs.readFile(path.join(at, f), 'utf8')); if (t.id === id) { const n = t.blocks.findIndex((x) => x.text.includes(b.opens.words)), before = t.blocks[n]?.text.split(b.opens.words)[0]; if (n < 0 || n > 2 || before.length > 12) wrong.push(`${b.name}: ${n}, after “${before}”`); return; } }
-    wrong.push(b.name + ': no such chapter');
-  }));
-  assert.deepEqual(wrong, []); assert.ok((await fs.readFile(new URL('../guide/01-the-shelf.md', import.meta.url), 'utf8')).replace(/\s+/g, ' ').includes(guide.opens.words), guide.opens.words); assert.match(guide.opens.words, /\.$/);
+await check('the page each of them opens at before you have it, and the guide too, is its own, letter for letter, in the chapter that Read opens', async () => {
+  const { books } = (await get('/api/starters')).body, { guide, ...first } = (await get('/api/starters/first-pages')).body, wrong = [], chapters = async (work) => { const at = path.join(dir, 'books', work.id, 'text'); return (await Promise.all((await fs.readdir(at)).map(async (f) => JSON.parse(await fs.readFile(path.join(at, f), 'utf8'))))).sort((a, b) => a.n - b.n); };
+  assert.deepEqual(Object.keys(first).sort(), books.map((b) => b.name).sort());
+  await Promise.all(books.map(async ({ name }) => { const { work } = (await add(name)).body, all = await chapters(work); if (!all.some((t) => t.id === `t-${work.id.slice(2)}-${first[name][0].text}`)) wrong.push(name + ': no such chapter'); else try { assert.deepEqual(first[name], JSON.parse(JSON.stringify(firstPage(all, BEGINS[name])))); } catch { wrong.push(name + ' has changed: node scripts/first-pages.mjs'); } }));
+  assert.deepEqual(wrong, []); for (const [name, texts] of Object.entries(first)) assert.ok(texts.flatMap((t) => t.blocks).reduce((n, b) => n + b.text.length, 0) > 700, name + ' is too short for a page');
+  const { work } = (await get('/api/guide', { method: 'POST', body: '{}' })).body, [t] = await chapters(work), said = (b) => [b.text, b.em || [], b.strong || []]; assert.equal(guide[0].title, t.title); assert.deepEqual(guide[0].blocks.map(said), t.blocks.filter((b) => b.kind !== 'image').map(said));
 });
 await check('only these ten can be asked for', async () => { for (const n of ['nobody', '..%2F..%2Fpackage', 'library', '__proto__', 'constructor']) { const { status } = await add(n); assert.ok(status === 404 || status === 400, `${n}: ${status}`); } });
 

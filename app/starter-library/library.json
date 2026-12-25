@@ -15,11 +15,7 @@
     "spineMm": 26,
     "spineColor": "#3D3F22",
     "kind": "poetry",
-    "pages": 406,
-    "opens": {
-      "text": "1",
-      "words": "Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost."
-    }
+    "pages": 406
   },
   "emerson-essays.epub": {
     "title": "Essays",
@@ -35,11 +31,7 @@
     "spineColor": "#A3262F",
     "binding": "cloth",
     "kind": "essays",
-    "pages": 331,
-    "opens": {
-      "text": "5",
-      "words": "I greet you on the recommencement of our literary year. Our anniversary is one of hope, and, perhaps, not enough of labor."
-    }
+    "pages": 331
   },
   "frankenstein.epub": {
     "title": "Frankenstein; or, The Modern Prometheus",
@@ -55,11 +47,7 @@
     "spineColor": "#A8552D",
     "binding": "cloth",
     "kind": "novel",
-    "pages": 272,
-    "opens": {
-      "text": "1",
-      "words": "You will rejoice to hear that no disaster has accompanied the commencement of an enterprise which you have regarded with such evil forebodings."
-    }
+    "pages": 272
   },
   "heart-of-darkness.epub": {
     "year": 1899,
@@ -74,11 +62,7 @@
     "spineMm": 12,
     "spineColor": "#5F8A50",
     "kind": "novel",
-    "pages": 138,
-    "opens": {
-      "text": "1",
-      "words": "The Nellie, a cruising yawl, swung to her anchor without a flutter of the sails, and was at rest."
-    }
+    "pages": 138
   },
   "leaves-of-grass.epub": {
     "year": 1855,
@@ -93,11 +77,7 @@
     "spineMm": 28,
     "spineColor": "#2B3A32",
     "kind": "poetry",
-    "pages": 437,
-    "opens": {
-      "text": "2",
-      "words": "One’s-self I sing, a simple separate person,\nYet utter the word Democratic, the word En-Masse."
-    }
+    "pages": 437
   },
   "moby-dick.epub": {
     "title": "Moby-Dick; or, The Whale",
@@ -112,11 +92,7 @@
     "spineMm": 46,
     "spineColor": "#1F1D1B",
     "kind": "novel",
-    "pages": 769,
-    "opens": {
-      "text": "1",
-      "words": "Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world."
-    }
+    "pages": 769
   },
   "origin-of-species.epub": {
     "title": "On the Origin of Species",
@@ -132,11 +108,7 @@
     "spineMm": 35,
     "spineColor": "#2A2620",
     "kind": "natural history",
-    "pages": 560,
-    "opens": {
-      "text": "pre-2",
-      "words": "When on board H.M.S. ‘Beagle,’ as naturalist, I was much struck with certain facts in the distribution of the inhabitants of South America, and in the geological relations of the present to the past inhabitants of that continent."
-    }
+    "pages": 560
   },
   "phaedrus.epub": {
     "year": -370,
@@ -153,11 +125,7 @@
     "spineColor": "#D0AE45",
     "binding": "cloth",
     "kind": "philosophy",
-    "pages": 139,
-    "opens": {
-      "text": "2",
-      "words": "My dear Phaedrus, whence come you, and whither are you going?"
-    }
+    "pages": 139
   },
   "urn-burial.epub": {
     "title": "Religio Medici",
@@ -173,11 +141,7 @@
     "spineMm": 15,
     "spineColor": "#5E1C16",
     "kind": "essays",
-    "pages": 216,
-    "opens": {
-      "text": "3",
-      "words": "For my religion, though there be several circumstances that might persuade the world I have none at all"
-    }
+    "pages": 216
   },
   "walden.epub": {
     "title": "Walden",
@@ -193,10 +157,6 @@
     "spineMm": 27,
     "spineColor": "#D8C79C",
     "kind": "natural history",
-    "pages": 421,
-    "opens": {
-      "text": "2",
-      "words": "When I wrote the following pages, or rather the bulk of them, I lived alone, in the woods, a mile from any neighbor, in a house which I had built myself, on the shore of Walden Pond, in Concord, Massachusetts, and earned my living by the labor of my hands only."
-    }
+    "pages": 421
   }
 }
