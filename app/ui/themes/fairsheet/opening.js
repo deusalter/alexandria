@@ -38,4 +38,6 @@ export function opening(el, ctx) {
   lay(g, p);
   // Towards the text and the edges the survey ends.
   g.globalCompositeOperation = 'destination-out'; const end = g.createLinearGradient(0, H - 46 * u, 0, H); end.addColorStop(0, 'rgba(0,0,0,0)'); end.addColorStop(1, '#000'); g.fillStyle = end; g.fillRect(L, H - 46 * u, R - L, 47 * u); const head = g.createLinearGradient(0, 0, 0, 34 * u); head.addColorStop(0, '#000'); head.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = head; g.fillRect(L, 0, R - L, 34 * u);
+  // On a turned page the edges are those of the words.
+  if (ctx.turned) for (const [x, to] of [[L, L + 30 * u], [R, R - 30 * u]]) { const side = g.createLinearGradient(x, 0, to, 0); side.addColorStop(0, '#000'); side.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = side; g.fillRect(Math.min(x, to), 0, 30 * u, H); }
 }
