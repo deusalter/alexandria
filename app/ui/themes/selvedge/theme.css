@@ -994,6 +994,9 @@ html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title:is(.long, .l
 
 /* What you asked, under the answer: your words, in your face, not in capitals. */
 html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-you); letter-spacing: 0; text-transform: none; color: var(--ink-you); }
+/* Among your sources a thread runs from each year, as long as the work is old (ages.js). */
+.sv-ages { display: none; } html[data-theme=selvedge] .sv-ages { display: block; position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+
 /* Under the text, where there are no margins, the thread is the edge: no second line beside it, and the words keep clear of it. */
 html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
 html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }

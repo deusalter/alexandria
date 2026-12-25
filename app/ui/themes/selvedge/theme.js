@@ -266,6 +266,10 @@ async function edge(main, night) {
   const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) leaf.style.setProperty('--sv-band', band(tintRgb, weave(arg), night));
 }
 
+// Among your sources a thread tells how old each one is (ages.js).
+let ages = null;
+async function aged(list) { const { hang } = await (ages ||= import('./ages.js').catch(() => (ages = null, {}))); if (list.isConnected) hang?.(list, tintRgb); }
+
 kit.registerTheme({
   id: 'selvedge',
   name: 'Selvedge',
@@ -292,7 +296,7 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
-      const { h } = kit, now = Date.now(), rod = 12;
+      const { h } = kit, now = Date.now(), rod = 12; if (ctx.plate) el.dataset.svDye = kindDye(ctx.all[0]);
       kit.grid(el, ctx, {
         spine: { font: '500 "Crimson Pro"' },
         least: 110, most: 380, across: 6, down: 8, head: 6, tall: w => w * 1.12 + 68,
@@ -394,6 +398,8 @@ kit.registerTheme({
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
     if (ctx.surface === 'human-memory') edge(main, isNight);
+
+    const cited = ctx.surface === 'sources' && main.querySelector('.page.sources > .pp-list'); if (cited) aged(cited);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {
