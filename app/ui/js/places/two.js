@@ -382,7 +382,7 @@ function one(page, id, chosenId, note, place = 1) {
       if (above) {
         const edge = left ? page_.left + 6 : page_.right - 6;
         thread(canvas, from, y, edge, Math.max(s.top, seen.top), side, edge);
-      } else thread(canvas, from, y, left ? s.right : s.left, Math.max(Math.max(s.top, seen.top) + 12, Math.min(y, Math.min(s.bottom, seen.bottom) - 12)), side);
+      } else thread(canvas, from, y, left ? s.right : s.left, Math.max(Math.max(s.top, seen.top) + 12, Math.min(y, Math.min(s.bottom, seen.bottom) - 12)), side, null, left ? null : Math.max(from, page_.right - 24));
       canvas.lastChild.dataset.agent = agent;
     }
   }

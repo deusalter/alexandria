@@ -243,14 +243,16 @@ export function settleLeaf(el, height = HEIGHT, least = 1) {
 }
 
 /** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it
-    runs out level to that edge, down or up along it, and in again, so it crosses no line of the text. */
-export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
+    runs out level to that edge, down or up along it, and in again, so it crosses no line of the text. out: the edge of the
+    page it leaves; as far as that it runs level, so that behind short words too it crosses none. */
+export function thread(canvas, x1, y1, x2, y2, side, edge = null, out = null) {
   const box = canvas.parentElement,
     o = rect(box),
     top = o.top - box.scrollTop;
   const [ax, ay, bx, by] = [x1 - o.left, y1 - top, x2 - o.left, y2 - top],
-    m = edge == null ? (ax + bx) / 2 : edge - o.left;
-  let d = `M${ax},${ay} C${m},${ay} ${m},${by} ${bx},${by}`;
+    from = out == null ? ax : out - o.left,
+    m = edge == null ? (from + bx) / 2 : edge - o.left;
+  let d = `M${ax},${ay} H${from} C${m},${ay} ${m},${by} ${bx},${by}`;
   if (edge != null) {
     const out = Math.sign(m - ax),
       back = Math.sign(bx - m),
