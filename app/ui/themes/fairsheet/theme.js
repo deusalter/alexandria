@@ -70,6 +70,7 @@ function island(w, W, H, u) {
   return g;
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'fairsheet',
   name: 'Fair Sheet',
@@ -83,7 +84,6 @@ kit.registerTheme({
     reader: 'Plan',
     studio: 'Fair sheet',
     'human-memory': 'Leadline',
-    'agent-memory': 'Reports',
     discovery: 'Notices',
     graph: 'Chart',
   },
@@ -93,6 +93,8 @@ kit.registerTheme({
   reading: 'The book is set in upright STIX Two Text on flat open water. Your notes stand on the right in firm graphite Alegreya with continuous pencil underlines. Agents speak on the left in Admiralty magenta behind broken rules and distinct beacons — pecked for Claude Code (IBM Plex Sans), dotted for Codex (Commit Mono), dash-dot for Antigravity (Bricolage Grotesque); a dotted danger ring marks an inference.',
 
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes.

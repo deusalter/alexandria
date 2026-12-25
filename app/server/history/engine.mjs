@@ -17,9 +17,12 @@ import {
 import { httpError } from '../http.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
+import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { wentTo } from '../written-over.mjs';
 
 export const HISTORY_DIR_NAME = 'history';
 export const DEFAULT_KEEP_DAILY = 30;
@@ -32,6 +35,7 @@ const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const SCHEDULER_INITIAL_DELAY_MS = 60_000;
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const IDLE_QUIET_MS = 10_000; // wait until at least 10 s after last write
+const PATIENCE_MS = 5 * 60_000; // but not longer than this for somebody who writes without a pause
 
 const TRACKED_ROOTS = [
   'manuscripts',
@@ -101,6 +105,10 @@ export function recordHistoryActivity(archiveDir, now = Date.now()) {
 
 function normalizePosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').normalize('NFC');
+}
+
+function rawPosix(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
 function hasPathTraversal(relPath) {
@@ -442,12 +450,11 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     if (base.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript', title: `${msId} · order`, openRoute: `#studio/${msId}` };
     }
-    const chM = /^(\d+)/.exec(base);
-    const chKey = chM ? String(parseInt(chM[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(base);
     return {
       domain: 'manuscript',
       title: `${msId} · ${stem}`,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -455,6 +462,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     const enc = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', title: noteRel.replace(/\.md$/i, ''), openRoute: `#human-memory/n/${enc}` };
   }
+  if (rel === 'memory/yours/words.jsonl') return { domain: 'words', title: 'Words you looked up', openRoute: '#human-memory/words' };
   if (top === 'memory' && parts[1] === 'yours' && parts.length >= 3) {
     const fmId = extractMemoryId(sampleText);
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(base);
@@ -477,7 +485,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'memory' && parts[1] === 'agents' && parts.length >= 3) {
-    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: `#agent-memory/${encodeURIComponent(parts[2])}` };
+    return { domain: 'agent-memory', title: `${parts[2]} · ${stem}`, openRoute: null };
   }
   if (top === 'discoveries') {
     const isDisc = base.toLowerCase().endsWith('.json') && base.toLowerCase() !== 'settings.json';
@@ -488,7 +496,7 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     };
   }
   if (top === 'proposals') {
-    return { domain: 'proposals', title: stem, openRoute: '#human-memory' };
+    return { domain: 'proposals', title: stem, openRoute: '#proposed' };
   }
   if (top === 'privacy') {
     return { domain: 'privacy', title: stem, openRoute: '#settings' };
@@ -665,7 +673,7 @@ export async function collectTrackedArchiveFiles(archiveDir) {
         if (['versions', 'days'].includes(ent.name) && /^manuscripts\/[^/]+$/.test(relPrefix)) continue;
         await walk(abs, rel);
       } else if (ent.isFile()) {
-        found.push({ path: normalizePosix(rel), abs, referenceOnly: false });
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs, referenceOnly: false });
       }
     }
   }
@@ -688,9 +696,11 @@ export async function collectTrackedArchiveFiles(archiveDir) {
     for (const be of bEntries) {
       if (!be.isFile() || be.name.startsWith('.')) continue;
       if (be.name.toLowerCase() === 'meta.json') {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: false });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: false });
       } else if (/^source\./i.test(be.name)) {
-        found.push({ path: normalizePosix(`books/${d.name}/${be.name}`), abs: path.join(bookAbs, be.name), referenceOnly: true });
+        const rel = `books/${d.name}/${be.name}`;
+        found.push({ path: normalizePosix(rel), diskPath: rawPosix(rel), abs: path.join(bookAbs, be.name), referenceOnly: true });
       }
     }
   }
@@ -774,7 +784,7 @@ function wordPages(files) {
     if (!f || !f.words || f.referenceOnly) continue;
     const base = path.posix.basename(String(f.path || '')).toLowerCase();
     const isPage =
-      ['note', 'memory', 'annotations', 'agent-memory', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
+      ['note', 'memory', 'annotations', 'summon', 'scholar', 'proposals'].includes(f.domain) ||
       (f.domain === 'manuscript' && base.endsWith('.md')) ||
       (f.domain === 'discovery' && /^d-.+\.json$/.test(base));
     if (isPage) pages.set(f.path, f.sha256);
@@ -795,6 +805,8 @@ function countChangedPages(files, dayStr, manifests) {
   return changed + then.size;
 }
 
+const alike = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((k) => a[k] === b[k]);
+
 /** Every day and checkpoint, the newest first, without the pages that were forgotten since (`withoutForgotten`). */
 export async function readAllSnapshotManifests(archiveDir) {
   const daysDir = historyDaysDir(archiveDir);
@@ -802,6 +814,17 @@ export async function readAllSnapshotManifests(archiveDir) {
   const forgetting = forgettingOf(await readForgotten(archiveDir));
   const manifests = [];
   const unreadable = [];
+  // The days are nearly all alike, so an entry that two of them agree on is held once: without this an archive of some
+  // thousand pages takes hundreds of megabytes to read them all. Nobody may change an entry in place.
+  // Looked up by what it says, not by the day read before: the copies of two computers take turns, with other times.
+  const seen = new Map();
+  const once = (f) => {
+    const key = `${f.path}\0${f.sha256}\0${f.obj}\0${f.mtimeMs}\0${f.since}`;
+    const was = seen.get(key);
+    if (was && alike(was, f)) return was;
+    seen.set(key, Object.freeze(f));
+    return f;
+  };
   for (const e of entries) {
     if (!e.isFile() || !e.name.endsWith('.json') || e.name.startsWith('.')) continue;
     let rec = null;
@@ -814,6 +837,7 @@ export async function readAllSnapshotManifests(archiveDir) {
     }
     if (rec && typeof rec === 'object' && typeof rec.id === 'string' && Array.isArray(rec.files)) {
       rec = withoutForgotten(rec, forgetting);
+      rec.files = rec.files.map(once);
       Object.defineProperty(rec, '_fileName', { value: e.name, enumerable: false, configurable: true });
       manifests.push(rec);
     } else {
@@ -944,6 +968,20 @@ function withoutForgotten(rec, forgetting) {
   return left.day;
 }
 
+/** `(day, path)`: whether this page was forgotten on that day or later. And `changed()`: whether anything was since. */
+export async function whatWasForgotten(archiveDir) {
+  const names = async () => String((await safeReadDir(forgottenDir(archiveDir))).map((e) => e.name).sort());
+  const then = await names();
+  const forgetting = forgettingOf(await readForgotten(archiveDir));
+  return { is: (day, p) => forgetting(day, p).length > 0, changed: async () => (await names()) !== then };
+}
+
+/** For those who read the days by themselves: gives a day as it is to be read, without what was forgotten since. */
+export async function dayReader(archiveDir) {
+  const forgetting = forgettingOf(await readForgotten(path.resolve(archiveDir)));
+  return (day) => withoutForgotten(day, forgetting);
+}
+
 /** One day or checkpoint, as `readAllSnapshotManifests` reads them, or null. */
 export async function readDay(archiveDir, snapshotId) {
   const rec = await readJsonIfExists(safeResolve(historyDaysDir(archiveDir), `${snapshotId}.json`), null);
@@ -1069,6 +1107,12 @@ export async function findSoundVersions(archiveDir, relPaths, { sound, here, hel
  * - Auto day snapshots are named `<YYYY-MM-DD>-<machineTag>.json` so two synced computers never
  *   overwrite each other's day manifest while sharing immutable content-addressed objects.
  */
+/** The day a moment falls on where you are. It is written down in Greenwich time, where an evening can be the next day already. */
+function dayOf(at) {
+  const when = new Date(at || NaN);
+  return Number.isNaN(when.getTime()) ? String(at || '').slice(0, 10) : todayIso(when);
+}
+
 export async function captureArchiveSnapshot(
   archiveDir,
   opts = {}
@@ -1099,7 +1143,7 @@ export async function captureArchiveSnapshotUnlocked(
   const dayStr =
     typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day)
       ? day
-      : atDate.toISOString().slice(0, 10);
+      : todayIso(atDate);
   const cleanName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 120) : null;
   const isCheckpoint = Boolean(checkpoint || cleanName || !auto);
   const id = isCheckpoint ? await allocateCheckpointId(daysDir, now, tag) : `${dayStr}-${tag}`;
@@ -1165,7 +1209,7 @@ export async function captureArchiveSnapshotUnlocked(
       return;
     }
 
-    if (st.size > MAX_SINGLE_OBJECT_BYTES && !isTextFileName(item.path)) {
+    if (st.size > MAX_SINGLE_OBJECT_BYTES && (!isTextFileName(item.path) || st.size > 32 * 1024 * 1024)) {
       const sha256 = await sha256FileStreaming(item.abs);
       filesHashed += 1;
       bytesRead += st.size;
@@ -1329,29 +1373,31 @@ async function pruneHistoryUnlocked(
   }
 
   const keepSet = new Set();
-  const seenDays = new Set();
+  const seenDays = new Set(); // as many as are kept one by one
+  const seenCopies = new Set(); // whose own copy is kept: a day you saved in the evening does not have what its morning had
   const seenWeeks = new Set();
   const seenMonths = new Set();
 
   for (let i = 0; i < manifests.length; i++) {
     const m = manifests[i];
     const mKey = m._fileName || `${m.id}.json`;
+    const dayKey = `${m.day}|${m.machineTag || ''}`;
     if (i === 0 || !m.auto || m.name) {
       keepSet.add(mKey);
-      seenDays.add(`${m.day}|${m.machineTag || ''}`);
+      if (i === 0 || seenDays.size < keepDaily) seenDays.add(m.day);
+      if (m.auto && !m.name) seenCopies.add(dayKey);
       seenWeeks.add(isoWeekKey(m.day));
       seenMonths.add(m.day.slice(0, 7));
       continue;
     }
-    const dayKey = `${m.day}|${m.machineTag || ''}`;
     const weekKey = isoWeekKey(m.day);
     const monthKey = m.day.slice(0, 7);
 
     // Keep per-computer day snapshots within the daily window; thin by ISO week and month beyond that.
-    const uniqueDayDates = new Set([...seenDays].map((k) => k.split('|')[0]));
-    if (uniqueDayDates.size < keepDaily || uniqueDayDates.has(m.day)) {
-      if (!seenDays.has(dayKey)) {
-        seenDays.add(dayKey);
+    if (seenDays.size < keepDaily || seenDays.has(m.day)) {
+      if (!seenCopies.has(dayKey)) {
+        seenCopies.add(dayKey);
+        seenDays.add(m.day);
         seenWeeks.add(weekKey);
         seenMonths.add(monthKey);
         keepSet.add(mKey);
@@ -1507,6 +1553,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     }
 
     const targetList = [...targets];
+    for (const t of targetList) wentTo(safeResolve(base, ...t.split('/'))); // nor may a copy be made from what is remembered of it
     const daysDir = historyDaysDir(base);
     const manifests = await readAllSnapshotManifests(base);
     await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
@@ -1843,12 +1890,12 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
   if (r.startsWith('ms-') && r.includes('/')) {
     const [msId, chStr] = r.split('/');
     const chNum = parseInt(chStr, 10);
-    const ch = chaptersOf(await manuscriptNow(base, msId, [], false)).find((c) => Number(c.n) === chNum);
+    const meta = await manuscriptNow(base, msId, [], false);
+    const ch = chaptersOf(meta).find((c) => Number(c.n) === chNum);
     if (ch) return chapterPath(msId, ch.file);
-    const msDir = safeResolve(base, 'manuscripts', msId);
-    const entries = await safeReadDir(msDir);
-    const match = entries.find((e) => e.isFile() && new RegExp(`^0*${chNum}(?:-.*)?\\.md$`, 'i').test(e.name));
-    if (match) return normalizePosix(`manuscripts/${msId}/${match.name}`);
+    // A file that you added has the number that the Studio shows, whatever it is called.
+    const yours = (await chapterFilesOf(base, msId, meta)).find((c) => c.n === chNum && c.file);
+    if (yours) return chapterPath(msId, yours.file);
     throw httpError(404, 'Manuscript chapter not found.');
   }
   if (r.startsWith('h-')) {
@@ -1953,7 +2000,7 @@ async function listTrashVersionsForPath(archiveDir, copies) {
       ...hashed,
       ...(its ? {} : { unsure: true }),
       source: 'trash',
-      day: tsIso.slice(0, 10),
+      day: dayOf(tsIso),
       at: tsIso,
       name: 'Earlier saved copy (trash)',
       words: wordCount(text),
@@ -2017,7 +2064,7 @@ async function listManuscriptChapterVersions(archiveDir, ch) {
       out.push({
         id: `msver:${msId}:${s.id}:${chNum}`,
         source: 'manuscript-version',
-        day: String(s.at || '').slice(0, 10),
+        day: dayOf(s.at),
         at: s.at,
         name: s.name || (s.auto ? 'Automatic manuscript version' : 'Manuscript version'),
         words: wordCount(text),
@@ -2053,7 +2100,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null }
     versions.push({
       id: `snap:${m.id}`,
       source: 'snapshot',
-      day: m.day,
+      day: m.auto ? m.day : dayOf(m.at),
       at: m.at,
       name: m.name || null,
       words: entry.words ?? 0,
@@ -2115,7 +2162,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'snapshot',
-        day: rec.day,
+        day: rec.auto ? rec.day : dayOf(rec.at),
         at: rec.at,
         name: rec.name || null,
         sha256: entry.sha256,
@@ -2139,7 +2186,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'manuscript-version',
-        day: String(full.version.at || '').slice(0, 10),
+        day: dayOf(full.version.at),
         at: full.version.at,
         name: full.version.name || null,
         sha256: sha256Buf(buf),
@@ -2167,7 +2214,7 @@ export async function loadPageVersionBytes(archiveDir, relPath, versionId) {
       meta: {
         id: versionId,
         source: 'trash',
-        day: at ? at.slice(0, 10) : null,
+        day: at ? dayOf(at) : null,
         at,
         name: 'Earlier saved copy (trash)',
         sha256: sha256Buf(buf),
@@ -2255,8 +2302,7 @@ async function allocateRestoredSibling(dirAbs, baseName, dayTag, { domain = 'oth
   const ext = path.posix.extname(baseName);
   let stem = (ext ? baseName.slice(0, -ext.length) : baseName).normalize('NFC');
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'earlier');
   }
   const tag = dayTag && /^\d{4}-\d{2}-\d{2}$/.test(dayTag) ? dayTag : 'restored';
   for (let n = 1; n <= 999; n++) {
@@ -2320,8 +2366,11 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
  */
-export async function restorePageVersion(archiveDir, opts = {}) {
-  return withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
+export async function restorePageVersion(archiveDir, { noted = true, ...opts } = {}) {
+  const done = await withHistoryLock(archiveDir, () => restorePageVersionUnlocked(archiveDir, opts));
+  // Whoever holds the turn of the marks notes it afterwards (`noted`): what the check puts back waits for that turn.
+  if (noted) await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(archiveDir)).catch(() => {});
+  return done;
 }
 
 /**
@@ -2343,6 +2392,15 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
     if (same) break;
   }
   return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
+}
+
+/** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
+function inTurnOf(base, relPath, fn) {
+  const low = relPath.toLowerCase(), second = relPath.split('/')[1]; // the same file in other letters, on most computers
+  if (low.startsWith('manuscripts/') && isManuscriptId(second)) return withManuscriptLock(base, second, fn);
+  if (low.startsWith('memory/yours/')) return enqueueWrite(archiveQueueKey(base, 'memory::yours'), fn);
+  if (low.startsWith('memory/notes/')) return enqueueArchiveOp(base, fn);
+  return fn();
 }
 
 async function restorePageVersionUnlocked(
@@ -2417,7 +2475,16 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
-  await atomicWriteFile(targetAbs, back);
+  await inTurnOf(base, resolvedPath, async () => {
+    // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
+    const now = await safeReadBuf(targetAbs);
+    if (now ? !currentBuf?.equals(now) : currentBuf) {
+      const err = httpError(409, 'This page changed while an earlier day of it was brought back.');
+      err.currentRev = now ? contentRevision(now) : null;
+      throw err;
+    }
+    await atomicWriteFile(targetAbs, back);
+  });
   if (page.chapter && !page.chapter.now) {
     try {
       await relist(base, manifests, page, versionId);
@@ -2438,19 +2505,23 @@ async function restorePageVersionUnlocked(
   };
 }
 
-/** Days that have arrived since today's was made give up on the disk too what was forgotten. */
+/**
+ * What was forgotten goes on the disk too, without waiting for tomorrow's day: out of days that have arrived since today's
+ * was made, and kept copies that could not be removed then, because another program had them open.
+ */
 export async function finishForgettingNow(archiveDir) {
   const base = path.resolve(archiveDir);
   if (!(await readForgotten(base)).length) return;
   await withHistoryLock(base, async () => {
-    const manifests = await readAllSnapshotManifests(base);
-    if (manifests.some((m) => m._whole)) await finishForgetting(base, await readForgotten(base), manifests, manifests._unreadable);
+    const manifests = await readAllSnapshotManifests(base), records = await readForgotten(base);
+    if (manifests.some((m) => m._whole) || records.some((r) => r.files.length)) await finishForgetting(base, records, manifests, manifests._unreadable);
   });
 }
 
 /**
  * Start a gentle, idle-aware, unref'd daily snapshot scheduler for `archiveDir`.
- * Never runs during cold indexing or within 10 s of a save.
+ * Never runs during cold indexing. While you are writing it waits for 10 s without a save and looks again soon, for the
+ * day's copy is wanted most when you began with writing; after five minutes it does not wait for that any longer.
  */
 export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
   const base = path.resolve(archiveDir);
@@ -2466,20 +2537,38 @@ export function startHistoryScheduler(archiveDir, { isBusy = null } = {}) {
     refCount: 1,
     stopped: false,
     initTimer: null,
+    soonTimer: null,
     intervalTimer: null,
+    since: null, // when it was wanted first, while it has to wait
   };
   historySchedulers.set(key, state);
 
+  const soon = (ms) => {
+    clearTimeout(state.soonTimer);
+    if (state.stopped) return;
+    state.soonTimer = setTimeout(() => {
+      state.soonTimer = null;
+      maybeSnapshotToday().catch(() => {});
+    }, ms);
+    state.soonTimer.unref?.();
+  };
   const maybeSnapshotToday = async () => {
     if (state.stopped) return;
-    if (typeof isBusy === 'function' && isBusy()) return;
-    const lastAct = lastActivityByArchive.get(key) || 0;
-    if (Date.now() - lastAct < IDLE_QUIET_MS) return;
+    if (typeof isBusy === 'function' && isBusy()) return soon(IDLE_QUIET_MS);
     try {
       const today = todayIso();
       const tag = await getMachineHistoryTag(base);
       const todayManifest = safeResolve(historyDaysDir(base), `${today}-${tag}.json`);
-      if (await safeStat(todayManifest)) {
+      const there = await safeStat(todayManifest);
+      if (state.stopped) return;
+      const wait = Math.min(IDLE_QUIET_MS, IDLE_QUIET_MS - (Date.now() - (lastActivityByArchive.get(key) || 0)));
+      if (wait > 0) {
+        if (there) return;
+        state.since ??= Date.now();
+        if (Date.now() - state.since < PATIENCE_MS) return soon(wait);
+      }
+      state.since = null;
+      if (there) {
         await finishForgettingNow(base);
         return;
       }
@@ -2519,6 +2608,7 @@ export function stopHistoryScheduler(archiveDir) {
     clearTimeout(state.initTimer);
     state.initTimer = null;
   }
+  clearTimeout(state.soonTimer);
   if (state.intervalTimer) {
     clearInterval(state.intervalTimer);
     state.intervalTimer = null;

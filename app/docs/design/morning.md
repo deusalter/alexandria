@@ -8,52 +8,71 @@ At most four things, and only those there are. Nothing is said about one that is
 
 | Thing | Where it comes from | Opens |
 | --- | --- | --- |
-| **The sentence you stopped writing at** | Your draft, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret | The Studio, there |
-| **The page you stopped reading at** | Your book, from the sentence you had reached; the one before it is soft, because you have read it | The Reader, there |
-| **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
+| **The sentence you stopped writing at** | Your draft, or a note or a day of yours if you wrote there last, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret. A few words that begin a paragraph have the end of the one above before them, softly. A chapter that has only its name stands by its name. The words of a note are never sent to an agent for this | The Studio, the note or the day, there |
+| **The page you stopped reading at** | Your book, from the word you had reached to the end of a sentence; what is before it in that sentence, or the sentence before, is soft, because you have read it. A sentence too long for the page ends with a line of verse or at a semicolon; if it has neither, the next one stands there. A book of scanned pages: its name and the page | The Reader, there |
+| **What was found** | The newest discovery you have not answered: both passages, and the thought on the line between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note in the margin at its height | The Reader, there |
-| **One question** | An agent's, about what you read or write; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
+| **Something you wrote some time ago** | One of your notes or days, on a day on which no mark comes back and no more than two other things stand: its first passage of some length, in your hand, without a caret; its name, and the day where you wrote one. Never a task, a heading, or what you quoted in it | The note or the day |
+| **One question** | An agent's, with the sentence of yours or of a book that it is about; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
 
 Every word is yours, a book's, or an agent's with its name. There is no greeting, no count, no weather, and no line that explains.
 
 ## Three pages were drawn
 
-1. **Broken off.** The sentence you stopped at is set as large as the page allows and breaks off at the caret. Everything else stands small under one rule. It pulls you back into the draft harder than anything else I drew.
+1. **Broken off.** The sentence you stopped at is set as large as the page allows and breaks off at the caret. Everything else stands small under one line. It pulls you back into the draft harder than anything else I drew.
 2. **The plate.** Your book stands at the side as tall as the page, as the theme binds it, with the passage beside it at the size of a heading. It is the front page with a picture, and each theme already knows how to draw the picture.
 3. **The branch.** A drawn branch crosses the page and the four things hang on it. Beautiful in Mordant, but it scatters the order of reading, and it is an ornament: another ten would have to be drawn, and none of them would say anything.
 
-The first two are both right, on different days. So neither is *the* morning page. **What leads today gives the page its form**, and the branch is dropped.
+The first two are both right, on different days. So neither is *the* morning page. **What leads today gives the page its form.** The branch came back for the one thing it says better than anything else: that two books belong together. Every theme draws it, because every theme can draw a line.
 
 ## What leads
 
-One thing leads and has the upper part of the page to itself; the others stand under a rule. Each has its own form, and none is a smaller copy of another.
+One thing is large and rules the page; the others are small beside it. Each has its own form, and none is a smaller copy of another.
 
-- **Your sentence** runs across the whole page, as large as its length allows, and ends at the caret.
-- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage. One book is drawn on a page: if the one you are reading stands under another, it is only its words.
-- **What was found**: the two passages stand apart, one high and one low, and the thread runs from one to the thought to the other, across the page.
+- **Your sentence** has nine of twelve columns, or on its other day the whole width at the foot of the page, as large as its length allows, and ends at the caret.
+- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage.
+- **What was found**: the two books stand at the two sides, and a line grows from one to the other over the thought that joins them. Each passage stands beside its book. In one book, or where there is none to draw, as with two notes, one passage stands before the thought and one after it, and the line runs from the one to the thought to the other.
 - **What you marked** has the page the way a leaf of the book has it: the passage at one side with what stands before and after it, and the margin at the other, in your hand.
 - **The question** stands alone, large, in the voice of whoever asks it, in from the edge.
 
-The date is the title, in the theme's own display face. No thing has a label: a caret, a bound book, a thread and a question mark say what they are.
+Whatever leads, a book is drawn large: the one you are in stands beside your sentence or the question, as large as on its shelf, with its words under it. Under what was found and beside a book that leads it is only its words, so that there are never more books than belong together.
+
+The day is the title, and it is a drawn thing. Its number is made in the theme's own material (the slot `day`): cut out of a vine, stitched, engraved, burning; the weekday and the month stand beside it. What leads stands on a line of the theme's too, not on a grey rule: its `tie`, or its `strand` laid along the way (`js/places/morning-lines.js`). No thing has a label: a caret, a bound book, a line between two and a question mark say what they are.
 
 ## Never the same twice
 
 - What led yesterday does not lead today if something else is new.
-- The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next. On a page narrower than 1100 what leads always comes first, and below 860 the rest stands under it one below the other; the page is scrolled and nothing is left out.
-- Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
+- The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next. On a page narrower than 1160 what leads always comes first, and below 860 the rest stands under it one below the other; the page is scrolled and nothing is left out.
+- Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, or an older note of yours stands there, in turns, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
+- A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back once you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
+- No passage stands on the page twice. A discovery about the paragraph you stopped in waits until you have read on. What leads stays, then the book you are in, then a mark; what was found gives way. On a page an agent made, what it chose stays.
 - With more than four things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
 
-An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
+An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question and says which words it is about. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
 It is made while you are away, only where *A few a day* is chosen for unasked looking, within the same limit. Nothing waits for it: if it is not there, the app's own page is. On a day with nothing new, when the app alone would open where you stopped, an agent's page still opens.
 
 You can also ask for a page, on the page itself: "lead with the lake". The agent gets the same brief at once, so that it need not go through your archive first, and the last page made for the day is the one that is signed. Of the page that stands it is told which things are on it, not the words; what you keep from agents is in neither. Nobody watches it being made: the page you have stands, and the other takes its place when it comes. If you have gone on by then you are not called back, and it stands there when you return. A change of light or theme is made wherever you are; anything else that was asked for is let be. If none comes, nothing changes. A question typed there is answered in words, like anywhere else.
 
+## The words beside a question
+
+An agent never says why it made the page as it did, and nothing on the page repeats what it thinks you meant. That sentence was there once. Read by strict eyes, more than half of the pages were wrong, and mostly in it: a letter that asked for a price had become an offer.
+
+- Before its question stands the sentence it is about, or two or three that follow one another, word for word, in your hand or the book's, with where they stand. The agent only says which, by a number. The app takes them from the archive.
+- The question stands on those words alone. The app compares them: a name, a number, a day or a quotation that is not in them, and it is not shown.
+- Then it is held against them once more, by an agent that does not know how it came about, for what no comparison finds: that something was done that was only planned, that somebody knows, that the "I" of a story is you.
+- If it does not hold, another is asked for, once. If that does not hold either, the page is the one the app makes.
+- When you have changed the sentence since, the question is not asked, and the rest of the page stands.
+- Words that stand on the page already are not set a second time. With many words beside the question, the last thing under the rule is left off, so that nothing has to be scrolled.
+- In a conversation an agent can compose the page too, but without a question: nobody has numbered the sentences for it there.
+
+How it was measured: `docs/quality-eval/mornings.md`.
+
 An agent's straight quotes are drawn as a book sets them. What is stored stays as the agent wrote it.
 
-The brief gives nothing from beyond the place you stopped reading at, and asks for a question only you can answer: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
+The brief gives nothing from beyond the place you stopped reading at, and asks for a question that can be answered from those words and from your own life: not one that gives the book away, and not one a teacher would ask. No passage from beyond that place is set on the page either, made ahead or asked for, unless you marked it.
 
 ## What you marked comes back
 
@@ -66,13 +85,24 @@ Which mark, and when, is chosen by `server/scholar/returns.mjs`: one that speaks
 - A passage an agent chooses for its page is one you marked, so it is drawn the same way.
 - A long mark or note ends at a sentence or a clause; the Reader has it whole.
 
+## An older note comes back
+
+Which one is chosen by `server/older-note.mjs`, which passage of it by `passageIn` in `js/morning.js`.
+
+- First one written on this day of another year; else any, in another order each day. Not one you were just in or wrote this week. Where your notes have just come in, all their files are new, and the week does not count.
+- Not what others wrote (a clipping, a page with an author or a source), not a template, a board or a drawing. A page of nothing but tasks, links or a table has no passage, and does not take the place of one that has.
+- The note you go on writing in stands there once, as what you wrote last. When the note of the day is gone, another comes.
+- What you keep from agents comes only when nothing else does. No agent is given the words, whichever it is; of the page it is told that a passage stands there.
+- It holds for the day, also when you give the note another name. When you change the note, the page has it as it is then.
+- A page an agent makes leaves it out, as it leaves out another book.
+
 ## Coming and going
 
 - It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
 - `Enter` goes on where you stopped. The arrows go from one thing to the next.
 - `0`, and the name Alexandria in the bar, come back to it.
 - Settings, *Look*, *Opens at*: *The morning page* or *Where you stopped*.
-- With no book and no draft there is no morning page: the Library opens, as on the first day.
+- The very first start is the Library's. From the next day on your notes are enough: somebody who has brought them and has no book yet gets the page too. With nothing at all the Library opens.
 
 ## Room
 

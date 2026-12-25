@@ -34,6 +34,12 @@ export function normalizeCitationStyleId(requestedStyle, manuscriptStyle = '') {
   return STYLE_ALIASES.get(raw.toLowerCase()) || raw;
 }
 
+/** Whether a citation written hard against what is shown before it would be read as part of it. */
+export const runsInto = (shown) => {
+  const before = shown.replace(/[\u00AD\u2060]/g, '').replace(/["']$/, ''); // a straight mark that closes, after what it closes
+  return /[\p{L}\p{N}%\u2026.,;:!?\u201D\u2019)\]}]$/u.test(before) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(before);
+};
+
 /**
  * Heading for the bibliography / works list matching Scholar & Studio conventions:
  * - MLA -> "Works Cited"
@@ -225,6 +231,15 @@ export class CaseInsensitiveSourceMap extends Map {
   }
 }
 
+// The date as the book says it: "c. 370 BC" and "1850s" as written, though a year is kept beside them for sorting.
+export function issuedFrom(year, yearLabel) {
+  const numbered = year !== null && year !== '' && Number.isFinite(Number(year));
+  const label = String(yearLabel || (numbered ? '' : year) || '').trim(), bare = /^(-?\d{1,4})\s*(BCE?)?$/i.exec(label);
+  if (label && !bare) return { literal: label };
+  if (numbered) return { 'date-parts': [[Number(year)]] };
+  return bare ? { 'date-parts': [[bare[2] ? -Number(bare[1]) : Number(bare[1])]] } : undefined;
+}
+
 function buildBookCslRecord(meta, fallbackWorkId) {
   const workId = String(meta.id || fallbackWorkId || '').trim();
   if (!workId) return null;
@@ -239,12 +254,8 @@ function buildBookCslRecord(meta, fallbackWorkId) {
   if (String(meta.translator || '').trim()) {
     rec.translator = parseAuthorField(meta.translator);
   }
-  if (meta.year != null && Number.isFinite(Number(meta.year))) {
-    rec.issued = { 'date-parts': [[Number(meta.year)]] };
-  } else if (typeof meta.yearLabel === 'string' && meta.yearLabel.trim()) {
-    const bc = /^(\d{1,4})\s*(?:BC|BCE)$/i.exec(meta.yearLabel.trim());
-    rec.issued = bc ? { 'date-parts': [[-Number(bc[1])]] } : { raw: meta.yearLabel.trim() };
-  }
+  const issued = issuedFrom(meta.year, typeof meta.yearLabel === 'string' ? meta.yearLabel : '');
+  if (issued) rec.issued = issued;
   if (meta.publisher) rec.publisher = String(meta.publisher);
   if (meta.edition) rec.edition = String(meta.edition);
   return rec;
@@ -888,6 +899,9 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (stands === 'aside') { entry.runs = asAside(entry.runs || [], me); entry.trimTrailingPeriod = false; }
         if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
+      // A citation that reads as words may want a space before it on the page. Numbers set up high and asides that join do
+      // not. Whether it does is seen when the words around it are drawn, with your italics and quotation marks already read.
+      entry.takesSpace = !how.get(c)?.joins && !c.inText && /^[\p{L}([\u201C\u2018"]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
       out = before + token + rest;
     }
 

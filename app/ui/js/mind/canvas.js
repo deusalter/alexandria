@@ -6,8 +6,8 @@ import { h } from '../dom.js';
 import { arrow, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
-import { extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
-import { ask, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { awaits, extractBlockSlice, extractHeadingSlice, onlyShown, parseEmbedTarget } from './embed.js';
+import { ask, asRead, b, isNote, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, opensPage } from './markdown.js';
 import { margin } from './margin.js';
@@ -24,7 +24,7 @@ const written = new Map(); // relPath -> rev of what was saved last from here
 const unsaved = new Map(); // relPath -> hands over the moves of a canvas you left before they could be saved
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const svgEl = (tag, attrs) => {
+export const svgEl = (tag, attrs) => {
   const el = document.createElementNS(SVG_NS, tag);
   if (attrs) {
     for (const [k, v] of Object.entries(attrs)) {
@@ -197,7 +197,7 @@ export function patchCanvasPositions(rawText, movedMap) {
   }
 }
 
-const readCanvas = text => {
+export const readCanvas = text => {
   try {
     const it = JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
     return it && typeof it === 'object' && !Array.isArray(it) ? it : null;
@@ -213,14 +213,14 @@ function withMoves(text, moves) {
   return patchCanvasPositions(text, new Map([...moves].filter(([id]) => there.has(id))));
 }
 
-function parseColor(c) {
+export function parseColor(c) {
   const s = String(c ?? '').trim();
   if (COLOR_PRESET_RE.test(s)) return { attr: s, hex: null };
   if (COLOR_HEX_RE.test(s)) return { attr: 'custom', hex: s };
   return { attr: null, hex: null };
 }
 
-function applyCustomColor(el, color) {
+export function applyCustomColor(el, color) {
   if (color && color.hex) {
     el.style.setProperty('--cv', `color-mix(in oklab, var(--ink) 34%, ${color.hex})`);
   }
@@ -247,7 +247,8 @@ function anchorOf(node, side) {
   }
 }
 
-function edgeGeometry(from, to, edge) {
+/** cards, wide: where the words of an arrow, so wide, are not to lie. They stand in its middle, or at the free place next to it. */
+export function edgeGeometry(from, to, edge, cards = [], wide = 0, tall = 26) {
   const fSide = edge.fromSide || chooseSide(from, to);
   const tSide = edge.toSide || chooseSide(to, from);
   const a = anchorOf(from, fSide);
@@ -258,14 +259,23 @@ function edgeGeometry(from, to, edge) {
   const c2x = b.x + b.nx * dist;
   const c2y = b.y + b.ny * dist;
   const d = `M ${a.x} ${a.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${b.x} ${b.y}`;
-  // Cubic Bezier midpoint at t = 0.5
-  const midX = 0.125 * a.x + 0.375 * c1x + 0.375 * c2x + 0.125 * b.x;
-  const midY = 0.125 * a.y + 0.375 * c1y + 0.375 * c2y + 0.125 * b.y;
-  return { d, midX, midY };
+  const at = (t, p, q, r, s) => (1 - t) ** 3 * p + 3 * (1 - t) ** 2 * t * q + 3 * (1 - t) * t * t * r + t ** 3 * s;
+  const on = t => [at(t, a.x, c1x, c2x, b.x), at(t, a.y, c1y, c2y, b.y)];
+  const free = ([x, y]) => !cards.some(c => x + wide / 2 > c.x && x - wide / 2 < c.x + c.width && y + tall / 2 > c.y && y - tall / 2 < c.y + c.height);
+  let mid = on(0.5);
+  if (wide && !free(mid))
+    for (let i = 1; i < 96; i++) {
+      const next = [0.5 + i / 200, 0.5 - i / 200].map(on).find(free);
+      if (next) {
+        mid = next;
+        break;
+      }
+    }
+  return { d, midX: mid[0], midY: mid[1] };
 }
 
 /** currentPath: the file the words are written in, which its links are meant from: the canvas, or the note a card shows. */
-function makeReadOnlyCtx(P, currentPath, picture) {
+export function makeReadOnlyCtx(P, currentPath, picture) {
   const web = s => /^\s*(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -294,6 +304,7 @@ function makeReadOnlyCtx(P, currentPath, picture) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
+                else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
               .catch(() => go(toNote(fallbackPath) + hash));
@@ -323,19 +334,20 @@ function makeReadOnlyCtx(P, currentPath, picture) {
     embed: (target, alt) => {
       const it = parseEmbedTarget(target, alt), file = plain(it.filePart), name = it.alt || plain(it.targetPart);
       if (web(it.targetPart) || !PICTURE.test(file)) return ctx.address(it.targetPart, [name]);
-      const el = ctx.link(file, name);
-      ask('/api/notes/resolve', { target: file, from: currentPath || '' }).then(
-        res => res?.resolvedPath && el.replaceWith(picture(res.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height })),
-        () => {}, // its name stays
-      );
-      return el;
+      const waits = now => awaits(ctx.link(file, name), file, currentPath, shown, now),
+        shown = x => {
+          const pic = picture(x.resolvedPath, { alt: it.alt, class: 'cv-img', width: it.width, height: it.height });
+          pic.addEventListener('error', () => !pic.src && pic.replaceWith(waits(false)), { once: true }); // it has just been taken away
+          return pic;
+        };
+      return waits(true);
     },
     tick: () => {},
   };
   return ctx;
 }
 
-function renderMarkdownInto(container, src, ctx) {
+export function renderMarkdownInto(container, src, ctx) {
   const blocks = blocksOf(src);
   const nodes = [];
   for (const blk of blocks) {
@@ -435,6 +447,26 @@ export async function canvasView(P, n, tools, before = null) {
       labelEl: null,
       labelBg: null,
     }));
+
+  /** What a card is called: a note by its name, words by how they begin. */
+  const nameOf = nd => {
+    const { label, file, url, text } = nd.raw,
+      words = asRead(String(text || '')).replace(/\s+/g, ' ').trim(),
+      has = { group: label, file: file && stem(String(file)), link: url, text: words.length > 60 ? words.slice(0, 60).replace(/\s+\S*$/, '') + ' …' : words }[nd.type];
+    return `${{ group: 'Group', file: 'File', link: 'Link' }[nd.type] || 'Card'} ${has || nd.id}`;
+  };
+  /** The lines between the cards, as they are heard on one of them. */
+  const tiesOf = nd =>
+    edges
+      .filter(e => e.fromNode === nd.id || e.toNode === nd.id)
+      .map(e => {
+        const out = e.fromNode === nd.id,
+          there = (out ? e.toEnd : e.fromEnd) === 'arrow',
+          here = (out ? e.fromEnd : e.toEnd) === 'arrow',
+          way = there === here ? 'Tied to' : there ? 'Leads to' : 'Comes from';
+        return `${way} ${nameOf(byId.get(out ? e.toNode : e.fromNode))}${e.label ? `, “${e.label}”` : ''}.`;
+      })
+      .join(' ');
 
   // Undo / redo stacks of Map<nodeId, {x, y}> snapshots
   const undoStack = [];
@@ -552,13 +584,14 @@ export async function canvasView(P, n, tools, before = null) {
   let tx = 0;
   let ty = 0;
   let zoom = 1;
-  const zoomLabel = h('span', { class: 'cv-zoom-read', 'aria-live': 'polite' }, '100%');
+  const zoomLabel = h('span', { class: 'cv-zoom-read' }, '100%');
   const stage = h('div', { class: 'cv-stage' });
   const viewport = h('div', { class: 'cv', tabindex: '0', role: 'region', 'aria-label': `${titleText} canvas` }, stage);
 
   const applyTransform = () => {
     stage.style.transform = `translate(${Math.round(tx)}px, ${Math.round(ty)}px) scale(${zoom})`;
-    zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    const now = `${Math.round(zoom * 100)}%`;
+    if (zoomLabel.textContent !== now) zoomLabel.textContent = now; // the same is not said again
   };
 
   const fitView = () => {
@@ -634,22 +667,24 @@ export async function canvasView(P, n, tools, before = null) {
   // Labels sit in a separate SVG layer above cards so closely spaced cards never clip arrow words.
   const labelSvg = svgEl('svg', { class: 'cv-edge-labels', width: '1', height: '1', 'aria-hidden': 'true' });
 
+  const solid = nodes.filter(nd => nd.type !== 'group');
   const updateEdges = () => {
     for (const e of edges) {
       const from = byId.get(e.fromNode);
       const to = byId.get(e.toNode);
       if (!from || !to || !e.pathEl) continue;
-      const g = edgeGeometry(from, to, e);
+      const w = e.labelEl ? Math.max(28, (e.labelEl.getComputedTextLength?.() || e.label.length * 7.2) + 14) : 0;
+      const tall = e.labelEl ? Math.max(22, Math.round((parseFloat(getComputedStyle(e.labelEl).fontSize) || 12) * 1.8)) : 0; // the words grow with the window
+      const g = edgeGeometry(from, to, e, solid, w, tall + 4);
       e.pathEl.setAttribute('d', g.d);
       if (e.labelEl) {
         e.labelEl.setAttribute('x', String(Math.round(g.midX)));
         e.labelEl.setAttribute('y', String(Math.round(g.midY)));
         if (e.labelBg) {
-          const w = Math.max(28, e.label.length * 7.2 + 14);
           e.labelBg.setAttribute('x', String(Math.round(g.midX - w / 2)));
-          e.labelBg.setAttribute('y', String(Math.round(g.midY - 11)));
+          e.labelBg.setAttribute('y', String(Math.round(g.midY - tall / 2)));
           e.labelBg.setAttribute('width', String(Math.round(w)));
-          e.labelBg.setAttribute('height', '22');
+          e.labelBg.setAttribute('height', String(tall));
         }
       }
     }
@@ -745,13 +780,8 @@ export async function canvasView(P, n, tools, before = null) {
       'data-color': nd.color.attr,
       tabindex: '0',
       role: 'group',
-      'aria-label': isGroup
-        ? `Group ${nd.raw.label || nd.id}`
-        : nd.type === 'file'
-          ? `File ${nd.raw.file || nd.id}`
-          : nd.type === 'link'
-            ? `Link ${nd.raw.url || nd.id}`
-            : `Card ${nd.id}`,
+      'aria-label': nameOf(nd),
+      'aria-description': tiesOf(nd) || null,
     };
     const el = h('div', attrs);
     applyCustomColor(el, nd.color);
@@ -768,13 +798,21 @@ export async function canvasView(P, n, tools, before = null) {
       const target = String(nd.raw.file || '');
       const subpath = typeof nd.raw.subpath === 'string' ? nd.raw.subpath : '';
       const cleanPath = target.replace(/^\/+/, '');
-      const label = stem(cleanPath) + (subpath ? ' › ' + subpath.replace(/^#\^?/, '') : '');
+      const isPicture = PICTURE.test(cleanPath);
+      const label = (isPicture ? cleanPath.split('/').pop().replace(PICTURE, '') : stem(cleanPath)) + (subpath ? ' › ' + subpath.replace(/^#\^?/, '') : '');
       const href = cleanPath ? toNote(cleanPath) + (subpath ? '?at=' + encodeURIComponent(subpath.replace(/^#/, '')) : '') : '#';
       const head = h('div', { class: 'cv-node-head' }, h('a', { class: 'cv-file-title wl', href }, label || target));
       const body = h('div', { class: 'cv-body' });
-      el.append(head, body);
-      if (cleanPath && PICTURE.test(cleanPath)) {
-        body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
+      el.append(...(isPicture ? [body, head] : [head, body])); // under a picture its name, as under one in a book
+      el.classList.toggle('is-picture', isPicture);
+      if (isPicture) {
+        // Not there yet: its card keeps its name, and shows it when it comes. Just after it was taken away it can still be said to be there: that is believed once.
+        const shown = (path, again = false) => {
+          const pic = picture(path, { alt: stem(path), class: 'cv-img' });
+          pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath), again)), { once: true });
+          return pic;
+        };
+        body.append(shown(cleanPath, true));
       } else if (cleanPath && isNote(cleanPath)) {
         let shown = null,
           asked = 0;
@@ -799,6 +837,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (err?.status !== 404 || turn !== asked) return;
             shown = null;
             body.replaceChildren(); // the note is gone, its words too
+            ask('/api/notes/resolve', { target: cleanPath, from: P.path }).then(r => r?.chapter && (head.firstChild.href = '#studio/' + r.chapter.id), () => {}); // or it is a chapter now
           });
         el.again();
       }
@@ -953,6 +992,7 @@ export async function canvasView(P, n, tools, before = null) {
   for (const nd of cards) stage.append(buildNodeEl(nd));
   stage.append(labelSvg);
   updateEdges();
+  document.fonts.ready.then(() => P.page.isConnected && updateEdges()); // the words are as wide as their typeface makes them
 
   // Pan by dragging empty background.
   viewport.addEventListener('pointerdown', e => {
@@ -1038,6 +1078,8 @@ export async function canvasView(P, n, tools, before = null) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This canvas',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e => {
         const items = [
           { label: 'Save a copy', act: saveCopy },
@@ -1065,7 +1107,7 @@ export async function canvasView(P, n, tools, before = null) {
 
   const leaf = before?.leaf || h('div', { class: 'ns is-canvas' });
   const buttons = () => [...leaf.querySelectorAll('.ns-head button')];
-  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), toolbar, moreBtn), viewport);
+  leaf.replaceChildren(h('header', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, titleText), h('div', { class: 'cv-end' }, toolbar, moreBtn)), viewport);
   if (before) {
     ({ tx, ty, zoom } = before);
     applyTransform();
@@ -1074,6 +1116,7 @@ export async function canvasView(P, n, tools, before = null) {
   } else {
     P.leaf.append(leaf);
     requestAnimationFrame(fitView);
+    setTimeout(() => zoomLabel.setAttribute('aria-live', 'polite'), 500); // from here on it is you who changes it
     margin(P, n, leaf, null);
   }
 

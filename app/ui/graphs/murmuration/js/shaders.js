@@ -11,14 +11,19 @@ void main(){
 }`;
 
 // ---------------------------------------------------------------------------------------------
+import { CAME } from '../../came.js';
+
 // Shared flight model. Cluster table uClu: 8 texels per cluster row.
 //   k0: home centre xy, flock radius, seed        k1: turn period (restlessness), turn fraction, wander, flight scale (tightness)
 //   k2: lean vector xy, lean amount, lean freq    k3: circulation, wave number, wave amp, bend
 //   k4: unit vector to the most-related flock, stretch toward it, 0
-//   k7: settle ramp (0 flying … 1 landed), arrival 0..1, featured 0..1, 0
+//   k7: settle ramp (0 flying … 1 landed), arrival 0..1, featured 0..1, whether any of it is there (looking back) 0..1
 const COMMON = `
 uniform sampler2D uClu;
 uniform float uWind;
+uniform sampler2D uCame;   // when what a bird stands for came (../../came.js)
+uniform float uBack;       // the moment that is shown
+${CAME}
 vec4 clu(int c, int k){ return texelFetch(uClu, ivec2(k, c), 0); }
 float hh(float x){ return fract(sin(x) * 43758.5453123); }
 float h3(float k, float sd, float j){ return hh(k * 12.9898 + sd * 78.233 + j * 37.719); }
@@ -182,6 +187,12 @@ void main(){
   }
   vec2 origin = uOrigin + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * vec2(1400.0, 700.0);
   target = mix(origin, target, C7.y);
+  if (uBack < 1e8 && kind != 2) {
+    // looking back: what comes on a day flies in from the edge of the sky, all that comes at one time from one side
+    float came = texelFetch(uCame, me, 0).r, side = 6.2832 * hh(floor(came * 5.0) * 3.7 + float(c) * 1.9), k = clu(c, 0).z;
+    vec2 away = flockCenter(c, uTime) + vec2(cos(side), 0.55 * sin(side)) * (k * 2.2 + 260.0) + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * k * 1.1;
+    target = mix(away, target, hasCome(came, uBack));
+  }
   vec2 p = S.xy, v = S.zw;
   if (kind != 2) p += clu(c, 6).xy * uCarry * (1.0 - s) * C7.y;       // an arranged flock travels as one body
   vec2 d = target - p;
@@ -211,20 +222,25 @@ const vec3 INK_GEN    = vec3(0.62, 0.64, 0.66);
 vec3 provInk(int p){ return p == 0 ? INK_BOOK : p == 1 ? INK_HUMAN : p == 2 ? INK_CLAUDE : p == 3 ? INK_CODEX : INK_ANTI; }
 `;
 
-export const BIRD_VS = `#version 300 es
+// Every bird is worked out once, into a point of four textures (FLIGHT_FS), and then drawn as a square (BIRD_VS). Where it is
+// and how it looks takes far longer to find out than where its corners are.
+export const FLIGHT_FS = `#version 300 es
+#undef F_PIXELS                           // a point here is a bird: there are no pixels to measure (F_LINE in formula.js)
 precision highp float; precision highp int; precision highp sampler2D;
-layout(location=0) in vec2 aCorner;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW, uSel, uSel2, uHov;
+uniform ivec4 uBody;                      // the followers: from which on, how many are drawn, every how many-th, how many are not
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uZ0, uDpr, uTime, uDeco, uFocusOn, uNight, uGlint, uVpScale, uMist, uAurora;
-out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
+layout(location=0) out vec4 wAt;      // where it is in the picture, and which way it flies
+layout(location=1) out vec4 wSize;    // half its square (0: it is not to be seen), the bird, the light it lands as, and its shape: twice that, and how far it has landed
+layout(location=2) out vec4 wInk;     // and how dense it is
+layout(location=3) out vec4 wLook;    // wings, ring, glow (or the light an agent gave it), gild
 ${COMMON}
 ${STREAM}
 ${INKS}
 #ifdef MADE
 MADE_TOOLS
-out float vLight;
 #endif
 vec4 stateOf(int i){ return texelFetch(uState, ivec2(i % uTexW, i / uTexW), 0); }
 float settledOfNode(int i){
@@ -234,10 +250,22 @@ float settledOfNode(int i){
   return max(settleOf(clu(int(M.x + 0.5), 7).x, M2.x), F.g);
 }
 void main(){
-  int i = gl_InstanceID; ivec2 tc = ivec2(i % uTexW, i / uTexW);
-  vec4 S = texelFetch(uState, tc, 0), H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
+  wAt = wSize = wInk = wLook = vec4(0.0);
+  int i = int(gl_FragCoord.y) * uTexW + int(gl_FragCoord.x);
+  if (i >= uBody.x) i = i < uBody.x + uBody.y ? uBody.x + (i - uBody.x) * uBody.z : i + uBody.w;
+  ivec2 tc = ivec2(i % uTexW, i / uTexW);
+  vec4 S = texelFetch(uState, tc, 0);
+#ifndef MADE
+  // a bird far outside the window, further than the largest is wide, is left out before anything is worked out
+  if (any(greaterThan(abs(S.xy - uCenter) * uZoom, uViewport * 0.5 + 600.0 * uDpr))) return;
+#endif
+  vec4 H = texelFetch(uHome, tc, 0), M = texelFetch(uMeta, tc, 0), M2 = texelFetch(uMeta2, tc, 0);
   int c = int(M.x + 0.5), kind = int(M.y + 0.5), ref = int(M.z + 0.5);
-  float seed = M.w;
+  float seed = M.w, there = 1.0, fresh = 0.0;
+  if (uBack < 1e8) {
+    float came = texelFetch(uCame, tc, 0).r; there = hasCome(came, uBack); fresh = isNew(came, uBack);
+    if (there <= 0.0) return;
+  }
   int leader = kind == 0 ? i : kind == 1 ? ref : int(H.x + 0.5);
   vec4 F = texelFetch(uFocus, ivec2(leader % uNTexW, leader / uNTexW), 0);
   float s = max(settleOf(clu(c, 7).x, M2.x), F.g);
@@ -300,7 +328,7 @@ void main(){
     // followers lend the flock its mass: as many as the arrangement asks for, never when landed
     bird *= 0.70;
     float edgeSoft = mix(1.0, 0.54, smoothstep(0.64, 1.0, length(H.zw)));
-    a = 0.28 * (1.0 + 0.38 * uAurora) * edgeSoft * (1.0 - s) * uDeco * C5.y * step(hh(seed * 5.1), C5.x);
+    a = 0.28 * float(uBody.z) * (1.0 + 0.38 * uAurora) * edgeSoft * (1.0 - s) * uDeco * C5.y * step(hh(seed * 5.1), C5.x);
   } else {
     int ia = int(H.x + 0.5), ib = int(H.y + 0.5);
     vec4 R = stream(ref, M2.w, H.z, uTime, stateOf(ia).xy, stateOf(ib).xy);
@@ -315,6 +343,8 @@ void main(){
     shape = sentAu > 0.5 ? 4 : 3;
   }
   ink *= mix(aerial * inkMul, vec3(1.0), land);
+  // what came on this day catches the light
+  a *= there; if (kind != 2) { gild += fresh * (kind == 0 ? 2.6 : 0.9) * (1.0 - s); bird *= 1.0 + 0.45 * fresh; node *= 1.0 + 0.35 * fresh; }
 #ifdef MADE
   // an agent's composition (../../composed.js): the bird is painted, or gives light, instead of standing in the way of it
   int who = leader;
@@ -322,12 +352,22 @@ void main(){
   float madeRim = length(H.zw), madeTurn = clamp(gEdge, 0.0, 1.0), madeSize = 1.0, madeLight = 0.0, madeSeen = 1.0;
   vec3 madeColour = vec3(0.75, 0.0, 0.0);
   MADE_BIRD
+  if (kind == 0) madeSeen = max(madeSeen, 0.25);   // a thing can be faint, and is never gone
+  if (i == uSel || i == uSel2) madeSeen = 1.0;   // what you have chosen is there, whatever the agent thinks of it
   ink = f_light(madeColour); bird *= madeSize; node *= mix(1.0, madeSize, 0.5); a *= madeSeen; if (kind == 1) a = min(1.0, a * 2.1);
-  p += madeMove * clu(c, 0).z * (1.0 - s); glow = 0.0; gild = 0.0; vLight = madeLight;
+  if (madeMove != vec2(0.0)) {   // within its flock, never out of it
+    vec4 F0 = clu(c, 0); vec2 gone = p + madeMove * F0.z * (1.0 - s) - F0.xy;
+    float far = length(gone), most = max(1.25 * F0.z, length(p - F0.xy)); if (far > most) gone *= most / far;
+    p = F0.xy + gone;
+  }
+  glow = 0.0; gild = 0.0;
 #endif
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
   float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
   if (kind == 0 && uFocusOn > 0.5) { if (ring > 0.9) node = max(node, 4.2 * uDpr); else if (F.r > 0.85) node = max(node, 3.0 * uDpr); }
+#ifdef MADE
+  if (ring > 0.9) ring = 0.0;   // hosted.js draws it, in an ink that can be seen
+#endif
   float Rq = kind == 0 ? max(bird * 0.62, node + (ring > 0.0 || shape == 1 ? 7.5 * uDpr : 1.5)) + 1.0 : (kind == 2 ? bird * (shape == 4 ? 2.15 : 1.25) : bird * 0.62) + 1.0;
   if (glow > 0.001) Rq = max(Rq, (node * 0.75 + 0.8 * uDpr) * 3.2);
 #ifdef MADE
@@ -335,15 +375,40 @@ void main(){
 #endif
   vec2 px = (p - uCenter) * uZoom;
   vec2 hv = uViewport * 0.5 + Rq;
-  if (a < 0.003 || abs(px.x) > hv.x || abs(px.y) > hv.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  vec2 dir = length(v) > 2.0 ? normalize(v) : vec2(0.0, 1.0);
-  vec2 local = aCorner * Rq;
-  px += dir * local.x + vec2(-dir.y, dir.x) * local.y;
-  gl_Position = vec4(px * 2.0 / uViewport, 0.0, 1.0);
-  vQ = local; vBird = bird; vNode = node; vLand = land; vA = a; vInk = ink; vShape = shape; vRing = ring; vGlow = glow; vGild = gild;
+  if (a < 0.003 || abs(px.x) > hv.x || abs(px.y) > hv.y) return;
   float rate = 6.5 + 3.5 * hh(seed * 3.3);
   float glide = smoothstep(-0.3, 0.6, sin(uTime * 0.45 + seed * 31.0));
-  vFlap = uDeco > 0.5 ? mix(0.8, 0.5 + 0.5 * sin(uTime * rate + seed * 40.0), glide) : 0.8;
+  float flap = uDeco > 0.5 ? mix(0.8, 0.5 + 0.5 * sin(uTime * rate + seed * 40.0), glide) : 0.8;
+  wAt = vec4(px, length(v) > 2.0 ? normalize(v) : vec2(0.0, 1.0));
+  wSize = vec4(Rq, bird, node, float(shape * 2) + land); wInk = vec4(ink, a); wLook = vec4(flap, ring, glow, gild);
+#ifdef MADE
+  wLook.z = madeLight;
+#endif
+}`;
+
+export const BIRD_VS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+uniform sampler2D wAt, wSize, wInk, wLook;   // FLIGHT_FS
+uniform int uTexW;
+uniform vec2 uViewport;
+out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
+#ifdef MADE
+out float vLight;
+#endif
+void main(){
+  int i = gl_VertexID >> 2;
+  ivec2 me = ivec2(i % uTexW, i / uTexW);
+  vec4 S = texelFetch(wSize, me, 0);
+  if (S.x <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 A = texelFetch(wAt, me, 0), K = texelFetch(wInk, me, 0), L = texelFetch(wLook, me, 0);
+  vec2 local = (vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1) * 2.0 - 1.0) * S.x;
+  vec2 px = A.xy + A.zw * local.x + vec2(-A.w, A.z) * local.y;
+  gl_Position = vec4(px * 2.0 / uViewport, 0.0, 1.0);
+  vShape = int(S.w * 0.5); vLand = S.w - float(vShape * 2);
+  vQ = local; vBird = S.y; vNode = S.z; vInk = K.rgb; vA = K.a; vFlap = L.x; vRing = L.y; vGlow = L.z; vGild = L.w;
+#ifdef MADE
+  vLight = L.z; vGlow = 0.0;
+#endif
 }`;
 
 export const BIRD_FS = `#version 300 es
@@ -380,14 +445,13 @@ void main(){
     float wCov = clamp(0.5 - wsd, 0.0, 1.0) * mix(0.24, 0.88, h);
     cb = max(bCov, wCov);
   } else {
-    float sd = birdSD(vQ / max(R, 0.1), vFlap) * R;
-    float sharp = clamp(0.5 - sd, 0.0, 1.0);
     // below ~4 px a silhouette is meaningless: same ink as a soft gaussian blob
     float area = 0.33 * vBird * vBird;
     float s2 = max(area / (6.2832 * 0.8), 0.18);
     vec2 qb = vQ * vec2(1.35, 0.85);
     float blob = 0.8 * exp(-dot(qb, qb) / (2.0 * s2));
-    cb = mix(blob, sharp, smoothstep(3.5, 6.0, vBird));
+    cb = blob;
+    if (vBird > 3.5) { float sd = birdSD(vQ / max(R, 0.1), vFlap) * R; cb = mix(blob, clamp(0.5 - sd, 0.0, 1.0), smoothstep(3.5, 6.0, vBird)); }
   }
   float d = length(vQ);
   float disc = clamp(vNode - d + 0.5, 0.0, 1.0);
@@ -422,6 +486,7 @@ layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aStyle;     // kind, provenance, confidence, level
 layout(location=3) in float aSpoke;    // 1 for ordinary edges, finer for the spokes of a big hub
 layout(location=4) in float aSel;      // 1: one of the (at most ~40) relations drawn for the focused bird
+layout(location=5) in float aCame;     // when it came
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
 uniform int uTexW, uNTexW;
 uniform vec2 uCenter, uViewport;
@@ -459,14 +524,14 @@ void main(){
     if (inc) w *= aSel > 1.5 ? 2.0 : 1.4;
     if (aSel > 1.5) w = max(w, 1.8 * uDpr);
   }
-  float a = la * lb * g;
-  if (a < 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float a = la * lb * g, has = uBack > 1e8 ? 1.0 : hasCome(aCame, uBack);
+  if (a < 0.003 || has <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 lo = min(A, B), hi = max(A, B), hv = hv0 + 60.0;
   if (hi.x < -hv.x || lo.x > hv.x || hi.y < -hv.y || lo.y > hv.y) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 AB = B - A; float len = length(AB);
   vec2 perp = len > 1e-4 ? vec2(-AB.y, AB.x) / len : vec2(0.0, 1.0);
   vec2 C = 0.5 * (A + B) + perp * len * (kind == 8 ? 0.2 : level == 2 ? 0.08 : 0.0);
-  float t = aTS.x, it = 1.0 - t;
+  float t = aTS.x * has, it = 1.0 - t;
   vec2 p = it * it * A + 2.0 * it * t * C + t * t * B;
   vec2 tg = 2.0 * it * (C - A) + 2.0 * t * (B - C); float tl = length(tg);
   vec2 n = tl > 1e-5 ? vec2(-tg.y, tg.x) / tl : perp;
@@ -552,7 +617,7 @@ void main(){
   int ca = int(aClu.x + 0.5), cb = int(aClu.y + 0.5);
   float la = step(0.999, clu(ca, 7).x), lb = step(0.999, clu(cb, 7).x);
   float g = aInfo.w < 0.5 ? uG0 : uG1;
-  float a = la * lb * g * (uFocusOn > 0.5 ? 0.3 : 1.0);
+  float a = min(aInfo.x, 1.0) * la * lb * g * (uFocusOn > 0.5 ? 0.3 : 1.0);
   vec2 PA = aAB.xy, PB = aAB.zw, D = PB - PA; float Lw = length(D);
   if (a < 0.003 || Lw < 1e-3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 dw = D / Lw;
@@ -860,7 +925,7 @@ void main(){
   vec2 madeNear = vec2(0.0);
 #if defined(USES_NEAR) || defined(USES_GROUP)
   { vec2 w = uCam.xy + vec2(here.x, water ? here.y : here.y) * uCam.z; float best = 1e9;
-    for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
+    for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); if (texelFetch(uClu, ivec2(7, c), 0).w < 0.5) continue; madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
 #ifdef USES_GROUP
     madeNear.y = groupNumber(int(madeNear.y));
 #endif

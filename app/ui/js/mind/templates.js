@@ -47,11 +47,19 @@ export function offer(kind, { empty, vars = () => ({}), give, back, drawn, start
   el.addEventListener('mousedown', e => e.preventDefault()); // the page keeps the cursor
   el.addEventListener('keydown', e => {
     const rows = [...el.children], at = rows.indexOf(document.activeElement);
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'ArrowDown') rows[Math.min(at + 1, rows.length - 1)].focus();
-    else if (e.key === 'ArrowUp' && at > 0) rows[at - 1].focus();
+    if (at < 0 || e.ctrlKey || e.metaKey || e.altKey) return;
+    // they stand one under the other, or side by side where there is little room
+    const edges = r => r.getBoundingClientRect(), { top, bottom } = edges(rows[at]);
+    const to = {
+      ArrowDown: () => rows.find(r => edges(r).top > bottom - 2),
+      ArrowUp: () => rows.findLast(r => edges(r).bottom < top + 2),
+      ArrowRight: () => rows[at + 1],
+      ArrowLeft: () => rows[at - 1],
+    }[e.key];
+    const next = to?.();
+    if (next) next.focus();
     else if (e.key === 'ArrowUp' || e.key === 'Escape') back();
-    else return void (e.key === 'Enter' && e.stopPropagation());
+    else if (!to) return void (e.key === 'Enter' && e.stopPropagation());
     e.preventDefault();
     e.stopPropagation();
   });

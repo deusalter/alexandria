@@ -16,6 +16,7 @@ import {
   createResearchNote,
   deleteProject,
   deleteResearchNote,
+  moveResearchQuestion,
   getProject,
   getResearchNote,
   listProjects,
@@ -102,7 +103,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       page: '275a',
     });
 
-    assert.equal(copied.quotation.id, 'q-001');
+    assert.match(copied.quotation.id, /^q-\d{16}$/); const firstId = copied.quotation.id;
     assert.equal(copied.quotation.workId, 'w-phaedrus');
     assert.equal(copied.quotation.blockId, 't-phaedrus-1:1');
     assert.equal(copied.quotation.page, '275a');
@@ -126,7 +127,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     assert.equal(prePrefixed.citation, '[@plato-phaedrus, p. 12]');
 
     // Clicking the quotation resolves directly to #reader/<textId>?at=<blockId>
-    const resolvedById = await resolveQuotationTarget(archiveDir, 'q-001');
+    const resolvedById = await resolveQuotationTarget(archiveDir, firstId);
     assert.equal(resolvedById.exists, true);
     assert.equal(resolvedById.route, '#reader/t-phaedrus-1?at=t-phaedrus-1:1');
     assert.equal(resolvedById.page, '275a');
@@ -139,7 +140,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     const mdExact = `<!-- note to self: expand intro -->\nPlato warns ${copied.markdown}\n`;
     const markers = parseQuotationMarkers(mdExact);
     assert.equal(markers.length, 1);
-    assert.equal(markers[0].id, 'q-001');
+    assert.equal(markers[0].id, firstId);
 
     const checkExact = await verifyQuotations(archiveDir, { markdown: mdExact });
     assert.equal(checkExact.ok, true);
@@ -166,6 +167,9 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
     assert.equal(checkBlock.ok, true);
     assert.equal(checkBlock.exact, 1);
 
+    // A citation that names a chapter in quotation marks is not the quotation, on the same line or on the one before
+    for (const gap of [' ', '\n']) assert.equal(parseQuotationMarkers(`He writes “Some text” [@plato, “Introduction”].${gap}<!-- ax-quote work="w-phaedrus" text="t-phaedrus-1" block="t-phaedrus-1:2" -->`)[0].extractedQuote, 'Some text');
+
     // Missing source block reports source_missing
     const missingMarker = '“Some text” <!-- ax-quote work="w-phaedrus" text="t-phaedrus-1" block="t-phaedrus-1:99" page="300" -->';
     const checkMissing = await verifyQuotations(archiveDir, { markdown: missingMarker });
@@ -174,7 +178,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
 
     // Delete moves quotation to trash AND never reuses the deleted ID
     assert.equal((await listQuotations(archiveDir)).length, 2);
-    const del = await deleteQuotation(archiveDir, 'q-002');
+    const del = await deleteQuotation(archiveDir, blockCopy.quotation.id);
     assert.equal(del.ok, true);
     assert.ok(del.trashedTo.startsWith('trash/scholar/quotations/'));
 
@@ -184,7 +188,7 @@ await check('Quotations carry work/block/page, ignore user comments, resolve to 
       blockId: 't-phaedrus-1:2',
       page: '275b',
     });
-    assert.equal(afterDelete.quotation.id, 'q-003', 'Deleted quotation ID must never be reused');
+    assert.ok(![firstId, blockCopy.quotation.id].includes(afterDelete.quotation.id), 'Deleted quotation ID must never be reused');
   });
 });
 
@@ -574,7 +578,7 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       kind: 'question',
       title: 'Fresh note after deletion',
     });
-    assert.equal(nextNote.id, 'rn-052', 'Deleted research note ID must never be reused');
+    assert.match(nextNote.id, /^rn-\d{16}$/, 'Deleted research note ID must never be reused');
 
     // Update project & trash project (never permanent delete)
     const pUpd = await updateProject(archiveDir, proj.id, { title: 'Memory & Writing' });
@@ -595,6 +599,30 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       () => createProject(archiveDir, { id: proj.id, title: 'Active Duplicate' }),
       (e) => e && e.statusCode === 409
     );
+  });
+});
+
+await check('A question goes to another project with all that stands under it, and back again, byte for byte', async () => {
+  await withTempDir(async (dir) => {
+    const from = await createProject(dir, { title: 'Research' }), to = await createProject(dir, { title: 'The Paper', manuscriptId: 'ms-paper' }), at = (p, ...rest) => path.join(dir, 'scholar', 'projects', p.id, ...rest);
+    const note = (p, input) => createResearchNote(dir, p.id, input), read = async (p) => Object.fromEntries(await Promise.all((await fs.readdir(at(p, 'notes'))).sort().map(async (n) => [n, await fs.readFile(at(p, 'notes', n), 'utf8')])));
+    const q = await note(from, { id: 'rn-001', kind: 'question', title: 'Does writing weaken memory?' }), c = await note(from, { id: 'rn-002', kind: 'claim', title: 'It does.', parentId: q.id }), other = await note(from, { kind: 'question', title: 'Another?' });
+    const e = await note(from, { kind: 'evidence', title: 'They forget.', parentId: c.id, relatedIds: [q.id], links: [{ ref: c.id, relation: 'supports', workId: 'w-phaedrus', quote: 'they forget' }], body: 'Mine.' });
+    await fs.writeFile(at(from, 'notes', 'rn-001.md'), (await fs.readFile(at(from, 'notes', 'rn-001.md'), 'utf8')).replace('kind: question', '# by hand\nmood: doubtful\nkind: question')); const before = await read(from);
+    await note(to, { id: 'rn-002', kind: 'question', title: 'There already.' }); await fs.writeFile(at(from, 'project.json'), JSON.stringify({ ...JSON.parse(await fs.readFile(at(from, 'project.json'), 'utf8')), tableChecks: [{ rowKey: 'w-x', questionId: q.id, agent: 'claude' }, { rowKey: 'w-x', questionId: other.id, agent: 'claude' }] }));
+
+    const went = await moveResearchQuestion(dir, from.id, q.id, to.id); assert.deepEqual([went.id, went.moved], ['rn-001', 3]);
+    assert.deepEqual((await listResearchNotes(dir, from.id)).map((n) => n.title), ['Another?']);
+    const there = await listResearchNotes(dir, to.id), by = (title) => there.find((n) => n.title === title), claim = by('It does.'), found = by('They forget.');
+    assert.equal(there.length, 4); assert.equal(by('There already.').id, 'rn-002', 'what was there keeps its number'); assert.notEqual(claim.id, 'rn-002');
+    assert.deepEqual([claim.parentId, found.parentId, found.links[0].ref, found.relatedIds, found.id, found.body.trim()], ['rn-001', claim.id, claim.id, ['rn-001'], e.id, 'Mine.']); assert.ok(there.every((n) => n.projectId === to.id));
+    assert.match((await read(to))['rn-001.md'], /# by hand\nmood: doubtful/); const checks = async (p) => JSON.parse(await fs.readFile(at(p, 'project.json'), 'utf8')).tableChecks.map((x) => x.questionId); assert.deepEqual([await checks(from), await checks(to)], [[other.id], ['rn-001']]);
+
+    await moveResearchQuestion(dir, to.id, 'rn-001', from.id); const after = await read(from), same = (x) => x.replaceAll(claim.id, 'rn-002'); assert.deepEqual(Object.values(after).map(same).sort(), Object.values(before).sort(), 'as it was'); assert.equal((await listResearchNotes(dir, to.id)).length, 1);
+    await assert.rejects(() => moveResearchQuestion(dir, from.id, claim.id, to.id), (x) => x.statusCode === 400); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', 'nowhere'), (x) => x.statusCode === 404); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', from.id), (x) => x.statusCode === 400);
+
+    // A file that cannot go: those that went come back.
+    const whole = await read(from); await fs.mkdir(at(to, 'notes', `${e.id}.md`)); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', to.id)); assert.deepEqual(await read(from), whole); assert.equal((await listResearchNotes(dir, to.id)).length, 1);
   });
 });
 

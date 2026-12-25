@@ -182,12 +182,11 @@ try {
     ['studio', `#studio/${msId}/01`, '.writing-page .cm-content'],
     ['export', `#export/${msId}`, '.page'],
     ['bring-in', '#bring-in', '.page'],
-    ['errands', '#errands', '.page h1, .mind-empty h1'],
+    ['errands', '#errands', '.page h1'],
     ['sources', '#sources', '.page'],
     ['questions', `#questions/${msId}`, '.page'],
     ['human-memory', '#human-memory', '.page.nts'],
     ['human-memory/notes', '#human-memory/notes', '.page.nts'],
-    ['agent-memory', '#agent-memory', '.page.minds h1'],
     ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
     ['graph', '#graph', '.page.graph'],
     ['settings', '#settings', '.page.settings'],
@@ -227,6 +226,39 @@ try {
   });
 
   // 2. Every theme (all 11 themes, day & night): visible focus ring and control names across places
+  await runner.check('Words in the accent colour can be read in every theme, on its leaf and on its ground', async () => {
+    const dir = path.join(import.meta.dirname, '../ui/css'), plain = [];
+    for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (/::first-letter|\.pl-line\.is-threads$|\.read-thread \.read$/.test(sel.trim())) continue; // a letter three lines high, a thread that is drawn, and the line of what you have read
+      if (/\.(?:fi-hand|whole-here|whole-at|set-nav svg|bring-thread|bring-long|bring-cut i|press-kinds svg|press-lit|press-at)$/.test(sel.trim())) continue; // lines drawn in the hand of the theme (whole.js): there is no word in them
+      if (/(?:^|;)\s*color:\s*var\(--accent\)/.test(body)) plain.push(`${f}: ${sel.trim()}`);
+    }
+    ok(!plain.length, 'words in --accent, which is for lines, and not in --accent-ink: ' + plain.join('; '));
+    const faint = await page.evaluate(async (list) => {
+      const { wear } = await import('/ui/js/themes.js'), html = document.documentElement, was = [html.dataset.theme, html.dataset.light], card = document.createElement('div'), out = [], words = '<b style="color: var(--accent-ink)">a</b>';
+      const SAMPLES = { 'words on the leaf': ['leaf', words], 'words on the ground': ['ground', words], 'the small words of a chosen row': ['leaf', '<div class="pp-row" aria-selected="true"><b class="pp-leave">a</b></div>'], 'the author of a chosen book': ['ground', '<div class="beside-choose"><div class="beside-book" aria-selected="true"><b class="begin-n">a</b></div></div>'], 'the small words of a chosen source': ['ground', '<div class="sources"><div class="src" aria-selected="true"><b class="src-when">a</b></div></div>'], 'the small words of a chosen hit': ['ground', '<div class="fi-hit" aria-selected="true"><b class="fi-under">a</b></div>'],
+        'a key in a small line on the leaf': ['leaf', '<div style="color: var(--ink-soft)"><b class="k">a</b></div>'], 'a key in a small line on the ground': ['ground', '<div style="color: var(--ground-soft)"><b class="k">a</b></div>'], 'the found word you are at': ['leaf', '<div class="writing-page"><b class="ed-hit here">a</b></div>'], 'the line under a field, on the leaf': ['leaf', '<b style="color: var(--focus, var(--accent))">a</b>', 3], 'the line under a field, on the ground': ['ground', '<b style="color: var(--focus, var(--accent))">a</b>', 3] };
+      for (const [where, inside] of Object.values(SAMPLES)) { const p = document.createElement('section'); p.style.cssText = where === 'leaf' ? 'background: var(--leaf); color: var(--ink)' : 'background: var(--ground); color: var(--ground-ink)'; p.innerHTML = inside; card.append(p); } document.body.append(card);
+      const x = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+      const over = (c) => { x.fillStyle = c; x.fillRect(0, 0, 1, 1); const [r, g, b] = [...x.getImageData(0, 0, 1, 1).data].map((v) => (v / 255 <= .04045 ? v / 3294.6 : ((v / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+      for (const t of list) for (const l of ['day', 'night']) {
+        wear(t, l);
+        for (const [i, [name, [, , least = 4.5]]] of Object.entries(SAMPLES).entries()) {
+          const b = card.children[i].querySelector('b'), under = []; for (let e = b; e !== card; e = e.parentElement) under.unshift(getComputedStyle(e).backgroundColor);
+          const back = under.map(over).at(-1), ink = over(getComputedStyle(b).color), r = (Math.max(back, ink) + .05) / (Math.min(back, ink) + .05); if (r < least) out.push(`${name} in ${t} by ${l}: ${r.toFixed(1)}`);
+        }
+      }
+      card.remove(); wear(...was);
+      const unsent = document.getElementById('unsent'), hid = unsent.hidden; unsent.hidden = false; // in the bar itself, which has a ground of its own
+      for (const t of list) for (const l of ['day', 'night']) {
+        wear(t, l); const head = getComputedStyle(document.getElementById('head')).backgroundColor, back = [getComputedStyle(html).getPropertyValue('--ground'), head].map(over).at(-1), ink = over(getComputedStyle(unsent).color), r = (Math.max(back, ink) + .05) / (Math.min(back, ink) + .05);
+        if (r < 4.5) out.push(`Not saved, in the bar of ${t} by ${l}: ${r.toFixed(1)}`);
+      }
+      unsent.hidden = hid; wear(...was); return out;
+    }, ALL_THEMES);
+    ok(!faint.length, 'too faint: ' + faint.join('; '));
+  });
+
   await runner.check('A field that shows the keyboard by a line of its own draws it in the focus colour, which every theme keeps strong', () => {
     const dir = path.join(import.meta.dirname, '../ui/css'), weak = [];
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
@@ -236,17 +268,17 @@ try {
     ok(!weak.length, 'drawn in the accent alone: ' + weak.join('; '));
   });
 
-  await runner.check('Every cross that closes something is drawn strongly in every theme', async () => {
+  await runner.check('Every cross that closes something, and every other sign on a button or a key, is drawn strongly in every theme', async () => {
     const inked = await page.evaluate(async (list) => {
       const card = document.createElement('div'), out = {}, was = document.documentElement.dataset.theme; card.style.fontFamily = 'var(--f-label)';
-      card.innerHTML = [['summon answer', 'ask-close ans-close'], ['dlg', 'dl-close'], ['', 'ev-shut'], ['', 'beside-shut'], ['hand-head', 'x']].map(([place, cross]) => `<div class="${place}"><button class="${cross}">×</button></div>`).join(''); document.body.append(card);
+      card.innerHTML = [['summon answer', 'ask-close ans-close'], ['dlg', 'dl-close'], ['', 'ev-shut'], ['', 'beside-shut'], ['hand-head', 'x'], ['dial', 'less', '−'], ['dial', 'more', '+'], ['set-sheet', 'or', '/', 'dd']].map(([place, cls, sign = '×', tag = 'button']) => `<div class="${place}"><${tag} class="${cls}">${sign}</${tag}></div>`).join(''); document.body.append(card);
       const x = new OffscreenCanvas(48, 48).getContext('2d', { willReadFrequently: true });
       for (const t of list) {
         window.AX.userSetTheme(t);
-        for (const el of card.querySelectorAll('button')) {
+        for (const el of card.querySelectorAll('button, dd')) {
           const css = getComputedStyle(el), font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
-          await document.fonts.load(font, '×'); x.clearRect(0, 0, 48, 48); x.font = font; x.fillText('×', 12, 32);
-          out[`${t} .${el.className.split(' ')[0]}`] = Math.max(...x.getImageData(0, 0, 48, 48).data.filter((_, i) => i % 4 === 3)); // how dark its darkest pixel is
+          await document.fonts.load(font, el.textContent); x.clearRect(0, 0, 48, 48); x.font = font; x.fillText(el.textContent, 12, 32);
+          out[`${t} .${el.className.split(' ')[0]}`] = Math.max(...x.getImageData(0, 0, 48, 48).data.filter((_, i) => i % 4 === 3).map((a, i, all) => (el.textContent === '−' ? Math.min(255, a + (all[i + 48] || 0)) : a))); // how dark its darkest pixel is; a minus may lie across two rows
         }
       }
       card.remove(); window.AX.userSetTheme(was); return out;
@@ -259,7 +291,7 @@ try {
     const samplePlaces = [
       ['library', '#library', '.page.library'],
       ['reader', `#reader/${ch1}`, '.page.reader .blk'],
-      ['discovery', '#discovery', '.page.finds h1, .mind-empty h1'],
+      ['discovery', '#discovery', '.page.finds h1, .nothing h1'],
       ['settings', '#settings', '.page.settings .look'],
     ];
     for (const [key, hash, sel] of samplePlaces) {
@@ -304,6 +336,16 @@ try {
   });
 
   // 3. 200% root text size and forced-colors: active
+  await runner.check('A field of a panel says that you are in it by a line, and by the whole outline where more contrast is asked for', async () => {
+    const { theme, light } = await page.evaluate(() => ({ ...document.documentElement.dataset })), seen = (sel) => page.evaluate((sel) => { const e = document.querySelector(sel), css = getComputedStyle(e); return { on: document.activeElement === e, outline: css.outlineStyle, line: /0px [12]px 0px 0px/.test(css.boxShadow), border: css.borderBottomColor }; }, sel), looks = [];
+    for (const [hash, there, keys, field] of [[`#reader/${ch1}`, '.page.reader .blk', 'f', '.page-panel:not([hidden]) .pp-find'], [`#studio/${msId}/01`, '.writing-page .cm-content', 'Alt+v', '.desk-panel:not([hidden]) .pp-find'], ['#sources', '.page.sources .pp-find', '', '.sources .pp-find']]) {
+      await nav(hash, there); if (keys) await page.keyboard.press(keys); else await page.focus(field); await page.waitForFunction((sel) => document.activeElement?.matches(sel), field, { timeout: 6000 });
+      const quiet = await seen(field); await page.emulateMedia({ forcedColors: 'active' }); const strong = await seen(field); await page.emulateMedia({ forcedColors: 'none' }); if (keys) await page.keyboard.press('Escape');
+      if (quiet.outline !== 'none' || !quiet.line || strong.outline !== 'solid') looks.push(`${hash.slice(0, 8)} in ${theme} by ${light}: ${JSON.stringify({ quiet, strong })}`);
+    }
+    ok(!looks.length, looks.join('; '));
+  });
+
   await runner.check('200% root text size and forced-colors stay usable across Reader and Studio', async () => {
     await nav(`#reader/${ch1}`, '.page.reader .blk');
     await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; window.dispatchEvent(new Event('resize')); });

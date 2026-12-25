@@ -45,7 +45,7 @@ The letters of the Reader are held with `Alt` here, because a screen reader keep
 | `→` | Essay, radio button, checked, 2 of 2 | Essay, radio, chosen |
 | `←` | Novel, radio button, checked, 1 of 2 | Novel, radio, chosen |
 | `Shift Tab` | Title, edit, selected Low water | Title, textbox, Low water |
-| `Enter` | Studio · Low water / Studio · Low water — Alexandria, document / The name of Chapter 1 / main landmark / The manuscript, edit, multi line, heading, level 2, Chapter 1 | Studio · Low water / The manuscript, textbox / The name of Chapter 1 |
+| `Enter` | (not heard yet) | Studio · Low water / The manuscript, textbox / The name of Chapter 1 |
 
 ## Writing a paragraph
 

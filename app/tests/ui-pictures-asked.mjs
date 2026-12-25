@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+// UI test: agents and the pictures of your graph, asked for in words (graph.compose and graph.wear, ui/js/hand.js). You see it
+// painted, your graph wears it, signed; Step back gives back what you had, and what you choose yourself comes first.
+// The agent is a stand-in; the graphs, the server and the files are real. Goes on in -asked-b and -asked-c.
+import { MADE, askedFor, atMurmuration, must } from './helpers/pictures-asked.mjs';
+
+await askedFor(async at => {
+  const { runner, page, asked, says, shows, painter, direct } = at;
+  await atMurmuration(at);
+
+  await runner.check('asked in words, an agent paints the graph while you look, and the graph wears it, signed', async () => {
+    await page.click('.gfoot-which'); // the menu takes the focus out of the graph
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await page.fill('.dl-line', 'like the end of a fire');
+    await page.keyboard.press('Enter');
+    const first = await asked(1);
+    must(first.to === 'arrange' && first.state.supportedVerbs.includes('graph.compose'), 'it is not told that it can paint');
+    await says({
+      say: 'I will paint it.',
+      scope: 'shell',
+      do: [{ verb: 'graph.compose', target: {}, params: { graph: 'cloisonne', wish: 'like the end of a fire' } }],
+    });
+    await page.click('.sh-blank >> text=Send it');
+    const second = await asked(2);
+    must(
+      second.to === 'compositions/ask' && second.wish === 'like the end of a fire' && second.graph === 'cloisonne',
+      JSON.stringify(second).slice(0, 200),
+    );
+    must(
+      (await page.evaluate(() => location.hash)) === '#graph/pictures' && (await page.locator('[data-making]').count()),
+      'you do not see it painted',
+    );
+    await says({ composition: MADE });
+    await asked(3);
+    await says({ done: true });
+    must(/Claude Code[\s\S]*Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed');
+    must((await painter()) === 'Claude Code', `painted by ${await painter()}`);
+  });
+
+  await runner.check('Step back gives you the graph you had, where you asked', async () => {
+    await page.evaluate(() => window.alexandria.stepBack());
+    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'it is still signed');
+  });
+
+  await runner.check('an agent puts one on that is kept, not one that is not there; what you choose comes before it', async () => {
+    const [no] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'nothing-of-the-kind' } }]);
+    must(no.status === 'refused' && /no such picture/.test(no.why), JSON.stringify(no));
+    // Also at the moment when something else is written to the archive, and the pictures are being read again.
+    const [yes] = await page.evaluate(async () => {
+      (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] });
+      return window.alexandria.direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    });
+    must(yes.status === 'applied', JSON.stringify(yes));
+    const bar = await shows(MADE.title, 'cloisonne');
+    must(/Codex\s*put on “Embers/.test(bar), `it is not signed by who put it on, or signed as if Codex had painted it: ${bar}`);
+    must((await painter()) === 'Claude Code', `Codex put it on, and ${await painter()} is said to have painted it`);
+    const covered = await page.evaluate(() => {
+      const [t, f] = ['#toast', '.gfoot'].map(q => document.querySelector(q).getBoundingClientRect());
+      return t.height > 0 && t.bottom > f.top;
+    });
+    must(!covered, 'what is said lies over the foot');
+    await page.mouse.move(2, 2);
+    await page.waitForFunction(() => document.getElementById('toast').hidden);
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    must(!/Step back/.test(await shows('Cloisonné', 'cloisonne')), 'your choice is still signed');
+  });
+
+  await runner.check('a look out of the graph’s own list takes the picture off, and Step back puts it on again', async () => {
+    await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    await shows(MADE.title, 'cloisonne');
+    const light = target =>
+      direct([{ agent: 'claude-code', verb: 'graph.direct', params: { list: [{ verb: 'light', target, params: { weather: 'rain' } }] } }]);
+    await light({ motif: 'nobody' }); // the graph refuses it, and it stays on
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status === 'refused');
+    await shows(MADE.title, 'cloisonne');
+    await light({ all: true });
+    await shows('Cloisonné', 'cloisonne');
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await shows(MADE.title, 'cloisonne');
+  });
+});

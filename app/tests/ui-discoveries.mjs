@@ -136,11 +136,46 @@ try {
       must((await page.textContent(`${side} .lf-words`)).trim() === words[k].quote, `${side} does not carry the words of the book`);
       must((await page.getAttribute(`${side} a.lf-head`, 'href')).startsWith('#'), `${side} does not lead to its book`);
     }
+    // Named by its chapter alone, a passage is still one you come to look at: the address says which, so your own place in the book stays.
+    const led = await page.evaluate(async ({ ref, quote }) => {
+      const { leaf } = await import('/ui/js/mind/join.js'), id = ref.split(':')[0], to = q => leaf({ ref: id, quote: q }, 'l').querySelector('.lf-head').getAttribute('href');
+      return [to(quote), to('words that are not there'), `#reader/${id}?at=${ref}`, `#reader/${id}?at=`];
+    }, words[0]);
+    must(led[0] === led[2] && led[1].startsWith(led[3]), `a chapter with words in it leads to them: ${led}`);
     must((await page.textContent('.th-say')).includes('What joins them, 1.'), 'the thought is missing');
     const level = await page.evaluate(() =>
       [...document.querySelectorAll('.lf-words')].map(w => w.getBoundingClientRect()).map(r => (r.top + r.bottom) / 2),
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
+    // A page that goes on from above begins with a whole line, so two of them begin at the same height, whatever the size.
+    await page.evaluate(() =>
+      document.querySelectorAll('.lf-text').forEach((text, k) => {
+        for (const n of [6, 7, 8]) {
+          const p = document.createElement('p');
+          p.className = 'lf-p';
+          p.textContent = 'It goes on from the page before, and ends on this one. '.repeat(n + 5 * k);
+          text.prepend(p);
+        }
+      }),
+    );
+    for (const height of [811, 823, 1080, 800]) {
+      await page.setViewportSize({ width: 1280, height });
+      await page.waitForFunction(
+        () => {
+          const starts = [...document.querySelectorAll('.lf-view')].map(v => {
+            const text = v.firstElementChild,
+              edge = v.getBoundingClientRect().top;
+            const all = document.createRange();
+            all.selectNodeContents(text);
+            const tops = [...all.getClientRects()].filter(l => l.width && l.height < 60).map(l => l.top - edge);
+            return tops[0] < -40 && v.style.clipPath.startsWith('inset(0px') && Math.min(...tops.filter(t => t > -1.5));
+          });
+          return starts.every(s => s !== false && s < 8) && Math.abs(starts[0] - starts[1]) <= 1.5;
+        },
+        null,
+        { timeout: 5000 },
+      );
+    }
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
     // A name too long for one line still ends where the page's words end, on every line it takes.
     const short = await page.evaluate(() => {
@@ -374,7 +409,7 @@ try {
     await page.click('#places a[href="#discovery"]');
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
-    must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(foot.y + foot.height <= 800 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
     must(/\bNew discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');

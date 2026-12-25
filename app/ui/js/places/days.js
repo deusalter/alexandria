@@ -1,19 +1,23 @@
 /* A page as it stood on an earlier day: #days/<where its file is>, or #days/<id> for a day of the daybook. Its edge of days at the side, and beside today's page
    the one you choose: one text where they agree, two where they do not. Bring the earlier one back, keep it beside
-   today's, or press the passages you want again and make one page of them. What stood there goes to the trash. */
+   today's, or press the passages you want again and make one page of them. What stood there goes to the trash.
+   Of a book it shows your marks and notes in it, one by one (../marks.js). */
 import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { fold, holds, seek, termsOf } from '../match.js';
+import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
-import { iso, isYours, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
 
 const WEEK = 'Sunday Monday Tuesday Wednesday Thursday Friday Saturday'.split(' ');
 const dayOf = v => (v.source === 'snapshot' ? v.day : iso(new Date(v.at)));
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/; // the lines at the top of a day's file, as the server has them
+const LONG = 160; // letters: about two lines of a passage
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with
 
 export function mount(main, route, ctx) {
@@ -24,16 +28,19 @@ export function mount(main, route, ctx) {
   const scroll = h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Now, and the day you chose' }, text);
   const side = h('aside', { class: 'dy-side' }), page = h('div', { class: 'page two days' }, head, tops, scroll, side);
   main.append(page);
-  let all = null, list = [], strip = null, open = null, parts = [], picks = [], back = null, gone = false, busy = false, turn = 0;
+  let all = null, list = [], strip = null, open = null, parts = [], chapters = [], picks = [], back = null, gone = false, busy = false, turn = 0;
   const kept = new Map(), taken = new Map(); // version → what the archive said of it, and what you pressed in it
 
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
-  const home = () => (all?.currentExists && all.openRoute) || '#human-memory';
+  const ofBook = () => all?.domain === 'annotations';
+  const away = () => ofBook() && !A.get(all.path.split('/').pop().replace(/\.jsonl$/, '')); // the book itself is not in the Library any more
+  const home = () => (away() ? '#days' : ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory');
+  const there = () => (away() ? '#days' : open.openRoute || home());
   function name() {
-    if (all.domain === 'manuscript') return named({ domain: all.domain, path: path || all.path })[0];
+    if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
-    return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
+    return calledOf(m) || (day ? longDate(day) : all.title);
   }
   const fresh = () => refresh([{ kind: 'notes' }]).catch(e => console.error(e));
 
@@ -51,9 +58,9 @@ export function mount(main, route, ctx) {
   const bringBack = () => act(async () => {
     const done = await restore(open.version.id, open.currentRev);
     await fresh();
-    if (!gone) go(open.openRoute || home(), { replace: true });
+    if (!gone) go(there(), { replace: true });
     toast('Brought back.', 8000, done.checkpointId ? { label: 'Undo', run: async () => {
-      try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(open.openRoute || home()); toast('As it was.'); }
+      try { await restore('snap:' + done.checkpointId, done.newRev); await fresh(); go(there()); toast('As it was.'); }
       catch (e) { toast(e.status === 409 ? 'You have written on it since. It stays.' : 'Not saved. Try again.'); }
     } } : null);
   });
@@ -74,18 +81,64 @@ export function mount(main, route, ctx) {
     const row = h('div', { class: 'tw-fork' + (picks[i] ? ' chosen' : ''), role: 'group', 'aria-label': 'Where they differ' }, one('mine', x.mine, x.theirs), one('theirs', x.theirs, x.mine));
     return row;
   }
+  /** A mark: the passage, and under it what you wrote. Beside another, the words that differ are marked. */
+  const markOf = (m, other) => [m.quote && (other?.quote === m.quote && m.quote.length > LONG ? passage(m.quote) : h('span', { class: 'tw-quote' }, inside(m.quote, other === undefined ? m.quote : other?.quote ?? null))), m.note && h('span', { class: 'tw-said' }, inside(m.note, other === undefined ? m.note : other?.note ?? null))];
+  /** A long passage that is the same on both days says only which it is: what differs stands under it. Pressed, it is whole on both sides. */
+  const passage = words => h('button', { type: 'button', class: 'tw-quote tw-long', 'aria-expanded': 'false', onclick: e => {
+    const whole = e.currentTarget.getAttribute('aria-expanded') !== 'true';
+    for (const b of e.currentTarget.closest('.tw-fork').querySelectorAll('.tw-long')) b.setAttribute('aria-expanded', String(whole));
+  } }, h('span', null, words));
+  const markSide = (m, other) => h('div', { class: 'tw-side', 'aria-label': m ? null : 'Nothing here' }, m ? markOf(m, other) : inside(null, ''));
+  /** The marks in a book, chapter by chapter. Those that are the same stay folded, when others are not. */
+  function marksOf(whole) {
+    const names = new Map(chapters.map(c => [c.id, c.title || c.label])), out = [];
+    let chapter = null, run = [];
+    const fold = () => {
+      const all = run; run = [];
+      if (whole || all.length < 3) { out.push(...all.map(f => f())); return; }
+      const more = press(`${all.length} more`, () => { const got = all.map(f => f()); more.replaceWith(...got); got[0].tabIndex = -1; got[0].focus({ preventScroll: true }); }, 'tw-more');
+      out.push(more);
+    };
+    for (const x of parts) {
+      if (x.chapter !== chapter) { fold(); chapter = x.chapter; if (names.get(chapter)) out.push(h('h2', { class: 'tw-chapter' }, names.get(chapter))); }
+      if (x.same) run.push(() => h('div', { class: 'tw-same tw-mark' }, markOf(x.same)));
+      else { fold(); out.push(h('div', { class: 'tw-fork', role: 'group', 'aria-label': 'Where they differ' }, markSide(x.mine, x.theirs), markSide(x.theirs, x.mine))); }
+    }
+    fold();
+    return out;
+  }
   /** The day you chose, and today's page beside it. */
   function show() {
     back = null;
     const v = open.version, d = new Date(v.at), day = dayOf(v), here = open.currentExists, apart = parts.some(x => !('same' in x));
     let n = 0;
     page.classList.toggle('alone', !here); page.classList.toggle('taking', picks.some(p => p === 'theirs'));
-    head.replaceChildren(h('h1', null, name()), ...(here && apart ? [press('Keep beside', beside), yours ? press('Put together', byHand, 'tw-go') : null].filter(Boolean) : []));
+    head.replaceChildren(h('h1', null, name()), ...(here && apart && !ofBook() ? [press('Keep beside', beside), yours ? press('Put together', byHand, 'tw-go') : null].filter(Boolean) : []));
     const then = h('div', null, h('div', { class: 'tw-who' }, h('b', null, longDate(day)), h('span', null, WEEK[new Date(day + 'T12:00').getDay()] + ', ' + clock(d))), here && !apart ? null : press('Bring back', bringBack, 'tw-keep'));
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
-    text.replaceChildren(...parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
+    text.replaceChildren(...ofBook() ? marksOf(!here || !apart) : parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
-    if (here && apart) { const f = text.querySelector('.tw-fork'); if (f && f.offsetTop > scroll.clientHeight * .7) f.scrollIntoView({ block: 'center' }); }
+    if (sought.length && toWhatDiffers([...text.querySelectorAll('.tw-fork'), ...text.querySelectorAll('.tw-mark, p, li, blockquote, h1, h2, h3')].find(x => holds(fold(x.textContent), sought)), whereSought)) sought = []; // what Search found, the first time
+    else if (here && apart) toWhatDiffers();
+  }
+  let sought = termsOf(route.query.get('q') || '');
+  /** Where the words that Search found stand in this: many passages can be one that differs. */
+  function whereSought(el) {
+    for (const part of [...el.querySelectorAll('.tw-side'), el]) for (const m of part.textContent.matchAll(/[^\n]+/g)) {
+      if (!holds(fold(m[0]), sought)) continue;
+      let at = m.index + seek(fold(m[0]), sought[0]); const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT), r = document.createRange();
+      while (walk.nextNode()) { if (at < walk.currentNode.length) { r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + 1); return r.getClientRects()[0]; } at -= walk.currentNode.length; }
+    }
+    return null;
+  }
+  /** The first words that differ are in sight, and where their passage begins too when both fit. Or this passage. */
+  function toWhatDiffers(f = text.querySelector('.tw-fork'), where = null) {
+    if (!f) return false;
+    const top = scroll.getBoundingClientRect().top, tall = scroll.clientHeight, y = r => r.top - top;
+    const its = y(f.getBoundingClientRect()), words = Math.min(...[...f.querySelectorAll('mark')].map(m => y(m.getClientRects()[0] || f.getBoundingClientRect())), Infinity);
+    const spot = f && where?.(f), at = spot ? y(spot) : words === Infinity ? its : words;
+    if (at > tall * .7) scroll.scrollTop = Math.max(its - tall * .3, at - tall * .6);
+    return true;
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {
@@ -137,6 +190,7 @@ export function mount(main, route, ctx) {
     if (!taken.has(id)) taken.set(id, []);
     picks = taken.get(id);
     const lines = got.diff.length || got.currentText === got.text ? got.diff : [{ type: 'removed', text: got.currentText }, { type: 'added', text: got.text }]; // too long to go through line by line
+    if (ofBook()) { parts = got.currentExists ? marksApart(got.currentText, got.text, chapters.map(c => c.id)) : marksApart(got.text, got.text, chapters.map(c => c.id)); show(); return; }
     const cut = got.domain === 'memory' ? words(got.currentExists ? lines : got.text.split(/\r?\n/).map(t => ({ type: 'same', text: t }))) : lines;
     parts = got.currentExists ? forks(cut.length ? cut : [{ type: 'same', text: got.text }]) : [{ same: got.domain === 'memory' ? cut.map(x => x.text).join('\n') : got.text }];
     if (typeof given === 'string') byHand(given); else show();
@@ -156,10 +210,10 @@ export function mount(main, route, ctx) {
     }, 'dy-forget');
     return ask;
   }
-  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, line), ...more)); };
+  const empty = (line, ...more) => { strip?.destroy(); strip = null; page.replaceChildren(nothing(line, ...more)); };
   async function read(want = route.query.get('v'), given) {
     try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
-    catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
+    catch (e) { if (!gone) empty('It could not be read', h('button', { type: 'button', class: 'primary', onclick: () => { page.replaceChildren(head, tops, scroll, side); read(); } }, 'Try again')); return; }
     if (gone) return;
     path = all.path; yours = writer();
     if (all.domain === 'memory' && yours && asked.includes('/')) { // two files of one day may go by the same id: only the one it leads to is written from here
@@ -167,8 +221,10 @@ export function mount(main, route, ctx) {
       if (gone) return;
       if (leads?.path !== path) yours = null;
     }
+    if (ofBook()) chapters = await api('GET', '/api/works/' + encodeURIComponent(path.split('/').pop().replace(/\.jsonl$/, '')) + '/texts').then(r => r.texts || [], () => []); // of a book that is gone only the marks are left
+    if (gone) return;
     list = changes(all);
-    if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, all.currentExists ? 'Back to the page' : 'Notes'));
+    if (!list.length) return empty('No earlier days yet', h('a', { class: 'primary', href: home() }, ofBook() ? 'Back to the book' : all.currentExists ? 'Back to the page' : 'Notes'));
     // A copy like the one before it has no line of its own: the line it belongs to is the one where those words began.
     const nth = new Map(all.versions.map((v, i) => [v.id, i])), first = (nth.has(want) && list.find(v => nth.get(v.id) >= nth.get(want))) || list[0];
     strip?.destroy();

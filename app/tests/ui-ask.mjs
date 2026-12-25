@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { getConversation, handleSummon } from '../server/agents.mjs';
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -18,7 +19,7 @@ const must = (ok, what) => {
 };
 
 /* The server's own conversations, on a second port (hence bypassCSP), with recorded words in place of the agents': `next` says what comes.
-   next.after is waited for first, next.hold keeps an answer open, next.fail ends it. */
+   next.after is waited for first, next.hold keeps an answer open, next.mute keeps it from its first word, next.fail ends it. */
 const asked = [];
 let next = {},
   slow = 0; // how often a conversation is still taken by the answer you have just stopped
@@ -26,6 +27,7 @@ const words = async ({ prompt, onDelta, signal }) => {
   if (prompt.includes('Compare their two answers')) return JSON.stringify({ crux: next.crux || null });
   const text = next.text || 'An answer.';
   await next.after;
+  if (next.mute) await new Promise((done, no) => signal.addEventListener('abort', () => no(new Error('stopped'))));
   if (next.fail) throw new Error(next.fail);
   onDelta(text.slice(0, text.length / 2));
   if (next.hold) await new Promise(done => signal.addEventListener('abort', done));
@@ -114,9 +116,9 @@ try {
     while ((node = walk.nextNode()) && node.data.trim().length < 40);
     const r = document.createRange();
     r.setStart(node, 0);
-    r.setEnd(node, 24);
+    r.setEnd(node, Math.min(node.length, 120)); // long enough to run over a line, which is held together by spaces of its own
     getSelection().addRange(r);
-    return r.toString().trim();
+    return r.toString().replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim();
   });
 
   await runner.check('a question about words is answered beside them, and says which words', async () => {
@@ -130,11 +132,36 @@ try {
     const q = asked.at(-1);
     must(q.agent === 'claude' && q.prompt === 'What is this about?' && !q.threadId, `sent ${JSON.stringify(q)}`);
     must(q.anchor.quote.trim() === quote && q.anchor.block && q.anchor.textId === book.text, `anchor ${JSON.stringify(q.anchor)}`);
-    must((await page.locator('.asked').textContent()).trim() === quote, 'the words are not marked');
+    must((await page.locator('.asked').textContent()).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ').trim() === quote, 'the words are not marked');
     const near = await page.evaluate(() =>
       Math.abs(document.querySelector('.dlg').getBoundingClientRect().top - document.querySelector('.asked').getBoundingClientRect().top),
     );
     must(near < 40, `the slip stands ${near} px from the words`);
+  });
+
+  await runner.check('in every theme the words you ask about are marked, with an agent or without one, and what is said ends where a note does', async () => {
+    const themes = fs.readdirSync(new URL('../ui/themes/', import.meta.url), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
+    const wrong = await page.evaluate(themes => {
+      const root = document.documentElement, was = root.dataset.theme, mark = document.querySelector('.asked'), agent = mark.dataset.agent;
+      const slip = document.querySelector('.margin.left .dlg'), note = Object.assign(document.createElement('div'), { className: 'gloss mk-agent', textContent: 'A note' }), out = [];
+      note.dataset.agent = agent;
+      slip.before(note);
+      for (const theme of themes) {
+        root.dataset.theme = theme;
+        for (const by of ['', 'claude', 'codex', 'antigravity']) {
+          if (by) mark.dataset.agent = by; else delete mark.dataset.agent;
+          const s = getComputedStyle(mark);
+          if (s.textDecorationLine === 'none' && s.backgroundImage === 'none') out.push(`${theme}: no mark, ${by || 'no agent'}`);
+        }
+        const over = Math.round(slip.getBoundingClientRect().right - note.getBoundingClientRect().right);
+        if (over > 0) out.push(`${theme}: ${over} px beyond a note`);
+      }
+      note.remove();
+      mark.dataset.agent = agent;
+      root.dataset.theme = was;
+      return out;
+    }, themes);
+    must(!wrong.length, wrong.join('; '));
   });
 
   /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
@@ -241,6 +268,12 @@ try {
     }
     await page.keyboard.press('Alt+n'); // a note of the Reader's
     must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    // What agents have changed opens over the question, so the first Esc closes that and gives you your line back.
+    await page.keyboard.press('Alt+h');
+    await page.waitForFunction(() => document.activeElement.closest('#hand:not([hidden])'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('hand').hidden);
+    must((await line.count()) === 1 && (await writing()) && (await line.inputValue()) === 'Not sent yet', 'Esc closed the question under it, or did not give the line back');
     await line.fill('');
   });
 
@@ -274,6 +307,7 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    must(/It goes out/.test(await page.innerText('.dl-said')), 'what it had said before is gone');
     // The archive is slow to be read again: that must not matter when you open it again at once.
     const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
     for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
@@ -380,6 +414,91 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  const card = async () => { await page.locator('.margin.left .gloss button').click(); await slip.waitFor(); };
+  const comes = what => page.waitForFunction(what => document.querySelector('.dl-said')?.innerText.includes(what), what);
+  await runner.check('a reply that was refused can be tried again: it is that one which is asked', async () => {
+    await card();
+    slow = 1;
+    next = { text: 'It was only the wind.' };
+    await ask('Who knocked?');
+    await page.waitForSelector('.dl-failed');
+    await page.click('.dl-again button');
+    await comes('It was only the wind.');
+    await rests();
+    must(asked.at(-1).prompt === 'Who knocked?' && !asked.at(-1).retry, 'it asked ' + JSON.stringify(asked.at(-1)));
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('a reply that was refused stays to be tried again when you ask something else, and closing gives its words back', async () => {
+    const said = () => page.locator('.dl-said').innerText();
+    await card();
+    slow = 1;
+    await ask('Is the bell his?');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'He walked along the quay.' };
+    await ask('Where did he walk?');
+    await comes('along the quay');
+    await rests();
+    must(/Is the bell his\?[^]*Where did he walk\?/.test(await said()), 'what was refused is gone: ' + (await said()));
+    must((await page.locator('.dl-failed').count()) === 1, 'it does not say why');
+    next = { text: 'It belongs to the harbour.' };
+    await page.click('.dl-again button');
+    await comes('belongs to the harbour');
+    await rests();
+    must(asked.at(-1).prompt === 'Is the bell his?' && !asked.at(-1).retry, 'it asked ' + JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q').last().innerText()) === 'Is the bell his?', 'it does not stand last');
+    must(!(await page.locator('.dl-again').count()), 'it can still be tried again');
+
+    slow = 1;
+    await ask('And the lamp?');
+    await page.waitForSelector('.dl-failed');
+    next = { text: 'The rope is new.' };
+    await ask('And the rope?');
+    await comes('The rope is new.');
+    await rests();
+    await line.fill('Half a thought');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    must((await line.inputValue()) === 'And the lamp?\nHalf a thought', 'your words are gone: ' + (await line.inputValue()));
+    must(!/the lamp/.test(await said()), 'it stands there as if it had been asked');
+    await line.fill('');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('a reply refused because an answer is coming in another window is yours again once that has come, though the server failed for a moment', async () => {
+    const id = asked.at(-1).threadId;
+    let end, release, failing = 2;
+    next = { text: 'Somebody asked this elsewhere, and here is what was said.', after: new Promise(done => (end = done)) };
+    const held = new Promise(done => (release = done));
+    const hold = async route => { await held; await (failing-- > 0 ? route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, json: { error: 'Not now.' } }) : route.continue()).catch(() => {}); };
+    const elsewhere = fetch(`http://127.0.0.1:${port}/api/summon`, { method: 'POST', body: JSON.stringify({ agent: 'claude', prompt: 'And from elsewhere?', threadId: id, place: 'reader' }) }).then(r => r.text());
+    try {
+      for (let i = 0; i < 100 && kept(id).turns.at(-1).status !== 'streaming'; i++) await page.waitForTimeout(50);
+      await page.route('**/api/conversations/*', hold);
+      await card();
+      await ask('These are my own words.');
+      await page.waitForSelector('.dl-failed');
+      release();
+      await page.waitForSelector('.dl-foot >> text=Stop');
+      must(!/my own words/.test(await page.locator('.dl-said').innerText()), 'it stands there as if it had been asked');
+      end();
+      await comes('here is what was said.');
+      await rests();
+      must((await line.inputValue()) === 'These are my own words.', 'your words are gone: ' + (await line.inputValue()));
+    } finally {
+      release();
+      end();
+      await elsewhere;
+      await page.unroute('**/api/conversations/*', hold);
+    }
+    await line.fill('');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('reopening while a follow-up is still answering restores it via whole(), and a refused follow-up is not kept', async () => {
     // 1. A follow-up refused by the server before recording must not linger in A.summons on reopen.
     await page.locator('.margin.left .gloss button').click();
@@ -395,6 +514,7 @@ try {
     await said.filter({ hasNotText: 'Should not stay' }).waitFor().catch(async () => {
       must(false, `refused follow-up stayed in reopened thread: ${await said.innerText()}`);
     });
+    must((await line.inputValue()) === 'Should not stay.', 'the words that were refused are gone');
 
     // 2. Closing with × while a follow-up is answering, going to Library, and returning restores the live turn and Stop.
     let finishLive;
@@ -487,6 +607,47 @@ try {
     await page.click('.dlg .dl-close');
   });
 
+  await runner.check('an answer cut off before a word had come can be asked for another day, and what you asked stays in the margin until then', async () => {
+    const id = asked.at(-1).threadId, c = kept(id), question = c.turns.findLast(t => t.by === 'you').text;
+    Object.assign(c, { turns: [{ id: 'turn-1', by: 'you', text: question, status: 'done' }, { ...c.turns.at(-1), id: 'turn-2', text: '', status: 'streaming' }], prompt: question, response: [], followups: [] });
+    fs.writeFileSync(path.join(srv.archiveDir, 'summons', id + '.json'), JSON.stringify(c));
+    await page.reload();
+    await card();
+    await page.waitForSelector('.dl-again button');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await page.locator('.margin.left .gloss', { hasText: question }).waitFor();
+    await card();
+    next = { text: 'Here it is after all.' };
+    await page.click('.dl-again button');
+    await comes('Here it is after all.');
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
+    await card();
+    const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
+    next = { text: forgets('cl-h-99') };
+    await ask('Forget that.');
+    await page.locator('.dl-unforgotten', { hasText: 'Nothing was forgotten.' }).waitFor();
+    await rests();
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    await card();
+    await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    next = { text: forgets(id) };
+    await ask('Forget the harbour in winter.');
+    await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
+    await rests();
+    must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
   await runner.check('closed before a word had come, the answer still finds its paragraph', async () => {
     const block = await page.evaluate(() => {
       const last = [...document.querySelectorAll('p[data-block]')].at(-1);
@@ -509,6 +670,67 @@ try {
     await gloss.waitFor();
     const [top, words] = await Promise.all([gloss, page.locator(`p[data-block="${block}"]`)].map(async l => (await l.boundingBox()).y));
     must(top > words - 40, `it stands ${Math.round(words - top)} px above its paragraph`);
+  });
+
+  /** What the server is asked waits until go() says so; answered with json, it is refused. */
+  const held = async () => {
+    const url = `http://127.0.0.1:${port}/`;
+    let go;
+    const wait = new Promise(done => (go = done));
+    const hold = async r => { const no = await wait; await (no ? r.fulfill({ status: 503, headers: { 'Access-Control-Allow-Origin': '*' }, json: no }) : r.continue()); };
+    await page.route(url, hold);
+    return { go, off: () => page.unroute(url, hold) };
+  };
+  const anew = async () => {
+    await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+    await page.keyboard.press('@');
+    await slip.waitFor();
+  };
+  const close = async () => {
+    await page.click('.dlg > .dl-close');
+    await slip.waitFor({ state: 'detached' });
+  };
+  const inMargin = (words, what) => page.locator('.margin.left .gloss', { hasText: words }).waitFor().catch(() => must(false, what));
+  await runner.check('a question that never got a word of an answer stays in the margin, stopped or failed', async () => {
+    await anew();
+    next = { mute: true };
+    const begun = page.waitForResponse(r => r.url().endsWith(`:${port}/`) && r.request().method() === 'POST');
+    await ask('Which boat?');
+    await begun;
+    await page.waitForTimeout(100); // and the page has read its first line
+    await page.click('.dl-foot >> text=Stop');
+    await rests();
+    await close();
+    await inMargin('Which boat?', 'the one you stopped is gone');
+
+    const summon = await held();
+    await anew();
+    next = { fail: 'It is signed out.' };
+    await ask('Which rope?');
+    await close();
+    summon.go();
+    await inMargin('Which rope?', 'the one that failed after you had closed it is gone');
+    await summon.off();
+  });
+
+  await runner.check('refused after you had closed it, with another question begun: the words of both are kept', async () => {
+    const summon = await held();
+    await anew();
+    await ask('Who lit it?');
+    await close();
+    await anew();
+    await line.fill('Something else');
+    const no = page.waitForResponse(r => r.status() === 503);
+    summon.go({ error: 'Not now.' });
+    await (await no).finished();
+    await page.waitForTimeout(100); // and the page has seen it
+    await close();
+    await summon.off();
+    await anew();
+    const words = await line.inputValue();
+    must(/Who lit it\?/.test(words) && /Something else/.test(words), 'only this is left: ' + words);
+    await line.fill('');
+    await close();
   });
 
   await runner.check('closed, it gives the keyboard back to where it was, however it was opened and closed', async () => {
@@ -643,6 +865,90 @@ try {
     await page.waitForSelector('.dl-out', { state: 'detached' });
     await page.keyboard.press('Escape');
     must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
+  });
+
+  await runner.check('with nothing chosen it is about the paragraph you see: not one that ends just under the top, but a long one you are in the middle of', async () => {
+    here = ['claude'];
+    const long = '# The Lamp Room\n\n' + Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} begins. ` + 'The keeper trimmed the wick and wrote down the hour, and the hour before it. '.repeat(7)).join('\n\n');
+    const came = await fetch(srv.baseUrl + '/api/import', { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'text/markdown', 'x-filename': 'lamp-room.md' }, body: long });
+    must(came.ok, await came.text());
+    await at('library');
+    const text = await page.waitForFunction(() => window.ALEXANDRIA?.texts.find(t => /lamp-room/.test(t.workId + t.id))?.id).then(x => x.jsonValue());
+    await at('reader/' + text);
+    await page.waitForSelector('.page-run [data-block]');
+    await page.evaluate(() => document.fonts.ready);
+    // The first paragraph of four lines and more with another after it, so far above that `left` of its height is in sight.
+    const about = async left => {
+      const ids = await page.evaluate(left => {
+        const run = document.querySelector('.page-run'), all = [...run.querySelectorAll('[data-block]')], tall = b => b.getBoundingClientRect().height, i = all.findIndex((b, i) => i > 1 && tall(b) > 150 && all[i + 1] && tall(all[i + 1]) > 110), b = all[i];
+        run.scrollTop += b.getBoundingClientRect().bottom - run.getBoundingClientRect().top - (left < 1 ? tall(b) * left : left);
+        return [b.dataset.block, all[i + 1].dataset.block];
+      }, left);
+      await page.waitForTimeout(200);
+      await page.locator('.tool', { hasText: 'Ask' }).click();
+      await page.waitForSelector('.dlg .asked, .page-run .asked');
+      const is = await page.evaluate(() => document.querySelector('.page-run .asked').closest('[data-block]').dataset.block);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.dlg', { state: 'detached' });
+      return ids.indexOf(is);
+    };
+    must((await about(68)) === 1, 'it took the one of which only the end is in sight');
+    must((await about(0.8)) === 0, 'it passed over the one you are in');
+  });
+
+  await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
+    here = ['claude'];
+    await at('human-memory/n/Harbour/Boredom.md');
+    await page.waitForFunction(() => document.body.innerText.includes('It has no object.'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Boredom'), 'it does not say what it is about');
+    next = { text: 'It is about waiting.' };
+    await ask('What is this about?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Boredom is private.', await page.locator('.dl-failed').innerText());
+    must((await page.locator('.dl-again button').allInnerTexts()).join() === 'Agents may read it', 'the way out');
+    await page.locator('.dl-again button').click();
+    await page.waitForFunction(() => document.querySelector('.dl-a .ans-body')?.innerText.includes('about waiting'));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Boredom.md' && asked.at(-1).prompt === 'What is this about?', JSON.stringify(asked.at(-1)));
+    must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
+    const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
+    must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // The note you go to next is what a question is about there, not the one you came from.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
+    await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
+    // Elsewhere among your notes it is about nothing in particular again.
+    await page.keyboard.press('Escape');
+    await at('human-memory');
+    must(await page.evaluate(async () => !(await import('/ui/js/state.js')).state.about?.ref), 'it is still about the note');
+  });
+
+  await runner.check('with all your manuscripts private, the one you ask in is opened where you ask, by its title, and once however often you press', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    const { manuscript: m } = await send('POST', '/api/manuscripts', { title: 'Winter Notebook' });
+    await send('PUT', `/api/manuscripts/${m.id}/chapters/1`, { title: 'First Light', text: 'The lamp was out before the ship was in, and nobody said so.\n' });
+    await send('POST', '/api/privacy/exclusions', { ref: 'all:manuscripts' });
+    here = ['claude'];
+    await at('studio/' + m.id + '/01');
+    await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('The lamp was out'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    next = { text: 'Nobody says so.' };
+    await ask('Who put it out?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Winter Notebook is private.', await page.locator('.dl-failed').innerText());
+    const before = asked.length;
+    await page.locator('.dl-again button').dblclick();
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('Nobody says so')));
+    await page.waitForTimeout(300);
+    must(asked.length === before + 1, 'it was asked ' + (asked.length - before) + ' times');
+    const rules = await send('GET', '/api/privacy/exclusions');
+    must(rules.allow.some(x => x.ref === m.id) && rules.items.some(x => x.ref === 'all:manuscripts'), 'more or less was opened: ' + JSON.stringify(rules));
+    await send('DELETE', '/api/privacy/exclusions?ref=all:manuscripts');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

@@ -1,10 +1,12 @@
 // The sources: a page of their own, or beside a piece of writing, where those it cites come first. One line finds them, and
 // takes a DOI, an ISBN, or references pasted from another program. The one chosen opens into its own printed entry, and is
 // mended there. Another service is asked only when you press the line that names it.
-import { h } from '../js/dom.js';
+import { afterYou } from '../js/bus.js';
+import { h, shape } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
 import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
+import { drawAxis } from './axis.js';
 import { loadSourceQuotations, renderSourceQuotations } from './copy-quote.js';
 
 const DOI = /^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?(10\.\d{4,9}\/\S+)$/i, ISBN = /^(?:isbn(?:-?1[03])?[:\s-]*)?((?:97[89][\s-]?)?(?:\d[\s-]?){9}[\dxX])$/i;
@@ -26,11 +28,11 @@ const keep = (what, now = false) => {
 };
 const count = (n, one, many) => n + ' ' + (n === 1 ? one : many);
 
-// On a page of its own: { host, A, api, page: true, read(workId) }. Beside a piece, also:
+// On a page of its own: { host, A, api, page: true, read(workId), bound(workId) -> the book as the theme draws it, slot, coming }. Beside a piece, also:
 // { width(), style(), styles(), restyle(id), works() -> [{ id }], missing() -> [key], uses(key) -> [{ from, to }], see(place), cite(key), read(workId), changed(), say(text, act), onClose(from) }
 export function makeSources(given) {
   const o = { works: () => [], missing: () => [], uses: () => [], changed: async () => {}, onClose() {}, say: tell, ...given };
-  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0;
+  let open = false, unfinished = false, from = null, list = [], shown = [], on = -1, entry = null, chosen = null, dead = false, turn = 0, shelf = null; // shelf: there were none when you came, so the books of your Library stand below until you leave
   const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Find or add a source', placeholder: 'Find, DOI or ISBN', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'src-list' });
   const styled = h('div', { class: 'src-style' }), top = h('div', { class: 'pp-top' }, field, styled), rows = h('div', { class: 'pp-list', id: 'src-list', role: 'listbox', tabindex: '-1', 'aria-label': 'Sources' });
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.bib,.ris,.json,.zip,.csl,.txt', onchange: () => { bring([...file.files]); file.value = ''; } });
@@ -44,11 +46,26 @@ export function makeSources(given) {
   const once = (fn) => { let busy = false; return async (...a) => { if (busy) return; busy = true; try { await fn(...a); } finally { busy = false; } }; }; // a second press while the first is at work does nothing
   // The list is asked for in line with what is written: what you add or take away while it is on its way comes after it,
   // and a late answer never puts it back as it was before. (Not through keep(): nothing is being written.)
-  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; if (draft) list.push(draft); };
-  const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
-  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
+  let quoted = null; // draws the quotations of the source that is open
+  const load = async () => { const got = keeping.then(() => o.api('GET', STORE)); keeping = got.catch(() => {}); list = (await got).sources; shelf ??= !!o.page && !list.length; if (draft) list.push(draft); };
+  const row = (s) => ({ s, names: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given), key: s['citation-key'] || s.id, author: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || n.family || n.given).join(', '), by: (s.author?.length ? s.author : s.editor || []).map((n) => n.literal || [n.family, n.given].filter(Boolean).join(', ')).join('; '), year: wordsOf(s, 'issued'), title: s.title || '', workId: s['x-alexandria']?.workId || null });
+  const who = (names) => { const l = names.filter(Boolean); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
 
-  const cells = (r) => { const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
+  // On a page of its own an entry is set large, and what is missing is written where it is missing, as one who reads proofs does.
+  const caret = () => { const g = shape('svg', { viewBox: '0 0 12 14' }); g.append(shape('path', { d: 'M1 13C3 9 5 5 6.4 1.2C7.4 5 9 9 11.4 12.4', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })); return g; };
+  const lack = (words) => words.length ? h('span', { class: 'src-lack', 'aria-hidden': 'true' }, caret(), words.map((w) => h('span', null, w, h('i', null, '/')))) : null;
+  const bound = new Map(), book = (r) => { const id = r.s.id; if (!r.workId || !o.bound) return null; if (!bound.has(id)) bound.set(id, o.bound(r.workId)); return bound.get(id); };
+  const full = (s) => { const l = s.author?.length ? s.author : s.editor || []; return l.length === 1 && l[0].family && l[0].given ? l[0].given : ''; };
+  const spelt = (t) => t.length > 5 ? h('span', { class: 'src-spell', style: { fontSize: Math.min(.62, 4.6 / Math.max(...t.split(/\s/).map((w) => w.length))) + 'em' } }, t) : t; // a year in words, or with a word before it
+  const years = (t) => / BC$/.test(t) ? [spelt(t.slice(0, -3)), h('small', null, ' BC')] : spelt(t);
+  const set = (r) => {
+    const gaps = r.shelf ? [] : missingIn(r.s), here = (...f) => lack(gaps.filter((g) => f.includes(g))), given = full(r.s), name = who(r.names), long = Math.max(0, ...name.split(/[\s-]/).map((w) => w.length)); // a long word is set smaller, never broken
+    return [h('span', { class: 'src-who' }, r.names.length ? h('b', { style: { fontSize: long > 13 ? Math.max(.5, 13 / long) + 'em' : null } }, name) : null, given ? h('small', null, h('span', { class: 'sr-only' }, ', '), given) : null, here('author', 'editor')),
+      h('span', { class: 'src-when' }, years(String(r.year)), here('year')),
+      h('span', { class: 'src-what' }, r.title, lack(gaps.filter((g) => !['author', 'editor', 'year'].includes(g)))),
+      gaps.length ? h('span', { class: 'src-gaps sr-only' }, 'no ' + gaps.join(', ')) : null, book(r)].filter(Boolean);
+  };
+  const cells = (r) => { if (o.page) return set(r); const gaps = missingIn(r.s), n = o.uses(r.key).length; return [h('span', { class: 'src-who' }, who(r.names)), h('span', { class: 'src-when' }, String(r.year)), h('span', { class: 'src-what' }, r.title), gaps.length ? h('span', { class: 'src-gaps' }, 'no ' + gaps.join(', ')) : null, n > 1 ? h('span', { class: 'src-n', title: count(n, 'citation', 'citations') }, String(n)) : null].filter(Boolean); };
   function tally() { const n = list.filter((s) => (s !== draft || s.touched) && missingIn(s).length).length; lacking.hidden = !n && !unfinished; lacking.replaceChildren(h('span', null, n + ' unfinished')); lacking.setAttribute('aria-pressed', String(unfinished)); taking.hidden = !list.some((s) => s !== draft); return n; }
 
   // Only the list moves: scrollIntoView would move the page beside it too.
@@ -56,6 +73,10 @@ export function makeSources(given) {
 
   // Words that could not be kept wait for you, also when you have gone to another source or the page is drawn anew.
   const leave = () => { entry?.commit(); const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
+
+  // The books of your Library that are not sources yet, set as the sources are.
+  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const names = b.author.split(', ').filter(Boolean); return { shelf: true, s: { id: 'library ' + b.workId }, names, by: b.author, author: names[0]?.trim().split(/\s+/).at(-1) || '', year: b.year, title: b.title, workId: b.workId }; })
+    .sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || a.title.localeCompare(b.title));
 
   // ---- the list ----
   function draw(keep) {
@@ -68,19 +89,45 @@ export function makeSources(given) {
     else {
       if (!q) for (const key of o.missing()) put({ id: 'missing ' + key, go: () => fresh({ id: key }) }, 'lost', h('span', { class: 'pp-t' }, '@' + key), h('span', { class: 'src-gaps' }, 'not among your sources'));
       const byKey = new Map(all.map((r) => [r.s.id, r])), found = (q ? match(rowsFrom(all).map((r, i) => ({ ...r, own: all[i] })), q).map((r) => r.own) : all).filter(partial);
-      const mine = found.filter((r) => cited.has(r.s.id)).sort((a, b) => cited.get(a.s.id) - cited.get(b.s.id)), others = found.filter((r) => !cited.has(r.s.id)).sort((a, b) => a.author.localeCompare(b.author) || String(a.year).localeCompare(String(b.year)));
+      const mine = found.filter((r) => cited.has(r.s.id)).sort((a, b) => cited.get(a.s.id) - cited.get(b.s.id)), others = found.filter((r) => !cited.has(r.s.id)).sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || String(a.year).localeCompare(String(b.year)));
       const group = (rs) => rs.forEach((r) => put({ id: r.s.id, r, go: () => expand(r.s.id) }, 'one', ...cells(r)));
+      const books = shelf && !q && !unfinished ? unread(all) : [], n = all.length + books.length; if (o.page) rows.dataset.many = n <= 3 ? 'few' : n <= 40 ? 'some' : 'many';
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
+      if (books.length) { out.push(h('h2', { class: 'src-shelf', role: 'presentation' }, 'In your Library')); for (const r of books) put({ id: r.s.id, r, go: () => take(r.workId) }, 'one', ...set(r)); }
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, b.year), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, years(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
-    rows.replaceChildren(...out); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
-    if (!shown.length) rows.append(h('p', { class: list.length ? 'pp-none' : 'pp-none yet' }, list.length ? 'Nothing found' : 'No sources yet'));
+    rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
+    if (!shown.length) rows.append(o.nothing && !list.length ? o.nothing(h('p', null, 'No sources yet')) : h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
+  // Several by one author stand under one name. The years stand along one line, broken where an entry is open.
+  const line = o.page ? shape('svg', { class: 'src-axis', 'aria-hidden': 'true' }) : null; let drawing = 0;
+  function same() { if (!line) return; let was = null, on = false; for (const x of shown) { if (!x.r) { was = null; continue; } if (!!x.r.shelf !== on) { on = !on; was = null; } x.el.classList.toggle('again', !!x.r.by && x.r.by === was); was = x.r.by; } if (shown.some((x) => x.r)) rows.prepend(line); for (const x of shown) tall.observe(x.el); axis(); }
+  function axis() { if (line && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; const c = o.coming?.('strand'); if (c) c.then(axis, () => trace(yarnOnly)); else trace(o.slot); }); }
+  const yarnOnly = (_n, g, c, plain) => plain(g, c);
+  function trace(slot) {
+    if (dead || !line.isConnected) return; const top = rows.getBoundingClientRect(), wide = line.getBoundingClientRect().width, u = wide / 24, parts = []; let part = null, x = 0, low = false;
+    for (const it of shown) { const when = it.r && !it.el.classList.contains('open') && it.el.querySelector('.src-when'), b = it.el.getBoundingClientRect(), y = b.top - top.top + rows.scrollTop; if (!when) { part = null; continue; } if (!!it.r.shelf !== low) { low = !low; part = null; } if (!part) parts.push(part = { from: y, to: y, hits: [] }); part.to = y + b.height; const w = when.getBoundingClientRect(); x ||= w.right - top.left + wide / 2; if (it.r.year !== '') { const f = document.createRange(); f.selectNodeContents(when); const t = f.getClientRects()[0] || w; part.hits.push(t.top + t.height / 2 - top.top + rows.scrollTop); } }
+    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { if (!low) parts[0].from = 0; parts[0].to = rows.scrollHeight; }
+    drawAxis(line, { x: 0, parts, unit: u, slot }); line.style.left = x + 'px';
+  }
+  const tall = new ResizeObserver(() => { for (const [, b] of bound) if (b?.isConnected) b._settle?.(); axis(); });
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
   function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
+  let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
+  let later = false; const quotes = () => { if (!open || dead || !chosen) return; if (!rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.(); else if (!later) { later = true; afterYou(700, () => { later = false; quotes(); }); } };
+  async function follow() {
+    if (!open || dead) return; const said = new Map(list.map((s) => [s.id, JSON.stringify(s)])); try { await load(); } catch { return; /* with the next news */ } quotes();
+    if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
+  }
+  function catchUp() {
+    if (!open || dead) return; if (!held()) { const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); return; }
+    for (const s of list) { const it = shown.find((x) => x.r && x.id === s.id); if (it && it.r.s !== s && JSON.stringify(it.r.s) !== JSON.stringify(s)) settle(s.id, s); }
+    if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; catchUp(); }); }
+  }
   // What was missing and no longer is goes, also while you are writing in another one.
   function tidy() { const still = new Set(o.missing().map((k) => 'missing ' + k)), at = shown[on]; shown = shown.filter((x) => { if (!String(x.id).startsWith('missing ') || still.has(x.id)) return true; x.el.remove(); return false; }); on = shown.indexOf(at); }
   function select(i) { shown[on]?.el.setAttribute('aria-selected', 'false'); on = i; const x = shown[on]; if (!x) { field.removeAttribute('aria-activedescendant'); return; } x.el.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', x.el.id); near(x.el); }
@@ -93,30 +140,34 @@ export function makeSources(given) {
     let own = null;
     own = entry = makeEntry(s, { change: (f, v, urgent) => mend(it.id, { [f]: v }, urgent, own), done: () => field.focus({ preventScroll: true }) }); entry.id = id;
     for (const [f, text] of unsent.get(id) || []) entry.write(f, text); unsent.delete(id);
-    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id)));
+    const acts = h('div', { class: 'src-acts' }, o.cite ? act('Cite', () => { close(); o.cite(it.r.key); }) : null, uses.length ? act('Find', () => { at = (at + 1) % uses.length; o.see(o.uses(it.r.key)[at]); }) : null, work ? act('Read', () => { close(); o.read(work); }) : null, h('span', { class: 'src-end' }, h('span', { class: 'src-kind' }, pick('Kind', Object.entries(KINDS).map(([k, x]) => [k, x.name]), kindOf(s), async (type) => { if (await mend(it.id, { type }) !== false) draw(it.id); })), act('Remove', () => remove(it.id))));
     acts.querySelector('.src-kind').addEventListener('focusin', () => { const l = acts.querySelector('.menu-list'); if (l) near(l); });
     const box = h('div', { class: 'src-open' }, entry.el, acts);
-    it.el.classList.add('open'); it.el.append(box); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+    it.el.classList.add('open'); it.el.append(box); axis(); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
+      quoted = null;
     if (s !== draft) {
-      const mine = turn;
-      loadSourceQuotations(o.api, s).then((qs) => {
-        if (dead || mine !== turn || chosen !== it.id || !box.isConnected) return;
-        const listEl = renderSourceQuotations(qs, { source: s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
-        if (listEl) { box.append(listEl); near(it.el); }
+      const mine = turn; let listEl = null, was = '[]';
+      quoted = () => loadSourceQuotations(o.api, it.r.s).then((qs) => {
+        if (dead || mine !== turn || chosen !== it.id || !box.isConnected || JSON.stringify(qs) === was) return; const first = was === '[]'; was = JSON.stringify(qs);
+        const now = renderSourceQuotations(qs, { source: it.r.s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
+        listEl?.remove(); listEl = now; if (now) { box.append(now); if (first) near(it.el); }
       });
+      quoted();
     }
   }
   // A part that is kept changes its own row and nothing else: the list is not drawn anew under your hands.
   async function mend(id, what, urgent = false, owner = null) {
-    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id); let made = null;
+    const [f, v] = Object.entries(what)[0], one = () => list.find((x) => x.id === id), was = one() || shown.find((x) => x.r && x.id === id)?.r.s; let made = null, back = false;
     if (draft?.id === id) { Object.assign(draft, what, { touched: true }); if (!draft.title) { settle(id, draft); return true; } }
     try {
       const r = await keep(async () => {
-        if (draft?.id !== id) return o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what));
+        if (draft?.id !== id) try { return await o.api('PATCH', STORE + '/' + encodeURIComponent(renamed.get(id) || id), what, alive(what)); } catch (e) {
+          if (e.status !== 404 || !was) throw e; const all = { ...was, ...what }, r = await o.api('POST', STORE, all, alive(all)); back = true; return r; // taken away elsewhere while you wrote in it: it is there again, with your words
+        }
         const { touched, id: own, wanted, ...rest } = draft, body = { ...rest, ...(wanted ? { id: wanted } : {}), renameOnDuplicate: true };
         made = await o.api('POST', STORE, body, alive(body)); renamed.set(id, made.source.id); draft = null; return made;
       }, urgent && (draft?.id !== id || !busy));
-      settle(id, r.source); if (!dead) await o.changed(); return true;
+      if (back) list = [...list.filter((x) => x.id !== r.source.id), r.source]; settle(id, r.source); if (back && !shown.some((x) => x.id === r.source.id)) catchUp(); if (!dead) await o.changed(); return true;
     } catch (e) {
       if ((dead || (owner && entry !== owner)) && f !== 'type') {
         const text = wordsOf({ ...one(), [f]: v }, f);
@@ -129,7 +180,7 @@ export function makeSources(given) {
   function settle(id, source) {
     list = list.map((x) => x.id === id || x.id === source.id ? source : x); if (dead) return; const it = shown.find((x) => x.r && (x.id === id || x.id === source.id)); 
     if (!tally() && unfinished && !chosen) { draw(); return; } if (!it) return; // the last one is finished: all of them again
-    if (chosen === it.id) { chosen = source.id; if (entry) { entry.id = source.id; entry.now(source); } } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r));
+    if (chosen === it.id) { chosen = source.id; if (entry) { entry.id = source.id; entry.now(source); } } it.id = source.id; it.r = row(source); for (const c of [...it.el.children]) if (!c.classList.contains('src-open')) c.remove(); it.el.prepend(...cells(it.r)); same();
   }
   const add = once(async (what) => { try { const { source } = await keep(() => o.api('POST', STORE, { type: 'book', ...what, renameOnDuplicate: true })); list.push(source); field.value = ''; await o.changed(); draw(source.id); entry?.open(what.title ? 'author' : 'title'); } catch (e) { o.say('It could not be added. ' + e.message); } });
   const take = once(async (workId) => { try { const { source } = await keep(() => o.api('POST', STORE + '/from-work/' + encodeURIComponent(workId), {})); await load(); field.value = ''; await o.changed(); draw(source.id); } catch (e) { o.say('It could not be added. ' + e.message); } });
@@ -154,6 +205,7 @@ export function makeSources(given) {
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
+      if (/\.(pdf|epub|docx?|html?|md)$/i.test(f.name)) { o.say(`${f.name} is not a list of sources. Add it to the Library, and it can be cited from there.`); continue; }
       if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled || o.page) o.say((style.title || style.name || f.name) + ' added.'); }
       else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);
@@ -178,5 +230,5 @@ export function makeSources(given) {
     if (!id && chosen) { tally(); return; }   // you have opened one of them meanwhile
     id ||= [...unsent.keys()].find((k) => list.some((s) => s.id === k)); const was = shown[on]?.id; draw(id); if (id) entry?.open(); else { const i = was ? shown.findIndex((x) => x.id === was) : -1; if (i >= 0) select(i); } }
   function close() { if (!open || o.page) return; commit(); if (el.contains(document.activeElement)) document.activeElement.blur(); leave(); open = false; el.hidden = true; chosen = null; o.onClose(from); }
-  return { el, show, close, commit, resize, focus: () => field, draw: renew, get open() { return open; }, destroy() { dead = true; removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
+  return { el, look() { bound.clear(); if (open) for (const it of shown) if (it.r) { it.el.querySelector('.mn-plate')?.remove(); const b = book(it.r); if (b) it.el.querySelector('.src-open') ? it.el.querySelector('.src-open').before(b) : it.el.append(b); } axis(); }, show, close, commit, resize, focus: () => field, draw: renew, follow, get open() { return open; }, destroy() { dead = true; tall.disconnect(); removeEventListener('pagehide', going, true); commit(); const at = document.activeElement; if (el.contains(at)) at.blur(); leave(); if (draft && !draft.touched) draft = null; el.remove(); } };
 }

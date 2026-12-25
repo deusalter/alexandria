@@ -9,6 +9,7 @@ import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { notifyArchiveChanged } from '../server/archive.mjs';
 import { startRealServer, launchBrowser, createRunner, authenticateContext, patient } from './ui-harness.mjs';
 import { equal, ok } from './helpers/reader.mjs';
+import { voices } from './helpers/voices.mjs';
 
 function buildScannedImagePdf(pageCount = 4, { title = 'Harbor Ledger Scan', author = 'Clara Vale' } = {}) {
   const objects = [];
@@ -110,7 +111,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await authenticateContext(ctx, srv);
+  await authenticateContext(ctx, srv); await ctx.addInitScript(voices({ pace: 1 }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -264,6 +265,10 @@ try {
     const colophon = (await page.locator('.book-colophon').textContent()) || '';
     ok(/machine/i.test(colophon) && /English/i.test(colophon), `colophon must name machine and language, got ${JSON.stringify(colophon)}`);
 
+    // What has been read can be read aloud, with no need to open the book again
+    const listen = page.locator('.read-foot button', { hasText: 'Listen' }), said = (words) => page.waitForFunction((w) => window.__said.some((x) => x.text.includes(w)), words, { timeout: patient(8000) });
+    await listen.waitFor({ timeout: patient(5000) }); await page.keyboard.press('l'); await said('low water'); await page.keyboard.press('l'); await listen.waitFor({ timeout: patient(5000) });
+
     // Scroll partway down page 1 and hold a reference to page 1's first block DOM node
     const beforeScroll = await page.evaluate(() => {
       const scroller = document.querySelector('.page-run');
@@ -292,6 +297,8 @@ try {
     // Resume to completion -> OCR foot disappears completely
     await page.locator('.ocr-foot .ocr-start').click();
     await page.waitForSelector('.ocr-foot', { state: 'hidden', timeout: patient(8000) });
+    await page.evaluate(() => { const f = AX.state.page.flow, el = [...document.querySelectorAll('.book .blk')].find((e) => e._text?.includes('for page 4')); f.go(f.active.id, { block: el.dataset.block, at: 0, top: .02 }); getSelection().selectAllChildren(el); });
+    await page.waitForSelector('.selbar:not([hidden])'); await page.keyboard.press('l'); await said('chronicle for page 4'); await page.keyboard.press('l'); await listen.waitFor({ timeout: patient(5000) }); await page.keyboard.press('Escape');
 
     // Uncertain word has faint dotted underline and shows cropped picture of original PDF page on hover & keyboard focus
     const unsure = page.locator('.ocr-unsure').first();
