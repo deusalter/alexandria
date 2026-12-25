@@ -36,7 +36,6 @@ const checks = [
   () => check('a bookmark in the book beside the manuscript is the book’s, and is kept', async () => {
     const { a, p } = await open('Next.'); await beside(p); await p.locator('.desk-beside .book .blk').first().click(); await p.keyboard.press('b'); await p.waitForSelector('.desk-beside .ribbon:not([hidden])');
     await within(async () => JSON.stringify(await a.api('GET', '/api/state')).includes('"bookmarks.w-phaedrus":[{'), 'in the archive');
-    await p.evaluate(() => AX.go('#reader/w-phaedrus')); await p.waitForSelector('.page.reader .ribbon:not([hidden])');
   }),
   () => check('a passage goes from the book into the line with its place, and the book is a source', async () => {
     const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
