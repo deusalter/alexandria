@@ -467,8 +467,10 @@ try {
     await page.evaluate(() => document.fonts.ready);
     must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
     must(await words.locator('p').first().evaluate(p => Math.abs(p.getBoundingClientRect().top - p.closest('.db-text').getBoundingClientRect().top) < 1), 'its first words stand lower than those of other days');
-    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    // The archive is read again because of the new file. A press right before the days are drawn again finds them gone.
     const open = page.locator('.db-text', { has: page.locator('textarea') });
+    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    await page.waitForFunction(() => document.querySelector('.db-text textarea'), null, { timeout: 5000 }).catch(() => words.locator('p', { hasText: 'The gate was open.' }).click());
     await open.waitFor();
     must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
     await page.keyboard.press('Escape');
