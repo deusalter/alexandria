@@ -122,8 +122,8 @@ try {
       await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
       await page.keyboard.press('@');
       await slip.waitFor();
-      const marked = await page.evaluate(() => document.querySelector('.asked')?.textContent.replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
-      must(marked === words, `marked: ${JSON.stringify([words, marked])}`);
+      const marked = await page.evaluate(() => [...document.querySelectorAll('.asked')].map((e) => e.textContent).join('').replaceAll('\u00AD', '')), all = (t) => t.replace(/\s+/g, '');   // in one piece, or in several
+      must(all(marked) === all(words), `marked: ${JSON.stringify([words, marked])}`);
       await page.keyboard.press('Escape');
       await slip.waitFor({ state: 'detached' });
       const now = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
