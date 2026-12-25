@@ -327,7 +327,7 @@ try {
     const put = (url, method, body) => fetch(srv.baseUrl + url, { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) });
     await put('/api/notes/privacy', 'PUT', { folders: [{ folder: 'Garden', allowAgents: false }, { folder: sud, allowAgents: true }] });
     await put('/api/privacy/exclusions', 'POST', { ref: `note:${disk}/Plan.md`, allow: true });
-    const plan = async () => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(disk), { headers: srv.headers })).json()).notes.find(n => n.path.endsWith('Plan.md')).allowAgents;
+    const plan = async () => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(disk), { headers: srv.headers })).json()).files.find(n => n.path.endsWith('Plan.md')).allowAgents;
     must((await may(sud)) === true && (await plan()) === true, 'neither can be opened alone');
     await at('/f/' + encodeURIComponent(here));
     await page.click('.nc-here .nc-more, .nc-more');
