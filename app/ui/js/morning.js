@@ -115,7 +115,7 @@ const without = (text, at, by, put = () => '') => {
   return [out + text.slice(from), to];
 };
 /** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
-const MARKUP = [[/\r/g], [/^---\n[\s\S]*?\n---(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+const MARKUP = [[/\r/g], [/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
   [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
 export const plainAt = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
 let noted = null; // the note or the day you last wrote in, as it is now: { path or day, at, content }
@@ -161,16 +161,18 @@ async function comingNotes(day, back) {
   const page = store.get('morning', null)?.page, id = page?.day === day ? page.note : null;
   if (page?.day === day ? !id : back?.length) return [];
   const late = new Promise(done => { setTimeout(done, 2500); });
-  return (await Promise.race([api('GET', '/api/morning/note?day=' + day + (id ? '&id=' + encodeURIComponent(id) : '')).catch(() => null), late]))?.notes || [];
+  const ask = async one => (await Promise.race([api('GET', '/api/morning/note?day=' + day + one).catch(() => null), late]))?.notes || [], got = await ask(id ? '&id=' + encodeURIComponent(id) : '');
+  return id && !got.some(n => passageIn(n.content)) ? ask('') : got; // it is gone since, or there is nothing left in it to read: then another
 }
-/** Lines that are not words of yours to read: what you quoted, a task, a heading, a table, a footnote, tags, a rule. */
-const OFF = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]|#{1,6}[ \t]|\[\^[^\]\n]+\]:|\|).*|(?:#[^\s#]+[ \t]*)+|(?:[-*_=][ \t]*){3,})$/gm;
+/** Lines that are not words of yours to read: what you quoted, a task or a footnote with the lines that belong to it, a heading, a table, nothing but links, tags, a rule. */
+const OFF = /^[ \t]*(?:(?:(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]|\[\^[^\]\n]+\]:).*(?:\n[ \t]+\S.*)*|(?:>|#{1,6}[ \t]|\|).*|(?:[-*+][ \t]+|\d{1,9}[.)][ \t]+)?(?:(?:!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|<?https?:\S+(?=\s|$))[ \t·•|,;:–—-]*)+|(?:#[^\s#]+[ \t]*)+|(?:[-*_=][ \t]*){3,})$/gm;
+const OVER = /(?:^(?![ \t]*(?:[-*+>|]|\d{1,9}[.)])[ \t])[ \t]*\S.*\n)+[ \t]*(?:=+|-{3,})[ \t]*$/gm; // a heading with a line drawn under it
 const SEE = /(?<=[.!?…。！？"”)][ \t]*)(?:see(?: also)?|cf\.?):?[ \t]+(?:\[\[[^\]\n]*\]\](?:,|[ \t]|and)*)+\.?[ \t]*$/gim; // "See [[another note]]." after the last sentence only points somewhere
 const BUSY = /https?:|www\.|::|\{\{|<%|\$\$|<\/?[a-z]/i; // an address, a field, a formula
 /** A passage of a note, as it stands there without its marks: the first that has some length and ends as a sentence does, or else a shorter one, or a line that has no full stop. '' if there is none. */
 export function passageIn(text) {
   const front = MARKUP[1][0], ended = [], other = [];
-  const plain = plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]
+  const plain = plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OVER, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]
     .replace(/(?<![\p{L}\p{N}_*\\])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])/gu, (_, m, words) => '*'.repeat(m.length) + words + '*'.repeat(m.length));
   for (const part of plain.split(/\n[ \t]*\n/)) {
     let words = '', wide = false; // lines broken by hand at a width are one paragraph; short ones are verse
@@ -183,10 +185,10 @@ export function passageIn(text) {
   const long = (all, n) => all.find(s => !BUSY.test(s) && count(s.replace(ASIDE, '')) >= n);
   return long(ended, 14) || long(ended, 8) || long(other.filter(s => !/[:,;–—-]$/.test(s)), 12) || '';
 }
-/** The first of some notes that has such a passage. not: what stands on the page already as a question. */
+/** The first of some notes that has such a passage. not: what stands on the page already, as a question or as what you wrote last. */
 function earlier(notes, not) {
   for (const { id, date: d, title, content } of notes) {
-    const words = id !== not && passageIn(content), path = id.startsWith('note:') && id.slice(5); if (!words) continue;
+    const words = !not.includes(id) && passageIn(content), path = id.startsWith('note:') && id.slice(5); if (!words) continue;
     if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: !title || title === longDate(d) ? '' : title };
     return { kind: 'note', id, words, href: toNote(path), name: title === d ? date(d) : title, part: d && !title.includes(d) ? date(d) : '' };
   }
@@ -249,6 +251,7 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
 const since = (s, room) => { const at = [0, ...[...s.matchAll(/\n|[;；؛]\s*(?=\S)/g)].map(m => m.index + m[0].length)].find(i => count(s.slice(i)) <= room); return at === undefined ? '' : s.slice(at); };
 /** Too long a passage ends with a sentence, if that leaves more than half of what there is room for; or else with a line or at a semicolon, at a clause, or at a word. Nothing is put in the place of the rest. */
 export function clause(s, most) {
+  if (s.length > most * 60) s = s.slice(0, most * 60); // so much is never shown, and looking through it takes long
   if (count(s) <= most * 1.3) return s;
   const whole = said(s).map(([, b]) => s.slice(0, b).trimEnd()).findLast(x => count(x) <= most * 1.3);
   if (whole && count(whole) > most / 2) return whole;
@@ -404,14 +407,14 @@ function plan(now, by = null, back = null, older = []) {
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
   let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown), question(page && page.question, shown, wrote)].filter(Boolean);
-  const come = earlier(older, things.find(t => t.kind === 'question')?.id);
+  const come = earlier(older, [things.find(t => t.kind === 'question')?.id, things.some(t => t.kind === 'writing') && noted && (noted.day || 'note:' + noted.path)]);
   if (!places.length && !things.length && !come) return null;
   const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
   // One passage you marked comes back beside what is new; on a day with nothing new as many as there is room for, and they lead.
   const marks = ((page ? page.marked : back) || []).filter(m => !m.laid).map(marked).filter(Boolean).slice(0, page ? 3 : fresh.length ? 1 : Math.max(1, FULL - things.length));
   things.push(...marks); if (!page) fresh.push(...marks.slice(0, 1));
   // With no mark, something you wrote some time ago comes back where there is room for it. On a day with nothing new it takes turns with another book of yours.
-  const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && !(come && hash(day) % 2) && shelf(null, day, shown);
+  const quiet = page ? page.shelf && shelf(page.shelf, day, shown) : !fresh.length && !(come && Math.round(Date.parse(day) / 864e5) % 2) && shelf(null, day, shown);
   if (quiet) things.push(quiet);
   if (come && (page || (!quiet && !marks.length && things.length < 3))) { things.push(come); fresh.push(come); }
   if (!things.length) things = places; // nothing else in the whole archive: it is there when you ask for the page

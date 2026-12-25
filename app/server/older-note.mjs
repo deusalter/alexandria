@@ -13,11 +13,18 @@ import { getState } from './writes.mjs';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const REST = 7 * 86_400_000; // what you wrote this week is not older
 const FEW = 12;              // words: with fewer there is nothing to read in it
-const SOME = 8;              // so many are sent: a list or a table has no sentence that could stand on the page
+const SOME = 8, SEEK = 160;  // so many are sent, out of so many that are looked into: a list or a table has no sentence that could stand on the page
 const LONG = 24_000;         // so much of a long one
 /** A page others wrote, or a form to fill in: it is not shown as something you wrote. */
 const NOT_YOURS = /^(source|url|link|author|authors)$|-plugin$/i;
 const FORMS = /(^|\/)[_ ]*templates?(\/|$)/i;
+
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
+/** How long some words are, also in a script that puts no spaces between them (as the page counts them, ui/js/morning.js). */
+const length = (s) => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * 0.4);
+const LINES = /^[ \t]*(?:>|\||#{1,6}[ \t]|\[\^|(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]).*$/gm, LINKS = /!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|https?:\S+/g;
+/** Whether there is a paragraph in it that is more than tasks, links, headings, quotations and tables. Which words stand on the page is the page's to say. */
+const tells = (text) => text.replace(/^---[ \t]*\r?\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(?=\r?\n|$)/, '').replace(LINES, '').replace(LINKS, ' ').split(/\n(?=[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])|\n[ \t]*\r?\n/).some((p) => length(p) >= 6);
 
 const lot = (s) => createHash('sha1').update(s).digest('hex');
 const dayIn = (s) => { const d = /(?:^|\D)(\d{4}-\d{2}-\d{2})(?!\d)/.exec(String(s ?? ''))?.[1]; return d && !Number.isNaN(Date.parse(d)) ? d : null; };
@@ -27,7 +34,7 @@ const json = (s) => { try { return JSON.parse(s) || {}; } catch { return {}; } }
 async function linked(archiveDir) {
   if (!(await fs.stat(notesRootDir(archiveDir)).catch(() => null))) return [];
   const { db } = await ensureNoteIndexReady(archiveDir);
-  return db.prepare(`SELECT path, stem, mtime_ms, frontmatter_json FROM files WHERE kind = 'markdown' AND words >= ${FEW}`).all().flatMap((r) => {
+  return db.prepare(`SELECT path, stem, mtime_ms, frontmatter_json FROM files WHERE kind IN ('markdown', 'text') AND (words >= ${FEW} OR size >= 90)`).all().flatMap((r) => {
     const said = json(r.frontmatter_json);
     if (FORMS.test(r.path) || Object.keys(said).some((k) => NOT_YOURS.test(k) && String(said[k] ?? '').trim())) return [];
     return [{ id: `note:${r.path}`, path: r.path, title: r.stem, date: dayIn(r.stem) || dayIn(said.date) || dayIn(said.created), at: r.mtime_ms }];
@@ -35,8 +42,8 @@ async function linked(archiveDir) {
 }
 /** Your days. Letters and what others say in them are left out. */
 const days = async (archiveDir) => ((await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories || [])
-  .filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter' && m.words >= FEW)
-  .map((m) => ({ id: m.id, title: m.title || '', date: dayIn(m.date), at: Date.parse(dayIn(m.date)), content: [].concat(m.text || []).join('\n\n') }));
+  .filter((m) => m.voice !== 'correspondent' && m.kind !== 'letter')
+  .map((m) => ({ id: m.id, title: m.title || '', date: dayIn(m.date), at: Date.parse(dayIn(m.date)), content: [].concat(m.text || []).join('\n\n') })).filter((m) => length(m.content) >= FEW);
 
 async function read(archiveDir, x) {
   let content = x.content;
@@ -63,6 +70,7 @@ export async function olderNotes(archiveDir, { day, id = null, now = Date.now() 
   if (!some.length) return [];
   const [open, privacy] = await Promise.all([readPrivacyDoc(archiveDir).then(agentAccess), buildPrivacyChecker(archiveDir)]), kept = new Set(some.filter((x) => (x.path ? !open(x.path).allowed : privacy.isExcluded({ ref: x.id }))));
   const years = (x) => x.date && x.date.slice(5) === day.slice(5) && x.date < day, rank = (x) => (kept.has(x) ? 2 : 0) + (years(x) ? 0 : 1);
-  const order = some.map((x) => [rank(x), lot(day + x.id), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, SOME).map((x) => x[2]);
-  return (await Promise.all(order.map((x) => read(archiveDir, x)))).filter(Boolean);
+  const order = some.map((x) => [rank(x), lot(day + x.id), x]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1)).slice(0, SEEK).map((x) => x[2]), got = [];
+  while (order.length && got.length < SOME) got.push(...(await Promise.all(order.splice(0, SOME).map((x) => read(archiveDir, x)))).filter((x) => x && length(x.content) >= FEW && tells(x.content)));
+  return got.slice(0, SOME);
 }

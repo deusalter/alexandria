@@ -60,6 +60,13 @@ try {
     for (const d of ['2027-04-01', '2027-04-02', '2027-04-03']) { const got = await ask(archive({ ...files, ...rules('note-folder:Own', 'h-2026-10-03') }), d); assert.equal(got[0], 'Open.md'); assert.equal(got.length, 4); }
   });
 
+  await check('words in a script without spaces are as long as others, a plain text is a note too, and tasks and links do not stand in the way', async () => {
+    const ja = '風の強い夜、灯台守は二冊目の帳面を開き、海が彼に言ったことを書いた。それは多くはなかったが、灯が冷える前に覚えてしまった。', th = 'คืนที่ลมแรงนั้นคนเฝ้าประภาคารเปิดสมุดเล่มที่สองแล้วเขียนสิ่งที่ทะเลบอกเขาไว้ในนั้น';
+    const dir = archive({ [note('Ja')]: ja, [note('Th')]: th, 'memory/notes/Plain.txt': SAID, [note('Kurz')]: '灯台', ...day('2026-10-03', ja), ...day('2026-10-04', '海') }); assert.deepEqual((await ask(dir)).sort(), ['Ja.md', 'Plain.txt', 'Th.md', 'h-2026-10-03']);
+    const tasks = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [note(`Tasks ${i}`), i % 2 ? '- [ ] ask the harbourmaster about the boat and the oil\n'.repeat(4) : '- [How lighthouses work, from the beginning](https://example.org/a)\n- [[A long name of another note about the sea]]\n'.repeat(3)])), many = archive({ ...tasks, [note('One')]: SAID, [note('Two')]: `- [ ] a task\n\n${SAID}` });
+    for (let i = 1; i < 9; i++) assert.deepEqual((await ask(many, `2027-04-0${i}`)).sort(), ['One.md', 'Two.md']);
+  });
+
   await check('the page asks for them over the wire, and a note that is gone is none', async () => {
     const dir = archive({ [note('One')]: SAID }), srv = await startServer({ archiveDir: dir, port: 0 }), get = async (q) => (await (await fetch(`http://127.0.0.1:${srv.port}/api/morning/note?${q}`, { headers: { 'X-Alexandria-Token': srv.token } })).json()).notes;
     try { assert.deepEqual((await get(`day=${DAY}`)).map((n) => n.content), [SAID]); fs.rmSync(path.join(dir, note('One'))); assert.deepEqual(await get(`day=${DAY}&id=note:One.md`), []); } finally { await srv.close(); }
