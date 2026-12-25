@@ -6,8 +6,10 @@ import {
   ensureDir,
   readJsonIfExists,
   safeResolve,
+  todayIso,
 } from '../fs-atomic.mjs';
 import { extractContentTokens } from '../connections/text-utils.mjs';
+import { chapterFilesOf } from '../manuscripts/paths.mjs';
 import { answersIn } from './answers.mjs';
 import { markUids } from '../sync/merge.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
@@ -670,49 +672,19 @@ async function loadManuscriptChapterContext(archiveDir, manuscriptId, chapterRef
   const meta = await readJsonIfExists(safeResolve(msDir, 'manuscript.json'), null).catch(() => null);
   if (!meta || typeof meta !== 'object') return null;
 
-  const chapters = Array.isArray(meta.chapters) ? meta.chapters : [];
-  let chosen = null;
-  if (chapterRef != null && String(chapterRef).trim() !== '') {
-    const raw = String(chapterRef).trim();
-    const num = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
-    chosen = chapters.find(
-      (c) =>
-        c &&
-        (c.id === raw ||
-          c.id === `${manuscriptId}/${raw.padStart(2, '0')}` ||
-          (Number.isInteger(num) && c.n === num))
-    );
+  const chapters = await chapterFilesOf(archiveDir, manuscriptId, meta);
+  const raw = String(chapterRef ?? '').trim();
+  let chosen = raw && chapters.find((c) => c.id === raw || c.id === `${manuscriptId}/${raw.padStart(2, '0')}` || (/^\d+$/.test(raw) && c.n === Number(raw)));
+  if (!chosen) {
+    const edited = (Array.isArray(meta.chapters) ? meta.chapters : []).filter((c) => c && typeof c === 'object')
+      .sort((x, y) => String(y.lastEdited || '').localeCompare(String(x.lastEdited || '')))[0];
+    chosen = (edited && chapters.find((c) => c.n === Number(edited.n))) || chapters.at(-1);
   }
-  if (!chosen && chapters.length > 0) {
-    chosen = [...chapters].sort((a, b) => String(b?.lastEdited || '').localeCompare(String(a?.lastEdited || '')))[0];
-  }
-
-  let text = '';
-  let file = chosen?.file || null;
-  if (!file && chosen && Number.isInteger(chosen.n)) {
-    const dirEntries = await safeReadDir(msDir);
-    const md = dirEntries.find((d) => {
-      if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) return false;
-      const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
-      return m && parseInt(m[1], 10) === chosen.n;
-    });
-    if (md) file = md.name;
-  }
-  if (!file && !chosen) {
-    const dirEntries = (await safeReadDir(msDir))
-      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-      .map((d) => d.name)
-      .sort(naturalSort);
-    if (dirEntries.length > 0) file = dirEntries[dirEntries.length - 1];
-  }
-  if (file) {
-    text = await fs.readFile(safeResolve(msDir, file), 'utf8').catch(() => '');
-  }
+  const text = chosen?.file ? await fs.readFile(safeResolve(msDir, chosen.file), 'utf8').catch(() => '') : '';
   if (!text.trim()) return null;
 
-  const nn = chosen && Number.isInteger(chosen.n) ? String(chosen.n).padStart(2, '0') : null;
-  const ref = chosen?.id || (nn ? `${manuscriptId}/${nn}` : manuscriptId);
-  const title = chosen?.title || meta.title || manuscriptId;
+  const ref = chosen.id || manuscriptId;
+  const title = chosen.title || meta.title || manuscriptId;
   return {
     manuscriptId,
     manuscriptTitle: meta.title || manuscriptId,
@@ -1455,7 +1427,7 @@ export async function actOnReturningMark(archiveDir, annotationId, body = {}, { 
       // Save verbatim answer as a plain-Markdown entry in Your memory (memory/yours/*.md).
       const { entry } = await createMemoryEntry(archiveDir, {
         title,
-        date: at.slice(0, 10),
+        date: todayIso(new Date(nowMs)),
         body: rawText,
         kind: 'reflection',
         links: [mark.blockId || mark.textId || mark.workId],
