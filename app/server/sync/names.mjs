@@ -516,8 +516,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    const agent = parts[2] || '';
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };

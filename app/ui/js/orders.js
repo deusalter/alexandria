@@ -109,7 +109,7 @@ const LIST = `(?:${THE}${NOUN}|memory|these|them|it|all|everything)`;
 const FIRST = `(?:the )?(?:${any('newest oldest strongest weakest highest lowest latest earliest longest shortest most_marked most_recent recent')}|(?:highest|lowest|least|most) (?:confidence|marks|certain|marked))(?: ${NOUN})?`;
 const TOP = `(?:first|last|on top|(?:up |down )?(?:at|to) the (?:top|bottom|front|end)(?: of ${THE}${NOUN})?)`;
 const BY = `(?:by ${KEY}(?: (?:added|read|acquired))?(?: and (?:then )?(?:by )?${KEY})?|alphabetical(?:ly)?|in alphabetical order|in order of ${KEY}|chronological(?:ly)?|in chronological order|${FIRST} ${TOP})`;
-const KIND = `(?:${any('contested dismissed unreviewed research readings? believes hypothes[ei]s kept')}(?: (?:ones|notes|beliefs|entries|things))?|${THE}notes)`;
+const KIND = `(?:${any('contested dismissed unreviewed kept')}(?: (?:ones|notes|beliefs|entries|things))?|${THE}notes)`;
 const LISTS = whole(
   BY, `(?:sort|order|group|arrange|list|show|show me|put|set|make|review)(?: ${LIST})?(?: again)?:? ${BY}`, `(?:sort|group|arrange) (?:${LIST} )?by (?!.*\\b(?:into|for|as|with)\\b)[^,.;:!?]{2,40}`, `(?:put|bring|move|show|show me|keep) ${FIRST} ${TOP}`, `(?:sort|rearrange|reorder)(?: ${LIST})?`, `make ${LIST}(?: order)? alphabetical`,
   `(?:show|show me|see|keep|hide|filter by|filter to|without)? ?(?:(?:only|just|all|the|everything) )+${KIND}(?: only)?`, `(?:show|hide|see|without) ${KIND}(?: only)?`, 'kept only',

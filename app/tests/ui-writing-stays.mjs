@@ -75,7 +75,6 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
 
   within('in Find, and in a form that nothing keeps until you send it', async ({ open, light, theme, ask, work, field }) => {
     const all = await ask('GET', '/api/corpus.json'), text = await ask('GET', '/api/texts/' + all.works.find((w) => w.id === work.id).anchorTexts[0]), b = (text.text || text).blocks.find((x) => x.text?.length > 40), node = { ref: b.id, start: 0, end: 20, quote: b.text.slice(0, 20) };
-    const { item } = await ask('POST', '/api/agent-memory', { agent: 'claude', claim: 'You like ferries.', sure: 0.6, kind: 'understanding', evidence: [{ ref: node.ref, quote: node.quote, for: true }] });
     const found = { id: 'd-1', date: '2026-12-01', agent: 'claude', title: 'A thought', kind: 'resonance', thesis: 'What joins them.', explanation: 'Because.', strength: 0.5, status: 'new', wrongIf: 'If not.', nodes: [node, node], motifs: [] };
     const across = async (hash, reach, sel) => {
       const p = await open(hash); if (hash === '#discovery') { await p.route(/\/api\/discoveries/, (r) => r.fulfill({ json: /settings$/.test(new URL(r.request().url()).pathname) ? { mode: 'ask', perDay: 3, agent: 'claude' } : { items: [found], nextCursor: null, total: 1 } })); await p.reload(); }
@@ -83,7 +82,7 @@ const within = (name, fn) => checks.push(() => check(name, async () => {
       await p.evaluate(() => { window.alexandria.direct([{ agent: 'claude', verb: 'theme.switch', params: { theme: 'fairsheet' }, reason: 'You asked for it.' }]); }); await p.emulateMedia({ colorScheme: 'dark' }); await waitForCondition(async () => await light(p) === 'night' && await theme(p) === 'fairsheet', 'no change'); await p.waitForTimeout(600);
       await p.keyboard.type('ry'); ok(await field(p) === 'the ferry', `${hash}: ${await field(p)}`); await p.evaluate(() => document.activeElement.blur()); await p.waitForTimeout(900); const got = await p.evaluate((s) => document.querySelector(s)?.value, sel); ok(got === 'the ferry', `${hash}, once you have left it: ${got}`); await p.context().close();
     };
-    await across('#human-memory', (p) => p.click('.nc-find'), '.nc-find'); await across('#agent-memory/claude/' + item.id, (p) => p.click('button:text-is("Not so")'), '.cm-slip textarea'); await across('#discovery', (p) => p.click('.th-acts button:text-is("Contest")'), '.th-slip textarea');
+    await across('#human-memory', (p) => p.click('.nc-find'), '.nc-find'); await across('#discovery', (p) => p.click('.th-acts button:text-is("Contest")'), '.th-slip textarea');
     await across('#human-memory/movein', (p) => p.click('.mv-where'), '.mv-where'); await across('#settings/agents', (p) => p.click('.see-find'), '.see-find');
   });
 

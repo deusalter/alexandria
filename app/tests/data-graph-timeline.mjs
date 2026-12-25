@@ -112,12 +112,11 @@ try {
     assert.equal(node('note:Made.md').day, '2025-02-01');
     assert.equal(node('note:2025-02-20.md').day, '2025-02-20');
     assert.equal(node('ms-one').day, '2025-01-05');
-    assert.equal(node('cl-u-01').day, '2025-04-20');
     assert.equal(node('s-dated').day, '2025-04-11');
   });
 
   await check('a thing without a written date has none, never the day the app fills in', () => {
-    for (const id of ['w-undated', 't-w-undated-1', 'a-undated', 'h-loose', 'note:Plain.md', 'note:Ahead.md', 'cl-u-02', 's-undated']) {
+    for (const id of ['w-undated', 't-w-undated-1', 'a-undated', 'h-loose', 'note:Plain.md', 'note:Ahead.md', 's-undated']) {
       assert.equal(node(id).day, null, `${id} has no known day`);
     }
   });
@@ -193,7 +192,7 @@ try {
     const saved = await send('PUT', '/api/manuscripts/ms-one/chapters/2', { text: 'More words, and more.\n' });
     assert.ok(saved.ok, `save: ${saved.status}`);
     const next = await (await get('/api/graph/timeline')).json();
-    assert.equal(next.nodes.find((n) => n.id === 'cl-u-01').day, '2025-04-20');
+    assert.ok(!next.nodes.some((n) => /^cl-u-/.test(n.id)), 'What an agent remembers is in no graph');
     const chapter = next.nodes.find((n) => n.type === 'scene' && n.label === node('m-one-2').label);
     assert.ok(chapter, `Expected the chapter by its name, got: ${next.nodes.filter((n) => n.type === 'scene').map((n) => `${n.id} ${n.label}`)}`);
     assert.equal(chapter.day, null);
