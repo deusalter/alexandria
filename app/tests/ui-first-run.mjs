@@ -70,7 +70,7 @@ try {
     await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash === '#library/classics'); await ten(page);
   });
   await runner.check('Add the rest goes on when you leave, and adds each once', async () => {
-    await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('6'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
+    await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('5'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
     const have = async () => (await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json()).books.filter((b) => b.workId).length;
     await waitForCondition(async () => await have() === 10, 'not all ten were added', 60000);
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 10, 'they are not on the shelf', 30000);

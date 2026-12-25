@@ -721,7 +721,7 @@ html[data-theme=tacet] .conf .cn {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Your memory & Agents' memory ---------- */
+/* ---------- Your memory ---------- */
 html[data-theme=tacet] .modes a {
   font-family: var(--f-display);
   font-style: italic;
@@ -736,13 +736,7 @@ html[data-theme=tacet] .modes a.on {
   border-bottom-color: var(--p-you);
 }
 
-
-
-
-
-
-
-/* Double-barline splitters across Your memory, Agents' memory, Discoveries */
+/* Double-barline splitters across Your memory, Discoveries */
 
 html[data-theme=tacet] .disc-list {
   border-right: 2px solid var(--ink);
@@ -750,7 +744,7 @@ html[data-theme=tacet] .disc-list {
   padding-top: 8px;
 }
 
-/* Your memory: warm/bright studio leaf pane + vermilion top rule (personal folio vs agents' apparatus) */
+/* Your memory: warm/bright studio leaf pane + vermilion top rule (personal folio) */
 
 
 /* Sticky full-width opaque group headings (no top margin per eighth-pass contract) */
@@ -839,46 +833,6 @@ html[data-theme=tacet] .hn {
 html[data-theme=tacet] .hn p.mk-you {
   color: var(--ink-you);
 }
-
-/* Agents' memory specifics — distinct orchestral-part dossier in each agent's own face, colour & articulation */
-html[data-theme=tacet] .page.memory.agents {
-  --a: var(--p-claude);
-  --at: var(--t-claude-t);
-}
-html[data-theme=tacet] .page.memory.agents[data-agent=codex] {
-  --a: var(--p-codex);
-  --at: var(--t-codex-t);
-}
-html[data-theme=tacet] .page.memory.agents[data-agent=antigravity] {
-  --a: var(--p-antigravity);
-  --at: var(--t-ag-t);
-}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /* ---------- Discoveries ---------- */
 html[data-theme=tacet] .dl-h {
@@ -1090,3 +1044,6 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+
+/* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
+html[data-theme=tacet] .nothing { --no-y: 53%; }
