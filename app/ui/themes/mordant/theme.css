@@ -177,6 +177,9 @@ html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .pa
 .m-shelf canvas { position: absolute; pointer-events: none; } .m-line, .m-paint { left: 0; top: 0; }
 .m-book { position: absolute; left: 0; top: 0; color: #F6F0E2; cursor: pointer; }
 .m-book.dark { color: #1D1814; } .m-book.bare { color: var(--ground-ink); }
+/* While a board has no colour yet, what stands on it is ink too, and it changes with the board. */
+.m-shelf :is([data-dry=""] + .m-book, .m-row > [data-dry=""] ~ .m-book) { color: var(--ground-ink); }
+.m-shelf :is([data-dry=wet] + .m-book, .m-row > [data-dry=wet] ~ .m-book) :is(.m-title, .m-author, .m-spine) { transition: color .5s ease-out; }
 /* A layer that fades as a whole would lose its paper, so only single books move or fade, and only once all are there. */
 .m-shelf.live .m-stage > .m-book, .m-shelf.live .m-paint { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .m-shelf.live .turned { animation: m-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }
 @keyframes m-turn { from { opacity: .35; } }
