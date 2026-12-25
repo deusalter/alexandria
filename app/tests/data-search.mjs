@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { parseSearchQuery, searchArchive } from '../server/search.mjs';
+import { parseSearchQuery, searchArchive, searchForgiving } from '../server/search.mjs';
+import { apart } from '../server/search-instead.mjs';
 import { inTurn } from '../server/turns.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import {
@@ -392,6 +393,33 @@ async function run() {
     });
 
     // 9. Real 10-book dev-archive search speed & accuracy (warm query)
+    await check('a letter missed, added, swapped or changed is put right from the words the books have, only when yours find hardly anything', async () => {
+      assert.deepEqual([apart('lmp', 'lamp', 1), apart('melvile', 'melville', 1), apart('qeue', 'queue', 1), apart('harpoon', 'harpon', 1), apart('brdg', 'bridge', 1), apart('brdg', 'bridge', 1, true), apart('ab', 'cd', 1)], [1, 1, 1, 1, 2, 1, 2]);
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-instead-'));
+      try {
+        await ensureArchiveLayout(dir);
+        const at = path.join(dir, 'books', 'w-pequod');
+        await atomicWriteJson(path.join(at, 'meta.json'), { id: 'w-pequod', title: 'The Pequod', short: 'Pequod', author: 'Herman Melville', year: 1851 });
+        const blocks = ['Queequeg sharpened his harpoon by the lamp on the bridge.', 'And Queequeg slept.', 'Queequeg woke.', 'A lamp hung over the bridge, and the limp flag with it.', 'Once a quibble was heard.', 'Moby Dick rose.'];
+        await atomicWriteJson(path.join(at, 'text', '001.json'), { id: 't-pequod-1', n: 1, title: 'Loomings', blocks: blocks.map((text, i) => ({ id: `t-pequod-1:${i + 1}`, n: i + 1, text })), footnotes: [] });
+        await atomicWriteJson(path.join(at, 'text', '002.json'), { id: 't-pequod-2', n: 2, title: 'Ashore', blocks: [{ id: 't-pequod-2:1', n: 1, text: 'The dike held.' }], footnotes: [] });
+        const ask = async (typed) => { const r = await searchForgiving(dir, { q: typed, typed, kind: 'passage' }); return [r.instead || null, r.total > 0]; };
+        assert.deepEqual(await ask('quequeg'), ['Queequeg', true], 'a letter missing, and written as the book writes it');
+        assert.deepEqual(await ask('Melvile'), ['Melville', true], 'an author');
+        assert.deepEqual(await ask('lmp brdg'), ['lamp bridge', true], 'two words, one of them still being typed');
+        assert.deepEqual(await ask('harpooon by the lmap '), ['harpoon by the lamp', true], 'added, and swapped');
+        assert.deepEqual(await ask('Moby Dik'), ['Moby Dick', true], 'your last word begins another, but the words together find nothing');
+        assert.deepEqual(await ask('queequeg'), [null, true], 'found as typed');
+        assert.deepEqual(await ask('quee'), [null, true], 'the beginning of a word');
+        assert.deepEqual(await ask('"quequeg"'), [null, false], 'what you set in quotes stays as it is');
+        assert.deepEqual(await ask('zzzzzz'), [null, false], 'nothing near it, so nothing');
+        assert.deepEqual(await ask('quibble'), [null, true], 'a word that is there once is not taken from you');
+        assert.equal((await searchForgiving(dir, { q: 'quequeg', kind: 'passage' })).instead, undefined, 'asked without your words as typed, nothing is put right');
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
     await check('ten-book dev archive searches accurately and quickly', async () => {
       // Ensure dev-archive index exists before measuring search latency
       await searchArchive(DEV_ARCHIVE, { q: 'whale', limit: 5 });
