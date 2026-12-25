@@ -84,6 +84,10 @@ function resolveServerToken(explicitToken) {
   return generateToken();
 }
 
+// These tell the index which files they changed (safeNotifyDataIndex in notes/store.mjs): with thousands of notes, looking
+// through all of them again after each would keep everybody waiting.
+const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
+
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/connections/while-writing') return [];
@@ -239,12 +243,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
               recordHistoryActivity(resolvedArchiveDir);
             }
           }
+          const said = isMutation && NAMES_ITS_FILES.has(parsedUrl.pathname);
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope);
+            beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -254,7 +259,6 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const said = method === 'PUT' && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
             const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
