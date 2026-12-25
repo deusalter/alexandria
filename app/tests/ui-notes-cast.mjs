@@ -11,7 +11,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-cast-ui-')), notes
 const put = (file, data) => { const at = path.join(notes, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, data); };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const WHO = ['Ada', 'Bram', 'Corrie', 'The Dog', 'Élise', 'Finch', 'Gale', 'Hask'];
-put('Characters/faces/Ada.png', PNG);
+put('Characters/Ada.png', PNG);
+put('Characters/Map.png', PNG);
 put('Characters/faces/Bram.png', 'this is no picture');
 WHO.forEach((name, i) => put(`Characters/${name}.md`, `---\nrole: ${['ferrywoman', 'smith', 'keeper of the inn'][i] || ''}\n---\n${i < 2 ? `![[${name}.png]]\n\n` : ''}Something about ${name}.\n`));
 put('Characters/Characters.md', 'How they are named.\n');
@@ -41,6 +42,7 @@ try {
     must((await page.locator('.cs-plate text').allTextContents()).join('') === 'CBÉFGHD', 'the letters: ' + await page.locator('.cs-plate text').allTextContents());
     must((await one.nth(0).innerText()).replace(/\s*\n+\s*/g, ' / ') === 'C / Corrie / keeper of the inn / Something about Corrie.', await one.nth(0).innerText());
     must(await page.locator('.fp-row', { hasText: 'Characters' }).count() === 1, 'the note about all of them is gone, or is one of them');
+    must((await page.locator('.fp-print').evaluateAll((all) => all.map((x) => x.title))).join() === 'Map.png', 'the other pictures of the folder, without those that hang above');
   });
   await runner.check('by keyboard to one of them and back, and nothing runs out of a small window', async () => {
     await one.nth(1).focus();

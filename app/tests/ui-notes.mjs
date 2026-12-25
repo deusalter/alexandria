@@ -40,6 +40,22 @@ try {
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
+  // How a note begins, with marks that only mean something in the source.
+  fs.mkdirSync(path.join(root, 'Typed'));
+  put('Typed/fold.md', '<details>\n<summary>More about the <u>harbour</u></summary>\n\nIt is old.\n');
+  put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
+  put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
+  put('Typed/year.md', 'She left in 1990. Then $a + b$ - so she said - was all.\n');
+  put('Typed/part.md', 'See [[Garden/South wall#Soil]] \\*first\\*,&nbsp;then dig.\n');
+  put('Typed/list.md', '1. Bread\n2. Salt\n');
+  put('Typed/tasks.md', 'To do:\n- [ ] Dig\n- [x] Sow\n');
+  put('Typed/plain.md', 'If a < b, use `<br>` and <3 of them.\n');
+
+  // What a vault keeps its pictures in: more of them than are drawn at once, and a file that is none.
+  fs.mkdirSync(path.join(root, 'Prints'));
+  for (let i = 0; i < 63; i++) put(`Prints/View ${i}.svg`, `<svg xmlns="http://www.w3.org/2000/svg" width="${i % 2 ? 300 : 900}" height="600"><rect width="100%" height="100%" fill="#6d8f8a"/></svg>`);
+  put('Prints/Costs.csv', 'a,b\n');
+
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
@@ -81,6 +97,32 @@ try {
     must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
+    await at('/f/Typed');
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 8);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['year', 'She left in 1990. Then $a + b$ - so she said - was all.'], ['part', 'See South wall › Soil *first*, then dig.'], ['list', 'Bread Salt'], ['tasks', 'To do: Dig Sow'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('.sheet .wl');
+  });
+
+  await runner.check('the pictures of a folder lie on its page, and Back leads to the one you opened', async () => {
+    await at('/f/Prints');
+    const prints = page.locator('a.fp-print'), come = () => page.waitForFunction(() => document.querySelector('.fp-print img')?.naturalWidth > 0);
+    await come();
+    must((await prints.count()) === 60, `${await prints.count()} at once`);
+    must((await page.locator('.fp-print img').count()) < 60, 'those out of sight are read as well');
+    must((await page.textContent('a.fp-file')) === 'Costs.csv', 'the other file is missing');
+    must((await page.locator('.fp .mbt.main').count()) === 0, 'it is taken for an empty folder');
+    await page.locator('.fp > button', { hasText: '3 more' }).click();
+    must((await prints.count()) === 63 && (await page.locator('.fp > button').count()) === 0, 'not all of them came');
+    must((await page.evaluate(() => [...document.querySelectorAll('.fp-print')].indexOf(document.activeElement))) === 60, 'the keyboard is not on the first new one');
+    const last = prints.nth(61), name = await last.getAttribute('aria-label');
+    await last.scrollIntoViewIfNeeded();
+    await last.click();
+    await open('Prints/' + name);
+    await page.goBack();
+    await come();
+    must((await prints.count()) === 63, 'after Back there are fewer');
+    await page.waitForFunction(name => { const at = document.querySelector(`.fp-print[aria-label="${name}"]`).getBoundingClientRect(); return at.top < innerHeight && at.bottom > 0; }, name);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });
@@ -240,19 +282,29 @@ try {
   });
 
   await runner.check('in every theme the words at the foot of the list stand in one line', async () => {
-    const broken = await page.evaluate(async () => {
+    const narrow = '.nts:has(.is-canvas)', stands = () => page.evaluate(async () => {
       const { themeOrder, wear } = await import('/ui/js/themes.js');
       const { theme, light } = document.documentElement.dataset, out = [];
       for (const id of themeOrder) {
         wear(id, light);
         const words = [...document.querySelectorAll('.nc-foot > *')], face = getComputedStyle(words[0]);
         await document.fonts.load(`${face.fontSize} ${face.fontFamily}`, words.map(el => el.textContent).join(''));
-        if (new Set(words.map(el => el.offsetTop)).size !== 1) out.push(id);
+        const [first, ...next] = words.map(el => { const all = document.createRange(); all.selectNodeContents(el); return all.getBoundingClientRect(); });
+        if (new Set(words.map(el => el.offsetTop)).size !== 1 || next.some((r, i) => r.left - (i ? next[i - 1] : first).right < 6)) out.push(id);
       }
       wear(theme, light);
       return out;
     });
-    must(!broken.length, `in ${broken.join(', ')} they take two lines`);
+    const broken = await stands();
+    must(!broken.length, `in ${broken.join(', ')} they take two lines, or run together`);
+    const was = decodeURIComponent(page.url().split('#human-memory')[1] || '');
+    put('Foot.canvas', '{"nodes":[],"edges":[]}');
+    await at('/n/Foot.canvas');
+    await page.waitForSelector(`${narrow} .nc-foot`);
+    const beside = await stands();
+    must(!beside.length, `beside a canvas, in ${beside.join(', ')} they take two lines, or run together`);
+    await at(was);
+    await page.waitForSelector('.nc-foot');
   });
 
   await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {

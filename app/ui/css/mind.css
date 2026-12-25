@@ -111,7 +111,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
   .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
-  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
+  .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt, .nts .fp :is(.fp-files, .fp-prints) { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
@@ -166,7 +166,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-more:hover { color: inherit; background: var(--wash-1); }
 .nc-name { width: calc(100% - var(--s-3)); border: 0; border-bottom: 2px solid var(--focus, var(--accent)); background: none; color: inherit; font: var(--t-3)/1.35 var(--f-label); padding: var(--s-2) 0; margin-bottom: var(--s-2); }
 .nc-name:focus { outline: none; }
-.nc-foot { padding: var(--s-3) 0; margin-left: calc(-1 * var(--s-3)); }
+.nc-foot { padding: var(--s-3) 0; margin-inline: calc(-1 * var(--s-3)); }
 .nc-foot .mbt, .nc-make { color: var(--ground-soft); }
 .nc-list .nc-make { margin-left: 0; padding: 0 var(--s-3); color: var(--ground-soft); }
 .nc-list a.nc-make { display: flex; width: fit-content; }
@@ -411,6 +411,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* A canvas takes the whole table: the leaf runs to the edge, and nothing stands beside it. */
 .nts:has(.is-canvas) { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr); }
 .nts:has(.is-canvas) > .nt-side { display: none; }
+.nts:has(.is-canvas) .nc-foot { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: var(--s-2); margin-inline: 0; } .nts:has(.is-canvas) .nc-foot .mbt { padding-inline: 0; font-size: var(--t-1); }
 .ns.is-canvas { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: var(--s-4) 0 0; }
 .ns.is-canvas > .ns-head { max-width: none; width: 100%; display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; padding: 0 var(--s-5); margin-bottom: var(--s-3); box-sizing: border-box; }
 .ns.is-canvas > .ns-head { flex-wrap: wrap; } .ns.is-canvas > .ns-head .ns-title { flex: 1 0 min(100%, 7em); overflow-wrap: anywhere; } .ns.is-canvas > .ns-head .nc-more { margin-top: 0; } /* where the tools have no room beside its name, they stand below it */
@@ -562,6 +563,12 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .cs-one span:not(.cs-plate) { overflow-wrap: anywhere; }
 @media (max-width: 520px) { .cs-front { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 700px) { :is(.cs-front, .cs-more) { gap: var(--s-5) var(--s-3); } .cs-front b { font-size: var(--t-4); } }
+.fp-files, .fp-prints { margin: 0 0 var(--s-5) calc(116 * var(--u)); max-width: calc(620 * var(--u)); } .fp-row ~ :is(.fp-files, .fp-prints) { margin-top: var(--s-6); }
+.fp.cs > :is(.fp-files, .fp-prints) { margin-left: 0; max-width: none; }
+.fp-file { display: block; width: fit-content; max-width: 100%; padding: var(--s-1) 0; overflow-wrap: anywhere; font: 400 var(--t-3)/1.4 var(--f-you); color: inherit; text-decoration: none; } .fp-file:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.fp-prints { --high: calc(108 * var(--u)); display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-2); } .fp-prints::after { content: ''; flex: 1000 1 0; } /* the last row is not drawn out */
+.fp-print { flex: var(--r) 1 calc(var(--r) * var(--high)); max-width: calc(var(--r) * var(--high) * 1.6); min-width: 0; aspect-ratio: var(--r); overflow: hidden; background: color-mix(in srgb, var(--ink) 5%, transparent); font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); overflow-wrap: anywhere; text-decoration: none; }
+.fp-print.lost { padding: var(--s-2); box-sizing: border-box; } .fp-print img { display: block; box-sizing: border-box; width: 100%; height: 100%; object-fit: cover; border: 1px solid var(--rule); } .fp-print:hover img { border-color: var(--ink-soft); }
 .fp > .mbt:not(.main) { margin-left: calc(116 * var(--u) - var(--s-3)); }
 
 /* ---------- moving in ---------- */
