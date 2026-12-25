@@ -86,6 +86,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 [data-status=contested] > .threads path { stroke-dasharray: 9 7; stroke-linecap: butt; stroke-width: 1.5; }
 [data-status=dismissed] > .threads path { opacity: 0; }
 
+/* The heads of both leaves are as high as the higher one: the two pages begin on one line. */
+@media (min-width: 860px) {
+  .join:not(.choosing) { grid-template-rows: auto minmax(0, 1fr); }
+  .join:not(.choosing) > :is(.leaf, .thought) { grid-row: 1 / span 2; }
+  .join:not(.choosing) > .leaf { grid-template-rows: subgrid; }
+}
+
 /* In a narrow window the thought lies between its two leaves from top to foot. */
 @media (max-width: 859px) {
   .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
@@ -732,6 +739,7 @@ body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
 .gc [data-size=longer] { overflow-wrap: anywhere; }
 .gc-head .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); margin-top: var(--s-2); }
+.gc-head .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
 .gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
 .gc-ties button { display: grid; grid-template-columns: calc(64 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
