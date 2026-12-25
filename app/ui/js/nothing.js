@@ -8,6 +8,10 @@ import { coming, currentTheme, slot } from './themes.js';
 
 const seedOf = text => [...text].reduce((s, c) => (Math.imul(s, 31) + c.charCodeAt(0)) >>> 0, 7);
 
+// Which drawing is drawn afresh by what: asked of those on the page, so that one you have left is not kept.
+const again = new WeakMap();
+on('theme', () => requestAnimationFrame(() => { for (const art of document.querySelectorAll('.no-art')) again.get(art)?.(); }));
+
 /** Draws the theme's own into el around the words in it, and again when its size, the theme or the light is another. */
 export function picture(el, title, acts, name = title.textContent) {
   const seed = seedOf(name), art = h('div', { class: 'no-art', 'aria-hidden': 'true' }); let drawn = '';
@@ -29,7 +33,7 @@ export function picture(el, title, acts, name = title.textContent) {
   };
   // The words may take another place when their letters have come.
   const watch = new ResizeObserver(draw), lettered = () => document.fonts?.ready.then(draw); watch.observe(el); if (title) watch.observe(title.parentElement); lettered();
-  const stop = on('theme', () => { if (el.isConnected) requestAnimationFrame(() => { draw(); lettered(); }); else stop(); });
+  again.set(art, () => { draw(); lettered(); });
   el.prepend(art);
 }
 
