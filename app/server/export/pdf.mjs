@@ -2148,6 +2148,9 @@ html, body {
   margin: 0;
 }
 
+/* A heading of two or three lines is shared out between them, so that one word is not left on the last. */
+h1, h2, h3 { text-wrap: balance; }
+
 /* Contents */
 .contents-opener { padding-top: ${(heightIn * 0.06).toFixed(3)}in; }
 .toc-line { display: flex; align-items: baseline; gap: 7pt; margin: 0 0 ${(fontSizePt * 0.42).toFixed(1)}pt 0; line-height: 1.3; text-align: start; }

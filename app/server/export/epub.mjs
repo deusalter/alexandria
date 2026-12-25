@@ -254,6 +254,7 @@ h1, h2, h3, h4 {
   -webkit-hyphens: none;
   break-after: avoid;
   page-break-after: avoid;
+  text-wrap: balance;
 }
 
 h1 {
