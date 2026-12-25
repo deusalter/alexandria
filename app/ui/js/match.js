@@ -1,6 +1,6 @@
 /* Words found in text. Accents, capitals and curly quotes do not count, nor the vowel signs of Arabic and Hebrew; the original
    keeps its length, so that what is found can be marked in it. "quoted words" are a phrase, whatever stands between them; the last word may still be growing. */
-const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ß': 's', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'æ': 'a', 'Æ': 'A', 'œ': 'o', 'Œ': 'O' };
+const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd' };
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, c => PLAIN[c] || (LATIN.test(c) ? c.normalize('NFD')[0] : c)).toLowerCase().replace(/ς/g, 'σ');
 /** What a word is made of, for a class in a regular expression: letters, digits, and in the scripts of India the signs that
@@ -9,6 +9,17 @@ export const WORD = '\\p{L}\\p{N}\\u0900-\\u0963\\u0966-\\u096f\\u0971-\\u0dff';
 const LETTER = new RegExp(`[${WORD}]`, 'u'), BETWEEN = new RegExp(`[^${WORD}]+`, 'u'), ENDS = new RegExp(`^[^\\p{L}\\p{N}]+|[^${WORD}]+$`, 'gu');
 // Signs over and under letters, and the stroke that lengthens a word: they stay in the text, and a term is found through them.
 const SIGN = '[\\u0300-\\u036f\\u0591-\\u05bd\\u05bf\\u05c1\\u05c2\\u05c4\\u05c5\\u05c7\\u0610-\\u061a\\u0640\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]', SIGNS = new RegExp(SIGN, 'g'), SIGNED = new RegExp(SIGN);
+
+/** Letters that are printed as one: Cæsar is found as Caesar, and the other way about. */
+const JOINED = /([æœß]|ae|oe|ss)/, ONE = /[æœß]/, OTHER = { 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', ae: 'æ', oe: 'œ', ss: 'ß' };
+const HALF = /[aos]$/, GROWN = { a: 'æ', o: 'œ', s: 'ß' }; // vertebra, on the way to vertebræ
+/** A word as a regular expression finds it, however those letters are printed. grows: it may be half typed. sign: what may
+    stand between its letters. */
+export const spelled = (w, grows, sign = '') => {
+  const as = s => [...s].map(c => c.replace(/[.*+?^${}()|[\]\\]/, '\\$&')).join(sign);
+  return w.split(JOINED).filter(Boolean).map((x, i, all) => OTHER[x] ? `(?:${as(x)}|${as(OTHER[x])})`
+    : grows && i === all.length - 1 && HALF.test(x) ? as(x.slice(0, -1)) + (x.length > 1 ? sign : '') + `(?:${x.at(-1)}|${GROWN[x.at(-1)]})` : as(x)).join(sign);
+};
 
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
@@ -25,10 +36,11 @@ export function termsOf(typed) {
 /** Where a term next stands in folded text: [from, to], or null. */
 function span(text, { s, whole }, from = 0) {
   if (SIGNED.test(text) && !CJK.test(s)) {
-    const letters = s.split(BETWEEN).map(w => [...w].join(SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
+    const letters = s.split(BETWEEN).map((w, i, all) => spelled(w, !whole && i === all.length - 1, SIGN + '*')).join(`(?:[^${WORD}]|${SIGN})+`), rx = new RegExp(`(?<![${WORD}]${SIGN}*)${letters}${SIGN}*${whole ? `(?!${SIGN}*[${WORD}])` : ''}`, 'gu');
     rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length];
   }
-  if (s.includes(' ')) { const rx = new RegExp(`(?<![${WORD}])${s.split(BETWEEN).join(`[^${WORD}]+`)}${whole ? `(?![${WORD}])` : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
+  const phrase = s.includes(' ');
+  if (phrase || ((s.search(JOINED) >= 0 || (!whole && HALF.test(s))) && (ONE.test(text) || ONE.test(s)))) { const rx = new RegExp(`(?<![${WORD}])${(phrase ? s.split(BETWEEN) : [s]).map((w, i, all) => spelled(w, !whole && i === all.length - 1)).join(`[^${WORD}]+`)}${whole ? `(?![${WORD}])` : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m && [m.index, m.index + m[0].length]; }
   const cjk = CJK.test(s);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (!cjk && i && LETTER.test(text[i - 1])) continue;
