@@ -514,8 +514,8 @@ function computeAuthorSort(author) {
   return `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
 }
 
-function markdownToBookBlocks(text) {
-  const parsed = parseMarkdown(text);
+function markdownToBookBlocks(text, name) {
+  const parsed = parseMarkdown(text, { fallbackTitle: name });
   const body = text.slice(parsed.frontMatter.endOffset || 0).replace(/\r\n?/g, '\n');
   const rawParas = body.split(/\n{2,}/);
   const blocks = [];
@@ -2563,7 +2563,7 @@ export async function importObsidianVault(
             if (file.isMarkdown) {
               decoded = decodeStrictUtf8(buf);
               if (decoded.ok) {
-                const mdRes = markdownToBookBlocks(decoded.text);
+                const mdRes = markdownToBookBlocks(decoded.text, title);
                 parsed = mdRes.parsed;
                 title = parsed.title || title;
                 if (typeof parsed.frontMatter?.data?.author === 'string' && parsed.frontMatter.data.author.trim()) {
@@ -3048,4 +3048,31 @@ export async function importObsidianVault(
       cleanupToken();
     }
   });
+}
+
+/**
+ * A link in a note to a file that moved into the Studio as a chapter: where that chapter is now, or null. Where several
+ * files have the name (an old draft beside the new one), a folder called old comes last, then the longer manuscript wins.
+ */
+export async function movedChapter(archiveDir, target) {
+  const bare = (s) => String(s || '').replace(/\\/g, '/').replace(/^\/+/, '').replace(/\.(md|markdown|txt)$/i, '').toLowerCase();
+  const want = bare(String(target || '').split('#')[0]);
+  if (!want) return null;
+  const found = [];
+  for (const vault of Object.values((await readManifest(archiveDir)).vaults)) {
+    for (const [rel, entry] of Object.entries(vault?.files || {})) {
+      if (entry?.action !== 'manuscript' || !entry.manuscriptId || !entry.chapterId) continue;
+      const at = bare(rel);
+      if (at === want || at.endsWith('/' + want)) found.push({ ...entry, old: /(^|\/)[^/]*\b(old|archived?|backups?|previous)\b[^/]*\//.test(at) });
+    }
+  }
+  const metas = new Map();
+  for (const x of found) {
+    if (!metas.has(x.manuscriptId)) metas.set(x.manuscriptId, await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', x.manuscriptId, 'manuscript.json'), null).catch(() => null));
+    const chapters = metas.get(x.manuscriptId)?.chapters || [];
+    x.length = chapters.length;
+    x.chapter = chapters.find((c) => c.id === x.chapterId);
+  }
+  const [best] = found.filter((x) => x.chapter).sort((a, b) => a.old - b.old || b.length - a.length);
+  return best ? { id: best.chapterId, title: best.chapter.title || '' } : null;
 }
