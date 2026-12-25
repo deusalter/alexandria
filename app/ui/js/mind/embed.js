@@ -26,6 +26,37 @@ on('notes:changed', again);
 on('archive:changed', again);
 on('elsewhere', ({ changes }) => (!changes || changes.some(ofNotes)) && again());
 
+/* A file that a note shows and nobody knows yet: its place is kept, and it is asked for again when files have come. */
+let due = null,
+  asking = false,
+  more = false; // others came while it was being asked
+export function awaits(el, target, from, found) {
+  el.dataset.awaits = target;
+  el.seek = sync =>
+    ask('/api/notes/resolve', { target, from: from || '', ...(sync ? { sync: 1 } : {}) })
+      .then(x => x?.resolvedPath && el.parentNode && el.replaceWith(found(x)))
+      .catch(() => {}); // its name stays
+  queueMicrotask(() => el.parentNode && el.seek()); // what was only drawn to be compared has no place
+  return el;
+}
+async function seek() {
+  more = true;
+  if (asking) return;
+  asking = true;
+  while (more) {
+    more = false;
+    const [first, ...rest] = [...document.querySelectorAll('[data-awaits]')].filter(el => el.seek);
+    await first?.seek(true); // the change is told of before the list of notes has it: this brings the list up to date for all of them
+    await Promise.all(rest.map(el => el.seek()));
+  }
+  asking = false;
+}
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ofNotes(c) && c.action !== 'removed')) return;
+  clearTimeout(due);
+  due = setTimeout(seek, 300); // many files may come at once
+});
+
 function fetchEmbeddedNote(path) {
   if (!noteCache.has(path)) {
     const p = ask('/api/notes/file', { path })
@@ -361,7 +392,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
           shown,
         );
       }
-      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, null, basePath)) }, shown);
+      return h('a', { class: 'wl new', href: '#', onclick: e => (e.preventDefault(), baseCtx.follow(target, basePath)) }, shown);
     },
     address: (href, kids) => // [near](./Near.md) is meant from the note it is written in
       /^(https?|mailto):/i.test(href) ? baseCtx.address(href, kids) : innerCtx.link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
@@ -455,13 +486,8 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       },
       parsed.alt || parsed.targetPart,
     );
-    // A picture or another file that the note's own links do not name: it was written a moment ago.
-    if (/\.\w{2,6}$/.test(parsed.filePart))
-      ask('/api/notes/resolve', { target: parsed.filePart, from: currentPath || '' }).then(
-        x => x?.resolvedPath && lost.isConnected && lost.replaceWith(renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })),
-        () => {},
-      );
-    return lost;
+    // It may have been written a moment ago, or come later.
+    return parsed.filePart ? awaits(lost, parsed.filePart, currentPath, x => renderEmbed(rawTarget, explicitAlt, { P, currentPath, resolveLocal: () => x, baseCtx, trail })) : lost;
   }
 
   // Image embed
