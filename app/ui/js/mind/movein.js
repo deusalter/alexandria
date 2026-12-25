@@ -199,6 +199,8 @@ function table(page) {
       {
         'data-key': 'to|' + f.path,
         'aria-label': `${name} goes to ${TO[to]}`,
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
       },
     );
     const n = f.path ? f : S.totals; // a choice for the vault itself goes for all of it

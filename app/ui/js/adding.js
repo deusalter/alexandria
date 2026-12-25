@@ -289,7 +289,6 @@ export function addFrom(onUrl) {
   const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
   const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
-  word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
 }
 /** Marks of yours whose words stand twice now, or nowhere, since their book was read in again. */

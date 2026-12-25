@@ -800,7 +800,13 @@ export async function canvasView(P, n, tools, before = null) {
       el.append(...(isPicture ? [body, head] : [head, body])); // under a picture its name, as under one in a book
       el.classList.toggle('is-picture', isPicture);
       if (isPicture) {
-        body.append(picture(cleanPath, { alt: stem(cleanPath), class: 'cv-img' }));
+        // Not there yet: its card keeps its name, and shows it when it comes. Just after it was taken away it can still be said to be there: that is believed once.
+        const shown = (path, again = false) => {
+          const pic = picture(path, { alt: stem(path), class: 'cv-img' });
+          pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath), again)), { once: true });
+          return pic;
+        };
+        body.append(shown(cleanPath, true));
       } else if (cleanPath && isNote(cleanPath)) {
         let shown = null,
           asked = 0;
@@ -1066,6 +1072,8 @@ export async function canvasView(P, n, tools, before = null) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This canvas',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e => {
         const items = [
           { label: 'Save a copy', act: saveCopy },

@@ -562,7 +562,7 @@ function dayMenu(row, id, weekday) {
     { label: 'Use as a template', act: copy },
   ];
   const said = row.querySelector('.db-date > span'),
-    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': said ? weekday + ', this day' : 'This day', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, said ? weekday : arrow());
   if (said) said.replaceChildren(button);
   else row.firstChild.append(button);
 }

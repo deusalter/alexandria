@@ -144,7 +144,6 @@ export function pick(name, options, chosen, choose) {
   const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
   if (again) requestAnimationFrame(() => { if (!button.isConnected || picked !== name) return; if (nowhere()) button.focus({ preventScroll: true }); if (chosen === pickedOf) picked = null; }); // once it shows what you chose, that is done
   button.addEventListener('click', open);
-  button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;
 }
 

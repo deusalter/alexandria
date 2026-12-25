@@ -277,7 +277,7 @@ export function column(P) {
                 ? null
                 : h(
                     'button',
-                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, e.currentTarget) },
+                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => folderMenu(P, e.currentTarget) },
                     arrow(),
                   ),
             )
@@ -612,10 +612,10 @@ export async function contents(P) {
     const old = P.leaf.firstElementChild;
     if (!old || !getSelection().isCollapsed) return;
     const top = old.scrollTop,
-      at = top ? spot(old, inSight(old)) : null,
-      held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
+      at = top ? spot(old, inSight(old)) : null;
     await contents(P);
     if (P.leaf.lastElementChild === old) return;
+    const held = old.contains(document.activeElement) && document.activeElement.getAttribute('href'); // asked now: "more" may have brought you to another row meanwhile
     old.remove();
     const now = P.leaf.firstElementChild;
     if (!putBack(now, at)) now.scrollTop = top;
@@ -682,20 +682,21 @@ export async function contents(P) {
       left > 0 && notes.length
         ? b(`${left.toLocaleString()} more`, async e => {
             const button = e.currentTarget,
-              had = asked;
+              had = asked,
+              stood = P.leaf.querySelectorAll('a.fp-row').length; // files that are no notes are asked for too, and have no row
             come.set(P.folder, had + 1); // it counts from now on, also for a page that is being drawn afresh
             try {
               const next = await part(had);
               if (!button.isConnected) {
                 // The page was drawn afresh meanwhile, with these on it.
-                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[had]?.focus({ preventScroll: true });
+                if (document.activeElement === document.body) P.leaf.querySelectorAll('a.fp-row')[stood]?.focus({ preventScroll: true });
                 return;
               }
               const some = rows(next);
               button.replaceWith(...some);
               some[0]?.focus();
             } catch (x) {
-              failed(x);
+              if (button.isConnected) failed(x); // else the page has them by now, or you have gone on
             }
           })
         : null,
