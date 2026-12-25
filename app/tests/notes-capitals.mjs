@@ -5,8 +5,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { closeAllArchiveIndexes } from '../server/index-db.mjs';
+import { getDraft, saveDraft } from '../server/manuscripts/draft.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
+import { createManuscript } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -56,6 +59,25 @@ try {
     assert.deepEqual([await read('oil.md'), await read('ropes/one.md')], ['Colza.\n', 'Sisal.\n']);
   });
 
+  await check('nor is a chapter of a draft gone, whose file has capitals of yours', async () => {
+    const { manuscript: { id } } = await createManuscript(dir, { title: 'Tides' }), rename = fs.rename;
+    const folder = path.join(dir, 'manuscripts', id), list = path.join(folder, 'manuscript.json');
+    const save = async (title) => saveDraft(dir, id, { base: Object.fromEntries(Object.entries((await getDraft(dir, id)).texts).map(([k, v]) => [k, v.rev])), order: [{ n: 1, title }], texts: { '01': 'High water.\n' } });
+    await save('Low');
+    const own = '01-LOW.md', { chapters: [{ file }] } = JSON.parse(await fs.readFile(list, 'utf8'));
+    await rename(path.join(folder, file), path.join(folder, own));
+    await fs.writeFile(list, (await fs.readFile(list, 'utf8')).replace(file, own));
+    fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && path.basename(to) !== own ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
+    try {
+      await save('Low!').catch((err) => assert.match(err.message, /busy/)); // elsewhere it is another file, and nothing fails
+    } finally {
+      fs.rename = rename;
+    }
+    const chapters = (await fs.readdir(folder)).filter((n) => /^01-.*\.md$/.test(n));
+    assert.equal(chapters.length, 1, String(await fs.readdir(folder)));
+    assert.equal(await fs.readFile(path.join(folder, chapters[0]), 'utf8'), 'High water.\n');
+  });
+
   if (apart) {
     await check('another note that has this name is not written over', async () => {
       await put('wick.md', 'Cotton.\n');
@@ -72,6 +94,7 @@ try {
   }
 } finally {
   closeAllNoteIndexes();
+  closeAllArchiveIndexes();
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 }
 console.log(`failed: ${failed}`);
