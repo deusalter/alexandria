@@ -15,8 +15,8 @@ const checks = [
   }),
   () => check('by mouse too, beside what you are looking at; with no name it is about where you write', async () => {
     const a = await open({ texts: ['Ines counted.\n', Array.from({ length: 70 }, (_, i) => `Basket ${i + 1} stood in the yard, and nobody asked whose it was.`).join('\n\n') + '\n\nTobit called for Ines.\n'] }), { p } = a; await p.click('.writing-page .cm-line:has-text("Basket 1 stood")'); await people(p); await p.keyboard.press('Alt+k'); await title(p, 'Tobit'); ok(await p.isHidden('.people-page'), 'closed'); await p.keyboard.press('Escape');
-    await p.evaluate(() => { AX.state.page.view.scrollDOM.scrollTop += 1500; }); await p.waitForTimeout(150); const was = await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop); await people(p); await p.click('.pl-line:has(.pl-name:text-is("Ines")) .pl-name'); await p.click('.pl-work'); await title(p, 'Ines');
-    ok(await p.evaluate(() => { const r = document.querySelector('.thr-asking').getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }), 'before your eyes'); ok(Math.abs(await p.evaluate(() => AX.state.page.view.scrollDOM.scrollTop) - was) < 60, 'the page stays where it was');
+    const top = () => p.evaluate(() => { const v = AX.state.page.view, r = v.scrollDOM.getBoundingClientRect(); return Number(/Basket (\d+)/.exec(v.state.doc.lineAt(v.posAtCoords({ x: r.left + r.width / 2, y: r.top + 200 }, false)).text + v.state.doc.lineAt(v.posAtCoords({ x: r.left + r.width / 2, y: r.top + 260 }, false)).text)?.[1]); }); await p.evaluate(() => { AX.state.page.view.scrollDOM.scrollTop += 1500; }); await p.waitForTimeout(300); const was = await top(); ok(was > 8, 'far down'); await people(p); await p.click('.pl-line:has(.pl-name:text-is("Ines")) .pl-name'); await p.click('.pl-work'); await title(p, 'Ines');
+    ok(await p.evaluate(() => { const r = document.querySelector('.thr-asking').getBoundingClientRect(); return r.top > 0 && r.bottom < innerHeight; }), 'before your eyes'); equal(await top(), was, 'the page stays where it was');
   }),
 ];
 await run(checks);
