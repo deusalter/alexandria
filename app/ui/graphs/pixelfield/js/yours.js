@@ -5,8 +5,7 @@ const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
    clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
-   lies(where, onMap): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it; onMap() is
-   where it lies among the books, and no way crosses it */
+   lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
 export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
@@ -70,7 +69,7 @@ export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
   const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
-  lies?.(() => sheet && paper(eye()), () => sheet && [sheet.x - sheet.w / 2 - PAD / laid, sheet.y - sheet.h / 2 - PAD / laid, sheet.x + sheet.w / 2 + PAD / laid, sheet.y + sheet.h / 2 + PAD / laid]);
+  lies?.(() => sheet && paper(eye()));
   const plates = new Map(); document.fonts?.load(`20px ${HAND}`).then((got) => { if (got.length && sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
     const key = text + px + colour; let c = plates.get(key); if (c) return c;
