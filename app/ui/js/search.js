@@ -115,7 +115,7 @@ async function earlier(words, signal) {
   const { found } = await api('GET', '/api/history/cut?q=' + encodeURIComponent(words), null, signal ? { signal } : {});
   return found.map(f => {
     const file = f.path.split('/').pop(), on = f.domain === 'memory' && /^\d{4}-\d\d-\d\d/.exec(file)?.[0], said = f.passages.map(p => (f.domain === 'manuscript' ? p : asRead(p)));
-    return { group: 'earlier', name: f.name || (on ? longDate(on) : stem(file)), under: joined([f.of, date(f.day)]), hash: daysHref(f.path, f.versionId), you: true, line: said[0], text: said };
+    return { group: 'earlier', name: f.name || (on ? longDate(on) : stem(file)), under: joined([f.of, date(f.day)]), hash: daysHref(f.path, f.versionId) + '&q=' + encodeURIComponent(words), you: true, line: said[0], text: said };
   });
 }
 function cancelAsking() {

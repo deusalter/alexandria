@@ -6,6 +6,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { fold, holds, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
@@ -117,15 +118,18 @@ export function mount(main, route, ctx) {
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...ofBook() ? marksOf(!here || !apart) : parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
-    if (here && apart) toWhatDiffers();
+    if (sought.length && toWhatDiffers([...text.querySelectorAll('.tw-fork'), ...text.querySelectorAll('p, li, blockquote, h1, h2, h3')].find(x => holds(fold(x.textContent), sought)))) sought = []; // what Search found, the first time
+    else if (here && apart) toWhatDiffers();
   }
-  /** The first words that differ are in sight, and where their passage begins too when both fit. */
-  function toWhatDiffers() {
-    const f = text.querySelector('.tw-fork'); if (!f) return;
+  let sought = termsOf(route.query.get('q') || '');
+  /** The first words that differ are in sight, and where their passage begins too when both fit. Or this passage. */
+  function toWhatDiffers(f = text.querySelector('.tw-fork')) {
+    if (!f) return false;
     const top = scroll.getBoundingClientRect().top, tall = scroll.clientHeight, y = r => r.top - top;
     const its = y(f.getBoundingClientRect()), words = Math.min(...[...f.querySelectorAll('mark')].map(m => y(m.getClientRects()[0] || f.getBoundingClientRect())), Infinity);
     const at = words === Infinity ? its : words;
     if (at > tall * .7) scroll.scrollTop = Math.max(its - tall * .3, at - tall * .6);
+    return true;
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {
