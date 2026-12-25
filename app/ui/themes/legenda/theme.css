@@ -931,11 +931,11 @@ html[data-theme=legenda] #toast {
 .lg-gutter-shade {
   position: fixed;
   top: 0;
-  bottom: 0;
+  bottom: calc(48 * var(--u, 1px));   /* it ends softly above the words at the foot, which begin at the very edge when something stands beside the page */
   left: 0;
   width: clamp(20px, 4vw, 78px);
-  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
-  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
+  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
+  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
   pointer-events: none;
   background: linear-gradient(90deg, rgba(36, 35, 43, .03), transparent);
 }
