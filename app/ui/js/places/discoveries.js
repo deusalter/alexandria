@@ -46,13 +46,21 @@ async function readAll() {
 }
 let saving = Promise.resolve();
 /** What stands near what you wrote or marked. True when it is something else than before. */
-let nearing = null;
-const readNear = () => (nearing ||= api('GET', '/api/discoveries/near').then(x => x.pairs, () => known.near || []).then(pairs => {
-  const keys = l => JSON.stringify(l?.map(p => p.key)),
-    other = keys(pairs) !== keys(known.near);
-  known.near = pairs;
-  return other;
-}).finally(() => (nearing = null)));
+let nearing = null; // { from, done }
+let changes = 0; // how often something was written: an answer from before the last time is asked for again
+function readNear() {
+  if (nearing?.from === changes) return nearing.done;
+  const mine = (nearing = { from: changes });
+  known.nearOld = false;
+  return (mine.done = api('GET', '/api/discoveries/near').then(x => x.pairs, () => known.near || []).then(pairs => {
+    if (nearing !== mine) return nearing ? nearing.done : false;
+    nearing = null;
+    const shown = l => JSON.stringify(l?.map(p => ({ ...p, shares: 0 }))), // their words too, and whether an agent may read them
+      other = shown(pairs) !== shown(known.near);
+    known.near = pairs;
+    return other;
+  }));
+}
 let nearAt = null; // the one that lies open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
@@ -120,6 +128,7 @@ function comeBack() {
   if (!away) return;
   away = false;
   readAgain();
+  nearChanged();
   // What is on may have been changed in Settings.
   if (known.settings) {
     const was = known.settings;
@@ -132,9 +141,14 @@ function comeBack() {
   if (known.items) readFolders().then(other => other && here() && choosing() && redraw());
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
-on('archive:changed', () => {
+function nearChanged() {
   known.nearOld = true;
-  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+  changes += 1;
+}
+on('archive:changed', () => {
+  nearChanged();
+  // What lies open is read again first, so that no words stand there that you have just taken out.
+  if (known.items) load().then(() => here() && known.near && !known.items.length && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -348,7 +362,6 @@ function draw(page, r) {
   } // it stays when it is answered
   if (known.items.length) return none(page);
   if (!known.near || known.nearOld) {
-    known.nearOld = false;
     readNear().then(other => other && page.isConnected && !asking && redraw({ waits: true }));
   }
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
@@ -816,7 +829,7 @@ function choose(page) {
     };
     lie(page, 'Discoveries', b('Look between them', between, 'main big'), [x, y].map(begins));
     page.append(foot(null));
-    if (known.items.length) onKey(['Escape'], () => go('#discovery'));
+    if (known.items.length) onKey(['Escape'], leaveBy);
     return;
   }
   // The same thing never lies there alone on both sides.
@@ -997,7 +1010,7 @@ const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothO
 /** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
     It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
 const NO = 'discoveries.no';
-const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => !p.closed);
+const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
 function question(page) {
   const s = known.settings,
     pressed = asking;

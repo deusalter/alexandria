@@ -47,10 +47,34 @@ export function wholeOf(ref) {
   return books.sort((a, b) => b.id.length - a.id.length)[0] || null;
 }
 
+/* What you wrote in a margin or in your days, whole, with its own words lifted out. It never stands under the book's name.
+   A letter somebody wrote to you is theirs. */
+function writtenPage(n, type) {
+  const x = A.get(n.ref),
+    // Of a conversation only what one of you said: the other's words are not yours.
+    all = [type === 'annotation' ? x.note || '' : [].concat(x.text || []).join('\n\n'), ...(x.turns || []).map(t => t.text)].find(t => t.includes(n.quote)) || '',
+    start = all.slice(n.start, n.end) === n.quote ? n.start : all.indexOf(n.quote),
+    work = type === 'annotation' && A.get(x.workId);
+  return {
+    name: n.title || (work ? `Your note on ${called(work)}` : called(x)),
+    chapter: '',
+    cloth: 'var(--p-you)',
+    href: hrefFor(n.ref),
+    text: start < 0 ? n.quote : all,
+    start: Math.max(0, start),
+    end: Math.max(0, start) + n.quote.length,
+    blocks: [],
+    at: -1,
+    yours: type === 'annotation' || !(n.author ? n.author !== 'You' : x.voice === 'correspondent'),
+  };
+}
+
 /* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
    When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
 function pageOf(n) {
   if (isNote(n.ref)) return { ...noteAsPage(n), href: hrefFor(n.ref) };
+  const type = A.get(n.ref) && A.typeOf(n.ref);
+  if (n.quote && (type === 'annotation' || type === 'memory')) return writtenPage(n, type);
   const [textId] = String(n.ref || '').split(':');
   const chapter = A.get(textId);
   // A chapter of your own has its paragraphs as plain text.
@@ -248,7 +272,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
   const left = leaf(d.nodes[0], 'l'),
     right = leaf(d.nodes[1], 'r');
   const title = d.title ? h('h1', { class: 'th-title' }, d.title) : null,
-    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis)) : title;
+    say = d.agent ? h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis)) : title || [below].flat()[0];
   const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
   const sure =
     d.strength == null
@@ -329,7 +353,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
       m = rect(middle);
     const shift = Math.max(all.top - m.top + 10, Math.min(level - (s.top + s.height / 2), all.bottom - m.bottom - 10));
     middle.style.transform = `translateY(${shift}px)`;
-    const b = rect(say),
+    // In a narrow window the leaves lie above and below the thought. A title nobody claims stands over both of them there.
+    const narrow = rect(left).bottom <= rect(right).top,
+      b = rect((narrow && !d.agent && [below].flat()[0]?.firstElementChild) || say),
       within = y => Math.max(b.top + 16, Math.min(y, b.bottom - 16));
     canvas.replaceChildren();
     canvas.setAttribute('width', all.width);
@@ -348,8 +374,8 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
       z = nearest(right, false),
       ya = a.top + a.height / 2,
       yz = z.top + z.height / 2;
-    if (rect(left).bottom <= b.top) {
-      // A narrow window: the leaves lie above and below the thought, and the threads go round by the margins.
+    if (narrow) {
+      // The threads go round by the margins.
       const l = rect(left);
       thread(canvas, a.right + 9, ya, b.right + 4, (b.top + b.bottom) / 2, 'l', (l.right + all.right) / 2 + 2);
       thread(canvas, z.left - 9, yz, b.left - 4, (b.top + b.bottom) / 2, 'r', (l.left + all.left) / 2 - 2);
