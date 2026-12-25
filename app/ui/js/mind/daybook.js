@@ -12,21 +12,14 @@ import { finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
+import { MONTHS, DAYS, dayOf, iso, longDate } from './dates.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
-const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-export const iso = (d = new Date()) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const dayOf = s => new Date(s.slice(0, 10) + 'T12:00:00');
-export const longDate = s => {
-  const d = dayOf(s);
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-};
+export { iso, longDate };
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
