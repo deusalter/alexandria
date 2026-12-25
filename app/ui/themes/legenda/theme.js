@@ -193,6 +193,7 @@ kit.registerTheme({
 
   slots: {
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
     shelf(el, ctx) {

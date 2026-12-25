@@ -24,7 +24,7 @@ function ink(el) {
   const m = pen.measureText(el.value || el.placeholder || el.textContent || 'x'), up = m.fontBoundingBoxAscent * z, down = m.fontBoundingBoxDescent * z, air = ((px(c.lineHeight) || up + down) - up - down) / 2;
   return { top: r.top + px(c.paddingTop) + px(c.borderTopWidth) + air + up - m.actualBoundingBoxAscent * z, bottom: r.bottom - px(c.paddingBottom) - px(c.borderBottomWidth) - air - down + Math.max(m.actualBoundingBoxDescent * z, px(c.fontSize) * .2) };
 }
-const lines = (el) => { if (!el.matches('.ask-one')) return [el, el]; const all = [...el.querySelectorAll(':is(.ask-words, blockquote, .ask-body, .ask-foot > :is(a, span, b):not(.ask-do, .ask-take))')].filter((x) => x.offsetHeight); return all.length ? [all[0], all.at(-1)] : [el, el]; };
+const lines = (el) => { if (!el.matches('.ask-one')) return [el, el]; const all = [...el.querySelectorAll(':is(.ask-words, blockquote, .ask-body, .ask-foot > :is(a, span, b, .word):not(.ask-do, .ask-take))')].filter((x) => x.offsetHeight); return all.length ? [all[0], all.at(-1)] : [el, el]; };
 /** One mark for each passage, for a theme whose thread bears marks and does not swell: n of them around the middle, or from one end on. More than there is room for stand on each other. */
 const marks = (n, long, u, from = 0) => { const step = 4.2 * u, room = Math.max(1, Math.floor(long / step) - 1), first = from || Math.max(1, Math.round((long / step - Math.min(n, room) + 1) / 2)); return Array.from({ length: n }, (_, i) => (first + i % room) * step); };
 const thick = (n) => (n ? Math.min(6.6, 1 + 1.2 * Math.pow(n, .82)) : 0), knot = (n, long, u) => (n ? [[long / 2, thick(n), Math.min(9, long / u / 5.5)]] : []), AIR = 8;
@@ -40,6 +40,7 @@ export function hang(root, { slot, coming, for: a, against: b, was = null }) {
       const r = side.getBoundingClientRect(), x = r.left + r.width / 2 - box.left, from = y0 + (i ? -dy : dy), g = shape('g'), on = [side.querySelector('h2'), ...side.querySelectorAll('.ask-one'), side.querySelector(':scope > .ask-words')].filter(Boolean); ends.push({ x, y: from }); hung.push([side, g]);
       // Measured from its own side, which begins where the box does: while it swings it is not yet where it will hang.
       let y = from, left = i ? b : a;
+      if (!on.length) cord(slot, g, { x, y, angle: 90, long: 30 * u, knots: [], seed: 11 + i * 40, u, hits: [] }); // nothing is asked yet: a bare cord
       on.forEach((it, n) => { const [first, end] = lines(it), long = ink(first).top - r.top - AIR * u - y; cord(slot, g, { x, y, angle: 90, long, knots: knot(left, long, u), seed: 11 + n + i * 40, u, hits: marks(left, long, u) }); y = ink(end).bottom - r.top + AIR * u; if (it.matches('.ask-one:not(.waits)')) left--; });
     });
     // The beam reaches a little past the cords, and is lashed to them.
@@ -65,5 +66,5 @@ export function small(a, b, { slot, coming }) {
     for (const [x, from, n] of [[l, y + lean, a], [r, y - lean, b]]) { const down = (n ? 36 : 14) * u, at = 19 * u; cord(slot, g, { x, y: from, angle: 90, long: down, knots: n ? [[at, Math.min(6.4, .8 + 1.35 * Math.pow(n, .8)), 4.6 + Math.min(n, 6) * .25]] : [], seed: x, u, hits: Array.from({ length: Math.min(n, 5) }, (_, i, k = Math.min(n, 5)) => at + (i - (k - 1) / 2) * 4.2 * u) }); }
     el.replaceChildren(g);
   };
-  el._draw = () => ready({ slot, coming }, paint); return el;
+  el._draw = () => ready({ slot, coming }, paint); new ResizeObserver(el._draw).observe(el); return el;
 }

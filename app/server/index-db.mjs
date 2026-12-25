@@ -420,7 +420,7 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
     'cover', 'binding', 'guide', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
     'sourceUrl', 'siteName', 'published', 'fetchedAt', 'addedAt',
     'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
-    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'moved',
+    'hasTextLayer', 'pageSizes', 'machineReading', 'ocr', 'ocrProgress', 'addedLater', 'moved',
   ]) {
     if (meta[key] !== undefined) extraMeta[key] = meta[key];
   }
@@ -840,6 +840,7 @@ const TOLD_OF = [
   ['template', /^templates\/.+\.md$/],
   ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
+  ['asked', /^manuscripts\/([^/]+)\/asked\/a-\d+\.json$/],
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
 /** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
@@ -2683,6 +2684,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedLinkedNoteRels = new Set();
     const touchedOthers = new Map();
     const touchedShown = new Set();
+    const touchedFolders = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
     let scanBooksMeta = false;
@@ -2766,6 +2768,7 @@ export class ArchiveIndex extends EventEmitter {
               touchedShown.add(rel);
             } else {
               scanAllLinkedNotes = true;
+              touchedFolders.add(rel);
             }
           }
         } else if (parts[1] === 'agents') {
@@ -2794,6 +2797,7 @@ export class ArchiveIndex extends EventEmitter {
       if (folder) scanAllLinkedNotes = true;
       changes.push(...news);
     }
+    for (const rel of touchedFolders) changes.push(...(await this._newsOfFolder(rel)));
     changes.push(...(await this._newsOf(touchedOthers)));
     let filesScanned = 0;
     let filesUpdated = 0;
@@ -3089,6 +3093,18 @@ export class ArchiveIndex extends EventEmitter {
     this._told.set(rel, now);
     this._foundBy.add(null); // every window redraws it
     return { news: [{ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) }] };
+  }
+
+  /** A folder that came whole, among your notes: the system tells of it alone, and of nothing in it. What is in one that has a note already is told of by itself. */
+  async _newsOfFolder(rel) {
+    const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
+    if (!st?.isDirectory()) { this._told.delete(rel); return []; }
+    const it = `folder ${st.ino}`; // another one of the same name is another
+    if (this._told.get(rel) === it) return [];
+    this._told.set(rel, it);
+    if (this.db.prepare('SELECT 1 FROM files WHERE substr(rel_path, 1, ?) = ? LIMIT 1').get(rel.length + 1, `${rel}/`)) return [];
+    this._foundBy.add(null);
+    return [{ kind: 'note-file', action: 'updated', id: '', relPath: rel.slice('memory/notes/'.length) }];
   }
 
   /** What is new of those among these files that no table holds. */

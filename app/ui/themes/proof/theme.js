@@ -142,6 +142,7 @@ kit.registerTheme({
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // A press sheet: every cover pulled in two inks, its title beside it.
     shelf(el, ctx) {

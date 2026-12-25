@@ -61,6 +61,7 @@ kit.registerTheme({
 
   slots: {
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {

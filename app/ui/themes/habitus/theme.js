@@ -469,6 +469,7 @@ kit.registerTheme({
 
   slots: {
     opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
     // Every book is an organism grown from what it is: inked as far as you have read, more spines for more notes.
