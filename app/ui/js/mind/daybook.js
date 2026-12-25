@@ -6,6 +6,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
+import { inDay } from './embed.js';
 import { keeps } from './keeping.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
@@ -31,7 +32,7 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 /* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
-const unsaved = k => k.text !== k.was;
+const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
 let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
 /** How much is written on a day of yours. */
 const length = id => {
@@ -66,7 +67,7 @@ async function send(k) {
     k.was = text;
     k.late = false;
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
-    emit('notes:changed');
+    emit('notes:changed', { words: true });
   } catch (e) {
     if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
     else again = 4000;
@@ -133,7 +134,7 @@ addEventListener('beforeunload', e => {
   let safe = true;
   for (const k of new Set(kept.values()))
     if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
-  if (fresh && !fresh.id && fresh.text.trim())
+  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) // emptied while it is on its way, it would come back
     safe =
       !fresh.making &&
       last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
@@ -142,7 +143,7 @@ addEventListener('beforeunload', e => {
   if (!safe) e.preventDefault();
 });
 
-const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));
 keeps(async () => {
   const all = () => [...new Set(kept.values())];
   for (let i = 0; i < 3 && loose(); i++) {
@@ -219,6 +220,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       from = here;
     }
   }
+  scroll.classList.toggle('is-first', writing && at.length === 1); // your first day is a page of its own
   if (!writing && !days.length)
     scroll.append(
       h(
@@ -316,26 +318,54 @@ function grouped(days, order) {
   return x => monthOf(x.date);
 }
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
-const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
+/** What it is called, unless that is its day, or what it begins with itself. */
+const titleOf = (m, text = '') => {
+  const bare = s => s.replace(/[*_=~`[\]]/g, '').trim(),
+    first = /^\s*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.exec(text);
+  return m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
+};
+/** The words of a day as you have them now. */
+export const wordsOf = m => {
+  const k = kept.get(m.id);
+  return k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
+};
+/** The day that [[2026-12-22]] or [[Daily/2026-12-22 Tuesday]] means: your days stand here, and not among the notes. */
+export function dayAt(target) {
+  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+?))?(?:\.md)?$/i.exec(target.split('#')[0].trim()) || [],
+    days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
+  if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
+  return days.find(m => m.title !== longDate(date)) || days[0] || null;
+}
+export const toDay = m => '#human-memory/' + m.id;
 /** Opens the note a day links to. */
 async function follow(target) {
-  const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null);
-  if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/'));
+  const at = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target })).catch(() => null),
+    day = dayAt(target),
+    place = target.split('#').slice(1).join('#');
+  if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/') + (place ? '?at=' + encodeURIComponent(place) : ''));
+  else if (at?.chapter) go('#studio/' + at.chapter.id);
+  else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
+/** [them](../People/Ana%20M.md) is the note [[People/Ana M]]. */
+const written = u => {
+  try {
+    u = decodeURIComponent(u);
+  } catch {} // a % that stands for itself
+  return u.replace(/^(\.\.?\/)+/, '').replace(/\.md(?=#|$)/i, '');
+};
 export const plain = {
   link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t)) }, s),
   tag: t => '#' + t,
   address: (u, kids) =>
-    /^[a-z]+:/i.test(u) ? h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids) : h('span', null, kids),
-  embed: (t, alt) => h('span', null, alt || t),
+    /^[a-z]+:/i.test(u) ? h('a', { href: u, target: '_blank', rel: 'noreferrer noopener' }, kids) : u.startsWith('#') ? h('span', null, kids) : plain.link(written(u), kids),
+  embed: (t, alt) => inDay(t, alt, plain.link),
   tick() {},
 };
 
 /** Your own words on a day: a page until you press it, then the same page under your hands. */
 function yours(P, m) {
-  const k = kept.get(m.id),
-    text = k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
+  const text = wordsOf(m);
   const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': 'Your words, ' + longDate(m.date || iso()) });
   still.append(
     ...blocksOf(text).map(b => {
@@ -346,6 +376,8 @@ function yours(P, m) {
   );
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
+  let now = null; // the same day under your hands
+  const boxes = el => [...el.querySelectorAll('.md-box')];
   const open = async (at, box = -1) => {
     let k;
     try {
@@ -354,19 +386,31 @@ function yours(P, m) {
       toast(e.message);
       return;
     }
+    if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected) return;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(m.id, t) });
     P.stop.push(() => {
       s.close();
       s.destroy();
     });
-    still.replaceWith(s.el);
-    if (box >= 0) {
-      const it = s.el.querySelectorAll('.md-box')[box];
-      it?.focus({ preventScroll: true });
-      return it?.click();
-    }
+    const kids = [...still.children],
+      pressed = at ? kids.findLastIndex(x => (at.target === still ? x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      top = kids[pressed]?.getBoundingClientRect().top;
+    // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
+    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
+      same = s => s.replace(/\s+/g, ' ').trim(),
+      had = same(k.text) === same(text) ? drawn(still) : [];
+    drawn(s.el).forEach((el, i, all) => {
+      if (had.length !== all.length) return;
+      if (el.parentNode === s.el) Object.assign(had[i], { reads: el.reads }).dataset.i = el.dataset.i;
+      el.replaceWith(had[i]);
+    });
+    const keyboard = boxes(still).indexOf(document.activeElement);
+    still.replaceWith((now = s.el));
+    boxes(now)[keyboard]?.focus({ preventScroll: true });
+    if (box >= 0) return boxes(now)[box]?.click();
     if (!at) return s.el.lastChild.click();
+    if (s.el.children[pressed]) P.leaf.querySelector('.db').scrollTop += s.el.children[pressed].getBoundingClientRect().top - top;
     let under = document.elementFromPoint(at.clientX, at.clientY);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
     (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
@@ -380,7 +424,7 @@ function yours(P, m) {
       const box = e.target.closest('.md-box');
       if (!box) return;
       e.stopPropagation();
-      open(null, [...still.querySelectorAll('.md-box')].indexOf(box));
+      open(null, boxes(still).indexOf(box));
     },
     true,
   );
@@ -392,7 +436,7 @@ function yours(P, m) {
     e.preventDefault();
     open();
   });
-  return h('div', { class: 'db-text' }, titleOf(m), still);
+  return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }
 /** A letter you were sent, or a conversation: whoever said it is named, and nothing in it can be written over. */
 function theirs(m) {

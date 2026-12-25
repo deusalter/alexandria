@@ -23,7 +23,7 @@ const BOOKS = [ // title, author, year, series, its place, format
   ['Tide Bell', 'Clara Fenwick', 1896, 'Tide Tables', 2, 'EPUB'],
   ['Salt Notes', 'Owen Marsh', 1901, '', 1, 'EPUB'],
   ['The Northern Soundings', 'Clara Fenwick', 1894, '', 1, 'EPUB'],
-  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'MOBI'],
+  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'LIT'],
   ['Lost Pages', 'Nora Hale', 1911, '', 1, 'GONE'],
 ];
 const MANY = Array.from({ length: 24 }, (_, i) => [`Logbook ${i + 1}`, 'Ruth Lind', 1920 + i, 'Logbooks', i + 1, 'EPUB']);
@@ -32,7 +32,7 @@ const long = Array.from({ length: 24 }, (_, c) => ({ title: `Chapter ${c + 1}`, 
 function makeLibrary(library, books) {
   fs.mkdirSync(library, { recursive: true });
   const db = new DatabaseSync(path.join(library, 'metadata.db'));
-  db.exec(`CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL DEFAULT 1.0, author_sort TEXT, isbn TEXT DEFAULT '', path TEXT, has_cover BOOL DEFAULT 0);
+  db.exec(`CREATE TABLE annotations (id INTEGER PRIMARY KEY, book INTEGER, annot_type TEXT, annot_data TEXT); CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL DEFAULT 1.0, author_sort TEXT, isbn TEXT DEFAULT '', path TEXT, has_cover BOOL DEFAULT 0);
     CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
     CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
     CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
@@ -97,7 +97,7 @@ try {
     must(await word('Read').count() === 1, 'The one that is here cannot be opened');
     await choose('Which books', 'Cannot be read'); await until(() => document.querySelectorAll('.shelf [role=option]').length === 2);
     const why = {}; for (let i = 0; i < 2; i++) { why[await page.locator('.lib-title').textContent()] = await page.locator('.lib-of').textContent(); await page.keyboard.press('ArrowRight'); }
-    must(why['Old Reader Book'] === 'Only in MOBI, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
+    must(why['Old Reader Book'] === 'Only in LIT, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
     must((await shelf()).every(b => b[1]), 'They look like books that will come');
   });
 
@@ -106,6 +106,7 @@ try {
       await open(theme); await lookInside(library); await main('Bring in 3 books');
       await page.keyboard.press('End'); await page.keyboard.press('Space'); await main('Bring in 2 books');
       const said = await page.locator('.shelf [aria-selected=true]').first().getAttribute('aria-description'); must(/^left out/.test(said), `${theme} says of it: ${said}`);
+      await page.keyboard.press('Space'); await main('Bring in 3 books'); await page.keyboard.press('Space'); await main('Bring in 2 books'); // at once: it is no typing
       await word('Bring it in').click(); await main('Bring in 3 books');
       await choose('Order', 'by series'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
       await word('Leave out the series').click(); await main('Bring in 1 book');
@@ -155,6 +156,21 @@ try {
     const [light, salt] = [real('harbour'), real('salt')];
     must(colours[1] && colours[1] === light.spineColor, `From its cover: ${colours[1]}, and here it is ${light.spineColor}`);
     must(!colours[3] && told.find(b => b.id === 3).spineColor === salt.spineColor, `Without a cover: ${told.find(b => b.id === 3).spineColor}, and here it is ${salt.spineColor}`);
+  });
+
+  await runner.check('what you marked in Calibre since comes for a book that is here already', async () => {
+    const db = new DatabaseSync(path.join(library, 'metadata.db')), mark = (id, text) => db.prepare("INSERT INTO annotations (book, annot_type, annot_data) VALUES (?, 'highlight', ?)").run(id, JSON.stringify({ type: 'highlight', uuid: 'u' + id, highlighted_text: text, timestamp: '2024-03-05T21:14:09.000Z' }));
+    mark(1, 'there is no other like it'); db.close();
+    await open(); await lookInside(library); await main('Bring in 1 book and 1 highlight');
+    await page.getByRole('button', { name: 'None' }).click(); await main('Bring in 1 highlight');
+    await choose('Which books', 'Here already'); await page.locator('.shelf').focus(); await page.keyboard.press('Home');
+    for (let i = 0; i < 3 && !/^Harbour Light/.test(await page.locator('.lib-title').textContent()); i++) await page.keyboard.press('ArrowRight');
+    must(/ · 1 new highlight$/.test(await page.locator('.lib-of').textContent()), 'Of the book it says: ' + await page.locator('.lib-of').textContent());
+    await page.locator('.lib-go .primary').click(); await until(() => location.hash === '#library');
+    const notes = path.join(srv.archiveDir, 'notes'), all = () => (fs.existsSync(notes) ? fs.readdirSync(notes) : []).map(n => fs.readFileSync(path.join(notes, n), 'utf8')).join('');
+    await comes(() => all().includes('there is no other like it'));
+    must(!here().some(id => id.includes('tide')), 'The book that was left out came');
+    await open(); await lookInside(library); await main('Bring in 1 book');
   });
 
   await runner.check('many say how many are left, and go on when the app was closed half way', async () => {

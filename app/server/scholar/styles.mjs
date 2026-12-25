@@ -1,3 +1,4 @@
+import { wrote } from '../writers.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -216,6 +217,7 @@ async function trashStyleFile(archiveDir, filePath, styleId) {
   const dest = safeResolve(trashDir, `${stamp}-${suffix}-${styleId}.csl`);
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(filePath);
       await fs.rename(filePath, dest);
       return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
     } catch (err) {

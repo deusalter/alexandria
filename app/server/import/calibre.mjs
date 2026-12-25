@@ -23,12 +23,17 @@ import {
   computeAuthorSort,
   setWorkCover,
 } from './works.mjs';
+import { countNewHighlights } from './highlights.mjs';
 import { getImportQueue } from './queue.mjs';
 
 // Format priority (best readable format first)
 const FORMAT_PRIORITY = [
   'EPUB',
   'KEPUB',
+  'AZW3',
+  'MOBI',
+  'AZW',
+  'PRC',
   'PDF',
   'DOCX',
   'HTML',
@@ -500,6 +505,20 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
       }
     }
 
+    // What was marked in Calibre's own viewer. Of the marks made in a browser, only those of nobody in particular: the
+    // others belong to people with a name of their own on that server.
+    const marksByBook = new Map();
+    if (tables.has('annotations')) {
+      const has = colsOf('annotations');
+      const rows = db.prepare(`SELECT book, annot_data FROM annotations WHERE annot_type = 'highlight'${has.has('user_type') && has.has('user') ? " AND (user_type = 'local' OR user = '*')" : ''} ORDER BY id ASC`).all();
+      for (const r of rows) {
+        try {
+          const mark = JSON.parse(String(r.annot_data));
+          if (typeof mark?.highlighted_text === 'string' && mark.highlighted_text.trim() && !mark.removed) marksByBook.set(Number(r.book), [...(marksByBook.get(Number(r.book)) || []), mark]);
+        } catch { /* one that cannot be read */ }
+      }
+    }
+
     return bookRows.map((row) => {
       const id = Number(row.id);
       const authorList = authorsByBook.get(id) || [];
@@ -534,6 +553,7 @@ async function readCalibreMetadataFromCopy(dbPath, folderHint = '') {
         relPath: String(row.path || '').trim(),
         hasCoverFlag: Boolean(row.has_cover),
         formats: formatsByBook.get(id) || [],
+        marks: marksByBook.get(id) || [],
       };
     });
   } catch (err) {
@@ -859,6 +879,12 @@ async function locateBookFiles(folder, b) {
   return { readable, coverPath, chosenFormat: null, chosenFile: null };
 }
 
+/** What was marked in Calibre's viewer in these books, as one file of highlights. */
+const marksOf = (books) => ({
+  filename: 'Highlights from Calibre.json',
+  buffer: Buffer.from(JSON.stringify({ version: 1, type: 'calibre_annotation_collection', annotations: books.flatMap((b) => b._marks.map((annotation) => ({ title: b.title, authors: b.authors, annotation }))) })),
+});
+
 async function inspectCalibreLibrary(archiveDir, rawFolder) {
   const { folder, dbPath } = await validateCalibreLibraryPath(archiveDir, rawFolder);
   const rawBooks = await readCalibreMetadataFromCopy(dbPath, folder);
@@ -935,6 +961,8 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       doi: b.doi,
       tags: b.tags,
       description: b.description,
+      highlights: b.marks.length,
+      _marks: b.marks,
       cover: Boolean(coverPath),
       hasCover: Boolean(coverPath),
       ...clothOf(b.title),
@@ -951,6 +979,10 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
       _others: readable.slice(readable.findIndex((f) => f.format === chosenFormat) + 1).map(({ format, name }) => ({ format, name })),
     });
   }
+
+  const read = books.filter((b) => b.state === 'here' && b._marks.length);
+  const fresh = read.length ? await countNewHighlights(archiveDir, read.map((b) => marksOf([b]))) : [];
+  for (const [i, b] of read.entries()) b.newHighlights = fresh[i];
 
   // Populate bounded cover cache so GET /api/import/calibre/cover is instant during dry-run preview
   try {
@@ -987,7 +1019,7 @@ async function inspectCalibreLibrary(archiveDir, rawFolder) {
 }
 
 function toPublicDryRunBook(b) {
-  const { _filePath, _importFilename, _coverPath, _relPath, _others, ...pub } = b;
+  const { _filePath, _importFilename, _coverPath, _relPath, _others, _marks, ...pub } = b;
   return pub;
 }
 
@@ -1019,10 +1051,13 @@ export async function runCalibreImport(
 
   const queue = getImportQueue(archiveDir);
   const entries = [];
+  const marked = [];
   let skipped = 0;
 
   for (const b of plan.books) {
     if (selectedIds && !selectedIds.has(b.id)) continue;
+    // Also those of a book that is here already: you may have read on in Calibre since.
+    if (b._filePath && b._marks.length) marked.push(b);
     if (!b._filePath || b.state === 'unsupported' || b.state === 'missing' || b.state === 'coming') {
       skipped++;
       continue;
@@ -1060,10 +1095,16 @@ export async function runCalibreImport(
   }
 
   const items = await queue.enqueueCalibreEntries(entries);
+  // After the books, so that they find them there. One whose book still waits for its disk waits for the book.
+  if (marked.length) {
+    const { buffer, filename } = marksOf(marked);
+    items.push(await queue.enqueueBuffer(buffer, filename));
+  }
   return {
     folder: plan.folder,
     libraryName: plan.libraryName,
-    enqueued: items.length,
+    enqueued: entries.length,
+    highlights: marked.reduce((n, b) => n + b._marks.length, 0),
     skipped,
     items,
   };
@@ -1171,10 +1212,10 @@ export async function applyCalibreMetadata(archiveDir, workId, calibreMeta, { pr
       }
     }
     // A tag that came from Calibre before and is no longer here was taken away by you, and stays away.
-    if (Array.isArray(calibreMeta.tags) && calibreMeta.tags.length > 0) {
+    if (Array.isArray(calibreMeta.tags)) {
       const cameBefore = Array.isArray(next.calibreTags) ? next.calibreTags : next.calibreKey ? calibreMeta.tags : [];
       const fresh = preserveExisting ? calibreMeta.tags.filter((t) => !cameBefore.includes(t)) : calibreMeta.tags;
-      next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
+      if (fresh.length) next.tags = [...new Set([...(Array.isArray(next.tags) ? next.tags : []), ...fresh])];
       next.calibreTags = [...new Set([...cameBefore, ...calibreMeta.tags])];
     }
     if (calibreMeta.description && !next.description) {

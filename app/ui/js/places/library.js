@@ -9,6 +9,7 @@ import { count, pick } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
+import { leaveShelf } from '../shelf-plan.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -112,6 +113,11 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   const { groups } = ctx;
   const index = h('nav', { class: 'lib-index', 'aria-label': 'Go to', hidden: true });
   page.append(index);
+  index.addEventListener('wheel', e => { // it stands beside the shelf, not in it: the wheel means the shelf
+    if (!e.deltaY || e.ctrlKey) return;
+    shelf.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY }));
+    shelf.scrollBy(0, e.deltaY);
+  }, { passive: true });
   const groupAt = id => groups.findIndex(g => g.ids.includes(id));
   const jump = i => { ctx.first = true; ctx.select(groups[(i + groups.length) % groups.length].ids[0]); ctx.first = false; };
   function showIndex(on) {
@@ -120,6 +126,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
     Object.assign(index.style, { top: shelf.offsetTop + 'px', height: ctx.room().case + 'px' });
     const every = Math.ceil(groups.length * 19 * U() / index.clientHeight); // as many as there is room to read
     index.replaceChildren(...groups.map((g, i) => [g, i]).filter(([, i]) => i % every === 0).map(([g, i]) => h('button', { type: 'button', tabindex: '-1', 'data-from': i, onclick: () => jump(i) }, g.name)));
+    for (const b of index.children) if (b.scrollWidth > b.clientWidth) b.title = b.textContent; // cut short: the whole name
     markIndex();
     return index.offsetWidth;
   }
@@ -140,7 +147,7 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   hold();
 
   // One Tab stop for the shelf, however many books a theme draws: arrows choose, Enter opens.
-  const order = groups.flatMap(g => g.ids);
+  const order = stood = groups.flatMap(g => g.ids);
   const said = shelfSaid(shelf, label, () => ({ id: ctx.selected, ids: order, more: more(ctx.all.find(w => w.id === ctx.selected)) }));
   const step = by => ctx.select(order[(order.indexOf(ctx.selected) + by + order.length) % order.length]);
   const across = by => { const id = shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
@@ -153,8 +160,11 @@ function shelve(page, shelf, app, ctx, held, label, more) {
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
-  return { hold, draw, told: said.told, leave: said.stop };
+  return { hold, draw, told: said.told, leave: () => { leaveShelf(shelf); said.stop(); } };
 }
+let stood = [], laid = ''; // the books as they stand on the shelf, or stood when you left it, and what they were chosen and ordered by
+/** The one that stands after this one, or before it when it is the last. */
+export const nextTo = id => { const at = stood.indexOf(id); return at < 0 ? null : stood[at + 1] || stood[at - 1] || null; };
 
 /** A page that is seldom opened: its script comes when it is. */
 function later(page, load) {
@@ -212,6 +222,7 @@ export function mount(main, r, app) {
   page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
+  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; }
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },

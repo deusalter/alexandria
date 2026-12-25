@@ -928,6 +928,24 @@ async function run() {
       closeArchiveIndex(b3Archive);
     });
 
+    await check('a text file brought in as a book has the moment it came, and one from before that has only its day', async () => {
+      const dir = path.join(tmpRoot, 'moment-archive'), from = path.join(tmpRoot, 'moment-vault'), folders = [{ path: 'Sources', action: 'sources' }];
+      await fsp.mkdir(dir, { recursive: true });
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nFirst words.\n');
+      const bring = () => importObsidianVault(dir, { vaultPath: from, folders });
+      const file = path.join(dir, 'books', (await bring()).sources[0].id, 'meta.json'), read = async () => JSON.parse(await fsp.readFile(file, 'utf8'));
+      const first = (await read()).addedAt;
+      assert.ok(Math.abs(Date.now() - Date.parse(first)) < 60000, `The moment it came is not kept: ${first}`);
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nOther words.\n');
+      assert.equal((await bring()).updated, 1);
+      assert.equal((await read()).addedAt, first, 'a file that changed has a new place in the order they came');
+      const { addedAt, ...older } = await read();
+      await fsp.writeFile(file, JSON.stringify(older), 'utf8');
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nWords once more.\n');
+      assert.equal((await bring()).updated, 1);
+      assert.equal((await read()).addedAt, undefined, 'a book from before is given a moment that nobody knows');
+    });
+
     await check('regression B5-B6 + Later #2: crash mid-import stays private & avoids duplicates, manual subfolder exclusion survives re-import, root notes keep pre-existing privacy', async () => {
       // B6 + Later #2: manual subfolder exclusion preserved, pre-existing root note unaffected
       const pArchive = path.join(tmpRoot, 'b6-archive');
