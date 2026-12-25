@@ -388,7 +388,7 @@ const OTHERWISE = {
   planet: { land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' } },
 };
 /** The same where the ground is light: the things it says nothing about are dark there. */
-export const ON_LIGHT = {
+const ON_LIGHT = {
   pixelfield: { ...OTHERWISE.pixelfield, thing: { colour: '#2a2218' } },
   celestial: { ...OTHERWISE.celestial, star: { colour: '#2a2218' } },
   murmuration: { ...OTHERWISE.murmuration, bird: { colour: '#2a2218' } },
@@ -616,13 +616,32 @@ export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   };
   return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
 }
-/* What a thing is drawn by, what lies around it, and what is true there where things lie, from few of them to many. */
+/* What a thing is drawn by, what lies around it, and what is true at a place where things lie, from few of them (0) to many (1),
+   as it was seen in archives small and large.
+   x and y go from -1 to 1 and are spread evenly over the picture, or over the round part of it: so wide, from the pole or
+   the middle of the globe so many radians down to its edge. */
+const round = (x, y, wide, down) => {
+  const r = Math.sqrt((x + 1) / 2),
+    [c, s] = [Math.cos(Math.PI * y), Math.sin(Math.PI * y)];
+  return { x: wide * r * c, y: wide * r * s, edge: r, gx: Math.sin(r * down) * c, gy: Math.sin(r * down) * s, gz: Math.cos(r * down) };
+};
+/* Anywhere on the globe: it is turned, and what is behind now comes to the front. */
+const turned = (x, y) => {
+  const r = Math.sqrt(1 - x * x),
+    [c, s] = [Math.cos(Math.PI * y), Math.sin(Math.PI * y)];
+  return { x: 0.8 * r * c, y: 0.8 * r * s, gx: r * c, gy: r * s, gz: x };
+};
 const AROUND = {
-  celestial: ['star', 'sky', full => ({ starry: full, outside: 0, gz: 0.5 })],
-  cloisonne: ['pane', 'lead', () => ({ strong: 0.5 })],
-  murmuration: ['bird', 'sky', full => ({ near: full, water: 0, hills: 0 })],
-  pixelfield: ['thing', 'plate', full => ({ land: full, shore: 0, printed: 1 })],
-  planet: ['land', 'sea', () => ({ coast: 1, depth: 0 })],
+  celestial: ['star', 'sky', (x, y, full) => ({ ...round(x, y, 0.88, 2.06), starry: 0.05 + 0.45 * full, outside: 0 })],
+  cloisonne: ['pane', 'lead', (x, y) => ({ x: x * 1.4, y: y * 0.9, strong: 0.5 })],
+  // above the water, which begins at -0.72
+  murmuration: [
+    'bird',
+    'sky',
+    (x, y, full) => ({ x: x * 1.4, y: 0.15 + y * 0.7, high: (0.87 + y * 0.7) / 1.72, near: 0.2 + 0.8 * full, water: 0, hills: 0 }),
+  ],
+  pixelfield: ['thing', 'plate', (x, y, full) => ({ x: x * 1.4, y: y * 0.9, wx: x, wy: y, land: 0.2 + 0.8 * full, shore: 0, printed: 1 })],
+  planet: ['land', 'sea', (x, y) => ({ ...turned(x, y), coast: 1, depth: 0 })],
 };
 /** What a light looks like on a screen, as f_knee has it. */
 const onScreen = c => {
@@ -632,6 +651,67 @@ const onScreen = c => {
     white = 0.35 * Math.min(1, Math.max(0, (m - 1) / 2));
   return c.map(v => ((v * to) / m) * (1 - white) + to * white);
 };
+const PLACES = 24;
+const apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
+  LOST = 0.05,
+  FOUND = 0.2; // what the app chooses itself has to be seen well
+/** The places a graph is asked about: what is true there, and what a thing with these truths and the ground look like. */
+function around(graph, parts) {
+  const [name, ground, there] = AROUND[graph],
+    // what a part knows of a place, where nothing better is known: the middle of it
+    middle = part =>
+      Object.fromEntries(Object.entries(PARTS[graph][part].knows).map(([k, [, , hi = 1, lo = 0]]) => [k, lo === 0 && hi === 1 ? 0.5 : 0])),
+    here = { ...middle(name), follows: 0, crosses: 0, landed: 0, heart: 1, coast: 0, border: 0 },
+    under = middle(ground),
+    when = moments({ uses: new Set([name, ground, 'behind', 'ties'].flatMap(p => [...(parts[p]?.uses || [])])) }),
+    // what a part gives there, with the light of its own; plain: its colour where it gives none
+    lit = (part, truth, plain) => {
+      const light = 1 + (part?.value('light', truth) ?? 0);
+      return (part?.value('colour', truth) || plain).map(v => v * light);
+    },
+    // so many places, and at each what may differ from one moment and one square pixel to the next: the first moment is the still one
+    pixels = graph === 'pixelfield' ? 3 : 1,
+    places = spots(PLACES, 1).map(([x, y], k) =>
+      when.map(time =>
+        Array.from({ length: pixels }, (_, p) => {
+          const at = { ...there(x, y, k / (PLACES - 1)), time, dither: ((k * pixels + p) * 0.618) % 1 },
+            strong = parts.behind?.value('light', at) ?? 1;
+          const through = parts.behind ? (parts.behind.value('colour', at) || toLight([0.9, 0, 0])).map(v => v * strong) : [1, 1, 1];
+          return { at, through, grounds: new Map() };
+        }),
+      ),
+    );
+  return {
+    name,
+    ground,
+    when,
+    places,
+    thing: ({ at, through }, truth) => fromLight(onScreen(lit(parts[name], { ...here, ...truth, ...at }).map((v, k) => v * through[k]))),
+    under(place, group) {
+      const { grounds, at } = place;
+      if (!grounds.has(group?.group))
+        grounds.set(group?.group, fromLight(onScreen(lit(parts[ground], { ...under, ...group, ...at }, [0.006, 0.006, 0.007])))); // the lead as it is
+      return grounds.get(group?.group);
+    },
+  };
+}
+/* Whether the app chooses the colour of the things: they have none in it, and may be light or dark. */
+const chosen = (graph, made) => !!ON_LIGHT[graph] && !compose(made).parts[AROUND[graph][0]]?.gives.includes('colour');
+/** A composition as its graph wears it. Things it gives no colour are light or dark, whichever is seen in more of the
+    places where things lie. */
+export function wornAs(graph, made) {
+  const light = composeFor(graph, made);
+  if (!chosen(graph, made)) return light;
+  const dark = composeFor(graph, made, ON_LIGHT[graph]),
+    missed = ({ parts }) => {
+      const { places, thing, under } = around(graph, parts);
+      return places.flat(2).reduce((sum, place) => {
+        const far = apart(thing(place), under(place));
+        return sum + (far < FOUND ? 10 : 0) - far;
+      }, 0);
+    };
+  return missed(dark) < missed(light) ? dark : light;
+}
 const WHOSE = [
   ['book', 'from a book'],
   ['yours', 'the person wrote'],
@@ -639,76 +719,60 @@ const WHOSE = [
 ];
 /** A picture may make things and ties faint or small and may not hide them. What nobody would find in it, in words for
     the agent that made it, or nothing: a thing or a tie so nearly of the colour of what lies around it, most of the time
-    or while it stands still. Asked of what is from a book, the person's and an agent's by themselves, however few they
-    are. truths: facts() of the graph with these nodes. */
+    or while it stands still, in more than an eighth of the picture. Asked of what is from a book, the person's and an
+    agent's by themselves, however few they are. truths: facts() of the graph with these nodes. */
 export function hidden(made, truths, nodes) {
-  const { parts } = composeFor(made.graph, made),
-    [name, around, there] = AROUND[made.graph],
+  const { parts } = wornAs(made.graph, made),
+    { name, ground, when, places, thing, under } = around(made.graph, parts),
     groups = made.graph === 'planet', // where the land of a group is what stands for its things
-    of = groups ? truths.groups.of : truths.of,
-    n = groups ? truths.groups.many.length : nodes.length,
-    // what a part knows of a place, where nothing better is known: the middle of it
-    middle = part =>
-      Object.fromEntries(
-        Object.entries(PARTS[made.graph][part].knows).map(([k, [, , hi = 1, lo = 0]]) => [k, lo === 0 && hi === 1 ? 0.5 : 0]),
-      ),
-    here = { ...middle(name), follows: 0, crosses: 0, landed: 0, heart: 1, coast: 0, border: 0 },
-    behind = middle(around),
-    when = moments({ uses: new Set([name, around, 'behind', 'ties'].flatMap(p => [...(parts[p]?.uses || [])])) }),
-    // what a part gives there, with the light of its own; plain: its colour where it gives none
-    lit = (part, truth, plain) => {
-      const light = 1 + (part?.value('light', truth) ?? 0);
-      return (part?.value('colour', truth) || plain).map(v => v * light);
+    none = !nodes.length, // of an archive without books one is asked about that may come
+    of = none ? () => ({ book: 1 }) : groups ? truths.groups.of : truths.of,
+    n = none ? 1 : groups ? truths.groups.many.length : nodes.length,
+    least = chosen(made.graph, made) ? FOUND : LOST,
+    mostly = (far, least) => far.sort((a, b) => a - b)[far.length >> 1] < least,
+    // the places where it is lost, when they are more than so many of them: while it stands still, or most of the time
+    never = (far, least = LOST, share = 1 / 8) => {
+      const all = places.map(at => [at, at.map(pixels => pixels.map(far))]),
+        many = lost => {
+          const at = all.filter(([, seen]) => lost(seen)).map(([[[{ at }]]]) => at);
+          return at.length > PLACES * share && at;
+        };
+      return many(seen => mostly([...seen[0]], least)) || (when.length > 1 && many(seen => mostly(seen.flat(), least)));
     },
-    places = when.map(time =>
-      spots(7, 1).map(([x, y], k) => {
-        const at = { x, y, time, wx: x, wy: y, high: (y + 1) / 2, edge: Math.hypot(x, y), dither: (k * 0.618) % 1 },
-          strong = parts.behind?.value('light', at) ?? 1;
-        const through = parts.behind ? (parts.behind.value('colour', at) || toLight([0.9, 0, 0])).map(v => v * strong) : [1, 1, 1];
-        return { at, through, lies: there(0.4 + 0.1 * k) };
-      }),
-    ),
-    ground = ({ at, lies }, group) =>
-      fromLight(onScreen(lit(parts[around], { ...behind, ...(group ?? {}), ...lies, ...at }, [0.006, 0.006, 0.007]))), // the lead as it is
-    apart = (a, b) => (Math.max(a[0], b[0]) < 0.2 ? 0 : Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])), // black on black is nothing
-    mostly = far => far.sort((a, b) => a - b)[far.length >> 1] < 0.05,
-    // while it stands still, and whenever else it changes
-    never = far => {
-      const all = places.map(at => at.map(far));
-      return mostly([...all[0]]) || (all.length > 1 && mostly(all.flat()));
+    // which part of the picture that is, in what it was painted by
+    where = at => {
+      if (at.length === PLACES) return '';
+      const by = Object.keys(at[0]).filter(k => k !== 'time' && k !== 'dither' && [name, ground].some(p => parts[p]?.uses.has(k))),
+        one = at[at.length >> 1];
+      return ` in ${at.length} of the ${PLACES} places that were looked at${by.length ? `, one of them where ${by.map(k => `${k} = ${+one[k].toFixed(2)}`).join(', ')}` : ''}`;
     },
-    enough = when.length > 1 ? 80 : 250,
+    enough = when.length > 1 ? 20 : 80,
     found = [];
-  // Where it gives them no colour theirs goes by the ground (ON_LIGHT), and is found on any.
-  if (made[name]?.colour !== undefined || !ON_LIGHT[made.graph])
-    for (const [whose, words] of WHOSE) {
-      const all = Array.from({ length: n }, (_, i) => i).filter(i => of(i)[whose] && (!groups || truths.groups.many[i])),
-        some = all.filter((_, k) => k % Math.ceil(all.length / enough) === 0);
-      const lost = some.filter(i => {
-        const truth = of(i),
-          group = groups ? truth : truths.groups.of(nodes[i].cluster || 0);
-        return never(place =>
-          apart(
-            fromLight(onScreen(lit(parts[name], { ...here, ...truth, ...place.at }).map((v, k) => v * place.through[k]))),
-            ground(place, group),
-          ),
-        );
-      }).length;
-      // one of a few may have been given that colour by chance
-      if (some.length)
-        found.push({ words, asked: some.length, lost: lost > Math.max(some.length / 10, some.length < 5 ? 0 : 1) ? lost : 0 });
-    }
+  for (const [whose, words] of WHOSE) {
+    const all = Array.from({ length: n }, (_, i) => i).filter(i => of(i)[whose] && (none || !groups || truths.groups.many[i])),
+      some = all.filter((_, k) => k % Math.ceil(all.length / enough) === 0);
+    const lost = some.flatMap(i => {
+      const truth = of(i),
+        group = none ? null : groups ? truth : truths.groups.of(nodes[i].cluster || 0),
+        at = never(place => apart(thing(place, truth), under(place, group)), least);
+      return at ? [at] : [];
+    });
+    // one of a few may have been given that colour by chance
+    const chance = lost.length <= Math.max(some.length / 10, some.length < 5 ? 0 : 1);
+    if (some.length) found.push({ words, asked: some.length, lost: chance ? 0 : lost.length, at: chance ? null : lost[0] });
+  }
   const gone = found.filter(f => f.lost),
     sum = key => gone.reduce((all, f) => all + f[key], 0);
   if (gone.length)
-    return `${name}.colour: ${sum('lost')} of ${sum('asked')} ${groups ? 'groups' : 'things'}${gone.length < found.length ? ' ' + gone.map(f => f.words).join(' or ') : ''} have so nearly the colour of what lies around them that nobody would find them. They may be faint or small, and may not be hidden.`;
+    return `${name}.colour: ${sum('lost')} of ${sum('asked')} ${groups ? 'groups' : 'things'}${gone.length < found.length ? ' ' + gone.map(f => f.words).join(' or ') : ''} have so nearly the colour of what lies around them that nobody would find them${where(gone[0].at)}. They may be faint or small, and may not be hidden.`;
   // over the glass of the window a wire lies on every colour there is, and is never lost on all of them
   if (parts.ties && made.graph !== 'cloisonne')
     for (const agent of [0, 1])
       for (const strength of [1, 0.6, 0.3]) {
         const colour = parts.ties.value('colour', { strength, agent });
-        if (colour && never(place => apart(fromLight(onScreen(colour)), ground(place))))
-          return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them. They may be faint, and may not be hidden.`;
+        const at = colour && never(place => apart(fromLight(onScreen(colour)), under(place)), LOST, 1 / 2); // they have one colour everywhere
+        if (at)
+          return `ties.colour: ${agent ? 'those an agent supposed' : 'they'} have so nearly the colour of what lies around them that nobody would find them${where(at)}. They may be faint, and may not be hidden.`;
       }
   return null;
 }

@@ -8,10 +8,10 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { bare } from './bare.mjs';
-import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
+import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
@@ -840,6 +840,10 @@ const TOLD_OF = [
   ['research', /^scholar\/(?:.+\.(?:json|md|csl)|projects\/[^/.]+)$/],
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
+// The same of what lies among your notes and is none: the news says where it lies there.
+const CANVAS_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base)$/i;
+/** Whether no table holds it, and it is told of all the same. */
+const isUntabled = (rel) => Boolean(toldOf(rel)) || CANVAS_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
 function toldOf(rel) {
   for (const [kind, place] of TOLD_OF) {
@@ -2474,7 +2478,7 @@ export class ArchiveIndex extends EventEmitter {
       }
       // Sync ONLY this mutation's own scope, so that unrelated hand edits in _watchDirtyPaths are never merged into it.
       try {
-        others = clearedPaths.filter((rel) => toldOf(rel) || maybeSecond(rel));
+        others = clearedPaths.filter((rel) => isUntabled(rel) || maybeSecond(rel));
         result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
@@ -2486,7 +2490,7 @@ export class ArchiveIndex extends EventEmitter {
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
       try {
-        others = clearedPaths.filter((rel) => toldOf(rel) || maybeSecond(rel));
+        others = clearedPaths.filter((rel) => isUntabled(rel) || maybeSecond(rel));
         result = await this.sync({ force: true, clientId: clientId || null, missed: hadFullScan });
       } catch (err) {
         for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
@@ -2555,6 +2559,7 @@ export class ArchiveIndex extends EventEmitter {
     let missed = Boolean(opts.missed);
     let second = missed; // whether to look for second versions, though the files are not known
     let dirtySet = null;
+    let untold = []; // what was found and no table holds: reading the whole archive says nothing of it
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
       dirtySet = new Set(opts.dirtyPaths);
     } else if (
@@ -2569,6 +2574,7 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       missed ||= this._watchNeedsFullScan;
       second = missed || [...this._watchDirtyPaths].some(maybeSecond);
+      if (!missed) untold = [...new Set([...this._watchDirtyPaths, ...[...(opts.dirtyPaths || [])].map(toPosixRel)])].filter(isUntabled);
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
     }
@@ -2595,14 +2601,14 @@ export class ArchiveIndex extends EventEmitter {
     if (this._coldIndexing.active && !opts.force) {
       // While the cold-index worker owns `books/`, never walk `books/` a second time on the main thread.
       return this._doTargetedSync(
-        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json']),
+        new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json', ...untold]),
         t0,
         clientId
       );
     }
     // Nobody can say which files the watcher missed: a window reads again what it shows of these.
     if (missed) await sourceFileChanged(this.archiveDir);
-    const news = missed ? TOLD_OF.map(([kind]) => ({ kind, action: 'updated', id: '' })) : [];
+    const news = missed ? [...TOLD_OF.map(([kind]) => kind), 'note-file'].map((kind) => ({ kind, action: 'updated', id: '' })) : await this._newsBeside(untold);
     if (second) {
       news.push(...(await this._secondVersions([], true)).changes);
       this._foundBy.add(null); // nobody knows whose they are
@@ -2758,20 +2764,16 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      const others = [...dirtyPaths].map((x) => [toPosixRel(x), toldOf(toPosixRel(x))]).filter(([, other]) => other);
-      return this._doFullStatSync(t0, [...syncChanges, ...(await this._newsOf(others))]);
+      return this._doFullStatSync(t0, [...syncChanges, ...(await this._newsBeside([...dirtyPaths].map(toPosixRel)))]);
     }
 
     const changes = [...syncChanges];
     // A canvas, a base or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
     // read: it is told of again only when it is another than the last time.
     for (const rel of touchedCanvases) {
-      const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
-      if (st?.isDirectory()) { scanAllLinkedNotes = true; continue; }
-      const now = st ? `${st.mtimeMs}:${st.size}` : null;
-      if (this._told.get(rel) === now) continue;
-      this._told.set(rel, now);
-      changes.push({ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) });
+      const { folder, news } = await this._newsOfCanvas(rel);
+      if (folder) scanAllLinkedNotes = true;
+      changes.push(...news);
     }
     changes.push(...(await this._newsOf(touchedOthers)));
     let filesScanned = 0;
@@ -3057,6 +3059,24 @@ export class ArchiveIndex extends EventEmitter {
       scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
     }
     return { scanned, updated, removed, changes };
+  }
+
+  /** What is new of a canvas, a base or a list of values; `folder` when it is one of that name. */
+  async _newsOfCanvas(rel) {
+    const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
+    if (st?.isDirectory()) return { folder: true, news: [] };
+    const now = st ? `${st.mtimeMs}:${st.size}` : null;
+    if (this._told.get(rel) === now) return { news: [] };
+    this._told.set(rel, now);
+    this._foundBy.add(null); // every window redraws it
+    return { news: [{ kind: 'note-file', action: st ? 'updated' : 'removed', id: '', relPath: rel.slice('memory/notes/'.length) }] };
+  }
+
+  /** What is new of those among these files that no table holds. */
+  async _newsBeside(rels) {
+    const news = await this._newsOf(rels.map((rel) => [rel, toldOf(rel)]).filter(([, other]) => other));
+    for (const rel of rels) if (CANVAS_RE.test(rel)) news.push(...(await this._newsOfCanvas(rel)).news);
+    return news;
   }
 
   /** What is new of the files no table holds: `touched` is path -> { kind, id }. */
@@ -4143,22 +4163,20 @@ export class ArchiveIndex extends EventEmitter {
     const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
     const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
+    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
+    const owners = fileOwners(declaredChapters);
     const mdByName = new Map();
-    const mdByNfc = new Map();
+    const mdByKey = new Map();
     const mdByNum = new Map();
     for (const m of mdStats) {
       const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
       mdByName.set(m.fileName, content);
-      mdByNfc.set(m.fileName.normalize('NFC'), { fileName: m.fileName, content });
-      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
-      if (numMatch) {
-        const num = parseInt(numMatch[1], 10);
-        if (!mdByNum.has(num)) mdByNum.set(num, { fileName: m.fileName, slug: numMatch[2] || '', content });
-      }
+      mdByKey.set(fileNameKey(m.fileName), { fileName: m.fileName, content });
+      const num = numberInName(m.fileName);
+      if (num !== null && !mdByNum.has(num) && !isKeptFromObsidian(m.fileName) && !owners.anothers(m.fileName, num)) mdByNum.set(num, { fileName: m.fileName, content });
     }
 
     const usedMdFiles = new Set();
-    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
     const chapters = [];
 
     for (let i = 0; i < declaredChapters.length; i++) {
@@ -4173,8 +4191,8 @@ export class ArchiveIndex extends EventEmitter {
       if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
-      } else if (typeof ch.file === 'string' && mdByNfc.has(ch.file.normalize('NFC'))) {
-        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+      } else if (typeof ch.file === 'string' && mdByKey.has(fileNameKey(ch.file))) {
+        const hit = mdByKey.get(fileNameKey(ch.file));
         matchedFile = hit.fileName;
         rawMarkdown = hit.content;
       } else if (mdByNum.has(n)) {

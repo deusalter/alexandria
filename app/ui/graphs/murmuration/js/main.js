@@ -16,7 +16,7 @@ import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, ON_LIGHT, STILL } from '../../composed.js';
+import { wornAs, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -446,8 +446,7 @@ let made = null, worn = null;
 const plain = { pBird, pEdge, pBun, pComp };
 const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
-  let c = composition && composeFor('murmuration', composition), look = c ? letter(c) : null;
-  if (look && !look.letters.dark) look = letter((c = composeFor('murmuration', composition, ON_LIGHT.murmuration)));
+  const c = composition && wornAs('murmuration', composition), look = c ? letter(c) : null;
   const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
@@ -891,8 +890,12 @@ function render() {
   gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
   gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
   if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
+  // The birds that only give a flock its body are nine in ten. A slow computer draws every second of them while the camera
+  // travels, and each weighs twice as much: the body stays as dark as it is. Not from near, where you see each of them.
+  const each = grain < 0.7 && rz < 3 ? 2 : 1, body = Math.ceil(totalFollowers / each);
+  gl.uniform4i(pBird.u.uBody, N, body, each, totalFollowers - body);
   gl.bindVertexArray(birdVAO);
-  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
+  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N + body + SB);
   gl.disable(gl.BLEND);
   // composite
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);

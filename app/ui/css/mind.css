@@ -186,7 +186,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-date { text-align: right; padding-right: var(--s-4); }
 .db-date b { display: block; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; }
 .db-date span { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
-.today .db-date b { color: var(--accent); font-size: var(--t-6); }
+.today .db-date b { color: var(--accent-ink); font-size: var(--t-6); }
 .db-write { width: 100%; border: 0; background: none; resize: none; font: var(--t-3)/1.55 var(--f-you); padding: 0; min-height: calc(96 * var(--u)); overflow: hidden; }
 .db-write:focus { outline: none; }
 .db-write::placeholder { color: var(--ink-soft); opacity: 1; }
@@ -208,7 +208,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .db-note:is(:hover, :focus-within) .db-do button { opacity: 1; }
 @media (hover: none) { .nts .db-do button { opacity: 1; } }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
-.db-day.found .db-date b { color: var(--accent); }
+.db-day.found .db-date b { color: var(--accent-ink); }
 .db-day:focus-visible { outline-offset: -2px !important; box-shadow: none !important; } /* the page begins where it does: outside it the ring is cut */
 /* everything you marked: the words lead, your note stands in from them, and what can be done stands in the space between two */
 .marks .db-day { margin: 0; contain-intrinsic-size: auto calc(90 * var(--u)); } .marks .db-day + .db-day:has(.db-note > .db-from) { margin-top: var(--s-4); }
@@ -934,7 +934,7 @@ html .book .shut + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line))
 html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
 html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
 html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }
-html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
+html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent-ink); }
 @media not (forced-colors: active) { .book.turned [data-block]:not(.shut):focus-visible { outline: none !important; box-shadow: inset 0 2px var(--focus, var(--accent)), inset 0 -2px var(--focus, var(--accent)) !important; } } /* one you opened by keyboard: a frame would be cut at the edges of a turned page */
 html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
@@ -996,24 +996,10 @@ html .dk-pile .leaf p { text-decoration: none; }
   .cl.sure .cl-say { font-size: var(--t-4); line-height: 1.34; }
   .cl.fair .cl-say { font-size: var(--t-3); line-height: 1.45; }
 }
-/* The first few have the page, and whoever has said nothing stands aside. */
-.few:not([data-front]) > .vc { flex: 0 1 calc(200 * var(--u)); }
-.few:not([data-front]) > .vc.says { flex: 1 1 calc(300 * var(--u)); }
-.few .cl { margin-bottom: var(--s-6); }
-.few .cl.sure .cl-say { font-size: var(--t-7); line-height: 1.12; }
-.few .cl.fair .cl-say { font-size: var(--t-6); line-height: 1.18; }
-.few .cl.guess .cl-say { font-size: var(--t-5); line-height: 1.4; }
-@media (max-width: 1199px) {
-  .few .cl.sure .cl-say { font-size: var(--t-6); line-height: 1.18; }
-  .few .cl.fair .cl-say { font-size: var(--t-5); line-height: 1.24; }
-  .few .cl.guess .cl-say { font-size: var(--t-4); line-height: 1.5; }
-}
 /* What you said is not so grows small, and your own words stand in its place. */
 .cl[data-status=contested] .cl-say { font-size: var(--t-3); line-height: 1.45; }
 .cl[data-status=contested] .cl-say > span { text-decoration: line-through 1px; }
 .mind .cl[data-status=contested] .cl-reply { font-size: var(--t-4); line-height: 1.34; }
-.few .cl[data-status=contested] .cl-say { font-size: var(--t-4); line-height: 1.34; }
-.mind.few .cl[data-status=contested] .cl-reply { font-size: var(--t-6); line-height: 1.18; }
 .mind .cl-reply { margin: var(--s-3) 0 0; padding-left: var(--s-3); border-left: 2px solid var(--p-you); font-family: var(--f-you); font-size: var(--t-3); line-height: 1.45; color: var(--ground-ink); white-space: pre-wrap; }
 .vc .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
 .vc .mbt:not(.main):hover { color: var(--ground-ink); }
@@ -1029,13 +1015,6 @@ html .dk-pile .leaf p { text-decoration: none; }
 .voices.none { align-content: safe center; padding-bottom: var(--s-6); }
 .voices.none .vc { text-align: center; padding: 0 var(--s-4); border: 0; }
 .mind.voices.none .vc h2 { font-size: var(--t-6); line-height: 1.1; }
-@media (min-width: 1200px) { .mind.voices.none .vc h2 { font-size: var(--t-7); } }
-@media (min-width: 860px) {
-  .voices.none { align-content: stretch; }
-  .voices.none .vc { display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  .voices.none .vc + .vc { border-left: 1px solid var(--rule); }
-  .mind.voices.none .vc h2 { min-height: 2.2em; display: grid; align-content: end; } /* a name on two lines ends level with the others */
-}
 .voices.none .mbt.big { justify-content: center; box-sizing: border-box; max-width: 100%; height: auto; min-height: var(--action-h); padding-block: var(--s-2); line-height: 1.25; white-space: normal; text-wrap: balance; }
 @media (max-width: 859px) { .voices.none { gap: var(--s-6); } .voices.none .vc { flex-basis: 100%; } .mind.voices.none .vc h2 { margin-bottom: var(--s-3); } }
 /* One claim. How much room it has is measured in its own letters (em), which grow with a large window as well. */

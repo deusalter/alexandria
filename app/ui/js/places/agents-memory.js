@@ -16,7 +16,6 @@ import { askServer } from '../stream.js';
 
 const ID = 'agent-memory',
   HOME = '#' + ID,
-  FEW = 4, // claims of all agents together that have the page to themselves, in large letters
   FIRST = 20, // claims of one agent before the rest wait behind a line
   EVIDENCE = 4; // passages on one side before the rest do
 const SIZE = { sure: 'sure', 'fairly sure': 'fair', 'a guess': 'guess' };
@@ -293,14 +292,13 @@ function voices(page, front) {
   page.classList.add('scroller', 'voices');
   if (none) page.classList.add('none');
   if (front && !none) page.dataset.front = AGENTS.indexOf(front) + 1;
-  page.classList.toggle('few', !none && known.items.length <= FEW);
   for (const agent of AGENTS) {
     const all = claimsOf(agent),
       more = all.length - FIRST > 0 && !opened.has(agent);
     page.append(
       h(
         'section',
-        { class: all.length ? 'vc says' : 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
+        { class: 'vc', 'data-agent': agent, 'aria-label': agentName(agent) },
         h(
           'h2',
           { class: 'voice', 'data-agent': agent },

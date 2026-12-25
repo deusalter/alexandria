@@ -9,7 +9,7 @@ import { createRest, FAST } from '../../rest.js';
 import { createCame, EVER } from '../../came.js';
 import { HOSTED } from '../../hosted.js';
 import { thread, writeKey } from '../../key.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, spots, ON_LIGHT } from '../../composed.js';
+import { wornAs, wardrobe, dress, facts, lettering, moments, spots } from '../../composed.js';
 import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
@@ -98,8 +98,7 @@ const plain = await programs.ready();
 let P = plain, made = null;
 const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
 async function wear(composition) {
-  let c = composition && composeFor('celestial', composition), look = c ? letter(c.parts) : null;
-  if (look && !look.letters.dark) look = letter((c = composeFor('celestial', composition, ON_LIGHT.celestial)).parts);
+  const c = composition && wornAs('celestial', composition), look = c ? letter(c.parts) : null;
   const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = look; P = next ? { ...plain, ...next } : plain; setTheme(condition(), true); return true;
 }
