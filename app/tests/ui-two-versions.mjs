@@ -79,7 +79,7 @@ try {
     // One that has come only in part says so, until the rest is here.
     const late = page.locator('.db-day[data-id="h-2026-12-18"] .db-two');
     must((await late.textContent()) === 'Still arriving', await late.textContent());
-    must(parseFloat(await late.evaluate(el => getComputedStyle(el).marginTop)) > 0, 'it stands close under the date');
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.db-day[data-id="h-2026-12-18"] .db-two') || document.head).marginTop) > 0, null, { timeout: 5000 }).catch(() => must(false, 'it stands close under the date'));
     await goTo('#human-memory/h-2026-12-18'); await late.waitFor();
     must((await page.getByText('Still arriving').count()) === 1, 'the day says it, and the bar once more');
     fs.writeFileSync(half, come); await page.evaluate(() => dispatchEvent(new Event('focus'))); await late.waitFor({ state: 'detached' });

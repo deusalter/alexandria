@@ -166,7 +166,7 @@ async function boot() {
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
-  mine.place(ring({ S, C, reduced: REDUCED }), { after: canvas, sched });
+  mine.place(ring({ S, C, reduced: REDUCED, names: () => L.knockoutBoxes() }), { after: canvas, sched });
   if (HOSTED) app = joinApp();
   writeChrome(); buildLegend(); buildColumn();
   home(true);
@@ -1255,6 +1255,15 @@ function sentenceOf(i) {
   if (q) { const t = q.text.replace(/<[^>]+>/g, ''); const m = t.match(/^(.{20,86}?[.!?;:])(\s|$)/); s = m ? m[1] : (t.length > 80 ? t.slice(0, 78).replace(/\s+\S*$/, '') + '…' : t); if (!/^[“"‘']/.test(s)) s = '“' + s + '”'; }
   sentCache.set(ref, s); return s;
 }
+/** Your notes on the ring, where one is large enough to cover a letter: names keep clear of them as they do of the routes. */
+function notesInFront(pts) {
+  const at = mine.state().notes;
+  for (let k = 0; at && k < at.count; k++) {
+    const x = at.x[k], y = at.y[k], r = at.r[k];
+    if (at.seen[k] > 0.3 && r > 2.5) pts.push(x, y, x - r, y, x + r, y, x, y - r, x, y + r);
+  }
+  return pts;
+}
 function routeScreenPoints() {
   const pts = []; if (S.wGround > 0.7) return pts;
   const maxX = S.W + 10, maxY = S.H + 10;
@@ -1824,7 +1833,7 @@ function frame(now, dt, wind, real = dt) {
   if (forceL || (!camMoving && !labelSettled && probeInFlight) || labelT > (camMoving ? 0.05 : 0.12)) {
     labelT = 0;
     const pr = R.probe(S, C);
-    L.place(labelSet(), toScreen, routeScreenPoints(), pr, 28, camMoving || forceL);
+    L.place(labelSet(), toScreen, notesInFront(routeScreenPoints()), pr, 28, camMoving || forceL);
     if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
   }
   L.position(toScreen);
