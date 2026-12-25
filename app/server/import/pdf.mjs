@@ -2268,11 +2268,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       let byHand = 0;
       own.slice(1).forEach((next, i) => {
         const line = own[i];
-        if (next.y - line.y > normalLeading * 1.35 || next.y <= line.y || /[.!?:]["'”’)\]»]*$/.test(line.text) || TOC_DOT_LEADER_RE.test(line.text)) return;
+        if (next.y - line.y > normalLeading * 1.35 || next.y <= line.y || /[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(line.text) || TOC_DOT_LEADER_RE.test(line.text)) return;
         asked++;
-        if (endedByHand(line, next)) byHand++;
+        if (endedByHand(line, next, 4)) byHand++;
       });
-      margin.verse = wasVerse = asked >= 4 ? byHand >= asked * 0.4 : wasVerse && byHand === asked;
+      margin.verse = wasVerse = asked >= 4 ? byHand >= asked * 0.3 : wasVerse && byHand === asked;
     }
   }
 

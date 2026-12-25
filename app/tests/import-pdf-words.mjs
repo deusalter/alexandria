@@ -56,6 +56,23 @@ try {
     assert.deepEqual(blocks[1].lines.map((l) => l.indent || 0), [0, 2, 0, 2]);
   });
 
+  await runner.check('prose in uneven lines, some of them longer than the others, is not verse', async () => {
+    const words = PROSE.join(' ').split(/ +/), page = [], said = [];
+    for (let p = 0, k = 0; p < 5; p++) {
+      const own = Array.from({ length: 64 }, () => words[k++ % words.length]);
+      own[0] = 'Then'; own[63] = 'home.';
+      said.push(own.join(' '));
+      let line = '';
+      for (const w of [...own, null]) {
+        // The first line is set in, and goes on just as much further to the right.
+        if (w && `${line} ${w}`.trim().length <= 48) line = `${line} ${w}`.trim();
+        else { page.push([line, LEFT, 60 + page.length * STEP]); line = w; }
+      }
+    }
+    for (const l of page) if (l[0].startsWith('Then ')) l[1] = LEFT + 12;
+    assert.deepEqual((await read(archive, typed([page]))).blocks.map((b) => [b.kind, b.text]), said.map((t) => ['p', t]));
+  });
+
   await runner.check('short speeches are paragraphs, not verse', async () => {
     const said = ['“Is it far?”', '“It is not.”', '“Then we will go.”', '“When the rain stops.”', '“It has stopped.”', '“So it has.”'];
     const { blocks } = await read(archive, typed([[...lines(PROSE), ...said.map((t, i) => [t, LEFT + 14, 80 + (3 + i) * STEP])]]));
