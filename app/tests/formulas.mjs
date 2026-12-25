@@ -1,9 +1,10 @@
 // A formula where only a piece of a note is shown: it is read, not spelled. What is no formula stays as it was typed.
-// No archive and no server; the last check asks the page's own functions for the first line of a note.
-import { openBare, equal, ok } from './helpers/bare.mjs';
+// No archive, no server and no page: what the pages make of it is asked in ui-morning.mjs.
+import { equal, ok } from './helpers/bare.mjs';
+import { createRunner } from './ui-harness.mjs';
 import { formula, formulas } from '../ui/js/formula.js';
 
-const t = await openBare([]), { check } = t.runner;
+const { check, finish } = createRunner();
 await check('signs, letters above and below, fractions and roots', () => {
   const said = [
     ['B_3', 'B₃'], ['x^2 + y^2 = z^2', 'x² + y² = z²'], ['\\alpha_i \\in \\mathbb{R}^n', 'αᵢ ∈ ℝⁿ'], ['\\frac{a+b}{2}', '(a+b)/2'], ['\\sqrt{x^2+1}', '√(x²+1)'], ['\\sqrt[3]{8}', '∛8'],
@@ -25,12 +26,4 @@ await check('broken or endless ones come to an end, and never to nothing', () =>
   for (const s of ['$'.repeat(20000), '$a_'.repeat(20000), '…' + '_ '.repeat(50000), '`'.repeat(5000) + '$a$', '$a$ '.repeat(9000)]) formulas(s);
   ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
 });
-await check('the first line of a note and the place a search found have them as they are read', async () => {
-  const p = await t.page({ body: '' }), said = await p.evaluate(async () => {
-    const { asRead, opening } = await import('/ui/js/mind/folders.js');
-    return [asRead('The **group** $B_3$ acts on $[0,1)$ and [[Braids|on braids]].'), asRead('Let $a_1 * b_2$ and $c_1 * d_2$ be *two* of them'),
-      opening('Every braid on three strands is a word in the two generators, and the group $B_3$ they make is told in one line of two letters, $\\sigma_1 \\sig')];
-  });
-  equal(said, ['The group B₃ acts on [0,1) and on braids.', 'Let a₁ ∗ b₂ and c₁ ∗ d₂ be two of them', 'Every braid on three strands is a word in the two generators, and the group B₃ they make is told in one line of two letters…']);
-});
-await t.finish();
+process.exit(finish());

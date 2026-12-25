@@ -2,7 +2,7 @@
    own page a note has its formulas set (mind/enhance.js); here nothing is loaded, and what is said stays text. */
 
 /** The same places that a note's own page sets as formulas (mind/markdown.js): "$5 and $6" is none, nor what stands in code. */
-export const FORMULA = /(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|(?<!\\)\$\$([^$]+?)\$\$|(?<!\\|\$)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s|\\)\$(?!\$|\d)/g;
+export const FORMULA = /(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|(?<!\\)\$\$([^$]+?)\$\$|(?<!\\|\$)\$(?!\s)((?:\\\$|[^$\n`])+?)(?<!\s|\\)\$(?!\$|\d)/g;
 
 const table = (words) => new Map(words.trim().split(/\s+/).map((x) => x.split('=')));
 const SIGN = table(`alpha=α beta=β gamma=γ delta=δ epsilon=ϵ varepsilon=ε zeta=ζ eta=η theta=θ vartheta=ϑ iota=ι kappa=κ lambda=λ mu=μ nu=ν xi=ξ omicron=ο pi=π varpi=ϖ rho=ρ varrho=ϱ sigma=σ varsigma=ς tau=τ upsilon=υ phi=ϕ varphi=φ chi=χ psi=ψ omega=ω
