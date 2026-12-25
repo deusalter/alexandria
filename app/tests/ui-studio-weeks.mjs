@@ -87,6 +87,12 @@ const checks = [
     const first = async (q) => { await p.keyboard.press('Control+k'); await p.keyboard.type(q); await p.waitForSelector('.fi-list[aria-busy=false]'); const x = await p.$$eval('#finder .fi-hit', (l) => l.map((r) => r.innerText.replace(/\s+/g, ' ').trim())); return x; };
     ok((await first('chapter 3')).some((x) => x === 'The Auction Chapter 3, Harbours'), 'in Search'); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.endsWith('/03'));
   }),
+  () => check('a word that stands in a long book forty thousand times is replaced without a wait, and one undo takes it back', async () => {
+    const { p } = await open(Array.from({ length: 40 }, (_, i) => ['Night ' + i, Array.from({ length: 100 }, () => 'the tide '.repeat(10).trim() + '.').join('\n\n')])), was = await doc(p);
+    await put(p, 'the', false); await p.keyboard.press('Control+h'); await p.fill(PANEL + ' [aria-label="Find"]', 'the'); await until(() => p.textContent(PANEL + ' .pp-do'), (x) => /40,000$/.test(x), 'found'); await p.fill(PANEL + ' [aria-label="Replace with"]', 'that');
+    const ms = await p.evaluate((s) => { const from = performance.now(); document.querySelector(s).click(); return performance.now() - from; }, PANEL + ' .pp-do'); ok(ms < patient(4000), `${Math.round(ms)} ms`);
+    equal(await doc(p), was.replaceAll('the ', 'that '), 'replaced'); await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Control+z'); await within(async () => (await doc(p)) === was, 'undone');
+  }),
   () => check('the numbers at the foot are whole in every window, and those of today stay longest', async () => {
     const { p } = await open([['The Weighbridge at the End of the Road', Array.from({ length: 1200 }, (_, i) => 'word' + i).join(' ')]]); await contents(p); const field = '.pp-goal[aria-label="Words you want in a day"]'; await p.fill(field, '1500'); await p.locator(field).blur(); await p.keyboard.press('Escape'); await p.waitForFunction(() => /today$/.test(document.querySelector('.read-n').textContent));
     let less = 0; for (const width of [1600, 1360, 1280, 1200, 1140, 1080, 1020, 960, 900]) {

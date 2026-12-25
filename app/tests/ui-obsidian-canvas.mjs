@@ -545,6 +545,23 @@ try {
     must(Math.abs(x - 610) <= 16, 'at ' + x);
   });
 
+  await runner.check('the last line of a full card fades until you come to its end; one with room has all its words', async () => {
+    const card = (id, x, text) => ({ id, type: 'text', x, y: 0, width: 260, height: 160, text });
+    fs.writeFileSync(path.join(root, 'Full.canvas'), JSON.stringify({ nodes: [card('long', 0, 'The harbour lay under grey rain. '.repeat(30)), card('short', 320, 'Rain.')], edges: [] }));
+    fs.writeFileSync(path.join(root, 'Shows.md'), '![[Full.canvas]]\n');
+    const soft = (sel) => page.evaluate((s) => parseFloat(getComputedStyle(document.querySelector(s)).getPropertyValue('--cv-more')), sel);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const [name, all, theme] of [['Full.canvas', '.cv', 'mordant'], ['Shows.md', '.cv-still', 'mordant'], ['Full.canvas', '.cv', 'tacet']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/n/${name}`);
+      await page.waitForSelector(all + ' .cv-node:nth-of-type(2) .cv-body, ' + all + ' [data-node-id=short] .cv-body', { state: 'attached' });
+      const [long, short] = await page.evaluate((s) => { const b = [...document.querySelectorAll(s + ' .cv-body')], at = b.findIndex((x) => x.textContent.length > 100); b[at].id = 'long-one'; b[1 - at].id = 'short-one'; return ['#long-one', '#short-one']; }, all);
+      await waitForCondition(async () => (await soft(long)) > 8, name + ': its last line is cut');
+      must((await soft(short)) === 0, name + ': the short one fades');
+      await page.evaluate((s) => { const b = document.querySelector(s); b.scrollTop = b.scrollHeight; }, long);
+      await waitForCondition(async () => (await soft(long)) < 1, name + ': its end fades too');
+    }
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -230,21 +230,15 @@ kit.registerTheme({
       });
     },
 
-    // Silent open-leaf inner-gutter shadow and night-lamp vignette.
+    // The shadow in the fold of an open leaf.
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
       const shade = document.createElement('div');
       shade.className = 'lg-gutter-shade';
       el.append(shade);
-
-      if (ctx.light === 'night') {
-        const lamp = document.createElement('div');
-        lamp.className = 'lg-night-lamp';
-        el.append(lamp);
-      }
     },
 
-    // Reader & Studio furniture: open-leaf hairline rules, folio corner brackets, fathom glyph, and left blue-ink stem.
+    // Reader & Studio furniture: open-leaf hairline rules and the fathom glyph.
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
@@ -261,12 +255,10 @@ kit.registerTheme({
       const top = Math.max(24, bodyR.top - pageR.top + 8);
       // Turned, the text begins lower than its page and ends lower too: the rules go as far as it does.
       const hgt = Math.max(320, Math.round(P.page.classList.contains('turned') ? colR.bottom + 8 - pageR.top - top : bodyR.height - 20));
-      const leftMarginL = leftR.left - pageR.left;
       const leftMarginR = leftR.right - pageR.left;
       const colL = colR.left - pageR.left;
       const colRi = colR.right - pageR.left;
       const rightMarginL = rightR.left - pageR.left;
-      const rightMarginR = rightR.right - pageR.left;
 
       // Place the left hairline clear of paragraph numbers (.pn sits ~6..24px left of its paragraph, scaled by zoom). How far
       // out they stand is asked of the first one, which may be on a page that has been turned.
@@ -278,31 +270,13 @@ kit.registerTheme({
       const rightGutterX = (rightMarginL - colRi) >= 12 ? Math.round((colRi + rightMarginL) / 2) : null;
 
       // Open-leaf vertical hairline margin rules outside the text column and clear of paragraph numbers
-      [leftGutterX, rightGutterX].forEach(x => {
+      [leftGutterX, rightGutterX].forEach((x, i) => {
         if (x == null) return;
         const r = document.createElement('div');
-        r.className = 'lg-rule-v';
+        r.className = 'lg-rule-v' + (i ? '' : ' left');
         Object.assign(r.style, { left: x + 'px', top: top + 'px', height: hgt + 'px' });
         el.append(r);
       });
-
-      // Flat double-rule folio corner registration brackets outside the reading leaf (only when clear of margins)
-      const frameL = leftMarginL - Math.round(18 * z);
-      const frameR = rightMarginR + Math.round(18 * z);
-      if (frameL >= 28 && frameR <= pageR.width - 14) {
-        const corners = [
-          ['tl', frameL, top - 12],
-          ['tr', frameR - 16, top - 12],
-          ['bl', frameL, top + hgt - 4],
-          ['br', frameR - 16, top + hgt - 4],
-        ];
-        corners.forEach(([cls, x, y]) => {
-          const b = document.createElement('div');
-          b.className = 'lg-bracket ' + cls;
-          Object.assign(b.style, { left: Math.round(x) + 'px', top: Math.round(y) + 'px' });
-          el.append(b);
-        });
-      }
 
       // Fathom corner glyph (`┌`) in the left gutter beside the chapter's number (above paragraph numbers). A chapter without
       // one has none: beside a large name it looks like a letter gone astray. Nor has a page that comes after the number.
@@ -314,34 +288,6 @@ kit.registerTheme({
         art.append(svgEl('path', { d: 'M5 35V4M5 10L14 6' }));
         Object.assign(art.style, { left: artX + 'px', top: Math.round(chap.top - pageR.top - 6 * z) + 'px' });
         el.append(art);
-      }
-
-      // Left Admiralty-blue ink progress stem tracking ctx.page.onProgress (hidden when margins reach the left edge)
-      if (leftMarginL >= 36) {
-        const rail = document.createElement('div');
-        rail.className = 'lg-progress-rail';
-        [0, 25, 50, 75, 100].forEach(pct => {
-          const tk = document.createElement('i');
-          tk.className = 'lg-progress-tick';
-          tk.style.top = pct + '%';
-          rail.append(tk);
-        });
-        const fill = document.createElement('i');
-        fill.className = 'lg-progress-fill';
-        const nib = document.createElement('i');
-        nib.className = 'lg-progress-nib';
-        rail.append(fill, nib);
-        el.append(rail);
-
-        const setProg = p => {
-          const pct = Math.max(0, Math.min(100, (p || 0) * 100));
-          fill.style.height = pct + '%';
-          nib.style.top = pct + '%';
-        };
-        setProg(P.progress || 0);
-        P.onProgress = p => setProg(p);
-      } else {
-        P.onProgress = null;
       }
     },
   },
