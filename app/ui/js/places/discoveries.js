@@ -85,7 +85,8 @@ async function readFolders() {
   if (!open) return false;
   const was = JSON.stringify([known.notes, known.folders]);
   known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }

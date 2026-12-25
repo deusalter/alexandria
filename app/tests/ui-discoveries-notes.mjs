@@ -380,6 +380,16 @@ try {
     await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Heard')).catch(async () => must(false, 'a folder they may read, in one they may not, is not offered: ' + (await offered()).join(', ')));
     must(!(await offered()).some(x => ['Letters', 'Sent'].includes(x)), 'what is private is offered');
 
+    // Another of the same name: both say where they are.
+    await away();
+    write('memory/notes/Garden/Heard/At the gate.md', 'The plums are in.\n');
+    await call('GET', '/api/notes/tree?sync=1');
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden/Heard', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => /Garden \/ Heard/.test(document.querySelector('.pick')?.innerText)).catch(async () => must(false, 'two folders of one name look the same: ' + (await offered()).join(', ')));
+    must((await offered()).includes('Letters / Heard') && !(await offered()).includes('Heard'), 'two folders of one name look the same: ' + (await offered()).join(', '));
+
     // With the notes in no folder kept from the agents, all of them together cannot be read.
     await away();
     await call('PUT', '/api/notes/privacy', { folder: '', allowAgents: false });

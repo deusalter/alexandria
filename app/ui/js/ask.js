@@ -53,6 +53,26 @@ function usualAgent(map) {
 const written = s => String(s).replaceAll('\u00AD', '').replaceAll('\u00A0', ' ');
 /** What a paragraph of the Reader shows, each letter at the place where it is counted in the book; else ''. */
 const shownIn = el => (el?._text && el.dataset.shy !== 'own' ? runs(el).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + written(node.data), '') : '');
+/** What a range holds of a paragraph, a table or a picture's name, as { words, from }: without the numbers and signs beside it. */
+function chosenIn(range, b) {
+  const { startContainer: a, startOffset, endContainer: z, endOffset } = range;
+  if (b._text) {
+    // Soft hyphens that are the book's own are counted, and left out only in what is said.
+    const own = b.dataset.shy === 'own', all = own ? runs(b).list.reduce((s, { node, at }) => s.padEnd(at, '\n') + node.data, '') : shownIn(b);
+    const at = b.contains(a) ? offsetAt(b, a, startOffset) : 0, words = all.slice(at, b.contains(z) ? offsetAt(b, z, endOffset) : undefined);
+    return { words: written(words).trim(), from: at + words.search(/\S/) };
+  }
+  const piece = el => {
+    const r = document.createRange();
+    if (!range.intersectsNode(el)) return '';
+    r.selectNodeContents(el);
+    if (el.contains(a)) r.setStart(a, startOffset);
+    if (el.contains(z)) r.setEnd(z, endOffset);
+    return written(r).trim();
+  };
+  const rows = [...b.querySelectorAll('tr')].map(tr => [...tr.cells].map(piece).join('\t').trim());
+  return { words: (rows.length ? [...b.querySelectorAll('caption')].map(piece).concat(rows) : [piece(b)]).filter(Boolean).join('\n'), from: 0 };
+}
 /** The words in el as a range. from: where in the paragraph, when they may stand there more than once. */
 function rangeOf(el, words, from = 0) {
   words = written(words || '');
@@ -77,8 +97,13 @@ function rangeOver(col, el, words, from = 0) {
     for (const { 0: letter, index } of shownIn(all[i]).matchAll(/\S/g)) { said += letter; letters.push([all[i], index]); }
     if (all[i] === el) first = said.length;
   }
-  const near = said.indexOf(bare, Math.max(0, letters.findIndex(([b, at]) => b === el && at >= from))), start = near < 0 ? said.indexOf(bare) : near;
-  if (!bare || start < 0 || start >= first) return null;
+  // The same words may stand there more than once: first where they go on into the next paragraph at the same word.
+  const cuts = [], starts = [];
+  written(words).split(/\n\s*\n/).reduce((n, part) => (cuts.push(n), n + part.replace(/\s/g, '').length), 0);
+  for (let i = bare ? said.indexOf(bare) : -1; i >= 0 && i < first; i = said.indexOf(bare, i + 1)) starts.push(i);
+  const parted = starts.filter(i => cuts.every(n => !n || letters[i + n]?.[0] !== letters[i + n - 1][0])), those = parted.length ? parted : starts;
+  const start = those.find(i => letters[i][1] >= from) ?? those[0];
+  if (start === undefined) return null;
   const [a, at] = letters[start], [b, to] = letters[start + bare.length - 1], range = spanOf(a, at, at + 1), end = spanOf(b, to, to + 1);
   range.setEnd(end.endContainer, end.endOffset);
   return range;
@@ -130,21 +155,19 @@ const pageAt = node => (node && state.place && state.place.pageAt && state.place
 /** The passage a question is about: { P, range, quote, from, block, blockId, textId, place }. P is null where
     there is no margin to answer in; from says where in its paragraph the quote begins. */
 function passage() {
-  const place = state.route.surface, s = getSelection(), P = (!s.isCollapsed && pageAt(s.anchorNode)) || marginPage();
+  const place = state.route.surface, s = getSelection(), range = s.isCollapsed ? null : s.getRangeAt(0), P = (range && (pageAt(range.startContainer) || pageAt(s.anchorNode))) || marginPage();
   if (!P) return { P: null, range: null, quote: '', block: null, blockId: null, textId: null, place, ...thing() };
   const about = (block, quote, range, textId) => {
     const el = block.closest('[data-block]'), blockId = el ? el.dataset.block : null;
     return { P, range, quote, block: el || block, blockId, textId: textId || P.id || openTextId(blockId), place };
   };
-  if (!s.isCollapsed && P.col.contains(s.anchorNode)) {
-    const range = s.getRangeAt(0), from = range.startContainer;
+  if (range && (P.col.contains(range.startContainer) || P.col.contains(s.anchorNode))) {
+    const from = range.startContainer;
     const el = from.nodeType === 1 ? from : from.parentElement;
     const number = el.closest('[data-block]')?.querySelector('.pn'), counted = number && getComputedStyle(number).userSelect !== 'none' && range.intersectsNode(number); // the paragraph's number is not its words, where it can be selected with them
-    // From one paragraph into the next: what each of them says, without the numbers and signs beside it.
-    const over = [...P.col.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b) && shownIn(b)).map(b => {
-      const at = b.contains(from) ? offsetAt(b, from, range.startOffset) : 0, to = b.contains(range.endContainer) ? offsetAt(b, range.endContainer, range.endOffset) : undefined, words = shownIn(b).slice(at, to);
-      return { b, from: at + words.search(/\S/), words: words.trim() };
-    }).filter(x => x.words);
+    // From one paragraph of a book into the next, also into the next chapter: what each of them says.
+    const root = range.commonAncestorContainer, all = root.nodeType === 1 ? [...root.querySelectorAll('[data-block]')].filter(b => range.intersectsNode(b)) : [];
+    const over = all.some(b => b._text) ? all.map(b => ({ b, ...chosenIn(range, b) })).filter(x => x.words) : [];
     if (over.length > 1) return { ...about(over[0].b, over.map(x => x.words).join('\n\n'), range), chosen: true, from: over[0].from };
     const quote = written(counted ? s.toString().replace(number.textContent, '') : s.toString()).trim();
     if (quote && !el.closest('textarea, input')) {
