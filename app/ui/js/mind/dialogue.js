@@ -118,7 +118,7 @@ export function dialogue(act) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
-    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.error || 'No answer came.'));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.error || 'No answer came.'));
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
@@ -137,7 +137,7 @@ export function dialogue(act) {
         ? h(
             'div',
             { class: 'dl-again' },
-            button('Try again', () => act.again(t)),
+            t.shut ? button('Agents may read it', () => act.open(t)) : button('Try again', () => act.again(t)),
           )
         : null,
     );
