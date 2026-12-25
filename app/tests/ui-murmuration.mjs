@@ -124,6 +124,7 @@ try {
     await page.mouse.move(x + w / 2, y + h / 2);
     await page.rests();
     await page.evaluate(() => new Promise(done => setTimeout(done, 1500))); // resting on it brings the flock down, and it is still the name you mean
+    await page.mouse.move(x + w / 2 + 1, y + h / 2);
     await page.rests();
     must((await page.evaluate(() => document.getElementById('gl').style.cursor)) === 'pointer', 'a name does not look as if it could be pressed');
     await page.mouse.down();
@@ -138,6 +139,31 @@ try {
     await page.rests();
     must((await view()) === before, `not back: ${await view()} from ${before}`);
     must((await page.evaluate(() => window.chosen)) === null, 'the book is still chosen');
+  });
+
+  await runner.check('when the view moves under a resting pointer, the name that is there now is meant', async () => {
+    const at = n => [n.x + n.w / 2, n.y + n.h / 2],
+      on = (n, [x, y]) => x > n.x - 6 && x < n.x + n.w + 6 && y > n.y - 6 && y < n.y + n.h + 6,
+      far = await page.names();
+    await page.keyboard.press('+');
+    await page.rests();
+    // One that stands elsewhere when all of it is seen again.
+    const one = (await page.names()).find(n => far.every(f => f.name !== n.name || !on(f, at(n))));
+    must(one, 'every name stays where it is');
+    await page.mouse.move(...at(one));
+    await page.rests();
+    await page.keyboard.press('0');
+    await page.rests();
+    must(!(await page.names()).some(n => n.name === one.name && on(n, at(one))), `${one.name} is still there`);
+    await page.evaluate(() => (window.chosen = null));
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.rests();
+    const title = await page.evaluate(() => window.chosen?.title);
+    must(title !== one.name, `${one.name} is opened, and it is no longer there`);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('0');
+    await page.rests();
   });
 
   await runner.check('wherever you look closely, and whichever way you go on, there are birds in sight', async () => {

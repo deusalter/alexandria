@@ -2079,16 +2079,21 @@ let lastClick = 0;
 function nameAt(x, y) {
   return capOrder.find((c) => fst[c].aN > 0.5 && capPrev[c].some((q) => x > q[0] && x < q[2] && y > q[1] && y < q[3])) ?? -1;
 }
-// The name you pointed at last is still meant while the pointer rests, though its flock has flown on with it.
+// The name you pointed at last is still meant while the pointer rests and the view stays, though its flock has flown on with it.
 let pointed = null;
-const point = (x, y) => { const c = relZ() < 3 ? nameAt(x, y) : -1; pointed = c < 0 ? null : { c, x, y }; };
-const nameMeant = (x, y) => (relZ() >= 3 ? -1 : pointed && Math.hypot(pointed.x - x, pointed.y - y) < 4 ? pointed.c : nameAt(x, y));
+const rests = (x, y) => !!pointed && Math.hypot(pointed.x - x, pointed.y - y) < 4 && pointed.from === [cam.x, cam.y, cam.zoom].join();
+const point = (x, y) => {
+  if (rests(x, y)) return;   // a hand is never quite still
+  const c = relZ() < 3 ? nameAt(x, y) : -1;
+  pointed = c < 0 ? null : { c, x, y, from: [cam.x, cam.y, cam.zoom].join() };
+};
+const nameMeant = (x, y) => (relZ() >= 3 ? -1 : rests(x, y) ? pointed.c : nameAt(x, y));
 function flockAt(x, y) {
   if (relZ() >= 3) return -1;
   const named = nameMeant(x, y), flies = named >= 0 ? named : pickFlock(x, y);
   return flies >= 0 || !staysDown(false) ? flies : ui.hoverC;
 }
-// Pressing a flock goes to it, and chooses its book, or the author it is named after. Esc goes back to where you were.
+// Pressing a flock goes to it, and chooses its book, or what it is named after. Esc goes back to where you were.
 let framed = -1, cameFrom = null, freeNow = null;
 const namesake = (c) => {
   const books = members[c].filter((i) => TYPES[T.nodeType[i]] === 'work');
