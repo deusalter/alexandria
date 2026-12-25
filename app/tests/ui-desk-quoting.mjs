@@ -33,6 +33,11 @@ const checks = [
   () => check('a book that opens with the manuscript leaves the keyboard in the writing', async () => {
     const { p } = await open('Next.'); await beside(p); await p.reload(); await p.waitForSelector('.desk-beside .book .blk'); await p.waitForFunction(() => document.activeElement.closest('.cm-content')); await p.waitForTimeout(400); ok(await p.evaluate(() => !!document.activeElement.closest('.cm-content')), 'in the writing, and not in the book');
   }),
+  () => check('a bookmark in the book beside the manuscript is the book’s, and is kept', async () => {
+    const { a, p } = await open('Next.'); await beside(p); await p.locator('.desk-beside .book .blk').first().click(); await p.keyboard.press('b'); await p.waitForSelector('.desk-beside .ribbon:not([hidden])');
+    await within(async () => JSON.stringify(await a.api('GET', '/api/state')).includes('"bookmarks.w-phaedrus":[{'), 'in the archive');
+    await p.evaluate(() => AX.go('#reader/w-phaedrus')); await p.waitForSelector('.page.reader .ribbon:not([hidden])');
+  }),
   () => check('a passage goes from the book into the line with its place, and the book is a source', async () => {
     const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
     await within(() => file().includes('old age'), 'in the file'); ok(new RegExp(`^The king answers “a preservative against the forgetfulness of old age” \\[@[\\w-]+\\]<!-- ax-quote [^\\n]*block="${FIRST}"[^\\n]*-->\\.\\n\\nNext\\.$`).test(file()), 'the text and nothing else: ' + file()); equal((await a.api('GET', '/api/scholar/sources')).sources?.[0]?.title ?? 'none', 'Phaedrus', 'a source'); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words'); equal(await p.locator('.writing-page .margin.right .note').count(), 0, 'not a note to self');
