@@ -61,7 +61,7 @@ try {
     equal(await said(), ['Nobody asks why.', 'He did it himself.', 'The first of all.'], 'All of them, the newest first');
     await page.locator('.leaf .lf-words', { hasText: 'On night 3 the lamp' }).waitFor(); // without a quotation its whole paragraph is lifted
     await key(']');
-    await page.locator('.leaf .lf-words', { hasText: 'nobody was told' }).waitFor();
+    await page.locator('.leaf .lf-chapter', { hasText: 'Night 2' }).waitFor(); // the words stand on the leaf before too, and the chapter's name comes when the chapter was read
     equal([await chosen(), await page.locator('.leaf .lf-chapter').innerText(), await page.locator('svg.threads path').count()], ['He did it himself.', 'Night 2', 1], 'The second');
     equal(await page.evaluate(() => document.querySelector('#places .here')?.getAttribute('href')), '#discovery', 'The place in the bar');
   });
