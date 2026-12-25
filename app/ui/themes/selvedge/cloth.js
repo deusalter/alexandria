@@ -63,7 +63,7 @@ export function hang(panel, tint, dyeOf) {
     Object.assign(el.dataset, { ends: ends.map((e) => e.toFixed(4)).join(' '), to: to.toFixed(4), here: at });
   }
   const soon = () => { frame ||= requestAnimationFrame(draw); }, seen = new MutationObserver(soon), wide = new ResizeObserver(soon);
-  function down() { cancelAnimationFrame(frame); seen.disconnect(); wide.disconnect(); el.remove(); panel.classList.remove('sv-woven'); panel.style.removeProperty('--sv-cloth'); if (hung?.panel === panel) hung = null; }
+  function down() { cancelAnimationFrame(frame); panel.removeEventListener('change', soon); seen.disconnect(); wide.disconnect(); el.remove(); panel.classList.remove('sv-woven'); panel.style.removeProperty('--sv-cloth'); if (hung?.panel === panel) hung = null; }
   seen.observe(panel, { attributes: true, attributeFilter: ['hidden'] }); seen.observe(panel.querySelector('.pp-list'), { childList: true, subtree: true, characterData: true }); if (thread) seen.observe(thread, { attributes: true, attributeFilter: ['style'] });
   panel.addEventListener('change', soon); wide.observe(panel); hung = { panel, soon, down }; soon();
 }
