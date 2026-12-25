@@ -431,7 +431,7 @@ void main(){
   float per = max(length(fwidth(vTex / uFieldTexel)) * 0.7071, 1e-4), lod = own ? max(0.0, log2(per)) : 0.0;   // texels to a pixel
   vec4 T = textureLod(uField, vTex, lod);
   float F = own ? T.r + 1.4 * max(T.g - 0.5, 0.0) * T.r : T.r, G = own ? T.g * 2.0 : F;
-  if (own ? T.r + T.g < 0.03 : F < 0.18) discard;
+  if (own ? T.r + T.g + T.b < 0.03 : F < 0.18) discard;
   vec2 st4 = uFieldTexel * (own ? 4.0 : 1.0);
   vec4 X1 = textureLod(uField, vTex + vec2(st4.x, 0.0), lod), X0 = textureLod(uField, vTex - vec2(st4.x, 0.0), lod), Y1 = textureLod(uField, vTex + vec2(0.0, st4.y), lod), Y0 = textureLod(uField, vTex - vec2(0.0, st4.y), lod);
   float edgeW = 0.0, deepW = 0.0;   // how much the body and its depth change over a pixel: worked out from the plate, so that a line has no steps
@@ -713,7 +713,8 @@ void main(){
     // deep night
     float vig = smoothstep(1.35, 0.15, length(px / uVP.y));
     vec3 bg = mix(uSkyA, uSkyB, mix(0.6, 1.0 - 0.9 * smoothstep(0.1, 1.0, d / max(uPlateR, 1.0)), uPlate)) * mix(0.55, 1.0, vig);
-    bg *= 0.80 + 0.40 * fbm(px / uVP.y * 5.0) * uDeco + 0.20 * (1.0 - uDeco);   // the grain of an aquatint
+    vec2 wp = q / uVP.y * 3.0; float cloud = fbm(wp * 1.3);
+    bg *= 0.80 + 0.40 * mix(0.5, cloud, uDeco);   // the grain of an aquatint
     bg *= 1.0 - 0.42 * valley - 0.20 * bend * step(leaf, 0.0) + 0.10 * bend * step(0.0, leaf);
     if (uAstrolabe > 0.001 && uPlate > 0.001) bg += vec3(0.012, 0.068, 0.076) * rim * uPlate * uAstrolabe * (0.45 + 0.55 * uDepth);   // twilight along the frame
     if (uAurora > 0.001 && uDeco > 0.001) {
@@ -728,8 +729,7 @@ void main(){
     }
     // the band of the catalogue: star density (data), dust lanes (decoration)
     float m = 1.0 - exp(-dens * 1.4);
-    vec2 wp = q / uVP.y * 3.0;
-    float dust = mix(1.0, 0.45 + 0.9 * fbm(wp * 2.2 + vec2(uTime * 0.004, 0.0) + fbm(wp * 1.3) * 1.5), uDeco);
+    float dust = mix(1.0, 0.45 + 0.9 * fbm(wp * 2.2 + vec2(uTime * 0.004, 0.0) + cloud * 1.5), uDeco);
     vec3 milk = uMilkCol * m * dust * uMilky;
     vec3 c = bg + milk + scene + texture(uBloom, vUv).rgb * uBloomAmt;
     c = aces(c * uExposure);

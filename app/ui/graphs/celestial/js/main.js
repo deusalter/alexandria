@@ -66,7 +66,7 @@ await document.fonts.ready;
 await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
 // It is laid out for this window (plate.js), and keeps that shape in any other.
 const PLATE = { w: window.innerWidth || 1280, h: window.innerHeight || 736 }; PLATE.us = Math.max(1, Math.min(1.44, Math.min(PLATE.w, PLATE.h) / 1000));
-const NAME_FACE = '"IM Fell English SC"', TRACK = 0.13, faceWide = new Map();
+const NAME_FACE = '"IM Fell English SC"', TRACK = 0.11, faceWide = new Map();
 /** How wide a name is, one point high. */
 function nameWide(text) { if (!faceWide.has(text)) { ctx.font = `100px ${NAME_FACE}`; faceWide.set(text, ctx.measureText(text).width / 100 + TRACK * ([...text].length - 1)); } return faceWide.get(text); }
 const sky = buildSky(A, N, SEED, { win: PLATE, measure: nameWide, foot: HOSTED ? { w: 352, h: 34 } : { w: 0, h: 0 }, wide: () => (mine.count ? PLATE.h * (0.05 + 0.026 * Math.min(1, mine.count / 240)) : 0) });
@@ -612,7 +612,15 @@ function pin(w, sx, sy) {
   const vd = unprojectView(sx, sy), va = worldToView(w);
   const R = qFromTo(norm3(va), vd);
   cam.q = qNorm(qMul(cam.q, qConj(R))); basis();
+  for (let k = 0; k < 3 && cam.k < 0.5; k++) { level(); cam.q = qNorm(qMul(cam.q, qConj(qFromTo(norm3(worldToView(w)), vd)))); basis(); }
+  level();
   return R;
+}
+/** The plate keeps its head up, however it is pulled, and its edge comes no further than the middle of the window. */
+function level() {
+  if (cam.k > 0.5) return;
+  const F = B.F, s = Math.hypot(F[0], F[1]) || 1, far = Math.acos(Math.max(-1, Math.min(1, F[2]))) * sky.per / s, within = (v, most) => Math.max(-most, Math.min(most, v));
+  cam.q = lookQ(toSky(within(-F[1] * far, PLATE.w / 2), within(F[0] * far, PLATE.h / 2), sky.per)); basis();
 }
 
 // van Wijk & Nuij smooth zoom-and-pan, in (angle, view width)
@@ -673,7 +681,7 @@ function updateCamera(dt) {
     }
     if (!cam.dragging && cam.omega) {
       const a = Math.hypot(...cam.omega);
-      if (a * dt > 1e-7) { const R = qAxis(norm3(cam.omega), a * dt); cam.q = qNorm(qMul(cam.q, qConj(R))); basis(); }
+      if (a * dt > 1e-7) { const R = qAxis(norm3(cam.omega), a * dt); cam.q = qNorm(qMul(cam.q, qConj(R))); basis(); level(); }
       const decay = Math.exp(-dt / 0.33); cam.omega = cam.omega.map((x) => x * decay);
       if (a < 1e-4) cam.omega = null;
     }
@@ -1864,11 +1872,21 @@ const nameLines = new Map();
 /** The name of a constellation under its figure, in a bow, as an engraver writes it. It is as large as there is room for on the
     plate, and grows a little less than the figure when one comes nearer. */
 function nameUnder(c, p, R) {
-  const q = sky.name[c], text = nameText(c), key = c + text, near = scale() / sky.per, fs = Math.max(9, Math.min(44, q.size * Math.pow(near, near < 1 ? 0.75 : 0.6)));
+  const q = sky.name[c], text = nameText(c), key = c + text, near = scale() / sky.per, fs = Math.max(10, Math.min(44, q.size * Math.pow(near, near < 1 ? 0.75 : 0.6)));
   if (!nameLines.has(key)) nameLines.set(key, linesOf(text, q.size, q.wide + 1, nameWide));
-  const lines = nameLines.get(key), font = `${fs}px ${NAME_FACE}`, at = p.y + R * q.foot + fs * 0.95, bow = Math.max(620, q.wide * near * 3.4), out = [], boxes = []; let y1 = 0;
-  lines.forEach((line, k) => { const L = arcLayoutPre(arcMeasure(line, font, fs * TRACK), p.x, at - bow, bow + k * fs * LEAD, Math.PI / 2, true); out.push(L); boxes.push(...arcGlyphBoxes(L, fs, 3, true)); y1 = at + k * fs * LEAD; });
-  return { lines: out, boxes, fs, foot: y1 + fs * 0.4, bow: bow + (lines.length - 1) * fs * LEAD, mid: at - bow };
+  const lines = nameLines.get(key), flat_ = fs < 15.5, font = `${fs}px ${NAME_FACE}`, at = p.y + R * q.foot + fs * 0.95, bow = Math.max(620, q.wide * near * 3.4), out = [], boxes = []; let y1 = 0;
+  lines.forEach((line, k) => {
+    if (flat_) { const w = nameWide(line) * fs, y = at + k * fs * LEAD; out.push({ line, y, w, out: [[line[0], p.x - w / 2, y], [line.at(-1), p.x + w / 2, y]] }); boxes.push([p.x - w / 2 - 3, y - fs * 0.8, p.x + w / 2 + 3, y + fs * 0.35]); y1 = y; return; }
+    const L = arcLayoutPre(arcMeasure(line, font, fs * TRACK), p.x, at - bow, bow + k * fs * LEAD, Math.PI / 2, true); out.push(L); boxes.push(...arcGlyphBoxes(L, fs, 3, true)); y1 = at + k * fs * LEAD; });
+  return { flat: flat_, lines: out, boxes, fs, foot: y1 + fs * 0.4, bow: bow + (lines.length - 1) * fs * LEAD, mid: at - bow };
+}
+/** A small name is written straight, or its letters would be too fine to read. */
+function writeSmall({ lines, fs }, halo, colour, alpha) {
+  const still = !cam.dragging && !cam.fly && !cam.omega && Math.abs(cam.logST - cam.logS) < 1e-3, to = still ? Math.round : (v) => v;
+  ctx.save(); ctx.globalAlpha = Math.min(1, alpha * 1.05); ctx.font = `${fs}px ${NAME_FACE}`; ctx.letterSpacing = `${fs * TRACK}px`; ctx.lineJoin = 'round';
+  const firm = made?.letters.firm; ctx.strokeStyle = firm ? made.col.halo + '1)' : halo; ctx.lineWidth = firm ? 6 : 3; for (const l of lines) ctx.strokeText(l.line, to(l.out[0][1]), to(l.y));
+  ctx.fillStyle = colour; for (const l of lines) ctx.fillText(l.line, to(l.out[0][1]), to(l.y));
+  ctx.restore();
 }
 let shown = new Map();
 const agentFigSegs = new Map();
@@ -2108,7 +2126,8 @@ function drawOverlay() {
     if (tBoxes) titleClaim(tBoxes);
     const haloN = cl.halo + '0.86)', first_ = L || under.lines[0];
     const fgN = arN ? agentCss(arN.agent, 1) : cl.name + '1)';
-    for (const l of L ? [L] : under.lines) arcDraw(l, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
+    if (!L && under.flat) writeSmall(under, haloN, fgN, alpha);
+    else for (const l of L ? [L] : under.lines) arcDraw(l, haloN, fgN, arN ? Math.min(1, alpha * 1.1) : alpha);
     // Subtitle first (so the rename seal never crowds it)
     if (zl > 1.0 && zl < 4.5 && bestRr > 0) {
       const subFs = Math.round(Math.max(11, fs * 0.48));
@@ -2653,7 +2672,7 @@ const show = {
   figA: new Float32Array(C), cg: new Float32Array(C).fill(1), kg: new Float32Array(12).fill(1),
   exp: 1, bloom: 0.5,
   tint: [1, 1, 1], milk: [1, 1, 1], paper: [1, 1, 1], lines: [1, 1, 1], figInk: [1, 1, 1], rimInk: [1, 1, 1],
-  rimCol: [0.80, 0.72, 0.52], plateTint: [0.93, 0.955, 0.985],
+  rimCol: [0.80, 0.72, 0.52], plateTint: [0.955, 0.958, 0.950],
   folio: 0, astrolabe: 0, aurora: 0, depth: 0, stereo: 0,
 };
 const cg48 = new Float32Array(48).fill(1), cl48 = new Float32Array(48 * 4);
@@ -2681,7 +2700,7 @@ const TINTS = {
     plateTint: [0.93, 0.955, 0.985],
   },
 };
-const DEFAULT_TINT = { sky: [1, 1, 1], milk: [1, 1, 1], paper: [1, 1, 1], lines: [1, 1, 1], figInk: [1, 1, 1], rimInk: [1, 1, 1], rimCol: [0.80, 0.72, 0.52], plateTint: [0.93, 0.955, 0.985] };
+const DEFAULT_TINT = { sky: [1, 1, 1], milk: [1, 1, 1], paper: [1, 1, 1], lines: [1, 1, 1], figInk: [1, 1, 1], rimInk: [1, 1, 1], rimCol: [0.80, 0.72, 0.52], plateTint: [0.955, 0.958, 0.950] };
 let orderBy = null;
 const arrNow = () => (st.pristine || !hand ? EMPTY_ARR : hand.arr);
 const agentCss = (a, al = 1) => { const c = AGENTS[a] ? AGENTS[a].ink[st.theme] : [1, 1, 1]; return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${al})`; };

@@ -41,7 +41,7 @@ export function linesOf(text, size, wide, measure) {
   return best.map((l) => l.join(' '));
 }
 /** How large a name is written under a figure of this radius. */
-export const sizeOf = (r, us = 1) => clamp((5.6 + 0.155 * r) , 10 * us, 25 * us);
+export const sizeOf = (r, us = 1) => clamp(7.6 + 0.14 * r, 12 * us, 25 * us);
 export const LEAD = 1.2;   // from one line of a name to the next
 
 const rnd = (k, salt) => { const x = sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
