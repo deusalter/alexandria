@@ -1,3 +1,5 @@
+import { notifyArchiveChanged } from '../archive.mjs';
+import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
 import {
   getNotesTree,
@@ -199,6 +201,9 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
+      // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
+      const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
+      if (followed.length) await notifyArchiveChanged(archiveDir, followed).catch(() => {});
       sendJson(res, 200, result);
     },
   },
