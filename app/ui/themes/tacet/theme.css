@@ -944,6 +944,7 @@ html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture
 /* The contents of a book: at the end of each line, how long the chapter is, as a note (values.js). */
 html[data-theme=tacet] .page-panel .pp-row.chapter { padding-right: calc(46 * var(--u)); }
 .t-value { position: absolute; right: calc(14 * var(--u)); top: calc(2 * var(--u)); width: calc(22 * var(--u)); height: calc(34 * var(--u)); pointer-events: none; fill: var(--ink); }
+html:not([data-theme=tacet]) .t-value { display: none; } /* a list that stays open while the theme changes */
 .t-value .yours { fill: var(--p-you); } .pp-row.here .t-value { fill: var(--accent-ink); }
 html[data-theme=tacet] .t-brace { opacity: .5; }
 html[data-theme=tacet] .book.spread .tethers .no { transform: translateX(calc(-34px * var(--ax-scale, 1))); } html[data-theme=tacet] .book.spread .tethers .no.back { transform: translateX(calc(34px * var(--ax-scale, 1))); }   /* outside the bar's own number */
