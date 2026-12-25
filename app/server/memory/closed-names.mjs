@@ -1,11 +1,13 @@
 // What you closed to agents is not named to them either: a link to it in an open note goes as [[…]], with the words
-// you gave the link kept. Applied where text leaves for an agent: the prompt and the MCP answers.
+// you gave the link kept. Applied where text leaves for an agent: the prompt and the MCP answers. Under all the ways to
+// write a link lies names-net.mjs, which finds a private file by its path or its name with the ending wherever it stands.
 import fs from 'node:fs/promises';
 
 import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { ensureNoteIndexReady } from '../notes/index-db.mjs';
 import { formerNames } from '../notes/moved-outside.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
+import { decoded, netOf, unsigned } from './names-net.mjs';
 import { getExclusions, matchExclusion } from './privacy.mjs';
 
 /** Names are compared without regard to case, accents, spacing, signs that show nothing, or the way the accents are written. */
@@ -52,6 +54,8 @@ const DEFINITION = new RegExp(
   + String.raw`(<[^<>\n]*>|(?!\S*:)(?:(?!\\n)[^\n"<>])+?\.(?:(?:md|markdown)(?=[ \t\r\n\\"]|$)|[a-zA-Z0-9]{1,10}(?=(?:[ \t]+${TITLE})?[ \t]*(?:\r?\n|\\n|"|$)))|(?:(?!\\n|\\?")\S)+)(${GAP}${TITLE}(?=[ \t]*(?:\r?\n|\\n|"|$)))?(?:([ \t]*(?=\r?\n|\\n|$|"[ \t]*(?:\r?\n|$)))|)`,
   'gm',
 );
+/** What begins an address that nothing stands around, and its line. */
+const BARE = /(\]:[ \t]*|\b(?:href|src|data|poster|cite|action)=)((?!\\n)[^\s<>"'\\](?=[^\n"<>]* )[^\n"<>]{1,600})/gi;
 /** [words][label], [label][] and [label], which stand for what the definition of the label points at. */
 const REFERENCE = new RegExp(String.raw`(?<!(?<!\\)\[)(\[((?:${SAID}|\[${SAID}*\]){1,600})\])(\[(${SAID}{0,600})\])?(?!\])`, 'g');
 /** A tag of HTML with what stands in it, and one that has words for what it points at, or what a cut left of them. */
@@ -97,28 +101,9 @@ const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+inter
 const FRONT = /(?<=^|["\n>\uFEFF]|\\n)---[ \t]*(?:\r?\n|(?:\\r)?\\n)(?=(?:\s|\\[rn])*(?:#|[^\s:"\\][^\n:"\\]{0,60}:(?:\s|\\|$)))[\s\S]*?(?=(?:\n|\\n)---|$)/g;
 /** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
 const VALUE_END = /\n|"|(?<=(?<!\\)(?:\\\\)*)\\[nrt"]/g;
-/** A line that is a property, or one of its list, or a property in a list: what stands in it, up to its end. */
-const PROPERTY = /((?:(?:^|[\n\uFEFF]|\\n)[ \t>]*|"[ \t]*)(?:-[ \t]+(?:[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+)?|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
+/** A line that is a property, or one of its list: what stands in it, up to its end. */
+const PROPERTY = /((?:^|["\n\uFEFF]|\\n)[ \t]*(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
 
-/** A field of Dataview, on a line of its own or in brackets within one: "cover:: Diary/tide.png", [up:: Diary/March.md]. What it
-    says may stand in quotation marks, and so may each of a list. */
-const FIELD = new RegExp([
-  String.raw`((?:"[ \t]*|(?:^|[\n\uFEFF]|\\n)[ \t>]*)(?:(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t]+)*KEY)((?:QUOTED|[^\n"\\]|\\(?![n"])){1,600})`,
-  String.raw`(\[KEY)((?:QUOTED|[^\n"\\[\]]){1,600})(?=\])`,
-  String.raw`(\(KEY)((?:QUOTED|[^\n"\\()]|\([^\n"\\()]{0,600}\)){1,600})(?=\))`,
-].join('|').replaceAll('KEY', String.raw`[^\s:"\\()[\]#>][^\n:"\\()[\]]{0,60}::[ \t]*`)
-  .replaceAll('QUOTED', String.raw`(?<=(?:::|,)[ \t]{0,20})(?:"[^"\n\\]{1,600}"|\\"(?:(?!\\["n])[^"\n]){1,600}\\")(?=[ \t]{0,20}(?:[,\])"\r\n]|\\n|$))`), 'g');
-
-/** Without %20 and its like. A lone % is part of the name. */
-const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
-
-const SIGNS = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', ndash: '–', mdash: '—', hellip: '…' };
-/** Without &amp; and its like. */
-const unsigned = (t) => t.replace(/&(?:#x([0-9a-f]{1,6})|#(\d{1,7})|([a-z]{2,6}));/gi, (raw, hex, dec, name) => {
-  if (name) return SIGNS[name.toLowerCase()] ?? raw;
-  const code = hex ? parseInt(hex, 16) : Number(dec);
-  return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : raw;
-});
 /** Without the \ before a sign. */
 const unslashed = (t) => t.replace(/\\(?=[^\p{L}\p{N}\\])/gu, '');
 const spaced = (t) => t.replace(/\+/g, ' ');
@@ -387,10 +372,6 @@ function longNames(names) {
 /** Whether `target`, written in `folder`, names something closed. `names` is what `closedNames` answered. */
 export const namesClosed = (names, target, folder = null) => Boolean(closedTarget(names, target, folder));
 
-/** Whether words, as the label of a group on a canvas, are called as a closed file is, with its ending or its whole path. Words
-    with a / between them are words, and a link in them is hidden for itself. */
-export const calledAsFile = (names, words, folder = null) => !words.includes('[')
-  && (/\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,10}\s*$/i.test(words) ? namesClosed(names, words, folder) : /[\\/]/.test(words) && names.is(targetName(words)));
 
 /** The words that closed and open names begin with, and how long a name may be as it is written. */
 const known = new WeakMap();
@@ -508,27 +489,9 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       const link = web || (all[i] === '[' && /^(?:!?\[\[[^[\]]{1,600}\]\]|\[[^[\]]{0,600}\]\([^()]{1,600}\))/.exec(all.slice(i, i + 1300)));
       if (link) return void (starts.lastIndex = i + link[0].length);
       if (stop < i) { VALUE_END.lastIndex = i; stop = VALUE_END.exec(all)?.index ?? all.length; }
-      const was = all[i - 1], before = all.slice(Math.max(done, i - 80), i), mark = /['`]$/.exec(before)?.[0];
-      const up = paths && folder !== null && !/[^\s"'`[(,]/.test(was || '') && /^(?:\.[\\/]{1,4}){0,4}\.\.[\\/]{1,4}[^\s"'`\\/]/.test(all.slice(i, i + 32));
+      const before = all.slice(Math.max(done, i - 80), i), mark = /['`]$/.exec(before)?.[0];
       let end = stop;
-      if (mark) for (let k = i; k < Math.min(stop, i + (up ? 600 : longest)); k += 1) {
-        if (all[k] !== mark || all[k - 1] === '\\') continue;
-        if (mark === "'" && all[k + 1] === mark) k += 1; // twice, it stands for itself
-        else if (!letter(all[k + 1])) { end = k; break; }
-      }
-      /** What stands there as it is read: within ' ' a ' is written twice. */
-      const plain = (from, to) => (mark === "'" ? unmarked(from, to).replaceAll("''", "'") : unmarked(from, to));
-      if (up) {
-        let to = valueEnd(i, end), rel = upFrom(folder, plain(i, to));
-        // A , ends it, unless there is a page with one in its name.
-        for (let k = to, n = 0; all[k] === ',' && n < 4; n += 1) {
-          k = all.indexOf(',', k + 1);
-          if (k < 0 || k > end) k = end;
-          const more = upFrom(folder, plain(i, k).trimEnd());
-          if (names.page(more || '') || names.page(`${more}.md`)) { to = k; rel = more; }
-        }
-        if (names.shut(rel)) return void ((out += all.slice(done, i) + '…'), (done = to), said?.add(fold(rel)), (starts.lastIndex = to));
-      }
+      if (mark) for (let k = i; k < Math.min(stop, i + longest); k += 1) if (all[k] === mark && all[k - 1] !== '\\' && !letter(all[k + 1])) { end = k; break; }
       const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(fold(all.slice(i, i + 80)))?.[0];
       const known = word && first.has(word), goesOn = cut && end - i <= longest && /^(?:$|"\s*(?:[,}\]]|$))/.test(all.slice(end, end + 20));
       if (!known && !goesOn) return;
@@ -564,7 +527,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       if (found.to >= all.length) starts.lastIndex = all.length;
     }
     /** What stands there, without the \ before a sign. */
-    function unmarked(i, j) { return all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''); }
+    function plain(i, j) { return all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''); }
     function valueEnd(i, end) {
       let deep = 0;
       const quoted = /["'`]/.test(all[i - 1] || '');
@@ -576,6 +539,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       return end;
     }
   };
+
   const drawing = (raw, from, cut) => {
     // Cut short, it may have gone on to say which boxes are links.
     if (!cut && !raw.includes('internal-link')) return raw;
@@ -595,24 +559,12 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       // A path, or a list of them; one within a sentence is a word of yours.
       const sent = sweep(value, { paths: true });
       return sent !== value && (/^\[[^\]\n]*\]?$/.test(value) || /^[\s…"'\\]*$/.test(sent)) ? key + sent : raw;
-    })
-    .replace(FIELD, (raw, ...found) => {
-      const [key, value] = found.slice(0, 6).filter((part) => part !== undefined);
-      if (sweep(value, { paths: true }) === value) return raw;
-      // One path or a list of them, and a path may have a comma in it. One within a sentence is a word of yours.
-      const parts = value.split(','), sent = [];
-      for (let i = 0, n; i < parts.length; i += n) {
-        for (n = Math.min(4, parts.length - i); ; n -= 1) {
-          const one = parts.slice(i, i + n).join(','), hidden = sweep(one, { paths: true });
-          if (/^[\s…"'\\]*$/.test(hidden)) { sent.push(hidden); break; }
-          if (n === 1) { sent.push(one); break; }
-        }
-      }
-      return key + sent.join(',');
     });
+  // Without brackets or quotation marks an address ends at its first space. A path that is known goes on: Shut/Old sums
+  if (!within) text = text.replace(BARE, (raw, lead, line) => lead + names.net(line, { folder, put: (path, at) => (at ? path : lead.endsWith('=') ? (path.includes("'") ? '…' : `'${path}'`) : `<${path}>`) }));
   for (const definition of beside ? beside.matchAll(DEFINITION) : []) defined(definition);
   // First the addresses, which may hold a [[link]] themselves.
-  return text
+  const sent = text
     .replace(INLINE, (raw, label, url, title) => {
       const found = target(url, title);
       if (!found) return raw;
@@ -671,6 +623,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
     .replace(CUT_WORDS, (raw, words, rest = '') => ((rest || !whole) && (says(words) || (!rest && (begins(words) || breaksOff(words)))) ? '[…' : raw))
     // Where the address was hidden, your words for it stay only if they do not say the name.
     .replace(WORDS, (raw, edge, words) => (says(words) || (edge !== '[' && ends(words)) ? `${edge}…` : raw));
+  return within ? sent : names.net(sent, { folder, whole, said });
 }
 
 /** Every way a link can name something closed: a set with `has`, or null when nothing is closed. */
@@ -682,8 +635,8 @@ export async function closedNames(archiveDir) {
   const open = new Set();
   const pages = new Map(); // the whole path of every page → 'closed' or 'open'
   const files = new Set(); // what is no page
-  const folders = [];
-  const past = new Set(), pastFolders = new Set(); // whole paths that private notes and their folders had
+  const folders = [], paths = [], shutFolders = []; // the last two are the whole paths, as they are written, also those they had before
+  const past = new Set(), pastFolders = new Set(); // these too, to compare
   const add = (name) => { if (typeof name === 'string' && fold(name)) names.add(fold(name)); };
   /** The whole path and every tail of it: a link may give as little as the file's name. */
   const addPath = (rel, into = names, file = true, but = null) => {
@@ -713,6 +666,7 @@ export async function closedNames(archiveDir) {
       const folder = ref.slice('note-folder:'.length);
       if (folder !== '.') {
         addPath(folder, names, false);
+        shutFolders.push(folder);
         // A link may give only the nearest folders.
         const parts = fold(folder).split('/');
         parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
@@ -720,6 +674,7 @@ export async function closedNames(archiveDir) {
     } else if (ref.startsWith('note:')) {
       notes = true;
       addPath(ref.slice(5));
+      paths.push(ref.slice(5));
     } else if (ref === 'all:notes' || ref === 'all:linked-notes' || ref === 'all:memory') {
       notes = true;
     } else if (ref === 'all:manuscripts') {
@@ -742,6 +697,7 @@ export async function closedNames(archiveDir) {
     for (const row of db.prepare('SELECT path, aliases_json FROM files').all()) {
       const shut = gone.has(fold(row.path)) || closedAt(row.path);
       addPath(row.path, shut ? names : open);
+      if (shut) paths.push(row.path);
       pages.set(fold(row.path), shut ? 'closed' : 'open');
       if (shut && row.aliases_json && row.aliases_json !== '[]') {
         try { JSON.parse(row.aliases_json).forEach((a) => add(String(a))); } catch { /* no aliases then */ }
@@ -749,15 +705,17 @@ export async function closedNames(archiveDir) {
     }
     // What a private note was called before, unless an open page is called so now.
     // One that went this moment may be that open page, under a name its rule does not know yet.
-    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) addPath(rel);
+    for (const rel of last) if (!pages.has(fold(rel)) && !gone.has(fold(rel)) && closedAt(rel)) { addPath(rel); paths.push(rel); }
     for (const { was, now } of former) {
-      for (const rel of [was, ...now.filter(closedAt)]) addPath(rel, names, true, open);
+      for (const rel of [was, ...now.filter(closedAt)]) { addPath(rel, names, true, open); if (pages.get(fold(rel)) !== 'open') paths.push(rel); }
       past.add(bare(fold(was)));
     }
     const openPages = [...pages].filter(([, is]) => is === 'open').map(([page]) => page);
-    for (const before of formerFolders.map((x) => fold(x.was))) {
+    for (const { was } of formerFolders) {
+      const before = fold(was);
       if (openPages.some((page) => page.startsWith(`${before}/`))) continue;
       pastFolders.add(before);
+      shutFolders.push(was);
       addPath(before, names, false, open);
       const parts = before.split('/');
       parts.forEach((_, i) => folders.push(parts.slice(i).join('/')));
@@ -772,20 +730,24 @@ export async function closedNames(archiveDir) {
 
   const wasClosed = (rel) => { const name = fold(rel); return past.has(bare(name)) || pastFolders.has(name) || [...pastFolders].some((f) => name.startsWith(`${f}/`)); };
   const inside = (name) => folders.some((f) => name.startsWith(`${f}/`) || name.includes(`/${f}/`));
+  const page = (rel) => pages.get(fold(rel)) || null;
+  /** Whether the page at this whole path, given in every way it may be read, is closed or would be if it were written. */
+  const shut = (...ways) => !ways.some((rel) => [rel, `${rel}.md`].some((one) => page(one) === 'open')) && ways.some((rel) => { try { return closedAt(rel) || wasClosed(rel) || shutFolders.some((folder) => fold(folder) === fold(rel)); } catch { return false; } }); // what is no path names nothing
   // Also a note that is not written yet, when the link says it is in a closed folder.
   return {
+    /** A text without the paths and the files' names that are left in it, whatever stands around them. */
+    net: netOf({ paths: () => paths, folders: () => shutFolders, open: (name) => open.has(asPath(name)), opens: () => open, page, shut }),
     is: (name) => names.has(name),
     /** Whether it is a file and no page. */
     file: (name) => files.has(name),
     /** For a path as it stands or as the last part of an open page's path. */
     open: (name) => open.has(name),
     /** 'closed' or 'open' for the whole path of a page that is there. */
-    page: (rel) => pages.get(fold(rel)) || null,
+    page,
     has: (name) => names.has(name) || (!open.has(name) && inside(name)),
     /** Whether it lies in a closed folder, by its path alone. */
     inside,
-    /** Whether the page at this whole path, given in every way it may be read, is closed or would be if it were written. */
-    shut: (...ways) => !ways.some((rel) => [rel, `${rel}.md`].some((one) => pages.get(fold(one)) === 'open')) && ways.some((rel) => { try { return closedAt(rel) || wasClosed(rel); } catch { return false; } }), // what is no path names nothing
+    shut,
     /** Every name, the open ones too. */
     each(tell) { names.forEach(tell); open.forEach(tell); },
     /** For what is left of a cut link, where only part of a name is there to compare. */
@@ -796,11 +758,11 @@ export async function closedNames(archiveDir) {
   };
 }
 
-const MAY_NAME = /(?:inFolder|hasLink|link|file|image|pages?)\(|file\.\w|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|(?:[^\s:]:[: \t]|(?:^|\n|\\n|")[ \t]*-[ \t])[^\n]{0,300}(?:\/|\.[a-z][a-z0-9]{1,9}\b)|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
+/** Whether a text could name a page at all. This only saves the time to look closer: whatever has a bracket, a path, or the ending of a file in it, may. */
+const MAY_NAME = /[[\]\\/]|\.[a-z0-9]{1,10}(?![a-z0-9])|(?:inFolder|hasLink|link|file|image|pages?)\(|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&(?:[\w-]+=|#x?[0-9a-f]+;|[a-z]{2,6};)/i;
 
-/** Whether a text that may be cut short could name a page at all: in one that is long enough to be cut, also in a property, a
-    field or a list, which may break off before the end of a name. */
-export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text) || (text.length > 120 && /[^\s:]:[: \t]|(?:^|\s)-[ \t]/.test(text));
+/** The same for a text that may be cut short: one that is long enough to be may break off within a name. */
+export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text) || text.length > 120;
 
 /**
  * JSON with each text in it hidden for itself, since in the whole of it nothing says where one ends; also a canvas that

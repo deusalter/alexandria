@@ -58,6 +58,13 @@ check('a closed folder with nothing in it', async (o) => {
   o.put('Open/More.md', 'Kept [[Zebra/Unwritten]].'); assert.equal(await o.read('Open/More.md'), 'Kept [[…]].');
   await inApp(o.dir, 'Zebra', 'Later'); assert.equal(await o.read('Open/More.md'), 'Kept [[…]].');
 });
+check('in the middle of a sentence', async (o) => {
+  o.put('Open/More.md', 'The sums are in Quince sums.xlsx since May, and Shut/Deep/Quincewood is where the trees are.');
+  fs.renameSync(o.at('Shut'), o.at('Later')); fs.renameSync(o.at('Later/Quince sums.xlsx'), o.at('Later/Plain.xlsx')); fs.rmSync(o.at('Later/Deep/Quincewood.md'));
+  assert.equal(await o.read('Open/More.md'), 'The sums are in … since May, and … is where the trees are.');
+  assert.equal(await o.call('read_passage', { ref: 'note:Shut/Quince sums.xlsx' }), await o.call('read_passage', { ref: 'note:Shut/Nowhere.xlsx' }));
+  assert.equal(await o.call('search_archive', { query: 'Shut/Quince sums.xlsx' }), await o.call('search_archive', { query: 'Shut/Nowhere sums.xlsx' }));
+});
 check('there and back again', async (o) => {
   await inApp(o.dir, 'Shut', 'Zebra'); o.put('Open/More.md', 'Kept [[Zebra/Unwritten]].'); await inApp(o.dir, 'Zebra', 'Shut');
   assert.equal(await o.read('Open/More.md'), 'Kept [[…]].'); await o.quiet('back');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Rarer ways to write down where a private file is. An agent reads, lists and finds the open page without the name of
-// that file, and all the rest of it as you wrote it. Made-up notes only.
+// that file, and all the rest of it as you wrote it, whatever stands around the name. Made-up notes only.
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { streamAgentReply } from '../server/agents/cli.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { closedNames, hideClosedNames, withoutNames } from '../server/memory/closed-names.mjs';
 import { addMemoryEntry, contestMemoryEntry } from '../server/memory/index.mjs';
 import { setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import * as store from '../server/memory/store.mjs';
@@ -20,7 +21,8 @@ const check = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`
 const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-rare-names-'));
 await ensureArchiveLayout(dir);
 const page = async (rel, text) => { const at = path.join(dir, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(at), { recursive: true }); await fsp.writeFile(at, text); };
-for (const file of ['Shut/Zinnia sums (old).xlsx', 'Shut/Teasel, 2025.xlsx', 'Open/Teasel, Alice.xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt']) await page(file, 'x');
+for (const file of ['Shut/Zinnia sums (old).xlsx', 'Shut/Teasel, 2025.xlsx', 'Open/Teasel, Alice.xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt',
+  'Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Open/Quillwort 2025.rc1', 'Open/Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Shut/list.xlsx', 'Open/Harbour list.xlsx']) await page(file, 'x');
 await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); for (const file of ['Shut/Sorrel.md', 'Shut/Sorrel leaf.md']) await page(file, 'You let this one be read.');
 
 /** Pages by way: what stands in each, and what an agent gets of it. */
@@ -54,7 +56,8 @@ const ways = {
 const begun = 'a '.repeat(60), cut = ['cover:: Zinnia list.xlsx', '(cover:: Zinnia list.xlsx)', '> cover: Zinnia list.xlsx', '- up: "Zinnia list.xlsx"', 'cover:: "Zinnia list.xlsx"'];
 /** What is open, or only looks like it, stays as it is. */
 const open = {
-  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'See <a href="Harbour.md">ours</a> cover: Zinnia.txt', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.', 'said:: "he kept Zinnia.txt", and more, or less\n[mood:: "calm, and still"]\nup:: "Open/Harbour.md", Harbour.md', `Home/Shut/Play, and ${begun}: a - b`],
+  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.', 'said:: "he kept Zinnia", and more, or less\n[mood:: "calm, and still"]\nup:: "Open/Harbour.md", Harbour.md', `Home/Shut/Play, and ${begun}: a - b`,
+    'On 2024/01/02 and/or later, v1.25 of it.\nZinnia. Sums (old), and Zinnia... See https://example.org/Shut/Zinnia.txt?a=Zinnia.txt or Harbour list.xlsx.', '[ME]: https://example.org/Zinnia.txt "Zinnia"\nZinnia.txtual and notZinnia.txt are other words.'],
   'Shut/Seen': [`---\ncover: '../Sorrel.md'\nall: ['../Sorrel.md', '../../Open/Harbour.md']\nsays: 'It''s ../ up'\n---\nBody text.`, `Kept.\ncover:: '../Sorrel.md'\n> up: '../Sorrel.md'\nall:: "../Sorrel.md", "../Sorrel leaf.md"`,'Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
 const pages = { space: [], endings: [], unwritten: [], fields: [] };
@@ -62,13 +65,33 @@ for (const [way, all] of Object.entries(ways)) for (const [i, [text, sent]] of a
 const stays = [];
 for (const [folder, all] of Object.entries(open)) for (const [i, text] of all.entries()) { const rel = `${folder}/stays-${i}.md`; await page(rel, text); stays.push([rel, text]); }
 for (const [i, text] of cut.entries()) await page(`Open/cut-${i}.md`, `${begun}\n${text}\n\nMore text.`);
+/** Every way to write down a file that a review has found, and more that are like them. */
+const encoded = (at) => encodeURI(at).replace(/[()&'[\]]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
+const notations = [
+  (at) => `Kept [here](${at}) so.`, (at) => `Kept ![here](<${at}>) so.`, (at) => `Kept [here](${encoded(at)} "one") so.`, (at) => `Kept [[${at}]] so.`, (at) => `Kept ![[${at}|here]] so.`, (at) => `[[${at}#Rows]]`,
+  (at) => `Kept [here].\n\n[here]: ${at}`, (at) => `[here]: ${at} 'one'`, (at) => `[here]: <${at}> (one)`, (at) => `[here]: ${at} and more`, (at) => `<img src=${at} alt=one>`, (at) => `He said "[ME]: ${at}" loudly.`, (at) => `note: "Compare [here]: ${at}"`,
+  (at) => `<a href="${at}">here</a>`, (at) => `<img alt=here src='${at.replaceAll("'", '&#39;')}'>`, (at) => `<!-- ${at} -->`, (at) => `%%${at}%%`, (at) => `obsidian://open?vault=Mine&file=${encodeURIComponent(at)}`, (at) => `file:///C:/Mine/${encoded(at)}`,
+  (at) => `cover: ${at}`, (at) => `cover: "${at}"`, (at) => `- cover: '${at.replaceAll("'", "''")}'`, (at) => `cover:: ${at}`, (at) => `cover:: "${at}", "Open/Harbour.md"`, (at) => `all:: Open/Harbour.md, ${at}, Harbour.md`, (at) => `**cover**:: ${at}`, (at) => `Kept [cover:: ${at}] and (cover:: ${at}) so.`, (at) => `up: \`${at}\`, \`${at}\``,
+  (at) => `- ${at}`, (at) => `* ${at}\n* more`, (at) => `1. ${at}`, (at) => `- [ ] ${at}`, (at) => `- more\n  - ${at}`, (at) => `[!note] ${at}`, (at) => `| ${at} | more |\n|---|---|\n| more | ${at} |`, (at) => `# ${at}`, (at) => `#### About ${at}?`,
+  (at) => `\`\`\`dataview\nLIST FROM "${at}"\n\`\`\``, (at) => `\`\`\`base\nfilters: file.path == "${at}"\n\`\`\``, (at) => `\`\`\`query\npath:"${at}"\n\`\`\``, (at) => `\`\`\`mermaid\ngraph LR\n  A["${at}"]:::internal-link --> B[End]\n  click A "${at}"\n\`\`\``, (at) => `\`\`\`js\nopen("${at}")\n\`\`\``,
+  (at) => `I keep it in ${at}, mostly.`, (at) => `It is in ${at}. Then more.`, (at) => `See ${at}; or (${at})!`, (at) => `See “${at}” and ‘${at}’ and *${at}* and _${at}_ and ==${at}==`, (at) => `files=${at}|${at}`, (at) => `C:\\Mine\\${at.replaceAll('/', '\\')}`, (at) => JSON.stringify({ file: `x\n${at}` }),
+];
+const heads = [(at) => `cover: "${at.replaceAll('"', '\\"')}"`, (at) => `cover: ${at}\nup: Open/Harbour.md`, (at) => `all:\n  - ${at}\n  - Open/Harbour.md`, (at) => `all: ["Open/Harbour.md", "${at}"]`, (at) => `says: |\n  It is in ${at}.`].map((way) => (at) => `---\n${way(at)}\n---\nKept.`);
+const around = [(text) => `${text}\nMore.`, (text) => `Files to check:\n${text}`, (text) => `${begun.repeat(9)}\n\n${text}\n\nMore.`, (text) => `> ${text.replaceAll('\n', '\n> ')}`, (text) => `- ${text.replaceAll('\n', '\n  ')}\n- more`];
+/** The private files, by all of their path or by the end of it, and the same as others write them. */
+const written = ['Shut/Quillwort [old].xlsx', "Shut/Deep/Quillwort's list, (new) & co.7z", "Quillwort's list, (new) & co.7z", 'Shut/Deep/Quillwort Ébène.md', 'Shut/Deep/Quillwort Ébène', 'Quillwort 2025.rc1', 'Open/Quillwort 2025.rc1'];
+const private_ = [...written, ...written.slice(0, 5).map((at) => at.toUpperCase()), 'Deep/Quillwort Ébène.md'.normalize('NFD'), 'Shut/Deep/Quillwort Ebene.md', 'Quillwort’s list, (new) &amp; co.7z', 'Shut//Deep/./Quillwort%20%C3%89b%C3%A8ne.md', '../Shut/Quillwort [old].xlsx', './Quillwort 2025.rc1'];
 const labels = [['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
 await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i ? {} : { background: '../Foxglove.png' }) })), edges: [] }));
 await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }, { id: 'c', type: 'group', label: 'Shut/Zinnia sums (old).xlsx' }, { id: 'd', type: 'group', label: 'Sorrel and Zinnia' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
 await setExclusion(dir, 'note-folder:Shut', true); for (const ref of ['note-folder:Shut/Seen', 'note:Shut/Sorrel.md', 'note:Shut/Sorrel leaf.md']) await setAllowance(dir, ref, true);
-for (const file of ['Zinnia list.xlsx', 'Zinnia.txt', 'Periwinkle.txt', 'Teasel, Alice.xlsx']) await setExclusion(dir, `note:Open/${file}`, true);
+for (const [i, way] of [...notations, ...heads].entries()) {
+  await page(`Open/way-${i}.md`, way(written[i % written.length]));
+  await page(`Open/late-${i}.md`, `${begun}\n${way(written[i % written.length])}\n\nMore.`);
+}
+for (const file of ['Zinnia list.xlsx', 'Zinnia.txt', 'Periwinkle.txt', 'Teasel, Alice.xlsx', 'Quillwort 2025.rc1']) await setExclusion(dir, `note:Open/${file}`, true);
 
 const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
 const call = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content[0].text;
@@ -112,9 +135,36 @@ try {
     for (const word of ['teasel', 'alice', '2025']) await sameAsNowhere(word);
   });
   await check('how a page begins, in a list of them, where that breaks off within the name', async () => {
-    const some = (await call('list_notes', { folder: 'Open' })).split('\n').filter((line) => line.includes(begun.trim()) && !line.includes('Home/'));
+    const some = (await call('list_notes', { folder: 'Open', limit: 100 })).split('<archive-material ').filter((one) => one.includes('note:Open/cut-'));
     assert.equal(some.length, cut.length);
     assert.deepEqual(some.filter((line) => /zinnia/i.test(line) || !line.includes('…')), []);
+  });
+  await check('every way to write down a private file, in five surroundings', async () => {
+    const names = await closedNames(dir), wrong = [], told = /quillwort|ébène|ebene|%c3%89b/i;
+    const texts = (at) => [...notations.flatMap((way) => around.map((put) => put(way(at)))), ...heads.map((way) => way(at))];
+    for (const at of private_) for (const text of texts(at)) {
+      const sent = withoutNames(names, text, { whole: true, folder: 'Open' }), gate = withoutNames(names, `{"text":${JSON.stringify(text)}}`);
+      if ([sent, gate].some((one) => told.test(one.normalize('NFC')) || (/Harbour\.md/.test(text) && !/Harbour\.md/.test(one)))) wrong.push(`${JSON.stringify([sent.slice(-160), gate.slice(-160)])} for ${at}`);
+    }
+    assert.deepEqual([wrong.length, wrong.slice(0, 5)], [0, []]);
+    // What is open stays, in every one of them.
+    for (const at of ['Open/Harbour.md', 'Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z', 'Harbour list.xlsx', '../Shut/Seen/Harbour.md', 'Shut/Sorrel.md']) for (const text of texts(at)) {
+      const sent = withoutNames(names, text, { whole: true, folder: 'Open' });
+      if (sent !== text) wrong.push(`${JSON.stringify(sent.slice(-160))} for ${JSON.stringify(text.slice(-160))}`);
+    }
+    assert.deepEqual([wrong.length, wrong.slice(0, 5)], [0, []]);
+  });
+  await check('the same as an agent reads them, lists them and looks for them', async () => {
+    const wrong = [];
+    for (const i of [...notations, ...heads].keys()) { const got = await read(`Open/way-${i}.md`); if (/quillwort|ébène/i.test(got) || !got.includes('…')) wrong.push(got); }
+    assert.deepEqual(wrong, []);
+    for (const folder of ['Open', 'Shut/Seen']) { const list = await call('list_notes', { folder, limit: 100 }); assert.ok(!/quillwort|ébène/i.test(list), list.split('\n').find((line) => /quillwort|ébène/i.test(line))); }
+    for (const word of ['quillwort', 'ébène', 'rc1']) await sameAsNowhere(word);
+  });
+  await check('what a cut leaves of the name of a private file', async () => {
+    for (const [text, sent] of [['It is in Shut/Deep/Quillw…', 'It is in ……'], ['It is in Open/Teasel, Ali', 'It is in …'], ['He wrote: Quillwort 2025.r...', 'He wrote: ……'], ['It is in Open/Harb…', 'It is in Open/Harb…'], ['Now and/or lat…', 'Now and/or lat…']]) {
+      assert.equal((await hideClosedNames(dir, text)).replace(/\.{3}$/, '…'), sent);
+    }
   });
   await check('all else stays as you wrote it', async () => {
     assert.deepEqual(await wrongIn(stays), []);
