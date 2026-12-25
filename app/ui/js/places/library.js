@@ -90,10 +90,11 @@ const wholes = by => by.split(/(?=, translated by )/).map(x => h('span', { class
 /** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
 export function inHand(w, open, more = null) {
   const said = isManuscript(w) ? w.premise || w.synopsis : w.note, title = w.title || w.id, { by, of } = linesOf(w);
+  const [word, ...at] = openLabel(w).split(', '); // the chapter you are in, where there is room for it
   return [
     h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, wholes(by)), h('h2', { class: 'lib-title', ...capitals(title) }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
-    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, openLabel(w)), more),
+    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', 'aria-label': openLabel(w) + ' ' + title, onclick: () => open(w.id) }, word, at.length ? h('span', { class: 'lib-at' }, ', ' + at.join(', ')) : null), more),
   ];
 }
 

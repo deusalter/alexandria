@@ -76,5 +76,6 @@
   .lib-lead { flex-wrap: wrap; height: auto; gap: 0 var(--s-4); } .lib-lead > :is(h1, .lib-do) { min-height: var(--row-h); display: flex; align-items: center; } .lib-do { margin-left: 0; }
   .page.library { overflow: hidden auto; } .page.library:not(:has(> .det-body)) > .shelf { min-height: calc(140 * var(--u)); } /* a shelf in a low window keeps its height, and the page scrolls */
   .lib-hand { gap: var(--s-4); } .page.library[data-shelf=case] .lib-go { gap: var(--s-3); } .lib-go .primary { padding-inline: var(--s-3); }
-  .page.library[data-shelf=case] .lib-book { gap: 0 var(--s-3); }
+  .page.library[data-shelf=case] .lib-book { gap: 0 var(--s-3); } .page.library[data-shelf=case] .lib-book > .lib-of { flex: 0 1 auto; white-space: normal; }
 }
+@media (max-width: 53.6875em) { .page.library[data-shelf=case] .lib-at { display: none; } } /* the name of the book comes before the name of its chapter */
