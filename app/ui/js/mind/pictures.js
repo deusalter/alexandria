@@ -48,7 +48,20 @@ export function paintFor(what, wear) {
 const DRAWN = Object.entries(PAINTED).map(([graph, title]) => ({ id: `plain-${graph}`, graph, title, plain: true }));
 let today = new Map(); // id of a painting → the address of it on your graph as it is now
 let drawn = new Map(); // `graph light` → { src, pencil, dark }: addresses of its picture and of one to lie under the blank sheet
-on('archive:changed', () => ([drawn, today] = [new Map(), new Map()]));
+let made = [], // the addresses of all that was drawn here of your things as they are now
+  old = []; // and as they were, which an open page may still show
+const addressOf = blob => (made.push(URL.createObjectURL(blob)), made.at(-1));
+/** They hold their pictures until they are let go. One you put on may still be on its way to the graph. */
+function letGo() {
+  if (place || !old.length) return;
+  const all = old;
+  old = [];
+  setTimeout(() => all.forEach(x => URL.revokeObjectURL(x)), 10_000);
+}
+on('archive:changed', () => {
+  [drawn, today, old, made] = [new Map(), new Map(), [...old, ...made], []];
+  letGo();
+});
 const keyOf = graph => `${graph} ${graph === 'pixelfield' && document.documentElement.dataset.light}`;
 function draws(graph) {
   const key = keyOf(graph),
@@ -64,7 +77,7 @@ function draws(graph) {
           const d = at.getImageData(0, 0, 8, 5).data;
           let light = 0;
           for (let i = 0; i < d.length; i += 4) light += (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) / 255 / 40;
-          return { src: URL.createObjectURL(whole), pencil: URL.createObjectURL(bare), dark: light < 0.45 };
+          return { src: addressOf(whole), pencil: addressOf(bare), dark: light < 0.45 };
         },
         e => {
           now.delete(key);
@@ -235,7 +248,7 @@ export function picturesPlace(main, graph) {
     let src;
     try {
       const [is] = await pictures(c.graph, c, [{ width: 1600 }], { hangs: true });
-      src = URL.createObjectURL(is);
+      src = addressOf(is);
       await Object.assign(new Image(), { src }).decode();
     } catch {
       return now.set(c.id, pictureOf(c)); // it stays as it was
@@ -571,6 +584,7 @@ export function picturesPlace(main, graph) {
     destroy() {
       gone = true;
       if (place === mine) place = null;
+      letGo();
       clearTimeout(resting);
       off();
       near.disconnect();
