@@ -22,6 +22,7 @@ import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
+import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
@@ -169,9 +170,14 @@ export async function loadArchiveExclusionMap(archiveDir) {
     }
   }
 
-  const entries = await entriesForRules(archiveDir, await getExclusions(archiveDir));
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries };
+  const rules = await getExclusions(archiveDir);
+  const entries = await entriesForRules(archiveDir, rules);
+  const chapters = await chaptersForRules(archiveDir, rules);
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters };
 }
+
+/** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
+export const chaptersForRules = async (archiveDir, rules) => ([...rules.items, ...rules.allow].some((x) => isChapterRef(x.ref)) ? chaptersOfTwo(archiveDir) : null);
 
 /**
  * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
@@ -408,11 +414,37 @@ async function removedBeside(archiveDir, ref, taken) {
   return out;
 }
 
+/** Opened now, it could be the other computer's chapter that is open in a moment. */
+function mustBeSure({ unsure }) {
+  if (unsure) throw httpError(409, 'The chapters of two computers are just being put together. Until they are, this one stays closed to agents.');
+}
+
+/** The same for a chapter: another one may have had its number, and is private with it until you say something of that one. */
+function rulesBesideChapter(chapters, current, ref, marking) {
+  const others = (rules) => rules.filter((x) => x.ref !== ref);
+  const items = others(current.items);
+  const its = chapters.get(ref);
+  if (!marking && items.length < current.items.length) {
+    for (const [id, chapter] of chapters) {
+      const said = items.some((x) => x.ref === id) || current.allow.some((x) => x.ref === id && isOpenedAs(x, chapter));
+      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso() });
+    }
+  }
+  return {
+    items,
+    allow: others(current.allow),
+    unsure: Boolean(its?.unsure),
+    its: (rules, mark = false) => (its && !mark ? { shared: its.marks } : {}),
+    held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks },
+  };
+}
+
 /**
  * The rules without those for `ref`, and what a new one for it says about its files. The id of an entry can have
  * passed to another file since: what you said about that other one stays with it.
  */
 async function rulesBeside(archiveDir, current, ref, marking) {
+  if (isChapterRef(ref)) return rulesBesideChapter(await chaptersOfTwo(archiveDir), current, ref, marking);
   if (!ref.startsWith('h-')) {
     const others = (rules) => rules.filter((x) => x.ref !== ref);
     const items = others(current.items);
@@ -582,8 +614,9 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, excluded);
+    if (!excluded && (beside.held || current.items.some((x) => x.ref === ref))) mustBeSure(beside);
     const { items } = beside;
-    const allow = excluded ? beside.allow : current.allow;
+    const allow = excluded || beside.held?.shared ? beside.allow : current.allow;
     if (!excluded && beside.held) {
       allow.push({ ref, kind: inferKindFromRef(ref), label: '', added: todayIso(), ...beside.held });
       allow.sort((a, b) => a.ref.localeCompare(b.ref));
@@ -630,6 +663,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
     const beside = await rulesBeside(archiveDir, current, ref, false);
+    if (allowed) mustBeSure(beside);
     const { allow } = beside;
     const items = allowed ? beside.items : current.items;
     if (allowed) {
@@ -758,6 +792,37 @@ export function noteIdsBefore(ref) {
 }
 
 /**
+ * Before the marks of an earlier day come back (`then`) in place of those of now, both the text of their file: one that
+ * has got another id since, and is private under that one, is private under its old id too.
+ */
+export async function keepPrivateBack(archiveDir, now, then) {
+  const { items } = await getExclusions(archiveDir);
+  const renamed = items.filter((x) => noteIdsBefore(x.ref).length);
+  if (!renamed.length) return;
+  const marks = (text) => String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/).flatMap((line) => {
+    try {
+      const m = JSON.parse(line);
+      return typeof m?.id === 'string' ? [m] : [];
+    } catch {
+      return [];
+    }
+  });
+  const here = marks(now);
+  const kin = (a, b) => Boolean(a.uids?.some((u) => b.uids?.includes(u)));
+  const same = (a, b) => a.id === b.id && a.quote === b.quote && a.note === b.note;
+  for (const m of marks(then)) {
+    if (items.some((x) => x.ref === m.id) || here.some((x) => same(x, m))) continue; // it says itself what it is
+    const hidden = renamed.filter((x) => noteIdsBefore(x.ref).includes(m.id)).map((x) => x.ref);
+    if (!hidden.length) continue;
+    // Two versions of one mark were both kept, and one is private: who can say which of the two these words became. It is
+    // open only when each private one is here and is another mark. Of one that was thrown away nobody can say that.
+    const another = (id) => here.some((x) => x.id === id) && here.every((x) => x.id !== id || (x.uids?.length && !kin(x, m)));
+    if (here.some((x) => x.id === m.id && kin(x, m)) && hidden.every(another)) continue;
+    await setExclusion(archiveDir, m.id, true, { kind: 'note', label: String(m.note || m.quote || '').trim().slice(0, 80) });
+  }
+}
+
+/**
  * The rule that keeps a page private because of another one it may be a copy of, or null:
  * - a note whose name a sync program gives to copies, when the note of that name is private, also when that
  *   note is gone;
@@ -770,10 +835,15 @@ export function noteIdsBefore(ref) {
  * - an entry that has the `id` of a private one written in it, because one is a copy of the other (`ruleOfTwin`);
  * - an entry that says no date, when there is a rule for a day that names no file and that no entry has;
  * - an entry beside a private one of nearly the same name ("Rome 2" beside "Rome").
+ * - a chapter that shared its number with another one, when either was closed under it (`manuscripts/shared-numbers.mjs`).
  * One page too many stays private, rather than one too few. A rule of its own always comes first.
  */
 function matchAlike(findExcluded, items, ref, archiveMap) {
   for (const old of noteIdsBefore(ref)) {
+    const hit = findExcluded(old);
+    if (hit) return hit;
+  }
+  for (const old of archiveMap?.chapters?.get(ref)?.from || []) {
     const hit = findExcluded(old);
     if (hit) return hit;
   }
@@ -810,15 +880,17 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
   const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
-  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref)) };
+  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref) || isChapterRef(x.ref)) };
   const notes = without.items.some((x) => x.ref.startsWith('a-'));
-  const archiveMap = entryIds.length || notes ? await loadArchiveExclusionMap(archiveDir) : null;
+  const chapters = without.items.some((x) => isChapterRef(x.ref));
+  const archiveMap = entryIds.length || notes || chapters ? await loadArchiveExclusionMap(archiveDir) : null;
   const look = (ref) => {
     if (said.has(ref.startsWith('note:') ? ref.toLowerCase() : ref)) return;
     const hit = matchExclusion(without, ref, {}, archiveMap);
     if (hit) out[ref] = hit.ref;
   };
   for (const id of entryIds) look(id);
+  if (chapters) for (const id of archiveMap.chapters.keys()) look(id);
   if (notes) for (const id of archiveMap.annotationToWork.keys()) if (noteIdsBefore(id).length) look(id);
   const folders = new Set(without.items.filter((x) => x.ref.startsWith('note:')).map((x) => path.posix.dirname(x.ref.slice('note:'.length))));
   for (const folder of folders) {
@@ -882,7 +954,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
       const rule = byAllowed.get(candidate);
       // An entry without an `id` may have come by the id of the one that was opened.
       const now = (rule.files || rule.id) && fileOf(candidate);
-      if (!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) return rule;
+      if ((!now || (rule.files ? rule.files.includes(now) : archiveMap.entries.wrote.get(now) === rule.id)) && isOpenedAs(rule, archiveMap?.chapters?.get(candidate))) return rule;
     }
     if (candidate.startsWith('h-')) return naming(exclusionsData.allow, candidate);
     if (caseInsensitiveAllow && (candidate.startsWith('note:') || candidate.startsWith('note-folder:'))) {

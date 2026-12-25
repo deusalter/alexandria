@@ -15,6 +15,7 @@ import {
   getBacklinks,
   getOutgoingLinks,
   resolveLink,
+  listRows,
   listTags,
   listTasks,
   searchNotes,
@@ -278,6 +279,13 @@ export const routes = [
       const meant = /^\.\.?\//.test(target) ? path.posix.join(path.posix.dirname(from), target) : target; // from where the link stands
       const chapter = result.resolvedPath ? null : await movedChapter(archiveDir, meant).catch(() => null);
       sendJson(res, 200, chapter ? { ...result, chapter } : result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/rows',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false) }));
     },
   },
   {

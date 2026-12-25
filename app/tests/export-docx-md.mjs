@@ -453,7 +453,7 @@ try {
     const hdrXml = xmlText.get('word/header1.xml');
     const stylesXml = xmlText.get('word/styles.xml');
 
-    assert.ok(docXml.includes('THE SALT BENCH'), 'Missing title on title page');
+    assert.match(docXml, /<w:caps\/><\/w:rPr><w:t xml:space="preserve">The Salt Bench</, 'Missing title on title page, set in capitals');
     assert.ok(docXml.includes('Clara Fenwick'), 'Missing author on title page');
     assert.ok(docXml.includes('14 Shore Street'), 'Missing address on title page');
     assert.ok(docXml.includes('words'), 'Missing word count on title page');
