@@ -34,6 +34,6 @@ export function beside(main, which, times, draw) {
   const at = (e) => { const row = e.type === 'pointerleave' || e.type === 'focusout' ? null : e.target.closest?.(which); if (row === on || !point) return; on = row; const i = row ? [...leaf.querySelectorAll(which)].indexOf(row) : -1; point(i < 0 ? null : i); if (i < 0) delete art.dataset.at; else art.dataset.at = i; };
   for (const what of ['pointerover', 'pointerleave', 'focusin', 'focusout']) leaf.addEventListener(what, at);
   // They end with the page, which is all they hold.
-  const size = new ResizeObserver(again); size.observe(page); size.observe(leaf); new MutationObserver(again).observe(leaf, { childList: true, subtree: true });
+  const size = new ResizeObserver(again); size.observe(page); size.observe(leaf); new MutationObserver(() => { asked = null; again(); }).observe(leaf, { childList: true, subtree: true });
   side.append(art); now();
 }
