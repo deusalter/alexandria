@@ -8,6 +8,7 @@ import {
   normalizeRanges,
   normalizeReadings,
   stripSoftHyphens,
+  countTextWords,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
 
@@ -64,6 +65,8 @@ export const BLOCK_DESCENDANT_TAGS = new Set([
 export const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
 const DROPCAP_CLASS_RE = /^(dropcap|drop-cap|drop_cap|initial|first-letter|firstletter|lettrine|bigcap|cap|dropinitial|drop-letter|letra|illus-cap)$/;
+
+const NO_ALT_RE = /^(?:(?:alternat(?:iv)?e? )?(?:text|description) (?:is )?(?:not|un)[ -]?available|no (?:alt(?:ernative)?|description)\b.*|math(?:ml)?|equation|formula|image)\.?$/i;   // what a program writes when nobody said what a formula is
 
 // ---------- Safe DOM Helpers ----------
 
@@ -1109,7 +1112,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     // MathML: preserve readable text via alttext or math content
     if (tag === 'math') {
       const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
-      if (alt) {
+      if (alt && !(NO_ALT_RE.test(alt) && extractPlainTextSimple(n).trim())) {
         hasAnyContent = true;
         segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: state.indent });
         return;
@@ -1499,7 +1502,8 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
 // ---------- Table Extractor ----------
 
 function extractTableBlock(tableNode, opts) {
-  const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
+  const leads = (el) => tagName(el) === 'a' && /^(?!https?:|mailto:)./i.test(getAttr(el, 'href')) && !/\b(?:noteref|fnanchor)\b/.test(`${getAttr(el, 'epub:type')} ${getAttr(el, 'role')} ${getAttr(el, 'class')}`);
+  const linkCount = countElements(tableNode, leads);
   const rowNodes = [], calls = [];
   opts = { ...opts, calls };
   let caption = '';
@@ -1522,8 +1526,9 @@ function extractTableBlock(tableNode, opts) {
 
   if (rowNodes.length === 0) return { skip: true };
 
-  // Skip TOC / List-of-Illustrations link grids
-  if (linkCount >= 5 && linkCount >= rowNodes.length) {
+  // Skip TOC / List-of-Illustrations link grids: line for line something leads into the book. Words to read that have links in them are none.
+  const lines = rowNodes.filter(({ node }) => countElements(node, leads) > 0).length, words = rowNodes.reduce((n, { node }) => n + countTextWords(extractPlainTextSimple(node)), 0);
+  if (linkCount >= 5 && linkCount >= rowNodes.length && (isInternalLinkOnlyNode(tableNode, Infinity, 0.5) || (lines >= 5 && words <= rowNodes.length * 30))) {
     return { skip: true, links: linkCount };
   }
 

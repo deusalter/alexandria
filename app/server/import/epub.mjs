@@ -854,6 +854,11 @@ function besideContents(items) {
   const keepNameless = !listGoesOn && (wordsIn(nameless) >= SOME_WORDS || isShortDedicationPiece(nameless));
   return [...(keepBefore ? [before] : []), ...(keepNameless ? [nameless] : []), ...(at >= 0 ? [mine.slice(at)] : []), ...rest];
 }
+/** What there is to read before a list that only leads into the book and has no name over it, and after it: the introduction to a part, over the names of its chapters. */
+function besideLinks(items) {
+  const at = items.findIndex((it) => it.isLinkOnly), last = items.findLastIndex((it) => it.isLinkOnly); if (at < 0) return [];
+  return [items.slice(0, at), items.slice(last + 1)].filter((piece) => wordsIn(piece) >= SOME_WORDS);
+}
 const NOTE_RE = /^\[?\s*(?:original\s+)?transcriber[’']?s?\s+notes?\b/i;
 /** What the transcriber says: it goes behind the book, and nothing else goes with it. */
 const isNote = (items) => NOTE_RE.test((items.find((it) => it.text && !QUIET.test(it.kind))?.text || '').trim());
@@ -1220,7 +1225,7 @@ function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFla
     if (ded) {
       return [{ ...sec, items: ded.items, tocTitle: sec.tocTitle || ded.defaultTitle }];
     }
-    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), pieces = (skip ? besideContents(sec.items) : withoutLists(sec.items)).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
+    const skip = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags), found = skip ? besideContents(sec.items) : withoutLists(sec.items), pieces = (skip && !found.length ? besideLinks(sec.items) : found).map((all) => all.filter((it) => it.kind !== 'list')).map((items) => items.slice(Math.max(0, items.findIndex((it) => it.kind !== 'break')))).filter((items) => nonMeta(items).some((it) => it.kind !== 'h' && it.kind !== 'break'));
     const leftOut = isPureSkipSection(fullPath, nonMeta(sec.items), sec.tocTitle, metaFlags, true);
     if (pieces.length < 2) return pieces.map((items) => ({ ...sec, items, leftOut }));
     // Its entry in the book's own contents goes with the words it leads to.
