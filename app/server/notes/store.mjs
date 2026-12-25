@@ -42,7 +42,7 @@ import {
   readPrivacyDoc,
   agentAccess,
   evaluateAgentAccess,
-  updatePrivacyForMove,
+  withRulesAlong,
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
@@ -463,29 +463,47 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
   return safeResolve(absRoot, relPath);
 }
 
+/** Whether a file can have this name: 255 letters, or bytes where a name is counted in them. */
+const hasRoom = (name) => (process.platform === 'win32' || process.platform === 'darwin' ? name.length : Buffer.byteLength(name)) <= 255;
+
 /**
- * The other versions of a note that wait beside it go where it went, or nobody would find that they are of it.
- * Gives `[[from, to]]`. One whose new name is taken, or that another program holds, stays where it is.
+ * The other versions of a note that wait beside it, as `[from, to]`: they go where it goes, or nobody would find that they
+ * are of it. One whose new name is taken stays where it is.
  */
-async function takeVersionsAlong(archiveDir, root, fromPath, toPath) {
-  const [was, is] = [fromPath, toPath].map((p) => path.posix.dirname(p)), base = path.posix.basename(fromPath), went = [];
+async function versionsBeside(root, fromPath, toPath) {
+  const [was, is] = [fromPath, toPath].map((p) => path.posix.dirname(p)), base = path.posix.basename(fromPath), out = [];
   const names = (await fsp.readdir(safeResolve(root, was), { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile()).map((e) => e.name);
   for (const [name, now] of versionsGoAlong(base, path.posix.basename(toPath), [...names.filter((n) => n !== path.posix.basename(toPath) || was !== is), base])) {
-    const from = path.posix.join(was, name), to = path.posix.join(is, now), src = safeResolve(root, from), dest = safeResolve(root, to);
-    const [one, other] = [await pathStat(src), await pathStat(dest)];
-    if (!one || (other && (other.ino !== one.ino || other.dev !== one.dev))) continue; // the same file: only its letters change
-    markInAppPath(archiveDir, from);
-    markInAppPath(archiveDir, to);
-    await movedInApp(archiveDir, from, to, false);
-    try {
-      await moveFileOrDirAtomic(src, dest);
-    } catch {
-      continue;
-    }
-    wentTo(src, dest);
-    went.push([from, to]);
+    if (!hasRoom(now)) throw httpError(400, 'That name is too long.');
+    const from = path.posix.join(was, name), to = path.posix.join(is, now);
+    const [one, other] = [await pathStat(safeResolve(root, from)), await pathStat(safeResolve(root, to))];
+    if (one && (!other || (other.ino === one.ino && other.dev === one.dev))) out.push([from, to]); // the same file: only its letters change
   }
-  return went;
+  return out;
+}
+
+/** Gives every file or folder of `moves` its new name, or none of them. */
+async function moveAll(root, moves) {
+  const gone = [];
+  try {
+    for (const [from, to] of moves) {
+      const [src, dest] = [safeResolve(root, from), safeResolve(root, to)];
+      if (from.toLowerCase() === to.toLowerCase()) {
+        // Only its letters change: it is the same file on most disks, so it goes by way of a third name.
+        const tmp = path.join(path.dirname(src), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
+        await moveFileOrDirAtomic(src, tmp);
+        gone.push([tmp, src]);
+        await moveFileOrDirAtomic(tmp, dest);
+        gone.pop();
+      } else {
+        await moveFileOrDirAtomic(src, dest);
+      }
+      gone.push([dest, src]);
+    }
+  } catch (err) {
+    for (const [now, was] of gone.reverse()) await moveFileOrDirAtomic(now, was).catch(() => {});
+    throw err;
+  }
 }
 
 async function moveFileOrDirAtomic(srcAbs, destAbs) {
@@ -1488,6 +1506,7 @@ function buildPostMoveLookup(preLookup, movedMap) {
 export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
+  if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
@@ -1618,24 +1637,15 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
 
-    // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
-    markInAppPath(archiveDir, fromPath);
-    markInAppPath(archiveDir, toPath);
-    await movedInApp(archiveDir, fromPath, toPath, isDir);
-    if (isCaseOnlyRename) {
-      const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
-      await moveFileOrDirAtomic(srcAbs, tmpAbs);
-      await moveFileOrDirAtomic(tmpAbs, destAbs);
-    } else {
-      await moveFileOrDirAtomic(srcAbs, destAbs);
-    }
-    wentTo(srcAbs, destAbs);
-
-    const versions = isDir ? [] : await takeVersionsAlong(archiveDir, root, fromPath, toPath);
-
-    // Keep privacy exclusions attached to the moved note/folder
-    await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
-    for (const [from, to] of versions) await updatePrivacyForMove(archiveDir, from, to, false);
+    // Perform the filesystem move, of the note's other versions too, with the privacy exclusions attached to all of them
+    const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
+    const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
+    await withRulesAlong(archiveDir, moves, async () => {
+      for (const p of moves.flatMap(([from, to]) => [from, to])) markInAppPath(archiveDir, p);
+      await moveAll(root, moves);
+      await movedInApp(archiveDir, moves);
+    });
+    for (const [from, to] of moves) wentTo(safeResolve(root, from), safeResolve(root, to));
 
     const updatedFiles = [];
     const skippedFiles = [];

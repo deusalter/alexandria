@@ -173,16 +173,20 @@ function followed(rules, come, { names, folders }, prints) {
   return { next, found, opened };
 }
 
-/** The app itself gives a note or folder another name, and takes its rules along: then there is nothing to follow. */
-export async function movedInApp(archiveDir, from, to, isFolder) {
-  await withArchiveLock(archiveDir, 'privacy', async () => {
+/** The app itself gave notes or a folder other names, and takes their rules along (`withRulesAlong`, in whose lock this is): then there is nothing to follow. */
+export async function movedInApp(archiveDir, moves) {
+  const move = async () => {
     const prints = await readPrints(archiveDir);
     if (!prints) return;
-    const now = (rel) => (rel === from ? to : isFolder && rel.startsWith(`${from}/`) ? to + rel.slice(from.length) : null);
+    const now = (rel) => {
+      for (const [from, to, isFolder] of moves) if (rel === from || (isFolder && rel.startsWith(`${from}/`))) return to + rel.slice(from.length);
+      return null;
+    };
     const without = (list) => Object.fromEntries(Object.entries(list).filter(([rel]) => !now(rel)));
     const also = (list) => [...new Set([...list, ...list.map(now).filter(Boolean)])];
     await atomicWriteJson(safeResolve(archiveDir, ...CACHE), { files: without(prints.files), open: without(prints.open), seen: also(prints.seen), folders: also(prints.folders) });
-  }).catch(() => {});
+  };
+  await move().catch(() => {});
 }
 
 /** Lets the rules about notes follow them now, and again whenever a note or a rule changes. `await stop()` ends it. */

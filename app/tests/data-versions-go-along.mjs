@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { evaluateAgentAccess, readPrivacyDoc, setEntityAgentAccess } from '../server/notes/privacy.mjs';
+import { evaluateAgentAccess, readPrivacyDoc, setEntityAgentAccess, setFoldersAgentAccess } from '../server/notes/privacy.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -36,6 +36,12 @@ await put(`Oil${S}.md`, 'Paraffin.\n');
 await put('Tide.md', 'High.\n');
 await put(`Tide${S}.md`, 'Low.\n');
 await put(`Ebb${S}.md`, 'Another one, of which the note is gone.\n');
+for (const name of ['Buoy', 'Reef', 'Sand']) {
+  await put(`${name}.md`, `${name}, the first.\n`);
+  await put(`${name}${S}.md`, `${name}, the second.\n`);
+  await put(`${name}${D}.md`, `${name}, the third.\n`);
+}
+await put('Cove/Jetty.md', 'Jetty, the first.\n');
 await put('wick.md', 'Cotton.\n');
 await put(`wick${S}.md`, 'Flax.\n');
 
@@ -49,6 +55,21 @@ const move = (from, to) => ask('POST', '/api/notes/move', { from, to });
 const waiting = async (rel) => (await ask('GET', '/api/sync/conflicts')).conflicts.filter((c) => c.relPath === `memory/notes/${rel}`).map((c) => c.otherRelPath.replace('memory/notes/', '')).sort();
 const shown = async () => (await ask('GET', '/api/notes/list?recursive=true&limit=100')).notes.map((n) => n.path).sort();
 const forAgents = async (rel) => evaluateAgentAccess(await readPrivacyDoc(dir), rel).allowed;
+const rules = async () => { const { items, allow } = await readPrivacyDoc(dir); return { items, allow }; };
+const close = (name) => setEntityAgentAccess(dir, [{ ref: `note:${name}.md`, allowAgents: false }]);
+const its = (name) => [`${name}.md`, `${name}${D}.md`, `${name}${S}.md`].sort();
+/** Where the words `what` are, and what the rules say of each place. */
+const placesOf = async (what) => {
+  const all = (await fs.readdir(notes, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)), out = [];
+  for (const file of all) if ((await fs.readFile(file, 'utf8').catch(() => '')).startsWith(what)) out.push(await forAgents(path.relative(notes, file).replaceAll('\\', '/')));
+  return out;
+};
+/** Does `work` while `turn(from, to)` is asked before a file gets another name, and `after()` when it has it. */
+const watching = async (turn, after, work) => {
+  const rename = fs.rename;
+  fs.rename = async (from, to) => { await turn?.(String(from), String(to)); await rename(from, to); await after?.(); };
+  try { return await work(); } finally { fs.rename = rename; }
+};
 
 try {
   await check('the other version has the new name too, and waits beside it', async () => {
@@ -79,6 +100,67 @@ try {
     await move('Tide.md', 'Ebb.md');
     assert.equal(await read(`Ebb${S}.md`), 'Another one, of which the note is gone.\n');
     assert.equal(await read(`Tide${S}.md`), 'Low.\n');
+  });
+  await check('a name that has no room for all of them changes nothing', async () => {
+    await close('Buoy');
+    const before = await rules(), long = 'b'.repeat(240);
+    await assert.rejects(move('Buoy.md', `${long}.md`), /400 .*too long/);
+    assert.deepEqual((await there()).filter((n) => /^(?:Buoy|bbb)/.test(n)), its('Buoy'));
+    assert.deepEqual(await rules(), before);
+    assert.deepEqual(await placesOf('Buoy, '), [false, false, false]);
+    await assert.rejects(move('Buoy.md', `${long}${long}.md`), /400 .*too long/);
+  });
+  await check('all of them go, or none', async () => {
+    await close('Reef');
+    const before = await rules();
+    let asked = 0;
+    const stop = (from) => { if (/Reef.*\.md$/.test(from) && ++asked === 3) throw Object.assign(new Error('no'), { code: 'EIO' }); };
+    await watching(stop, null, () => assert.rejects(move('Reef.md', 'Shoal.md')));
+    assert.equal(asked, 3);
+    assert.deepEqual((await there()).filter((n) => /^(?:Reef|Shoal)/.test(n)), its('Reef'));
+    assert.deepEqual(await rules(), before);
+    await move('Reef.md', 'Shoal.md');
+    assert.deepEqual((await there()).filter((n) => /^(?:Reef|Shoal)/.test(n)), its('Shoal'));
+  });
+  await check('the rules are the same at every step', async () => {
+    await close('Sand');
+    await close('Cove/Jetty');
+    const said = [];
+    await watching(null, async () => said.push(...await placesOf('Sand, '), ...await placesOf('Jetty, ')), async () => {
+      await move('Sand.md', 'Beach/Dune.md');
+      await move('Cove', 'Bay');
+    });
+    assert.ok(said.length > 12 && !said.includes(true), said.join(' '));
+    const refs = (await rules()).items.map((x) => x.ref);
+    assert.ok(refs.includes('note:Beach/Dune.md') && refs.includes('note:Bay/Jetty.md'), refs.join(', '));
+    assert.ok(!refs.some((ref) => /Sand|Cove/.test(ref)), refs.join(', '));
+  });
+  await check('rules that cannot be written keep the note where it is', async () => {
+    const before = await rules();
+    const stop = (from, to) => { if (/exclusions\.json$/.test(to)) throw Object.assign(new Error('no'), { code: 'ENOSPC' }); };
+    await watching(stop, null, () => assert.rejects(move('Beach/Dune.md', 'Sand.md')));
+    assert.deepEqual(await there('Beach'), its('Dune'));
+    assert.deepEqual(await rules(), before);
+  });
+  await check('a name that another one had before has the rules of this one', async () => {
+    for (const name of ['Rail', 'Post']) await put(`Quay/${name}.md`, `${name}, the first.\n`);
+    await setFoldersAgentAccess(dir, [{ folder: 'Quay', allowAgents: false }]);
+    const file = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...doc, allow: [{ ref: 'note:Quay/Rail.md', kind: 'linked-note', label: 'Quay/Rail.md', added: '2026-12-20' }] }));
+    assert.deepEqual([await placesOf('Rail, '), await placesOf('Post, ')], [[true], [false]]);
+    await ask('POST', '/api/notes/trash', { path: 'Quay/Rail.md' });
+    await move('Quay/Post.md', 'Quay/Rail.md');
+    assert.deepEqual(await placesOf('Post, '), [false]);
+    await move('Quay/Rail.md', 'Quay/Post.md');
+    assert.deepEqual(await placesOf('Post, '), [false]);
+  });
+  await check('what you opened stays open under its new name', async () => {
+    const file = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...doc, allow: [{ ref: 'note:Quay/Post.md', kind: 'linked-note', label: 'Quay/Post.md', added: '2026-12-20' }] }));
+    await move('Quay/Post.md', 'Quay/Bollard.md');
+    await move('Quay/Bollard.md', 'Quay/bollard.md');
+    assert.deepEqual(await placesOf('Post, '), [true]);
+    assert.deepEqual((await rules()).allow.map((x) => x.ref), ['note:Quay/bollard.md']);
   });
   await check('only a capital letter', async () => {
     await move('wick.md', 'Wick.md');
