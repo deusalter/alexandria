@@ -19,7 +19,7 @@ import { formatChapterId, formatChapterKey, manuscriptDir } from '../manuscripts
 import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } from '../manuscripts/suggestions.mjs';
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
-import { filterOutboundItems, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { castFor } from '../people/index.mjs';
 import { listDisagreements } from '../people/disagree.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
@@ -105,11 +105,12 @@ function material(r, reach, novel, was, room) {
   return { text: out.join('\n\n'), items };
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)].join(', ');
-/** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, so it goes along only while all of that still is. */
+/** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, on what it read elsewhere and on its own pages, so it goes along only while all of that still is, and nothing of this novel was closed since. */
+const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, x.slice(5).replace(/#.*$/, '')).catch(() => false)))).every(Boolean);
 async function before(archiveDir, chain, reach, most) {
   const chapter = (c) => reach.chapters.some((x) => x.n === c.n && x.open), note = async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!await getNote(archiveDir, p).catch(() => null) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); }, side = (s) => (s.ref.startsWith('note:') ? note(s.ref.slice(5)) : reach.chapters.some((x) => x.ref === s.ref && x.open)), out = []; let whole = true;
   for (const b of chain) {
-    const said = [], items = []; whole &&= !!b.within && b.within.chapters.every((n) => chapter({ n })) && (await Promise.all(b.within.notes.map(note))).every(Boolean);
+    const said = [], items = []; whole &&= !!b.within && b.within.chapters.every((n) => chapter({ n })) && [...reach.chapters, ...reach.notes].every((x) => x.open || b.within.closed?.includes(x.ref || `note:${x.path}`)) && (await Promise.all([...b.within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map(note))).every(Boolean) && await stillOpen(archiveDir, b.within.read || []);
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(side))).every(Boolean)) continue; said.push(`- found: ${f.why} ${l.map((s) => `“${short(s.words, 120)}”`).join(' ')}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.where || s.ref, said.at(-1)]); }
     for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; said.push(`- ${c.where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
@@ -166,7 +167,8 @@ async function begin(archiveDir, ms, id) {
 async function run(archiveDir, ms, id, controller, begun) {
   let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; }); begun();
   const { agent, agents, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await read(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
-  await change(archiveDir, ms, id, (x) => { const all = (old = [], now) => [...new Set([...old, ...now])]; x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)) }; });       // what it may read, so that one knows later whether that is still so
+  const all = (old = [], now) => [...new Set([...old, ...now])];
+  await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [] }; });       // what it may read, so that one knows later whether that is still so
   const was = await textsOf(archiveDir, ms, reach);     // as they stand when it begins to read
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. */
   const call = async (who, step = null) => {
@@ -175,7 +177,9 @@ async function run(archiveDir, ms, id, controller, begun) {
     const seen = await previewOutbound(archiveDir, { agent: who, prompt: r.ask, place: 'novel', contextItems: items }); if (seen.excluded?.length) throw httpError(403, seen.excluded[0].reason || 'This is marked never to be sent to agents.');
     await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made
     const out = await recordOutbound(archiveDir, { agent: who, purpose: 'asked', place: 'novel', threadId: `${ms}/${id}`, items: [{ ref: `${id}:request`, kind: 'request', title: 'What you asked', text: r.ask }, ...items] });
-    const raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE }); if (controller.signal.aborted) throw new Error('Stopped.'); return raw || '';
+    const raw = await streamAgentReply({ agent: who, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: !now_?.given, timeoutMs: PATIENCE }); if (controller.signal.aborted) throw new Error('Stopped.');
+    const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent: who, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
+    return raw || '';
   };
   if (r.web) {
     const withForm = (step) => ({ ...step, form: formFor(nonce) });
@@ -212,13 +216,13 @@ async function intoNote(archiveDir, rel, work, first = null) {
 }
 
 /** What is to be done to one text now: { text, made, waits }, and on the entries what became of them. */
-function decide(text, was, entries, { note = false, showFirst = false } = {}) {
+export function decide(text, was, entries, { note = false, showFirst = false } = {}) {
   const made = [], waits = [], read = new Map();
   for (const e of entries) { delete e.problem; const got = against(was ?? null, text, e.asked, { note }); if (got.problem) { e.state = 'lost'; e.problem = got.problem; } else if (got.made && !showFirst && !e.disputed && !e.since && !e.proposed) made.push({ ...got.made, id: e.id }); else waits.push({ ...(got.waits || got.made), id: e.id }); }
   for (const c of waits) read.set(c, c.at); let laid = layIn(text, made); for (const c of laid.crossed) Object.assign(entries.find((e) => e.id === c.id), { state: 'lost', problem: 'twice' });
   if (tooMuch(text, laid.text)) { const less = laid.done.filter((c) => c.words.length > c.instead.length); for (const c of less) { read.set(c, c.at); waits.push(c); } laid = layIn(text, laid.done.filter((c) => !less.includes(c))); }
-  for (const c of waits) if (c.place !== false) { const i = placeOf(laid.text, c, c.words); const e = entries.find((x) => x.id === c.id); if (i >= 0) Object.assign(c, anchor(laid.text, i, i + c.words.length)); else if (e.proposed) Object.assign(e, { state: 'lost', problem: 'twice' }); }       // what waits is known by what stands there now, and by the others when they are in
-  for (const c of layIn(laid.text, waits.filter((c) => c.place !== false && laid.text.startsWith(c.words, c.at))).done) if (c.now) waits.find((x) => x.id === c.id).now = c.now;
+  for (const c of waits) if (c.place !== false) { const to = c.at + laid.done.reduce((n, d) => (d.at + d.words.length <= c.at ? n + d.instead.length - d.words.length : n), 0), i = laid.text.startsWith(c.words, to) && !laid.done.some((d) => d.at < c.at + c.words.length && d.at + d.words.length > c.at) ? to : placeOf(laid.text, c, c.words); const e = entries.find((x) => x.id === c.id); if (i >= 0) Object.assign(c, anchor(laid.text, i, i + c.words.length)); else if (e.proposed) Object.assign(e, { state: 'lost', problem: 'twice' }); }       // what waits is known by what stands there now, and by the others when they are in
+  for (const c of layIn(laid.text, waits.filter((c) => c.place !== false && laid.text.startsWith(c.words, c.at))).done) { const { to, ...own } = c; Object.assign(waits.find((x) => x.id === c.id), own); }       // two that go side by side share the line between them
   const done = laid.done.map(({ to, ...c }) => { const it = { ...c, at: to }; read.set(it, c.at); return it; }); seated([...done, ...waits.filter((c) => c.place !== false)], (c) => read.get(c)); return { text: laid.text, made: done, waits: waits.filter((c) => entries.find((e) => e.id === c.id).state !== 'lost') };
 }
 const signed = (agent, text) => { const by = `by: ${AGENT_DISPLAY_NAME[agent]}`; return (/^---\n/.test(text) ? text.replace(/^---\n/, `---\n${by}\n`) : `---\n${by}\n---\n\n${text}`) + '\n'; };
@@ -272,9 +276,11 @@ async function put(archiveDir, ms, id, got, was) {
 }
 
 // ---- back again, and in ----
+/** What is at work is left alone; what is done and only being put away is waited for. */
+async function settled(archiveDir, ms, id) { const it = ours(archiveDir, ms, id); if (it && (await read(archiveDir, ms, id)).state === 'running') throw httpError(409, 'It is still at work.'); await it?.done; }
 /** Takes back what was done (all, or `only` these ids), or puts in what waits or was taken back. What cannot be done, because you have written there since, is told in `stayed`. */
 async function turn(archiveDir, ms, id, only, back) {
-  if (ours(archiveDir, ms, id)) throw httpError(409, 'It is still at work.');
+  await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
     const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), stayed = [], from = back ? ['made'] : ['waiting', 'left', 'back'], mine = (e) => (!only || only.includes(e.id)) && from.includes(e.state), to = back ? 'back' : 'made', hand = (text, l, key) => { const x = turned(text, r.changes.filter((c) => c[key] === l[0][key] && ['made', 'waiting', 'left', 'back'].includes(c.state) && typeof c.before === 'string'), l.map((c) => c.id), back); return { ...x, done: [...x.done, ...l.filter((c) => !x.done.includes(c.id) && standsAs(x.text, c, back ? c.words : c.instead)).map((c) => c.id)] }; };       // a version you brought back may have done it
     const stand = (beside) => { for (const [cid, at] of beside) { const c = r.changes.find((x) => x.id === cid); Object.assign(c, at); delete c.now; } }, did = (l, done) => { for (const e of l) if (done.includes(e.id)) { e.state = to; delete e.problem; } else stayed.push(e.id); }, by = (key) => Map.groupBy(r.changes.filter((c) => mine(c) && c[key] !== undefined), (c) => c[key]);
@@ -322,7 +328,7 @@ export async function listAsked(archiveDir, ms) {
 }
 /** You were writing in the same words when it wrote there, and yours stand: what it had done waits beside them. */
 export async function besideAsked(archiveDir, ms, id, only) {
-  if (ours(archiveDir, ms, id)) throw httpError(409, 'It is still at work.');
+  await settled(archiveDir, ms, id);
   return locked(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
     for (const c of r.changes) if (c.state === 'made' && only.includes(c.id)) { const text = plain((c.n ? texts[formatChapterKey(c.n)]?.text : (await getNote(archiveDir, c.path).catch(() => null))?.content) || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = placeOf(text, c, c.words), now = at >= 0 ? { at } : standing(text, c, { note: !c.n });
