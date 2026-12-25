@@ -107,6 +107,11 @@ try {
   });
 
   await check('a word is taken in the name of who said it, and the margin leads back to the page', async () => {
+    const here = await page.evaluate(() => location.hash);
+    await open(`#reader/${t}`);
+    equal([await page.locator('.gloss[data-two] .who').innerText(), await page.locator('.gloss[data-two] .gloss-toggle').innerText()], ['Claude Code · Antigravity disagrees', 'Read all three'], 'In the margin');
+    await open(here);
+    await settled();
     const his = page.locator('.du-point.on [data-of=antigravity]');
     await his.getByRole('button', { name: 'Take' }).click();
     await his.locator('.th-verdict', { hasText: 'Taken' }).waitFor();
@@ -114,8 +119,9 @@ try {
     const kept = (await fs.readFile(path.join(dir, 'proposals/notes.jsonl'), 'utf8')).trim().split('\n').map(x => JSON.parse(x));
     equal(kept.map(x => x.agent), ['antigravity'], 'Whose note it is');
     await open(`#reader/${t}`);
-    equal(await page.locator('.gloss[data-two] .gloss-toggle').innerText(), 'Read all three', 'In the margin');
-    await page.locator('.gloss', { hasText: 'asked of three agents' }).waitFor();
+    await page.locator('.gloss[data-taken]', { hasText: 'antigravity on c1.' }).getByText('asked of three agents').evaluate(x => x.click());
+    await page.waitForFunction(want => location.hash.startsWith(want), here);
+    await settled();
   });
 
   await check('one that does not come through is named with its reason, and the two others have read each other', async () => {
@@ -124,7 +130,7 @@ try {
     await page.locator('.dl-line').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#two/s-'));
     await settled();
-    equal((await page.locator('.du-whos').innerText()).replace(/\s+/g, ' ').trim(), 'Claude Code Has not read the others. Ask again 4 calls Codex Codex is out of quota. Ask again 4 calls Antigravity', 'Who is missing');
+    equal((await page.locator('.du-whos').innerText()).replace(/\s+/g, ' ').trim(), 'Claude Code Codex Codex is out of quota or rate-limited. Ask again 4 calls Antigravity', 'Who is missing');
     equal(await sides(), [[['Claude Code'], ['Antigravity Disagrees']], [['Antigravity'], ['Claude Code Disagrees']]], 'What there is');
     fails = null;
     await page.locator('.du-whos').getByRole('button', { name: 'Ask again' }).last().click();
