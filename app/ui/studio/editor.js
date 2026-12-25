@@ -2,7 +2,7 @@
 import { Compartment, EditorSelection, EditorState, Prec, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView, ViewPlugin } from '../vendor/codemirror/view.js';
 import { history, historyField, redo, undo } from '../vendor/codemirror/commands.js';
-import { copied, fresh, indexAt, manuscript, named, propsEnd, section, sectionOf, structural } from './text.js';
+import { copied, fresh, indexAt, manuscript, named, propsEnd, section, sectionOf, sections, structural } from './text.js';
 import { markdownOf } from '../js/from-html.js';
 import { beginIn } from './blank.js';
 import { beginning, ending, renamed, standing } from './caret.js';
@@ -62,13 +62,15 @@ function atName(view, s, text) {
   const tr = st.update(st.replaceSelection(st.toText(bare + (cut < 0 ? '' : text.slice(cut)))), { userEvent: 'input.paste' }), now = tr.state, more = [], called = (x) => !!x && x.title.includes(line);
   const own = sectionOf(now, s.kind, s.n), there = section(now, indexAt(now, now.selection.main.head)), it = !called(own) && called(there) ? there : own;   // begun at the end of a chapter, the choice may run into the next name
   if (it) {
-    const sign = /^#{1,3} /.exec(it.title)?.[0], was = /^#{1,3} /.test(sectionOf(st, it.kind, it.n)?.title || ''); if (sign && !was && bare.startsWith(sign)) more.push({ from: it.name, to: it.name + sign.length });
+    const sign = /^#{1,3} /.exec(bare)?.[0], from = sign ? it.title.indexOf(sign + line) : -1; if (from >= 0) more.push({ from: it.name + from, to: it.name + from + sign.length });
     const at = !notes.length || called(it) ? -1 : now.doc.toString().indexOf(bare, s.pos); if (at >= 0) for (const x of notes) more.push({ from: at + x.at, insert: x.note });
     else if (notes.length) {
       const home = it.kind === 'chapter' ? it : section(now, it.i + 1), to = home?.kind === 'chapter' && home.body > home.head ? Math.min(home.end, propsEnd(now, home) ? propsEnd(now, home) + 1 : home.body) : -1;
       if (to >= 0) more.push({ from: to, insert: now.toText(notes.map((x) => x.note).join('') + (/^(\s*$|#|>|\s*(-|\d+\.) |\||\*\s?\*\s?\*|\[\^[^\]\s]+\]:)/.test(now.doc.lineAt(to).text) ? '\n\n' : '')) });
     }
   }
+  // Where several paragraphs became one name, their remarks go to the words after it too.
+  const before = new Set(sections(st).map((x) => x.title)); for (const x of sections(now)) if (!before.has(x.title)) for (const m of x.title.matchAll(/<!--[\s\S]*?-->/g)) { more.push({ from: x.name + m.index, to: x.name + m.index + m[0].length }); const home = sections(now).find((y) => y.i >= x.i && y.kind === 'chapter' && y.body > y.head); if (home) more.push({ from: home.body, insert: now.toText(m[0] + '\n\n') }); }
   const last = now.changes(more); view.dispatch({ changes: tr.changes.compose(last), selection: { anchor: last.mapPos(now.selection.main.head, -1) }, annotations: structural.of(true), userEvent: 'input.paste', scrollIntoView: true });
 }
 // What you paste out of another program keeps its italics, headings, quotations and footnotes. Ctrl Shift V brings the words alone.

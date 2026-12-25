@@ -102,6 +102,14 @@ await Promise.all([
       } return out; }), note = '<!-- Ada: Dull. -->';
     equal(got, [['The Lamp', note + 'It *was*.'], ['The Lamp', note + '\n\n## One\n\nOn.'], ['The *Lamp*', note + 'Was here.'], ['The Lamp', note + '\n\n## Was'], ['Old', '# The Lamp' + note + '\n\nOn.\n\nWas here.'], ['The Lamp', note + 'It *was*.'], ['The Lamp', note + '\n\n'], ['', `It *was* dark${note}.\n\nOn.`], ['The Lamp', `---\nmood: grey\n---\n${note}\n\n\nWas.`]], 'name and words');
   }),
+  t.runner.check('a heading that goes on a name brings no sign, and several paragraphs in the name of a part bring no remark', async () => {
+    const p2 = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' }), got = await p2.evaluate(async () => {
+      const M = await import('/ui/studio/text.js'), E = await import('/ui/studio/editor.js'), K = await import('/ui/vendor/codemirror/commands.js'), out = [], remark = '<a class=msocomanchor href="#_msocom_1">[A1]</a>', end = '<div style="mso-element:comment-list"><div style="mso-element:comment"><a name="_msocom_1"></a><p>N</p></div></div>';
+      const go = (order, texts, choose, html) => { const { view: v } = E.makeEditor({ parent: document.getElementById('d'), doc: M.join(order, texts) }), was = v.state.doc.toString(), l = M.sections(v.state); v.dispatch({ selection: choose(l) }); const c = new DataTransfer(); c.setData('text/html', html); c.setData('text/plain', 'x'); v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: c, bubbles: true, cancelable: true })); out.push(M.sections(v.state).map((s) => s.title), (v.state.doc.toString().match(/<!-- N -->/g) || []).length); K.undo(v); out.push(v.state.doc.toString() === was); v.destroy(); };
+      go([{ kind: 'chapter', n: 1, title: 'One: ' }], { '01': 'x' }, ([s]) => ({ anchor: s.head }), '<h1>The Lamp</h1>');
+      go([{ kind: 'part', n: 1, title: 'One' }, { kind: 'part', n: 2, title: 'Two' }, { kind: 'chapter', n: 1, title: 'A' }], { '01': 'He went.' }, ([a, , c]) => ({ anchor: a.head, head: c.end }), `<p>It was dark${remark}.</p><p>x <i>y</i>${remark}</p>` + end); return out; });
+    equal([got[0], got[1], got[2], got[3].some((x) => x.includes('<!--')), got[4], got[5]], [['One: The Lamp'], 0, true, false, 2, true], 'names, remarks, undone');
+  }),
   t.runner.check('wherever it is pasted, no remark is in a name, none is lost, and one undo takes all of it back', async () => {
     const p2 = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' }), wrong = await p2.evaluate(async () => {
       const M = await import('/ui/studio/text.js'), E = await import('/ui/studio/editor.js'), K = await import('/ui/vendor/codemirror/commands.js'), wrong = []; let z = 11; const r = (n) => { z = (z * 1103515245 + 12345) & 0x7fffffff; return Math.floor(z / 0x7fffffff * n); }, pick = (l) => l[r(l.length)];
