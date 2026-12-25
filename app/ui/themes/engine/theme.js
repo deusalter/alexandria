@@ -58,7 +58,6 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Fair sheet',
     'human-memory': 'Loci',
-    'agent-memory': 'Intelligences',
     discovery: 'Table',
     graph: 'Planisphere',
   },
@@ -67,6 +66,7 @@ kit.registerTheme({
   graph: 'celestial',
   reading: 'In the Library books stand on a graduated arc, ruled across as far up as you have read, with a red ray for the notes you made. On the reading page, your notes stand on the right in red italic behind a solid gules rule. Agents speak on the left under Petra Sancta hatch bands: horizontal azure lines for Claude Code (IBM Plex Sans), stippled gold for Codex (IBM Plex Mono), and diagonal vert for Antigravity (Space Grotesk). Solid rules mark asserted records; pecked rules mark machine inference.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // The theatre: books in outline on a graduated arc, ruled across as far up as you have read, a red ray for your notes.
@@ -74,8 +74,8 @@ kit.registerTheme({
       kit.stand(container, ctx, {
         spine: { font: '400 "Junicode"' }, cover: { font: 'italic 400 "Junicode"' }, air: 60, bend: 3.2,
         dress(book, w, b, { u }) {
-          if (w.offered) return;
           if (w.spineColor) book.style.setProperty('--cloth', w.spineColor);
+          if (w.offered) return;
           const far = Math.max(0, Math.min(1, w.progress || 0)), notes = w.annotationCount || 0;
           if (far) book.prepend(kit.h('i', { class: 'pe-ruled', style: { height: far * 100 + '%' } }));
           if (notes) book.append(kit.h('i', { class: 'pe-ray', style: { height: Math.min(26, 5 + 2 * Math.sqrt(notes)) * u + 'px' } }));
@@ -95,7 +95,7 @@ kit.registerTheme({
       const H = Math.max(200, window.innerHeight - 52);
       const svg = el('svg', { class: 'pe-orn', viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' });
       const m1 = 8, m2 = 12;
-      const isSplit = ctx.surface === 'human-memory' || ctx.surface === 'agent-memory' || ctx.surface === 'discovery';
+      const isSplit = ctx.surface === 'human-memory' || ctx.surface === 'discovery';
 
       if (!isSplit) {
         svg.append(
