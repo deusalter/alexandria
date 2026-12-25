@@ -114,6 +114,9 @@ try {
     await save('2027-03-13', '11:00', 'Harbour.md', `${yesterday} So be it.`, `${yesterday} So be it.\n\n${now}`); assert.deepEqual((await evening('2027-03-13', '21:20')).at(-1), now); assert.ok(!(await evening('2027-03-13', '21:20')).join(' ').includes('The pilot told me'), 'what you wrote yesterday is shown as of today');
     // A new note that has a template in it: the template is not yours of today, and there is no copy.
     const form = 'What did the weather do today? Write down whatever the weather did.'; await save('2027-03-13', '12:00', 'Weather.md', form, `${form}\n\n${now}`); assert.deepEqual(await evening('2027-03-13', '21:30'), [now]);
+    // No sentence stood there, only a heading: what you wrote before the copy of today is of today too.
+    put('memory/notes/Weir.md', '# Weir\n'); await copy('2027-03-14', '09:00'); await save('2027-03-15', '08:59', 'Weir.md', '# Weir\n', `# Weir\n\n${now}`); await copy('2027-03-15', '09:00'); await save('2027-03-15', '10:00', 'Weir.md', `# Weir\n\n${now}`, `# Weir\n\n${now}\n\n${before}`);
+    assert.deepEqual(await evening('2027-03-15', '21:00'), [now, before], 'a note with only a heading');
     assert.ok(!JSON.stringify(state()['notes.today']).includes('pilot'), 'words of a note are kept among the settings');
   });
   await runner.check('of one sentence without an end there stands as much as there is room for', async () => {

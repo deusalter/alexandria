@@ -41,7 +41,7 @@ async function stood(from, now) {
   // Neither copy need be what the day began with: that of today may be made when you have begun to write, and the one before lacks what you
   // wrote after it. So the prints of the sentences are kept when you first write in a note that day, and the copies only say what they were.
   const kept = today.find(x => x.how === 'stood')?.prints;
-  if (!kept) { const all = first || before ? await read(first || before) : null; return all && { here: all, all }; }
+  if (kept == null) { const all = first || before ? await read(first || before) : null; return all && { here: all, all }; }
   const known = new Map((await Promise.all([first, before].filter(Boolean).map(read))).concat([keysOf(from.body)]).flat().map(k => [print(k), k]));
   const all = kept.split(' ').filter(Boolean).map(p => known.get(p) ?? '\n' + p); // no sentence has a line break in it
   return !copies.length && all.some(k => k[0] === '\n') ? null : { here: all, all }; // put right, perhaps, and nothing tells
