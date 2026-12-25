@@ -95,10 +95,18 @@ let waiting = 0;
 /** Something you did not ask for yourself draws the place again: another light or theme, an agent, words that came. The colours change at once.
     The rest waits as long as you write in a field of it: drawn again, it would lose the caret, and what you go on typing. */
 function drawAgain({ keepScroll = true } = {}) {
-  const was = document.activeElement;
+  const at = document.activeElement, was = at === document.body && lost ? lost.was : at;
+  lost?.stop();
   render({ keepScroll, waits: true });
-  if (!was?.isConnected) twin(was)?.focus({ preventScroll: true });
+  if (!was || was.isConnected) return;
+  const back = late => { if (document.activeElement === document.body) twin(was)?.focus({ preventScroll: !late }); return document.activeElement !== document.body; };
+  if (back()) return;
+  // A list that comes a moment after its place is waited for, unless you go somewhere yourself.
+  const watch = new MutationObserver(() => { if (back(true)) lost?.stop(); }), enough = setTimeout(() => lost?.stop(), 5000);
+  lost = { was, stop() { watch.disconnect(); clearTimeout(enough); lost = null; } };
+  watch.observe(document.getElementById('main'), { childList: true, subtree: true });
 }
+let lost = null; // what had the keyboard, while what stands there now has not come
 function render({ restore = null, keepScroll = false, waits = false } = {}) {
   const waited = !!waiting; clearTimeout(waiting); waiting = 0;
   const r = state.route, main = document.getElementById('main');
@@ -247,7 +255,8 @@ export async function start() {
   wireHead();
   on('route', o => {
     if (!o.keepScroll) document.activeElement?.closest('#places a')?.blur(); // you went somewhere: from the bar the keyboard goes to the page
-    if (o.waits) drawAgain(o); else render(o);
+    if (o.waits) return drawAgain(o);
+    lost?.stop(); render(o);
   });
   on('route', rememberPlace);
   on('archive:named', drawHead);
