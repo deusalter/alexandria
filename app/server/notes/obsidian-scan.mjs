@@ -792,7 +792,7 @@ export async function templatesOfVault(vaultPath, folders) {
     readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
   ]);
   const named = new Set([pathKey(own?.folder), pathKey(templater?.templates_folder)].filter(Boolean));
-  return { folders: folders.filter((f) => named.has(pathKey(f))), day: pathKey(daily?.template).replace(/\.md$/, '') };
+  return { folders: folders.filter((f) => named.has(pathKey(f))), day: pathKey(daily?.template).replace(/\.(?:md|markdown)$/, '') };
 }
 
 /** Commands of Templater, which only Obsidian can carry out. */
@@ -813,7 +813,12 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const prev = vaultFiles?.[f.relPath];
     if (prev?.action === 'templates' && prev.destRelPath) put(f, prev.destRelPath);
   }
-  const short = (s, n) => Array.from(s).slice(0, n).join('').trim();
+  // So many letters, and few enough bytes for every file system.
+  const short = (s, n) => {
+    const some = Array.from(s).slice(0, n);
+    while (Buffer.byteLength(some.join('')) > n * 2) some.pop();
+    return some.join('').trim();
+  };
   const deep = (f) => f.relPath.split('/').length;
   for (const f of [...files].sort((a, b) => deep(a) - deep(b) || naturalCompare(a.relPath, b.relPath))) {
     if (places.has(f.relPath)) continue;
@@ -873,7 +878,10 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       if (curDestHash === prev.destSha256) {
         return { status: 'changed', prev, effectiveDestRel };
       }
-      return { status: 'conflict', prev, conflictReason: 'edited-in-both', effectiveDestRel };
+      if (curDestHash === srcHash && (targetAction === 'notes' || targetAction === 'templates')) {
+        return { status: 'same', prev, effectiveDestRel }; // you made it the same yourself
+      }
+      return { status: 'conflict', prev, conflictReason: prev.destSha256 ? 'edited-in-both' : 'existing-file-differs', effectiveDestRel };
     }
     return { status: 'changed', prev };
   }
@@ -1024,15 +1032,17 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   });
   const inspected = inspectedRaw.filter(Boolean);
 
-  // The folder of templates, unless you sent it somewhere else in an earlier move.
-  const chosenBefore = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  // The folder of templates, unless you sent it, or a folder it is in, somewhere else in an earlier move. What goes for the
+  // whole vault was not said of the templates.
+  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
   const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
-  for (const f of templateFiles) {
-    if (f.templater) {
+  for (const f of inspected) {
+    if (f.templater) { // of any folder: which of them become templates is yours to say
       notUnderstood.push({ path: f.relPath, kind: 'templater', detail: 'Commands of Templater stay as they are written.' });
     }
   }

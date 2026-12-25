@@ -750,6 +750,7 @@ function buildCancelledReport(vaultPath, today) {
     manuscripts: [],
     daybookEntries: 0,
     sources: [],
+    templates: 0,
     words: 0,
     linksKept: 0,
     unresolved: [],
@@ -990,7 +991,7 @@ export async function importObsidianVault(
       } else if (choice.action === 'templates') {
         // A picture beside the templates is a file among the notes, as everywhere.
         if (file.isMarkdown) templatesBucket.push(file);
-        else notesBucket.push({ file, allowAgents: choice.allowAgents });
+        else notesBucket.push({ file, allowAgents: false }); // nobody was asked whether agents may read it
       }
     }
 
@@ -1209,12 +1210,12 @@ export async function importObsidianVault(
               importedAt: new Date().toISOString(),
             });
           } else {
-            const existingHash = await hashFileIfExists(destAbs);
+            // The one that stands there is yours and never came from the vault: no later move may write over it.
             await journalFile(file.relPath, {
               action: 'notes',
               sourceSha256: srcHash,
               destRelPath: destRel,
-              destSha256: existingHash === NON_FILE_HASH_SENTINEL ? null : existingHash,
+              destSha256: null,
               lastConflictCopy: keptRel,
               importedAt: new Date().toISOString(),
             });
@@ -2824,8 +2825,8 @@ export async function importObsidianVault(
               const kept = toArchiveRelPosix(archiveDir, siblingAbs);
               await atomicWriteFile(siblingAbs, buf);
               conflicts.push({ path: file.relPath, kept, reason: cls.conflictReason || 'edited-in-both' });
-              const there = cls.prev ? cls.prev.destSha256 : await hashFileIfExists(destAbs);
-              await journalFile(file.relPath, { ...entry, destSha256: there === NON_FILE_HASH_SENTINEL ? null : there, lastConflictCopy: kept });
+              // One of yours that never came from the vault is not to be written over by a later move either.
+              await journalFile(file.relPath, { ...entry, destSha256: cls.prev?.destSha256 ?? null, lastConflictCopy: kept });
               return;
             }
             await atomicWriteFile(destAbs, buf);

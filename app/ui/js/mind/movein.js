@@ -250,7 +250,7 @@ function table(page) {
     const come = S.folders.filter(f => !['exclude', 'templates'].includes(goesTo(f.path))), // agents are never given templates
       read = come.filter(f => mayRead(f.path)).length;
     list.replaceChildren(
-      h('div', { class: 'mv-top', role: 'row' }, h('span', { role: 'cell' }, may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'))),
+      h('div', { class: 'mv-top', role: 'row' }, h('span', { role: 'cell' }, !come.length ? null : may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'))),
       ...S.folders.filter(shown).map(row),
     );
     list.scrollTop = at;
@@ -289,7 +289,7 @@ function copy() {
     '/api/notes/import/obsidian/run?stream=1',
     {
       vaultPath: S.path,
-      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: goesTo(path), allowAgents: mayRead(path) })),
+      folders: [...new Set(['', ...S.to.keys(), ...S.may.keys()])].map(path => ({ path, action: goesTo(path), allowAgents: mayRead(path) && goesTo(path) !== 'templates' })),
     },
     {
       ctrl: run.ctrl,

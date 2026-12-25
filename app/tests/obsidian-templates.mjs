@@ -96,6 +96,39 @@ try {
     const report = await importObsidianVault(archive, { vaultPath: other, folders: proposed(dry) });
     assert.deepEqual([read('templates/note/Meeting.md'), read(report.conflicts[0].kept)], ['My own\n', 'From another vault\n']);
   });
+  await check('nor by a later move, when the one in the vault was changed; and the same goes for a note of yours', async () => {
+    const other = path.join(tmp, 'other');
+    put(archive, { 'memory/notes/Harbour.md': 'My own harbour\n' });
+    put(other, { 'Harbour.md': 'Their harbour\n' });
+    const move = async () => importObsidianVault(archive, { vaultPath: other, folders: proposed(dry = await dryRunObsidianVault(archive, { vaultPath: other })) });
+    assert.deepEqual((await move()).conflicts.map(x => x.path), ['Harbour.md']);
+    for (const text of ['Changed\n', 'Changed again\n']) {
+      put(other, { 'Harbour.md': 'Their harbour. ' + text, 'T/Meeting.md': 'Their meeting. ' + text });
+      const report = await move();
+      assert.deepEqual([dry.totals.changed, dry.totals.conflict, report.updated], [0, 2, 0], 'it says it will renew what is yours');
+      assert.deepEqual([read('memory/notes/Harbour.md'), read('templates/note/Meeting.md')], ['My own harbour\n', 'My own\n']);
+      assert.deepEqual(report.conflicts.map(x => read(x.kept)).sort(), ['Their harbour. ' + text, 'Their meeting. ' + text]);
+    }
+    put(other, { 'Harbour.md': 'My own harbour\n' });
+    assert.deepEqual([(await move()).conflicts, read('memory/notes/Harbour.md')], [[], 'My own harbour\n'], 'the same words are kept twice');
+  });
+  await check('what lies beside the templates and is none stays private, whatever goes for the folder they are in', async () => {
+    const v = put(path.join(tmp, 'beside'), { '.obsidian/templates.json': '{"folder":"Desk/Forms"}', 'Desk/Open.md': 'x\n', 'Desk/Forms/Letter.md': 'Dear\n', 'Desk/Forms/names.txt': 'Not for agents\n' });
+    await importObsidianVault(archive, { vaultPath: v, folders: [{ path: '', action: 'notes' }, { path: 'Desk', action: 'notes', allowAgents: true }, { path: 'Desk/Forms', action: 'templates', allowAgents: true }] });
+    const rules = JSON.parse(read('privacy/exclusions.json')).items.map(x => x.ref);
+    assert.ok(rules.includes('note-folder:Desk/Forms') && !rules.includes('note-folder:Desk'), rules.join());
+  });
+  await check('a folder you sent to Notes keeps the templates in it, and long names fit every file system', async () => {
+    const long = '樹'.repeat(55), v = put(path.join(tmp, 'nested'), { '.obsidian/templates.json': '{"folder":"Meta/Forms"}', '.obsidian/daily-notes.json': '{"template":"Meta/Forms/Day.markdown"}', 'Meta/A.md': 'a\n', ['Meta/Forms/' + long + '.md']: 'one\n', ['Meta/Forms/' + '林'.repeat(40) + '/' + long + '.md']: 'two\n', 'Meta/Forms/Day.markdown': 'Day\n', 'Else/Week.md': WEEK });
+    dry = await dryRunObsidianVault(archive, { vaultPath: v });
+    assert.deepEqual(dry.notUnderstood.filter(x => x.kind === 'templater').map(x => x.path), ['Else/Week.md'], 'commands in another folder are not told before the move');
+    await importObsidianVault(archive, { vaultPath: v, folders: proposed(dry) });
+    const all = (await listTemplates(archive)).templates.map(t => t.id);
+    assert.ok(all.includes('day/Day.md'), all.join());
+    assert.deepEqual(all.filter(x => x.includes(long.slice(0, 40)) && Buffer.byteLength(path.basename(x)) < 215).length, 2, all.join());
+    await importObsidianVault(archive, { vaultPath: v, folders: [{ path: '', action: 'notes' }, { path: 'Meta', action: 'notes' }] });
+    assert.equal(suggest(await dryRunObsidianVault(archive, { vaultPath: v }), 'Meta/Forms'), 'notes');
+  });
   await check('templates that came as notes before are proposed as templates, until you say otherwise', async () => {
     const old = put(path.join(tmp, 'old'), { '.obsidian/templates.json': '{"folder":"T"}', 'T/Walk.md': 'Where to\n' });
     await importObsidianVault(archive, { vaultPath: old, folders: [{ path: '', action: 'notes' }] });
