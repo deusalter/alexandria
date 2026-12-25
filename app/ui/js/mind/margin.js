@@ -1,5 +1,5 @@
-/* What stands beside a note: the notes it leads to, the sentences that lead to it, and those that only name it. */
-import { api } from '../archive.js';
+/* What stands beside a note: the notes it leads to, the books it quotes, the sentences that lead to it, and those that only name it. */
+import { A, api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, b, isNote, opening, stem, toNote } from './folders.js';
@@ -48,6 +48,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
       out.push({ href, el, ways });
     }
+    for (const p of pages) out.push({ el: bookPage(p), ways: [p.line], begins: p.begins, book: true });
     const all = now.backlinks || [];
     into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
       el: h(
@@ -98,12 +99,21 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (at >= 0) box.querySelectorAll('a, button')[at]?.focus({ preventScroll: true });
     later();
   }
-  let more = false,
+  let pages = [], // where in your books its quotations stand
+    more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
     asked = null,
     last = n;
   const calledBy = () => [P.path, ...(last.aliases || [])].join('\n');
+  /** The page of the book each quotation is from. A note without one asks for nothing that takes time. */
+  async function quotations() {
+    const path = P.path,
+      got = path && (await ask('/api/notes/passages', { path }).catch(() => null));
+    if (!got || path !== P.path || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
+    pages = got.passages;
+    say(last);
+  }
   async function mentions() {
     const names = (asked = calledBy()),
       got = await ask('/api/notes/mentions', { path: P.path }).catch(() => null);
@@ -160,7 +170,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       // A link you are changing stays where it was until it is saved, and known again.
       x.at = now && (now.lines[i] || (x.at?.box === now.box ? x.at : null));
       if (x.at) x.at.box = now.box;
-      const a = drawn.get(x.href)?.find(a => a.getClientRects().length),
+      const a = x.book ? (x.at ? null : (x.words = standing(body, x))) : drawn.get(x.href)?.find(a => a.getClientRects().length),
         here = x.at && !(a && a.compareDocumentPosition(now.box) & 4), // 4: the field comes after it
         r = here ? { top: field + x.at.y, height: x.at.high } : a?.getClientRects()[0];
       x.el.hidden = !r;
@@ -177,7 +187,7 @@ export function margin(P, n, scroll, body, written = () => null) {
       end = y + x.el.offsetHeight;
       taken.push([y, end]);
       end += x.el.classList.contains('short') ? 6 * u : gap;
-      threads.push([line, y + 14 * u]);
+      threads.push([line, y + 14 * u, x.book]);
     }
     // What leads here stands together, in the first room that holds all of it.
     const after = x => (x.el.tagName === 'H3' ? 6 * u : gap),
@@ -191,8 +201,9 @@ export function margin(P, n, scroll, body, written = () => null) {
     box.style.height = Math.max(y, end) + 'px';
     const w = P.side.getBoundingClientRect().left - P.leaf.getBoundingClientRect().right;
     lines.replaceChildren(
-      ...threads.map(([from, to]) => {
+      ...threads.map(([from, to, book]) => {
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        if (book) p.classList.add('of-book');
         p.setAttribute('d', `M${-w} ${from} C${-w / 2} ${from} ${-w / 2} ${to} ${-10 * u} ${to}`);
         return p;
       }),
@@ -220,6 +231,7 @@ export function margin(P, n, scroll, body, written = () => null) {
   P.side.append(box);
   say(n);
   if (body) {
+    quotations();
     sameName(body, P);
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(later),
@@ -251,7 +263,57 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (at.bottom > room.bottom - 24) move(at.bottom - room.bottom + 24);
     else if (at.top < room.top + 24) move(at.top - room.top - 24);
   });
-  return { say };
+  return {
+    say(now) {
+      say(now);
+      if (body) quotations();
+    },
+  };
+}
+/** A page of a book beside the words you took from it: which it is, and how the book goes on there. */
+function bookPage(p) {
+  const on = p.after ? (/^\p{Ll}/u.test(p.after) ? '… ' : '') + p.after : p.before && p.before + ' …';
+  return h(
+    'a',
+    {
+      class: 'mg-to mg-page',
+      href: `#reader/${p.textId}?` + new URLSearchParams({ at: p.block, start: p.start, end: p.stop, ...(p.to && { to: p.to }) }),
+      style: `--cloth:${A.get(p.workId)?.spineColor || 'currentColor'}`,
+    },
+    h('span', { class: 'mg-title' }, p.title),
+    p.chapter && p.chapter !== p.title ? h('span', { class: 'mg-in' }, p.chapter) : null,
+    on ? h('span', { class: 'mg-say' }, on) : null,
+  );
+}
+/** Where on the page a quotation begins, by its letters: what stands between them is written otherwise in a book. */
+const rows = new WeakMap();
+function lettersOf(el) {
+  const was = rows.get(el);
+  if (was?.text === el.textContent) return was;
+  const row = { text: el.textContent, s: '', at: [] },
+    walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let x = walk.nextNode(); x; x = walk.nextNode()) {
+    let i = 0;
+    for (const c of x.data) {
+      for (const l of c.normalize('NFKD').toLowerCase()) if (/[\p{L}\p{N}]/u.test(l)) (row.s += l), row.at.push(...Array(l.length).fill([x, i]));
+      i += c.length;
+    }
+  }
+  rows.set(el, row);
+  return row;
+}
+function standing(body, x) {
+  if (x.words?.startContainer.isConnected && !x.words.collapsed) return x.words;
+  for (const el of body.children) {
+    const { s, at } = lettersOf(el),
+      n = s.indexOf(x.begins);
+    if (n < 0 || !at[n][0].isConnected) continue;
+    const r = document.createRange();
+    r.setStart(...at[n]);
+    r.setEnd(at[n][0], at[n][1] + 1);
+    return r;
+  }
+  return null;
 }
 /** A note that opens with its own name as a heading says it once. */
 function sameName(body, P) {
