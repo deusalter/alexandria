@@ -20,14 +20,15 @@ export async function ownTime(context) {
 export const hasOwnTime = (page) => asked.has(page);
 
 /** So many milliseconds go by, and what the page does in them is done. What it asks for is answered before the clock goes
-    on, as if the server were quick: nothing in the page grows impatient because a check is in a hurry. */
-export async function pass(page, ms) {
-  const open = asked.get(page), end = Date.now() + 20000;
+    on, as if the server were quick: nothing in the page grows impatient because a check is in a hurry. held: the check keeps
+    answers back; one that does not come is waited for as long as the page's clock goes on, and no longer. */
+export async function pass(page, ms, { held = false } = {}) {
+  const open = asked.get(page), end = Date.now() + (held ? ms : 20000);
   if (!open) throw new Error('this page has no time of its own: ownTime(context) first');
   const answered = async () => {
     for (let any = true; any;) {
       await page.evaluate(() => new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }));
-      any = open.size > 0;
+      any = open.size > 0 && !(held && Date.now() > end);
       if (any && Date.now() > end) throw new Error('never answered: ' + [...open].map((r) => r.url()).join(', '));
       if (any) await new Promise((r) => setTimeout(r, 20));
     }

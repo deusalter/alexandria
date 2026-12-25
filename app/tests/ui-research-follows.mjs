@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, patient, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { inLanes } from './helpers/lanes.mjs';
 import { ownTime, pass } from './helpers/time.mjs';
@@ -28,7 +28,7 @@ await inLanes((name, fn) => (!only || name.includes(only) ? each(name, fn) : nul
     const Plain = window.EventSource;
     window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.listens = true; }); this.addEventListener('change', () => { window.told = (window.told || 0) + 1; }); } };
   });
-  const open = async (hash) => { const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`, { timeout: 45000 }); await p.waitForFunction(() => window.listens); return p; };
+  const open = async (hash) => { const p = await c.newPage(); p.setDefaultTimeout(patient(15000) * 2); /* the lanes share one computer */ p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`, { timeout: 45000 }); await p.waitForFunction(() => window.listens); return p; };
   /** Something else writes, and this window has been told and has had the time to do something about it. */
   const elsewhere = async (p, doing) => { const n = await p.evaluate(() => window.told || 0), x = await doing(); await p.waitForFunction((k) => (window.told || 0) > k, n); await pass(p, 900); return x; };
   const seen = (p, sel, text, there = true) => p.waitForFunction(([s, t, is]) => [...document.querySelectorAll(s)].some((x) => (x.value || x.textContent).includes(t)) === is, [sel, text, there]).catch(async () => { throw new Error(`${sel} ${there ? 'never said' : 'still says'} “${text}”: ${JSON.stringify(await p.locator(sel).evaluateAll((all) => all.map((x) => x.value || x.textContent)))}`); });
