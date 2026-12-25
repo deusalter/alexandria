@@ -76,6 +76,39 @@ try {
     const said = await slip.nth(1).getAttribute('aria-label');
     must(said === 'The Harbour. Morning. and what is painted every spring is only owned.' || said.startsWith('The Harbour. Morning. … and what'), said);
   });
+  await runner.check('in the Reader the note stands beside the words it quotes, and leads back to itself; what you quote meanwhile comes too', async () => {
+    fs.writeFileSync(file, NOTE);
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#reader/t-harbour-1`);
+    const beside = page.locator('.quoting');
+    await beside.waitFor();
+    must((await beside.innerText()).trim() === 'Reading', await beside.innerText());
+    const far = await page.evaluate(() => { const a = document.querySelector('.quoting').getBoundingClientRect(), b = document.querySelector('[data-block="t-harbour-1:1"]').getBoundingClientRect(); return a.left > b.right && a.top > b.top - 20 && a.top < b.bottom + 20; });
+    must(far, 'not beside those words');
+    await beside.locator('a').focus();
+    must((await page.evaluate(() => [...CSS.highlights.get('page-quoted')].map(String).join('|'))) === 'it goes out over the bar while the clerks are still asleep', 'other words are shown');
+    fs.writeFileSync(path.join(dir, 'memory/notes/Mending.md'), '> What is mended twice is loved\n');
+    await beside.nth(1).waitFor();
+    must((await beside.nth(1).innerText()).trim() === 'Mending', await beside.nth(1).innerText());
+    // What you do to that paragraph is done, and the name stays beside it.
+    const paragraph = page.locator('[data-block="t-harbour-1:1"]');
+    for (const key of ['m', 'n']) {
+      await paragraph.click({ clickCount: 3 });
+      await page.waitForSelector('.selbar:not([hidden])');
+      await page.keyboard.press(key);
+      if (key === 'm') await page.waitForFunction(() => document.querySelector('[data-block="t-harbour-1:1"] mark') && document.querySelectorAll('.quoting').length === 2);
+      else await page.waitForFunction(() => document.activeElement.classList.contains('nt'));
+    }
+    await page.keyboard.type('Asleep.');
+    await page.keyboard.press('Escape');
+    must(!errors.length, errors.join(' | '));
+    await page.reload();
+    await paragraph.locator('mark').first().waitFor();
+    await page.locator('.nt', { hasText: 'Asleep.' }).waitFor();
+    await beside.first().waitFor();
+    await beside.first().locator('a').click();
+    await page.waitForFunction(() => location.hash.endsWith('/n/Reading.md'));
+    await slip.waitFor();
+  });
   await runner.check('it stands beside the quotation, not beside the same words of yours, with a footnote in it, and when the title grows', async () => {
     fs.writeFileSync(file, NOTE.replace('First I read.', 'I read that it goes out over the bar while the clerks are still asleep.').replace('over the bar while the clerks are still asleep\n\nThen', 'over the bar[^1] while the clerks are still asleep\n\nThen') + '\n[^1]: Of sand.\n');
     await page.reload();
