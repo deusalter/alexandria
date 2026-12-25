@@ -64,6 +64,7 @@ import {
   orderManuscriptChapters,
   classifyFileAgainstArchive,
   cameWithoutWords,
+  isWordless,
   NO_WORDS,
   pickConflictSiblingPath,
   pickConflictFolderPath,
@@ -524,7 +525,7 @@ function computeAuthorSort(author) {
 function authorOf(data) {
   const said = [data?.author, data?.authors].map((x) => (Array.isArray(x) ? x : [x])
     .filter((name) => typeof name === 'string')
-    .map((name) => name.replace(/\[\[(?:[^\]|]*[|/])?([^\]|/]*)\]\]/g, '$1').replace(/^\[+|\]+$|\.md$/g, '').trim())
+    .map((name) => name.replace(/\[\[(?:[^\]|]*[|/])?([^\]|/]*)\]\]/g, '$1').replace(/^\[+([^\]]*)\]+$/, '$1').replace(/\.md$/, '').trim())
     .filter(Boolean).join(' & '));
   return said.find(Boolean) || 'Unknown';
 }
@@ -2283,9 +2284,15 @@ export async function importObsidianVault(
         const mine = cls.prev?.workId;
         // A book that stands for another file as well stays that one's when this file changes.
         const shared = cls.prev?.shared || Object.entries(vaultEntry.files).some(([rel, e]) => rel !== file.relPath && mine && e?.workId === mine);
-        const known = mine && (wordless || !shared) && (await statIfExists(safeResolve(booksRoot, mine))) ? mine : null;
+        const meta = mine ? await readJsonIfExists(safeResolve(booksRoot, mine, 'meta.json'), null).catch(() => null) : null;
+        // Words recognised on its pages are in no file: that book stays too, and the changed file becomes another.
+        let known = meta && (wordless || (!shared && !meta.ocr && !meta.ocrProgress)) ? mine : null;
         let privItem = null;
-        const same = known ? null : (await findDuplicateWork(archiveDir, { sourceHash: srcHash }))?.match;
+        let same = known ? null : (await findDuplicateWork(archiveDir, { sourceHash: srcHash }))?.match;
+        if (same && (await isWordless(archiveDir, same.id))) { // its file has another name by now
+          known = same.id;
+          same = null;
+        }
         if (same) { // it is in the Library: nothing of that book is written again, with your marks in it and the words read off its pages
           if (!allowAgents) {
             privItem = { ref: same.id, kind: 'work', label: same.title, allowAgents: false };

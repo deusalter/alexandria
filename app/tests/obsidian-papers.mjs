@@ -76,7 +76,7 @@ try {
     fs.writeFileSync(path.join(dir, 'text', '001.json'), JSON.stringify({ id: meta.textIds[0], workId: id, n: 1, title: 'Tides', words: 4, blocks: [{ id: `${meta.textIds[0]}:1`, n: 1, kind: 'p', text: 'Source file imported verbatim: Tides.pdf' }], footnotes: [] }));
     fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ ...meta, textIds: [meta.textIds[0]], note: 'From the pier' }));
     const { totals } = await dryRunObsidianVault(archive, { vaultPath: vault });
-    assert.deepEqual([totals.changed, totals.same], [1, 5], 'the page offers the copy, and not for the torn one');
+    assert.deepEqual([totals.changed, totals.same], [2, 4], 'the page offers the copy for its two files, and not for the torn one');
     const report = await move();
     assert.deepEqual([report.copied, report.updated, report.unchanged, report.errors], [0, 1, 5, []]);
     assert.match(words(id), /Tides, first page/);
@@ -100,6 +100,23 @@ try {
     assert.match(words(id), /Read off the page/);
     assert.match(words(at('Papers/Read/Tides.pdf').workId), /Tides, first page/);
     assert.equal((await move()).unchanged, 6);
+  });
+  await check('a book whose pages were recognised stays as it is when its file changes', async () => {
+    const file = 'Papers/Read/Tides.pdf', id = at(file).workId, meta = json(id, 'meta.json'), before = words(id);
+    fs.writeFileSync(path.join(archive, 'books', id, 'meta.json'), JSON.stringify({ ...meta, scanned: true, ocr: { status: 'done' } }));
+    fs.appendFileSync(path.join(vault, file), ' once more');
+    await move();
+    assert.notEqual(at(file).workId, id);
+    assert.deepEqual([words(id), json(id, 'meta.json').ocr], [before, { status: 'done' }]);
+  });
+  await check('one without its words, whose file has another name by now, gets them', async () => {
+    const id = at('Papers/Again/Tides, a copy.pdf').workId, dir = path.join(archive, 'books', id, 'text'), first = fs.readdirSync(dir).sort()[0], doc = json(id, 'text', first);
+    for (const n of fs.readdirSync(dir)) fs.rmSync(path.join(dir, n));
+    fs.writeFileSync(path.join(dir, '001.json'), JSON.stringify({ ...doc, blocks: [{ ...doc.blocks[0], text: 'Source file imported verbatim: Tides, a copy.pdf' }] }));
+    fs.renameSync(path.join(vault, 'Papers/Again/Tides, a copy.pdf'), path.join(vault, 'Papers/Again/Low tides.pdf'));
+    await move();
+    assert.equal(at('Papers/Again/Low tides.pdf').workId, id);
+    assert.match(words(id), /Tides, first page/);
   });
 } finally {
   await closeNoteIndex(archive);

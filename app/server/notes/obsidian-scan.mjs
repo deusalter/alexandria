@@ -1074,12 +1074,15 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
 /** What stands in a source that could not be read, before the name of its file. */
 export const NO_WORDS = 'Source file imported verbatim: ';
 
+export async function isWordless(archiveDir, id) {
+  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
+  return text?.blocks?.length === 1 && String(text.blocks[0].text).startsWith(NO_WORDS);
+}
+
 /** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
 export async function cameWithoutWords(archiveDir, file, cls) {
   const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
-  if (!id) return false;
-  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
-  return text?.blocks?.length === 1 && text.blocks[0].text === NO_WORDS + file.name;
+  return Boolean(id) && isWordless(archiveDir, id);
 }
 
 // ---------- Conflict sibling filename helper ----------
