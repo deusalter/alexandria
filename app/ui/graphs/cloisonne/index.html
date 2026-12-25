@@ -51,11 +51,10 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 
 /* ---- inscriptions set inside the glass */
 .ins { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; transition: opacity .18s ease; will-change: transform; overflow: hidden;
-  color: #f7efdc; text-shadow: 0 1px 2px rgba(0,0,0,.95), 0 0 6px rgba(0,0,0,.78); hyphens: auto; }
+  color: #f7efdc; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); hyphens: auto; }
 .ins.on { opacity: 1; }
 .ins.on.hdim { opacity: .62; }
-.ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 6px 3px; border-radius: 4px; background: rgba(7, 6, 6, .82); border: 1px solid rgba(241, 232, 212, .12); box-shadow: 0 0 10px rgba(5, 4, 4, .48); display: flex; flex-direction: column; align-items: center; overflow: hidden; }
-.ins.has-q .ins-card { padding: 5px 9px 6px; background: rgba(7, 6, 6, .88); }
+.ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 7px 3px; display: flex; flex-direction: column; align-items: center; overflow: hidden; } /* no plate: the glass is fired deeper there (render.js) */
 .ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; text-wrap: balance; }
 .ins.book .tt { font-style: italic; }
 .ins.yours .tt { font-style: normal; }
@@ -66,7 +65,7 @@ body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 2
 .ins.book .qq { font-style: italic; }
 
 .ins.pin { overflow: visible; width: auto !important; height: auto !important; transition: none; z-index: 3; }
-.ins.pin .ins-card { padding: 3px 8px 4px; background: rgba(8, 7, 6, .92); border-color: rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
+.ins.pin .ins-card { padding: 3px 8px 4px; border-radius: 4px; background: rgba(8, 7, 6, .92); border: 1px solid rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
 .ins.pin.focus .ins-card { border-color: rgba(242, 194, 90, .68); }
 .ins.pin .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
