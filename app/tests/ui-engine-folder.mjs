@@ -19,6 +19,9 @@ try {
   put('Elsewhere/Fourth.md', 'To [[Third]].'); // no business of this folder
   put('One/Alone.md', 'Nothing leads here.');
   for (let i = 1; i <= 205; i++) put(`Long/L${i}.md`, i < 205 ? `To [[L${i + 1}]].` : 'The last.');
+  // Each a thousand letters, and one, three, two and two bytes for each of them.
+  for (const [name, c] of [['Latin', 'a'], ['日本', '水'], ['Море', 'м'], ['بحر', 'ب']]) put(`Scripts/${name}.md`, c.repeat(1000));
+  for (let i = 1; i <= 420; i++) put(`Crowd/C${i}.md`, i < 420 ? `To [[C${i + 1}]].` : 'To [[Fourth]].');
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
   const page = await context.newPage(), errors = [], asked = []; page.on('pageerror', (e) => errors.push(e.message)); page.on('request', (r) => asked.push(r.url().replace(srv.baseUrl, '')));
@@ -50,6 +53,25 @@ try {
     await open('One'); let s = await seen(); same(s.cuts.length, 1, 'cuts'); must(Math.abs(s.cuts[0].wide - 166) < .02 && !s.ties.length && !s.out.length, 'one alone');
     await open('Long'); s = await seen(); same(s.cuts.length, 200, 'cuts'); same(s.ties.length, 199, 'threads'); same(s.out.length, 1, 'to what is not in the list yet');
     await page.getByRole('button', { name: '5 more' }).click(); await page.waitForFunction(() => document.querySelectorAll('.f-cut').length === 205); s = await seen(); same([s.ties.length, s.out.length], [204, 0], 'threads'); same(await page.locator('.pe-folder').count(), 1, 'wheels');
+  });
+  await runner.check('a note is as long as its letters, in every script', async () => {
+    await open('Scripts'); const wide = (await seen()).cuts.map((c) => c.wide); same(wide.length, 4, 'cuts'); must(Math.max(...wide) - Math.min(...wide) < .6, 'widths ' + wide);
+  });
+  await runner.check('of very many notes each is still found: by its row, and by its place on the rim', async () => {
+    await open('Crowd'); for (const n of [220, 20]) { await page.getByRole('button', { name: n + ' more' }).click(); await page.getByRole('button', { name: n + ' more' }).waitFor({ state: 'detached' }); }
+    await page.waitForSelector('.pe-over .f-lit', { state: 'attached' }); same(await page.locator('.pe-folder').count(), 2, 'the wheel, and what lies over it');
+    const lit = () => page.evaluate(() => { const e = document.querySelector('.pe-over'); return [e.dataset.at.split('/').pop(), e.querySelectorAll('.f-tie.on').length, e.querySelectorAll('.f-out.on').length]; });
+    same(await lit(), ['C20.md', 2, 0], 'the first of those that came, which has the keyboard'); await page.mouse.move(2, 2); await page.locator('a.fp-row').first().focus(); same(await lit(), ['C420.md', 1, 1], 'the last written'); await page.locator('a.fp-row').nth(3).focus(); same(await lit(), ['C417.md', 2, 0], 'by its row');
+    const at = await page.evaluate(() => { const b = document.querySelector('.pe-over').getBoundingClientRect(), R = Math.min(b.width, b.height / 2); for (let q = .95; q > .6; q -= .01) { const x = b.left + R * q, y = b.top + b.height / 2; if (document.elementFromPoint(x, y)?.matches('.f-room')) return [x, y]; } });
+    await page.mouse.move(...at); const [name] = await lit(), n = parseInt(name.slice(1), 10); must(Math.abs(n - 210) < 12, 'the middle of the rim is ' + name); same(await page.locator('a.fp-row.pe-at b').textContent(), 'C' + n, 'its row'); await page.mouse.click(...at); await page.waitForFunction((x) => location.hash === '#human-memory/n/Crowd/' + x, name);
+  });
+  await runner.check('when it cannot be read who leads where, the list is there, and the wheel comes a little later', async () => {
+    let times = 0; await page.route('**/api/notes/rows*', (r) => (times++ ? r.continue() : r.fulfill({ status: 500, body: '{}' }))); await open('Quay', false); await page.waitForTimeout(300); same(await page.locator('.pe-folder').count(), 0, 'wheels at first');
+    await page.waitForSelector('.pe-folder .f-hand', { timeout: 8000 }); same([(await seen()).cuts.length, times], [4, 2], 'cuts, and times it asked'); await page.unroute('**/api/notes/rows*');
+  });
+  await runner.check('with letters half as large again nothing is cut off or covered', async () => {
+    const big = await context.newPage(); await big.addInitScript(() => document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.fontSize = '24px'; })); await big.goto(`${srv.baseUrl}/ui/index.html?theme=engine&light=day&nohint#human-memory/f/Quay`); await big.waitForSelector('a.fp-row'); await big.waitForTimeout(700);
+    const s = await big.evaluate(() => { const e = document.querySelector('.pe-folder'), side = document.querySelector('.nt-side').getBoundingClientRect().width, leaf = document.querySelector('.nt-leaf').getBoundingClientRect(), b = e?.getBoundingClientRect(); return { sideways: document.documentElement.scrollWidth > innerWidth, off: e ? Math.round(b.left - leaf.right) : 0, inside: !e || b.right <= innerWidth && b.bottom <= innerHeight + 1 && b.width > 60, asked: !!e === side > 0 }; }); same(s, { sideways: false, off: 0, inside: true, asked: true }, 'at 24 pixels'); if (process.env.LOOK) await big.screenshot({ path: process.env.LOOK }); await big.close();
   });
   await runner.check('what is written elsewhere meanwhile is sewn in without asking for it', async () => {
     await open('Quay'); fs.writeFileSync(path.join(notes, 'Quay', 'Later.md'), 'To [[Ice]].\n'); await waitForCondition(async () => (await seen()).ties.some((t) => t.pair === 'Ice – Later'), 'the new thread did not come', 15000);
