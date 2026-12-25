@@ -399,9 +399,9 @@ export function makeFlow(scroller, o) {
 
   // ---- where the reader is, as a place in the text: survives any change of size, width or window ----
   // The exact words are held from the moment they are gone to until the reader moves, whatever is set in between.
-  let held = null, still = 0, known = null, into = 0;  // known, into: the last place told and how far into the chapter it was; a late face moves both before it says so
+  let held = null, still = 0, tall = 0, known = null, into = 0;  // tall: how high all of it was then; known, into: the last place told and how far into the chapter it was; a late face moves both before it says so
   const strayed = () => !type.turned && Math.abs(scroller.scrollTop - still) > 2;   // the reader has moved, though the browser may not have said so yet
-  const hold = (p) => { held = p; still = scroller.scrollTop; into = still - active.page.offsetTop; };
+  const hold = (p) => { held = p; still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   function place() {
     if (!active) return null;
     if (carrying && strayed()) scroller.scrollTop = still;
@@ -422,7 +422,7 @@ export function makeFlow(scroller, o) {
   }
   const wordsAt = (x, y) => { const p = document.caretPositionFromPoint?.(x, y), el = p && active.col.contains(p.offsetNode) && blockAt(p.offsetNode); return el?._text ? { block: el.dataset.block, at: offsetAt(el, p.offsetNode, p.offset) } : null; };
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
-  const know = () => { pin(); known = place(); still = scroller.scrollTop; into = still - active.page.offsetTop; };
+  const know = () => { pin(); known = place(); still = scroller.scrollTop; tall = scroller.scrollHeight; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
   function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
   let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (dead || !active || resized()) return; const went = strayed(); know(); o.onPlace?.(known, went); }); };   // went: by the reader's own hand since the page was set
@@ -516,10 +516,11 @@ export function makeFlow(scroller, o) {
 
   const heldForActive = () => (held && active && held.textId === active.id ? held : null);
   // The window or the foot has another size: the page is set again on the words it held. The browser may have cut the way short
-  // meanwhile, and then the page stands at its very end; anywhere else it is you who moved it, in the same moment, and that stands.
+  // meanwhile, and then the page stands at its very end, as it is or as it was before a name grew with the window; anywhere else it is
+  // you who moved it, in the same moment, and that stands.
   function resized() {
     const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k === size || !geo) return false; size = k;
-    const y = scroller.scrollTop, cutShort = y < still && y >= scroller.scrollHeight - scroller.clientHeight - 2;
+    const y = scroller.scrollTop, end = (h) => h - scroller.clientHeight - 2, cutShort = y < still && (y >= end(scroller.scrollHeight) || Math.abs(y - 2 - end(tall)) < 3);
     reflow(!carrying && strayed() && !cutShort ? null : heldForActive()); return true;
   }
   const onScroll = () => {
