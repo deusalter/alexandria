@@ -25,6 +25,8 @@ try {
   const has = name => fs.existsSync(path.join(root, name));
   put('Garden/South wall.md', 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n');
   put('Garden/Diary.md', 'Beans went in by the [[South wall]] today.\n');
+  fs.mkdirSync(path.join(root, 'Counted'));
+  for (const name of ['Day 10.md', 'Day 2.md', 'Day 1.md', 'Zoo.md', 'apple.md', 'Plan 10.png', 'Plan 9.png']) put('Counted/' + name, name.endsWith('.md') ? 'Some words.\n' : '');
   // How a note begins is kept to 140 letters: in a word, in a link, and in one long run of letters.
   fs.mkdirSync(path.join(root, 'Cut'));
   put('Cut/word.md', 'The tide '.repeat(15) + 'uncovers the bar.\n');
@@ -97,6 +99,12 @@ try {
     must(said[i][1] === '1 picture', 'it says ' + said[i][1]);
     must(i === said.length - 1, 'it comes before ' + said[i + 1]);
     must(said.find(x => x[0] === 'Attic too')[1] === '1', 'a folder with a note is not counted by its notes');
+  });
+
+  await runner.check('names with numbers are counted, and capitals do not come first', async () => {
+    await at('/f/Counted');
+    await page.waitForFunction(() => document.querySelectorAll('.nc-list .nc-note').length === 7);
+    must((await page.locator('.nc-list .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-list .nc-note').allTextContents()).join());
   });
 
   await runner.check('how a note begins never stops inside a word', async () => {
