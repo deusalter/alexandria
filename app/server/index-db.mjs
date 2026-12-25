@@ -781,6 +781,13 @@ function parseJsonl(raw) {
   return items;
 }
 
+/** Whether this folder is there, but with other capitals: on Windows and macOS `town` finds `Town`. */
+async function calledOtherwise(root, dir) {
+  const rel = path.relative(root, dir);
+  const real = await fsp.realpath(dir).catch(() => dir);
+  return !real.endsWith(rel) && real.toLowerCase().endsWith(rel.toLowerCase());
+}
+
 async function walkLinkedNoteFiles(notesRoot) {
   const results = [];
   async function walk(absDir, relPrefix) {
@@ -4923,11 +4930,19 @@ export class ArchiveIndex extends EventEmitter {
       if (!names.has(dir)) names.set(dir, safeReadDir(dir).then((all) => all.filter((d) => d.isFile()).map((d) => d.name)));
       return names.get(dir);
     };
+    const folders = new Map();
+    const isRenamed = (dir) => {
+      if (!folders.has(dir)) folders.set(dir, calledOtherwise(notesRoot, dir));
+      return folders.get(dir);
+    };
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
       const st = await safeStat(c.abs);
       if (!isFullScan && st && st.isFile()) {
         const baseName = path.posix.basename(c.rel);
         const sibs = await besides(path.dirname(c.abs));
+        if ((!sibs.includes(baseName) && sibs.some((name) => name.toLowerCase() === baseName.toLowerCase())) || (await isRenamed(path.dirname(c.abs)))) {
+          return { ...c, fileRel: `memory/notes/${c.rel}`, st: null };
+        }
         if (isSyncTempFile(baseName) || detectCloudPlaceholder(baseName, st) || copyOfNote(baseName, sibs)) {
           return { ...c, fileRel: `memory/notes/${c.rel}`, st: null, skippedSyncArtifact: true };
         }

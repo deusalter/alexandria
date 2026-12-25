@@ -107,6 +107,15 @@ try {
       await until('the notes in it', () => row('Town/One.md') && row('Town/Inner/Two.md'));
       await fs.rename(path.join(notes, 'Town'), path.join(root, 'Elsewhere'));
       await until('that they are gone', () => !row('Town/One.md') && !row('Town/Inner/Two.md'));
+      // Another name for Windows is the same with other capitals; the old one still finds it there.
+      await fs.rename(path.join(root, 'Elsewhere'), path.join(notes, 'Town'));
+      await until('the notes in it', () => row('Town/One.md') && row('Town/Inner/Two.md'));
+      await fs.rename(path.join(notes, 'Town'), path.join(notes, 'town'));
+      await until('each of them once', () => row('town/One.md') && row('town/Inner/Two.md') && !row('Town/One.md') && !row('Town/Inner/Two.md'));
+      await fs.rename(path.join(notes, 'town', 'One.md'), path.join(notes, 'town', 'one.md'));
+      await until('this one too', () => row('town/one.md') && !row('town/One.md'));
+      await fs.rm(path.join(notes, 'town'), { recursive: true });
+      await until('that they are gone again', () => !row('town/one.md') && !row('town/Inner/Two.md'));
       assert.equal(all, 0, 'all notes were looked through');
     } finally { delete it._syncLinkedNotes; }
   });
@@ -174,6 +183,28 @@ try {
     assert.deepEqual(await sorted(), await onDisk());
     const folders = (await openNoteIndex(alone)).prepare('SELECT path FROM folders ORDER BY path').all().map((r) => r.path);
     assert.deepEqual(folders.sort(), ['Elsewhere', 'Many', 'More', 'Old', 'Third']);
+  });
+
+  await check('while a note is renamed among many that come, what you save does not wait for it', async () => {
+    await bring('Fourth');
+    await bring('Fifth');
+    const done = [];
+    const { content, rev } = await getNote(alone, 'Old/Leaf 4.md');
+    await Promise.all([
+      moveNoteOrFolder(alone, 'Old/Leaf 5.md', 'Old/Leaf 55.md').then(() => done.push('renamed')),
+      new Promise((go) => setImmediate(go)).then(() => saveNote(alone, 'Old/Leaf 4.md', content + 'More.\n', { expectedRev: rev })).then(() => done.push('saved')),
+    ]);
+    assert.deepEqual(done, ['saved', 'renamed']);
+    assert.match(await fs.readFile(place('Fifth', 'Page 5.md'), 'utf8'), /Leaf 55/, 'a note that has just come leads to the new name');
+    await syncNoteIndex(alone);
+    assert.deepEqual(await sorted(), await onDisk());
+  });
+
+  await check('a folder can be moved while a note in it is being read', async () => {
+    const open = await fs.open(place('Fifth', 'Page 1.md'));
+    setTimeout(() => open.close(), 1200);
+    await moveNoteOrFolder(alone, 'Fifth', 'Sixth');
+    assert.equal((await fs.readdir(place('Sixth'))).length, 300);
   });
 } finally {
   await closeNoteIndex(alone);

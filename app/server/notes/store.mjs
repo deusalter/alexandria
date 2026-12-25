@@ -25,6 +25,7 @@ import {
   indexSingleFile,
   applyMoveIndexUpdate,
   removeIndexedPaths,
+  settleNotes,
   getCachedLookup,
   resolveLinkTarget,
   queryBacklinks,
@@ -464,7 +465,9 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
 async function moveFileOrDirAtomic(srcAbs, destAbs) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  // Windows moves no folder while a file in it is open, and its notes may be read just now: that takes a little longer.
+  const tries = (await fsp.stat(srcAbs).catch(() => null))?.isDirectory() ? 15 : 6;
+  for (let attempt = 0; attempt < tries; attempt++) {
     try {
       wrote(srcAbs, destAbs);
       await fsp.rename(srcAbs, destAbs);
@@ -1458,6 +1461,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
 
+  await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
@@ -1841,6 +1845,7 @@ async function writeTrashEntries(archiveDir, entries) {
  */
 export async function trashPath(archiveDir, relPath) {
   const requestedPath = validateRelPath(relPath);
+  if ((await pathStat(safeResolve(notesRootDir(archiveDir), requestedPath)))?.isDirectory()) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedPath);
@@ -1901,6 +1906,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
   if (typeof trashId !== 'string' || !/^tr-[a-z0-9-]+$/i.test(trashId)) {
     throw httpError(400, 'Invalid trash id.');
   }
+  if ((await readTrashEntries(archiveDir)).find((e) => e.id === trashId)?.isDir) await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
     const entries = await readTrashEntries(archiveDir);
     const idx = entries.findIndex((e) => e.id === trashId);

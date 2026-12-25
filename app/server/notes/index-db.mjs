@@ -1558,6 +1558,17 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
   return { db, folders };
 }
 
+/**
+ * Before something that looks through all notes in the line of the writes: when many files are just coming, they are read
+ * here first, beside the line, and little is left to read there.
+ */
+export async function settleNotes(archiveDir) {
+  const key = path.resolve(archiveDir);
+  await lookQueues.get(key);
+  const entry = dbCache.get(key);
+  if (!entry?.lastSyncMs || entry.bgSync || cameByTheDozen(entry)) await ensureNoteIndexReady(archiveDir, { upToDate: true }).catch(() => {});
+}
+
 export async function recordIndexedFolder(archiveDir, folderPath) {
   if (!folderPath) return;
   const db = await openNoteIndex(archiveDir);
