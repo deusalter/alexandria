@@ -1,4 +1,4 @@
-// What the suites of the pictures of your graph share (ui-pictures, -kept and -changed): the window, the stand-in agent, and what
+// What the suites of the pictures of your graph share (ui-pictures and -kept): the window, the stand-in agent, and what
 // they look for. A picture is a graph drawn until it rests, always the same number of frames: how long that takes is the
 // computer's affair, five times as long on a busy one. So none of the suites has more than a few of them drawn.
 import fs from 'node:fs';

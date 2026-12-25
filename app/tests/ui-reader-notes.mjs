@@ -73,4 +73,47 @@ await notesSuite(({ t, check, open, kept }) => [
       const was = notes[1]._top; document.execCommand('insertText', false, String.fromCharCode(10).repeat(4)); const t0 = performance.now(); P.lay(); return [performance.now() - t0, letters, notes[1]._top - was]; });
     ok(letters < 50, 'measured for five letters: ' + letters); ok(moved > 40, 'the next one makes room: ' + moved); ok(ms < 1500, 'laid out in ' + Math.round(ms) + ' ms'); await p.close();
   }),
+  () => check('notes stand in Your memory, and outlive the server', async () => {
+    await t.restart(); const p = await open(6); equal(await p.locator('.book[data-text="t-moby-dick-6"] .note').count(), 1, 'after a restart');
+    await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.nts'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
+  }),
+  () => check('Delete on a book note in Notes and daybook offers Undo and Ctrl+Z, restoring its words and place', async () => {
+    let p = await open(6);
+    // Seed rich metadata (older date, motifs, links, custom field) + a work-level non-paragraph note directly on disk
+    const jsonlPath = path.join(t.dir, 'notes', 'w-moby-dick.jsonl');
+    const rawLines = fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
+    const origObj = JSON.parse(rawLines.find((l) => JSON.parse(l).target === B(6)));
+    const richObj = { ...origObj, date: '2024-03-10', motifs: ['whale', 'compass'], links: ['w-moby-dick'], author: 'reader-self' };
+    const workObj = { id: 'a-work-level', workId: 'w-moby-dick', target: 'w-moby-dick', quote: '', kind: 'note', note: 'Whole book reflection', date: '2024-03-11', author: 'reader-self' };
+    const richLine = JSON.stringify(richObj);
+    const workLine = JSON.stringify(workObj);
+    const updatedLines = rawLines.map((l) => (JSON.parse(l).id === origObj.id ? richLine : l));
+    updatedLines.push(workLine);
+    fs.writeFileSync(jsonlPath, updatedLines.join('\n') + '\n', 'utf8');
+    await t.restart();
+    p = await open(6);
+    const readRawLines = () => fs.readFileSync(jsonlPath, 'utf8').trim().split('\n').filter(Boolean);
+
+    // 1. In the daybook (#human-memory): Delete -> Undo button restores the exact original JSONL line (same id, date, motifs, links, author)
+    await p.evaluate(() => AX.go('#human-memory'));
+    await p.waitForSelector('.page.nts');
+    const dayRow = p.locator('.db-note', { hasText: 'First line' }).first();
+    await dayRow.waitFor();
+    await dayRow.getByRole('button', { name: 'Delete' }).click();
+    await until(() => kept(6).length === 0, 'deleted from daybook');
+    await p.waitForSelector('#toast >> text=Undo');
+    await p.click('#toast >> text=Undo');
+    await until(() => readRawLines().includes(richLine), 'restored exact original line from daybook Undo');
+    await p.locator('.db-note', { hasText: 'First line' }).first().waitFor();
+    // 2. In book notes (#human-memory/notes/w-moby-dick): Delete -> Ctrl+Z restores a non-paragraph work-level note without corrupting target
+    await p.evaluate(() => AX.go('#human-memory/notes/w-moby-dick'));
+    const workRow = p.locator('.db-note', { hasText: 'Whole book reflection' }).first();
+    await workRow.waitFor();
+    await workRow.getByRole('button', { name: 'Delete' }).click();
+    await until(() => !readRawLines().some((l) => JSON.parse(l).id === 'a-work-level'), 'work-level note deleted');
+    await p.waitForSelector('#toast >> text=Undo');
+    await p.keyboard.press('Control+z');
+    await until(() => readRawLines().includes(workLine), 'work-level note restored byte-for-byte by Ctrl+Z with target intact');
+    await p.locator('.db-note', { hasText: 'Whole book reflection' }).first().waitFor();
+  }),
 ]);
