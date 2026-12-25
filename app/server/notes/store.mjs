@@ -37,6 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
+import { keepWhatGoes, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   agentAccess,
@@ -1227,10 +1228,12 @@ export async function saveNote(
       }
     }
 
-    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
+    // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (!checkRev && nextRev !== currentRev) {
+    const confirmed = checkRev && existingDecoded.ok;
+    if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
@@ -1251,8 +1254,9 @@ export async function saveNote(
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     try {
-      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+      await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1599,6 +1603,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     } else {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
+    wentTo(srcAbs, destAbs);
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
@@ -1867,6 +1872,7 @@ export async function trashPath(archiveDir, relPath) {
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
+    wentTo(srcAbs);
 
     const entry = {
       id: trashId,
@@ -1874,7 +1880,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
-      ...(was.closed || was.items.length ? { rules: was } : {}),
+      rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1973,7 +1979,6 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
@@ -1984,7 +1989,12 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
   else if (subpath) heading = subpath;
 
-  return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+  const look = () => resolveLinkTarget(getCachedLookup(archiveDir, db), { target, heading, blockId, external: false }, fromNorm);
+  const found = look();
+  if (found.resolvedPath) return found;
+  // It may be among the files that were written a moment ago and are not read yet.
+  await ensureNoteIndexReady(archiveDir, { upToDate: true });
+  return look();
 }
 
 /** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */

@@ -162,7 +162,7 @@ export async function loadArchiveExclusionMap(archiveDir) {
           annotationToWork.set(obj.id, {
             workId: obj.workId || fileWorkId,
             textId: obj.textId || null,
-            target: typeof obj.target === 'string' && obj.target.includes(':') ? obj.target : null,
+            target: typeof obj.target === 'string' && /[:#]/.test(obj.target) ? obj.target : null,
           });
         }
       } catch {}
@@ -177,6 +177,16 @@ export async function loadArchiveExclusionMap(archiveDir) {
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
 export const chaptersForRules = async (archiveDir, rules) => ([...rules.items, ...rules.allow].some((x) => isChapterRef(x.ref)) ? chaptersOfTwo(archiveDir) : null);
+
+/**
+ * For a map made from the index, which does not say where a footnote stands: [footnote, its paragraph] for each one in the
+ * chapters of which you closed a part. `chapters` gives chapters with their footnotes, by their ids.
+ */
+export async function footnotesBesideRules(rules, chapters) {
+  const ids = [...new Set(rules.items.map((x) => /^(t-[^:#]+)[:#]/.exec(x.ref)?.[1]).filter(Boolean))];
+  const texts = ids.length ? await chapters(ids) : [];
+  return texts.flatMap((t) => (t.footnotes || []).filter((f) => f?.id && f.block).map((f) => [f.id, f.block]));
+}
 
 /**
  * What the entries say about their ids, for the `entries` of a map given to `matchExclusion`; null when no rule is
@@ -965,16 +975,17 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
   const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
-  // Closing a passage closes the margin note beside it. Opening one passage does not open the note: that
-  // passage is asked only whether it is closed.
+  // Closing a passage closes the margin note beside it, also one on a footnote of that passage. Opening one passage
+  // does not open the note: that passage is asked only whether it is closed.
   const beside = archiveMap?.annotationToWork?.get(chain[0])?.target;
+  const under = beside && archiveMap.footnoteToBlock?.get(beside);
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
     const exHit = findExcluded(candidate);
     if (exHit) {
       return exHit;
     }
-    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) : null;
+    const besideHit = at === 0 && beside && !findAllowed(candidate) ? findExcluded(beside) || (under && findExcluded(under)) : null;
     if (besideHit) {
       return besideHit;
     }
@@ -1291,7 +1302,8 @@ export async function previewOutbound(
       });
       continue;
     }
-    const body = String(mem.claim || mem.text || mem.summary || '');
+    // What you once answered goes with it (agents/prompt.mjs).
+    const body = [mem.claim || mem.text || mem.summary, mem.reply?.text && `Reader reply: ${String(mem.reply.text).replace(/\s*\n\s*/g, ' ')}`].filter(Boolean).join('\n');
     willSend.push({
       ref: mem.id || null,
       workId: null,

@@ -268,6 +268,12 @@ try {
     }
     await page.keyboard.press('Alt+n'); // a note of the Reader's
     must((await writing()) && (await line.inputValue()) === 'Not sent yet', 'you were taken from your line');
+    // What agents have changed opens over the question, so the first Esc closes that and gives you your line back.
+    await page.keyboard.press('Alt+h');
+    await page.waitForFunction(() => document.activeElement.closest('#hand:not([hidden])'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('hand').hidden);
+    must((await line.count()) === 1 && (await writing()) && (await line.inputValue()) === 'Not sent yet', 'Esc closed the question under it, or did not give the line back');
     await line.fill('');
   });
 

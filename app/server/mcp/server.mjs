@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { loadArchive, getTextById, getWorkById } from '../archive.mjs';
+import { loadArchive, getTextById, getTextsByIds, getWorkById } from '../archive.mjs';
 import { memoryEntries, releaseArchiveIndex, retainArchiveIndex, withArchiveIndex } from '../index-db.mjs';
 import { askedFor, findPassages } from '../search.mjs';
 import {
@@ -18,6 +18,7 @@ import {
   getExclusions,
   chaptersForRules,
   entriesForRules,
+  footnotesBesideRules,
   entriesNow,
   learnEntryRules,
   entriesAsked,
@@ -384,7 +385,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const lite = await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: true });
       const textToWork = new Map();
       const annotationToWork = new Map();
-      const footnoteToBlock = new Map();
+      const footnoteToBlock = new Map(await footnotesBesideRules(exclusions, (ids) => getTextsByIds(resolvedArchiveDir, ids)));
       const knownWorks = new Set();
       for (const w of lite.works || []) {
         if (!w?.id) continue;
@@ -1065,24 +1066,27 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     return entry;
   }
 
+  // Your words in it stand on a line each, so that Settings can show them (ui/js/places/agents-visits.js).
   function serializeMemoryForLedger(entry) {
+    const oneLine = (words) => String(words).replace(/\s*\n\s*/g, ' ');
     const bits = [entry.claim, entry.question, entry.summary, entry.text];
     if (Array.isArray(entry.findings)) {
       for (const f of entry.findings) {
         if (typeof f === 'string' && f.trim()) bits.push(f.trim());
         else if (f && typeof f === 'object') {
-          const line = [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ');
+          const line = [f.title, f.text, f.summary, f.note].filter(Boolean).join(' — ');
           if (line) bits.push(line);
+          if (f.quote) bits.push(`Quote (${f.ref || ''}): ${oneLine(f.quote)}`);
         }
       }
     }
     for (const ev of Array.isArray(entry.evidence) ? entry.evidence : []) {
-      if (ev?.quote) bits.push(`Quote (${ev.ref || ''}): ${ev.quote}`);
+      if (ev?.quote) bits.push(`Quote (${ev.ref || ''}): ${oneLine(ev.quote)}`);
       if (ev?.note) bits.push(ev.note);
     }
-    if (entry.reply?.text) bits.push(`Reader reply: ${entry.reply.text}`);
+    if (entry.reply?.text) bits.push(`Reader reply: ${oneLine(entry.reply.text)}`);
     for (const r of Array.isArray(entry.replies) ? entry.replies : []) {
-      if (r?.text && r.text !== entry.reply?.text) bits.push(`Prior reader reply: ${r.text}`);
+      if (r?.text && r.text !== entry.reply?.text) bits.push(`Prior reader reply: ${oneLine(r.text)}`);
     }
     return {
       ref: entry.id,
