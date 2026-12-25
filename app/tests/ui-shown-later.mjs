@@ -75,8 +75,8 @@ try {
     put('Reef.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Voyage/Reef.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); fs.rmSync(file('Voyage/Reef.png')); await p.waitForFunction(() => window.heard.filter((n) => n === 'Voyage/Reef.png').length > 0);
     await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas')); await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); is(await p.locator('.cv-node img').count(), 0, 'pictures that are gone');
     // Said to be there still, by a list of notes that has not heard of it yet: no broken picture stays, and one that comes back is shown.
-    await p.route('**/api/notes/resolve?*', (r) => r.fulfill({ json: { resolvedPath: 'Voyage/Reef.png' } })); await p.evaluate(() => window.AX.go('#human-memory/n/Whole.md')); await p.waitForSelector('.sheet'); await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas'));
-    await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); await p.waitForTimeout(700); is(await p.locator('.cv-node img').count(), 0, 'broken pictures'); put('Voyage/Reef.png', PNG); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img')?.naturalWidth === 1); await p.close();
+    let asked = 0; await p.route('**/api/notes/resolve?*', (r) => ++asked && r.fulfill({ json: { resolvedPath: 'Voyage/Reef.png' } })); await p.evaluate(() => window.AX.go('#human-memory/n/Whole.md')); await p.waitForSelector('.sheet'); await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas'));
+    await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); await p.waitForTimeout(700); is(await p.locator('.cv-node img').count(), 0, 'broken pictures'); is(asked < 5, true, `few questions (${asked})`); put('Voyage/Reef.png', PNG); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img')?.naturalWidth === 1); await p.close();
   });
 
   await runner.check('No errors in the page', async () => is(errors, [], 'errors'));
