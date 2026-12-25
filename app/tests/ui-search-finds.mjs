@@ -42,7 +42,7 @@ try {
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
   await runner.check('of two questions with the same words the one you moved to stays the one, when the notes come after it', async () => {
-    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library', Array(40).fill('Under the second thwart, where it was put in the autumn.'));
+    for (const id of ['s-4', 's-5']) asked(id, 'Where does the grapnel lie?', { ref: 'library', quote: '' }, 'library', Array(8).fill('Under the second thwart, where it was put in the autumn. '.repeat(12).trim()));
     await page.waitForFunction(() => ALEXANDRIA.summons.length === 5);
     let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/notes/list?*', async (r) => { await held; await r.continue(); });
     if (!await page.locator('#finder').isVisible()) await page.keyboard.press('Control+k');
