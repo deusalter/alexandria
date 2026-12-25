@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-// The Library of two more themes: all of them together take longer than a suite may. What is checked is in ui-shelves.mjs.
-process.argv.splice(2, Infinity, 'tacet', 'lucubration');
+// The Library of two more themes. Which, and what is checked, is in ui-shelves.mjs.
+process.argv.splice(2, Infinity, 'part=5');
 await import('./ui-shelves.mjs');
