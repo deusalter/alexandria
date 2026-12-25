@@ -1716,6 +1716,8 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
   }
 
+  // Nothing in the size of the text comes after it: a list in small print within the page is no note.
+  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
   const calledAbove = (mark, line) => pg.lines.some((l) => l !== line && l.height > line.height * 1.08 && (l.supers || []).some((s) => s.mark === mark && !s.atStart));
 
   const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
@@ -1724,7 +1726,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     // Case 0: a number the text above calls for, right before the words of a smaller line ("1See the first letter"), as
     // LibreOffice writes them. A long note begins well above the foot of the page.
     const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
-    if (close && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+    if (close && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) && smallToTheFoot(pg.lines.indexOf(line)) && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
 
     if (line.y < lowerY) return null;
 
@@ -1769,8 +1771,6 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
     return null;
   };
-
-  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
 
   // Scan within each column group in pg.lines; once a footnote starts in the lower band of a column,
   // capture it and any immediately following smaller-font footnote/continuation lines in that column.

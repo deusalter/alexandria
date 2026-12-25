@@ -36,6 +36,14 @@ try {
     assert.deepEqual(at(text), [['7', 'wall'], ['8', 'lamp']]);
   });
 
+  await runner.check('a small numbered list within the page stays in the text, and a note may have a line that begins with "2nd"', async () => {
+    const page = [...called([...PROSE, 'and the wall^1 was old.'], 80), ...small(['1. The rope is to be dry.', '2. The lamp is to be lit.'], 200), ...lines([...PROSE, ...PROSE, ...PROSE], 260), ...small(['1Said by the keeper himself, in a letter of the', '2nd of May.'], 540)];
+    const { texts: [text] } = await read(archive, typed([page, lines([...PROSE, ...PROSE], 80)]));
+    assert.deepEqual(text.footnotes.map((n) => n.paragraphs[0]), ['Said by the keeper himself, in a letter of the 2nd of May.']);
+    assert.ok(text.blocks.some((b) => b.text.includes('The rope is to be dry')) && text.blocks.some((b) => b.text.includes('The lamp is to be lit')));
+    assert.deepEqual(at(text), [['1', 'wall']]);
+  });
+
   await runner.check('a note goes to the part that calls for it, where two parts share the page', async () => {
     const head = (t, y) => [[t, LEFT, y, 16]];
     const pages = [
