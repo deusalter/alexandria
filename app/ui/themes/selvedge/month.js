@@ -1,6 +1,7 @@
 // The month: one cloth on the loom, with a band for every day, each in its own weave. On the 1st it is seen so near that you can
 // count the threads; as it grows it is seen from further off. Today's weft has not been cut: it leaves the cloth at its edge and
-// runs on as the line under your words. A day on which you wrote ends in a gold thread. On the last day it comes off the loom.
+// runs on as the line under your words. A day on which you wrote ends in a gold thread. On the last day it comes off the loom
+// and hangs before you, the end of the month below and the rest going out of the picture at the top.
 import { dice, drift, sheet } from '../../js/nothing.js';
 
 // The dye of the warp and of the wefts, January first.
@@ -31,9 +32,9 @@ export const month = (tint) => (el, { w, h, u, night, seed, day, days, month: m,
   const r = dice(seed), far = drift(seed % 89), pen = sheet(el, { w, h }), [warp, ...wefts] = DYES[m], last = day === days, dir = left ? 1 : -1;
   // The bands: no weave twice in a row, nor a dye.
   const bands = []; let weave = -1, dye = -1; for (let i = 0; i < days; i++) { let a, b; do a = Math.floor(r() * WEAVES.length); while (a === weave || (WEAVES[a].motif && WEAVES[weave]?.motif)); do b = Math.floor(r() ** 1.25 * wefts.length); while (b === dye); if (!i) a = 7 + seed % MOTIFS.length; weave = a; dye = b; bands.push({ ...WEAVES[a], dye: wefts[b], shift: Math.floor(r() * 9), gold: wrote.includes(i + 1) }); }
-  const picks = []; bands.slice(0, day).forEach((b, i) => { for (let y = 0; y < b.picks; y++) picks.push({ b, y, day: i + 1 }); picks.push({ b, y: -1, day: i + 1, line: true }); if (b.gold) picks.push({ b, y: -2, day: i + 1, gold: true }); });
+  const picks = []; bands.slice(0, day).forEach((b, i) => { for (let y = 0; y < b.picks; y++) picks.push({ b, y, day: i + 1 }); picks.push({ b, y: -1, day: i + 1, line: true }); if (b.gold) picks.push({ b, y: -2, day: i + 1, gold: true }); }); if (last) { picks.reverse(); picks.length = Math.min(picks.length, picks.findIndex(p => p.day === days - 9)); }
   // How near: the cloth reaches higher every day, and the threads are finer.
-  const fringe = last ? 58 * u : 0, high = last ? h * .9 - fringe : h * (.43 + .43 * ((day - 1) / (days - 1)) ** .8), g = high / picks.length, x0 = left ? free.x + 46 * u : free.w - 46 * u, foot = h - fringe, wide = left ? w - x0 : x0, count = Math.ceil(wide / g) + 1, fell = foot - high;
+  const fringe = last ? 58 * u : 0, high = last ? h - fringe + 6 * u : h * (.43 + .43 * ((day - 1) / (days - 1)) ** .8), g = high / picks.length, x0 = left ? free.x + 46 * u : free.w - 46 * u, foot = h - fringe, wide = left ? w - x0 : x0, count = Math.ceil(wide / g) + 1, fell = foot - high;
   const X = (i) => x0 + dir * i * g, mixed = new Map(), tone = (c, t) => { const q = Math.round(Math.max(.04, Math.min(.98, t)) * 60), k = c + q; if (!mixed.has(k)) mixed.set(k, tint(c, q / 60)); return mixed.get(k); }, edge = (k) => (far(k * .21) - .5) * Math.min(g, 5 * u) * .9;
   // The warp is mostly one dye, with narrow stripes; those next to the edge stand close and dark.
   const plan = Array.from({ length: count + 2 }, (_, i) => (i < 3 ? 'ink' : mod(i, 23) === 9 || mod(i, 23) === 11 ? wefts[0] : mod(i, 23) === 10 ? 'sun' : warp));
@@ -68,12 +69,12 @@ export const month = (tint) => (el, { w, h, u, night, seed, day, days, month: m,
   if (last) {
     const tie = Math.max(3, Math.round(15 * u / g));
     for (let i = 0; i < count; i += tie) { const x = X(i + tie / 2), s = tie * g; for (let k = 0; k < tie; k++) { pen.strokeStyle = tone(plan[i + k] || warp, .3 + .4 * r()); pen.lineWidth = Math.max(1, g * .6); const from = X(i + k + .5), sway = (far(i * .3, 5) - .5) * 10 * u; pen.beginPath(); pen.moveTo(from, foot - 1); pen.quadraticCurveTo(x, foot + 4 * u, x, foot + 11 * u); pen.quadraticCurveTo(x + (k / tie - .5) * s * .4, foot + 22 * u, x + (k / tie - .5) * s * .9 + sway, foot + (40 + 9 * far(i + k * .7)) * u); pen.stroke(); } pen.fillStyle = tone(plan[i] || warp, .24); pen.beginPath(); pen.ellipse(x, foot + 11 * u, Math.min(4.4 * u, s * .3), 3.4 * u, 0, 0, 7); pen.fill(); }
-    pen.fillStyle = tone('ink', night ? .62 : .1); pen.fillRect(left ? x0 - 12 * u : -4, fell - 9 * u, wide + 16 * u, 9 * u); // the rod it hangs from
+   
   }
   // Today's thread, out of the cloth and on under your words.
   if (rule == null) return;
   // Between the cloth and the words it hangs, or climbs, to the height of the line.
-  const c = bands[day - 1].dye, y0 = fell + g * (last ? 3 : 1.5), thread = new Path2D(), far0 = left ? -20 : w + 20, path = [], down = rule > y0 ? 1 : -1, tall = Math.abs(rule - y0), turn = Math.min(26 * u, tall / 2), hang = x0 - dir * 24 * u;
+  const c = bands[day - 1].dye, y0 = last ? foot - g * 1.5 : fell + g * 1.5, thread = new Path2D(), far0 = left ? -20 : w + 20, path = [], down = rule > y0 ? 1 : -1, tall = Math.abs(rule - y0), turn = Math.min(26 * u, tall / 2), hang = x0 - dir * 24 * u;
   const bend = (P) => { for (let i = path.length ? 1 : 0; i <= 24; i++) { const t = i / 24, q = 1 - t; path.push([0, 1].map((k) => q * q * q * P[0][k] + 3 * q * q * t * P[1][k] + 3 * q * t * t * P[2][k] + t * t * t * P[3][k])); } };
   const P = [0, 0, 0, [hang - dir * 60 * u, rule]]; bend([[x0 + dir * g * .4, y0], [hang + dir * 6 * u, y0 - down * 5 * u], [hang - dir * 3 * u, y0 + down * turn * .4], [hang, y0 + down * turn]]);
   if (tall > turn * 2 + 1) bend([[hang, y0 + down * turn], [hang + dir * 5 * u, y0 + down * tall * .35], [hang - dir * 5 * u, y0 + down * tall * .65], [hang, rule - down * turn]]); bend([[hang, rule - down * turn], [hang, rule], [hang - dir * 20 * u, rule], P[3]]);
