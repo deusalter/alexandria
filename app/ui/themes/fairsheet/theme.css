@@ -860,6 +860,17 @@ html[data-theme=fairsheet] .pp-rule:has(> .fs-view)::before { display: none; }
 
 /* ── Graph bar ───────────────────────────────────────────────────────────── */
 
+/* ── Your days as a coast (days.js) ──────────────────────────────────────── */
+html[data-theme=fairsheet] { --fs-days: block; }
+.fs-days { display: var(--fs-days, none); }
+html[data-theme=fairsheet] .fs-days { position: absolute; top: calc(28 * var(--u)); left: 0; pointer-events: none; }
+html[data-theme=fairsheet] .fs-days path { fill: none; stroke-linejoin: round; }
+html[data-theme=fairsheet] .fs-days .sh1 { stroke: var(--fs-shoal2); stroke-width: calc(14 * var(--u)); }
+html[data-theme=fairsheet] .fs-days .sh2 { stroke: var(--fs-shoal); stroke-width: calc(7 * var(--u)); }
+html[data-theme=fairsheet] .fs-days .land { fill: var(--fs-land); }
+html[data-theme=fairsheet] .fs-days .line { stroke: var(--ink); stroke-width: 1px; }
+html[data-theme=fairsheet] .fs-days + .fe i:not(.on) { background: none; }
+
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=fairsheet] { --rail-l: 22; }
 /* How another place, or another light, comes: the sheet is unrolled. */
