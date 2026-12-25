@@ -217,7 +217,7 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head ~ p.first::first-line {
+html[data-theme=habitus] .reader .column p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
