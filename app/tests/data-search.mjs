@@ -283,6 +283,26 @@ async function run() {
       assert.deepEqual((await ask('great shroud of the sea', '&limit=2&offset=2')).hits.map((h) => h.textId), (await ask('great shroud of the sea')).hits.slice(2).map((h) => h.textId), 'the pages follow each other');
       assert.equal((await ask('great shroud of the sea')).hits.find((h) => h.textId === 't-shroud-2').block, 't-shroud-2:1', 'else the paragraph with most of the words');
       assert.deepEqual((await ask('"shroud of the sea" great')).hits.map((h) => h.textId), ['t-shroud-3'], 'words in quotes keep their meaning');
+      // The last word may still be growing, but the chapter and the paragraph where it stands whole come first.
+      await writeBook('w-bosk', 'Wood and Bush', 'Nobody', [{ id: 't-bosk-1', title: 'Shrubs', blocks: ['By the bosket, by the bosket, by the bosket.'] }, { id: 't-bosk-2', title: 'Trees', blocks: ['By the bosket.', sea.repeat(9) + 'We slept by the bosk.'], footnotes: [{ id: 'fn-9', paragraphs: ['See the bosket.'] }] }]);
+      for (const q of ['the bosk', 'bosk', '"the" bosk']) {
+        const { hits, total } = await ask(q); assert.equal(total, 2, q); assert.deepEqual(hits.map((h) => h.block), ['t-bosk-2:2', 't-bosk-1:1'], q); assert.ok(said(hits[0]).at(-1).endsWith('bosk'), q + ': ' + JSON.stringify(hits[0].snippet));
+      }
+      assert.deepEqual((await ask('the boske')).hits.map((h) => h.textId).sort(), ['t-bosk-1', 't-bosk-2'], 'and a word half typed finds as before');
+      // "the" says little: a passage is chosen and cut for the word that tells, where the two never stand together.
+      const the = 'In the court, in the mill, in the barn and in the shed there was no room. ';
+      await writeBook('w-farolim', 'Harbour Lights', 'Nobody', [{ id: 't-farolim-1', title: 'One', blocks: [the.repeat(6), the.repeat(3) + 'Then a farolim was lit.', 'A farolim burns.'] }]);
+      const [far] = (await ask('the farolim')).hits;
+      assert.equal(far.block, 't-farolim-1:2');
+      assert.ok(said(far).includes('farolim'), 'it is cut at a "the": ' + JSON.stringify(far.snippet));
+      // However many small words a paragraph has, it does not stand for the one that has the word, be that a note at the foot.
+      await writeBook('w-skerry', 'Harbour Dark', 'Nobody', [
+        { id: 't-skerry-1', title: 'One', blocks: ['He was in the mill, and it was the one he was in. ' + the.repeat(40), 'A skerry.', the.repeat(300) + 'Another skerry.'] },
+        { id: 't-skerry-2', title: 'Two', blocks: [the.repeat(8)], footnotes: [{ id: 'fn-8', paragraphs: ['A skerry is a rock.'] }] },
+        { id: 't-skerry-3', title: 'Three', blocks: ['He was in the mill, and it was he.', the.repeat(300) + 'Another skerry.'] },
+      ]);
+      for (const q of ['the skerry', '"the" skerry', '"in" "the" skerry', '"he" "was" "in" "the" skerry', 'skerry in the']) for (const h of (await ask(q)).hits) assert.ok(said(h).includes('skerry'), `${q}: ${h.block} ${JSON.stringify(h.snippet)}`);
+      assert.equal((await ask('"in" "the" skerry')).total, 3);
     });
 
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries
@@ -428,6 +448,11 @@ async function run() {
       assert.ok(res.total >= 10, `Expected >= 10 matches for "white whale" in dev-archive, got ${res.total}`);
       assert.ok(res.hits.length > 0 && res.hits[0].block, 'Expected exact block id on dev-archive search hit');
       assert.ok(res.tookMs < searchLimit, `Search took ${res.tookMs} ms on 10 books (limit ${searchLimit} ms)`);
+      // As Search sends them: every passage shows a word that tells, not only an "in" or a "the".
+      for (const [q, tell] of [['"in" "the" whale', /whale/i], ['"he" "was" "in" "the" woods', /woods/i], ['"of" "the" "old" sea', /old|sea/i], ['"she" "had" "been" "to" "the" lake', /lake/i], ['"my" father', /father/i]]) {
+        const { hits } = await searchArchive(DEV_ARCHIVE, { q, kind: 'passage', limit: 100 }), without = hits.filter((h) => !h.snippet.some(([s, is]) => is && tell.test(s)));
+        assert.ok(hits.length > 3 && !without.length, `${q}: ${without.length} of ${hits.length} show nothing of it, ${without.slice(0, 2).map((h) => h.block + ' ' + JSON.stringify(h.snippet)).join(' ')}`);
+      }
     });
 
     // 10. Non-Latin scripts (Russian, Korean, Japanese, Greek), contractions/hyphens, and pagination past 1,200 hits
