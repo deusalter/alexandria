@@ -606,7 +606,7 @@ function buildOpenRoute(hit) {
       if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
       return `#human-memory/${hit.id}`;
     case 'agent':
-      return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
+      return null; // what agents keep for themselves has no page
     case 'answer':
       if (hit.block) return `#reader/${hit.textId || hit.block.split(':')[0]}?at=${hit.block}`;
       return '#human-memory';

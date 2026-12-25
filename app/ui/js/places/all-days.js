@@ -1,7 +1,7 @@
 /* The whole archive on an earlier day: #days. The edge has a line for each day, as long as the number of pages that changed.
    Beside it, by place, the pages that are not as they were on the day you choose; each leads to its own earlier days. The
    whole day can be brought back: what is there now is kept as a day of its own first, and what you wrote since stays. */
-import { A, agentName, api, known, refresh } from '../archive.js';
+import { A, api, known, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
@@ -10,7 +10,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['agent-memory', 'Agents’ memory'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
 const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
@@ -23,9 +23,12 @@ export function named(f) {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
     return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
   }
-  if (f.domain === 'manuscript') return stem === 'manuscript' ? [A.get(parts[1])?.title || parts[1], ''] : [stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase()), A.get(parts[1])?.title || ''];
+  if (f.domain === 'manuscript') {
+    const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
+    return stem === 'manuscript' ? [draft?.title || parts[1], ''] : [chapter?.title || (/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())), draft?.title || ''];
+  }
   if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
-  if (f.domain === 'agent-memory') return [agentName(parts[2]) || parts[2], stem];
+  if (f.domain === 'words') return ['Words you looked up', ''];
   if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }
@@ -38,20 +41,20 @@ function leftOf(paths) {
 }
 const halfway = paths => { const left = leftOf(paths || []); return 'It stopped halfway' + (left ? `, and ${left} ${/^a \w+$/.test(left) ? 'is not as it was' : 'are not as they were'}.` : '.'); };
 /** How things stand after a day did not come back. That is asked for: the error does not know it. began: when the day was asked for.
-    done: it came back after all, and only its answer was lost. stuck: some of it has to be put back first. */
+    done: it came back after all, and only its answer was lost. stuck: something is left to do first, by this name. */
 async function standing(e, id, undo, began) {
   const now = await api('GET', '/api/history/restore-status').catch(() => null), last = now?.lastReport, said = e.message || '', same = ' Everything is as it was.';
   if (!now) return { says: 'Alexandria did not answer. Some pages may have come back.' };
-  if (now.pendingRecovery) return { stuck: true, says: e.status === 409 ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
-  if (last?.endedIn === 'new' && last.snapshotId === id && Date.parse(last.at) > began - 1000) return { done: last };
+  if (!e.status && last?.endedIn === 'new' && last.snapshotId === id && Date.parse(last.at) > began - 1000) return { done: last };
+  if (now.pendingRecovery) return { stuck: now.pendingPhase === 'committed' ? 'Finish' : 'Put everything back', says: e.status === 409 ? 'An earlier day has not finished coming back.' : halfway(last?.notPutBack) };
   if (now.elsewhere?.length) return { says: 'Another computer is still bringing a day back. Open Alexandria there first.' };
-  if (undo) return { says: 'It could not be undone. What was there is kept as a day of its own.' };
+  if (undo) return { says: `It could not be undone${/privacy choices/.test(said) ? ': what you keep from agents cannot be read' : ''}. What was there is kept as a day of its own.` };
   if (e.status === 409 && /damaged/.test(said)) return { says: 'A page of that day is damaged, so the day cannot be brought back.' + same };
   if (e.status === 409 && /privacy choices/.test(said)) return { says: 'What you keep from agents cannot be read, and they could see a private page of that day.' + same };
   return { says: 'It could not be brought back.' + same };
 }
-/** Pages of words can be read as they were; lists and settings of the app cannot. */
-const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
+/** Pages of words can be read as they were, and your marks in a book; lists and settings of the app cannot. */
+const read = f => (/\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain)) || f.domain === 'annotations';
 
 export function mount(main, route, ctx) {
   const head = h('header', { class: 'tw-head' }), text = h('div', { class: 'ad-text' });
@@ -73,7 +76,8 @@ export function mount(main, route, ctx) {
     kept.clear();
     await refresh([{ kind: 'notes' }, { kind: 'memory' }]).catch(e => console.error(e));
     if (!gone) await list().then(() => { if (!gone) { strip.set(items()); return show(strip.at() ?? days[0].id); } }).catch(e => console.error(e)); // the archive is as it should be, whatever the screen says
-    if (!gone && document.activeElement === document.body) (head.querySelector('button') || side.querySelector('.eg-list'))?.focus({ preventScroll: true });
+    const to = head.querySelector('button') || side.querySelector('.eg-list');
+    if (!gone && document.activeElement === document.body && !to?.disabled) to?.focus({ preventScroll: true });
   }
   /** Back to a day. id: a day, or what stood before the last one. Gives what the server says, or nothing when it did not work: then that is said. */
   async function restore(id, undo = false) {
@@ -82,7 +86,7 @@ export function mount(main, route, ctx) {
     try { done = await api('POST', `/api/history/days/${encodeURIComponent(id)}/restore`, undo ? { undo } : { keepNewerFiles: true }); }
     catch (e) { console.error(e); not = await standing(e, id, undo, began); done = not.done || null; }
     await again();
-    if (!done) toast(not.says, not.stuck ? 60000 : 8000, not.stuck ? { label: 'Put everything back', run: putBack } : null);
+    if (!done) toast(not.says, not.stuck ? 60000 : 8000, not.stuck ? { label: not.stuck, run: putBack } : null);
     return done;
   }
   const atWork = async (job) => { busy = true; page.setAttribute('aria-busy', 'true'); try { await job(); } finally { busy = false; page.removeAttribute('aria-busy'); } };
@@ -95,14 +99,14 @@ export function mount(main, route, ctx) {
       const got = await api('POST', '/api/history/recover', {}).catch(e => (console.error(e), null));
       await again();
       if (!got || got.ok === false) toast(got ? halfway(got.notPutBack) : 'It could not be put back.', 60000, { label: 'Try again', run: putBack });
-      else toast(got.interrupted && got.endedIn === 'new' ? longDate(got.day) + ' is back.' : 'Everything is as it was before.', 6000);
+      else toast(got.endedIn === 'new' ? longDate(got.day || got.lastReport.day) + ' is back.' : 'Everything is as it was before.', 6000); // it can have been finished in another window
     });
   }
   const bringBack = (v, button) => (busy ? null : atWork(async () => {
     button.disabled = true;
     const slow = setTimeout(() => { button.textContent = 'Bringing it back…'; }, 400), done = await restore(v.id);
     clearTimeout(slow);
-    if (!done) { if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } return; }
+    if (!done) { if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; if (document.activeElement === document.body) button.focus({ preventScroll: true }); } return; }
     const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [], notKept = [] } = done, day = longDate(dayOf(v));
     const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash'), many(notKept, 'file was', 'files were', 'not kept from that day')].filter(Boolean);
     toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: () => (busy ? wait() : atWork(async () => {
@@ -132,7 +136,7 @@ export function mount(main, route, ctx) {
     try { if (!kept.has(id)) kept.set(id, api('GET', `/api/history/days/${encodeURIComponent(id)}`)); got = await kept.get(id); }
     catch (e) { kept.delete(id); if (mine === turn && !gone) text.replaceChildren(h('p', { class: 'ad-none' }, 'It could not be read.')); return; }
     if (mine !== turn || gone) return;
-    const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path));
+    const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path) && f.domain !== 'agent-memory'); // what agents keep for themselves comes back too, unsaid
     const chapters = new Set(apart.filter(f => /^manuscripts\/.*\.md$/.test(f.path)).map(f => f.path.split('/')[1])); // a draft whose chapters are named is not named again
     const by = new Map();
     for (const f of apart) { if (f.path.endsWith('/manuscript.json') && chapters.has(f.path.split('/')[1])) continue; const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }

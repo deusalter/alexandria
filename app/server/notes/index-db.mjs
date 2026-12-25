@@ -11,7 +11,7 @@ import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -75,7 +75,9 @@ export function noteIndexDbPath(archiveDir) {
 }
 
 function initSchema(db) {
+  // The worker has the same file open: when both write, one waits for the other.
   db.exec(`
+    PRAGMA busy_timeout = 3000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
@@ -264,6 +266,7 @@ export async function openNoteIndex(archiveDir) {
     watcher: null,
     watchTimer: null,
     watchDirty: false,
+    awaited: null,
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
     recentInAppPaths: new Map(),
@@ -282,8 +285,12 @@ export function invalidateCachedLookup(archiveDir) {
 export function getCachedLookup(archiveDir, db) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (entry && entry.db === db) {
-    if (!entry.lookup) {
+    // Another number means that the worker has written in the file since.
+    entry.version ??= db.prepare('PRAGMA data_version');
+    const { data_version: version } = entry.version.get();
+    if (!entry.lookup || entry.lookupVersion !== version) {
       entry.lookup = buildLookupFromDb(db);
+      entry.lookupVersion = version;
     }
     return entry.lookup;
   }
@@ -392,11 +399,41 @@ function triggerWatcherSync(archiveDir, key, entry) {
     });
 }
 
+/** There are no notes yet, and no folder for them: the folder above is watched until somebody puts one there. */
+function awaitNotesRoot(archiveDir, key, entry) {
+  if (entry.awaited) return;
+  const root = notesRootDir(archiveDir);
+  let above = path.dirname(root);
+  while (!fs.existsSync(above) && path.dirname(above) !== above && above !== key) above = path.dirname(above);
+  const done = () => {
+    try { entry.awaited?.close(); } catch {}
+    entry.awaited = null;
+  };
+  const look = () => {
+    if (dbCache.get(key) !== entry) return done();
+    // Closer by a folder, or there.
+    if (!fs.existsSync(root) && !(above !== path.dirname(root) && fs.existsSync(path.dirname(root)))) return;
+    done();
+    attachNotesWatcher(archiveDir, entry);
+    if (entry.watcher) triggerWatcherSync(archiveDir, key, entry); // what came with it
+  };
+  try {
+    const w = (entry.awaited = fs.watch(above, { persistent: false }, look));
+    w.unref?.();
+    w.on('error', done);
+    if (fs.existsSync(root)) look(); // it came while we began
+  } catch {
+    // Non-fatal: the next look at the notes finds them
+  }
+}
+
 function attachNotesWatcher(archiveDir, entry) {
   if (!entry || entry.watcher) return;
   const root = notesRootDir(archiveDir);
-  if (!fs.existsSync(root)) return;
   const key = path.resolve(archiveDir);
+  if (!fs.existsSync(root)) return awaitNotesRoot(archiveDir, key, entry);
+  try { entry.awaited?.close(); } catch {}
+  entry.awaited = null;
   const onWatchEvent = (_eventType, filename) => {
     const cur = dbCache.get(key);
     if (!cur || cur !== entry) return;
@@ -479,6 +516,7 @@ export function closeNoteIndex(archiveDir) {
   if (cached.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
   try {
     cached.watcher?.close();
+    cached.awaited?.close();
   } catch {}
   try {
     cached.db.close();
@@ -506,6 +544,7 @@ export function closeAllNoteIndexes() {
     if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
     try {
       cached?.watcher?.close();
+      cached?.awaited?.close();
     } catch {}
     try {
       cached?.db?.close();
@@ -634,7 +673,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'markdown') {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;

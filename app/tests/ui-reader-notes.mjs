@@ -91,6 +91,15 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
     await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Once'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(kept(15).map((a) => a.note), ['Once'], 'the archive has it');
     await p.keyboard.type(' only'); await until(() => kept(15).some((a) => a.note === 'Once only'), 'saved'); equal(kept(15).length, 1, 'one note'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-15"] .nt >> text=Once only'); equal(await p.locator('.book[data-text="t-moby-dick-15"] .nt').count(), 1, 'one on the page');
   }),
+  () => check('a new note you empty or remove when only the answer to it was lost does not come back', async () => {
+    for (const [n, how] of [[52, 'emptied'], [53, 'removed'], [54, 'emptied, and the window loaded again before it can be told']]) {
+      const p = await open(n), book = `.book[data-text="t-moby-dick-${n}"]`; await words(p, n); let lost = 0, shut = false; await p.route('**/api/annotations*', async (r) => { if (shut) return r.abort(); if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
+      await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Never mind'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(kept(n).map((a) => a.note), ['Never mind'], 'the archive has it'); shut = n === 54;
+      if (n === 53) { await p.hover(book + ' .nt'); await p.click(book + ' .note-acts button:text-is("Remove")'); } else { await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); }
+      if (n === 54) { await p.waitForFunction(() => Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes('"note":""'))); shut = false; await p.reload(); }
+      await until(() => !kept(n)[0]?.note, how); await p.reload(); await p.waitForSelector(book + ' .blk'); await p.waitForFunction(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes'))); equal(await p.locator(book + ' .nt').count(), 0, how + ', also when you come back'); await p.close();
+    }
+  }),
   () => check('nothing typed is lost when the window closes at once, or when you leave after a save that failed', async () => {
     const p = await open(11); await words(p, 11); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.route('**/api/annotations*', (r) => r.abort()); await p.keyboard.type('Typed and gone'); await p.reload(); equal(kept(11).length, 0, 'the archive never heard of it');
     await p.unroute('**/api/annotations*'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-11"] .nt >> text=Typed and gone'); equal(kept(11).map((a) => a.note), ['Typed and gone'], 'kept after all, once'); ok(await p.evaluate(() => !Object.keys(localStorage).some((k) => k.startsWith('alexandria.unsaved-notes'))), 'nothing left behind');
@@ -294,6 +303,27 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
       return { lines: ends.length, astray: ends.filter(([x, y]) => y < m.top - 8 || y > m.bottom + 8 || !notes.some(([, r]) => Math.abs(r.left - x) < 12 && y > r.top - 4 && y < r.bottom + 4)).length, cut: notes.filter(([e, r]) => e.dataset.no && r.left - 6 - parseFloat(getComputedStyle(e, '::before').width) < m.left).length, more: P.right.scrollHeight > P.right.clientHeight, first: ends[0]?.[1] }; });
     await p.waitForFunction(() => AX.state.page.tethers.querySelector('.tether.you')); const a = await seen(); ok(a.more && a.lines, 'more than fits'); equal([a.astray, a.cut], [0, 0], 'as it opens');
     await p.evaluate(() => { AX.state.page.right.scrollTop = 90; }); await until(async () => (await seen()).first !== a.first, 'drawn again'); const b = await seen(); equal([b.astray, b.cut], [0, 0], 'further down'); await p.close();
+  }),
+  () => check('when Remove fails, what you had typed is there again, and goes in once it can, also after a reload', async () => {
+    for (const [n, begun] of [[57, false], [58, true]]) {
+      const p = await open(n), book = `.book[data-text="t-moby-dick-${n}"]`, nt = p.locator(book + ' .nt'), all = begun ? 'one two' : 'one'; let shut = !begun; await p.route('**/api/annotations**', (r) => (shut && r.request().method() !== 'GET' ? r.abort() : r.continue())); await words(p, n);
+      await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('one');
+      if (begun) { await until(() => kept(n)[0]?.note === 'one', 'in the archive'); shut = true; await p.keyboard.type(' two'); }
+      await p.waitForSelector('.saying .read-status >> text=could not be saved'); await nt.hover(); await p.click(book + ' .note-acts button:text-is("Remove")');
+      const stands = (when) => until(() => p.evaluate(([book, all]) => document.querySelector(book + ' .nt')?.innerText === all, [book, all]).catch(() => false), `“${all}” ${when}`);
+      await stands('there again'); await p.reload(); await p.waitForSelector('.saying .read-status >> text=A note of yours is not in the archive yet.');
+      shut = false; await p.evaluate(() => dispatchEvent(new Event('online'))); await until(() => kept(n)[0]?.note === all, 'in the archive once it can'); equal(kept(n).length, 1, 'one note'); await p.close();
+    }
+  }),
+  () => check('a note changed elsewhere is not removed over the newer words: both are shown, and Unmark leads to the choice too', async () => {
+    const p = await open(51), nt = p.locator('.book[data-text="t-moby-dick-51"] .nt'), both = async () => [await nt.innerText(), await p.innerText('.nc-body')]; await words(p, 51); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('one'); await p.keyboard.press('Escape'); await until(() => kept(51)[0]?.note === 'one', 'kept');
+    // Your last words are on their way when you press Remove; before they arrive the note is changed elsewhere.
+    let free, sent = 0; const held = new Promise((r) => { free = r; }); await p.route('**/api/annotations/*', async (r) => { if (r.request().method() === 'PATCH' && r.request().postData().includes('one two')) { sent++; await held; } await r.continue(); });
+    await nt.click(); await p.keyboard.press('Control+End'); await p.keyboard.type(' two'); await until(() => sent, 'on its way'); await nt.hover(); await p.click('.book[data-text="t-moby-dick-51"] .note-acts button:text-is("Remove")'); await p.waitForFunction(() => !document.querySelector('.book[data-text="t-moby-dick-51"] .nt'));
+    await p.evaluate(async (id) => fetch('/api/annotations/' + id, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ note: 'newer', kind: 'note' }) }), kept(51)[0].id); free(); await p.waitForSelector('.note-conflict'); equal(await both(), ['one two', 'newer'], 'both are there'); equal(kept(51).map((x) => x.note), ['newer'], 'nothing is taken away');
+    await p.keyboard.press('Control+z'); await p.waitForTimeout(300); equal(kept(51).map((x) => x.note), ['newer'], 'and no step back writes over it');
+    await words(p, 51); await p.click('.selbar button:text-is("Unmark")'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); equal([await both(), kept(51).length], [['one two', 'newer'], 1], 'Unmark takes nothing either');
+    await p.click('.nc-acts button:text-is("Keep mine")'); await until(() => kept(51)[0]?.note === 'one two', 'yours, once you say so'); await p.close();
   }),
   () => check('emptying a note keeps the mark; Remove takes both', async () => {
     const p = await open(8); await words(p, 8); await p.keyboard.press('n'); await p.keyboard.type('Soon gone'); await until(() => kept(8)[0]?.note === 'Soon gone', 'kept');

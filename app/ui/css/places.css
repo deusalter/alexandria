@@ -34,7 +34,7 @@
 }
 .live-inline-cmd:hover {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 
 .live-mem-form {
