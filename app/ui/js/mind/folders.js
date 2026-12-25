@@ -547,10 +547,13 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
+const TAG = /(?<!`)<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s =>
   s
-    .replace(/%%[^%]*(?:%%|$)|\[\^[^\]\s]+\]:?/g, '') // a comment, the number of a footnote
+    .replace(/%%[^%]*(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
+    .replace(TAG, tag => (/^<br/i.test(tag) ? ' ' : ''))
+    .replace(/^.*?\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+(?=\s|$).*$/s, table => table.replace(/\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+/, ' |').replace(/\s\|(?=\s)/g, ' \u00b7')) // a table without bars at its sides
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')

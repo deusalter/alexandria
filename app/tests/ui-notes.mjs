@@ -40,6 +40,13 @@ try {
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
+  // How a note begins, with marks that only mean something in the source.
+  fs.mkdirSync(path.join(root, 'Typed'));
+  put('Typed/fold.md', '<details>\n<summary>More about the <u>harbour</u></summary>\n\nIt is old.\n');
+  put('Typed/foot.md', 'Low water is at noon.^[So says the [[Harbour]] master.] Then it turns.\n');
+  put('Typed/table.md', 'Boat | Sails\n--- | ---\nHeron | two\n');
+  put('Typed/plain.md', 'If a < b, use `<br>` and <3 of them.\n');
+
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
@@ -81,6 +88,9 @@ try {
     must((await says('german')) === 'The tide '.repeat(13) + 'Er rief: „Komm.“', await says('german'));
     must((await says('french')) === 'The tide '.repeat(13) + 'Il dit : « Viens. »', await says('french'));
     must(/^[^…]*远…$/.test(await says('chinese')), await says('chinese'));
+    await at('/f/Typed');
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 4);
+    for (const [name, words] of [['fold', 'More about the harbour'], ['foot', 'Low water is at noon. Then it turns.'], ['table', 'Boat · Sails · Heron · two'], ['plain', 'If a < b, use <br> and <3 of them.']]) must((await says(name)) === words, `${name}: ${await says(name)}`);
     await at('/n/Garden/Diary.md');
     await page.waitForSelector('.sheet .wl');
   });

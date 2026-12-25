@@ -61,9 +61,10 @@ try {
   await runner.check('a card of a canvas that is a picture shows it when it comes, and a picture changed in another program is shown as it is now', async () => {
     put('Coast.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Later/Buoy.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); put('Seen.md', 'Now ![[Later/Buoy.png]]\n');
     const { p } = await open('Coast.canvas', '.cv-node .cv-file-title'); await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); is(await p.locator('.cv-node img').count(), 0, 'no broken picture'); put('Later/Buoy.png', PNG); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img')?.naturalWidth === 1);
-    const wide = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 7; c.height = 3; return c.toDataURL('image/png').split(',')[1]; });
+    const wide = await p.evaluate(() => { const c = document.createElement('canvas'); c.width = 70; c.height = 300; return c.toDataURL('image/png').split(',')[1]; });
     const { p: q } = await open('Seen.md', '.sheet .md-embed img'); await q.waitForFunction(() => document.querySelector('.sheet .md-embed img').naturalWidth === 1); put('Later/Buoy.png', Buffer.from(wide, 'base64'));
-    await q.waitForFunction(() => document.querySelector('.sheet .md-embed img').naturalWidth === 7); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img').naturalWidth === 7); await p.close(); await q.close();
+    await q.waitForFunction(() => document.querySelector('.sheet .md-embed img').naturalWidth === 70); await p.waitForFunction(() => document.querySelector('.cv-node img.cv-img').naturalWidth === 70);
+    const [high, room] = await p.evaluate(() => { const b = document.querySelector('.cv-node .cv-body'); return [b.scrollHeight, b.clientHeight]; }); must(room > 20 && high <= room + 1, `the picture does not stand whole in its card: ${high} in ${room}`); await p.close(); await q.close();
   });
 
   await runner.check('pictures that come in a whole folder at once appear, also one whose name has a space written the way of the web', async () => {

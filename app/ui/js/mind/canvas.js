@@ -785,6 +785,7 @@ export async function canvasView(P, n, tools, before = null) {
       const body = h('div', { class: 'cv-body' });
       el.append(head, body);
       if (cleanPath && PICTURE.test(cleanPath)) {
+        body.classList.add('is-picture');
         const shown = path => picture(path, { alt: stem(path), class: 'cv-img' }), pic = shown(cleanPath);
         // Not there yet: its card keeps its name, and shows it when it comes.
         pic.addEventListener('error', () => pic.replaceWith(awaits(h('span'), cleanPath, P.path, x => shown(x.resolvedPath))), { once: true });
