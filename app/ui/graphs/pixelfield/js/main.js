@@ -586,7 +586,7 @@ async function wear(composition) {
   made = look; if (c) Object.assign(R.made, lines);
   applyPalette(); return true;
 }
-function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' | 'bare' */, color, weight = 400) {
+function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
   let b = bmpCache.get(key); if (b) return b;
@@ -3220,6 +3220,8 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
+  named: () => state.named && { name: state.named.name, box: state.named.box.map((b) => bufToCss(state.view, b)) },
+  labels: () => labelPlan.map(([i]) => ({ name: g.nodes[i].label, type: g.nodes[i].type })),
   propose: (agent) => startProposal(performance.now(), agent),
   /** The names of books that are written over the page of your notes: none. */
   atEdge: () => state.atEdge.map((q) => q.map((n) => bufToCss(state.view, n))),
@@ -3227,8 +3229,6 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = toBuf(v, X[f.node], Y[f.node]); return [bufToCss(v, bx), bufToCss(v, by)]; },
-  named: () => state.named && { name: state.named.name, box: state.named.box.map((b) => bufToCss(state.view, b)) },
-  labels: () => labelPlan.map(([i]) => ({ name: g.nodes[i].label, type: g.nodes[i].type })),
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   shapes: () => CL.map((c) => toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b))),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
