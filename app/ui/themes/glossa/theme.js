@@ -127,7 +127,8 @@ kit.registerTheme({
     },
   },
 
-  decorate(main) {
+  decorate(main, ctx) {
     if (/^f\//.test(kit.state.route?.arg || '')) import('./commentary.js').then((m) => m.commentary(main), () => {});
+    if (ctx.surface === 'reader') import('./contents.js').then((m) => m.contents(main), () => {});
   },
 });
