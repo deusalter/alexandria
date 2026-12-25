@@ -141,6 +141,26 @@ try {
     must(look() === before, 'the vault was changed');
   });
 
+  await runner.check('moved again with agents let in, it says how many notes stay private, and shows which', async () => {
+    fs.writeFileSync(path.join(vault, 'Tides', 'Slack water.md'), 'It came after the first move.\n');
+    await at('human-memory/movein');
+    await page.reload();
+    await start();
+    if ((await page.locator('.mv-may').first().getAttribute('aria-checked')) !== 'true') await page.locator('.mv-may').first().click();
+    await send('Work', 'Leave out');
+    await page.click('text=Copy them in');
+    await page.waitForSelector('.mv-report');
+    const said = await page.innerText('.mv-report');
+    must(/2 notes stay private/.test(said), 'it does not say so: ' + said);
+    must(!(await page.locator('.mv-report li a', { hasText: 'Tides/Spring tide.md' }).first().isVisible()), 'it lists them before you ask');
+    await page.locator('summary', { hasText: 'stay private' }).focus();
+    await page.keyboard.press('Enter');
+    const named = await page.locator('.mv-report [open] li').allInnerTexts();
+    must(named.join('|') === 'Tides/Slack water.md|Tides/Spring tide.md', 'other notes are named: ' + named.join('|'));
+    await page.click('.mv-report [open] a >> text=Spring tide');
+    await page.waitForSelector('.nt-leaf >> text=High water');
+  });
+
   await runner.check('a copy that is under way is shown again after a reload, and Stop stops it', async () => {
     let state = { running: true, stopping: false, done: 40, total: 900, folder: 'Tides' };
     await page.route('**/api/notes/import/obsidian/progress', r => r.fulfill({ json: state }));

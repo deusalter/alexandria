@@ -29,8 +29,9 @@ const apart = (a, b) =>
     [a, b].map(p => p.toString('base64')),
   );
 
-async function looksBack(name) {
-  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+/** A graph by itself, at rest: f(page, rests, picture). */
+async function alone(name, reducedMotion, f) {
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion });
   await authenticateContext(context, srv);
   const page = await context.newPage(),
     errors = [];
@@ -52,19 +53,33 @@ async function looksBack(name) {
       }
       throw new Error('it never stands still');
     };
-    const at = async day => (await page.evaluate(day => window.graph.moment(day), day), picture());
-    const whole = await picture();
-    // Each book came on a day of its own, with all that is in it.
-    const days = await page.evaluate(async headers => {
+    await f(page, rests, picture);
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+/** Tells the graph when everything came: a book with all that is in it on the day of its number, unless every thing has the same. */
+const tellDays = (page, things = null, ties = null) =>
+  page.evaluate(
+    async ([headers, things, ties]) => {
       const { nodes, edges, clusters } = await (await fetch('/api/graph/timeline', { headers })).json(),
         of = new Map(nodes.map(n => [n.id, n.cluster]));
       window.graph.came({
         days: clusters.length,
-        nodes: nodes.map(n => [n.id, n.cluster]),
-        edges: edges.map(e => Math.max(of.get(e.source) ?? 0, of.get(e.target) ?? 0)),
+        nodes: nodes.map(n => [n.id, things ?? n.cluster]),
+        edges: edges.map(e => ties ?? Math.max(of.get(e.source) ?? 0, of.get(e.target) ?? 0)),
       });
       return clusters.length;
-    }, srv.headers);
+    },
+    [srv.headers, things, ties],
+  );
+
+const looksBack = name =>
+  alone(name, 'reduce', async (page, rests, picture) => {
+    const at = async day => (await page.evaluate(day => window.graph.moment(day), day), picture());
+    const whole = await picture();
+    const days = await tellDays(page);
     must(days >= 3, `${days} groups`);
     must((await apart(whole, await picture())) < 0.5, 'only told of the days, it looks otherwise');
     const none = await at(0),
@@ -76,11 +91,7 @@ async function looksBack(name) {
     must(all > begun, `no more came than on the first day: ${all}, ${begun}`);
     const again = await apart(whole, await at(null));
     must(again < 0.5, `afterwards it is not as it was: ${again}`);
-    must(!errors.length, errors.join(' | '));
-  } finally {
-    await context.close();
-  }
-}
+  });
 
 try {
   srv = await startRealServer();
@@ -90,6 +101,37 @@ try {
   desk = await (await browser.newContext()).newPage();
   for (const name of ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'])
     await runner.check(`${name}: what had come by a day, and all of it again afterwards`, () => looksBack(name));
+  await runner.check('celestial: a tie is not drawn before its own day, though both its ends are there', () =>
+    alone('celestial', 'reduce', async (page, rests, picture) => {
+      const at = async (ties, day) => (await tellDays(page, 0, ties), await page.evaluate(d => window.graph.moment(d), day), picture());
+      const [tied, not, later] = [await at(0, 1), await at(2, 1), await at(2, 3)];
+      const [without, come] = [await apart(tied, not), await apart(not, later)];
+      must(without > 0.01, `the ties of a later day are drawn: ${without}`);
+      must(come > 0.01, `they never come: ${come}`);
+    }),
+  );
+  await runner.check('cloisonne: nothing is written on a pane before its glass is in', () =>
+    alone('cloisonne', 'reduce', async (page, rests) => {
+      await page.evaluate(() => [1, 2, 3, 4].forEach(() => window.postMessage({ type: 'graph.control', op: 'nearer' }, location.origin)));
+      const written = () => page.locator('.ins.on').count();
+      await page.waitForFunction(() => document.querySelector('.ins.on'));
+      await tellDays(page);
+      await page.evaluate(() => window.graph.moment(0));
+      await page.waitForTimeout(300);
+      await rests();
+      must((await written()) === 0, `${await written()} are`);
+      await page.evaluate(() => window.graph.moment(null));
+      await page.waitForFunction(() => document.querySelector('.ins.on'));
+    }),
+  );
+  await runner.check('murmuration: it comes to rest on a day before the last flock has come', () =>
+    alone('murmuration', 'no-preference', async (page, rests) => {
+      await tellDays(page);
+      await page.evaluate(() => window.graph.moment(1));
+      await page.waitForTimeout(300);
+      await rests();
+    }),
+  );
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

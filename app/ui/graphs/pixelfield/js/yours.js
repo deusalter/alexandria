@@ -4,14 +4,16 @@
 const HAND = '"La Belle Aurore", "Redaction", cursive';
 
 /* eye(): { x, y, z, w, h, home } what the window shows: the middle, pixels to a unit, its size, and z with all in view;
-   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free) */
-export const page = ({ eye, clouds, ink, bring }) => (notes) => {
+   clouds(): the books' places [{ x, y, r }], or null while they are still moving; ink(): the palette; bring(points, free);
+   lies(where): given once, where() is the page in the window now [x0, y0, x1, y1], or null: no other name is written over it */
+export const page = ({ eye, clouds, ink, bring, lies }) => (notes) => {
   const { count, folders, x, y, r, seen, begun } = notes;
   const measure = document.createElement('canvas').getContext('2d'), long = new Float32Array(count);
   const X = new Float32Array(count), Y = new Float32Array(count), L = new Float32Array(count);
-  let sheet = null, heads = [], unit = 0, last = '', view = null;
-  // The largest page that fits between the clouds, as near the middle as there is room for one.
+  let sheet = null, heads = [], unit = 0, last = '', view = null, laid = 1, mid = null; // laid: pixels to a unit when the page was laid out; mid: where it stands when it is alone
+  // The largest page that fits between the clouds, as near the middle as there is room for one. Without a cloud it is all there is.
   function room(all, z) {
+    if (!all.length) { const v = eye(), h = Math.min(v.h * 0.74, 330 + Math.sqrt(count) * 16) / z; mid ||= { x: v.x, y: v.y }; return { ...mid, w: Math.min(h * 1.35, v.w * 0.86 / z), h }; }
     const x0 = Math.min(...all.map((c) => c.x)), x1 = Math.max(...all.map((c) => c.x)), y0 = Math.min(...all.map((c) => c.y)), y1 = Math.max(...all.map((c) => c.y)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
     let best = null; const want = Math.min(560, 290 + Math.sqrt(count) * 7) / z;
     for (let i = -6; i <= 6; i++) for (let j = -5; j <= 5; j++) for (const wide of [0.8, 1.05, 1.35, 1.7]) {
@@ -23,15 +25,23 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
     if (best.w * best.h < least * least) { const k = Math.sqrt(least * least / (best.w * best.h)); best.w *= k; best.h *= k; }
     return best;
   }
+  // The name of a folder over its column, in lines where it is long: it never runs into the next one.
+  const wideAt = (text, px) => { measure.font = `${Math.round(px / 1.5)}px ${HAND}`; return Math.ceil(measure.measureText(text).width) * 1.5 + 6; };
+  function inLines(name, px, room) {
+    const bits = name.split(/(?<=[\s/_–-])/).flatMap((w) => wideAt(w.trim(), px) > room ? [...new Intl.Segmenter().segment(w)].map((g) => g.segment) : [w]), lines = [''];
+    for (const b of bits) if (!lines.at(-1) || wideAt((lines.at(-1) + b).trim(), px) <= room) lines[lines.length - 1] += b; else lines.push(b);
+    return lines.map((l) => l.trim());
+  }
   function lay(all, z) {
-    measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
-    sheet = room(all, z); const head = 27 / z, gap = 20 / z;
-    const cols = Math.max(1, Math.min(4, folders.length, Math.round(Math.sqrt(folders.length * sheet.w / sheet.h)))), wide = (sheet.w - gap * (cols - 1)) / cols;
+    laid = z; measure.font = `100px ${HAND}`; for (let k = 0; k < count; k++) long[k] = measure.measureText(notes.title(k)).width / 100 * 1.5;
+    sheet = room(all, z); const gap = 20 / z, names = folders.map((f) => f.name), across = (c) => (sheet.w - gap * (c - 1)) / c;
+    let cols, px, head, wide, lines;
+    const heading = (size) => { px = size; head = px * 1.08 / z; wide = across(cols); lines = names.map((n) => inLines(n, px, wide * z)); };
     const set = (u, put) => {
       const tall = new Array(cols).fill(0);
       for (const f of [...folders.keys()].sort((a, b) => folders[b].notes.length - folders[a].notes.length)) {
         const c = tall.indexOf(Math.min(...tall)), left = sheet.x - sheet.w / 2 + c * (wide + gap); let at = tall[c] + (tall[c] ? head * 0.55 : 0), run = 0;
-        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, top: at, w: wide }; if (put) heads.push(block); at += head * 1.12;
+        const block = put && { f, x: left, y: sheet.y - sheet.h / 2 + at + head / 2, px, lines: lines[f], top: at, w: wide }; if (put) heads.push(block); at += head * (1.12 + 0.88 * (lines[f].length - 1));
         for (const k of folders[f].notes) {
           const w = Math.min(wide, long[k] * u); if (run && run + w > wide) { run = 0; at += u * 1.9; }
           if (put) { X[k] = left + run + w / 2; Y[k] = sheet.y - sheet.h / 2 + at + u; L[k] = w; } run += w + u * 1.25;
@@ -40,12 +50,27 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
       }
       return Math.max(...tall);
     };
-    let lo = 0.2 / z, hi = 11 / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
-    unit = lo; heads = []; sheet.h = Math.min(sheet.h, set(unit, true)); 
+    // As many columns as let your notes be largest, but no more than the names have room for; and smaller names rather than a page that
+    // is all names. Then the page is as tall as what is written on it, in the middle of its place.
+    const most = Math.max(1, Math.min(4, folders.length)); let best = null;
+    for (cols = 1; cols <= most; cols++) {
+      if (cols > 1 && names.filter((n) => wideAt(n, 21) > across(cols) * z).length > names.length / 4) break;
+      heading(names.every((n) => wideAt(n, 25) <= across(cols) * z) ? 25 : 21); while (px > 14 && set(1.2 / z) > sheet.h) heading(px - 2);
+      let lo = 0.2 / z, hi = (all.length ? 11 : 15) / z; for (let t = 0; t < 22; t++) { const m = (lo + hi) / 2; if (set(m) <= sheet.h) lo = m; else hi = m; }
+      const tall = set(lo); if (!best || lo > best.u * 1.02 || (lo > best.u * 0.98 && tall < best.tall)) best = { u: lo, cols, px, tall };
+    }
+    cols = best.cols; heading(best.px); unit = best.u; heads = []; sheet.h = best.tall; set(unit, true);
+    if (all.length) return;
+    // Alone, what is written stands in the middle, however short its lines are.
+    const left = sheet.x - sheet.w / 2; let right = left; for (let k = 0; k < count; k++) right = Math.max(right, X[k] + L[k] / 2);
+    for (const h of heads) for (const line of h.lines) right = Math.max(right, h.x + wideAt(line, h.px) / z);
+    const dx = sheet.x - (left + right) / 2; sheet.w = right - left; for (let k = 0; k < count; k++) X[k] += dx; for (const h of heads) h.x += dx;
   }
   const at = (wx, wy) => [view.w / 2 + (wx - view.x) * view.z, view.h / 2 + (wy - view.y) * view.z];
   // the names of folders in your hand, on the same coarse grain as everything here
-  const plates = new Map();
+  const PAD = 15, paper = (v) => { const a = v.w / 2 + (sheet.x - sheet.w / 2 - v.x) * v.z - PAD, b = v.h / 2 + (sheet.y - sheet.h / 2 - v.y) * v.z - PAD; return [a, b, a + sheet.w * v.z + 2 * PAD, b + sheet.h * v.z + 2 * PAD]; };
+  lies?.(() => sheet && paper(eye()));
+  const plates = new Map(); document.fonts?.load(`20px ${HAND}`).then((got) => { if (got.length && sheet) { plates.clear(); sheet = null; } });
   function plate(text, px, colour) {
     const key = text + px + colour; let c = plates.get(key); if (c) return c;
     const small = Math.round(px / 1.5); measure.font = `${small}px ${HAND}`; c = document.createElement('canvas'); c.width = Math.ceil(measure.measureText(text).width) + 6; c.height = Math.ceil(small * 1.7);
@@ -58,8 +83,8 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
     font: (px) => `400 ${px}px ${HAND}`,
     near: (k, px, py) => Math.max(0, Math.abs(px - x[k]) - L[k] * view.z / 2) + Math.max(0, Math.abs(py - y[k]) - unit * view.z / 2),
     step(dt, wind, win) {
-      const v = eye(), all = sheet ? null : clouds(); if (!sheet && !all) return false;
-      if (!sheet) lay(all, v.home);
+      const v = eye(), anew = !sheet || Math.abs(v.home / laid - 1) > 0.15, all = anew ? clouds() : null; // a page for this window
+      if (all) { heads = []; lay(all, v.home); last = ''; } else if (!sheet) return false;
       const now = [v.x, v.y, v.z, v.w, v.h, ink().id].join(); if (now === last) return false; last = now; view = v;
       for (let k = 0; k < count; k++) { x[k] = v.w / 2 + (X[k] - v.x) * v.z; y[k] = v.h / 2 + (Y[k] - v.y) * v.z; r[k] = L[k] * v.z / 2; seen[k] = x[k] + r[k] > 0 && x[k] - r[k] < v.w && y[k] > -20 && y[k] < v.h + 20 ? 1 : 0; }
       return true;
@@ -82,13 +107,14 @@ export const page = ({ eye, clouds, ink, bring }) => (notes) => {
     names(pen, shade) {
       if (!view) return; pen.imageSmoothingEnabled = false;
       for (const h of heads) {
-        const [a, b] = at(h.x, h.y), px = Math.min(46, 25 * Math.pow(view.z / view.home, 0.7)), c = plate(folders[h.f].name, Math.round(px), ink().ink), k = 1.5;
-        pen.globalAlpha = shade(h.f); pen.drawImage(c, Math.round(a - 3), Math.round(b - c.height * k / 2), c.width * k, c.height * k);
+        // nearer, a name grows less than its column; in a window that has become smaller it shrinks with it
+        const [a, b] = at(h.x, h.y), near = view.z / laid, px = Math.min(46, h.px * (near > 1 ? Math.pow(near, 0.7) : near)), k = 1.5; pen.globalAlpha = shade(h.f);
+        h.lines.forEach((line, i) => { const c = plate(line, Math.max(6, Math.floor(px)), ink().ink); pen.drawImage(c, Math.round(a - 3), Math.round(b + i * px * 0.95 - c.height * k / 2), c.width * k, c.height * k); });
       }
       pen.imageSmoothingEnabled = true; pen.globalAlpha = 1;
     },
     written: (k) => unit * view.z * 1.5 >= 13 && seen[k] > 0,
     bring(list, free, books) { bring(list.map((k) => [X[k], Y[k]]), free, books, unit); },
-    view: () => null, giveBack() {},
+    view: () => null, giveBack() {}, moving: () => !!view && !sheet,
   };
 };

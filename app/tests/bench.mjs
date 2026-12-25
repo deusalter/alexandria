@@ -1,6 +1,11 @@
 #!/usr/bin/env node
-// Fast unit tests for scripts/bench.mjs (argument parsing, statistics, load formatting, and table output).
+// Fast tests for scripts/bench.mjs: argument parsing, statistics, load formatting, table output, and that it still finds
+// its way in the app, so that no row stays empty without a word.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import {
   BUDGETS,
   cpuLoadBetween,
@@ -8,6 +13,7 @@ import {
   formatLoad,
   formatReport,
   parseBenchArgs,
+  runBench,
   summarize,
 } from '../scripts/bench.mjs';
 
@@ -112,6 +118,24 @@ await check('formatReport preserves passing rows when one measure fails', () => 
   });
   assert.match(text, /Open to a Library you can use/);
   assert.match(text, /ERR \(No search hit/);
+});
+
+await check('in the app as it is, the next chapter, the other places and a search each have their figures', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-bench-'));
+  const print = console.log;
+  try {
+    await generateSyntheticArchive({ archiveDir: dir, books: 3, chapters: 4, notes: 5, seed: 3, force: true });
+    console.log = () => {};
+    const { results } = await runBench(['--archive', dir, '--runs', '3', '--graphs', 'none', '--only', 'chapter,place,search', '--json']);
+    console.log = print;
+    for (const key of ['chapter', 'place', 'search']) {
+      assert.equal(results[key].error, undefined, `${key}: ${results[key].error}`);
+      assert.ok(results[key].stats.n >= 3, `${key} was measured ${results[key].stats.n} times`);
+    }
+  } finally {
+    console.log = print;
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
 
 console.log(`failed: ${failed}`);

@@ -1,6 +1,7 @@
 // labels.js (from relief, adapted) — the lettering of the sheet: one occupancy grid for names, spot heights, passes, records, ports and the margin.
 // Every label reads the ground beneath it (a small read-back of the land) and takes ink or light, whichever stands
-// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo of the other.
+// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo, and the colour most of the
+// names around it have.
 const LUM = (r, g, b) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const L_INK = LUM(30, 20, 14), L_LIGHT = LUM(250, 244, 230);
 const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -170,12 +171,14 @@ export function createLabels(host, S) {
     const f = S.free;
     const X0 = (f ? Math.max(S.vl, f.x) : S.vl) + padB, Y0 = (f ? Math.max(S.vt, f.y) : S.vt) + padB;
     const X1 = (f ? Math.min(S.vr, f.x + f.w) : S.vr) - padB, Y1 = (f ? Math.min(S.vb, f.y + f.h) : S.vb) - padB;
-    const occ = [];
+    const occ = [...(S.ringed || [])]; // your folders' names go round in front of the land
     const CELL = 24, gw = Math.ceil(S.W / CELL) + 2, lg = new Map();
     for (let k = 0; k < linePts.length; k += 2) { const key = Math.floor(linePts[k] / CELL) + 1 + gw * (Math.floor(linePts[k + 1] / CELL) + 1); let a = lg.get(key); if (!a) lg.set(key, (a = [])); a.push(linePts[k], linePts[k + 1]); }
     const lineHits = (r) => { let n = 0; for (let cy = Math.floor(r[1] / CELL) + 1; cy <= Math.floor(r[3] / CELL) + 1; cy++) for (let cx = Math.floor(r[0] / CELL) + 1; cx <= Math.floor(r[2] / CELL) + 1; cx++) { const a = lg.get(cx + gw * cy); if (!a) continue; for (let q = 0; q < a.length; q += 2) if (a[q] > r[0] && a[q] < r[2] && a[q + 1] > r[1] && a[q + 1] < r[3]) n++; } return n; };
-    const hit = (r) => { for (const o of occ) if (r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
-    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
+    const hit = (r, id) => { for (const o of occ) if (o.of !== id && r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
+    // a name lies on nobody else's mark either
+    for (const it of list) if (it.kind === 'massif' && it.alpha > 0.2) { const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e); occ.push(Object.assign([sx - 7, sy - 7, sx + 7, sy + 7], { of: it.id })); }
+    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; let b = e.getBoundingClientRect(); if (e.matches('#legend, #errata')) b = { left: e.offsetLeft, top: e.offsetTop, right: e.offsetLeft + b.width, bottom: e.offsetTop + b.height, width: b.width, height: b.height }; /* a leaf still coming in has its place already */ else if (getComputedStyle(e).opacity === '0') continue; if (b.width && b.height) occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const had = stood || shown;
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (had.has(b.id) ? 1.25 : 1)) - (a.pri * (had.has(a.id) ? 1.25 : 1)));
@@ -215,7 +218,7 @@ export function createLabels(host, S) {
           r = [r[0] - padX, r[1] - padY, r[2] + padX, r[3] + padY];
           if (r[0] < X0 || r[1] < Y0 || r[2] > X1 || r[3] > Y1) continue;
           if (it.valid && !it.valid(sx, sy, dx, dy, m.w, m.h, tryRot)) continue;
-          if (hit(r)) continue;
+          if (hit(r, it.id)) continue;
           // test route/expedition overlap with a 5 px clearance around the letters (covers road bone casing too)
           const rLine = it.kind === 'massif'
             ? [sx + dx - 5, sy + dy - 4, sx + dx + Math.max(m.nw, m.sw) + 5, sy + dy + m.nh + m.shh + 4]
@@ -256,15 +259,18 @@ export function createLabels(host, S) {
           halo = cDirect < 5.5;
           best = halo ? (0.775 + 0.05) / (0.00655 + 0.05) : cDirect;
         }
-        rec.g = ok[5]; rec.leans = light;
-        if (!S.oneInk) ink(rec, light, best, halo);
+        rec.g = ok[5]; rec.leans = light; rec.edged = halo && !S.portolanInk;
+        if (!S.oneInk && !rec.edged) ink(rec, light, best, halo);
       }
       accepted.set(it.id, rec);
     }
-    if (S.oneInk) {
-      // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
-      const measured = [...accepted.values()].filter((rec) => rec.g), light = 2 * measured.filter((rec) => rec.leans).length >= measured.length;
-      for (const rec of measured) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
+    // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo.
+    // Elsewhere only those that need one anyway go with the rest, or a dark name in a light edge stands among light ones like a label stuck on
+    const measured = [...accepted.values()].filter((rec) => rec.g), rest = S.oneInk ? measured : measured.filter((rec) => rec.edged);
+    if (rest.length) {
+      const plain = S.oneInk ? [] : measured.filter((rec) => !rec.edged), by = plain.length ? plain : measured;
+      const light = 2 * by.filter((rec) => rec.leans).length >= by.length;
+      for (const rec of rest) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }

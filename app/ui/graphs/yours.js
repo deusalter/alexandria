@@ -211,7 +211,7 @@ export function yours(archive) {
             came(days) {
               known = days;
               door.came(
-                days && { ...days, edges: days.edges.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
+                days && { ...days, edges: days.edges?.length === part.whole.edges.length ? part.wholeOfEdge.map(e => days.edges[e]) : [] },
               );
               came?.door.came(days);
             },
@@ -285,8 +285,9 @@ export function yours(archive) {
     sched.nudge();
   }
 
-  /** A thread in the window: from, by way of, to. */
+  /** A thread in the window: from, by way of, to. Whoever looks back sees none before its day. */
   function course(t) {
+    if (came.on && known?.edges?.[t.e] + 0.5 > came.at) return [];
     const a = at(t.a),
       b = at(t.b),
       bend = 0.12;
@@ -299,10 +300,13 @@ export function yours(archive) {
     for (const t of threads) {
       const [a, by, b] = course(t);
       const on = (s, k) => (1 - s) ** 2 * a[k] + 2 * (1 - s) * s * by[k] + s * s * b[k];
-      // From one place on it to the next, however far apart they are.
-      for (let s = 0.06; a && s < 0.93; s += 0.02) {
+      // From one place on it to the next, however far apart they are, and up to what it ties.
+      const end = a ? Math.min(0.06, 16 / Math.hypot(b[0] - a[0], b[1] - a[1])) : 0,
+        step = (1 - 2 * end) / 44;
+      for (let k = 0; a && k < 44; k++) {
+        const s = end + k * step;
         const [px, py] = [on(s, 0), on(s, 1)],
-          [dx, dy] = [on(s + 0.02, 0) - px, on(s + 0.02, 1) - py],
+          [dx, dy] = [on(s + step, 0) - px, on(s + step, 1) - py],
           part = Math.max(0, Math.min(1, ((x - px) * dx + (y - py) * dy) / (dx * dx + dy * dy || 1))),
           d = Math.hypot(px + part * dx - x, py + part * dy - y);
         if (d < near) {
@@ -316,7 +320,7 @@ export function yours(archive) {
 
   function draw() {
     const { w, h, dpr } = size,
-      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1);
+      shade = k => (stand && !stand.has(k) ? 1 - 0.84 * dim : 1) * came.there(k);
     pen.setTransform(dpr, 0, 0, dpr, 0, 0);
     pen.clearRect(0, 0, w, h);
     painter.under(pen, dim);
