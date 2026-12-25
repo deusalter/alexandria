@@ -10,6 +10,7 @@ import { authenticateContext, createRunner, launchBrowser, startRealServer } fro
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-wall-')), DAY = 864e5;
 const put = (name, words, ago, links = []) => { const at = path.join(dir, 'memory/notes', name + '.md'), when = new Date(Date.now() - ago * DAY); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, [...Array(words).fill('stone'), ...links.map((l) => `[[${l}]]`)].join(' ') + '\n'); fs.utimesSync(at, when, when); };
 put('Weir/Toll book', 300, 0, ['Heron']); put('Weir/Heron', 20, 40, ['Toll book', 'Élan vital']); put('Weir/Élan vital', 90, 400); put('Weir/Reeds', 90, 5, ['Elsewhere']); put('Elsewhere', 10, 3, ['Reeds']); put('One/Alone', 40, 1);
+for (const [name, text] of [['長いノート', '川は低く、石がその上に立っていた。'.repeat(340)], ['短い', '川は低い。'], ['Ten words', 'stone '.repeat(10)], ['Three hundred', 'stone '.repeat(300)]]) { const at = path.join(dir, 'memory/notes/Letters', name + '.md'); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text + '\n'); }
 for (let i = 0; i < 90; i++) put(`Many/Note ${i}`, 5 + i * 7, i);
 const srv = await startRealServer({ archiveDir: dir, keepArchive: true }), browser = await launchBrowser(), errors = [];
 const open = async (place, { theme = 'zwischenraum', light = 'day', width = 1280, height = 800 } = {}) => {
@@ -41,6 +42,19 @@ try {
   });
   await runner.check('it is no part of what is read out or stepped through, and says no word', async () => { assert.equal(await p.locator('.z-wall').getAttribute('aria-hidden'), 'true'); assert.equal(await p.locator('.z-wall :is(a, button, [tabindex])').count(), 0); assert.equal((await p.locator('.z-wall').textContent()).trim(), ''); });
   await p.context().close();
+  await runner.check('a note without spaces between its words is as large as it is long', async () => {
+    const q = await open('Letters'); await q.waitForSelector('.z-print'); const by = Object.fromEntries((await prints(q)).map((x) => [x.path.slice(8, -3).normalize('NFC'), x.area]));
+    assert.ok(by['長いノート'] > by['Three hundred'] && by['Three hundred'] > by['Ten words'] && by['Ten words'] > by['短い'], JSON.stringify(by)); await q.context().close();
+  });
+  await runner.check('the lines of a long note go from edge to edge, down to its foot', async () => {
+    const q = await open('Letters'); await q.waitForSelector('.z-print');
+    const [across, full] = await q.evaluate(() => { const g = [...document.querySelectorAll('.z-print')].find((x) => x.dataset.path.includes('Three')), a = g.querySelector('.z-paper').getBoundingClientRect(), d = g.querySelector('.z-lines'); return [d.getBoundingClientRect().width / a.width, d.getAttribute('d').match(/M[^M]+/g).filter((m) => Number(m.split('h')[1]) > a.width * 0.6).length]; });
+    assert.ok(across > 0.65 && full > 10, `${across} ${full}`); await q.context().close();
+  });
+  await runner.check('when the links cannot be had, the prints hang there without threads', async () => {
+    const q = await open('Letters'); await q.route('**/api/notes/rows*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' })); await q.evaluate(() => { location.hash = '#human-memory/f/Weir'; });
+    await q.waitForFunction(() => document.querySelectorAll('.z-print').length === 5); assert.equal(await q.locator('.z-tie').count(), 0); await q.context().close();
+  });
   for (const [width, height] of [[1280, 800], [1920, 1080], [1280, 620]]) await runner.check(`ninety prints hang apart from each other, beside the list and inside the window, at ${width}×${height}`, async () => {
     const q = await open('Many', { width, height, light: 'night' }); await q.waitForSelector('.z-print'); const all = await prints(q), leaf = await q.locator('.nt-leaf').boundingBox(); assert.equal(all.length, (await ofRows(q)).length);
     for (const a of all) assert.ok(a.x > leaf.x + leaf.width && a.right <= width + 0.5 && a.bottom <= height, JSON.stringify(a));
