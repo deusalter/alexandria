@@ -90,7 +90,8 @@ function resolveFsOps(opts) {
   };
 }
 
-function translateWriteError(err) {
+/** The error in words for you: the disk is full, a file is locked. Any other one stays as it is. */
+export function translateWriteError(err) {
   if (!err || typeof err !== 'object') return err;
   if (typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
     return err;

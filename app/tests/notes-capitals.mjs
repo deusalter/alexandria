@@ -83,8 +83,21 @@ try {
     } finally {
       resetAtomicFsHooks();
     }
-    const { chapters: [{ file: now }] } = JSON.parse(await fs.readFile(list, 'utf8'));
-    assert.equal(await fs.readFile(path.join(folder, now), 'utf8').catch(() => fs.readdir(folder).then(String)), 'High water.\n');
+    const words = async () => {
+      const { chapters: [{ file: now }] } = JSON.parse(await fs.readFile(list, 'utf8'));
+      assert.equal(await fs.readFile(path.join(folder, now), 'utf8').catch(() => fs.readdir(folder).then(String)), 'High water.\n');
+      return now;
+    };
+    await words();
+    // Another program holds the file and lets go of it a moment later: then it gets its name all the same.
+    let held = 4;
+    setAtomicFsHooks({ sleep: async () => {}, rename: async (from, to) => {
+      if (path.dirname(from) === folder && /low/i.test(path.basename(to)) && held-- > 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      await fs.rename(from, to);
+    } });
+    await save('Low tide').finally(resetAtomicFsHooks);
+    assert.equal(await words(), '01-low-tide.md');
+    assert.ok(held <= 0, 'nothing was held');
   });
 
   if (apart) {
