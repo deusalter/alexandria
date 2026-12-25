@@ -260,6 +260,19 @@ try {
     }
     await page.keyboard.press('Escape');
   });
+  await runner.check('a word whose letters are kept in pieces, as a Mac can hand them over, is found in your days, notes and files, however it is typed', async () => {
+    const pieces = (s) => s.normalize('NFD');
+    await post('/api/memory', { title: 'Birds over the port', body: pieces('Первая чайка над портом.') });
+    await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 26, quote: 'mark', kind: 'note', note: pieces('Здесь сидела чайка.') });
+    await post('/api/notes/file', { path: 'Coast/Gulls.md', content: pieces('Старая чайка вернулась.\n') });
+    for (const typed of ['чайка', pieces('чайка')]) {
+      const how = typed === 'чайка' ? 'whole' : 'in pieces', all = async () => (await type(typed)).map((r) => r.normalize('NFC'));
+      await waitForCondition(async () => { const got = await all(); return ['Первая чайка', 'сидела чайка', 'Старая чайка'].every((w) => got.some((r) => r.includes(w))); }, `typed ${how}, not all three are found`);
+      const marks = await page.locator('.fi-hit').evaluateAll((all) => all.map((r) => [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')));
+      ok(marks.length === 3 && marks.every((m) => m === 'чайка'), `typed ${how}, marked are: ${marks.join(' / ')}`);
+      for (let i = 0; i < 3; i++) { if (i) await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => [...document.querySelectorAll('.fi-see mark')].some((m) => m.textContent.normalize('NFC') === 'чайка')); }
+    }
+  });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
     const lean = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(lean.context(), srv); lean.on('pageerror', (e) => pageErrors.push('lean: ' + e.message));
