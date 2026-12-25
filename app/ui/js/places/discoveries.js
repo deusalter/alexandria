@@ -942,7 +942,7 @@ const onLook = () => here() && (state.route.arg === 'look' || !known.items.lengt
 async function startLook(agent, pair = null) {
   const between = pair ? [pair.left.ref, pair.right.ref] : [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
-    toast(String(between[0]).startsWith('note-folder:') ? 'Choose two different folders.' : 'Choose two different things.');
+    toast(between[0].startsWith('note-folder:') ? 'Choose two different folders.' : between[0].startsWith('w-') ? 'Choose two different books.' : 'Choose two different things.');
     return;
   }
   if (mustAsk()) return ask('ask', () => startLook(agent, pair)); // a look you press turns on no others

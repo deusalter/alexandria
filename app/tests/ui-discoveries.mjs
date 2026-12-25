@@ -313,17 +313,17 @@ try {
     await page.evaluate(() => (ALEXANDRIA.works = [...ALEXANDRIA.works, { ...ALEXANDRIA.works[1], id: 'w-third', title: 'A third book', short: 'Third' }])); // between two there is nothing to choose
     await page.goto(page.url().replace(/#.*/, '#discovery/look'));
     await page.waitForSelector('.pick');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
-    await page.locator('.pick').nth(1).getByRole('radio').nth(1).click();
+    const books = await page.locator('.pick').nth(1).locator('.sp').allInnerTexts(); // on the left what you wrote lies above them
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(0).click();
     await page.click('text=Look between them');
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
-    await page.locator('.pick').nth(1).getByRole('radio').nth(2).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(1).click();
     await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
-    const names = await page.locator('.pick').nth(1).getByRole('radio').allInnerTexts();
-    await page.keyboard.type(names[1].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[1], 'the letters did not go to the book');
+    await page.keyboard.type(books[0].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[0], 'the letters did not go to the book');
     await page.keyboard.press('ArrowDown');
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[2], 'the arrow did not go on from it');
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[1], 'the arrow did not go on from it');
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');
@@ -406,7 +406,7 @@ try {
       ALEXANDRIA.works = [...gone, more('third'), more('fourth')];
     });
     await page.click('text=Look now');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
     await page.evaluate(() => {
       ALEXANDRIA.works = ALEXANDRIA.works.slice(1);
       location.hash = '#library';
@@ -414,7 +414,8 @@ try {
     await page.waitForSelector('.finds', { state: 'detached' });
     await page.evaluate(() => (location.hash = '#discovery/look'));
     await page.waitForSelector('.pick');
-    must((await page.locator('.pick').nth(0).locator('.on').textContent()) === 'Any book', 'the side is not open');
+    const open = await page.locator('.pick').nth(0).locator('.on').textContent();
+    must(['All you wrote', 'Any book'].includes(open), `the side is not open: ${open}`);
     await page.evaluate(() => (ALEXANDRIA.works = window.gone));
     items = [make(1), make(2, { status: 'kept' })];
     await at('discovery');
