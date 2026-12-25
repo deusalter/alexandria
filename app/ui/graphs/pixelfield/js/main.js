@@ -229,6 +229,7 @@ function refreshGeometry() {
 // the thickness of each, like the size of a station, is a count. Where there are more pairs than ways, the others are bundles:
 // a path from centre to centre, bent toward its neighbours by force-directed edge bundling, so that those running the same way
 // merge into currents. A current's tone is its count of real relations (where bundles merge, their counts add).
+const MANY = C > 14;   // then the picture is the land, and only the strongest have a way
 const AGG = { ties: [], streams: [], station: new Float32Array(0), flowArr: null, routeArr: null, termArr: null, page: null, z: 0, cell: 0 };
 const KB = 28, BOW = +(Q.get('bow') || 0.26), FSA = +(Q.get('fsa') || 4), FSB = +(Q.get('fsb') || 2.2), FSV = +(Q.get('fsv') || 1.1);   // interior points per bundle
 function* fdeb(paths) {   // a generator: it yields after every iteration so the bundling is time-sliced across frames
@@ -305,7 +306,7 @@ function* findWays() {
   Object.assign(AGG, { cell, page: own, z: z0 });
   const found = yield* lay({
     books: CL, cell, box: { x: home.x - w / 2 / z0, y: home.y - (h / 2 + foot() / 2) / z0, w: w / z0, h: h / z0 }, shut: own ? [[own[0] - room, own[1] - room, own[2] + room, own[3] + room]] : [],
-    pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
+    most: MANY ? 14 : 60, pairs: AGG.ties.map((o) => ({ a: o.a, b: o.b, n: o.n + 2 * (o.strands.find((s) => s.red)?.n || 0) })),
     land: toneOn, hidden: (x, y) => { for (let k = 1; k <= 6; k++) if (toneOn(x, y + k * up) > TONES[k]) return true; return false; },
   });
   AGG.ties.forEach((o, k) => { o.way = found[k]; });
@@ -362,14 +363,14 @@ function bend(o) {
 }
 // how many relations a strand has, and how much of it is laid (looking back, not all of either)
 function traces(station, count, laid) {
-  const rv = [], tv = [];
+  const rv = [], tv = [], mean = (red) => Math.max(red ? 3 : 9, 0.5 * Math.max(0, ...AGG.ties.map((o) => (o.way && o.strands.find((s) => s.red === red)?.n) || 0))), half = [mean(false), mean(true)];
   for (const o of AGG.ties) {
     if (!o.way) continue;
     const vs = o.verts = bend(o), there = o.strands.map(count), whole = vs.reduce((n, q, i) => n + (i ? Math.hypot(q[0] - vs[i - 1][0], q[1] - vs[i - 1][1]) : 0), 0), { x: ax, y: ay } = CL[o.a], { x: bx, y: by } = CL[o.b];
     o.strands.forEach((s, q) => {
       const n = there[q]; if (!n) return;
       const beside = !s.red && o.strands.some((t, k) => t.red && there[k]);
-      const thick = n <= (s.red ? 2 : 8) ? 2 : 3, dir = s.fwd * 2 >= s.n ? 1 : 0;   // ants run the way most of its relations point
+      const thick = MANY || n < half[+s.red] ? 2 : 3, dir = s.fwd * 2 >= s.n ? 1 : 0;   // ants run the way most of its relations point
       const part = laid(s) * whole, from = dir ? 0 : whole - part, to = dir ? part : whole; let arc = 0;
       for (let i = 0; i + 1 < vs.length; i++) {
         const [x0, y0] = vs[i], [x1, y1] = vs[i + 1], len = Math.hypot(x1 - x0, y1 - y0); if (len < 1e-6) continue;
@@ -378,13 +379,14 @@ function traces(station, count, laid) {
         if (b > a) rv.push(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a, arc + len * a, pk + (i > 0 && a === 0 ? 64 : 0), ax, ay, bx, by, x0 + (x1 - x0) * b, y0 + (y1 - y0) * b, arc + len * b, pk + (i + 2 < vs.length && b === 1 ? 64 : 0), ax, ay, bx, by);
         arc += len;
       }
-      if (s.red) for (const [q0, q1, on] of [[vs[0], vs[1], from <= 0], [vs.at(-1), vs.at(-2), to >= whole]]) {   // where it comes to a coast
+      if (s.red && !MANY) for (const [q0, q1, on] of [[vs[0], vs[1], from <= 0], [vs.at(-1), vs.at(-2), to >= whole]]) {   // where it comes to a coast
         const d = on && q1 ? Math.hypot(q1[0] - q0[0], q1[1] - q0[1]) : 0, k = d ? Math.min(1, AGG.cell / d) : 0; if (k) tv.push(q0[0] + (q1[0] - q0[0]) * k, q0[1] + (q1[1] - q0[1]) * k, 3, 14);
       }
     });
   }
   // stations: a red square on each motif that sends or receives bridges; its side grows with the count
-  for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, station[c] <= 6 ? 3 : 5, 4);
+  const much = Math.max(6, 0.5 * Math.max(0, ...station));
+  for (let c = 0; c < C; c++) if (station[c]) tv.push(CL[c].x, CL[c].y, (station[c] <= much ? 3 : 5) - (MANY ? 2 : 0), 4);
   return { routes: new Float32Array(rv), terms: new Float32Array(tv) };
 }
 
@@ -561,7 +563,7 @@ function semantics(r, P) {
 }
 /** The same, for the scene where it is printed finer than what is written on it: nothing of it becomes smaller. */
 function printed(sem, P) {
-  const g = grain(P); return g === P ? sem : { ...sem, sizeMin: 1, sizeK: P === 4 ? 3.2 : 2.8, flowCell: sem.flowCell * 2 };
+  const g = grain(P); return g === P ? sem : { ...sem, sizeMin: 1, sizeK: P === 4 ? 3.2 : 2.8, flowW: sem.flowW * 0.7 };
 }
 function sizeOf(i, sem, focusOn) {
   const f = focus[i] / 255, focused = focusOn && f > 0.6, fresh = came.on ? came.isNew(i) : 0;

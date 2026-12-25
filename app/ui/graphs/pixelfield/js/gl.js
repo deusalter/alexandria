@@ -443,7 +443,7 @@ uniform vec2 uCam; uniform float uScale, uFine; uniform vec2 uHalf; uniform vec2
 flat out float vIdx; flat out float vS;` + RELIEF + `
 void main(){
   vec2 b = floor((aT.xy - uCam) * uScale + uHalf) + 0.5; bool port = aT.w > 9.0;
-  vIdx = port ? aT.w - 10.0 : aT.w; vS = uFine < 1.5 ? aT.z : port ? aT.z + 2.0 : min(9.0, aT.z * 2.0 + 1.0);
+  vIdx = port ? aT.w - 10.0 : aT.w; vS = uFine < 1.5 ? max(3.0, aT.z) : port ? aT.z + 2.0 : min(9.0, aT.z * 2.0 + 1.0);
   if (port && (uFine < 0.5 || heightAt(b) > 0)) b = vec2(-99.0); else if (!port) b.y -= float(stepAt(toneAt(b))) * uStep;
   gl_Position = vec4(b.x / uBuf.x * 2.0 - 1.0, 1.0 - b.y / uBuf.y * 2.0, 0.0, 1.0); gl_PointSize = vS + 2.0;
 }`,
