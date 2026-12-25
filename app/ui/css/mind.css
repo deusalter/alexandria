@@ -14,7 +14,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
-.mind-empty h1 { font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
+.mind-empty h1 { text-align: center; font: var(--title-weight, 400) var(--t-7)/1 var(--f-display); font-style: var(--title-style); }
 .mind-empty p { font: var(--t-4)/1.4 var(--f-body, var(--f-text)); }
 
 /* ---------- the join ---------- */
@@ -107,6 +107,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   /* the date stands over its day */
   .nts .db { padding-inline: var(--s-4); } .mind.nts .db-month { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
+  .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
   .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
   .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
@@ -181,6 +182,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mind .db-month { margin: var(--s-6) 0 var(--s-4) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .mind .db-month:first-child { margin-top: var(--s-5); }
 .db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); overflow-clip-margin: 6px; /* the ring of what has the keyboard */ }
+.nts .is-first .db-day { grid-template-columns: minmax(0, 1fr); margin-inline: calc(116 * var(--u)) var(--s-6); }
+.nts .is-first .db-date { display: block; padding: var(--s-4) 0 var(--s-5); text-align: start; }
+.nts .db.is-first .db-date b { font-size: calc(176 * var(--u)); line-height: .86; letter-spacing: -.03em; }
+.nts .is-first .db-date span { display: block; margin-top: var(--s-3); font-size: var(--t-4); }
+@media (max-width: 1199px) { .mind.nts .is-first .db-month { margin-left: var(--s-5); } .nts .is-first .db-day { margin-inline: var(--s-5); } }
 .db-date { text-align: right; padding-right: var(--s-4); }
 .db-date b { display: block; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; }
 .db-date span { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
@@ -483,6 +489,22 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .db-day:is(:hover, :focus-within) .db-then.is-day, .db-date .db-then.is-day[aria-expanded=true] { color: var(--ink); text-decoration: underline; text-underline-offset: .22em; }
 .mind .tp-kind { margin: calc(var(--s-5) + var(--s-3) - var(--s-1)) 0 var(--s-2) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .fp-row.tp-row { padding: var(--s-1) 0; contain-intrinsic-size: auto calc(34 * var(--u)); }
+.tp-sheets { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-4) var(--s-5); }
+.mind-empty > .tp-sheets { margin-top: var(--s-5); justify-content: center; column-gap: var(--s-4); }
+.fp > .tp-sheets { margin: var(--s-6) 0 0 calc(116 * var(--u)); }
+.nts .tp-sheets button { display: grid; justify-items: center; gap: var(--s-2); padding: 0; font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
+.tp-sheet { position: relative; display: grid; place-items: center; box-sizing: border-box; width: calc(84 * var(--u)); height: calc(112 * var(--u)); border: 1px solid var(--rule); background: color-mix(in srgb, var(--ink) 3%, var(--leaf)); color: var(--accent-ink); font: var(--title-weight, 400) var(--t-6)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; transition: translate .18s ease-out; }
+[data-kind=note] > .tp-sheet::before { content: ""; position: absolute; inset: 22% 22% auto 16%; border-top: 2px solid var(--accent); }
+[data-kind=book] > .tp-sheet { width: calc(150 * var(--u)); }
+.fp > .tp-sheets { column-gap: var(--s-4); } .fp .tp-sheet { width: calc(36 * var(--u)); height: calc(48 * var(--u)); font-size: var(--t-3); } .fp [data-kind=book] > .tp-sheet { width: calc(64 * var(--u)); } .nts .fp > .tp-sheets button { font-size: var(--t-1); }
+[data-kind=book] > .tp-sheet::before { content: ""; position: absolute; inset: 0 50% 0 auto; border-left: 1px solid var(--accent); }
+.nts .tp-sheets button:is(:hover, :focus-visible) { color: var(--ink); } .tp-sheets button:is(:hover, :focus-visible) > .tp-sheet { border-color: var(--focus, var(--accent)); translate: 0 calc(-4 * var(--u)); }
+@media (min-width: 860px) and (max-width: 1019px) { .fp > .tp-sheets { display: grid; grid-template-columns: repeat(2, max-content); } }
+@media (prefers-reduced-motion: reduce) { .tp-sheet { transition: none; } }
+@media (max-width: 1199px) {
+  .mind-empty:has(> .tp-sheets) h1 { font-size: var(--t-6); }
+  .mind-empty > .tp-sheets { column-gap: var(--s-3); } .mind-empty .tp-sheet { width: calc(60 * var(--u)); height: calc(80 * var(--u)); font-size: var(--t-5); } .mind-empty [data-kind=book] > .tp-sheet { width: calc(108 * var(--u)); }
+}
 .tp-every { margin-left: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
 a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .fp-when { font: var(--t-1)/calc(26 * var(--u)) var(--f-label); color: var(--ink-soft); text-align: right; padding-right: var(--s-4); }
