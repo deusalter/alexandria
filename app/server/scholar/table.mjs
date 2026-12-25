@@ -20,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId, shortTitleAlone } from './util.mjs';
+import { assertSafeId, isNameless, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -149,7 +149,8 @@ async function readWorkMeta(archiveDir, workId) {
   if (!workId) return null;
   try {
     assertSafeId(workId, 'workId');
-    return await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
+    const meta = await readJsonIfExists(safeResolve(archiveDir, 'books', workId, 'meta.json'), null);
+    return meta && isNameless(meta.author) ? { ...meta, author: '' } : meta;
   } catch {
     return null;
   }

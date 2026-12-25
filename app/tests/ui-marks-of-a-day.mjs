@@ -1,0 +1,134 @@
+#!/usr/bin/env node
+// Your marks and notes in a book on an earlier day: found from the book and from the list of all pages, read one by one, brought back, undone.
+import fs from 'node:fs';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { isExcluded, setExclusion } from '../server/memory/privacy.mjs';
+import { marksApart, marksIn } from '../ui/js/marks.js';
+
+const runner = createRunner(), errors = [];
+const must = (ok, what) => { if (!ok) throw new Error(what); };
+const mark = (id, block, quote, note = '', more = {}) => JSON.stringify({ id, date: '2026-05-01', kind: note ? 'note' : 'mark', workId: 'w-pilots', textId: 't-pilots-' + block[0], target: 't-pilots-' + block, quote, start: 0, end: quote.length, note, uids: ['u-' + id], ...more });
+let srv = null, browser = null;
+try {
+  await runner.check('two days of marks are set against each other in the order of the book, also when an id has changed', () => {
+    const now = [mark('a-3', '2:1', 'The lamp'), mark('a-1', '1:2', 'The bar', 'It moved.')].join('\n'), then = ['not a mark', mark('a-9', '1:2', 'The bar', 'It stood.', { uids: ['u-a-1'] }), mark('a-2', '1:10', 'The post')].join('\r\n');
+    const got = marksApart(now, then, ['t-pilots-1', 't-pilots-2']).map(x => (x.same ? '=' + x.same.quote : `${x.mine?.note || x.mine?.quote || '-'}|${x.theirs?.note || x.theirs?.quote || '-'}`));
+    must(got.join() === 'It moved.|It stood.,-|The post,The lamp|-', got.join());
+    must(marksIn('\uFEFF' + now).length === 2 && marksIn(null).length === 0, 'the marks in a file');
+  });
+
+  srv = await startRealServer();
+  const at = rel => path.join(srv.archiveDir, rel), put = (rel, words) => { fs.mkdirSync(path.dirname(at(rel)), { recursive: true }); fs.writeFileSync(at(rel), words); };
+  const day = n => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10), take = n => captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(n) });
+  const file = 'notes/w-pilots.jsonl', line = n => `On night ${n} the pilots stood in the harbour, and it was a long winter before the lamp came back.`;
+  put('books/w-pilots/meta.json', JSON.stringify({ id: 'w-pilots', title: 'The Pilots', author: 'A. Pell', year: 1900, textIds: ['t-pilots-1', 't-pilots-2'] }));
+  for (const [c, title] of [[1, 'The Bar'], [2, 'The Lamp']]) put(`books/w-pilots/text/00${c}.json`, JSON.stringify({ id: 't-pilots-' + c, workId: 'w-pilots', title, blocks: [1, 2, 3, 4, 5, 6].map(n => ({ id: `t-pilots-${c}:${n}`, n, kind: 'p', text: line(n) })) }));
+  const q = n => `On night ${n} the pilots stood`, kept = [3, 4, 5, 6].map(n => mark('a-1' + n, '1:' + n, q(n), n === 3 ? 'Count them.' : ''));
+  put(file, [mark('a-01', '1:1', q(1), 'Who went first?')].join('\n') + '\n'); await take(9);
+  const then = [mark('a-01', '1:1', q(1), 'Who went first, then?'), ...kept, mark('a-02', '2:2', q(2), 'The winter again.')].join('\n') + '\n';
+  put(file, then); const four = await take(4);
+  const now = [mark('a-01', '1:1', q(1), 'The keeper went first.'), ...kept, mark('a-03', '2:3', q(3))].join('\n') + '\n';
+  put(file, now);
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const button = name => page.getByRole('button', { name, exact: true }), shows = words => page.waitForFunction(w => document.querySelector('.tw-text')?.innerText.includes(w), words);
+  const sides = () => page.locator('.tw-side').evaluateAll(all => all.map(x => x.innerText.trim().replace(/\s*\n+\s*/g, ' / ')));
+
+  await runner.check('your notes in a book lead to the same notes on earlier days', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#reader/t-pilots-1`);
+    await page.waitForSelector('.reading-host');
+    await page.waitForFunction(() => document.querySelector('.reading-host')?.textContent.includes('pilots stood'));
+    await page.keyboard.press('c');
+    must(!(await page.getByRole('link', { name: 'Earlier days' }).isVisible()), 'beside the contents too');
+    await page.locator('.pp-tabs button', { hasText: 'Notes' }).click();
+    await page.getByRole('link', { name: 'Earlier days' }).press('Enter');
+    await shows('Who went first, then?');
+    must((await page.textContent('.tw-head h1')) === 'The Pilots', 'its name: ' + await page.textContent('.tw-head h1'));
+    const on = await page.locator('#places [aria-current]').allTextContents(); must(on.join() === 'Reader', 'marked in the bar: ' + on);
+  });
+  await runner.check('each mark stands with its passage and your note, by chapter; what is the same is folded', async () => {
+    must((await sides()).join(' | ') === `${q(1)} / The keeper went first. | ${q(1)} / Who went first, then? |  | ${q(2)} / The winter again. | ${q(3)} | `, (await sides()).join(' | '));
+    must((await page.locator('.tw-chapter').allTextContents()).join() === 'The Bar,The Lamp', 'the chapters: ' + await page.locator('.tw-chapter').allTextContents());
+    must(!/[{}]|uids/.test(await page.innerText('.tw-text')), 'data is shown');
+    must((await button('Keep beside').count()) === 0, 'a file of marks cannot be kept beside itself');
+    await button('4 more').press('Enter'); await shows('Count them.');
+    must((await page.locator('.tw-mark').count()) === 4, 'unfolded: ' + await page.locator('.tw-mark').count());
+  });
+  await runner.check('the day before is one key away', async () => {
+    await page.locator('.eg-list').focus(); await page.keyboard.press('ArrowDown'); await shows('Who went first?');
+    must(!/The winter again/.test(await page.innerText('.tw-text')), 'a mark that was not made yet');
+    await page.keyboard.press('ArrowUp'); await shows('The winter again.');
+  });
+  await runner.check('they are brought back as they were, and Undo gives you today’s again', async () => {
+    await button('Bring back').press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    must(fs.readFileSync(at(file), 'utf8') === then, 'the file: ' + fs.readFileSync(at(file), 'utf8'));
+    await page.locator('#toast button').click();
+    await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('As it was'));
+    must(fs.readFileSync(at(file), 'utf8') === now, 'not as it was: ' + fs.readFileSync(at(file), 'utf8'));
+  });
+  await runner.check('among all pages of a day the book leads there; when no mark is left, they stand alone', async () => {
+    fs.unlinkSync(at(file));
+    await page.evaluate(id => { location.hash = '#days?v=' + id; }, encodeURIComponent(four.id || four.snapshot.id));
+    await page.locator('a.ad-row', { hasText: 'The Pilots' }).press('Enter');
+    await shows('Count them.');
+    must((await page.locator('.tw-side').count()) === 0 && (await page.locator('.tw-mark').count()) === 6, 'marks: ' + await page.locator('.tw-mark').count());
+    await button('Bring back').press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
+  });
+  const api = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(async r => ({ status: r.status, ...(await r.json()) }));
+  const revNow = async v => (await fetch(`${srv.baseUrl}/api/history/page/version?path=${file}&versionId=${v}`, { headers: srv.headers }).then(r => r.json())).currentRev;
+  const fourth = 'snap:' + (four.id || four.snapshot.id), back = async rev => api('POST', '/api/history/page/restore', { path: file, versionId: fourth, mode: 'replace', expectedCurrentRev: rev });
+  await runner.check('a note you write at that very moment is not written over, whichever comes first', async () => {
+    for (const wait of [0, 5, 15, 40]) {
+      put(file, now); const rev = await revNow(fourth), words = 'Just now, ' + wait;
+      const write = () => api('POST', '/api/annotations', { textId: 't-pilots-2', block: '4', quote: q(4), start: 0, end: q(4).length, note: words, kind: 'note' });
+      const [done, made] = await Promise.all(wait ? [back(rev), new Promise(r => setTimeout(r, wait)).then(write)] : [write().then(x => x), back(rev)].reverse());
+      must(made.status === 201 && [200, 409].includes(done.status), `${made.status} and ${done.status}`);
+      must(fs.readFileSync(at(file), 'utf8').includes(words), `written ${wait} ms after, and gone (brought back: ${done.status})`);
+    }
+  });
+  await runner.check('a private mark that had another id on that day is private under that one too; the others are not', async () => {
+    put(file, [mark('a-01-abcdef', '1:1', q(1), 'The keeper went first.', { uids: ['u-a-01'] }), ...kept].join('\n') + '\n'); await setExclusion(srv.archiveDir, 'a-01-abcdef');
+    must((await back(await revNow(fourth))).status === 200, 'not brought back');
+    must(await isExcluded(srv.archiveDir, 'a-01'), 'it is open'); must(!(await isExcluded(srv.archiveDir, 'a-02')) && !(await isExcluded(srv.archiveDir, 'a-13')), 'too much is private');
+  });
+  await runner.check('of a long passage that is the same, two lines stand above what differs, and they open to all of it', async () => {
+    const passage = Array.from({ length: 8 }, (_, i) => line(i + 1)).join(' '), note = words => Array.from({ length: 20 }, (_, i) => (i === 16 ? words : 'Line ' + (i + 1) + ' of the note.')).join('\n'); let of = null;
+    const stands = async (was, is, n) => { put(file, mark('a-01', '1:1', passage, was) + '\n'); of = await take(n); put(file, mark('a-01', '1:1', passage, is) + '\n'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=snap:${encodeURIComponent(of.id || of.snapshot.id)}`); await shows(is.split('\n').pop()); };
+    await stands('It stood.', 'It moved.', 3);
+    const long = page.locator('.tw-long'), tall = () => long.evaluateAll(all => all.map(x => Math.round(x.getBoundingClientRect().height)));
+    const [one, two] = await tall(); must(one === two && one < 90 && (await long.count()) === 2, 'the passage: ' + await tall());
+    must(await page.locator('.tw-said mark').first().evaluate(m => m.getBoundingClientRect().bottom < innerHeight), 'what differs is out of sight');
+    await long.first().press('Enter'); const [left, right] = await tall(); must(left === right && left > 2 * one, 'unfolded: ' + [left, right]);
+    await stands(note('It stood.'), note('It moved.'), 2);
+    const seen = await page.evaluate(() => { const box = document.querySelector('.tw.scroller').getBoundingClientRect(); return [...document.querySelectorAll('.tw-said mark')].map(m => m.getBoundingClientRect()).every(r => r.top > box.top && r.bottom < box.bottom); }); must(seen, 'what differs in a long note is out of sight');
+  });
+  await runner.check('marks that went when you brought a day back are not taken for lost ones, also when the app stops the next moment', async () => {
+    put(file, now); must((await back(await revNow(fourth))).status === 200, 'not brought back');
+    const known = () => { try { return JSON.parse(fs.readFileSync(at('.alexandria/check.json'), 'utf8')).written[file][3].join(); } catch { return null; } }, ids = marksIn(then).map(m => m.id).join();
+    for (let i = 0; i < 200 && known() !== ids; i++) await new Promise(r => setTimeout(r, 25));
+    must(known() === ids, 'known as written: ' + known());
+    await api('POST', '/api/archive/check', {}); const { items } = await fetch(srv.baseUrl + '/api/archive/check', { headers: srv.headers }).then(r => r.json());
+    must(!items.some(i => i.file === file), 'listed: ' + JSON.stringify(items));
+  });
+  await runner.check('the marks of a book that you removed come back without opening another book', async () => {
+    must((await api('DELETE', '/api/works/w-pilots')).status === 200, 'not removed'); put(file, now); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#days/${file}?v=${encodeURIComponent(fourth)}`); await shows('The winter again.'); must((await page.textContent('.tw-head h1')) === 'The Pilots', 'called ' + await page.textContent('.tw-head h1'));
+    await button('Bring back').press('Enter'); await page.waitForFunction(() => /^#days(\?|$)/.test(location.hash)); must(fs.readFileSync(at(file), 'utf8') === then, 'not brought back');
+  });
+  await runner.check('nothing failed on the page', () => must(!errors.length, errors.join('; ')));
+} catch (e) {
+  await runner.check('the page could be driven', () => { throw e; });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await (srv.close ? srv.close() : srv.stop());
+}
+process.exit(runner.finish() ? 1 : 0);

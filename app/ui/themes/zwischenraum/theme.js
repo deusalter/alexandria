@@ -16,7 +16,7 @@ kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',
   conditions: ['day', 'night'], conditionNames: { day: 'lamp', night: 'night' },
-  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', 'agent-memory': 'the negative file', discovery: 'Tafeln', graph: 'Tafel A' },
+  epithets: { library: 'Tafel B', reader: 'Tisch T¹', studio: 'Tisch T²', 'human-memory': 'Tafel C', discovery: 'Tafeln', graph: 'Tafel A' },
   outlines: true,
   swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
   graph: 'murmuration',
