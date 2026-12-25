@@ -641,6 +641,7 @@ html[data-theme=selvedge] .st-group { margin-top: calc(-4 * var(--u)); }
 /* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
 .sv-orn-selvedge {
   position: fixed;
+  will-change: transform; /* its own layer: without one, Chromium draws parts of the page twice when what scrolls under it stops scrolling */
   right: 0;
   top: 0;
   bottom: 0;

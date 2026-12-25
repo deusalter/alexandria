@@ -117,8 +117,9 @@ export function makeCiting(room) {
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
     return { from, to: r.head + tail.length, query, place, inside: !!opened, begun: !within && /\[-?$/.test(before), end: opened ? r.head + within[0].length : null };
   }
+  const held = (view) => view.hasFocus || box.contains(document.activeElement) || acts.contains(document.activeElement);
   function offer(view) {
-    if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) || acts.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
+    if (dead) return; const now = held(view) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
     if (!rows.length) { sources().then(() => { if (rows.length) offer(room.view()); }, () => {}); return hide(true); }
     const used = new Map(); for (const w of printed.works) used.set(w.id, 20); const same = at && at.from === now.from && at.query === now.query; at = now; list = match(rows, now.query, used).slice(0, MOST);
     if (!list.length) return hide(true); if (!same) on = 0;
@@ -184,8 +185,9 @@ export function makeCiting(room) {
 
   Object.assign(api, {
     extensions: [all, inText, signs.of((state) => state.field(all).filter((c) => !open(state, c)).map((c) => ({ from: c.from - gapOf(state, c), to: c.to, own: !c.note || !!c.name }))), works, keys, press, offers, watch], again, ask, enter,
-    // The margins have been laid: the note may be there now, or no longer.
-    seat() { const v = room.view(); if (v && !dead && (stood || (!box.hidden && at?.inside && options.hidden))) offer(v); },
+    // The margins have been laid: the note may be there now, or no longer. While you are elsewhere nothing changes: a page too
+    // busy to hear that you went and came back would never offer it again.
+    seat() { const v = room.view(); if (v && !dead && held(v) && (stood || (!box.hidden && at?.inside && options.hidden))) offer(v); },
     learnStyles: () => room.api('GET', '/api/styles').then((l) => { if (JSON.stringify(l) === JSON.stringify(styles)) return; styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
