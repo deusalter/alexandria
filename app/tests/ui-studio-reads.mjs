@@ -120,14 +120,16 @@ await check('properties that say nothing worth reading leave no line, and right 
 
 await check('Find finds the words as read and as written, and replaces only what is written so', async () => {
   const { p } = await open();
-  const found = async (q) => { await p.locator('.pp-find[aria-label="Find"]').fill(q); await p.waitForTimeout(150); return p.locator('#find-list [role=option]').count(); };
+  const rows = p.locator('#find-list [role=option]');
+  // It looks a moment after the last letter: waited for, and then given that moment again.
+  const found = async (q, n) => { await p.locator('.pp-find[aria-label="Find"]').fill(q); await p.waitForTimeout(150); await p.waitForFunction((n) => document.querySelectorAll('#find-list [role=option]').length === n, n, { timeout: 10000 }).catch(() => {}); return rows.count(); };
   await put(p, 'Broken'); await p.keyboard.press('Control+f');
-  equal(await found('Ilse stood'), 1, 'as it reads');
-  equal(await found('Varnham|Ilse'), 1, 'as it is written');
-  equal(await found('Tam Reed and the almanac'), 1, 'across two links');
+  equal(await found('Ilse stood', 1), 1, 'as it reads');
+  equal(await found('Varnham|Ilse', 1), 1, 'as it is written');
+  equal(await found('Tam Reed and the almanac', 1), 1, 'across two links');
   await p.keyboard.press('Control+h');
-  equal(await found('Ilse stood'), 0, 'not replaced across the signs of a link');
-  equal(await found('stood'), 1, 'what is written so is');
+  equal(await found('Ilse stood', 0), 0, 'not replaced across the signs of a link');
+  equal(await found('stood', 1), 1, 'what is written so is');
 });
 
 await check('Alt Enter, or a press with Ctrl, opens the note beside the page', async () => {
