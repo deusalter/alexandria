@@ -8,7 +8,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
-import { keepSettled, midLeaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
+import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { closed, spine } from '../mind/pile.js';
 import { newest } from '../newest.js';
 import { toast } from '../pieces.js';
@@ -372,7 +372,7 @@ function one(page, id, chosenId, note, place = 1) {
     canvas.setAttribute('height', spread.scrollHeight);
     const above = seen.top >= page_.bottom - 2; // a narrow window: the book lies above them
     for (const agent of at.of) {
-      const s = rows.querySelector(`.du-point.on [data-of="${agent}"] .du-say`)?.getBoundingClientRect();
+      const say = rows.querySelector(`.du-point.on [data-of="${agent}"] .du-say`), s = say?.getBoundingClientRect();
       if (!s || s.bottom < seen.top + 12 || s.top > seen.bottom - 12) continue;
       const left = agent === c.two[0],
         l = left ? lines[0] : lines.reduce((x, y) => (y.right > x.right ? y : x)),
@@ -382,7 +382,8 @@ function one(page, id, chosenId, note, place = 1) {
       if (above) {
         const edge = left ? page_.left + 6 : page_.right - 6;
         thread(canvas, from, y, edge, Math.max(s.top, seen.top), side, edge);
-      } else thread(canvas, from, y, left ? s.right : s.left, Math.max(Math.max(s.top, seen.top) + 12, Math.min(y, Math.min(s.bottom, seen.bottom) - 12)), side, null, left ? null : Math.max(from, page_.right - 24));
+      } else if (left) thread(canvas, from, y, ...endOf(say, y, seen.top, seen.bottom), side);
+      else thread(canvas, from, y, s.left, Math.max(Math.max(s.top, seen.top) + 12, Math.min(y, Math.min(s.bottom, seen.bottom) - 12)), side, null, Math.max(from, page_.right - 24));
       canvas.lastChild.dataset.agent = agent;
     }
   }

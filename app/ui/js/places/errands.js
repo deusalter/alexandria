@@ -10,7 +10,7 @@ import { h } from '../dom.js';
 import { aboutWords, carried, errands, few, loadErrands, nameOf, sendOff, shelves, stretch, takenAgain, terms, whereItIs } from '../errands.js';
 import { onKey } from '../keys.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
-import { keepSettled, midLeaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
+import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
 import { noteWords } from '../mind/note-leaf.js';
 import { closed, pile, spine } from '../mind/pile.js';
 import { sayUndo } from '../mind/undo.js';
@@ -423,7 +423,8 @@ function one(page, id, chosenId, note, place = 1) {
       const s = el?.getBoundingClientRect(), l = room.getBoundingClientRect();
       if (!s?.width || s.bottom < l.top + 12 || s.top > l.bottom - 12 || l.top >= leaf_.bottom - 2) continue;
       const line = side === 'l' ? lines[0] : wide, y = line.top + line.height / 2;
-      thread(canvas, side === 'l' ? line.left - 9 : line.right + 9, y, side === 'l' ? s.right : s.left - 6, side === 'l' ? Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)) : s.top + Math.min(s.height, parseFloat(getComputedStyle(el).lineHeight)) / 2, side, null, side === 'l' ? null : Math.max(line.right + 9, leaf_.right - 24)); // on the right it ends at their first line
+      if (side === 'l') thread(canvas, line.left - 9, y, ...endOf(el, y, l.top, l.bottom), side);
+      else thread(canvas, line.right + 9, y, s.left - 6, s.top + Math.min(s.height, parseFloat(getComputedStyle(el).lineHeight)) / 2, side, null, Math.max(line.right + 9, leaf_.right - 24)); // there it ends at their first line
     }
   }
   leave.push(on('errands:changed', fetchIt));
