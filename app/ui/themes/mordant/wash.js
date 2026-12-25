@@ -23,7 +23,7 @@ float tooth(vec2 p){ return fbm3(p*.21)*.66 + vnoise(p*.93+vec2(7.7,1.3))*.34; }
 `;
 
 const VS_QUAD = `#version 300 es
-in vec2 aPos; void main(){ gl_Position=vec4(aPos,0.,1.); }`;
+layout(location=0) in vec2 aPos; void main(){ gl_Position=vec4(aPos,0.,1.); }`;
 
 const VS_BLOB = `#version 300 es
 layout(location=0) in vec2 aCorner;
@@ -146,14 +146,13 @@ function init() {
   gl = cv.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl || gl.isContextLost()) { gl = null; return false; }
   floatOK = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-  progBlob = compile(VS_BLOB, FS_BLOB); progPaper = compile(VS_QUAD, FS_PAPER); progComp = compile(VS_QUAD, FS_COMP);
+  progBlob = compile(VS_BLOB, FS_BLOB); progPaper = null; progComp = compile(VS_QUAD, FS_COMP);
   U.blob = loc(progBlob, ['uRes']);
-  U.paper = loc(progPaper, ['uOrigin', 'uDpr', 'uH', 'uNight', 'uSheet', 'uPlate', 'uTone', 'uNP', 'uCalm', 'uNC']);
   U.comp = loc(progComp, ['uField', 'uRes', 'uOrigin', 'uDpr', 'uH', 'uK', 'uP', 'uQ', 'uSeed', 'uNight', 'uBurn', 'uNB']);
   quadVAO = gl.createVertexArray(); gl.bindVertexArray(quadVAO);
   const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  for (const p of [progPaper, progComp]) { const a = gl.getAttribLocation(p, 'aPos'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0); }
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   blobVAO = gl.createVertexArray(); gl.bindVertexArray(blobVAO);
   gl.bindBuffer(gl.ARRAY_BUFFER, qb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   instBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
@@ -164,6 +163,21 @@ function init() {
   gl.bindVertexArray(null);
   fbo = gl.createFramebuffer(); fieldTex = gl.createTexture();
   return true;
+}
+
+// The sheet with its tooth and its plates, mixed when somebody first wants it.
+function paper(o, dpr, W, H, night, sheet) {
+  if (!progPaper) { progPaper = compile(VS_QUAD, FS_PAPER); U.paper = loc(progPaper, ['uOrigin', 'uDpr', 'uH', 'uNight', 'uSheet', 'uPlate', 'uTone', 'uNP', 'uCalm', 'uNC']); }
+  gl.useProgram(progPaper); gl.bindVertexArray(quadVAO);
+  gl.uniform2f(U.paper.uOrigin, o.x, o.y); gl.uniform1f(U.paper.uDpr, dpr); gl.uniform1f(U.paper.uH, H); gl.uniform1i(U.paper.uNight, night);
+  gl.uniform3fv(U.paper.uSheet, sheet);
+  const plates = (o.plates || []).slice(0, 6), pr = new Float32Array(24), pt = new Float32Array(18);
+  plates.forEach((p, i) => { pr.set([p.x0, p.y0, p.x1, p.y1], i * 4); pt.set(p.tone || (night ? [0.11, 0.082, 0.07] : [0.958, 0.952, 0.928]), i * 3); });
+  gl.uniform4fv(U.paper.uPlate, pr); gl.uniform3fv(U.paper.uTone, pt); gl.uniform1i(U.paper.uNP, plates.length);
+  const calm = (o.calm || []).slice(0, 4), cr = new Float32Array(16);
+  calm.forEach((c, i) => cr.set([c.x0, c.y0, c.x1, c.y1], i * 4));
+  gl.uniform4fv(U.paper.uCalm, cr); gl.uniform1i(U.paper.uNC, calm.length);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
 function ensureField(w, h) {
@@ -202,18 +216,10 @@ function draw(o) {
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const night = o.night ? 1 : 0;
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
-  // 1. paper
+  // 1. paper; when only the colour is wanted, one even tone to lay it on
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
-  gl.useProgram(progPaper); gl.bindVertexArray(quadVAO);
-  gl.uniform2f(U.paper.uOrigin, o.x, o.y); gl.uniform1f(U.paper.uDpr, dpr); gl.uniform1f(U.paper.uH, H); gl.uniform1i(U.paper.uNight, night);
-  gl.uniform3fv(U.paper.uSheet, o.sheet || (night ? [0.075, 0.058, 0.05] : [0.969, 0.965, 0.945]));
-  const plates = (o.plates || []).slice(0, 6), pr = new Float32Array(24), pt = new Float32Array(18);
-  plates.forEach((p, i) => { pr.set([p.x0, p.y0, p.x1, p.y1], i * 4); pt.set(p.tone || (night ? [0.11, 0.082, 0.07] : [0.958, 0.952, 0.928]), i * 3); });
-  gl.uniform4fv(U.paper.uPlate, pr); gl.uniform3fv(U.paper.uTone, pt); gl.uniform1i(U.paper.uNP, plates.length);
-  const calm = (o.calm || []).slice(0, 4), cr = new Float32Array(16);
-  calm.forEach((c, i) => cr.set([c.x0, c.y0, c.x1, c.y1], i * 4));
-  gl.uniform4fv(U.paper.uCalm, cr); gl.uniform1i(U.paper.uNC, calm.length);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const sheet = o.sheet || (night ? [0.075, 0.058, 0.05] : [0.969, 0.965, 0.945]);
+  if (o.bare) { gl.clearColor(...sheet, 1); gl.clear(gl.COLOR_BUFFER_BIT); } else paper(o, dpr, W, H, night, sheet);
 
   // 2. washes, four pigments at a time
   const layers = (o.layers || []).filter((l) => l && l.blobs && l.blobs.length);
