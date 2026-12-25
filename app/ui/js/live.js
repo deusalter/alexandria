@@ -27,9 +27,9 @@ function busy() {
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed) || pressing('#main')
-    || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
+    || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), #main .adding-url-in:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
     // Your days keep your words when the page is drawn again (mind/daybook.js), and a box there you have not written in holds none.
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) : !t.matches('.days .db-write, .days .md-edit')));
+    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement ? !(t.matches('.days .db-write:not([data-typed])') && !t.value) && !t.closest('[data-ready]') : !t.matches('.days .db-write, .days .md-edit')));
 }
 /** Words chosen, or a note open, in the book beside a manuscript. */
 function inHand(where) {
