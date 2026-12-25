@@ -1955,10 +1955,13 @@ async function thrownAway(archiveDir, relPath, since) {
 /** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
 export async function noteThatWas(archiveDir, notePath) {
   const base = path.resolve(archiveDir), top = 'memory/notes/', was = normalizePosix(top + notePath);
-  const now = await noteNow(base, was);
-  if (now !== was) return now.slice(top.length);
-  const out = renamedOutside(base, was.slice(top.length));
-  if (!out || (await thrownAway(base, was, out.at))) return null;
+  const out = renamedOutside(base, was.slice(top.length)), [went] = await wentElsewhere(base, was);
+  // Many notes begin with the same name. The last one that had it is meant, whoever renamed it.
+  if (!out || (went && went.since > (out.to ? out.at : out.wrote))) {
+    const now = await noteNow(base, was);
+    return now === was ? null : now.slice(top.length);
+  }
+  if (!out.to || (await thrownAway(base, was, out.at))) return null;
   const last = await noteNow(base, top + out.to); // the app may have renamed it since
   return (await safeStat(safeResolve(base, ...last.split('/')))) ? last.slice(top.length) : null;
 }

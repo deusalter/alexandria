@@ -77,7 +77,7 @@ try {
     const other = await ctx.newPage();
     try {
       await other.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Untitled.md`); await other.waitForFunction(() => document.querySelector('.sheet')?.innerText.includes('sat on the wall'));
-      await other.click('textarea.ns-title'); await other.keyboard.type('Gulls'); await other.keyboard.press('Enter'); await waitForCondition(() => is('Gulls') !== null, names());
+      await other.fill('textarea.ns-title', 'Gulls'); await other.press('textarea.ns-title', 'Enter'); await waitForCondition(() => is('Gulls') !== null, names());
     } finally { await other.close(); }
     await leftAs('Gulls', 'The gulls sat on the wall.'); must(is('The gulls sat on the wall') === null, names());
   });

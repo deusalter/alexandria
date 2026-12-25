@@ -1234,7 +1234,7 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       return { db, folders, addedOrUpdated: 0, deleted: 0 };
     }
 
-    if (toParse.length && toDelete.length) noticeRenames(archiveDir, existing, files);
+    if (toDelete.length) noticeRenames(archiveDir, existing, files);
 
     const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
       try {

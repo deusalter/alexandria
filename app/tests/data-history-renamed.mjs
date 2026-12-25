@@ -228,6 +228,25 @@ try {
     await trashPath(a.dir, 'The bell.md'); assert.deepEqual(await where('Bell.md', 'Sea bell.md'), [null, null]);
   });
 
+  await check('of several notes that had one name, it leads to the last one, whoever renamed that', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), where = () => noteThatWas(a.dir, 'Untitled.md');
+    const begin = async (words, day) => { await a.write('Untitled.md', words); await fs.utimes(abs('Untitled.md'), new Date(`2026-12-0${day}T08:00:00`), new Date(`2026-12-0${day}T08:00:00`)); await syncNoteIndex(a.dir); };
+    at(1); await begin('gulls\n', 1); await a.rename('Untitled.md', 'Gulls.md'); assert.equal(await where(), 'Gulls.md');
+    at(2); await begin('the terns\n', 2); await fs.rename(abs('Untitled.md'), abs('Terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Terns.md');
+    at(3); await begin('an auk\n', 3); await a.rename('Untitled.md', 'Auk.md'); assert.equal(await where(), 'Auk.md');
+    at(4); await fs.rename(abs('Terns.md'), abs('Sea terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Auk.md', 'the older one has another name again');
+    at(5); await begin('a skua\n', 5); await fs.rm(abs('Untitled.md')); await syncNoteIndex(a.dir); assert.equal(await where(), null, 'the last one is gone');
+  });
+
+  await check('a rename on another computer is known by its line, also when the file comes with other words', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), then = new Date('2026-12-01T08:00:00');
+    at(1); await a.write('Fog.md', 'fog\n'); await fs.utimes(abs('Fog.md'), then, then); await syncNoteIndex(a.dir);
+    await fs.mkdir(path.join(a.dir, 'history', 'renamed'), { recursive: true });
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), `${JSON.stringify({ at: '2026-12-02T20:00:00.000Z', from: `${N}Fog.md`, to: `${N}Sea fog.md` })}\n`);
+    at(3); await fs.rm(abs('Fog.md')); await a.write('Sea fog.md', 'fog at sea\n'); await syncNoteIndex(a.dir);
+    assert.equal(await noteThatWas(a.dir, 'Fog.md'), 'Sea fog.md');
+  });
+
   await check('a line that has not arrived whole, or that leads out of the notes, is left aside', async () => {
     const a = await lamp();
     await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), '{"at":"2026-12-02T10:00:00.000Z","from":"memory/notes/../../x.md","to":"memory/notes/The lamp.md"}\n{"at":"2026-12-02T1');

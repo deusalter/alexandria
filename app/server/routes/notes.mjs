@@ -63,12 +63,9 @@ function parseBoolParam(val, fallback) {
 /** No note has this name. When one had it that has another since, the answer says so: `{ error, now }`. Else `err` is thrown on. */
 async function notHere(archiveDir, relPath, err, res, sendJson) {
   if (err?.statusCode !== 404) throw err;
-  let now = await noteThatWas(archiveDir, relPath);
   // The index still has it: another program renamed it a moment ago, and nobody has looked since.
-  if (!now && (await openNoteIndex(archiveDir)).prepare('SELECT 1 FROM files WHERE path = ?').get(relPath)) {
-    await syncNoteIndex(archiveDir);
-    now = await noteThatWas(archiveDir, relPath);
-  }
+  if ((await openNoteIndex(archiveDir)).prepare('SELECT 1 FROM files WHERE path = ?').get(relPath)) await syncNoteIndex(archiveDir);
+  const now = await noteThatWas(archiveDir, relPath);
   if (!now) throw err;
   sendJson(res, 404, { error: err.message, now });
 }
