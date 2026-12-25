@@ -7,7 +7,7 @@ export function strand(g, { from, to, half, seed, unit: u }) {
   const drift = kit.wander(seed + 5), rough = kit.wander(seed + 23), mid = (x) => drift(x / (34 * u)) * 1.7 * u, n = (v) => v.toFixed(1), p = (x, y) => n(x) + ' ' + n(y);
   let stem = '', leaves = '', ribs = '', twigs = ''; const colour = LEAF.map(() => ''), flowers = [];
   for (let x = from; x <= to + .1; x += 3 * u) stem += (stem ? 'L' : 'M') + p(x, mid(x));
-  for (let x = from, i = 0; x < to; i++) {
+  for (let x = from, i = 0; x <= to; i++) {
     const m = half(x); if (m < 1.1 * u) { x += 2 * u; continue; }
     const top = m >= half(x - 2.5 * u) && m > half(x + 2.5 * u), side = i % 2 ? 1 : -1;
     if (top && m > 4.4 * u && x - (flowers.at(-1)?.x ?? -1e9) > 7 * u) flowers.push({ x: x + .8 * u, y: mid(x) - side * Math.min(5.2 * u, m), r: Math.min(2.5 * u, m * .42), side: -side, i });
