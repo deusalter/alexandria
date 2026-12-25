@@ -71,15 +71,10 @@ try {
   await check('two can be chosen where you ask, only when there are two, and it says first what that means', async () => {
     here = ['claude'];
     await ask();
-    ok(!(await names()).includes('Both'), 'With one agent there is nothing to choose');
-    here = ['claude', 'codex', 'antigravity'];
-    await ask();
-    await page.locator('.dl-two', { hasText: 'Two' }).click();
-    await page.locator('.dl-who button', { hasText: 'Antigravity' }).click();
-    equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex', 'Antigravity', 'Two'], 'The third takes the place of the first');
+    ok(!(await names()).includes('Together'), 'With one agent there is nothing to choose');
     here = ['claude', 'codex'];
     await ask();
-    equal(await names(), ['Claude Code', 'Codex', 'Both'], 'Who answers');
+    equal(await names(), ['Claude Code', 'Codex', 'Together'], 'Who answers');
     ok(!(await text('.dl-who')).includes('calls'), 'One agent costs one call, as always');
     await page.locator('.dl-errand').click();
     await page.locator('.et-calls').waitFor();
@@ -87,7 +82,7 @@ try {
     equal(await page.locator('.et-calls').count(), 0, 'An errand goes with one');
     await page.locator('.dl-two').click();
     await page.locator('.dl-two').click();
-    equal(await text('.dl-who'), 'Claude Code Codex Both 4 calls', 'What it means');
+    equal(await text('.dl-who'), 'Claude Code Codex Together 4 calls', 'What it means');
     equal(calls, 0, 'Calls before you ask');
   });
 
