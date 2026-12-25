@@ -2413,6 +2413,21 @@ async function assignFreshMemoryFrontmatterId(archiveDir, buf, dayTag) {
   return Buffer.from(updatedText, 'utf8');
 }
 
+/** The id that an entry of the daybook goes by, or null. */
+async function idOfEntry(archiveDir, relPath) {
+  const { idsOfEntries } = await import('../sync/pages.mjs');
+  const { given } = await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours'));
+  return [...given].find(([, x]) => x.file === path.posix.basename(relPath))?.[0] ?? null;
+}
+/** What closes the entry of this id, when the one at `relPath` is private; else null. */
+async function closeEntryBeside(archiveDir, relPath, buf) {
+  const { isExcluded, setExclusion } = await import('../memory/privacy.mjs');
+  for (const id of new Set([extractMemoryId(tryDecodeUtf8(buf)), await idOfEntry(archiveDir, relPath)])) {
+    if (id && (await isExcluded(archiveDir, id))) return async (to) => { if (to) await setExclusion(archiveDir, to, true); };
+  }
+  return null;
+}
+
 /**
  * Bring back a single page from an earlier day/version.
  * NEVER overwrites what is there now without keeping it (in `.trash/`, manuscript versions, and a checkpoint).
@@ -2496,8 +2511,17 @@ async function restorePageVersionUnlocked(
       cls.domain === 'memory'
         ? await assignFreshMemoryFrontmatterId(base, loaded.buf, loaded.meta.day)
         : loaded.buf;
-    await atomicWriteFile(siblingAbs, outBuf);
     const createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    if (cls.domain === 'note') {
+      const { closeAsBefore } = await import('../notes/privacy.mjs');
+      const [from, to] = [resolvedPath, createdPath].map((p) => p.slice('memory/notes/'.length));
+      await closeAsBefore(base, from, to, false, null); // before its words are there
+    }
+    const nowClosed = cls.domain === 'memory' ? await closeEntryBeside(base, resolvedPath, loaded.buf) : null;
+    await nowClosed?.(extractMemoryId(tryDecodeUtf8(outBuf)));
+    await atomicWriteFile(siblingAbs, outBuf);
+    // Those that say no id of their own may have another now, both of them; and the rules learn the files.
+    for (const p of [createdPath, resolvedPath]) await nowClosed?.(await idOfEntry(base, p));
     return {
       ok: true,
       mode: 'keep-both',
