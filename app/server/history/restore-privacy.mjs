@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { openedName, sameName } from '../notes/same-name.mjs';
 import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
@@ -47,22 +48,21 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   } catch {
     throw httpError(409, 'Your privacy choices cannot be read, so going back could show agents a private page.');
   }
+  // A day keeps every name in one spelling. A rule is asked by the one on the disk, where two notes can lie side by side.
   const diskOf = (x) => x.diskPath || x.path;
-  const allowedByName = new Set(now.allow.map((x) => x.ref.toLowerCase()));
-  const open = comingBack.filter((x) => {
-    const dp = diskOf(x);
-    return isNote(x.path) && !isPrivate(now, dp) && !allowedByName.has(refOf(dp).toLowerCase());
-  });
-  const keep = new Set(open.filter((x) => !x.buf).map((x) => diskOf(x)));
+  const allowedByName = new Set(now.allow.map((x) => openedName(x.ref)));
+  const open = comingBack.filter((x) => isNote(x.path) && !isPrivate(now, diskOf(x)) && !allowedByName.has(openedName(refOf(diskOf(x)))));
+  const keep = new Set(open.filter((x) => !x.buf).map(diskOf));
   if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
-  const byRestore = new Set((record.madePrivateByRestore || []).map((p) => refOf(p).toLowerCase()));
+  const byRestore = new Set((record.madePrivateByRestore || []).map((p) => sameName(refOf(p))));
   const broughtByRestore = new Set((record.addedByRestore || []).map((x) => x.path));
   const inRecord = new Set(record.files.map((f) => f?.path));
 
-  const tracked = await collectTrackedArchiveFiles(base);
-  const live = tracked.filter((f) => isNote(f.path) && (isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path)));
+  const here = (await collectTrackedArchiveFiles(base)).filter((f) => isNote(f.path)).map((f) => ({ ...f, shut: isPrivate(now, diskOf(f)) }));
+  const live = here.filter((f) => f.shut);
+  const timesIn = (files) => files.reduce((all, f) => all.set(f?.path, (all.get(f?.path) || 0) + 1), new Map());
   let then = { items: [], allow: [] };
   let doubt = false;
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
@@ -77,21 +77,22 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   }
 
   const forNotes = (x) => /^(note:|note-folder:|all:)/.test(x.ref);
-  const refsOf = (list) => new Set(list.filter(forNotes).map((x) => x.ref.toLowerCase()));
-  const [itemsNow, itemsThen, allowThen] = [refsOf(now.items), refsOf(then.items), refsOf(then.allow)];
+  const refsOf = (list, name) => new Set(list.filter(forNotes).map((x) => name(x.ref)));
+  const [itemsNow, itemsThen, allowThen] = [refsOf(now.items, sameName), refsOf(then.items, sameName), refsOf(then.allow, openedName)];
   const madePrivateSince = async () => {
     if (doubt) return true;
     if (itemsNow.size === 0) return false;
     if ([...itemsNow].some((ref) => !itemsThen.has(ref) && !byRestore.has(ref))) return true;
     if ([...allowThen].some((ref) => !allowedByName.has(ref))) return true;
-    if (live.some((f) => !inRecord.has(f.path) && !broughtByRestore.has(f.path))) return true;
+    const [timesNow, timesThen] = [timesIn(here), timesIn(record.files)];
+    if (live.some((f) => timesNow.get(f.path) > (timesThen.get(f.path) || 0) && !broughtByRestore.has(f.path))) return true;
     // Moved into a private folder since, and no longer there.
     const since = new Set();
     for (const m of await readAllSnapshotManifests(base)) {
       if (!(m.at > record.at)) continue;
       for (const f of m.files) if (f && typeof f.path === 'string' && isNote(f.path)) since.add(f.path);
     }
-    return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && isPrivate(now, p));
+    return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && (isPrivate(now, p) || isPrivate(now, p.normalize('NFD'))));
   };
 
   let answer = null;
@@ -102,14 +103,13 @@ export async function notesToKeepPrivate(base, record, comingBack) {
       keep.add(dp);
     }
   }
-  const readAbs = async (absPath) => linesOf(await fs.readFile(absPath).catch(() => Buffer.alloc(0)));
-  const read = async (rel) => readAbs(safeResolve(base, ...rel.split('/')));
+  const read = async (file) => linesOf(await fs.readFile(file).catch(() => Buffer.alloc(0)));
   const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
     const dp = diskOf(x);
     if (keep.has(dp)) continue;
     const thatDay = [...linesOf(x.buf)];
-    const today = x.existedBefore ? await read(dp) : new Set();
+    const today = x.existedBefore ? await read(safeResolve(base, ...dp.split('/'))) : new Set();
     const lines = thatDay.filter((l) => !today.has(l));
     if (lines.length > 0) opened.push({ path: x.path, diskPath: dp, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
@@ -117,15 +117,13 @@ export async function notesToKeepPrivate(base, record, comingBack) {
 
   // The private notes as they are now, whatever their kind. The open ones only tell the lines of a template.
   const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
-  const isTrackedPrivate = (f) => isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path);
-  const isOpenText = (f) => isNote(f.path) && !isTrackedPrivate(f) && /\.(md|markdown|txt)$/i.test(f.path);
-  const notes = comparePages ? [...live, ...tracked.filter(isOpenText)] : live;
+  const isOpenText = (f) => !f.shut && /\.(md|markdown|txt)$/i.test(f.path);
+  const notes = comparePages ? [...live, ...here.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
   const privateNotes = new Map(); // diskPath -> its lines
   await eachAtOnce(notes, async (f) => {
-    const dp = f.diskPath || f.path;
-    const lines = await readAbs(f.abs);
-    if (isTrackedPrivate(f)) privateNotes.set(dp, lines);
+    const lines = await read(f.abs), dp = diskOf(f);
+    if (f.shut) privateNotes.set(dp, lines);
     for (const line of lines) {
       if (!standsIn.has(line)) standsIn.set(line, []);
       standsIn.get(line).push(dp);
@@ -134,7 +132,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const isLong = (l) => l.length >= LONG;
   for (const x of opened) {
     const dp = x.diskPath;
-    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== dp && p !== x.path);
+    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== dp);
     if (x.existedBefore && comparePages && !halfShared(x.thatDay.filter(itsOwn), x.today.filter(itsOwn))) {
       keep.add(dp);
       continue;
@@ -159,12 +157,12 @@ export async function keepNotesPrivate(base, paths) {
   await setEntityAgentAccess(base, entries);
 }
 
-/** Take away rules a restore had added. A note you have allowed by name since stays allowed. */
+/** Take away rules a restore had added, not one you made since for another of the same name. A note you have allowed by name since stays allowed. */
 export async function forgetRestoreRules(base, paths) {
   if (paths.length === 0) return;
-  const items = new Set((await readPrivacyDoc(base)).items.map((x) => x.ref.toLowerCase()));
+  const items = new Set((await readPrivacyDoc(base)).items.map((x) => openedName(x.ref)));
   const entries = paths
-    .filter((p) => isNote(p) && items.has(refOf(p).toLowerCase()))
+    .filter((p) => isNote(p) && items.has(openedName(refOf(p))))
     .map((p) => ({ ref: refOf(p), kind: 'linked-note', allowAgents: true }));
   await setEntityAgentAccess(base, entries);
 }

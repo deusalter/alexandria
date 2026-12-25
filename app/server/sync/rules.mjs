@@ -7,6 +7,7 @@ import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-at
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
+import { sameName } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
@@ -14,7 +15,8 @@ const NAME = path.posix.basename(RULES_REL);
 
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:');
-const keyOf = (ref) => (isFiled(ref) ? ref.toLowerCase() : ref);
+const keyOf = (ref) => (isFiled(ref) ? sameName(ref) : ref);
+const openOf = (ref) => (isFiled(ref) && /^(win32|darwin)$/.test(process.platform) ? ref.toLowerCase() : ref);
 const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
 const textOf = (x) => JSON.stringify(x);
@@ -70,9 +72,9 @@ export function joinRules(one, other) {
   docs.forEach((doc, i) => {
     const there = docs[1 - i];
     const access = agentAccess(there);
-    const opened = new Map(there.allow.map((x) => [keyOf(x.ref), x]));
+    const opened = new Map(there.allow.map((x) => [openOf(x.ref), x]));
     for (const x of doc.allow) {
-      const its = opened.get(keyOf(x.ref));
+      const its = opened.get(openOf(x.ref));
       if (isFiled(x.ref)) {
         const isFolder = x.ref.startsWith('note-folder:');
         try {
@@ -80,7 +82,7 @@ export function joinRules(one, other) {
         } catch {
           continue; // not a path
         }
-        allow.set(keyOf(x.ref), its ? oneOf(x, its) : x);
+        allow.set(openOf(x.ref), its ? oneOf(x, its) : x);
       } else if (its) {
         if (isOne(x, its)) allow.set(x.ref, oneOf(x, its, filesOf(x)?.filter((f) => its.files.includes(f)).sort()));
       }
@@ -89,7 +91,7 @@ export function joinRules(one, other) {
 
   const agents = docs.map((doc) => (Array.isArray(doc.allowedUnisolatedAgents) ? doc.allowedUnisolatedAgents : []));
   const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
-  for (const key of items.keys()) allow.delete(key); // private and open at once is private
+  for (const [key, x] of allow) if (items.has(keyOf(x.ref))) allow.delete(key); // private and open at once is private
   const joined = withoutHidden({ items: [...items.values()], allow: [...allow.values()] });
   return {
     version: 1,

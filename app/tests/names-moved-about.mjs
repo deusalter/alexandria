@@ -1,0 +1,184 @@
+#!/usr/bin/env node
+// The rules about notes go with their words when another program moves the files about: moved, copied, laid over each other,
+// spelled another way, two that change places, and the same with folders. First some by name with the app running, then many
+// by chance, which is the same each time: a run that fails says its number, and RUN=<number> repeats it. Made-up notes only.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { startServer } from '../server/index.mjs';
+import { closeArchiveIndex } from '../server/index-db.mjs';
+import { createMcpDispatcher } from '../server/mcp/server.mjs';
+import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { learnNoteRules } from '../server/notes/moved-outside.mjs';
+import { agentAccess, readPrivacyDoc } from '../server/notes/privacy.mjs';
+
+const RUNS = Number(process.env.RUNS) || 60, STEPS = 6, only = process.env.RUN ? [Number(process.env.RUN)] : null;
+let failed = 0;
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').slice(0, 700)}`);
+  }
+};
+const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-moved-about-'));
+/** Two names that differ only in how an accent is written can lie side by side here. */
+const apart = await (async () => {
+  await fs.writeFile(path.join(tmp, 'é'.normalize('NFC')), '1');
+  await fs.writeFile(path.join(tmp, 'é'.normalize('NFD')), '2');
+  return (await fs.readFile(path.join(tmp, 'é'.normalize('NFC')), 'utf8')) === '1';
+})();
+
+const PLAIN = { 'Cafe.md': 1, 'Harbour.md': 0, 'Shut/Plan.md': 1, 'Shut/Deep/Oil.md': 1, 'Open/Plan.md': 0, 'Open/Sail.md': 0, 'Open/Deep/Oil.md': 0, 'Senal.md': 0 };
+const NAMES = { Cafe: 'Café', Shut: 'Été', Deep: 'Über', Oil: 'Öl', Senal: 'Señal' };
+const accented = (rel) => rel.replace(/\w+/g, (word) => NAMES[word] || word);
+const ways = { plain: (rel) => rel, 'files in one': (rel) => accented(rel).normalize('NFC'), 'files in two': (rel) => accented(rel).normalize('NFD') };
+
+async function run(way, n) {
+  let seed = n * 7919 + 17;
+  const chance = (k) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; }, one = (list) => list[chance(list.length)];
+  const dir = path.join(tmp, `${way.replaceAll(' ', '-')}-${n}`), top = path.join(dir, 'memory', 'notes'), at = (rel) => path.join(top, ...rel.split('/'));
+  const file = ways[way], secret = new Set(), said = [];
+  for (const [rel, shut] of Object.entries(PLAIN)) {
+    const word = `w${secret.size}-${rel.replace(/\W/g, '')}`;
+    await fs.mkdir(path.dirname(at(file(rel))), { recursive: true });
+    await fs.writeFile(at(file(rel)), `The quince of ${word}. stood by the wall for a very long time, and nobody ever asked whose it was.\n`);
+    if (shut) secret.add(word);
+  }
+  // The rules are spelled the other way than the files.
+  const rule = (ref) => ({ ref: way === 'files in two' ? ref.normalize('NFC') : ref.normalize('NFD'), kind: 'item', label: '', added: '2026-05-01' });
+  await fs.mkdir(path.join(dir, 'privacy'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: [rule(`note:${file('Cafe.md')}`), rule(`note-folder:${file('Shut')}`)], allow: [] }));
+  await learnNoteRules(dir);
+
+  const all = async () => {
+    const entries = await fs.readdir(top, { withFileTypes: true, recursive: true }), rel = (e) => path.relative(top, path.join(e.parentPath, e.name)).replaceAll('\\', '/');
+    return { files: entries.filter((e) => e.isFile()).map(rel).sort(), folders: entries.filter((e) => e.isDirectory()).map(rel).sort() };
+  };
+  const swap = async (a, b) => { await fs.rename(at(a), at('z.tmp')); await fs.rename(at(b), at(a)); await fs.rename(at('z.tmp'), at(b)); };
+  const other = (rel) => { const by = rel.split('/'), name = by.pop(); return [...by, name.normalize(name.normalize('NFC') === name ? 'NFD' : 'NFC')].join('/'); };
+  const free = async (rel) => !(await all()).files.concat((await all()).folders).some((x) => x.normalize('NFC').toLowerCase() === rel.normalize('NFC').toLowerCase());
+  for (let step = 0; step < STEPS; step++) {
+    // One to three things at once, before anything is learnt.
+    for (let k = 1 + chance(3); k > 0; k--) {
+      const { files, folders } = await all(), what = one(['move', 'copy', 'over', 'respell', 'swap', 'swap', 'folder', 'folders']), a = one(files), b = one(files), f = one(folders), g = one(folders), to = `${one(['', 'Open/', 'New/'])}${file(one(['Cafe.md', 'Oil.md', 'Later.md', 'Senal.md']))}`;
+      if (what === 'move' || what === 'copy') {
+        if (!(await free(to))) continue;
+        await fs.mkdir(path.dirname(at(to)), { recursive: true });
+        if (what === 'move') await fs.rename(at(a), at(to)); else await fs.copyFile(at(a), at(to));
+        said.push(`${what} ${a} > ${to}`);
+      } else if (what === 'over' && a !== b) { await fs.rename(at(a), at(b)); said.push(`over ${a} > ${b}`); }
+      else if (what === 'respell' && other(a) !== a && !files.includes(other(a))) { await fs.rename(at(a), at(other(a))); said.push(`respell ${a}`); }
+      else if (what === 'swap' && a !== b) { await swap(a, b); said.push(`swap ${a} <> ${b}`); }
+      else if (what === 'folder' && f) { const there = file(one(['Moved', 'Open/Cafe'])); if (there.startsWith(`${f}/`) || !(await free(there))) continue; await fs.mkdir(path.dirname(at(there)), { recursive: true }); await fs.rename(at(f), at(there)); said.push(`folder ${f} > ${there}`); }
+      else if (what === 'folders' && f && g && f !== g && !f.startsWith(`${g}/`) && !g.startsWith(`${f}/`)) { await swap(f, g); said.push(`folders ${f} <> ${g}`); }
+    }
+    await learnNoteRules(dir);
+    const access = agentAccess(await readPrivacyDoc(dir));
+    for (const rel of (await all()).files) {
+      const word = /quince of ([\w-]+)\./.exec(await fs.readFile(at(rel), 'utf8'))[1];
+      if (secret.has(word)) assert.ok(!access(rel).allowed, `run ${n}: ${word} is at ${rel} without its rule, after ${said.join('; ')}`);
+    }
+    said.push('|');
+  }
+  await fs.rm(dir, { recursive: true, force: true });
+}
+
+/** An archive with these notes and rules, with the app running or closed, and what an agent gets to read and to find in it. */
+async function made(name, notes, { items, allow = [] }, act, { closed = false } = {}) {
+  const dir = path.join(tmp, name), top = path.join(dir, 'memory', 'notes'), at = (rel) => path.join(top, ...rel.split('/')), rule = (ref) => ({ ref, kind: 'item', label: '', added: '2026-05-01' });
+  for (const [rel, text] of Object.entries(notes)) { await fs.mkdir(path.dirname(at(rel)), { recursive: true }); await fs.writeFile(at(rel), text); }
+  await fs.mkdir(path.join(dir, 'privacy'), { recursive: true });
+  await fs.writeFile(path.join(dir, 'privacy', 'exclusions.json'), JSON.stringify({ version: 1, items: items.map(rule), allow: allow.map(rule) }));
+  const cache = path.join(dir, '.alexandria', 'note-prints.json'), words = [...new Set(Object.values(notes).map((text) => /quince of (\w+)/.exec(text)[1]))];
+  let srv = await startServer({ archiveDir: dir, port: 0 });
+  const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+  const come = async () => {
+    const tool = async (name, args) => JSON.stringify(await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }));
+    const files = (await fs.readdir(top, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.relative(top, path.join(e.parentPath, e.name)).replaceAll('\\', '/'));
+    let read = '';
+    for (const rel of files) read += await tool('read_passage', { ref: `note:${rel}` });
+    const of = (text) => words.filter((w) => text.includes(w)).sort().join(' ');
+    return [of(read), of(await tool('search_archive', { query: 'quince' }))];
+  };
+  const is = async (want, when) => {
+    const all = [...want].sort().join(' '), until = Date.now() + 15_000;
+    // Never more than that, at no moment; and the open ones once all is learnt and in the index.
+    for (;;) {
+      const got = await come();
+      for (const one of got) assert.ok(one.split(' ').filter(Boolean).every((w) => want.includes(w)), `${when}: ${one} instead of ${all}`);
+      if (got.every((one) => one === all)) return;
+      assert.ok(Date.now() < until, `${when}: ${got.join(' / ')} instead of ${all}`);
+      await new Promise((next) => setTimeout(next, 100));
+    }
+  };
+  const known = async () => { for (let i = 0; i < 100; i++) { const now = await fs.readFile(cache, 'utf8').then(JSON.parse, () => null); if (now && Object.keys(notes).every((rel) => now.seen.includes(rel))) return; await new Promise((next) => setTimeout(next, 50)); } throw new Error('The rules were not learnt'); };
+  const swap = async (a, b) => { await fs.rename(at(a), at('z.tmp')); await fs.rename(at(b), at(a)); await fs.rename(at('z.tmp'), at(b)); };
+  try {
+    await known();
+    if (closed) { await srv.close(); srv = null; }
+    await act({ at, swap, is });
+  } finally {
+    await mcp.close?.();
+    await srv?.close();
+    closeNoteIndex(dir); closeArchiveIndex(dir);
+  }
+}
+const long = (word) => `The quince of ${word} stood by the wall for a very long time, and nobody ever asked whose it was.\n`, short = (word) => `quince of ${word}\n`;
+
+try {
+  for (const closed of [false, true]) {
+    const when = closed ? 'with the app closed' : 'with the app running';
+    await check(`two notes that change places, ${when}`, () => made(`notes-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz') }, { items: ['note:Café.md'] }, async ({ swap, is }) => {
+      await is(['onyx', 'topaz'], 'At first');
+      await swap('Café.md', 'Harbour.md');
+      await is(['topaz'], 'Changed places');
+      await swap('Harbour.md', 'Sail.md');
+      await is([], 'And once more');
+    }, { closed }));
+    await check(`two folders that change places, ${when}`, () => made(`folders-${closed}`, { 'Été/Plan.md': long('agate'), 'Été/Deep/Oil.md': long('garnet'), 'Open/Plan.md': long('onyx'), 'Open/Sail.md': long('topaz'), 'Harbour.md': long('beryl') }, { items: ['note-folder:Été'] }, async ({ at, swap, is }) => {
+      await is(['beryl', 'onyx', 'topaz'], 'At first');
+      await swap('Été', 'Open');
+      await is(['beryl'], 'Changed places');
+      await fs.writeFile(at('Open/New.md'), long('beryl').replace('stood', 'stands'));
+      await fs.rm(at('Harbour.md'));
+      await is([], 'One that came into it later');
+    }, { closed }));
+    await check(`short notes, those written anew, and one you had opened, ${when}`, () => made(`short-${closed}`, { 'Shut/One.md': short('agate'), 'Shut/Two.md': long('garnet'), 'Shut/Three.md': long('beryl'), 'Shut/May.md': long('onyx'), 'One.md': short('topaz'), 'Two.md': long('jasper'), 'Same.md': short('opal') }, { items: ['note-folder:Shut'], allow: ['note:Shut/May.md'] }, async ({ at, swap, is }) => {
+      await is(['jasper', 'onyx', 'opal', 'topaz'], 'At first');
+      await swap('Shut/One.md', 'One.md');
+      await is(['jasper', 'onyx', 'opal'], 'Short ones');
+      const [a, b] = [await fs.readFile(at('Shut/Two.md')), await fs.readFile(at('Two.md'))];
+      await fs.writeFile(at('Two.md'), a); await fs.writeFile(at('Shut/Two.md'), b);
+      for (const rel of ['Two.md', 'Shut/Two.md']) await fs.utimes(at(rel), new Date('2026-03-01'), new Date('2026-03-01')); // with a time of long ago
+      await is(['onyx', 'opal'], 'Written anew');
+      await swap('Shut/Three.md', 'Shut/May.md');
+      await is(['opal'], 'With one you had opened');
+    }, { closed }));
+  }
+  await check('a note that holds what another held stays as it is when that one is written in', () => made('twins', { 'Shut/New.md': long('agate'), 'New.md': long('agate'), 'Shut/May.md': long('onyx'), 'Shut/Twin.md': long('onyx') }, { items: ['note-folder:Shut'], allow: ['note:Shut/May.md'] }, async ({ at, is }) => {
+    await is(['agate', 'onyx'], 'At first');
+    await fs.utimes(at('Shut/New.md'), new Date('2026-03-01'), new Date('2026-03-01')); // they are not of the same moment
+    await is(['agate', 'onyx'], 'Touched');
+    await fs.writeFile(at('Shut/Twin.md'), long('garnet'));
+    await fs.writeFile(at('Shut/New.md'), long('garnet'));
+    await new Promise((next) => setTimeout(next, 600));
+    await is(['agate', 'onyx'], 'Written in');
+  }));
+  for (const way of Object.keys(ways)) {
+    await check(`${way}: the rules are where their words are, ${RUNS} times by chance`, async () => {
+      const wrong = [];
+      const left = only || Array.from({ length: RUNS }, (_, i) => i + 1);
+      await Promise.all(Array.from({ length: 10 }, async () => { while (left.length) await run(way, left.shift()).catch((err) => wrong.push(err.message)); }));
+      assert.equal(wrong.length, 0, `${wrong.length} of ${RUNS}: ${wrong.sort((a, b) => a.length - b.length).slice(0, 3).join(' // ')}`);
+    });
+  }
+} finally {
+  await fs.rm(tmp, { recursive: true, force: true });
+}
+console.log(`failed: ${failed}${apart ? '' : ' (two spellings of one name cannot lie side by side here)'}`);
+process.exit(failed ? 1 : 0);
