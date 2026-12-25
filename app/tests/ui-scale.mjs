@@ -72,7 +72,7 @@ try {
   // The theme's own face comes after those of other scripts (faces.js), which hold no x and are measured on their own below.
   const faces = await page.evaluate(async (list) => { const seen = {}, { wear } = await import('/ui/js/themes.js');
     for (const t of list) { wear(t, 'day'); const cs = getComputedStyle(document.documentElement);
-      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"the /.test(x)).trim()] ||= `${t} ${r}`); } }
+      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',').find((x) => !/^\s*"(the |[^"]* signs")/.test(x)).trim()] ||= `${t} ${r}`); } }
     return Object.entries(seen); }, themes);
   const sameHeight = runner.check(`${faces.length} faces are drawn at the same height`, async () => {
     const wrong = [];

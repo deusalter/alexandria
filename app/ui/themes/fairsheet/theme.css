@@ -260,6 +260,11 @@ html[data-theme=fairsheet] .place-title .ep {
 @media (max-width: 1180px) {
   .fs-coast { display: none; }
 }
+/* Half a page has half the coast, and the foot, that has little room there, keeps all its words clear of it. */
+body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
+@media (min-width: 1181px) {
+  html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
+}
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */
 .fs-coast .c-sh2 { fill: var(--fs-shoal2); }
 .fs-coast .c-sh1 { fill: var(--fs-shoal); }
@@ -635,7 +640,7 @@ html[data-theme=fairsheet] .tether.a-antigravity {
 }
 
 /* Asked span in text: horizontal broken magenta rule */
-html[data-theme=fairsheet] .asked {
+html[data-theme=fairsheet] .asked:is([data-agent=claude], [data-agent=codex], [data-agent=antigravity]) {
   text-decoration: none;
   padding-bottom: 2px;
   -webkit-box-decoration-break: clone;
