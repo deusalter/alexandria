@@ -547,6 +547,11 @@ try {
     await fs.writeFile(second, `${'The tide went out by inches. '.repeat(300)}Then the **bell** was heard. ${'The tide went out by inches. '.repeat(300)}\n`);
     const long = await asked({ textId: 'ms-room/02', quote: 'Then the bell was heard.' });
     assert.ok(/^== Their draft: The Lamp Room, Low Water ==\n\[ms-room\/02:1\] … \w/.test(long) && long.includes('Then the **bell** was heard.') && long.endsWith(' …') && long.length < 3_200, long.slice(0, 200) + long.length);
+    const last = await asked({ textId: 'ms-room/02', quote: '' }); // at the end of a very long paragraph you write on after its end
+    assert.ok(/\] … \w/.test(last) && last.endsWith('The tide went out by inches.') && !last.includes('the **bell**') && last.length < 3_200, last.slice(0, 200) + last.length);
+    await fs.writeFile(second, 'The first line.\n\nClara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung.\n\nThe last line.\n\n[^1]: A wick.\n');
+    const marked = await asked({ textId: 'ms-room/02', quote: 'Clara lowered the wick while the ferry hung.' });
+    assert.ok(marked.includes('[ms-room/02:1] The first line.') && marked.includes('[ms-room/02:3] The last line.') && !marked.includes('abrupt'), marked);
     await at.srv.close();
   });
 
@@ -558,6 +563,8 @@ try {
       await setExclusion(at.dir, rule, true, { label: rule });
       const r = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor, place: 'studio' });
       assert.deepEqual([r.status, seen.length], [403, 0], `${rule}: ${JSON.stringify(r.body)}`);
+      const one = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor: { ref: 'ms-room/01:3', quote: 'before the boat' }, place: 'studio' });
+      assert.deepEqual([one.status, seen.length], [403, 0], `${rule}, one paragraph: ${JSON.stringify(one.body)}`);
       await setExclusion(at.dir, rule, false);
     }
     // Another chapter of it is private: that one is not named or sent.

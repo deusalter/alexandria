@@ -5,7 +5,7 @@ import { NOTES, closed } from '../../ui/desk/withheld.js';
 const LONG = 3_000; // of a longer paragraph only what stands around the words
 
 /** Words without the marks of the page, which are not there where they are read. */
-const flat = (words) => words.replace(/[*_~`=\\]/g, '').replace(/\s+/g, ' ').trim();
+const flat = (words) => words.replace(/\[\^[^\]\s]+\]|[*_~`=\\]/g, '').replace(/\s+/g, ' ').trim();
 
 /** The paragraphs of a chapter with their numbers as they are, and without your notes to yourself: one may run over several. */
 const open = (paragraphs) => paragraphs.join('\n\n').replace(NOTES, (note) => note.replace(/[^\n]/g, '\0')).split('\n\n').map((p) => closed(p).trim());
@@ -23,6 +23,7 @@ function placeOf(paragraphs, quote) {
 /** Of a long paragraph, where the words stand in it: { from, to }. */
 function part(words, quote) {
   if (words.length <= LONG) return { from: 0, to: words.length };
+  if (!quote.trim()) return { from: words.indexOf(' ', words.length - LONG) + 1, to: words.length }; // you write on after it
   // Told by the beginning of the words, letter by letter: marks may stand between them here.
   const letters = flat(quote.trim().split('\n')[0]).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 24), at = letters ? words.search(new RegExp([...letters].join('[^\\p{L}\\p{N}]*'), 'u')) : -1;
   let from = Math.max(0, at - LONG / 4), to = Math.min(words.length, from + LONG);

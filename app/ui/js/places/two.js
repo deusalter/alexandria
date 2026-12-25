@@ -326,7 +326,7 @@ function one(page, id, chosenId, note) {
       }
       // The books both had before them lie closed.
       const its = [...new Set((round.asked.passages || []).map(p => wholeOf(p.ref)).filter(Boolean))], isDraft = x => x.startsWith('ms-');
-      return closed({ side: 'l', label: 'What both had before them', things: its.map(w => (isDraft(w.id) ? { id: w.id, name: w.title } : spine(w))), href: x => (isDraft(x) ? hrefFor(x) : '#reader/' + x) });
+      return closed({ side: 'l', label: 'What both had before them', things: its.map(w => (isDraft(w.id) ? { id: w.id, name: w.title } : spine(w))), href: x => (isDraft(x) ? hrefFor(ref.startsWith(x + '/') ? ref : x) : '#reader/' + x) });
     };
     book = lay();
     nth.textContent = `${passage + 1} of ${n}`;
