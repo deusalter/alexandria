@@ -115,7 +115,8 @@ export const LAID = {
       return p.id === null || p.title ? null : 'There is no such picture of your graph.';
     },
     said: p => (p.id ? `put “${p.title}” on your graph` : 'took the picture off your graph'),
-    short: p => (p.id ? `“${p.title}”` : 'your graph as it is'),
+    // whoever painted it signs it at the foot of the graph: beside another name it says what that one did
+    short: (p, by) => (p.id ? `${p.maker && by && p.maker !== by ? 'put on ' : ''}“${p.title}”` : 'your graph as it is'),
     goes: () => '#graph',
     in: () => state.route.surface === 'graph' && !state.route.arg,
   },

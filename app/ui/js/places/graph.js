@@ -49,9 +49,15 @@ export function currentGraph() {
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
 
-const PICTURES = '#graph/pictures'; // mind/pictures.js, fetched when the graph is first opened
-let pictures = null;
-const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m));
+const PICTURES = '#graph/pictures', DAYS = '#graph/days'; // mind/pictures.js and mind/graph-days.js, fetched when the graph is first opened
+let pictures = null, dayByDay = null;
+const picturesHere = () => import('../mind/pictures.js').then(m => (pictures = m)), daysHere = () => import('../mind/graph-days.js').then(m => (dayByDay = m));
+/** The place is drawn once what draws it is here. */
+function late(main, app, fetched) {
+  let left = false;
+  fetched.then(() => left || app.again(), e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
+  return { late: true, destroy() { left = true; } };
+}
 
 // ---------- the one frame, kept alive ----------
 const KEEP = 3;
@@ -121,6 +127,7 @@ function wire(f) {
 }
 // ---------- what the drawing says ----------
 let card = null,
+  days = null, // on #graph/days
   find = null; // while the place is open
 const tell = message => G.post({ type: 'graph.control', ...message });
 const legendOpen = () => {
@@ -149,6 +156,7 @@ const putDown = () => {
   return true;
 };
 // The card stands on the right and the line at the foot: what the graph shows you comes into the rest. By night its key is dark.
+const speaks = () => (G.ready ? G.api() : null);
 const room = gid => {
   const stage = document.querySelector('.graph-stage')?.getBoundingClientRect(),
     foot = document.querySelector('.gfoot')?.getBoundingClientRect();
@@ -219,11 +227,12 @@ async function putOn(rec, c) {
 /** Until the graph stands there, its picture does, or its name if it wears none. */
 let shown = null; // the one the veil has
 function veiled(gid) {
-  veil.querySelector('.gv-name').textContent = due(gid) ? '' : GRAPHS[gid].name;
-  shows(due(gid));
+  const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
+  veil.querySelector('.gv-name').textContent = due(gid) || flown ? '' : GRAPHS[gid].name;
+  if (!flown) shows(due(gid));
 }
 function shows(c, src) {
-  const old = veil.querySelector('.gv-pic'), id = c && pictureOf(c);
+  const old = veil.querySelector('.gv-pic'), id = c && (c.plain ? c.id : pictureOf(c));
   if (id && id === shown) return old;
   shown = id;
   const pic = src ? h('img', { class: 'gv-pic', alt: '', src }) : id ? picture(id, { class: 'gv-pic' }) : null;
@@ -237,8 +246,9 @@ function takesOff() {
 }
 /** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
+  if (c.plain) store.set('graph.' + state.theme, c.graph); // one of the five as it is
   hand.graphChosen();
-  wear(c);
+  wear(c.plain ? null : c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
     forget(c.graph);
@@ -268,6 +278,7 @@ async function markReady(gid) {
   hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
+  days?.ready();
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
@@ -297,7 +308,7 @@ function forwardKeys(win) {
     if (typing(e.target) && (!e.altKey || optionWrites(e))) return;
     if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
-    if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
+    if (!e.altKey && PLACES[e.key - 1]) { stop(e); go('#' + PLACES[e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'F1') { stop(e); run('guide'); return; }
     if (e.key === 'Escape') {
@@ -314,6 +325,9 @@ function forwardKeys(win) {
     if (e.key === '/') { stop(e); G.frame.blur(); window.focus(); if (find) find.focus(); return; }
     if ((e.key === 'f' || e.key === 'F') && !e.altKey) { stop(e); wide(); return; }
     if ((e.key === 'p' || e.key === 'P') && !e.altKey) { stop(e); go(PICTURES); return; }
+    if ((e.key === 'y' || e.key === 'Y') && !e.altKey) { stop(e); go(days ? '#graph' : DAYS); return; }
+    if (days && e.key === ' ' && !e.altKey) { stop(e); if (!e.repeat) days.play(); return; }
+    if (days && e.key === 'Escape') { stop(e); go('#graph'); return; }
     if (e.key === '@' && !e.altKey) { stop(e); if (G.frame) G.frame.blur(); window.focus(); openAsk(); return; }
     if ((e.key === 'l' || e.key === 'L') && !e.altKey) { stop(e); readLegend(); return; }
     if (e.target.closest?.('#legend')) return; // its own keys scroll it
@@ -321,7 +335,7 @@ function forwardKeys(win) {
       stop(e);
       if (G.frame) G.frame.blur();
       window.focus();
-      card.stepKey(e.key);
+      along(e.key);
       return;
     }
   }, true);
@@ -348,6 +362,8 @@ G.hide = function () {
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
 // ---------- the place ----------
+/** An arrow goes along the days while nothing is chosen in the graph, else from tie to tie. */
+const along = key => (days && !state.about && /^(ArrowUp|ArrowDown|PageUp|PageDown)$/.test(key) ? days.step(key) : card.stepKey(key));
 /** The bar goes, but for an agent's signature, and the graph has all of the window. */
 function wide(on) {
   document.body.classList.toggle('graph-wide', on);
@@ -386,39 +402,34 @@ function changed() {
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
   if (open) G.show(open);
+  days?.again();
 }
 /** There is nothing in the archive but, perhaps, notes of yours. */
 const onlyNotes = () => !A.works.length && !(A.manuscripts || []).length && !(A.memories || []).length;
 heed('archive:changed', changed);
-heed('notes:changed', () => { if (onlyNotes()) changed(); });
+heed('notes:changed', ({ words }) => { if (!words) changed(); }); // a word mended in a note leaves the graph as you left it
 
+const shownNow = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph());
 export function mount(main, route, app) {
-  if (onlyNotes() && !written) {
+  const bare = onlyNotes() && !written; // the sky without a bird, the globe without land: it waits for a book
+  if (bare) {
     if (written === null) {
       let left = false;
       api('GET', '/api/graph?notesLimit=1').then(g => g.slice.total > 0, () => false).then(yes => { if (left) return; written = yes; app.again(); }); // what comes after you left is not true of your next visit
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
-    main.append(
-      h(
-        'div',
-        { class: 'page mind' },
-        h('div', { class: 'mind-empty' }, h('h1', null, 'Graph'), h('a', { class: 'mbt main big', href: '#library' }, 'Add a book')),
-      ),
-    );
-    return {};
   }
-  if (state.route.arg === 'pictures') {
+  if (state.route.arg === 'pictures' && !bare) {
     G.hide();
-    if (pictures) return pictures.picturesPlace(main, { dressed, puts, takesOff, fly });
-    let left = false;
-    picturesHere().then(() => left || app.again(), e => { console.error(e); if (!left) main.append(h('p', { class: 'err', role: 'alert' }, 'This place failed to draw: ' + e.message)); });
-    return { late: true, destroy() { left = true; } };
+    if (pictures) return pictures.picturesPlace(main, { dressed, shown: shownNow, puts, takesOff, fly });
+    return late(main, app, picturesHere());
   }
+  const past = state.route.arg === 'days' && !bare;
+  if (past && !dayByDay) return late(main, app, daysHere());
   if (!pictures) picturesHere().catch(() => {}); // asked again when they are opened
-  const wanted = () => (GRAPHS[hand.layout.graph] ? hand.layout.graph : currentGraph()); // an agent may have laid out another
-  const gid = wanted(), made = due(gid) ? dressed() : null;
+  if (!dayByDay) daysHere().catch(() => {});
+  const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
@@ -426,21 +437,34 @@ export function mount(main, route, app) {
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     arrow(),
   );
-  const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
+  const more = bare
+      ? [h('a', { class: 'mbt main', href: '#library' }, 'Add a book')]
+      : [h('a', { class: 'mbt', href: PICTURES }, 'Pictures'), h('a', { class: 'mbt', href: past ? '#graph' : DAYS, 'aria-current': past ? 'page' : null }, 'Days')],
+    foot = h('div', { class: 'gfoot even' }, which, more),
     stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
-  main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
+  const page = h('div', { class: 'page mind graph' + (past ? ' past' : '') }, stage, past ? null : h('h1', { class: 'sr-only' }, 'Graph'));
+  main.append(page);
   all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],
     onCloseFocus: () => which.focus({ preventScroll: true }),
   });
-  find = graphFind(foot, tell);
+  find = bare ? null : graphFind(foot, tell);
   let tall = 0; // the line is higher in a large window, and in some themes
   const grown = new ResizeObserver(() => foot.offsetHeight !== tall && ((tall = foot.offsetHeight), room()));
   grown.observe(foot);
   onKey(['f', 'F'], () => wide());
   onKey(['l', 'L'], () => readLegend());
-  onKey(['p', 'P'], () => go(PICTURES));
+  if (!bare) {
+    onKey(['p', 'P'], () => go(PICTURES));
+    onKey(['y', 'Y'], () => go(past ? '#graph' : DAYS));
+  }
+  if (past) {
+    days = dayByDay.graphDays({ graph: speaks, show: id => tell({ op: 'go', id }), letGo: closeGraphSelection, from: state.route.query.get('d') });
+    page.append(days.el);
+    onKey([' '], () => days.play());
+    onKey(['Escape'], () => go('#graph'));
+  }
   G.show(gid);
   if (G.ready && !(G.frames[gid]?.index || []).length) tell({ op: 'index' });
   const slash = slashTo(() => find);
@@ -450,7 +474,7 @@ export function mount(main, route, app) {
     focus: () => which,
     /** Day or night comes to the graph you are looking at: what you chose and the whole window stay. */
     again() {
-      if (state.theme !== theme || state.light === light || wanted() !== gid) return false;
+      if (state.theme !== theme || state.light === light || shownNow() !== gid) return false;
       light = state.light;
       G.show(gid);
       return true;
@@ -466,14 +490,15 @@ export function mount(main, route, app) {
       if (e.key === '0') { tell({ op: 'whole' }); return true; }
       if (!e.shiftKey && /^(Arrow(Up|Down|Left|Right)|Page(Up|Down))$/.test(e.key)) {
         if (t && t.closest?.('#head')) return false;
-        return card.stepKey(e.key);
+        return along(e.key);
       }
       return false;
     },
     destroy() {
       grown.disconnect();
       tell({ op: 'clear' });
-      card = find = null;
+      days?.destroy();
+      card = find = days = null;
       wide(false);
       if (state.route.surface === 'graph') return; // drawn again in place, the graph goes on
       if (legendOpen()) readLegend(false);
