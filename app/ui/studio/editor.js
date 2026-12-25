@@ -58,7 +58,10 @@ const pasted = Prec.high(EditorView.domEventHandlers({ paste(e, view) {
   const data = e.clipboardData, st = view.state, html = data?.getData('text/html') || '', text = !st.readOnly && !html.includes(OURS) && markdownOf(html, data?.getData('text/plain')); if (!text) return false; const { from, to } = st.selection.main, s = section(st, indexAt(st, from));
   // What becomes the name of a chapter has no sign of a heading: a single line, or the first where there is no name yet.
   const names = s && from <= s.head && (!/\n\s*\n/.test(text) || (to <= s.head && !(st.sliceDoc(s.name, Math.max(s.name, from)) + st.sliceDoc(Math.max(s.name, to), s.head)).trim()));
-  e.preventDefault(); view.dispatch(st.replaceSelection(st.toText(names ? text.replace(/^#{1,3} /, '') : text)), { userEvent: 'input.paste', scrollIntoView: true }); return true;
+  // A heading, a quotation, a list, a table or a break has lines of its own, also where it comes into the middle of a paragraph.
+  const OWN = /^(#{1,3} |> |\s*(-|\d+\.) |\| |\*\*\*$)/, all = text.split('\n'), body = !s || from > s.head, line = st.doc.lineAt(to);
+  const before = body && OWN.test(all[0]) && st.sliceDoc(st.doc.lineAt(from).from, from).trim() ? '\n\n' : '', behind = body && OWN.test(all.at(-1)) && st.sliceDoc(to, line.to).trim() ? '\n\n' : '';
+  e.preventDefault(); view.dispatch(st.replaceSelection(st.toText(names ? text.replace(/^#{1,3} /, '') : before + text + behind)), { userEvent: 'input.paste', scrollIntoView: true }); return true;
 } }));
 
 // What you copy, cut or drag out is Markdown, as before, and beside it the same set in type for programs that take that.

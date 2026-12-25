@@ -29,6 +29,25 @@ await Promise.all([
     equal(await of('<p class=MsoNormal>One<o:p></o:p></p><p class=MsoNormal>Two<o:p></o:p></p>', 'One\r\nTwo\r\n'), 'One\n\nTwo', 'paragraphs are paragraphs, not lines');
     equal(await of("<p class=MsoNormal>Said:</p><p class=MsoNormal style='margin-left:36.0pt'>Set apart.</p><p class=MsoNormal>On.</p>"), 'Said:\n\n> Set apart.\n\nOn.', 'a paragraph set in');
   }),
+  t.runner.check('Word: what somebody said beside the text stands beside it with a name, and what was taken out stays out', async () => {
+    const said = (n, who, words) => `<div style='mso-element:comment'><div id="_com_${n}" class=msocomtxt><span style='mso-comment-author:"${who}"'><a name="_msocom_${n}"></a></span><p class=MsoCommentText><span class=MsoCommentReference><span style='font-size:8.0pt'><span style='mso-special-character:comment'>&nbsp;<a class=msocomoff href="#_msoanchor_${n}">[X${n}]</a></span></span></span>${words}</p></div></div>`;
+    const anchor = (n) => `<span class=MsoCommentReference><span style='font-size:8.0pt'><a class=msocomanchor id="_anchor_${n}" href="#_msocom_${n}" name="_msoanchor_${n}">[X${n}]</a><span style='mso-special-character:comment'>&nbsp;</span></span></span>`;
+    equal(await of(`<p class=MsoNormal>He <a style='mso-comment-reference:X_1'>went home</a>${anchor(1)} at noon${anchor(2)}.</p><p class=MsoNormal>Nobody saw.</p><div style='mso-element:comment-list'><hr class=msocomoff>${said(1, 'Ada Holm', 'Is this <b>right</b>?</p><p class=MsoCommentText>Which --&gt; home?')}${said(2, 'Ada Holm', '')}</div>`),
+      'He went home<!-- Ada Holm: Is this right? Which -- > home? --> at noon.\n\nNobody saw.', 'comments');
+    equal(await of('<p class=MsoNormal>He <del cite="mailto:Ada" datetime="2026-01-02T10:00"><span>went</span></del><ins cite="mailto:Ada" datetime="2026-01-02T10:00">ran</ins> home.</p>'), 'He ran home.', 'taken out');
+    equal(await of('<p>He <del>went</del> <i>ran</i>.</p>'), 'He went *ran*.', 'words struck through on a page are words');
+  }),
+  t.runner.check('Word: a style of your own is what it looks like, and one of Word’s own is what it is called', async () => {
+    const css = '<style><!-- p.MsoNormal, li.MsoNormal {margin:0cm; font-size:12pt} p.MsoQuote {margin-left:43pt; font-style:italic} p.MsoListParagraph {margin-left:36pt} span.Thought {mso-style-name:Thought; font-style:italic} span.Loud {font-weight:bold} p.Letter {margin-left:36pt} @import url("https://example.org/x.css"); --></style>';
+    equal(await of(`<html><head>${css}</head><body><p class=MsoNormal>It was <span class=Thought>hers</span>, <span class=Loud>all</span> <span class=Thought>of <span style='font-style:normal'>it</span></span>.</p><p class=Letter>Dear you.</p><p class=MsoQuote>Said once.</p><p class=MsoListParagraph>On.</p></body></html>`), 'It was *hers*, **all** *of* it.\n\n> Dear you.\n\n> Said once.\n\nOn.', 'styles');
+  }),
+  t.runner.check('scenes stay parted: by an ornament, and by an empty line where paragraphs have none between them', async () => {
+    const line = 'The light went round and nobody counted it that night, not even she.', p1 = `<p class=MsoNormal>${line}</p>`, gap = '<p class=MsoNormal><o:p>&nbsp;</o:p></p>', all = (md) => md.split('\n\n').map((x) => (x === line ? 'p' : x)).join(' ');
+    for (const sign of ['⁂', '* * * *', '~ ~ ~', '---', '# # #']) equal(await of(`<p>One</p><p align=center>${sign}</p><p>Two</p>`), 'One\n\n***\n\nTwo', sign);
+    equal(all(await of(p1.repeat(4) + gap + p1.repeat(3) + gap + gap)), 'p p p p *** p p p', 'Word'); equal(all(await of(`<b style="font-weight:normal" id="docs-internal-guid-1">${p1.repeat(3)}<br>${p1.repeat(4)}</b>`)), 'p p p *** p p p p', 'Google Docs');
+    equal(all(await of((p1 + gap).repeat(8))), 'p p p p p p p p', 'an empty line after every one is only room'); equal(all(await of(p1.repeat(6) + gap + '<h2>Next</h2>' + p1)), 'p p p p p p ## Next p', 'and so it is before a heading');
+    equal(await of(`${'<p>A short line</p>'.repeat(6)}${gap}<p>Another</p>`), 'A short line\n\n'.repeat(6) + 'Another', 'verses have no scenes');
+  }),
   t.runner.check('LibreOffice, Google Docs and the web', async () => {
     equal(await of('<p>Dark<a class="sdfootnoteanc" name="sdfootnote1anc" href="#sdfootnote1sym"><sup>1</sup></a>.</p><div id="sdfootnote1"><p class="sdfootnote"><a class="sdfootnotesym" name="sdfootnote1sym" href="#sdfootnote1anc">1</a>Of the moon.</p></div>'), 'Dark[^1].\n\n[^1]: Of the moon.', 'LibreOffice');
     equal(await of('<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1"><h1 dir="ltr"><span style="font-weight:400">Salt</span></h1><p dir="ltr"><span style="font-style:normal">It was </span><span style="font-style:italic">hers</span><span style="font-weight:700;font-style:normal">, all of it</span><span>.</span></p><br><p dir="ltr"><span>Next.</span></p></b><br class="Apple-interchange-newline">'), '# Salt\n\nIt was *hers*, all of it.\n\nNext.', 'Google Docs');
@@ -59,6 +78,15 @@ await Promise.all([
       fresh({ '01': '' }, ''); paste('<h1>Low Water</h1><p>It <i>was</i> out.</p>', 'Low Water\nIt was out.'); const s = M.section(v.state, 0); out.push([s.title, all()['01']]);
       for (const at of ['end', 'all']) { fresh({ '01': 'Was here.' }, 'Old Name'); const n = M.section(v.state, 0); v.dispatch({ selection: at === 'end' ? { anchor: n.head } : { anchor: n.name, head: n.head } }); paste('<h2>The Lamp</h2><p>She had <i>not</i> been asked.</p>', 'The Lamp\nShe had not been asked.'); out.push([M.section(v.state, 0).title, all()['01']]); } return out; }, WORD);
     equal(got, ['Here[^1].\n\nNext.She had *not*[^2].\n\n[^1]: Mine.\n[^2]: Never.', true, 'Here[^1].\n\nNext. *Plain*\nline.\n\n[^1]: Mine.', true, ['Low Water', 'It *was* out.'], ['Old Name', '## The Lamp\n\nShe had *not* been asked.\n\nWas here.'], ['The Lamp', 'She had *not* been asked.\n\nWas here.']], 'in the text');
+  }),
+  t.runner.check('a heading, a quotation or a list pasted into a paragraph stands on lines of its own, and one undo takes it back', async () => {
+    const p2 = await t.page({ body: '<div id="d" style="width:700px;height:600px;overflow:auto"></div>' }), got = await p2.evaluate(async () => {
+      const M = await import('/ui/studio/text.js'), E = await import('/ui/studio/editor.js'), K = await import('/ui/vendor/codemirror/commands.js'), out = [];
+      for (const [at, html] of [[10, '<h2>Low</h2><p>It <i>was</i>.</p>'], [4, '<blockquote>Said.</blockquote>'], [4, '<ul><li>oil</li><li>wick</li></ul>'], [0, '<h2>Low</h2><p>On</p>'], [4, '<p>a <i>b</i></p>']]) {
+        const { view: v } = E.makeEditor({ parent: document.getElementById('d'), doc: M.join([{ kind: 'chapter', n: 1, title: 'C' }], { '01': 'Was  here.' }) }), body = () => M.bodyOf(v.state, M.section(v.state, 0)); v.dispatch({ selection: { anchor: M.section(v.state, 0).body + at } });
+        const c = new DataTransfer(); c.setData('text/html', html); c.setData('text/plain', 'x'); v.contentDOM.dispatchEvent(new ClipboardEvent('paste', { clipboardData: c, bubbles: true, cancelable: true })); out.push(body()); K.undo(v); if (body() !== 'Was  here.') out.push('not undone'); v.destroy();
+      } return out; });
+    equal(got, ['Was  here.\n\n## Low\n\nIt *was*.', 'Was \n\n> Said.\n\n here.', 'Was \n\n- oil\n- wick\n\n here.', '## Low\n\nOnWas  here.', 'Was a *b* here.'], 'in the text');
   }),
   t.runner.check('a whole book out of Word is there at once', async () => {
     const ms = await p.evaluate(() => { const one = '<p class=MsoNormal><span lang=EN-US>' + 'The light went round and <i>nobody</i> counted it that night. '.repeat(12) + '<o:p></o:p></span></p>', html = one.repeat(1000); fresh({ '01': '' }); v.dispatch({ selection: { anchor: v.state.doc.length } }); const from = performance.now(); paste(html, 'x\ny'); const n = all()['01'].split('\n\n').length; if (n !== 1000) throw new Error(n + ' paragraphs'); return performance.now() - from; }); if (ms > 4000) throw new Error(`${Math.round(ms)} ms for 130,000 words`);
