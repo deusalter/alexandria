@@ -1,5 +1,5 @@
 /* Which of your days a link means, asked of the archive's files: dayAt() in ui/js/mind/daybook.js asks the same of what the
-   app has read. [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] and [her day](../Daily/2026-12-22.md) all lead to the day itself. */
+   app has read. [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] and [that day](../Daily/2026-12-22.md) all lead to the day itself. */
 import fsp from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { parseMarkdown } from './markdown.mjs';
