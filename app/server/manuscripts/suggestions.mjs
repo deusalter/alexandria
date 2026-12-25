@@ -39,6 +39,8 @@ export async function settleSuggestions(archiveDir, id, states) {
   await exists(archiveDir, id); if (!states || typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s))) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
   return change(archiveDir, id, (list) => { const now = new Date().toISOString(); let settled = 0; for (const s of list) if (Object.hasOwn(states, s.id)) { s.state = states[s.id]; if (s.state === 'open') delete s.settled; else s.settled = now; settled++; } return { settled }; });
 }
+/** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
+export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }
 
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');

@@ -34,7 +34,7 @@ export const formFor = (nonce) => [
 @@${nonce} end`,
 ].join('\n\n');
 
-const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^\n]*\n([\s\S]*)\n```$/.exec(t.trim()); return m ? m[1] : t; };
+const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^\n]*\n([\s\S]*)\n```$/.exec(t.trim()); return m && !/^```/m.test(m[1]) ? m[1] : t; };
 
 /** The answer in its pieces. One that broke off loses its last piece: half a change is never made. */
 export function readAnswer(raw, nonce) {
@@ -53,12 +53,13 @@ export function readAnswer(raw, nonce) {
     else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
     else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
-    else if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
+    if (['page', 'gone', 'say'].includes(kind)) now = null;
+    if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
     else if (kind === 'say') out.say = text.trim().slice(0, 1200);
   }
   out.changes = out.changes.filter((c) => c.ref && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && c.instead.length <= LONGEST_CHANGE).slice(0, MOST_CHANGES);
-  out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
+  out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
 }
 
 // ---- where it stands ----
@@ -66,36 +67,39 @@ const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|[
 /** What a change may not touch in a note: its properties, and what is hidden in it. */
 export const guardedNote = (text) => { const out = []; const top = /^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text); if (top) out.push([0, top[0].length]); for (const m of text.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) out.push([m.index, m.index + m[0].length]); return out; };
 
+const MADE_UP = /\[\^|\[[^\]\n]*@/;
 /**
  * One change as it is kept: only what is different, with what stands around it, so that it is found again in either
  * direction. Or { problem }: 'lost' (its words are not there), 'twice', 'held' (words that are not the writer's own, or hidden).
  */
 export function changeIn(text, { words, instead }, { note = false } = {}) {
   instead = plain(instead); if (hidden(instead) !== hidden(words)) return { problem: 'held' };       // nothing is hidden in the text by an agent
+  if (!note && !words.trim() && MADE_UP.test(instead)) return { problem: 'held' };
   if (!words.trim()) return has(text) ? { problem: 'lost' } : has(instead) ? { before: '', words: text, after: '', at: 0, instead: instead.trim() + '\n' } : { problem: 'same' };
   const mine = plain(words).trim(), all = flat(text), i = all.indexOf(flat(mine)); if (i < 0) return { problem: 'lost' }; if (all.indexOf(flat(mine), i + 1) >= 0) return { problem: 'twice' };
   let a = i, b = i + mine.length, put = instead.trim(); const there = text.slice(a, b);
   if (/[‘’“”]/.test(text) && !/['"]/.test(there)) put = curled(put);
-  if (!put) { if ((a === 0 || text[a - 1] === '\n') && text.slice(b, b + 2) === '\n\n') b += 2; else if (text.slice(a - 2, a) === '\n\n' && !text.slice(b).trim()) a -= 2; }   // whole paragraphs leave no hole
+  const kept = note ? guardedNote(text) : guarded(text), free = (from, to) => !kept.some(([x, y]) => from < y && to > x);
+  if (!put) { if ((a === 0 || text[a - 1] === '\n') && text.slice(b, b + 2) === '\n\n') b += 2; else if (text.slice(a - 2, a) === '\n\n' && !text.slice(b).trim() && free(a - 2, a)) a -= 2; }   // whole paragraphs leave no hole
   const list = runs(text.slice(a, b), put); if (!list.length || flat(there) === flat(put)) return { problem: 'same' };
-  const kept = note ? guardedNote(text) : guarded(text);
   if (list.some((r) => kept.some(([x, y]) => (r.from === r.to ? a + r.from > x && a + r.from < y : a + r.from < y && a + r.to > x)))) return { problem: 'held' };
-  if (!note && list.some((r) => /\[\^|\[[^\]\n]*@/.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
+  if (!note && list.some((r) => MADE_UP.test(r.insert))) return { problem: 'held' };      // no source and no footnote is made up
   const x = list[0].from, y = list.at(-1).to; put = reworded(text.slice(a + x, a + y), list.map((r) => ({ ...r, from: r.from - x, to: r.to - x }))); b = a + y; a += x;
-  if (!has(text.slice(a, b)) || !has(put)) {      // words of its own on both sides, or there would be nothing to know it by
+  if (!has(text.slice(a, b)) || !has(put)) {      // with a word beside it there is more to know it by; but never one of another paragraph, nor of what is hidden or somebody else's
     let p = a, q = b; while (p > 0 && !has(text[p - 1])) p--; while (p > 0 && has(text[p - 1])) p--; while (q < text.length && !has(text[q])) q++; while (q < text.length && has(text[q])) q++;
-    const back = text.slice(p, a), on = text.slice(b, q);       // of the paragraph it stands in, where that has one
-    if (has(back) && !(back.includes('\n') && has(on) && !on.includes('\n'))) { put = back + put; a = p; } else { put += on; b = q; }
+    const near = (from, to) => has(text.slice(from, to)) && !text.slice(from, to).includes('\n') && free(from, to); if (near(p, a)) { put = text.slice(p, a) + put; a = p; } else if (near(b, q)) { put += text.slice(b, q); b = q; }
   }
   return { ...anchor(text, a, b), instead: put };
 }
 
-const paragraphs = (text) => { const out = []; let at = 0; for (const t of text.split(/(\n\s*\n)/)) { if (t.trim()) out.push({ from: at, to: at + t.length, text: t }); at += t.length; } return out; };
+const paragraphs = (text) => { const out = []; let at = 0; for (const t of text.split(/(\n\s*\n)/)) { if (t.trim()) out.push({ from: at, to: at + t.trimEnd().length, text: t.trimEnd() }); at += t.length; } return out; };
 /** The paragraphs a change touches. */
-const around = (text, c) => { const l = paragraphs(text).filter((p) => p.from <= c.at + c.words.length && p.to >= c.at); return l.length ? { from: l[0].from, to: l.at(-1).to } : { from: 0, to: text.length }; };
+const around = (text, c) => { const start = c.at + /^\s*/.exec(c.words)[0].length, end = Math.max(start, c.at + c.words.trimEnd().length), all = paragraphs(text), l = all.filter((p) => p.from <= end && p.to >= start), last = all.findLast((p) => p.from <= start) || all[0]; return l.length ? { from: l[0].from, to: l.at(-1).to } : last || { from: 0, to: text.length }; };
 /** Whether a change stands in the paragraphs of these words (where they were pointed at). */
 export function besideWords(text, part, asked) { const at = locate(text, part), c = changeIn(text, asked); if (at < 0 || c.problem) return true; const p = around(text, { at, words: part.words }); return c.at <= p.to && c.at + c.words.length >= p.from; }
 const once = (text, part) => { const i = text.indexOf(part); return i >= 0 && text.indexOf(part, i + 1) < 0 ? i : -1; };
+/** Where these paragraphs stand whole, with nothing written on to either end of them. */
+const whole = (text, part) => { const i = once(text, part), l = paragraphs(text); return i >= 0 && l.some((p) => p.from === i) && l.some((p) => p.to === i + part.length) ? i : -1; };
 
 /**
  * A change asked of the text as the agent read it (was), in the text as it stands (now). { made } when nobody has
@@ -106,9 +110,9 @@ export function against(was, now, asked, kind) {
   if (was === null || was === now) { const c = changeIn(now, asked, kind); return c.problem ? c : { made: c }; }
   const then = changeIn(was, asked, kind);
   if (then.problem) { const c = then.problem === 'lost' ? changeIn(now, asked, kind) : then; return c.problem ? c : { made: c }; }    // it may have read what you wrote a moment ago
-  const p = around(was, then), stood = was.slice(p.from, p.to), i = once(now, stood);
-  if (i >= 0) { const at = i + then.at - p.from; return { made: { ...anchor(now, at, at + then.words.length), instead: then.instead } }; }
-  const still = changeIn(now, asked, kind); if (!still.problem) return { waits: still };       // you wrote beside it: only its own words are proposed
+  const p = around(was, then), stood = was.slice(p.from, p.to), i = whole(now, stood), at = i + then.at - p.from, still = changeIn(now, asked, kind);
+  if (i >= 0 && now.startsWith(then.words, at)) return { made: { ...anchor(now, at, at + then.words.length), instead: then.instead } }; if (i >= 0 && !still.problem) return { made: still };
+  if (!still.problem) return { waits: still };       // you wrote beside it: only its own words are proposed
   const P = paragraphs(was), N = paragraphs(now), nth = (l, from, step) => { for (let k = from; k >= 0 && k < l.length; k += step) { const j = N.findIndex((q) => q.text === l[k].text); if (j >= 0) return j; } return step < 0 ? -1 : N.length; };
   const lo = nth(P, P.findIndex((q) => q.from >= p.from) - 1, -1), hi = nth(P, P.findLastIndex((q) => q.to <= p.to) + 1, 1);
   const wished = was.slice(p.from, then.at) + then.instead + was.slice(then.at + then.words.length, p.to);
@@ -120,8 +124,26 @@ export function against(was, now, asked, kind) {
 const swap = (text, c, from, to) => { const i = placeOf(text, c, from); return i < 0 ? null : text.slice(0, i) + to + text.slice(i + from.length); };
 /** All that can be done, in whatever order it can: one change may stand in what is known of its neighbour. -> { text, done: [ids] } */
 function each(text, list, one) { const done = []; let left = list; for (let more = true; more && left.length;) { more = false; left = left.filter((c) => { const next = one(text, c); if (next === null) return true; text = next; done.push(c.id); more = true; return false; }); } return { text, done }; }
-export const putIn = (text, list) => each(text, list, (t, c) => (has(c.words) ? swap(t, c, c.words, c.instead) : has(t) ? null : c.instead));
-export const takeOut = (text, list) => each(text, [...list].reverse(), (t, c) => (has(c.words) ? swap(t, c, c.instead, c.words) : t.trim() === c.instead.trim() ? c.words : swap(t, c, c.instead.trim(), '')));
+const filled = (c) => !c.before && !c.after && !has(c.words);       // it was the first there was
+export const putIn = (text, list) => each(text, list, (t, c) => (!filled(c) ? swap(t, c, c.words, c.instead) : has(t) ? null : c.instead));
+export const takeOut = (text, list) => each(text, [...list].reverse(), (t, c) => (!filled(c) ? swap(t, c, c.instead, c.words) : t.trim() === c.instead.trim() ? c.words : swap(t, c, c.instead.trim(), '')));
+/**
+ * Puts in, or takes out, `ids` of all the changes in one text, each with its state; and since any of them may stand beside
+ * another, says of every one what stands beside it afterwards. -> { text, done: [ids], beside: Map(id -> { before, after, at }) }
+ */
+export function turned(text, all, ids, back) {
+  const it = all.map((c) => ({ c, now: c.state === 'made' ? c.instead : c.words, at: -1, left: ids.includes(c.id) })), done = []; if (back) it.reverse();
+  const find = (x) => { if (!filled(x.c)) x.at = placeOf(text, x.c, x.now); else if (x.c.state !== 'made' ? !has(text) : text.trim() === x.c.instead.trim()) Object.assign(x, { at: 0, now: text }); else if (x.c.state === 'made') { x.now = x.c.instead.trim(); x.at = placeOf(text, x.c, x.now); } };
+  for (let more = true; more;) {
+    more = false; for (const x of it) if (x.at < 0) find(x);
+    for (const x of it) if (x.left && x.at >= 0) {
+      const to = !back ? x.c.instead : filled(x.c) && x.now !== text ? '' : x.c.words, end = x.at + x.now.length, by = to.length - x.now.length; text = text.slice(0, x.at) + to + text.slice(end);
+      for (const y of it) if (y !== x && y.at >= 0) { if (y.at >= end && !(y.at === x.at && !y.now && y.c.at < x.c.at)) y.at += by; else if (y.at + y.now.length > x.at) y.at = -1; }
+      Object.assign(x, { now: to, left: false, c: { ...x.c, state: back ? 'back' : 'made' } }); done.push(x.c.id); more = true;
+    }
+  }
+  return { text, done, beside: new Map(it.filter((x) => x.at >= 0 && !filled(x.c)).map((x) => { const { before, after, at } = anchor(text, x.at, x.at + x.now.length); return [x.c.id, { before, after, at }]; })) };
+}
 /** Whether these words (its own, or those it took the place of) stand there with exactly what stood on both sides of them. */
 export const standsAs = (text, c, words) => known(c).some((k) => { const l = k.before.slice(-24), r = k.after.slice(0, 24), i = once(text, l + words + r); return i >= 0 && (l.length === 24 || i === 0) && (r.length === 24 || i + l.length + words.length + r.length === text.length); });
 
