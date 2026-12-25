@@ -79,6 +79,13 @@ export function arrival(page, S, { open, again, goOn }) {
       if (page.isConnected && shown < 0) notes();
     })
     .catch(e => console.error(e)); // what came is said below all the same
+  // What has just come has its place a moment later, when the archive was read again: then its name leads there.
+  S.known?.then(() => {
+    for (const n of main.querySelectorAll('[data-ref]')) {
+      const href = hrefFor(n.dataset.ref);
+      if (href) n.replaceWith(h('a', { href }, n.textContent));
+    }
+  });
   const watch = new ResizeObserver(() => {
     if (!page.isConnected) return watch.disconnect();
     if (!got || shown >= 0 || size === [main.clientWidth, main.clientHeight].join()) return;
@@ -140,7 +147,7 @@ function listsOf(R) {
   /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
   const closed = x => {
     const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
-    return href ? h('a', { href }, x.path) : from(x);
+    return href ? h('a', { href }, x.path) : h('span', { 'data-ref': x.ref }, x.path);
   };
   const kept = x => {
     const href = /^templates\//.test(x.kept || '') ? toTemplate(x.kept.slice('templates/'.length)) : isNote(x.kept || '') ? toNote(x.kept) : toChapter(x.kept);

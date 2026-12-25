@@ -155,7 +155,7 @@ function arrived(at, report) {
   at.report = report;
   forget();
   emit('archive:changed', { changes: [] });
-  refresh().catch(e => console.error(e));
+  at.known = refresh().catch(e => console.error(e));
   again();
 }
 /** A copy goes on while the page is away: it is shown again, and says true when there was one. */

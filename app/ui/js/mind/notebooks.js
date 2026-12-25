@@ -148,9 +148,11 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
     map.set(b.path, value);
     S.touched = true;
   }
-  function send(b, to) {
+  function send(b, to, key = null) {
     if (to === b.to) return;
     set(S.to, b, to, 'notes');
+    Object.assign(shelf.style, { top: shelf.offsetTop + 'px', height: shelf.offsetHeight + 'px' });
+    Object.assign(S, { key, was: shelf });
     announce(`${b.title}: ${to === 'exclude' ? 'left out' : TO[to]}.`);
     redraw();
   }
@@ -225,7 +227,7 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
       key = document.activeElement?.dataset?.key;
     every.setAttribute('aria-checked', String(read === 0 ? false : read === come.length ? true : 'mixed'));
     const may = asks(b) && h('button', { type: 'button', class: 'nb-may', role: 'checkbox', 'data-key': 'may', 'aria-checked': String(mayRead(b.path)), 'aria-label': `Agents may read ${b.title}`, onclick: () => let_(b, !mayRead(b.path)) }, 'Agents may read', h('i', { class: 'md-box', 'aria-hidden': 'true' }));
-    const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k) }))) }, TO[b.to], arrow());
+    const to = !b.never && h('button', { type: 'button', class: 'nb-to', 'data-key': 'to', 'aria-label': `${b.title} goes to ${TO[b.to]}`, onclick: e => openMenu(e.currentTarget, Object.entries(TO).map(([k, label]) => ({ label, on: k === b.to, act: () => send(b, k, 'to') }))) }, TO[b.to], arrow());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, saidOf(b)), b.never ? null : h('div', { class: 'nb-does' }, to, may, b.inside ? h('button', { type: 'button', class: 'word', 'data-key': 'in', onclick: () => ctx.open(b.id) }, 'Look inside') : null)),
       inside(b),
@@ -237,6 +239,19 @@ export function notebooks(page, app, S, { redraw, copy, close, open }) {
   const shelved = shelve(page, shelf, app, ctx, held, 'What is in it', b => [TO[b.to], saidOf(b), asks(b) && mayRead(b.path) ? 'agents may read it' : ''].filter(Boolean).join(', '));
   const watch = new MutationObserver(marks);
   watch.observe(shelf, { childList: true, subtree: true });
+  // The shelf as it stood lies over the new one until that is drawn, so that nothing goes dark in between.
+  if (S.was) {
+    const was = S.was;
+    S.was = null;
+    was.inert = true;
+    was.classList.add('nb-was');
+    was.removeAttribute('role');
+    for (const x of was.querySelectorAll('[id]')) x.removeAttribute('id');
+    page.append(was);
+    const gone = new MutationObserver(() => shelf.querySelector('[role=option]') && (gone.disconnect(), was.remove()));
+    gone.observe(shelf, { childList: true, subtree: true });
+    setTimeout(() => was.remove(), 400);
+  }
   marks();
   app.onKey([' ', 'Delete'], () => leave(inHand()));
   const key = S.key;
@@ -269,5 +284,5 @@ const saidOf = b =>
 /** What lies open: the notes written last, as they begin. Of what stays behind, what it is. */
 function inside(b) {
   const list = b.never ? [...b.names.slice(0, MOST).map(x => ({ title: x.path, begins: x.why, said: true })), ...(b.names.length > MOST ? [{ begins: `and ${num(b.names.length - MOST)} more`, said: true }] : [])] : [...b.odd.map(x => ({ title: x.name, begins: x.kind === 'non-utf8' ? 'Its letters cannot be read' : x.kind === 'templater' ? 'Templater’s commands stay as they are' : 'Only Obsidian can show it', said: true })), ...b.latest];
-  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, x.title ? h('b', { class: 'mk-you' }, x.title) : null, x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
+  return h('div', { class: 'nb-last scroller', tabindex: list.length > 3 ? '0' : null, role: 'group', 'aria-label': `In ${b.title}` }, list.map(x => h('p', null, x.title ? [h('b', { class: 'mk-you' }, x.title), ' '] : null, x.begins ? h('span', { class: x.said ? null : 'mk-you' }, x.said ? x.begins : beginning(x.begins, Math.max(24, 62 - x.title.length))) : null)));
 }

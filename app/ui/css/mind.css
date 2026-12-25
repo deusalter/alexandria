@@ -1036,6 +1036,7 @@ html[data-theme=habitus] .gloss > .gx-other.mk-agent[data-agent] { border-inline
 .shelf[data-mode=case]:not(.cells) .nb-slip b:not(:last-child) { display: none; } /* several rows: there is room for one line */
 .nb-slip.under { bottom: auto; flex-direction: row; gap: var(--s-2); padding: calc(5 * var(--u)) 0 0; white-space: nowrap; } .nb-slip.under .nb-dots { margin: 0; } .nb-slip.under.left { translate: 0 0; } .nb-slip.under.end { inset: auto 0 calc(40 * var(--u)) auto; translate: 0 0; padding: 0; }
 html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there */
+.page.nb > .nb-was { position: absolute; left: 0; right: 0; margin: 0; pointer-events: none; }
 .nb .shelf.cells { display: flex; flex-direction: column; } .nb .cells > .st-stage { flex: none; margin-block: auto; }
 .page:is(.nb, .ar) .mk-you { color: var(--ground-ink); } /* on the bare ground, not on a leaf */
 .nb-edge { display: none; } .face > .nb-edge { display: block; position: absolute; left: 100%; top: calc(4 * var(--u)); bottom: 0; width: calc(var(--sheets) * var(--u)); background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ground-ink) 38%, transparent) 0 1px, transparent 1px calc(2.5 * var(--u))); pointer-events: none; }

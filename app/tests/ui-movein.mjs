@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -59,6 +59,13 @@ try {
   const all = () => page.locator('.nb-all').innerText();
   const strip = () => page.locator('.nb-hand').innerText();
   const names = () => page.locator('.nb [role=option]').evaluateAll(list => list.map(x => x.getAttribute('aria-label').split(',')[0]));
+  /** What stands on the shelf, from left to right, once it is drawn. */
+  const stands = async (want, what) => {
+    let now = '';
+    await waitForCondition(async () => (now = (await names()).join()) === want, what).catch(() => {
+      throw new Error(`${what}: ${now}`);
+    });
+  };
   const take = async name => {
     await page.locator(`.nb [role=option][aria-label^="${name}"]`).click();
     await page.locator('.nb-hand h2', { hasText: name }).waitFor();
@@ -81,7 +88,7 @@ try {
 
   await runner.check('each folder stands on the shelf under the place it goes to, with its years, and lies open below', async () => {
     await start();
-    must((await names()).join() === 'Loose notes,Tides,Work,Days,The rest', 'on the shelf: ' + (await names()));
+    await stands('Loose notes,Tides,Work,Days,The rest', 'on the shelf');
     must((await page.locator('.nb .m-name').allInnerTexts()).join() === 'Notes,Your days,Stays behind', 'the names under it: ' + (await page.locator('.nb .m-name').allInnerTexts()));
     must(/^8 notes · 2 other files/.test(await all()), 'every note is counted once: ' + (await all()));
     await take('Tides');
@@ -98,11 +105,11 @@ try {
     await page.focus('.nb .shelf');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.nb [role=option][aria-label^="Charts"]');
-    must((await names()).join() === 'Loose notes,Charts', 'inside it: ' + (await names()));
+    await stands('Loose notes,Charts', 'inside it');
     must(/^8 notes/.test(await all()), 'what comes is counted from here only: ' + (await all()));
     await page.keyboard.press('Escape');
     await page.waitForSelector('.nb [role=option][aria-label^="Tides"]');
-    must((await names()).length === 5, 'it does not come back');
+    await stands('Loose notes,Tides,Work,Days,The rest', 'it does not come back');
   });
 
   await runner.check('an empty folder is said to have nothing in it', async () => {
@@ -118,13 +125,13 @@ try {
 
   await runner.check('what you leave out stays on the shelf in outline, and Space takes it along again', async () => {
     await send('Work', 'Leave out');
-    must((await names()).join() === 'Loose notes,Tides,Days,Work,The rest', 'where it stands: ' + (await names()));
+    await stands('Loose notes,Tides,Days,Work,The rest', 'where it stands');
     must(await page.locator('.nb [role=option][aria-label^="Work"]').evaluate(x => x.classList.contains('offered')), 'it looks as if it came');
     must(/^7 notes/.test(await all()), 'still counted: ' + (await all()));
     must((await page.locator('.nb-hand [data-key=may]').count()) === 0, 'it asks about what stays behind');
     await page.focus('.nb .shelf');
     await page.keyboard.press('Space');
-    must((await names()).join() === 'Loose notes,Tides,Work,Days,The rest', 'it does not come back: ' + (await names()));
+    await stands('Loose notes,Tides,Work,Days,The rest', 'it does not come back');
     await page.keyboard.press('Delete');
     must(/^7 notes/.test(await all()), 'Delete does not leave it out');
     await take('The rest');
@@ -135,9 +142,9 @@ try {
 
   await runner.check('what lies loose is sent somewhere alone: the folders beside it stay where they were', async () => {
     await send('Loose notes', 'Leave out');
-    must((await names()).join() === 'Tides,Days,Loose notes,Work,The rest', 'where they stand: ' + (await names()));
+    await stands('Tides,Days,Loose notes,Work,The rest', 'where they stand');
     await send('Loose notes', 'Notes');
-    must((await names()).join() === 'Loose notes,Tides,Days,Work,The rest', 'and back: ' + (await names()));
+    await stands('Loose notes,Tides,Days,Work,The rest', 'and back');
   });
 
   await runner.check('agents may read a folder only when you say so, one by one or all, and it shows on the shelf', async () => {
@@ -167,7 +174,7 @@ try {
     await page.waitForSelector('.ar-lead');
     must((await page.innerText('.ar h1')) === path.basename(vault), 'whose notes they are is not said');
     const said = await page.innerText('.ar-foot');
-    must(/5 notes · 2 days · 1 other file/.test(said) && /1 link leads nowhere/.test(said), said);
+    must(/4 notes · 2 days · 1 other file/.test(said) && /1 link leads nowhere/.test(said), said);
     const shown = await page.innerText('.ar-main');
     must(/Neap tide/.test(await page.innerText('.ar-lead h2')) && /High water\. See Neap tide and Nowhere\./.test(shown), 'the note the others lead to is not there: ' + shown);
     must(/2\s+Monday\s+March 2026\s+Sun\./.test(shown) && !/kind:|---/.test(shown), 'the days are not there, or not as you wrote them: ' + shown);
@@ -187,7 +194,7 @@ try {
   });
 
   await runner.check('a note on the page opens, and Back leads to the page again', async () => {
-    await page.click('.ar-from a');
+    await page.click('.ar-from a >> text=Spring tide');
     await page.waitForSelector('.nt-leaf >> text=High water');
     await page.goBack();
     await page.waitForSelector('.ar-lead');
@@ -201,7 +208,7 @@ try {
     await at('human-memory/movein');
     await page.reload();
     await start();
-    must(/1 new or changed/.test(await all()), 'it does not say what is new: ' + (await all()));
+    must(/3 new or changed/.test(await all()), 'it does not say what is not here yet, the folder you left out with it: ' + (await all()));
     await page.click('.lib-do .nb-may');
     await send('Work', 'Leave out');
     await page.click('text=Copy them in');
@@ -213,6 +220,39 @@ try {
     must(named.join('|') === 'Barometer.md|Tides/Slack water.md|Tides/Spring tide.md', 'other notes are named: ' + named.join('|'));
     await page.click('.ar-list a >> text=Spring tide');
     await page.waitForSelector('.nt-leaf >> text=High water');
+  });
+
+  await runner.check('a chapter that has just come to a manuscript you keep private is named, and its name leads to it', async () => {
+    const move = async agents => {
+      await at('human-memory/movein');
+      await page.reload();
+      await start();
+      const every = page.locator('.lib-do .nb-may');
+      for (let i = 0; i < 2 && (await every.getAttribute('aria-checked')) !== String(agents); i++) await every.click();
+      await send('Novel', 'Studio');
+      await page.click('text=Copy them in');
+      await page.waitForSelector('.ar-lead');
+    };
+    fs.mkdirSync(path.join(vault, 'Novel'));
+    fs.writeFileSync(path.join(vault, 'Novel', '01 The mole.md'), '# The mole\n\nNobody stood on it.\n');
+    await move(false);
+    fs.writeFileSync(path.join(vault, 'Novel', '02 The lamp.md'), '# The lamp\n\nIt was lit at noon.\n');
+    let slow = 0;
+    await page.route('**/api/corpus.json*', async r => {
+      await new Promise(go => setTimeout(go, slow));
+      await r.continue();
+    });
+    slow = 700;
+    await move(true);
+    await page.locator('.ar-look button', { hasText: 'stay private' }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.ar-list a >> text=02 The lamp', { timeout: 9000 }).catch(async () => {
+      throw new Error('its name leads nowhere: ' + (await page.innerText('.ar')));
+    });
+    must(await page.evaluate(() => document.activeElement.matches('.ar-look button')), 'the focus is lost');
+    await page.click('.ar-list a >> text=02 The lamp');
+    await page.waitForSelector('text=It was lit at noon');
+    await page.unroute('**/api/corpus.json*');
   });
 
   await runner.check('a copy that is under way is shown again after a reload, and Stop stops it', async () => {

@@ -1,4 +1,5 @@
 /* What somebody sees of a vault before it is copied: how old each folder is, and what was written in it last. */
+import { copyOfNote } from '../sync/pages.mjs';
 import { ANY_DATE_IN_NAME_RE, isValidIsoDate, mtimeToIsoDate } from './obsidian-scan.mjs';
 
 const LATEST = 4;
@@ -20,11 +21,13 @@ export function agesOf(files) {
   let since = null;
   let until = null;
   const notes = [];
+  const names = files.map((f) => f.name);
   for (const file of files) {
     const { first, last } = daysOf(file);
     if (first && (!since || first < since)) since = first;
     if (last && (!until || last > until)) until = last;
-    if (file.isNote && !file.name.toLowerCase().endsWith('.excalidraw.md')) notes.push({ title: file.title, at: last || '', begins: file.opening || '', ms: file.mtimeMs });
+    // A second copy that a sync program made is not listed as a note of yours, here or anywhere.
+    if (file.isNote && !file.name.toLowerCase().endsWith('.excalidraw.md') && !copyOfNote(file.name, names)) notes.push({ title: file.title, at: last || '', begins: file.opening || '', ms: file.mtimeMs });
   }
   notes.sort((a, b) => b.at.localeCompare(a.at) || b.ms - a.ms);
   return { since, until, latest: notes.slice(0, LATEST).map(({ title, at, begins }) => ({ title, at, begins })) };
