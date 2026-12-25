@@ -210,9 +210,10 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   el.append(name); { const css = getComputedStyle(name); faces.push(css.fontStyle + ' 17px ' + css.fontFamily); } name.remove();
   Promise.all(faces.map(f => document.fonts.load(f))).catch(() => {}).then(() => {
     if (!el.isConnected) return;
-    draw(true); requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
+    if (width() > 0) draw(true); // not shown by now: it is drawn when there is room for it again
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('live')));
     let wait = 0;
-    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && sizeNow() !== size) draw(false, true); }, 90); });
+    const measure = new ResizeObserver(() => { if (!el.isConnected) { measure.disconnect(); return; } clearTimeout(wait); wait = setTimeout(() => { if (el.isConnected && width() > 0 && sizeNow() !== size) draw(!p, true); }, 90); });
     measure.observe(el);
   });
 }
