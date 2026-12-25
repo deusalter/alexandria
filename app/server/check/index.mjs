@@ -299,8 +299,8 @@ async function act(a, item, made) {
   if (!(await stillStands(a.dir, item))) return null;
   if (item.fix.kind === 'book') return item.fix.whole ? putBookBack(a, item, made) : makeWhole(a, item, made);
   if (item.fix.kind === 'restore') {
-    const { loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
-    const buf = item.fix.backup ? await readFromBackup(item.fix.backup, item.file) : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null))?.buf;
+    const { isThereAgain, loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
+    const { buf, meta } = item.fix.backup ? { buf: await readFromBackup(item.fix.backup, item.file) } : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null)) || {};
     if (!buf) return null; // that day or that backup has since been let go: the next reading offers another
     return inItsTurn(a.dir, item.file, async () => {
       let next = buf;
@@ -313,6 +313,7 @@ async function act(a, item, made) {
           if (err.statusCode === 409) return null;
           throw err;
         }
+        await isThereAgain(a.dir, item.file, meta?.at);
         return { item, from, put: sha(next) };
       }
       if (item.fix.mend) {
