@@ -71,20 +71,21 @@ function track(pen, r) {
   const lean = (r() - .5) * .4; for (const [a, l] of [[-.62, 44], [0, 58], [.62, 44]]) { const b = -Math.PI / 2 + a + lean, w = (t) => 5.6 * (.62 + .38 * abs(cos(t * Math.PI * 1.5))) * sqrt(max(0, 1 - max(0, (t - .72) / .28) ** 2)), at = (t, s) => { const p = 5 + l * t; return [cos(b) * p - sin(b) * s, 22 + sin(b) * p + cos(b) * s]; }; pen.body([...along(16, (t) => at(t, -w(t))), ...along(16, (t) => at(1 - t, w(1 - t)))], 2); pen.line(along(8, (t) => at(.12 + t * .66, w(.1 + t * .6) * .45)), (t) => 2.4 * sin(t * Math.PI) + .3); pen.ink([at(.98, -1.6), at(1.2, 0), at(.98, 1.6)]); }
   pen.body(ring(0, 24, 9, 8, 0, 24), 2); pen.stipple(60, dark(8, 0, 24));
 }
-/** A nest: an egg for each note a folder held, as far as they are known. */
+/** A nest: an egg for each note that lay in the folder itself, up to eight. When there is none, nothing is said about what folders in it hold: it is covered. */
 function nest(pen, r, holds) {
   const n = clamp(holds, 0, 8), from = r() * TAU, spots = n < 2 ? [[0, 0]] : Array.from({ length: n }, (_, i) => (n > 6 && !i ? [0, 0] : polar((i / (n > 6 ? n - 1 : n)) * TAU + from, n < 4 ? 17 : n < 7 ? 22 : 27)));
   for (let i = 0; i < 46; i++) { const a = i / 46 * TAU + r() * .1, q = 41 + 6 * r(); pen.line(along(5, (t) => polar(a + (t - .5) * .55, q + 2 * sin(t * 3))), (t) => 1.8 * sin(t * Math.PI) + .4); }
+  if (!n) for (let i = 0; i < (pen.px < .4 ? 17 : 42); i++) { const a = r() * TAU, o = polar(r() * TAU, 29 * sqrt(r())), l = 15 + 9 * r(); pen.body([polar(a, l, ...o), polar(a + 1.45, 4.6, ...o), polar(a + 3.14, l, ...o), polar(a + 4.6, 4.6, ...o)], 1.3); if (pen.px >= .4) pen.line([polar(a, l * .85, ...o), polar(a + 3.14, l * .9, ...o)], () => 1); }
   if (n) for (const [x, y] of spots) { const turn = r() * 3, a = n < 4 ? 14 : 11; pen.body(ring(x, y, a, a * .74, turn, 28), 1.7); pen.stipple(70, dark(a * .74, x, y)); if (pen.px >= .4) for (let k = 0; k < 5; k++) pen.put('s', pen.path([polar(r() * TAU, a * .4 * r(), x, y)], false) + 'h0'); }
 }
 /** Any other file. */
 function tooth(pen) { const at = (s) => along(16, (t) => [s * 27 * (1 - t) ** .72 + 5 * t * t, 18 - 62 * t]); pen.body([...at(1), ...at(-1).reverse().slice(1)], 2.1); pen.body([...along(12, (t) => [-30 + 60 * t, 17 + 5 * sin(t * Math.PI)]), ...along(20, (t) => [30 - 60 * t, 33 + 7 * abs(sin(t * TAU)) - 6 * sin(t * Math.PI) ** 8])], 1.9); for (let i = -3; i <= 3; i++) pen.line(along(8, (t) => [i * 6 * (1 - t) + 3 * t, 16 - 40 * t]), (t) => 1.3 * (1 - t) + .2); pen.stipple(120, (t) => { const q = t * 613 % 1; return [23 * (1 - q) ** .72 * (t * 89 % 1) ** .4, 18 - 60 * q, .6 * (t * 89 % 1)]; }); }
 
 const OF_FOLDERS = [ammonite, trilobite, fern, scallop, fish, urchin, lily];
-/** Which drawing each folder has: the same one every time while there are no more folders than drawings. */
+/** Which drawing each folder has, the one from which something was thrown away first choosing first: another folder that joins them changes none that is there. */
 export function kinds(folders) {
   const got = new Map(), taken = new Set();
-  for (const f of [...new Set(folders)].sort()) { let k = Math.floor(dice('bed ' + f)() * OF_FOLDERS.length); for (let i = 0; i < OF_FOLDERS.length && taken.has(k); i++) k = (k + 1) % OF_FOLDERS.length; taken.add(k); got.set(f, k); if (taken.size === OF_FOLDERS.length) taken.clear(); }
+  for (const f of new Set(folders)) { let k = Math.floor(dice('bed ' + f)() * OF_FOLDERS.length); for (let i = 0; i < OF_FOLDERS.length && taken.has(k); i++) k = (k + 1) % OF_FOLDERS.length; taken.add(k); got.set(f, k); if (taken.size === OF_FOLDERS.length) taken.clear(); }
   return got;
 }
 /** One of them as the inside of an SVG, high pixels high. what: { id, kind: 'note' | 'folder' | 'template' | 'file', folder: its number from kinds(), holds } */
