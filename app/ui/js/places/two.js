@@ -88,7 +88,7 @@ function one(page, id, chosenId, note) {
       err => {
         if (!page.isConnected || c) return;
         const gone = err.status === 404;
-        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
+        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
       },
     );
   function take(next) {

@@ -44,8 +44,8 @@ const wrong = (page) => page.evaluate(() => {
 /** Groups as an agent may name them: long, without a space, with slashes. A name stands just above its own books, runs into nothing, and has three lines at most. */
 const PLATES = ['proof', 'habitus', 'glossa', 'fairsheet', 'selvedge', 'tacet'];
 const names = (page) => page.evaluate(async () => {
-  const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Poems', 'Everything that is left'];
-  let at = 0; const groups = [1, 1, 1, 2, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
+  const { A } = await import('/ui/js/archive.js'), ids = A.works.map((w) => w.id), said = ['Voyages', '天体観測と海と山と川の本をあつめた棚のなかの本', 'Pre-1900/Post-1900/Undated/Unknown', 'Natural things and weather', 'A name that goes on for four lines or more, though it stands over a single book and no other', 'Weather الطقس والبحر والجبال والأنهار والمدن القديمة كلها في كتاب واحد', 'Natur\u00adwissen\u00adschaft\u00adliche Be\u00adob\u00adach\u00adtungen', 'Everything that is left'];
+  let at = 0; const groups = [1, 1, 1, 2, 1, 1, 1, 99].map((n, i) => ({ name: said[i], ids: ids.slice(at, at += n) })).filter((g) => g.ids.length);
   await window.alexandria.direct([{ agent: 'claude', verb: 'library.group', target: { surface: 'library' }, params: { title: 'By what they look at', groups }, reason: 'Because.' }]);
   for (const end = Date.now() + 8000; !document.querySelector('.st-group') && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -57,6 +57,13 @@ const names = (page) => page.evaluate(async () => {
   }
   return out;
 });
+
+// On a busy machine the browser that is steered loses a turn of the wheel now and then, before the page hears of it: it is turned again.
+const turn = async (page, by) => {
+  const heard = () => page.evaluate(() => { if (window.turns === undefined) { window.turns = 0; addEventListener('wheel', () => { window.turns++; }, { capture: true, passive: true }); } return window.turns; });
+  for (let i = 0, was = await heard(); i < 5; i++) { await page.mouse.wheel(0, by); try { await waitForCondition(async () => await heard() > was, '', 2000); return; } catch { /* once more */ } }
+  throw new Error('the browser never passed the wheel on');
+};
 
 try {
   const themes = process.argv[2] ? process.argv.slice(2) : ['zwischenraum', 'proof', 'habitus', 'engine', 'legenda']; // the other five are in ui-shelves-b.mjs, and Mordant's has a test of its own
@@ -80,12 +87,12 @@ try {
         const top = () => page.locator('.shelf').evaluate((e) => e.scrollTop); let bad = [], was = 0;
         await page.keyboard.press('Home'); await waitForCondition(async () => await top() < 1, 'Home is not the top'); await page.mouse.move(200, 420);
         for (const by of [100, 100, -100]) {
-          let now = was, still = 0; await page.mouse.wheel(0, by);
+          let now = was, still = 0; await turn(page, by);
           await waitForCondition(async () => { const s = await top(); still = s === now ? still + 1 : 0; now = s; bad = (await wrong(page)).filter((x) => !/out of sight/.test(x)); return Math.sign(s - was) === Math.sign(by) && Math.abs(s - was) > 60 && still > 3 && !bad.length; }, '').catch(() => { throw new Error(`the wheel by ${by}, from ${was} to ${now}: ${bad.slice(0, 3).join('; ')}`); });
           was = now;
         }
         // A window of another size, after you have scrolled and chosen a book there: whole rows again, and the book you chose.
-        await page.mouse.wheel(0, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
+        await turn(page, 300); await waitForCondition(async () => await top() > was + 200 && !(await wrong(page)).filter((x) => !/out of sight/.test(x)).length, 'scrolled further');
         const full = page.viewportSize(), chosen = await page.evaluate(() => { const shelf = document.querySelector('.shelf'), S = shelf.getBoundingClientRect(), mid = [...shelf.querySelectorAll('[role=option]')].map((b) => [b, Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().bottom - S.top - S.bottom) / 2)]).sort((a, b) => a[1] - b[1])[0][0]; mid.click(); return mid.id; });
         const windowAt = async (size) => { await page.evaluate(() => { window.before = document.querySelector('.shelf')._rows().p; }); await page.setViewportSize(size); await page.waitForFunction(() => { const r = document.querySelector('.shelf')._rows(); return r && r.p !== window.before; }, null, { timeout: 5000 }); };
         for (const size of [{ ...full, height: full.height - 80 }, { width: full.width - 140, height: full.height - 30 }, full]) {
@@ -99,6 +106,11 @@ try {
         }
       }
       if ((n === 10 || n === 80) && PLATES.includes(theme)) { const said = await names(page); ok(!said.length, 'names of groups: ' + said.slice(0, 5).join('; ')); }
+      if (n === 80 && width === 1280) { // the list of names beside a shelf that scrolls leaves the shelf its room, in the smallest window too
+        await names(page); await page.setViewportSize({ width: 600, height: 480 }); await page.waitForSelector('.lib-index:not([hidden]) button');
+        let list; await waitForCondition(async () => { list = await page.evaluate(() => { const i = document.querySelector('.lib-index').getBoundingClientRect(), s = document.querySelector('.shelf').getBoundingClientRect(); return [i.left, i.width, innerWidth, s.width].map(Math.round); }); return list[2] === 600 && list[1] < 190 && list[0] > 360; }, '').catch(() => { throw new Error('the list of names takes ' + list); });
+        await page.setViewportSize({ width: 1280, height: 800 });
+      }
     })));
     await Promise.all(pages.map(({ page }) => page.close()));
   }
