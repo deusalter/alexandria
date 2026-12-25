@@ -46,6 +46,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
+import { versionsGoAlong } from '../sync/pages.mjs';
 import { movedInApp } from './moved-outside.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -460,6 +461,30 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
   }
 
   return safeResolve(absRoot, relPath);
+}
+
+/**
+ * The other versions of a note that wait beside it go where it went, or nobody would find that they are of it.
+ * Gives `[[from, to]]`. One whose new name is taken, or that another program holds, stays where it is.
+ */
+async function takeVersionsAlong(archiveDir, root, fromPath, toPath) {
+  const [was, is] = [fromPath, toPath].map((p) => path.posix.dirname(p)), base = path.posix.basename(fromPath), went = [];
+  const names = (await fsp.readdir(safeResolve(root, was), { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile()).map((e) => e.name);
+  for (const [name, now] of versionsGoAlong(base, path.posix.basename(toPath), [...names.filter((n) => n !== path.posix.basename(toPath) || was !== is), base])) {
+    const from = path.posix.join(was, name), to = path.posix.join(is, now), src = safeResolve(root, from), dest = safeResolve(root, to);
+    const [one, other] = [await pathStat(src), await pathStat(dest)];
+    if (!one || (other && (other.ino !== one.ino || other.dev !== one.dev))) continue; // the same file: only its letters change
+    markInAppPath(archiveDir, from);
+    markInAppPath(archiveDir, to);
+    try {
+      await moveFileOrDirAtomic(src, dest);
+    } catch {
+      continue;
+    }
+    wentTo(src, dest);
+    went.push([from, to]);
+  }
+  return went;
 }
 
 async function moveFileOrDirAtomic(srcAbs, destAbs) {
@@ -1605,8 +1630,11 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
     wentTo(srcAbs, destAbs);
 
+    const versions = isDir ? [] : await takeVersionsAlong(archiveDir, root, fromPath, toPath);
+
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
+    for (const [from, to] of versions) await updatePrivacyForMove(archiveDir, from, to, false);
 
     const updatedFiles = [];
     const skippedFiles = [];
@@ -1800,6 +1828,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
+      ...versions.flat(),
       ...updatedFiles.map((f) => f.path),
     ]);
 

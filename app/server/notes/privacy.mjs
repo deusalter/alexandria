@@ -521,7 +521,7 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
 
     if (!changed) return;
 
-    // The rule goes with the note; copies a sync program made of it stay behind, and stay private.
+    // The rule goes with the note; copies a sync program made of it that stay behind stay private.
     const from = `note:${fromRel}`.toLowerCase();
     if (!isFolder && doc.items.some((x) => x.ref.toLowerCase() === from)) {
       const folder = path.posix.dirname(fromRel);
