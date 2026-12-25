@@ -1390,6 +1390,9 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     }
   }
 
+  // The way back to the text, "(return)" before the words of a note, is the file's and not the book's.
+  const back = /^\(\s*return\s*\)\s*/i.exec(rawParas[0]?.text || '');
+  if (back) rawParas[0] = cutFront(rawParas[0], back[0].length);
   const cleaned = rawParas.filter((p) => p.text.length > 0);
   if (!cleaned.length) return null;
 

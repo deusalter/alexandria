@@ -49,6 +49,10 @@ try {
     }, [['Of Salt9', 'one.xhtml#a'], ['Of Bread', 'one.xhtml#b']]);
     assert.equal(one.title, 'Of Salt'); assert.equal(two.title, 'Of Bread'); assert.deepEqual(one.footnotes.map((n) => n.paragraphs), [['Written in the winter.']]); assert.deepEqual(two.footnotes, []);
   });
+  await check('the way back to the text, before the words of a note, is left out', async () => {
+    const [one] = await bring({ 'one.xhtml': `<h2>One</h2><p>A word<a id="t1" href="#f1"><sup>1</sup></a> and another<a id="t2" href="#f2"><sup>2</sup></a>. ${LONG}</p><div class="footnotes"><div class="footnote"><a id="f1"></a><b>Footnote 1</b>: <a href="#t1">(return)</a><p>Written in the winter.</p></div><p class="footnote"><a id="f2"></a>2. <a href="#t2">(return)</a> Written later.</p></div>` }, [['One', 'one.xhtml']]);
+    assert.deepEqual(one.footnotes.map((n) => [n.mark, n.paragraphs]), [['1', ['Written in the winter.']], ['2', ['Written later.']]]);
+  });
   await check('one heap of text with empty lines in it is paragraphs, also where they are pushed in with hard spaces', async () => {
     const p = [1, 2, 3].map((n) => `${n} came by. ${LONG}`), sp = '&nbsp;&nbsp;&nbsp;';
     for (const [what, body] of [['empty lines', `<h2>One</h2><div>${p.join('<br/><br/>')}</div>`], ['empty lines and hard spaces', `<h2>One</h2><p>${sp}${p.join(`<br/>&nbsp;<br/>${sp}`)}</p>`], ['hard spaces', `<h2>One</h2><p>${sp}${p.join(`<br/>${sp}`)}</p>`], ['a span around it all', `<h2>One</h2><p class="calibre1"><span class="calibre2">${p.join('<br/><br/>')}</span></p>`], ['straight in the body', `<h2>One</h2>${p.join('<br/><br/>')}`]]) {
