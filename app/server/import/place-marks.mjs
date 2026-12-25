@@ -50,6 +50,8 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
   await eachMark(archiveDir, id, (a) => {
     book ||= wordsOfBook(partsOf(texts)); old ||= before && wordsOfBook(partsOf(before));
     const { waits, was, to, ...mark } = a, at = a.target || a.block, stands = (id, start, quote) => !!book.wordsAt(id)?.startsWith(quote, start);
+    const on = again && to && { ...to, quote: to.quote ?? a.quote }; // where it was before the step back
+    if (on && stands(on.target, on.start, on.quote)) { told.moved++; return { ...put(mark, on), was: placeOf(a, on.quote) }; }
     // Where it is now, as the Reader shows it: at its place, or else at the first of its words in that paragraph.
     const said = waits ? null : old?.wordsAt(at), start = said == null ? -1 : said.startsWith(a.quote, a.start) ? a.start : said.indexOf(a.quote);
     const back = was && { textId: was.textId, target: was.target, start: was.start, end: was.end, quote: was.quote ?? a.quote }, home = back && stands(back.target, back.start, back.quote);
@@ -58,8 +60,7 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
       if (book.wordsAt(at)?.includes(a.quote)) return waits ? { ...mark, ...(was ? { was } : {}) } : null;
       if (waits === 'back' && !again) return null;
     } else if (said.length > SHORT && said === book.wordsAt(at)) return null;
-    const on = waits === 'back' && to && { ...to, quote: to.quote ?? a.quote }; // where it was before the step back
-    const p = on && stands(on.target, on.start, on.quote) ? on : book.find(a.quote, moved?.[at] || at, start < 0 ? null : old.around(at, start, start + a.quote.length));
+    const p = book.find(a.quote, moved?.[at] || at, start < 0 ? null : old.around(at, start, start + a.quote.length), start >= 0 && old.once(a.quote));
     if (p.why) { if (!waits) told.waiting++; return waits === p.why ? null : { ...a, waits: p.why }; }
     if (p.target !== at) told.moved++; if (home && p.target === back.target && p.start === back.start) return put(mark, back);
     if (p.target === at && p.start === a.start && p.quote === a.quote) return waits ? { ...mark, ...(was ? { was } : {}) } : null;
@@ -73,7 +74,7 @@ export async function marksBack(archiveDir, id) {
   const texts = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); let n = 0, book = null;
   await eachMark(archiveDir, id, (a) => {
     if (!a.was || a.was.target === (a.target || a.block)) return null; book ||= wordsOfBook(partsOf(texts)); n++; const { was, waits, ...mark } = a, back = put(mark, { ...was, quote: was.quote ?? a.quote });
-    return book.wordsAt(was.target)?.includes(back.quote) ? back : { ...back, waits: 'back', to: placeOf(a, back.quote) };
+    return { ...back, ...(book.wordsAt(was.target)?.includes(back.quote) ? {} : { waits: 'back' }), to: placeOf(a, back.quote) };
   });
   return n;
 }
