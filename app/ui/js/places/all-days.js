@@ -5,7 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
+import { calledOf, iso, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
@@ -24,7 +24,7 @@ export function named(f) {
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
-    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+    return [calledOf(m) || (day ? longDate(day) : stem), ''];
   }
   if (f.domain === 'manuscript') {
     const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
