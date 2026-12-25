@@ -147,6 +147,8 @@ html[data-theme=fairsheet][data-surface=studio] #main {
   left: 20px;
   right: 20px;
 }
+/* A page in Notes runs down to the neatline and ends softly there, but not while you write in it. */
+html[data-theme=fairsheet] .nts > .nt-leaf > .scroller:not(.is-pdf, :focus-within) { mask-image: linear-gradient(to top, transparent, #000 calc(30 * var(--u))); }
 
 html[data-theme=fairsheet] ::selection {
   background: color-mix(in srgb, var(--p-you) 15%, transparent);
