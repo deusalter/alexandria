@@ -24,7 +24,7 @@ export async function openStudio() {
         api: async (method, url, body) => { const r = await fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return r.json(); } };
     },
     // Open the archive first: a window is signed in to those there are, and no archive touches the windows of a check beside it.
-    async context(o = {}) { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'], ...o }); openedContext(c); for (const s of servers) await authenticateContext(c, s); return c; },
+    async context(o = {}) { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', permissions: ['clipboard-read', 'clipboard-write'], ...o }); openedContext(c); for (const s of [...servers]) await authenticateContext(c, s); return c; },
     watch(p) { p.setDefaultTimeout(patient(15000)); p.on('pageerror', (e) => errors.push(e.message)); return p; },
     async finish() { if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); await browser.close(); for (const s of servers) await s.stop(false); fs.rmSync(root, { recursive: true, force: true }); process.exit(runner.finish() || errors.length ? 1 : 0); },
   };

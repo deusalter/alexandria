@@ -12,6 +12,9 @@ export const closing = (runner) => ({ ...runner, check: (name, fn) => runner.che
 /** Said of something just opened. Outside a check it stays, and the suite closes it. */
 export const opened = (close) => { during.getStore()?.push(close); };
 /** A context: what is still held back in it is let be, so that no answer comes to a page that has gone. */
-export const openedContext = (c) => opened(async () => { for (const x of [...c.pages(), c]) await x.unrouteAll({ behavior: 'ignoreErrors' }); await c.close(); });
+export const openedContext = (c) => {
+  let gone = false; c.once('close', () => { gone = true; });   // a check may close it itself
+  opened(async () => { if (gone) return; for (const x of [...c.pages(), c]) await x.unrouteAll({ behavior: 'ignoreErrors' }); await c.close(); });
+};
 /** One of these servers, which the suite then need not stop. */
 export const openedServer = (servers, srv) => { servers.push(srv); opened(() => { servers.splice(servers.indexOf(srv), 1); return srv.stop(); }); };
