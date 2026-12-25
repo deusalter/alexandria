@@ -218,8 +218,16 @@ await check('a small file that names one place thousands of times is refused at 
   const long = { ...newer, packing: 'none', pages: [page('One', `<h2 id="c1">Chapter 1. The Quay</h2>${'<p>The boats lay still.</p>'.repeat(4000)}`)], contents: [], guide: [] };
   assert.deepEqual(soon(newerKindle({ ...long, again: { pages: 2500 } }), 'pages'), much);
   assert.deepEqual(soon(newerKindle({ ...long, again: { files: 3000 } }), 'files'), much);
+  // One long name, and thousands of links to it: in the page, in the contents, and in the list of its parts.
+  const name = 'a'.repeat(50000);
+  const named = { ...long, pages: [page('One', `<h2 id="${name}">Chapter 1. The Quay</h2><p>Still.</p>`)] };
+  assert.deepEqual(soon(newerKindle({ ...named, pages: [page('One', `<h2 id="${name}">Chapter 1. The Quay</h2><p>Still.</p>${'<a href="{{piece:0:c1}}">x</a>'.replace('{{piece:0:c1}}', 'kindle:pos:fid:0000:off:0000000005').repeat(4000)}`)] }), 'links'), much);
+  assert.deepEqual(soon(newerKindle({ ...named, contents: Array.from({ length: 900 }, (_, i) => ({ label: `Part ${i}`, piece: 0, id: name })) }), 'contents'), much);
+  assert.deepEqual(soon(newerKindle({ ...named, guide: Array.from({ length: 900 }, (_, i) => ({ type: `part${i}`, piece: 0 })) }), 'the list of parts'), much);
+  assert.deepEqual(soon(olderKindle({ ...older, contents: [], packing: 'nothing' }), 'words of nothing'), much);
   const plain = { ...older, packing: 'none', contents: [] };
   assert.deepEqual(soon(olderKindle({ ...plain, html: `<html><body>${'<p>Still.</p><mbp:pagebreak/>'.repeat(6000)}</body></html>` }), 'page breaks'), much);
+  assert.deepEqual(soon(olderKindle({ ...plain, html: `<html><body><p>Still.</p>${'<a filepos=20>x</a>'.repeat(600000)}</body></html>` }), 'links of the older kind'), much);
   assert.equal(soon(newerKindle({ ...long, more: Array.from({ length: 30000 }, () => [105, 'Tides']) }), 'words about the book'), null);
   assert.equal(soon(olderKindle({ ...plain, html: `<html><body>${'<blockquote>'.repeat(40000)}<a {{end}}>link</a>[[end]]</body></html>` }), 'quotations'), null);
   const places = 20000;
@@ -228,7 +236,9 @@ await check('a small file that names one place thousands of times is refused at 
 
 await check('what a Kindle file can say in another way: signs in its contents, empty links, other quotation marks', async () => {
   const list = older.html.replace('<a {{quay}}>Chapter 1. The Quay</a>', '<a href="" {{quay}}>The Quay &mdash; Caf&eacute; &amp; Pier</a>').replace('<img recindex="00002"', '<img src="" recindex="00002"');
-  const first = await read(olderKindle({ ...older, html: list, contents: [] }), 'harbour.mobi');
+  const first = await read(olderKindle({ ...older, html: list.replace('<font size="5"><b> Chapter 1. The Quay </b></font>', '<font size="5"><b> The Quay &mdash; Caf&eacute; &amp; Pier </b></font>'), contents: [] }), 'harbour.mobi');
+  assert.equal(first.chapters[0].title ?? first.work.toc[0].label, 'The Quay — Café & Pier');
+  assert.ok(!first.chapters[0].blocks.some((b) => b.type !== 'heading' && /^The Quay — Café/.test(b.text || '')), JSON.stringify(first.chapters[0].blocks.slice(0, 2)).slice(0, 300));
   assert.equal(first.work.toc[0].label, 'The Quay — Café & Pier', JSON.stringify(first.work.toc));
   assert.ok(first.chapters.some((c) => c.blocks.some((b) => b.type === 'image' || b.src)), 'the picture is there');
   const pages = newer.pages.map((p) => ({ ...p, pieces: p.pieces.map((s) => s.replace(/href="(\{\{piece[^"]*)"/g, "href='$1'").replace('Except for the cat.</p>', 'Except for the cat.</p >')) }));

@@ -120,6 +120,7 @@ function huffReader(records, { huff, huffCount }) {
   }
   const words = [];
   const unpacked = upTo(IMPORT_LIMITS.maxTotalParsedHtmlBytes);
+  const empty = upTo(200_000); // codes that stand for nothing
   for (let r = huff + 1; r < huff + huffCount; r++) {
     const cdic = records[r];
     if (!cdic || cdic.toString('latin1', 0, 4) !== 'CDIC') throw damaged();
@@ -148,7 +149,7 @@ function huffReader(records, { huff, huffCount }) {
       if (!word) throw damaged();
       if (!word.plain) { word.plain = true; word.bytes = unpack(word.bytes, depth + 1); unpacked(word.bytes.length); }
       if ((size += word.bytes.length) > MOST_IN_RECORD || out.length > MOST_IN_RECORD) throw damaged();
-      out.push(word.bytes);
+      if (word.bytes.length) out.push(word.bytes); else empty(1);
     }
   };
   return unpack;
@@ -269,13 +270,14 @@ function picturesOf(records, heads) {
 
 // ---------- the older kind: one long page ----------
 
+const MOST_LINKS = 500_000;
 const PAGE_BREAK = /<\s*(?:mbp:)?pagebreak\b[^>]*>(?:\s*<\/\s*(?:mbp:)?pagebreak\s*>)?/gi;
 
 // Margins are quotations in quotations here. A line that is only a link is not a quotation.
 const ONLY_A_LINK = /(?<!<blockquote\b[^<>]*>\s*)(?:<blockquote\b[^<>]*>\s*)+(<a\b[^<>]*\bhref=[^<>]*>(?:(?!<\/?(?:blockquote|a)\b)[\s\S]){1,400}?<\/a>)\s*(?:<\/blockquote\s*>\s*)+/gi;
 const HREF = /\bhref\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
 const SRC = /\bsrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
-const plainly = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);/g, ' ').replace(/&amp;/g, '&').replace(/[^\p{L}\p{N}&]+/gu, ' ').trim().toLowerCase();
+const plainly = (html) => textContent(parseDocument(html.replace(/<[^>]*>/g, ' '))).replace(/[^\p{L}\p{N}&]+/gu, ' ').trim().toLowerCase();
 
 /** The older kind knows no headings: a line in large letters is one when the contents call the place by its words. */
 function withHeadings(html, names) {
@@ -288,7 +290,8 @@ function withHeadings(html, names) {
 function oldBook(raw, contents, pictures, decode) {
   const text = raw.toString('latin1'); // a letter is a byte, so that places in it are what links say
   const places = new Set(contents.map((c) => c.pos));
-  for (const m of text.matchAll(/\bfilepos\s*=\s*["']?(\d+)/gi)) places.add(Number(m[1]));
+  const led = upTo(MOST_LINKS);
+  for (const m of text.matchAll(/\bfilepos\s*=\s*["']?(\d+)/gi)) { led(1); places.add(Number(m[1])); }
   // A place in the middle of a tag is the one before it.
   const anchors = [...places].filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b).map((p) => {
     const before = text.slice(Math.max(0, p - 2000), p);
@@ -297,7 +300,7 @@ function oldBook(raw, contents, pictures, decode) {
   });
   const cuts = [0];
   for (const m of text.matchAll(PAGE_BREAK)) cuts.push(m.index);
-  if (cuts.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
+  if (cuts.length > IMPORT_LIMITS.maxSpineItems) throw tooMuch();
   cuts.push(text.length);
   const pages = [];
   const pageOf = new Map();
@@ -350,6 +353,7 @@ function newBook(raw, records, head, contents, pictures, decode) {
   // Every byte of the text stands in one flow, and in one page.
   const more = upTo(Math.min(raw.length * 4 + 65536, IMPORT_LIMITS.maxTotalParsedHtmlBytes * 2));
   const cut = upTo(IMPORT_LIMITS.maxTotalParsedHtmlBytes * 8);
+  const led = upTo(Math.min(raw.length * 4 + 1024 * 1024, IMPORT_LIMITS.maxTotalParsedHtmlBytes)); // a long id, and thousands of links to it
   const fdst = records[head.fdst];
   if (head.fdst !== NONE && fdst?.toString('latin1', 0, 4) === 'FDST') {
     const at = fdst.readUInt32BE(4);
@@ -363,7 +367,7 @@ function newBook(raw, records, head, contents, pictures, decode) {
   const pages = [];
   let next = 0;
   const skeletons = tableOf(records, head.skeletons).rows;
-  if (skeletons.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
+  if (skeletons.length > IMPORT_LIMITS.maxSpineItems) throw tooMuch();
   for (const { tags } of skeletons) {
     const [start, length] = tags.get(6) || [];
     if (!Number.isFinite(start) || !Number.isFinite(length)) throw damaged();
@@ -394,7 +398,9 @@ function newBook(raw, records, head, contents, pictures, decode) {
     const n = Math.max(0, countTo(pages, pos, (p) => p.start) - 1);
     const { start, ids } = pages[n];
     const before = countTo(ids, pos - start);
-    return file(n) + (before ? '#' + ids[before - 1].id : '');
+    const place = file(n) + (before ? '#' + ids[before - 1].id : '');
+    led(place.length);
+    return place;
   };
   const flowName = (n) => { const css = !/^\s*(?:<\?xml[^>]*>\s*)?(?:<!DOCTYPE[^>]*>\s*)?<svg\b/i.test(flows[n].toString('latin1', 0, 2000)); return `flows/${String(n).padStart(4, '0')}.${css ? 'css' : 'svg'}`; };
   const linked = (html, up) => html
@@ -402,6 +408,7 @@ function newBook(raw, records, head, contents, pictures, decode) {
     .replace(/kindle:flow:([0-9a-v]+)\?mime=[\w/+.-]+/gi, (_, n) => (flows[base32(n)] ? up + flowName(base32(n)) : ''))
     .replace(/kindle:embed:([0-9a-v]+)(?:\?mime=[\w/+.-]+)?/gi, (_, n) => (pictures[base32(n) - 1] ? up + pictures[base32(n) - 1].name : ''));
   const guide = tableOf(records, head.guide ?? NONE);
+  if (guide.rows.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
   return {
     guide: guide.rows.map(({ name, tags }) => ({ type: name.toString('latin1').toLowerCase(), href: tags.has(6) ? to(tags.get(6)[0], tags.get(6)[1] || 0) : null })).filter((g) => g.href),
     contents: contents.map((c) => ({ label: c.label, level: c.level, href: c.piece === undefined ? null : to(c.piece, c.off || 0) })).filter((c) => c.href),
@@ -478,7 +485,7 @@ function withNotes(pages) {
 
 // ---------- the EPUB ----------
 
-const listOf = (head, type, decode) => (head.exth.get(type) || []).map((b) => decode(b).trim()).filter(Boolean);
+const listOf = (head, type, decode) => (head.exth.get(type) || []).slice(0, 1000).map((b) => decode(b.subarray(0, 65536)).trim()).filter(Boolean);
 
 /** A plain text for the Palm: its lines are its paragraphs. */
 function plainText(raw, decode) {
@@ -493,7 +500,7 @@ function epubOf({ pages, others, guide, contents }, pictures, head, cover, decod
   put('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   const there = pictures.filter(Boolean);
   const files = [...withNotes(pages).map(({ name, html }) => ({ name, bytes: Buffer.from(html), type: 'application/xhtml+xml' })), ...others, ...there];
-  if (files.length > IMPORT_LIMITS.maxEntries) throw tooMuch();
+  if (files.length + 4 > IMPORT_LIMITS.maxEntries) throw tooMuch();
   for (const f of files) put(f.name, f.bytes);
   const say = (tag, values, more = '') => values.map((v) => `<dc:${tag}${more}>${xml(v)}</dc:${tag}>`).join('');
   const title = listOf(head, 503, decode)[0] || head.name || '';

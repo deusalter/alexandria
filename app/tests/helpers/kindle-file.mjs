@@ -66,9 +66,18 @@ function huffman(text) {
   return { pack, records: [huff, cdic(kept.slice(0, 256)), cdic(kept.slice(256))] };
 }
 
+/** A dictionary whose words are made of nothing: 127 of them are the same 8192 codes, each for an empty word. */
+function ofNothing() {
+  const [huff] = huffman(Buffer.from('a')).records;
+  const cdic = (entries, offsets) => Buffer.concat([ascii('CDIC'), u32(16, 384, 8), u16(...offsets), ...entries]);
+  const nothing = u16(0x8000), codes = Buffer.concat([u16(8192), Buffer.alloc(8192, 0xff)]);
+  const at = 256 * 2;
+  return { pack: () => Buffer.from(Array.from({ length: 127 }, (_, i) => 0xfe - i)), records: [huff, cdic([nothing, codes], Array.from({ length: 256 }, (_, i) => (i > 0 && i < 128 ? at + 2 : at))), cdic([nothing], Array(128).fill(128 * 2))] };
+}
+
 /** The text in records. `trailing` 3: the bytes of a letter that is cut in two stand after its first half, and one more entry follows. */
 function textRecords(text, packing, trailing) {
-  const huff = packing === 'huff' ? huffman(text) : null;
+  const huff = packing === 'huff' ? huffman(text) : packing === 'nothing' ? ofNothing() : null;
   const pack = huff ? huff.pack : packing === 'palm' ? palmDoc : (b) => b;
   const out = [];
   for (let at = 0; at < text.length; at += 4096) {
