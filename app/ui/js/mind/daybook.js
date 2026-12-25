@@ -345,7 +345,7 @@ async function follow(target) {
   else if (day) go(toDay(day));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-/** [her](../People/Ines%20M.md) is the note [[People/Ines M]]. */
+/** [them](../People/Ines%20M.md) is the note [[People/Ines M]]. */
 const written = u => {
   try {
     u = decodeURIComponent(u);
