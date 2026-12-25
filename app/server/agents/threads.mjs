@@ -7,6 +7,7 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { copyOfChapter } from '../sync/pages.mjs';
@@ -43,10 +44,11 @@ import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
+const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']); // as in ../arrange.mjs
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
   'library.group', 'list.arrange', 'passages.gather', 'thread.follow', 'page.fold',
-  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'view.keep', 'view.revert',
+  'desk.set', 'morning.compose', 'draft.aim', 'graph.direct', 'graph.compose', 'graph.wear', 'view.keep', 'view.revert',
 ]);
 const MAX_BLOCK_CHARS = 2_400;
 const MAX_CONTEXT_CHARS = 12_000;
@@ -228,35 +230,7 @@ export async function loadAnchorContextBlocks(archiveDir, anchor) {
   return { workId: anchor.workId || null, title: null, blocks: [] };
 }
 
-export async function nextThreadId(archiveDir) {
-  const summonsDir = safeResolve(archiveDir, 'summons');
-  await ensureDir(summonsDir);
-  const counterPath = safeResolve(summonsDir, '.counters.json');
-  const counters = (await readJsonIfExists(counterPath, {})) || {};
-  let maxNum = Number.isInteger(counters.summons) ? counters.summons : 0;
-
-  const files = await fs.readdir(summonsDir).catch(() => []);
-  for (const f of files) {
-    const m = /^s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
-  const trashFiles = await fs.readdir(trashDir).catch(() => []);
-  for (const f of trashFiles) {
-    const m = /-s-(\d+)\.json$/.exec(f);
-    if (m) {
-      const n = Number(m[1]);
-      if (n > maxNum) maxNum = n;
-    }
-  }
-  const next = maxNum + 1;
-  counters.summons = next;
-  await atomicWriteJson(counterPath, counters);
-  return `s-${String(next).padStart(2, '0')}`;
-}
+export const nextThreadId = (archiveDir) => newId(archiveDir, 's', 'summons');
 
 export async function saveThreadRecord(archiveDir, thread) {
   const dest = safeResolve(archiveDir, 'summons', `${thread.id}.json`);
@@ -1442,6 +1416,7 @@ export async function runConversationTurn(
     if (exclusionsForState.items.length > 0) {
       const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
       const nextState = { ...state };
+      delete nextState.pictures; // a painting can have its title from something that is private now
       if (nextState.openText?.id && matchExclusion(exclusionsForState, nextState.openText.id, { textId: nextState.openText.id, workId: nextState.openText.workId, kind: 'text' }, exclMap)) {
         delete nextState.openText;
       }
@@ -1729,7 +1704,7 @@ export async function runConversationTurn(
           scope === 'shell' &&
           d &&
           typeof d.verb === 'string' &&
-          ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+          WHEN_SUPPORTED.has(d.verb.trim()) &&
           !(supportedSet && supportedSet.has(d.verb.trim()))
         ) {
           unsupportedRefused.push({

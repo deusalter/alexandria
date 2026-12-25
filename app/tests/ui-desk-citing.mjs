@@ -32,6 +32,13 @@ const checks = [
     const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea'); await p.keyboard.type(' @mel, 42', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await within(() => p.evaluate(() => { const b = document.querySelector('.cite-offer').getBoundingClientRect(), t = document.querySelector('.cm-content').getBoundingClientRect(); return b.left < t.left && b.right > t.right; }), 'no letter stands out beside the offer'); await p.keyboard.press('Enter');
     await within(() => file() === 'Ishmael went to sea [@melville-moby-dick, 42].', 'the words in the file'); await p.keyboard.press('End'); await within(async () => /Melville, Moby-Dick.*42/.test((await beside(p)).join()), 'the note beside it'); equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'the offer has gone');
   }),
+  () => check('a bracket you have begun by hand is closed, and no second one is put into it', async () => {
+    const { p, file } = await open('Ishmael went to sea.', [PLATO, MELVILLE]); await put(p, 'to sea');
+    for (const [keys, is] of [[' [@mel', ' [@melville-moby-dick]'], [' [@mel, 42', ' [@melville-moby-dick, 42]'], [' [-@mel', ' [-@melville-moby-dick]']]) {
+      await put(p, 'to sea'); await p.keyboard.type(keys, { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter'); await p.waitForSelector('.cite-offer', { state: 'hidden' }); await p.keyboard.type(' now'); const want = 'Ishmael went to sea' + is + ' now.'; await within(() => file() === want, `${keys}: ${file()}`);
+      await p.evaluate((want) => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf(want); v.dispatch({ changes: { from: i + 19, to: i + want.length - 1 } }); }, want); await within(() => file() === 'Ishmael went to sea.', 'taken out again');
+    }
+  }),
   () => check('an @ that is not a citation is left alone, and Esc closes the offer without losing a letter', async () => {
     const { p, file } = await open('Write to me.', [PLATO, MELVILLE]); await put(p, 'to me'); await p.keyboard.type('@home and @pla', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Escape'); await p.waitForSelector('.cite-offer', { state: 'hidden' });
     await p.keyboard.press('Enter'); await within(() => /^Write to me@home and @pla\n+\.$/.test(file()), 'exactly what was typed');
