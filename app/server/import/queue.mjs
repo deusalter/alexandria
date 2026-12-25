@@ -64,7 +64,7 @@ async function isAway(dir) {
 const rootOf = (rec) => (rec.sourcePath && !rec.stagedPath ? rec.sourceRoot || rec.sourceDir : null);
 
 /** What can only be a book, by its name. A text or a page may be a list of highlights: that is known once it is read. */
-const isBook = (rec) => Boolean(rec.calibreMeta) || /\.(?:epub|pdf|docx|md|markdown)$/i.test(rec.filename);
+const isBook = (rec) => Boolean(rec.calibreMeta) || /\.(?:epub|mobi|azw3?|prc|pdf|docx|md|markdown)$/i.test(rec.filename);
 
 /** A disk that falters is asked twice. */
 async function readBook(file) {
