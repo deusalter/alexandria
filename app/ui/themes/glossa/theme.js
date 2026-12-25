@@ -125,4 +125,8 @@ kit.registerTheme({
       el.append(svg);
     },
   },
+
+  decorate(main, ctx) {
+    if (ctx.surface === 'reader') import('./contents.js').then((m) => m.contents(main), () => {});
+  },
 });

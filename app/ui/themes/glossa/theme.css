@@ -436,6 +436,11 @@ html[data-theme=glossa] .glosses-folded .gloss {
   padding: 4px 0 4px 10px;
 }
 
+/* Contents: under each chapter a swelled rule as long and as heavy as the chapter is, red as far as you have read (contents.js). It stands on the line between two rows. */
+.gl-long { --high: calc(4 * var(--u) + 9 * var(--u) * var(--long)); position: absolute; z-index: 1; left: var(--edge, 52px); width: calc((100% - var(--edge, 52px) - var(--s-4)) * var(--long)); min-width: calc(5 * var(--u)); height: var(--high); bottom: calc(1.5 * var(--u) - var(--high) / 2); pointer-events: none;
+  background: linear-gradient(90deg, var(--p-you) var(--read), var(--ink) 0);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M0 9C50 9 72 0 100 0S150 9 200 9V11C150 11 128 20 100 20S50 11 0 11Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+
 /* Buttons and the bar over chosen words */
 html[data-theme=glossa] .vb {
   font-family: var(--f-text);
