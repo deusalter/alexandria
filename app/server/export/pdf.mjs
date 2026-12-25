@@ -202,11 +202,11 @@ const printed = (text) => text.split(ADDRESS).map((x, i) => (i % 2 ? x.split(JOI
 
 /** No line begins with a dash: it is joined to what stands before it, also across the edge of italics. */
 const dashed = (text, before) => {
-  const joined = text.replace(/(?<=[^\s\u2060])\u2014/g, '\u2060\u2014');
+  const joined = text.replace(/(?<=[^\s\u2060])\u2014/g, '\u2060\u2014').replace(/ (?=[\u2013\u2014](?: |$))/g, '\u00A0'); // nor with a dash that has spaces
   return joined.startsWith('\u2014') && /(?:[^\s>]|<\/[a-z]+>)$/.test(before) ? `\u2060${joined}` : joined;
 };
 /** Two note marks side by side would be read as one number: a comma stands between them. */
-const apart = (html) => (/<sup class="fn-ref"[^>]*>\d+<\/sup>$/.test(html) ? '&#8288;<sup class="fn-comma">,</sup>' : '');
+const apart = (html) => (/<sup class="fn-ref"[^>]*>\d+<\/sup>(?:<\/(?:em|strong|del|a|span)>)*$/.test(html) ? '&#8288;<sup class="fn-comma">,</sup>' : '');
 
 function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
   let out = '';
@@ -270,7 +270,7 @@ function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlo
       out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
     }
   }
-  return out;
+  return out.replace(/([^\s>\u2060])((?:<(?:em|strong|del|span|a)\b[^<>]*>)+)\u2014/g, '$1\u2060$2\u2014'); // italics that open on a dash
 }
 
 /**

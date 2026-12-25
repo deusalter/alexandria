@@ -10,7 +10,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
-import { closePdfWorkers, exportManuscriptPdf } from '../server/export/pdf.mjs';
+import { buildBook, closePdfWorkers, exportManuscriptPdf } from '../server/export/pdf.mjs';
 import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { exportManuscriptEpub } from '../server/export/epub.mjs';
 import { parseDraftBuffer } from '../server/export/draft-import.mjs';
@@ -152,6 +152,27 @@ await check('a long contents runs on to the next page, each chapter once and no 
   for (let i = 1; i <= 60; i++) assert.equal(listed.flat().filter((l) => l.includes(`Watch number ${i}.`)).length, 1, `chapter ${i}`);
   assert.ok(listed.flat().some((l) => tight(l).startsWith('xxxviiiwatchnumber38.')), 'a long numeral stays on its line');
   for (const p of listed) assert.ok(!/^part[ivx]+stretch\d$/.test(tight(p.at(-1))), 'a part is not left at the foot');
+});
+
+await check('the space never breaks what you set around a citation', async () => {
+  const { manuscript: m } = await createManuscript(dir, { title: 'Set Around', kind: 'essay' });
+  await saveManuscriptChapter(dir, m.id, 1, { title: 'Set Around', text: [
+    'One.[^a] Two.[^b] Three.[^c] Four.[^d] Five.[^e] Six.[^f]',
+    '[^a]: *[@melville, 6]*', '[^b]: See **[@melville, 7]** there.', '[^c]: He wrote *"[@melville, 8]"* once.', '[^d]: As in ([@melville, 9]).', '[^e]: As *he says*[@melville, 10] and \u201Cso.\u201D**[@melville, 11]**', '[^f]: A *whale*[@melville, 12]*too* large.',
+  ].join('\n\n') });
+  const text = new AdmZip((await exportManuscriptDocx(dir, m.id)).buffer).readAsText('word/footnotes.xml').replace(/<[^>]+>/g, '');
+  assert.doesNotMatch(text, /[*_]/, 'no mark of Markdown is printed');
+  assert.doesNotMatch(text, /[(\u201C] (?:Herman|Melville|Ibid)/i, 'no space after what opens');
+  assert.match(text, /he says \(ibid/i, 'a space after your italics');
+  assert.match(text, /so\.\u201D (?:Herman Melville|Ibid)/, 'a space before bold that opens on a citation');
+});
+
+await check('a dash with spaces, or one that opens italics, does not begin a line either', async () => {
+  const { manuscript: m } = await createManuscript(dir, { title: 'Dashes', kind: 'essay' });
+  await saveManuscriptChapter(dir, m.id, 1, { title: 'Dashes', text: 'A word \u2014 and another, then more*\u2014inside* and *an end.*[^a][^b]\n\n[^a]: A.\n\n[^b]: B.' });
+  const { html } = await buildBook(dir, m.id);
+  assert.ok(html.includes('word\u00A0\u2014 and'), 'spaced');
+  assert.ok(html.replace(/\u00AD/g, '').includes('more\u2060<em>\u2014inside'), 'in italics');
 });
 
 await check('a column of a Word table is wide enough for its longest word', async () => {

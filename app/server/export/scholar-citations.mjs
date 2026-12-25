@@ -889,8 +889,12 @@ function spliceChapterCitations(rawText, citations, { isNoteStyle }) {
         if (me.joins) before = before.replace(/(?:[ \t]|\r?\n[ \t>]*)+$/, '');
       }
       // Written hard against your word it would be read as part of it. A number set up high stays where it is.
-      const reads = /^[\p{L}([]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
-      if (!how.get(c)?.joins && reads && !c.inText && /[^\s([{\u201C\u2018\u2014\u2013/-]$/.test(before) && !/(?:^|[\s([])["']$/.test(before)) before += ' ';
+      const reads = /^[\p{L}([\u201C\u2018"]/u.test((entry.runs || []).map((r) => r.text || '').join(''));
+      // Only what ends something asks for the space, and never inside the * or _ or quotation mark that opens what you set
+      // around the citation: there the space goes before it. A mark opens when it is the first, third, fifth of its line.
+      const marks = /[*_~"']*$/.exec(before)[0], ended = before.slice(0, before.length - marks.length);
+      const opens = Boolean(marks) && (before.slice(before.lastIndexOf('\n') + 1).split(marks).length - 1) % 2 === 1;
+      if (!how.get(c)?.joins && reads && !c.inText && /[\p{L}\p{N}%\u2026.,;:!?\u201D\u2019)\]}]$/u.test(ended) && !/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}]$/u.test(ended)) before = opens ? `${ended} ${marks}` : `${before} `;
       out = before + token + rest;
     }
 
