@@ -2,6 +2,7 @@
    the others is a thin line as long as it is. Every word stays where it was, and pressing a line opens it. What stands
    in the margins beside a paragraph goes with it and comes back with it (ui/reader/margin.js). */
 import { A } from '../archive.js';
+import { comingAbout } from '../ask.js';
 import { hand } from '../hand.js';
 
 const SAY = ['role', 'tabindex', 'aria-expanded', 'aria-label'];
@@ -38,6 +39,7 @@ export function fold(P, lay) {
   const at = new URLSearchParams(location.hash.split('?')[1]), asked = at.get('at') || '';
   if (keep) passage(A.get(asked)?.target || asked, at.get('to')).forEach(id => opened.add(id)); // what you came for is not shut
   // Nor what you are asking about, or an answer is coming about, nor what you are writing a note on.
+  comingAbout(P.id).forEach(id => opened.add(id));
   for (const it of P.items.left) if (it.answering?.() || it.el.matches('.dlg')) opened.add(it.anchor?.closest?.('[data-block]')?.dataset.block);
   for (const it of P.items.right) if (it.block && (it.el.contains(document.activeElement) || it.el.querySelector('.note-conflict'))) opened.add(it.block);
   // Nor what you go to in the book: found words, a bookmark.

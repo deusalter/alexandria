@@ -536,7 +536,7 @@ export function makeChoreo(ctx) {
   function loadKept() { try { return JSON.parse(localStorage.getItem('murm.views') || '[]'); } catch { return []; } }
   function keepView(name) {
     const list = log.slice(0, cursor).filter((e) => !e.refused && e.d.verb !== 'keep').map((e) => e.d);
-    const i = kept.findIndex((v) => v.name === name); const v = { name, directives: list, at: new Date().toISOString().slice(0, 10) };
+    const i = kept.findIndex((v) => v.name === name); const v = { name, directives: list, at: new Date().toLocaleDateString('sv') };
     if (i >= 0) kept[i] = v; else kept.push(v);
     try { localStorage.setItem('murm.views', JSON.stringify(kept.slice(-9))); } catch { }
     ctx.changed();

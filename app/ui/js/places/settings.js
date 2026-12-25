@@ -85,20 +85,21 @@ function agents(host) {
   wide('While you write', writing);
   wide('Discoveries', discoveries);
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
-  wide('Sent', sent);
+  const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
     rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
-  return closed.stop;
+  return () => { closed.stop(); went.stop(); };
 }
 
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -219,7 +220,7 @@ function keys(host) {
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
     group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
-    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
 

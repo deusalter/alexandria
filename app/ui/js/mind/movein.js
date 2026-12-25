@@ -313,8 +313,16 @@ function arrived(at, report) {
   at.report = report;
   forget();
   emit('archive:changed', { changes: [] });
-  refresh().catch(e => console.error(e));
+  const known = refresh().catch(e => console.error(e));
   again();
+  known.then(lead);
+}
+/** What has just come has its place a moment later, when the archive was read again: then its name leads there. */
+function lead() {
+  for (const n of document.querySelectorAll('.mv-report [data-ref]')) {
+    const href = hrefFor(n.dataset.ref);
+    if (href) n.replaceWith(h('a', { href }, n.textContent));
+  }
 }
 /** A copy goes on while the page is away: it is shown again, and says true when there was one. */
 async function underWay(at) {
@@ -397,7 +405,7 @@ function report(page) {
   /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
   const closed = x => {
     const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
-    return href ? h('a', { href }, x.path) : from(x);
+    return href ? h('a', { href }, x.path) : h('span', { 'data-ref': x.ref }, x.path);
   };
   page.append(
     h(

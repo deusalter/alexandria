@@ -2739,6 +2739,7 @@ export async function importObsidianVault(
               subjects: [],
               motifs: [],
               acquired: today,
+              addedAt: new Date().toISOString(), // `acquired` is only a day: this keeps the order in which the books of one day came
               lastOpened: null,
               status: 'unread',
               progress: 0,
@@ -2759,6 +2760,7 @@ export async function importObsidianVault(
               sourcePath: file.relPath,
               textIds: [textId],
             };
+            if (existingWorkMeta && !existingWorkMeta.addedAt) delete workMeta.addedAt; // it came before moments were kept, and has only its day
             await atomicWriteJson(safeResolve(bookDir, 'meta.json'), workMeta);
 
             if (cls.status === 'changed') updated += 1;
@@ -2858,6 +2860,9 @@ export async function importObsidianVault(
     // Query resolved & unresolved links across imported `notes` files from SQLite cache
     let linksKept = 0;
     const unresolved = [];
+    // A link to one of your days leads to the daybook ([[2026-12-22]], [[Daily/2026-12-22 Tuesday]]: dayAt in ui/js/mind/daybook.js).
+    const daysHere = new Set(daybookBucket.map(({ file }) => file.stem.toLowerCase()).filter((s) => /^\d{4}-\d\d-\d\d(?:[\s._-]+[a-z]+day)?$/.test(s)));
+    const leafOf = (raw) => String(raw).replace(/^!?\[\[|\]\]$/g, '').split(/[|#]/)[0].trim().split('/').pop().replace(/\.md$/i, '').toLowerCase();
     if (importedNotePathsForLinks.size > 0 && syncRes?.db) {
       const db = syncRes.db;
       const linkRows = db
@@ -2867,7 +2872,7 @@ export async function importObsidianVault(
         .all();
       for (const r of linkRows) {
         if (!importedNotePathsForLinks.has(r.source_path)) continue;
-        if (r.status === 'resolved') {
+        if (r.status === 'resolved' || (r.status === 'unresolved' && daysHere.has(leafOf(r.raw_target)))) {
           linksKept += 1;
         } else if (
           r.status === 'unresolved' ||
@@ -2908,6 +2913,17 @@ export async function importObsidianVault(
       const mayRead = agentAccess(rules);
       const leftOut = new Set(syncCopies.map((c) => c.path));
       let map = null;
+      const chapters = new Map(); // by manuscript: the chapters it has now
+      const inManuscript = async (id, chapter) => {
+        if (!chapters.has(id)) {
+          const doc = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', id, 'manuscript.json'), null).catch(() => null);
+          chapters.set(id, new Set((doc?.chapters || []).map((c) => c?.id)));
+        }
+        return chapters.get(id).has(chapter);
+      };
+      // What you have thrown away since is nowhere to be opened, so it is not named.
+      const isHere = (rec) =>
+        rec.memoryId ? map.entries?.given.has(rec.memoryId) : rec.chapterId ? inManuscript(rec.manuscriptId, rec.chapterId) : map.knownWorks.has(rec.workId);
       for (const file of discoveredFiles) {
         const rec = vaultEntry.files[file.relPath];
         if (!rec || leftOut.has(file.relPath)) continue;
@@ -2922,7 +2938,7 @@ export async function importObsidianVault(
         const ref = rec.memoryId || rec.chapterId || rec.workId;
         if (!ref) continue;
         map ||= await loadArchiveExclusionMap(archiveDir);
-        if (matchExclusion(rules, ref, { manuscriptId: rec.manuscriptId }, map)) staysPrivate.push({ path: file.relPath, ref });
+        if (matchExclusion(rules, ref, { manuscriptId: rec.manuscriptId }, map) && (await isHere(rec))) staysPrivate.push({ path: file.relPath, ref });
       }
       staysPrivate.sort((a, b) => naturalCompare(a.path, b.path));
     }
