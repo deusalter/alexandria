@@ -37,6 +37,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
+import { keepWhatGoes, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   agentAccess,
@@ -533,6 +534,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -544,6 +546,7 @@ export async function getNotesTree(
           folder,
           SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
           SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(CASE WHEN kind = 'image' THEN 1 ELSE 0 END) AS pictures,
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
@@ -582,6 +585,7 @@ export async function getNotesTree(
         name: childName,
         notes: 0,
         attachments: 0,
+        pictures: 0,
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
@@ -617,6 +621,7 @@ export async function getNotesTree(
       if (entry) {
         entry.notes += n;
         entry.attachments += a;
+        entry.pictures += Number(r.pictures) || 0;
         entry.words += w;
         if (m > entry.maxMtime) entry.maxMtime = m;
       }
@@ -641,6 +646,7 @@ export async function getNotesTree(
       ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
+      pictures: c.pictures,
       words: c.words,
       updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
       mtimeMs: c.maxMtime || null,
@@ -878,12 +884,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const allowAgents = evaluateAgentAccess(privacyDoc, normPath, { isFolder: false }).allowed;
 
-  // Query cached backlinks without forcing a full-tree walk on every open.
-  // If a full sync has never run on this cache yet, sync once so backlinks are complete.
-  const db = await openNoteIndex(archiveDir);
-  if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir, { alreadyQueued });
-  }
+  // Query cached backlinks without forcing a full-tree walk on every open. The first time after a start this waits
+  // for what changed meanwhile, or a note that has another name by now would still be said to lead here.
+  let db;
+  if (alreadyQueued) {
+    db = await openNoteIndex(archiveDir);
+    if (!isFullSyncDone(db)) await syncNoteIndex(archiveDir, { alreadyQueued });
+  } else ({ db } = await ensureNoteIndexReady(archiveDir));
   const backlinks = queryBacklinks(db, normPath);
 
   if (kind === 'markdown') {
@@ -1227,10 +1234,12 @@ export async function saveNote(
       }
     }
 
-    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first.
+    // Any replacement whose prior text was not confirmed by hash goes to archive .trash/ first, and so does what the
+    // page knew if much of it goes.
     const nextRev = contentRevision(content);
     let trashBackupPath = null;
-    if (!checkRev && nextRev !== currentRev) {
+    const confirmed = checkRev && existingDecoded.ok;
+    if (nextRev !== currentRev && !confirmed) {
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
@@ -1251,8 +1260,9 @@ export async function saveNote(
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     try {
-      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+      await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
@@ -1599,6 +1609,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     } else {
       await moveFileOrDirAtomic(srcAbs, destAbs);
     }
+    wentTo(srcAbs, destAbs);
 
     // Keep privacy exclusions attached to the moved note/folder
     await updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
@@ -1867,6 +1878,7 @@ export async function trashPath(archiveDir, relPath) {
 
     markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
+    wentTo(srcAbs);
 
     const entry = {
       id: trashId,
@@ -1874,7 +1886,7 @@ export async function trashPath(archiveDir, relPath) {
       trashRelPath,
       isDir,
       trashedAt: new Date().toISOString(),
-      ...(was.closed || was.items.length ? { rules: was } : {}),
+      rules: was, // also when agents could read it: what is allowed to another of its name is not allowed to it
     };
 
     const entries = await readTrashEntries(archiveDir);
@@ -1973,7 +1985,6 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
@@ -1984,7 +1995,12 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
   else if (subpath) heading = subpath;
 
-  return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+  const look = () => resolveLinkTarget(getCachedLookup(archiveDir, db), { target, heading, blockId, external: false }, fromNorm);
+  const found = look();
+  if (found.resolvedPath) return found;
+  // It may be among the files that were written a moment ago and are not read yet.
+  await ensureNoteIndexReady(archiveDir, { upToDate: true });
+  return look();
 }
 
 /** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */

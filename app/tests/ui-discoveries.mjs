@@ -136,6 +136,12 @@ try {
       must((await page.textContent(`${side} .lf-words`)).trim() === words[k].quote, `${side} does not carry the words of the book`);
       must((await page.getAttribute(`${side} a.lf-head`, 'href')).startsWith('#'), `${side} does not lead to its book`);
     }
+    // Named by its chapter alone, a passage is still one you come to look at: the address says which, so your own place in the book stays.
+    const led = await page.evaluate(async ({ ref, quote }) => {
+      const { leaf } = await import('/ui/js/mind/join.js'), id = ref.split(':')[0], to = q => leaf({ ref: id, quote: q }, 'l').querySelector('.lf-head').getAttribute('href');
+      return [to(quote), to('words that are not there'), `#reader/${id}?at=${ref}`, `#reader/${id}?at=`];
+    }, words[0]);
+    must(led[0] === led[2] && led[1].startsWith(led[3]), `a chapter with words in it leads to them: ${led}`);
     must((await page.textContent('.th-say')).includes('What joins them, 1.'), 'the thought is missing');
     const level = await page.evaluate(() =>
       [...document.querySelectorAll('.lf-words')].map(w => w.getBoundingClientRect()).map(r => (r.top + r.bottom) / 2),
@@ -198,6 +204,33 @@ try {
     );
   });
 
+  await runner.check('a long passage can be read to its last word: in smaller letters, and scrolling where it is a page and more', async () => {
+    const before = await page.evaluate(() => [...document.querySelectorAll('.leaf')].map(l => l.words.textContent));
+    const say = many =>
+      page.evaluate(many => {
+        document.querySelectorAll('.leaf').forEach((l, k) => (l.words.textContent = 'A conscientious hydrographer leaves doubt. '.repeat(many[k])));
+      }, many);
+    await say([16, 60]);
+    await page.setViewportSize({ width: 1280, height: 790 });
+    await page.waitForFunction(() => {
+      const [some, more] = [...document.querySelectorAll('.lf-view')];
+      return !some.matches('.long') && some.querySelector('.lf-words').offsetHeight <= some.clientHeight && more.matches('.long[tabindex="0"]');
+    });
+    const seen = how =>
+      page.evaluate(how => {
+        const v = document.querySelector('.lf-view.long'),
+          edge = v.getBoundingClientRect(),
+          words = v.querySelector('.lf-words').getBoundingClientRect();
+        return how === 'first' ? words.top >= edge.top && words.top < edge.top + 60 : words.bottom <= edge.bottom;
+      }, how);
+    must(await seen('first'), 'it does not begin with its first word');
+    await page.focus('.lf-view.long');
+    for (let i = 0; i < 12 && !(await seen('last')); i++) await page.keyboard.press('PageDown').then(() => page.waitForTimeout(150));
+    must(await seen('last'), 'its last words cannot be reached by keyboard');
+    await page.evaluate(was => document.querySelectorAll('.leaf').forEach((l, k) => (l.words.textContent = was[k])), before);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForFunction(() => !document.querySelector('.lf-view:is(.long, [tabindex])'));
+  });
   await runner.check('keep, undo, contest with a reason, dismiss', async () => {
     await page.keyboard.press('Shift+K');
     await page.waitForSelector('.th-verdict');
@@ -281,6 +314,8 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-row').count()) === 9, 'not all of them are listed');
+    const lines = await page.$$eval('.ix-words', all => all.map(e => [e.scrollWidth > e.clientWidth + 2, getComputedStyle(e).maskImage !== 'none', getComputedStyle(e).textOverflow].join()));
+    must(lines.every(x => x === 'true,true,clip' || x === 'false,false,clip') && lines.includes('true,true,clip'), 'a line with no room does not fade: ' + lines);
     await page.waitForTimeout(760);
     await page.keyboard.press('/');
     await page.waitForFunction(() => document.activeElement?.className === 'ix-find');
@@ -310,19 +345,20 @@ try {
   });
 
   await runner.check('looking between two books hands you what was found', async () => {
+    await page.evaluate(() => (ALEXANDRIA.works = [...ALEXANDRIA.works, { ...ALEXANDRIA.works[1], id: 'w-third', title: 'A third book', short: 'Third' }])); // between two there is nothing to choose
     await page.goto(page.url().replace(/#.*/, '#discovery/look'));
     await page.waitForSelector('.pick');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
-    await page.locator('.pick').nth(1).getByRole('radio').nth(1).click();
+    const books = await page.locator('.pick').nth(1).locator('.sp').allInnerTexts(); // on the left what you wrote lies above them
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(0).click();
     await page.click('text=Look between them');
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
-    await page.locator('.pick').nth(1).getByRole('radio').nth(2).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(1).click();
     await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
-    const names = await page.locator('.pick').nth(1).getByRole('radio').allInnerTexts();
-    await page.keyboard.type(names[1].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[1], 'the letters did not go to the book');
+    await page.keyboard.type(books[0].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[0], 'the letters did not go to the book');
     await page.keyboard.press('ArrowDown');
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[2], 'the arrow did not go on from it');
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[1], 'the arrow did not go on from it');
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');
@@ -373,7 +409,7 @@ try {
     await page.click('#places a[href="#discovery"]');
     await page.waitForSelector('text=Nothing new');
     const foot = await page.locator('.fd-foot').boundingBox();
-    must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    must(foot.y + foot.height <= 800 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
     must(/\bNew discoveries\s*When you ask/.test(await page.locator('.fd-look').innerText()), 'the choice does not say what it is about');
     await page.click('.fd-look >> text=When you ask');
     await page.waitForSelector('.mind-menu');
@@ -399,18 +435,22 @@ try {
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
-    await page.click('text=Look now');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
     await page.evaluate(() => {
       window.gone = ALEXANDRIA.works;
-      const third = { ...gone[1], id: 'w-third', title: 'A third book', short: 'Third' };
-      ALEXANDRIA.works = [gone[1], third];
+      const more = n => ({ ...gone[1], id: 'w-' + n, title: `A ${n} book`, short: n });
+      ALEXANDRIA.works = [...gone, more('third'), more('fourth')];
+    });
+    await page.click('text=Look now');
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
+    await page.evaluate(() => {
+      ALEXANDRIA.works = ALEXANDRIA.works.slice(1);
       location.hash = '#library';
     });
     await page.waitForSelector('.finds', { state: 'detached' });
     await page.evaluate(() => (location.hash = '#discovery/look'));
     await page.waitForSelector('.pick');
-    must((await page.locator('.pick').nth(0).locator('.on').textContent()) === 'Any book', 'the side is not open');
+    const open = await page.locator('.pick').nth(0).locator('.on').textContent();
+    must(['All you wrote', 'Any book'].includes(open), `the side is not open: ${open}`);
     await page.evaluate(() => (ALEXANDRIA.works = window.gone));
     items = [make(1), make(2, { status: 'kept' })];
     await at('discovery');

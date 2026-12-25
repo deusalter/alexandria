@@ -1,35 +1,36 @@
 /* The whole archive on an earlier day: #days. The edge has a line for each day, as long as the number of pages that changed.
    Beside it, by place, the pages that are not as they were on the day you choose; each leads to its own earlier days. The
    whole day can be brought back: what is there now is kept as a day of its own first, and what you wrote since stays. */
-import { A, api, known, refresh } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { clock } from '../beside.js';
 import { h } from '../dom.js';
 import { daysHref, edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
-import { toast } from '../pieces.js';
+import { calledOf, iso, longDate } from '../mind/daybook.js';
+import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 
 const FEW = 40; // pages of a place that are shown at once
-const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['scholar', 'Sources']];
+const PLACES = [['note', 'Notes'], ['memory', 'Daybook'], ['manuscript', 'Studio'], ['annotations', 'Reader'], ['words', 'Reader'], ['discovery', 'Discoveries'], ['proposals', 'Discoveries'], ['book', 'Library'], ['book-source', 'Library'], ['question', 'Questions'], ['scholar', 'Sources'], ['summon', 'Conversations'], ['template', 'Templates']];
 const LEFT = /^(state\.json$|privacy\/|discoveries\/(settings\.json|usage\.jsonl)$)/; // what going back leaves as it is
+const UNSEEN = /^(memory\/agents\/|discoveries\/(feedback|judged)\.jsonl$|scholar\/returns\.jsonl$)/; // goes back with the day, and is no page of yours
+const placeOf = f => PLACES.find(p => p[0] === (/^scholar\/projects\//.test(f.path) ? 'question' : /^templates\//.test(f.path) ? 'template' : f.domain))?.[1] || 'Other files';
 const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
 
 /** What a page is called where you know it from, and where in its place it stands. */
 export function named(f) {
+  if (f.name) return [f.name, f.of || ''];
   const parts = f.path.split('/'), stem = parts.at(-1).replace(/\.[^.]+$/, '');
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
     const day = /^\d{4}-\d\d-\d\d/.exec(stem)?.[0], m = A.get(decodeURIComponent((f.openRoute || '').split('/')[1] || ''));
-    return [(m?.title !== day && m?.title) || (day ? longDate(day) : stem), ''];
+    return [calledOf(m) || (day ? longDate(day) : stem), ''];
   }
   if (f.domain === 'manuscript') {
     const draft = A.get(parts[1]), chapter = (draft?.chapters || []).find(c => c.file === parts.at(-1)); // one that is gone, or was named otherwise then, has only its file's name
     return stem === 'manuscript' ? [draft?.title || parts[1], ''] : [chapter?.title || (/^\d+$/.test(stem) ? 'Chapter ' + Number(stem) : stem.replace(/^\d+-/, '').replace(/-/g, ' ').replace(/^./, c => c.toUpperCase())), draft?.title || ''];
   }
-  if (f.domain === 'annotations') return [known(stem)?.title || stem, ''];
   if (f.domain === 'words') return ['Words you looked up', ''];
-  if (/^book/.test(f.domain)) return [A.get(parts[1])?.title || parts[1], ''];
   return [stem, ''];
 }
 const many = (list, one, more, rest, rests = rest) => (list.length ? `${list.length} ${list.length === 1 ? one + ' ' + rest : more + ' ' + rests}.` : null);
@@ -136,10 +137,10 @@ export function mount(main, route, ctx) {
     try { if (!kept.has(id)) kept.set(id, api('GET', `/api/history/days/${encodeURIComponent(id)}`)); got = await kept.get(id); }
     catch (e) { kept.delete(id); if (mine === turn && !gone) text.replaceChildren(h('p', { class: 'ad-none' }, 'It could not be read.')); return; }
     if (mine !== turn || gone) return;
-    const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path) && f.domain !== 'agent-memory'); // what agents keep for themselves comes back too, unsaid
+    const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path) && !UNSEEN.test(f.path));
     const chapters = new Set(apart.filter(f => /^manuscripts\/.*\.md$/.test(f.path)).map(f => f.path.split('/')[1])); // a draft whose chapters are named is not named again
     const by = new Map();
-    for (const f of apart) { if (f.path.endsWith('/manuscript.json') && chapters.has(f.path.split('/')[1])) continue; const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }
+    for (const f of apart) { if (f.path.endsWith('/manuscript.json') && chapters.has(f.path.split('/')[1])) continue; const name = placeOf(f); by.set(name, [...(by.get(name) || []), f]); }
     const names = [...new Set([...PLACES.map(p => p[1]), 'Other files'])].filter(n => by.has(n));
     for (const files of by.values()) files.sort((a, b) => (a.status === b.status ? named(a)[0].localeCompare(named(b)[0], undefined, { numeric: true }) : a.status === 'removed-since' ? -1 : 1));
     text.classList.remove('old');
@@ -151,7 +152,7 @@ export function mount(main, route, ctx) {
     try { await list(); }
     catch { if (!gone) page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'It could not be read'), h('button', { type: 'button', class: 'mbt main big', onclick: () => { page.replaceChildren(head, scroll, side); start(); } }, 'Try again'))); return; }
     if (gone) return;
-    if (!days.length) return page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, 'No earlier days yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library')));
+    if (!days.length) return page.replaceChildren(nothing('No earlier days yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library')));
     const want = route.query.get('v'), first = days.find(v => v.id === want) || days[0];
     strip = edge(items(), { chosen: first.id, choose: show, plain: true });
     side.replaceChildren(strip.el);

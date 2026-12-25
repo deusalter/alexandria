@@ -33,6 +33,13 @@ try {
   });
 
   srv = await startRealServer({ archiveDir: tmpArchive, keepArchive: true });
+  // A new archive is indexed as the server starts, and an open page is then told that every book has changed, reads
+  // everything again and asks for the open chapter a second time. That happens at an archive's first start only. What
+  // is measured here is every other start, so the indexing is let finish first.
+  for (const end = Date.now() + 60000; (await (await fetch(`${srv.baseUrl}/api/health`, { headers: srv.headers })).json()).indexing;) {
+    assert.ok(Date.now() < end, 'the new archive was still being indexed after a minute');
+    await new Promise((r) => setTimeout(r, 100));
+  }
   browser = await launchBrowser();
 
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -66,6 +73,10 @@ try {
     }
   });
 
+  // Only what opening needs is counted. What the app fetches once it is quiet (ui-lazy-startup covers it) would
+  // otherwise join the count on a slow machine.
+  await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
+
   const openScriptBefore = await getScriptMs();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(document.querySelector('.page.library .lib-title')?.textContent?.trim()), null, {
@@ -86,15 +97,12 @@ try {
     assert.equal(startup.blocksLoaded, 0, 'lean startup must not embed chapter blocks');
     assert.equal(startup.graphOnDemand, true, 'lean startup must defer graph construction');
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
-    // Every place and all eleven themes still load when the app opens, so each new screen adds two or
-    // three files: 197 requests on 22 December, 202 with the morning page, 234 with Read aloud, 242 with the
-    // errands and two agents side by side, 252 with how far you have read, visits and paragraphs that moved, 253 with HTML in notes, 254 with orders to an agent, 257 with words looked up, proposed notes and what is said once; one or two more on a slow machine. Lazy startup (#173)
-    // roughly halves them, and must bring this limit down to what it reaches. The room left here is less
-    // than one request for each of the twenty books.
+    // Lazy startup (ui/js/loader.js): the shell, the worn theme and the opening screen, and every theme's small script.
+    // 137 on GitHub when it landed (some of the start’s own questions of the server are counted there): the limit is that plus two. A new file that comes with the start counts; fetch it where it is used.
     // What you open now and then comes when you first do.
-    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/strand|js\/caret)\.js|\/css\/people\.css/.test(r));
+    const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing)|js\/(caret|nothing))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.ok(requests.length <= 260, `Open made ${requests.length} requests (limit 260)`);
+    assert.ok(requests.length <= 141, `Open made ${requests.length} requests (limit 141): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
@@ -115,6 +123,10 @@ try {
 
     // Open a middle chapter (chapter 2 of 8) so both neighbour prefetch (/api/texts?ids=)
     // and bounded chapter fetching (<= 4 of 8 chapters) are genuinely exercised.
+    // The Reader is here before the count begins. While it is still on its way, the archive can be read again between
+    // Find asking for this chapter (to name it) and the Reader asking, and then it is asked for twice. (This file lets
+    // nothing idle run, so the Reader would not come by itself.)
+    await page.evaluate(() => import('/ui/js/loader.js').then((m) => m.fetchScreen('reader')));
     const beforeOpen = requests.length;
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#reader/${encodeURIComponent(texts[1].id)}`, {
       waitUntil: 'load',
@@ -130,7 +142,7 @@ try {
     const openChapterFetches = openReqs.filter((r) => r.startsWith('/api/texts'));
     assert.ok(
       openChapterFetches.length <= 4,
-      `Opening 1 chapter of an 8-chapter book made ${openChapterFetches.length} chapter fetches (limit 4)`
+      `Opening 1 chapter of an 8-chapter book made ${openChapterFetches.length} chapter fetches (limit 4): ${openChapterFetches.join(' ')}`
     );
     const fetchedChapterIds = new Set();
     for (const req of openChapterFetches) {
@@ -257,6 +269,8 @@ try {
   });
 
   await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero script work', async () => {
+    // What the archive's check found before the window was here is asked for once, six seconds after it opens.
+    await page.waitForFunction(() => performance.now() > 7000);
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForTimeout(700);
     const beforeIdle = requests.length;

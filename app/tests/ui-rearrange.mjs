@@ -635,7 +635,7 @@ try {
     const until = (p, how, fn, arg) => p.waitForFunction(fn, arg, { timeout: 12000 }).catch(async () => { throw new Error(`in vain, ${how}: ` + (await p.evaluate(() => JSON.stringify([location.hash, AX.state.page?.flow?.place?.(), AX.store.get('visiting', null), document.querySelectorAll('.shut').length, document.querySelector('.way-back')?.textContent])))); });
     const there = async (p, how) => { await until(p, how, id => AX.state.page?.flow?.active?.id === id && document.querySelector('.shut') && document.querySelector('.way-back'), text.id); const now = await open(p); must(now === want, `${how}: ${now}`); };
     let p = await start('#reader/' + begun.id);
-    await until(p, 'the place', ([work, id]) => window.AX?.store.get('place.' + work, null)?.textId === id, [work, begun.id]);
+    await until(p, 'the place', ([work, id]) => document.querySelector('.book .blk') && window.AX?.store.get('place.' + work, null)?.textId === id, [work, begun.id]); // drawn: a key pressed before is pressed at nothing
     await p.keyboard.press('y');
     await p.getByRole('radio', { name: 'Scroll' }).or(p.getByRole('button', { name: 'Scroll' })).first().click();
     await p.keyboard.press('Escape');
