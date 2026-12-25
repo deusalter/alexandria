@@ -39,6 +39,7 @@ import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
 import {
   readPrivacyDoc,
+  agentAccess,
   evaluateAgentAccess,
   updatePrivacyForMove,
   closeAsBefore,
@@ -512,11 +513,12 @@ function buildTrail(folderNorm) {
 /**
  * List one level of folders and direct files inside `folder` (fast warm SQLite query).
  * Each returned child folder includes recursive `notes` count, direct subfolder count,
- * latest `updated` ISO timestamp across its subtree, and `allowAgents`.
+ * latest `updated` ISO timestamp across its subtree, and `allowAgents`. With `forAgents` each also
+ * says how many of its notes an agent may read (`open`): a note or a folder in it can be private by itself.
  */
 export async function getNotesTree(
   archiveDir,
-  { folder = '', includeAttachments = true, sync = false } = {}
+  { folder = '', includeAttachments = true, sync = false, forAgents = false } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
@@ -583,6 +585,7 @@ export async function getNotesTree(
         words: 0,
         maxMtime: 0,
         subFolders: new Set(),
+        ...(forAgents ? { open: 0 } : {}),
       });
     }
     if (slashIdx !== -1) {
@@ -620,12 +623,22 @@ export async function getNotesTree(
     }
   }
 
+  if (forAgents) {
+    const access = agentAccess(privacyDoc);
+    for (const r of db.prepare("SELECT path FROM files WHERE kind IN ('markdown', 'text')").all()) {
+      if (!r.path.startsWith(prefix)) continue;
+      const slash = r.path.indexOf('/', prefix.length), child = slash > 0 && directChildren.get(r.path.slice(0, slash));
+      if (child && access(r.path, { isFolder: false }).allowed) child.open++;
+    }
+  }
+
   const foldersOut = [...directChildren.values()]
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
     .map((c) => ({
       path: c.path,
       name: c.name,
       notes: c.notes,
+      ...(forAgents ? { open: c.open } : {}),
       folders: c.subFolders.size,
       attachments: c.attachments,
       words: c.words,
@@ -910,7 +923,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false, writ
     const content = decoded.text;
     const rev = contentRevision(rawBuf);
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
-    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
+    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
     const lookup = getCachedLookup(archiveDir, db);
     const aboutFile = db.prepare('SELECT title, opening FROM files WHERE path = ?');
     const outgoingLinks = parsed.links.map((link) => {
@@ -1483,7 +1496,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
 
     const destStat = await pathStat(destAbs);
     if (destStat && !isCaseOnlyRename) {
-      throw httpError(409, `Destination "${toPath}" already exists.`);
+      const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
+      const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
+      const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
+      throw httpError(409, `There is already a ${what} called ${called}${at === '.' ? '' : ' in ' + at}.`);
     }
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
@@ -1957,7 +1973,6 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
@@ -1968,7 +1983,12 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
   else if (subpath) heading = subpath;
 
-  return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+  const look = () => resolveLinkTarget(getCachedLookup(archiveDir, db), { target, heading, blockId, external: false }, fromNorm);
+  const found = look();
+  if (found.resolvedPath) return found;
+  // It may be among the files that were written a moment ago and are not read yet.
+  await ensureNoteIndexReady(archiveDir, { upToDate: true });
+  return look();
 }
 
 /** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */

@@ -726,7 +726,7 @@ async function measureNextChapter(srv, page, corpus, runs, theme) {
 }
 
 async function measurePlaces(srv, page, runs, theme) {
-  const sequence = ['library', 'reader', 'studio', 'human-memory', 'agent-memory', 'discovery'];
+  const sequence = ['library', 'reader', 'studio', 'human-memory', 'discovery'];
   const samples = [];
   const byPlace = {};
   const c0 = cpuSnapshot();

@@ -28,7 +28,9 @@ export function makeCiting(room) {
     update(value, tr) {
       for (const e of tr.effects) if (e.is(set)) return e.value;
       if (!tr.docChanged) return value;
-      return value.flatMap((c) => { const from = tr.changes.mapPos(c.from, 1), to = tr.changes.mapPos(c.to, -1); if (to <= from) return []; if (from === c.from && to === c.to) return [c]; return tr.newDoc.sliceString(from, to) === c.raw ? [{ ...c, from, to }] : []; });
+      return value.flatMap((c) => { const from = tr.changes.mapPos(c.from, 1), to = tr.changes.mapPos(c.to, -1); if (to <= from) return []; if (from === c.from && to === c.to) return [c]; const raw = tr.newDoc.sliceString(from, to); if (raw === c.raw) return [{ ...c, from, to }];
+        // While you change a page number its note stays in the margin, until it is known how it prints now.
+        return c.note && /^\[[^[\]\n]*@[^[\]\n]*\]$/.test(raw) ? [{ ...c, from, to, raw, stale: true }] : []; });
     },
   });
   class Printed extends WidgetType {
@@ -91,7 +93,7 @@ export function makeCiting(room) {
     const view = room.view(); if (dead || !view) return; const state = view.state, texts = {}, begins = {}, now = new Set(), turn = ++asked;
     for (const s of sections(state)) { if (s.kind !== 'chapter') continue; const text = bodyOf(state, s), key = nn(s.n); if (HAS.test(text)) now.add(key); if (now.has(key) || last.has(key)) { texts[key] = text; begins[key] = s.body; } }
     if (!now.size && !last.size) { if (printed.works.length || printed.missing.length) finish(view, [], { works: [], missing: [] }); return; }
-    let r; try { r = await room.api('POST', url(room.id), { texts, style: room.style() }); } catch (e) { if (!dead && turn === asked) room.trouble?.(e); return; }
+    let r; try { r = await room.api('POST', url(room.id), { texts, style: room.style() }); } catch (e) { if (dead || turn !== asked) return; const v = room.view(), old = v.state.field(all); if (old.some((c) => c.stale)) v.dispatch({ effects: set.of(old.filter((c) => !c.stale)) }); room.trouble?.(e); return; }
     if (dead || turn !== asked) return; if (view.state.doc !== state.doc) return ask(60);
     const out = []; for (const [key, list] of Object.entries(r.chapters || {})) for (const c of list) {
       const from = begins[key] + c.from, to = begins[key] + c.to, note = c.note != null, alone = note && c.noteNumber == null;
@@ -105,7 +107,7 @@ export function makeCiting(room) {
   const watch = EditorView.updateListener.of((u) => { if (u.docChanged) ask(); });
 
   // ---- what is offered while you type ----
-  let list = [], on = 0, at = null, above = false, shut = null, sample = 0, drew = ''; const TRY = new Map();
+  let list = [], on = 0, at = null, stood = false, above = false, shut = null, sample = 0, drew = ''; const TRY = new Map();
   const box = h('div', { class: 'cite-offer even', hidden: true, onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }), options = h('div', { class: 'cite-rows', role: 'listbox', id: 'cite-rows', 'aria-label': 'Sources' }), foot = h('div', { class: 'cite-foot' }), print1 = h('div', { class: 'cite-print' }), acts = h('div', { class: 'cite-acts' }); foot.append(print1, acts); box.append(options, foot); room.root.append(box);
   // The words being typed, or the citation the caret stands in. Headings never take citations.
   const inBody = (state, pos) => { const s = section(state, indexAt(state, pos)); return !!s && s.kind === 'chapter' && pos > s.head; };
@@ -115,16 +117,22 @@ export function makeCiting(room) {
     const tail = opened ? /^[^\];]*/.exec(rest)[0] : ''; let { query, place } = t; if (tail && place == null) { const c = (query + tail).indexOf(','); if (c < 0) query += tail; else { place = (query + tail).slice(c + 1).trim(); query = (query + tail).slice(0, c).trim(); } } else if (tail) place = (place + tail).trim();
     return { from, to: r.head + tail.length, query, place, inside: !!opened, begun: !within && /\[-?$/.test(before), end: opened ? r.head + within[0].length : null };
   }
+  const held = (view) => view.hasFocus || box.contains(document.activeElement) || acts.contains(document.activeElement);
   function offer(view) {
-    if (dead) return; const now = view.hasFocus || box.contains(document.activeElement) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
+    if (dead) return; const now = held(view) ? look(view.state) : null; if (!now) { shut = null; return hide(); } if (shut === now.from) return hide();
     if (!rows.length) { sources().then(() => { if (rows.length) offer(room.view()); }, () => {}); return hide(true); }
     const used = new Map(); for (const w of printed.works) used.set(w.id, 20); const same = at && at.from === now.from && at.query === now.query; at = now; list = match(rows, now.query, used).slice(0, MOST);
-    if (!list.length) return hide(true); if (!same) on = 0; if (box.hidden) side(view); draw(view);
+    if (!list.length) return hide(true); if (!same) on = 0;
+    // Nothing to choose, and the margin has the note: what can be done stands under it there.
+    const c = only() && inside(view.state); if (c?.note && room.sides?.()?.under(c.from, acts)) { stood = true; box.hidden = true; point(); preview(); return; }
+    leave(true); if (box.hidden) side(view); draw(view);
   }
+  const only = () => at.inside && list.length === 1 && list[0].key === at.query;
+  function leave(stay) { if (!stood) return; const here = stay && acts.contains(document.activeElement); stood = false; room.sides?.()?.under(null); foot.append(acts); if (here) room.view()?.focus(); }
   function draw(view) {
     lay(options, list.map((r) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + (r.key || r.workId), 'aria-label': [surname(r.author), r.title, r.year].filter(Boolean).join(', '), 'aria-selected': 'false', onclick: (e) => { on = [...options.children].indexOf(e.currentTarget); take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
     // Inside a citation there is nothing to choose: only how it prints.
-    options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
+    options.hidden = only(); if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
   const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et\u00a0al.' : l.join(' and '); };
   function choose(i) {
@@ -140,7 +148,7 @@ export function makeCiting(room) {
     const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark, can = [r?.key, r?.workId, at.inside].join();
     // Only when it is another one: a button you are pressing, or have gone to, must stay.
     if (can !== drew) { drew = can; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const end = at?.end; hide(); room.openBook(r.workId, end); } }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : [])); }
-    if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
+    if (stood) return; if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.
@@ -151,7 +159,7 @@ export function makeCiting(room) {
       box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto'; point();
     } });
   }
-  function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; point(); }
+  function hide(keep) { leave(); if (!keep) at = null; if (box.hidden) return; box.hidden = true; point(); }
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
@@ -164,19 +172,22 @@ export function makeCiting(room) {
   const keys = Prec.highest(keymap.of([
     { key: 'ArrowDown', run: () => offering() ? (choose(on + 1), true) : false }, { key: 'ArrowUp', run: () => offering() ? (choose(on - 1), true) : false },
     { key: 'Enter', run: (v) => { if (offering()) { take(v); return true; } const c = inside(v.state); if (!c) return false; v.dispatch({ selection: { anchor: c.to } }); return true; } },
-    { key: 'Tab', run: (v) => { if (!offering()) return false; const b = acts.querySelector('button'); if (at.inside && b) b.focus(); else take(v); return true; } },
+    { key: 'Tab', run: (v) => { if (stood) { acts.querySelector('button')?.focus(); return true; } if (!offering()) return false; const b = acts.querySelector('button'); if (at.inside && b) b.focus(); else take(v); return true; } },
     { key: 'Escape', run: (v) => { const c = inside(v.state); if (c) { v.dispatch({ selection: { anchor: c.to } }); return true; } if (!offering()) return false; shut = at.from; hide(true); return true; } },
     // Backspace after a citation opens it, so that its page can be changed.
     { key: 'Backspace', run: (v) => { const r = v.state.selection.main, c = r.empty && v.state.field(all).find((x) => x.to === r.head); if (!c || !c.raw.endsWith(']')) return false; v.dispatch({ selection: { anchor: c.to - 1 } }); return true; } },
   ]));
-  box.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } });
-  box.addEventListener('focusout', () => setTimeout(() => { const v = room.view(); if (v && !dead) offer(v); }));   // gone on to somewhere else
+  acts.addEventListener('keydown', (e) => { if (e.key === 'Tab') along(e, acts, room.view()); else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } });
+  acts.addEventListener('focusout', () => setTimeout(() => { const v = room.view(); if (v && !dead) offer(v); }));   // gone on to somewhere else
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-cite'); if (!el || e.button) return false; const c = view.state.field(all).find((x) => x.from === Number(el.dataset.at)); if (!c) return false; e.preventDefault(); enter(c); return true; } });
   function enter(c) { const view = room.view(); view.dispatch({ selection: { anchor: c.raw.endsWith(']') ? c.to - 1 : c.to }, scrollIntoView: true }); view.focus(); }
   const offers = ViewPlugin.fromClass(class { update(u) { if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(() => { const v = room.view(); if (v) offer(v); }); else if (u.geometryChanged && !box.hidden) place(u.view); } });
 
   Object.assign(api, {
     extensions: [all, inText, signs.of((state) => state.field(all).filter((c) => !open(state, c)).map((c) => ({ from: c.from - gapOf(state, c), to: c.to, own: !c.note || !!c.name }))), works, keys, press, offers, watch], again, ask, enter,
+    // The margins have been laid: the note may be there now, or no longer. While you are elsewhere nothing changes: a page too
+    // busy to hear that you went and came back would never offer it again.
+    seat() { const v = room.view(); if (v && !dead && held(v) && (stood || (!box.hidden && at?.inside && options.hidden))) offer(v); },
     learnStyles: () => room.api('GET', '/api/styles').then((l) => { if (JSON.stringify(l) === JSON.stringify(styles)) return; styles = l; const v = room.view(); if (v && !dead) v.dispatch({ effects: shown.of(null) }); room.onPrinted?.(); }).catch(() => {}), start() { api.learnStyles(); ask(0); },
     // Where a source is cited; and citing one where the caret is.
     uses: (key) => { const re = new RegExp('@\\{?' + key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_:-])', 'u'); return (room.view()?.state.field(all) || []).filter((c) => re.test(c.raw)); },
@@ -187,7 +198,7 @@ export function makeCiting(room) {
   });
   api.printed = { all: api.all, notes: api.notes };
   const live = (get) => ({ get, enumerable: true });
-  return Object.defineProperties(api, { works: live(() => printed.works), missing: live(() => printed.missing), styles: live(() => styles), open: live(() => !box.hidden) });
+  return Object.defineProperties(api, { works: live(() => printed.works), missing: live(() => printed.missing), styles: live(() => styles), open: live(() => stood || !box.hidden) });
 }
 const NAMES = { 'chicago-note-bibliography': 'Chicago, notes', 'chicago-author-date': 'Chicago, author and date', mla: 'MLA', apa: 'APA' };
 export const nameOfStyle = (s) => NAMES[s.id] || s.name;

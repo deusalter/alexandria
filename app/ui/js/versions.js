@@ -23,7 +23,6 @@ const isAt = route => {
   const at = here(), r = route && plain(route);
   if (!r || !r.includes('/')) return false;
   if (at === r || at.startsWith(r + '/')) return true;
-  if (at === '#agent-memory') return r.startsWith(at + '/'); // where all of them speak
   const { surface, arg } = state.route, open = surface === 'reader' && known((arg || '').split(':')[0]);
   return !!open && r === '#reader/' + open.workId;
 };

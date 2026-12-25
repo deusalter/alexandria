@@ -204,7 +204,7 @@ try {
     const beforeNav = requests.length;
     const switchScriptMs = [];
 
-    const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
+    const places = ['reader', 'studio', 'human-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
         const sBefore = await getScriptMs();
