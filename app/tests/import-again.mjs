@@ -134,7 +134,7 @@ await check('the parts of a story that were chapters become one: every mark and 
 });
 
 await check('marks in the printed notes of such parts go along, and so does one on words that stand more than once', async () => {
-  const dir = await archive(), part = (k) => [`The rope was coiled on the ${k} morning, and nobody said by whom.`, '“Yes.”', `She went in before the ${k} bell.[[The ${k} bell was cast in Riga.]]`], others = ['Salt', 'Tar', 'Bread', 'Lamps', 'Ice'].map((name) => [name, [`That was the year of the ${name.toLowerCase()}.`, '“Yes.”']]);
+  const ROPE = 'The rope lay where the ferry had left it, and for a week nobody on the quay would say whose turn it was to coil it and carry it in.', dir = await archive(), part = (k) => [`${ROPE} It was the ${k} morning.`, '“Yes.”', `She went in before the ${k} bell.[[The ${k} bell was cast in Riga.]]`], others = ['Salt', 'Tar', 'Bread', 'Lamps', 'Ice'].map((name) => [name, [`${ROPE} That was the year of the ${name.toLowerCase()}.`, '“Yes.”']]);
   const work = await bring(dir, epub([['The Rope', part('first')], ['The second morning', part('second')], ['The third morning', part('third')], ...others])), was = await chapters(dir, work.id);
   const on = (t, b, words, quote) => ({ workId: work.id, textId: t.id, target: b.id, start: words.indexOf(quote), end: words.indexOf(quote) + quote.length, quote, note: 'mine' });
   const made = was.slice(0, 3).flatMap((t) => { const f = t.footnotes[0], yes = t.blocks.find((b) => b.text === '“Yes.”'); return [on(t, f, f.paragraphs[0], f.paragraphs[0]), on(t, f, f.paragraphs[0], 'cast in Riga'), on(t, yes, yes.text, 'Yes')]; }).map((a, i) => ({ id: `a-${i}`, ...a }));
