@@ -67,7 +67,7 @@ export const holdsWhole = (text, terms) => holds(text, terms.map(ended));
 export const grownIn = (text, terms) => (terms.every(t => t.whole) ? terms : terms.map(t => (!t.whole && seek(text, ended(t)) >= 0 ? ended(t) : t)));
 
 /** Whether the last word typed stands in this folded text only in longer ones ("little" for "lit"), and not with an ending of its own either ("lamps" for "lamp"). */
-export const outgrown = (text, terms) => !['', 's', "'s", 'es', 'ed', 'ing'].some(end => seek(text, { s: terms.at(-1).s + end, whole: true }) >= 0);
+export const outgrown = (text, terms) => seek(text, terms.at(-1)) >= 0 && !['', 's', "'s", 'es', 'ed', 'ing'].some(end => seek(text, { s: terms.at(-1).s + end, whole: true }) >= 0);
 
 /** All the words in a row, as they were typed, looked for as one: to the letter, and with the last of them still growing. */
 const inARow = (terms, whole = terms.at(-1)?.whole) => (terms.length ? { s: terms.map(t => t.s).join(' '), whole } : null);
