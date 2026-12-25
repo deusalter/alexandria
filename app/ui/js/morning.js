@@ -233,11 +233,13 @@ const pictures = w => !!w.scanned && !w.machineReading;
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
-/** The book you were last in, or the last that came. */
+const WEEKS = 60 * 864e5; // how long ago you may have been in a book that you are still reading
+/** The book you were last in, or the last that came. One you have read to its end gives way to another you are reading. */
 function inHand() {
   const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
   // One that is gone: then the book you were in before it.
-  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
+  const lately = books().filter(been).sort((a, b) => been(b) - been(a)), held = (was && String(was.id).startsWith('w-') && A.get(was.id)) || lately[0];
+  const begun = (held?.status === 'read' && lately.find(w => w.status === 'reading' && Date.now() - been(w) < WEEKS)) || held;
   return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
 }
 function reading() {
