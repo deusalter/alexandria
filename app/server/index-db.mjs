@@ -8,7 +8,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
-import { nameOfNote } from './notes/markdown.mjs';
+import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -686,8 +686,9 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
     ? fm.aliases.map(String)
     : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
 
-  const underlined = /^ {0,3}(?![#>|`~-])(\S.*)\r?\n {0,3}=+[ \t]*$/m; // A heading, with a line of === below it
-  const title = nameOfNote(fm.title, stem.normalize('NFC'), headings.find((h) => h.level === 1)?.text || (ext === '.md' && underlined.exec(body)?.[1].trim()));
+  // One that nobody named is called by its first heading, and which that is the reader of notes says.
+  const given = stem.normalize('NFC');
+  const title = nameOfNote(fm.title, given, '', '') || (ext === '.md' ? parseMarkdown(raw, { fileName: given, fallbackTitle: given }).title : given);
 
   const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
@@ -4933,7 +4934,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const toUpdate = [];
     const toRemove = [];
-    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file'; // an older index called them by their first heading
+    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file, 2'; // an older index called some of them otherwise
     for (const item of statted) {
       if (item.skippedSyncArtifact) continue;
       if (!item.st || !item.st.isFile()) {
@@ -4958,7 +4959,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (toUpdate.length === 0 && toRemove.length === 0) {
-      if (anew) this.setMeta('notes_called_by', 'file');
+      if (anew) this.setMeta('notes_called_by', 'file, 2');
       return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
     }
 
@@ -5074,7 +5075,7 @@ export class ArchiveIndex extends EventEmitter {
       });
       this._linksResolved = true;
     }
-    if (anew) this.setMeta('notes_called_by', 'file');
+    if (anew) this.setMeta('notes_called_by', 'file, 2');
 
     return { scanned: statted.length, updated, removed, changes };
   }
