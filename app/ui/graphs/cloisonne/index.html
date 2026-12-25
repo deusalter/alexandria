@@ -34,11 +34,11 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 #scrub .knob { position: absolute; top: 4px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fffaf0, #cfc6b4 60%, #8f877a); box-shadow: 0 0 0 1.5px #0b0a0a, 0 0 6px #000; }
 #scrub .now { position: absolute; top: -15px; left: 0; right: 0; text-align: center; font-size: 13px; color: var(--ivory); }
 
-/* ---- bloom nameplates (far): crisp engraved pewter tablets soldered into the leading — zero soft halos */
+/* ---- bloom nameplates (far): small panes soldered into the leading, in the deepest firing of their own bloom's colour (--deep, main.js) — zero soft halos */
 #names, #ins { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
 .bname { position: absolute; left: 0; top: 0; box-sizing: border-box; text-align: center; font-family: var(--caps); font-weight: 500; text-transform: uppercase; letter-spacing: .13em; color: #f4ebd6; opacity: 0;
   padding: .15em .46em .15em .52em; border-radius: 2px; line-height: 1.15; white-space: pre;
-  background: linear-gradient(180deg, #1d1b19 0%, #131211 58%, #0d0c0b 100%);
+  background: linear-gradient(180deg, rgba(255, 248, 232, .06), rgba(0, 0, 0, .22)) var(--deep, #151311); transition: background-color .9s ease;
   border: 1px solid rgba(212, 200, 178, .34);
   box-shadow: 0 0 0 1.5px #070606, inset 0 1px 0 rgba(255, 248, 232, .14), inset 0 -1px 0 rgba(0, 0, 0, .55);
   text-shadow: 0 1px 0 rgba(0, 0, 0, .92); will-change: transform; }
@@ -47,7 +47,7 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 .bname.yours { font-family: "La Belle Aurore", cursive; font-weight: 400; text-transform: none; letter-spacing: 0; line-height: 1; color: #1b1a20; text-shadow: none; -webkit-text-stroke: .02em currentColor;
   padding: .3em .5em .02em; background: #f7f5ef; border-color: #c9a24a; box-shadow: 0 0 0 1.5px #070606, inset 0 0 .4em rgba(120, 132, 170, .35); }
 .bname.yours, .bname.yours .n { font-size-adjust: .5; }
-body.nodecor .bname:not(.yours) { background: #131211; border-color: rgba(212, 200, 178, .38); box-shadow: 0 0 0 1.5px #070606; }
+body.nodecor .bname:not(.yours) { background: var(--deep, #131211); border-color: rgba(212, 200, 178, .38); box-shadow: 0 0 0 1.5px #070606; }
 
 /* ---- inscriptions set inside the glass */
 .ins { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; transition: opacity .18s ease; will-change: transform; overflow: hidden;
