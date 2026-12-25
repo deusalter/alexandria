@@ -109,9 +109,9 @@ try {
   });
 
   await runner.check('a note you changed or made private elsewhere is so when you come back, however late the answer comes', async () => {
-    const folder = path.join(dir, 'memory/notes/Lake'), old = 'The loon laughs so loud over the pond that nobody lonely could stay so for long.', now = 'The loon laughs so loud over the pond that nobody lonely sleeps before the morning.';
+    const folder = path.join(dir, 'memory/notes/Lake'), old = 'My grandmother said a loon laughs over the pond whenever somebody lonely has married for money, and she set another plate.', now = 'My grandmother said a loon laughs over the pond whenever somebody lonely has married for money, and she locked the door.';
     put('books/w-pond/meta.json', { id: 'w-pond', title: 'The Pond', author: 'A. Writer', year: 1854, textIds: ['t-pond-1'] }); put('books/w-pond/text/001.json', { id: 't-pond-1', workId: 'w-pond', n: 1, title: 'Alone', blocks: [LOON].map(block) });
-    put('memory/notes/Lake/Loon.md', `I wrote this by the window.\n\n${old}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await open(); for (let i = 0; i < 6 && !(await lifted()).includes(old); i += 1) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); } assert.ok((await lifted()).includes(old));
+    put('memory/notes/Lake/Loon.md', `I wrote this by the window.\n\n${old}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await open(); for (let i = 0; i < 6 && !(await lifted()).includes(old); i += 1) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(150); } assert.ok((await lifted()).includes(old), JSON.stringify([await lifted(), (await nearYours(dir)).pairs.map((p) => [p.left.quote, p.right.quote])]));
     await page.route('**/api/discoveries/near*', async (r) => { await new Promise((f) => { setTimeout(f, 900); }); await r.continue(); });
     const away = () => page.evaluate(() => { location.hash = '#library'; }).then(() => page.waitForFunction(() => document.documentElement.dataset.surface === 'library')), back = () => page.evaluate(() => { location.hash = '#discovery'; });
     await away(); fs.writeFileSync(path.join(folder, 'Loon.md'), `I wrote this by the window.\n\n${now}\n\nThen it was dark.\n`); await call('GET', '/api/notes/tree?sync=1'); await back(); await page.waitForFunction((x) => [...document.querySelectorAll('.lf-words')].some((w) => w.innerText === x), now); assert.ok((await page.innerText('.join')).includes('Then it was dark'));
@@ -123,7 +123,7 @@ try {
     book('pond', 'The Pond', LOON); book('sea', 'The Sea', TOLL); draft(); for (let i = 0; i < 43; i += 1) put(`memory/notes/${['', 'Craft/', 'People/'][i % 3]}Note ${i}.md`, `Thought ${i}: whoever waits at the ferry long enough begins to count the days by the ropes.\n`);
     put('memory/yours/2026-12-21-ferry.md', `---\nid: h-2026-12-21\nkind: journal\ndate: 2026-12-21\ntitle: Rain\n---\n\n${EVENING}\n`);
     put('discoveries/d-001.json', { id: 'd-001', agent: 'claude', title: 'Company', thesis: 'Both are asked to pay.', strength: 0.8, status: 'kept', date: '2026-12-22', nodes: [{ ref: 't-pond-1:1', start: 0, end: 20, quote: LOON.slice(0, 20) }, { ref: 't-sea-1:1', start: 0, end: 20, quote: TOLL.slice(0, 20) }] });
-    await call('GET', '/api/notes/tree?sync=1'); await open('discovery/look'); const side = (n) => page.locator('.pick').nth(n).getByRole('radio'), own = ['Your notes', 'Craft', 'People', 'Your days', 'The Ferry House'];
+    fs.rmSync(path.join(dir, 'memory/notes/Lake'), { recursive: true, force: true }); await call('GET', '/api/notes/tree?sync=1'); await open('discovery/look'); const side = (n) => page.locator('.pick').nth(n).getByRole('radio'), own = ['Your notes', 'Craft', 'People', 'Your days', 'The Ferry House'];
     assert.deepEqual([await side(0).allInnerTexts(), await side(1).allInnerTexts()], [['All you wrote', ...own, 'The Pond', 'The Sea'], ['Anything', 'The Pond', 'The Sea', ...own]]);
     await side(0).filter({ hasText: 'Your days' }).click(); await side(1).filter({ hasText: 'The Pond' }).click(); const n = looks.length; await page.getByRole('button', { name: 'Look between them' }).click(); await page.waitForSelector('.th-working.ended'); assert.deepEqual(looks.slice(n).map((l) => l.between), [['days', 'w-pond']]);
     const { buildCandidatesBetween } = await import('../server/connections/candidates.mjs'), { loadArchive } = await import('../server/archive.mjs'), [best] = await buildCandidatesBetween(await loadArchive(dir), 'days', 'w-pond', { archiveDir: dir }); assert.deepEqual([best.left.ref, best.right.ref].sort(), ['h-2026-12-21', 't-pond-1:1']);
@@ -138,7 +138,7 @@ try {
   });
 
   await runner.check('while a graph is on the screen the reading waits, and nothing else does', async () => {
-    const told = []; page.on('request', (r) => { if (r.url().endsWith('/activity')) told.push(r.postData()); }); await open('graph'); await page.waitForRequest((r) => r.url().endsWith('/activity') && r.postData() === '{"looking":true}', { timeout: 15_000 });
+    const told = []; page.on('request', (r) => { if (r.url().endsWith('/activity')) told.push(r.postData()); }); await Promise.all([page.waitForRequest((r) => r.url().endsWith('/activity') && r.postData() === '{"looking":true}', { timeout: 15_000 }), page.evaluate(() => { location.hash = '#graph'; })]);
     assert.equal((await call('POST', '/api/discoveries/activity', { looking: true })).lastActivityAt, null);
   });
 
