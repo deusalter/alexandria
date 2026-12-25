@@ -1,6 +1,7 @@
 /* The morning page: #morning. What leads has the page and gives it its form; the rest stands under a rule.
    What stands on it is in ../morning.js, how it looks in css/morning.css, and why in docs/design/morning.md. */
 import { A, agentName, api, refresh } from '../archive.js';
+import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
@@ -58,8 +59,8 @@ const DRAW = {
     book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
-      of(t.name, t.part || t.work.author)),
+        on.next.map((p, i) => h('span', { class: 'mn-p' + ((i ? p : on.before + p).includes('\n') ? ' is-verse' : '') }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before), p)), t.pictures && t.name),
+      t.pictures ? (t.work.author ? of(t.work.author, t.part) : of(t.part)) : of(t.name, t.part || t.work.author)),
   ],
   found: (t, big, book, most = big ? 60 : 30) => [
     ...t.ends.flatMap((e, i) => [
@@ -72,7 +73,9 @@ const DRAW = {
     h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') }, big && on.before ? h('span', { class: 'mn-before' }, on.before) : null, h('mark', { class: 'hl k-' + (t.a.kind || 'mark') }, on.words), big && on.after ? h('span', { class: 'mn-before' }, on.after) : null),
     of(t.name, t.part),
   ],
+  // An agent's own, and beside it the words it is about, as they stand where you or a book wrote them.
   question: (t, big) => [
+    t.beside ? h('span', { class: 'mn-beside' }, h('span', { class: 'mn-words ' + (t.beside.yours ? 'mk-you' : 'mk-book') }, t.beside.yours ? runs(t.beside.words).map(r => (r.em ? h('em', null, r.text) : r.text)) : t.beside.words), of(t.beside.name, t.beside.part)) : null,
     h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.agent ? curly(t.words) : t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
@@ -179,6 +182,9 @@ export function mount(main, route, ctx) {
     if (made && !gone) hand.direct(made.do); // drawn again, with what it laid
   };
   const laid = () => { const by = hand.layout.laid.morning; return by?.day === dayOf(now) ? by : null; }; // yesterday’s is over, also in a window that was not closed
+  // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
+  const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
+  const heard = onFiles('morning', come, dayOf(now));
   lay().then(() => (gone ? null : today(now, laid()))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
@@ -215,6 +221,9 @@ export function mount(main, route, ctx) {
     const open = rest.flatMap((el, i) => (el.matches('.mn-reading') ? [[el, made.things[i + 1]]] : [])); // books under the rule: only their words are drawn again
     // So many words each: your sentence under the rule, or a mark there, and your sentence where it leads; a passage that leads, and one under the rule; the two that were found.
     const STEPS = [[34, 90, 58, 32, 30], [34, 90, 42, 32, 30], [34, 90, 42, 32, 30, true], [26, 90, 42, 26, 22, true], [26, 70, 30, 22, 22, true], [18, 54, 30, 18, 16, true], [12, 40, 24, 14, 12, true], [12, 30, 18, 12, 12, true]], mine = its && !draft ? 1 : 0;
+    // The words a question is about are not set a second time where they stand on the page already.
+    const cited = page.querySelector('.mn-beside'), flat = s => s.replace(/\s+/g, ' ').trim();
+    const there = () => { if (cited) cited.hidden = things.some(el => !el.contains(cited) && flat(el.textContent).includes(flat(cited.firstChild.textContent))); };
     /** Lays the page out so, and says by how much it is too tall. */
     const over = ([under, first, most, few, ends, full]) => {
       sheet.classList.toggle('is-full', !!full); sheet.classList.remove('is-grown');
@@ -223,7 +232,7 @@ export function mount(main, route, ctx) {
       if (find) say(find, had, false, ends);
       if (passages) say(lead, book, true, most);
       for (const [el, t] of open) el.querySelector('.mn-text').replaceWith(DRAW[t.kind](t, false, true, few).at(-1));
-      ended(); fit(lead);
+      there(); ended(); fit(lead);
       return Math.max(0, lead.scrollHeight - lead.clientHeight - 1) + sheet.scrollHeight - sheet.clientHeight;
     };
     // The first that fits, or else the one that comes nearest to it. Of your own words no more is left out than wins room.
@@ -249,5 +258,5 @@ export function mount(main, route, ctx) {
   ctx.onKey(['ArrowRight', 'ArrowDown', 'j'], () => step(1));
   ctx.onKey(['ArrowLeft', 'ArrowUp', 'k'], () => step(-1));
   ctx.onKey(['Enter'], onward);
-  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; } };
+  return { focus: () => page.querySelector('.mn-it'), destroy: () => { gone = true; heard(); } };
 }

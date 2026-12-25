@@ -105,12 +105,16 @@ const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), S
 // The end of the last word and what closes it; one letter where a line may end between any two.
 const LAST = /(?:[^\s\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}]{1,16}|\S\p{M}*[\u0E33\u0EB3]?[^\s\p{L}\p{N}]{0,3})$/u, STOPS = /^[^\s\p{L}\p{N}[*_<@\\]{0,4}/u;
 const KEEP = Decoration.mark({ class: 'ed-keep', inclusiveStart: true, inclusiveEnd: true });
+// What goes on behind a sign without a space: the rest of a word, and one letter where a line may end between any two.
+const NEXT = /^(?:(?:(?![\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}\p{sc=Thai}\p{sc=Laoo}\p{sc=Khmr}\p{sc=Mymr}])[\p{L}\p{M}\p{N}’']){1,16}|[\p{L}\p{N}]\p{M}*)?/u;
+// The signs of emphasis are hidden, and a line could end at them in the middle of a word, or before its stop.
+export const tight = (text, p) => (p.a ? [[p.from, p.from + p.a], [p.to - p.b, p.to]].filter(([, b]) => /\S/.test(text[b] || '')) : p.kind === 'esc' ? [[p.from, p.to]] : []).filter(([a]) => /[^\s–—]/.test(text[a - 1] || '')).map(([from, to]) => ({ from, to, on: true }));
 // Where a line does not end: from the last word through its stops and every sign that follows without a space. One stretch
-// for all of them, since two that meet could part there. signs: { from, to, own } as they stand; own: it brings its own words.
+// for all of them, since two that meet could part there. signs: { from, to, own, on } as they stand; own: it brings its own words; on: the word can go on behind it.
 export function holds(text, begin, signs) {
   const out = [];
   for (const s of signs) {
-    const last = out.at(-1), before = text.slice(Math.max(begin, last?.[1] ?? 0), s.from), from = s.from - (s.own ? 0 : LAST.exec(before)?.[0].length || 0), to = s.to + STOPS.exec(text.slice(s.to))[0].length;
+    const last = out.at(-1), before = text.slice(Math.max(begin, last?.[1] ?? 0), s.from), from = s.from - (s.own ? 0 : LAST.exec(before)?.[0].length || 0), on = s.to + (s.on ? NEXT.exec(text.slice(s.to))[0].length : 0), to = on + STOPS.exec(text.slice(on))[0].length;
     if (last && (from <= last[1] || /^[^\s\p{L}\p{N}]*$/u.test(before))) last[1] = to; else out.push([from, to]);
   }
   return out;
@@ -137,7 +141,7 @@ export function setting(o = {}) {
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
-      const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
+      const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));
       if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
       attributes.class = cls.join(' '); if (x.dir) attributes.dir = x.dir; if (x.lang) attributes.lang = x.lang; deco.push(Decoration.line({ attributes }).range(line.from));
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
@@ -146,8 +150,9 @@ export function setting(o = {}) {
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
       } else if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
-      const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)];
-      if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from).map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own })))) held.push(KEEP.range(line.from + a, line.from + b));
+      const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)].map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own }));
+      for (const p of parts) if (p.a || p.kind === 'esc') raised.push(...tight(line.text, { ...p, from: p.from - line.from, to: p.to - line.from }));
+      if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
         if ((p.kind === 'note' && !p.text.startsWith('ax-')) || p.kind === 'ref') atoms.add(p.from, p.to, WHOLE);   // the caret goes past it in one step
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
@@ -168,3 +173,18 @@ export function setting(o = {}) {
     update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length)) Object.assign(this, draw(u.view)); }
   }, { decorations: (v) => v.deco, provide: (plugin) => [EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty), EditorView.outerDecorations.of((view) => view.plugin(plugin)?.held || Decoration.none)] }); // round what every layer draws, so that none of it parts what is held
 }
+
+// The paragraph you write in, or all you have chosen: its lines are marked, and the page dims the others when you ask for it.
+const HERE = Decoration.line({ class: 'ed-here' });
+const ends = (line) => !line.text.trim() || line.text.startsWith('\uE000');   // an empty line, or the name of a chapter
+function mark(view) {
+  const { doc, selection: { main } } = view.state; let a = doc.lineAt(main.from), b = main.empty ? a : doc.lineAt(main.to);
+  if (!ends(a)) while (a.number > 1 && a.from > view.viewport.from) { const l = doc.line(a.number - 1); if (ends(l)) break; a = l; }
+  if (!ends(b)) while (b.number < doc.lines && b.to < view.viewport.to) { const l = doc.line(b.number + 1); if (ends(l)) break; b = l; }
+  const out = []; for (const { from, to } of view.visibleRanges) for (let at = Math.max(from, a.from); at <= Math.min(to, b.to);) { const l = doc.lineAt(at); out.push(HERE.range(l.from)); at = l.to + 1; }
+  return Decoration.set(out, true);
+}
+export const lone = ViewPlugin.fromClass(class {
+  constructor(view) { this.deco = mark(view); }
+  update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged) this.deco = mark(u.view); }
+}, { provide: (plugin) => EditorView.decorations.of((view) => view.plugin(plugin)?.deco || Decoration.none) });

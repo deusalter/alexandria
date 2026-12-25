@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
@@ -89,11 +90,32 @@ try {
     await page.locator('#toast button').click(); await said('As it was, except a draft and 2 pages you have changed since.');
     await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'Cannot restore day "x": historical content for "y" is missing or damaged.' });
     await button('Bring this day back').press('Enter'); await said('A page of that day is damaged, so the day cannot be brought back. Everything is as it was.');
-    // Where it is not known that all is as it was, that is not said.
-    const fails = async (how, words) => { await page.waitForSelector('.page.all:not([aria-busy])'); await how(); await button('Bring this day back').press('Enter'); await said(words); must(!/as it was/.test(await page.textContent('#toast')), 'said that all is as it was'); };
-    await fails(() => answer(500, { error: 'Going back stopped halfway, and this could not be put back yet: memory/notes/a.md. Alexandria tries again when it next starts.' }), 'It stopped halfway, and some pages are not back yet. Close Alexandria and open it again.');
-    await fails(() => answer(409, { error: 'An earlier whole-archive restore was interrupted. Recover it before starting another.' }), 'An earlier day has not finished coming back. Close Alexandria and open it again.');
-    await fails(() => page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }), 'Alexandria did not answer. Some pages may have come back.');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'Your privacy choices cannot be read, so going back could show agents a private page.' });
+    await button('Bring this day back').press('Enter'); await said('What you keep from agents cannot be read, and they could see a private page of that day. Everything is as it was.');
+    await page.waitForSelector('.page.all:not([aria-busy])'); must(await page.evaluate(() => document.activeElement.textContent) === 'Bring this day back', 'the keyboard is nowhere');
+    // A page may have any name: what is said does not come from the words of an error.
+    await answer(409, { error: 'Cannot restore day "x": historical content for "memory/notes/It stopped halfway.md" is missing or damaged.' });
+    await button('Bring this day back').press('Enter'); await said('A page of that day is damaged');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }); await page.route('**/api/history/restore-status', r => r.abort(), { times: 1 });
+    await button('Bring this day back').press('Enter'); await said('Alexandria did not answer. Some pages may have come back.');
+    await page.waitForSelector('.page.all:not([aria-busy])');
+  });
+  await runner.check('a day that stopped halfway says what is not as it was, and is put back there', async () => {
+    const answer = (url, status, body) => page.route(url, r => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) }), { times: 1 }), notPutBack = ['manuscripts/ms-a/01-one.md', 'memory/notes/a.md'];
+    await answer('**/api/history/days/*/restore', 500, { error: 'Going back stopped halfway.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, elsewhere: [], lastReport: { ok: false, endedIn: null, notPutBack } });
+    await button('Bring this day back').press('Enter'); await said('It stopped halfway, and a draft and a page are not as they were.');
+    await answer('**/api/history/recover', 200, { ok: false, interrupted: true, endedIn: null, notPutBack: notPutBack.slice(1) });
+    await button('Put everything back').press('Enter'); await said('It stopped halfway, and a page is not as it was.'); await button('Try again').waitFor();
+    // And one that really stopped, as when the computer goes off.
+    const now = ['One', 'Two', 'Later', 'Lost'].map(is).join(), id = await page.evaluate(() => location.hash.split('v=')[1]);
+    await restoreArchiveToDaySafe(srv.archiveDir, id, { _faultAfter: 'mid-swap' }).then(() => { throw new Error('it did not stop'); }, e => must(e.code === 'SIMULATED_CRASH', e.message)); must(['One', 'Two', 'Later', 'Lost'].map(is).join() !== now, 'nothing had come back');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.');
+    await button('Put everything back').press('Enter'); await said('Everything is as it was before.'); must(['One', 'Two', 'Later', 'Lost'].map(is).join() === now, 'not as it was: ' + ['One', 'Two', 'Later', 'Lost'].map(is).join());
+  });
+  await runner.check('a day whose answer is lost on the way is back all the same, and that is said, with its Undo', async () => {
+    await page.waitForSelector('.page.all:not([aria-busy])'); await page.route('**/api/history/days/*/restore', async r => { await r.fetch(); await r.abort(); }, { times: 1 });
+    await button('Bring this day back').press('Enter'); await said('is back.'); must(is('One') === 'Second.\n', 'not back: ' + is('One'));
+    await page.waitForSelector('.page.all:not([aria-busy])'); await button('Undo').press('Enter'); await said('As it was'); must(is('One') === 'Third.\n', 'not undone: ' + is('One'));
   });
   await runner.check('a draft is named once, by its chapters', async () => {
     const of = path => ({ path, domain: 'manuscript', title: path, status: 'changed', openRoute: '#studio/ms-a' });

@@ -13,7 +13,7 @@ const asking = () => { const request = answering.getStore(); return request?.ope
 /** The window whose request is being answered, if it gave a name. */
 export const askedBy = () => asking().clientId;
 
-/** Answers a request that writes, then tells what it wrote. What it started and goes on by itself is nobody's. */
+/** Answers a request that writes, then tells what it wrote (`tell` is given those files). What it started and goes on by itself is nobody's. */
 export async function answerFor(clientId, answer, tell = null) {
   const request = { clientId, open: true };
   try {
@@ -21,7 +21,7 @@ export async function answerFor(clientId, answer, tell = null) {
   } finally {
     request.open = false;
     try {
-      if (tell) await tell();
+      if (tell) await tell([...writers].filter(([, { by }]) => by === request).map(([file]) => file));
     } finally {
       for (const [file, { by }] of writers) if (by === request) writers.delete(file);
     }
