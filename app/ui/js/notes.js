@@ -2,7 +2,7 @@
 import { api, putNote } from './archive.js';
 import { h } from './dom.js';
 import { sayUndo } from './mind/undo.js';
-import { toast } from './pieces.js';
+import { nowhere, toast } from './pieces.js';
 import { state } from './state.js';
 
 const url = id => '/api/annotations/' + encodeURIComponent(id);
@@ -104,6 +104,14 @@ export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = 
   };
 }
 
+/** The list is drawn again after what you did, a moment later: the keyboard goes on from the button found() names, unless you
+    have gone to something else meanwhile. */
+function goOn(row, found, until = performance.now() + 2000) {
+  const to = row.isConnected ? null : found();
+  if (to) { if (nowhere()) to.focus({ preventScroll: true }); } else if (performance.now() < until) setTimeout(() => goOn(row, found, until), 30);
+}
+const buttonOf = (id, cls) => document.querySelector(`[data-id="${CSS.escape(id)}"] ${cls}`);
+
 /** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
     done() draws the list again. */
 export function noteActions(a, row, done) {
@@ -114,7 +122,7 @@ export function noteActions(a, row, done) {
     const form = noteForm({
       value: a.note || '', label: 'Edit note', placeholder: 'Your note…', cls: 'live-hn-input', empty: 'Write a note first, or use Delete to remove.',
       cancel: () => { box.remove(); show(true); edit.focus(); },
-      save: async note => { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); done(); toast('Note saved.'); },
+      save: async note => { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); done(); goOn(row, () => buttonOf(a.id, '.live-note-act')); toast('Note saved.'); },
     });
     const box = h('div', { class: 'live-hn-edit' }, form.parts);
     show(false);
@@ -138,7 +146,9 @@ export function noteActions(a, row, done) {
       }
       const entry = { id: a.id, trash: res?.trash || null, workId: res?.workId || a.workId || null, done, restored: false };
       removedNotes.push(entry);
+      const all = [...document.querySelectorAll('.live-note-del')], i = all.indexOf(del), next = (all[i + 1] || all[i - 1])?.closest('[data-id]')?.dataset.id;
       done();
+      if (next) goOn(row, () => buttonOf(next, '.live-note-del'));
       sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));
     });
   }, 'live-note-act live-note-del');

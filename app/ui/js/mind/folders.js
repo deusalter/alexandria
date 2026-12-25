@@ -747,6 +747,7 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
+let lifted = -1; // the row that was put back: the keyboard goes on to the one that takes its place
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
   if (!P.page.isConnected) return;
@@ -754,13 +755,19 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
-  if (!items.length) return void P.page.append(nothing('The trash is empty'));
+  const row = lifted;
+  lifted = -1;
+  if (!items.length) {
+    P.page.append(nothing('The trash is empty'));
+    if (row >= 0 && nowhere()) document.getElementById('main').focus({ preventScroll: true });
+    return;
+  }
   P.leaf.append(
     h(
       'div',
       { class: 'ns scroller' },
       h('h1', { class: 'ns-title tr-title' }, 'Trash'),
-      items.map(t =>
+      items.map((t, i) =>
         h(
           'div',
           { class: 'tr-row' },
@@ -771,14 +778,17 @@ export async function trash(P) {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
+              if (P.page.isConnected) lifted = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
+              else announce(`“${t.name}” is back.`);
             } catch (e) {
               failed(e);
             }
-          }),
+          }, '', { 'aria-label': `Put back ${t.name}` }),
         ),
       ),
     ),
   );
+  if (row >= 0 && nowhere()) P.leaf.querySelectorAll('.tr-row > button')[Math.min(row, items.length - 1)]?.focus({ preventScroll: true });
 }

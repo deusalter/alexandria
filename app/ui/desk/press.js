@@ -55,7 +55,7 @@ export function makePress(o) {
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
   function signed() { const name = by.value.trim(); if (signing) return signing; if (name === (ms.byline || '')) return Promise.resolve(true); signing = (async () => { try { await o.sign(name); ms.byline = name; if (!dead) load(); return true; } catch (e) { say.textContent = 'The name could not be kept. ' + e.message; return false; } finally { signing = null; } })(); return signing; }
-  by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); by.blur(); } else if (e.key === 'Escape') { e.preventDefault(); by.value = ms.byline || ''; by.blur(); } });
+  by.addEventListener('blur', signed); by.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); signed(); } else if (e.key === 'Escape') { e.preventDefault(); by.value = ms.byline || ''; by.blur(); } });
 
   // ---- the pages ----
   // Where you are, as a chapter and how far into it, so that another size or face opens at the same words.
