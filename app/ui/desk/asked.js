@@ -21,8 +21,8 @@ export async function asked(api, msId, titleOf) {
 export function open(place, o) {
   const page = h('div', { class: 'argue scroller', tabindex: '-1' }); place.replaceChildren(page); let beams = [], dead = false, was = '', used = [], wrote = '', timer = 0;
   const from = (n) => (n.links || []).find((l) => l.quote && (l.textId || l.workId)), words = (n) => from(n)?.quote || n.title;
-  // Words from more than one paragraph have no mark of their own in the text: they are found by how they begin.
-  const several = (l) => /\n/.test(l.quote) || Boolean(l.endBlockId && l.endBlockId !== l.blockId), begins = (l) => { const i = wrote.indexOf(l.quote.split('\n')[0].trim()); return i < 0 ? undefined : { from: i }; };
+  // Words from more than one paragraph have no mark of their own in the text: they are found by how they begin, where they stand on their own.
+  const several = (l) => /\n/.test(l.quote) || Boolean(l.endBlockId && l.endBlockId !== l.blockId), begins = (l) => { const first = l.quote.split('\n').map((x) => x.trim()).find(Boolean), i = first ? wrote.indexOf('> ' + first) : -1; return i < 0 ? undefined : { from: i + 2 }; };
   const there = (l) => l?.textId && (several(l) ? begins(l) : used.find((m) => m.text === l.textId && m.block === l.blockId && m.start < l.end && m.end > l.start));
   function one(n, i) {
     const l = from(n), work = l && o.work(l.workId, l.textId), say = l && n.title.trim() !== l.quote.trim() ? n.title : '', id = 'argue-' + n.id;
