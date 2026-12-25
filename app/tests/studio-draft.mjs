@@ -73,6 +73,11 @@ await Promise.all([
     ok(size < 4e5, `900 steps take ${size} characters`); await saved(p); await p.evaluate(() => draft.close()); await p.close(); p = await open(a, c);
     equal(await p.evaluate(() => { let n = 0; while (K.undo(v)) n++; return n; }), 901, 'steps'); equal(await p.evaluate(() => v.state.doc.toString()), was, 'as it was in the morning');
   }),
+  t.runner.check('as a window closes the words are kept before their undo history', async () => {
+    const a = await t.archive(), p = await open(a); await shut(p);
+    const kept = await p.evaluate(() => { type(1, 'Last. '); const out = [], set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, x) { if (x.includes('"texts"')) { const it = JSON.parse(x); out.push([!!it.undo, it.texts['01']?.slice(0, 5)]); } return set.call(this, k, x); }; dispatchEvent(new Event('pagehide')); Storage.prototype.setItem = set; return out; });
+    equal(kept.slice(0, 2), [[false, 'Last.'], [true, 'Last.']], 'in this order');
+  }),
   t.runner.check('the last words before a window closes take the undo history with them, for any window', async () => {
     const a = await t.archive(); let p = await open(a); await p.evaluate(() => type(1, 'One. ')); await saved(p); equal(await p.evaluate(() => draft.last()), true, 'saved'); await p.close();
     p = await open(a, await t.context()); ok(await p.evaluate(() => K.undo(v)), 'there is something to undo'); ok((await p.evaluate(() => texts()[1])).startsWith('The lorries'), 'undone');
