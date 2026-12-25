@@ -55,7 +55,10 @@ export async function comesBackIn(...names) {
     };
     const searched = names.includes('Searches') && runner.check('what you searched for all day does not pile up', async () => {
       const get = async (url) => (await fetch(srv.baseUrl + url, { headers: srv.headers })).json();
-      const { blocks } = await get('/api/texts/' + (await get('/api/corpus.json')).works[0].anchorTexts[0]);
+      let first; // a new archive is still being read at the start: its first book is there before its chapters are
+      for (const end = Date.now() + 30000; !(first = (await get('/api/corpus.json')).works[0]?.anchorTexts?.[0]) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
+      assert.ok(first, 'the first book never had a chapter');
+      const { blocks } = await get('/api/texts/' + first);
       const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
       assert.ok(words.length >= 200, `${words.length} words to search for`);
       const app = await openWatched(browser, srv, { named: false });

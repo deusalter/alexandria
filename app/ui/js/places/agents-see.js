@@ -1,6 +1,6 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
 import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
-import { on } from '../bus.js';
+import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
@@ -53,7 +53,9 @@ function named(ref, label, vaults) {
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
-  return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
+  // A chapter is said with its book, and a passage by the chapter it stands in.
+  const it = x?.title || x?.workId ? x : A.get(String(ref).split(/[:#]/)[0]), book = it && it.workId && A.get(it.workId), chapter = it && it.title, whole = book && chapter && chapter !== book.title ? book.title + ', ' + chapter : chapter || (book && book.title);
+  return { ref, name: (x && (x.note || x.quote)) || (!x && label) || whole || label || ref, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
@@ -198,16 +200,55 @@ function placed(x) {
 }
 
 export function sent(host) {
-  const list = h('div', { class: 'see-list' }); host.append(list);
+  const list = h('div', { class: 'see-list see-fills' }); host.append(list);
   const open = new Set();
-  let ask = 50;
-  const load = (from = -1) => api('GET', '/api/privacy/outbound?limit=' + ask).then(({ records }) => {
-    const rows = visits(records);
-    if (rows.length < 10 && records.length === ask && ask < 1000) { ask = Math.min(1000, ask * 5); return load(from); } // one long visit fills no page
-    if (!rows.length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
-    list.replaceChildren(...rows.map(x => (x.calls ? visit(x.calls) : entry(x))), ...(records.length === ask && ask < 1000 ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(1000, ask * 5); load(rows.length); })] : []));
-    if (from >= 0) (list.querySelectorAll('.see-open')[from] || [...list.querySelectorAll('.see-open')].at(-1)).focus(); // the first of those that came
-  }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => load())); });
+  const MOST = 1000, read = n => api('GET', '/api/privacy/outbound?limit=' + n).then(r => r.records), rowsNow = () => list.querySelectorAll('.see-open');
+  let ask = 50, records = null, shown = new Map(); // shown: what stands there, by the calls that are in it
+  const load = async (from = -1) => {
+    try {
+      let got = await read(ask);
+      while (visits(got).length < 10 && got.length === ask && ask < MOST) got = await read(ask = Math.min(MOST, ask * 5)); // one long visit fills no page
+      draw(got, got.length === ask && ask < MOST);
+      if (from >= 0) (rowsNow()[from] || [...rowsNow()].at(-1)).focus(); // the first of those that came
+    } catch (e) { records = null; shown = new Map(); list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', () => inTurn(load))); }
+  };
+
+  /** What was sent since. The list ends where it ended, so nothing leaves it while you read. */
+  const more = async () => {
+    if (!records?.length) return load();
+    const newest = records[0].id, oldest = records.at(-1).id;
+    let got = [];
+    for (let n = Math.min(MOST, records.length + 50); ; n = Math.min(MOST, n * 5)) { got = await read(n); if (n === MOST || got.length < n || got.some(r => r.id === newest)) break; }
+    while (inHand()) await new Promise(r => setTimeout(r, 300));
+    const end = got.findIndex(r => r.id === oldest) + 1;
+    draw(end ? got.slice(0, end) : got, end ? end < got.length : got.length < MOST && !!list.querySelector(':scope > .word'));
+  };
+  /** Words you select, or a press half done, would be lost with the row they are in. */
+  const inHand = () => { const sel = getSelection(); return list.isConnected && (pressing('.see-list') || (!sel.isCollapsed && list.contains(sel.anchorNode))); };
+
+  function draw(now, earlier) {
+    records = now;
+    if (!visits(now).length) { list.replaceChildren(h('p', { class: 'see-none' }, 'Nothing yet')); return; }
+    const was = shown, at = document.activeElement, held = list.contains(at) && at.closest('.see-entry'), which = held && [...held.querySelectorAll('button, a')].indexOf(at);
+    const scroller = list.closest('.scroller'), top = scroller?.getBoundingClientRect().top;
+    // What you look at stays where it is on the screen. At the top of the list there is nothing to hold: what came is seen to come.
+    const inSight = scroller && list.getBoundingClientRect().top < top ? [...list.querySelectorAll('.see-entry')].find(x => x.getBoundingClientRect().bottom > top) : null, stood = inSight?.getBoundingClientRect().top;
+    shown = new Map(visits(now).map(x => { const calls = x.calls || [x], key = calls.map(r => r.id + (r.unsent ? ' unsent' : '')).join(); return [key, was.get(key) || Object.assign(x.calls ? visit(x.calls) : entry(x), { calls })]; }));
+    const rows = [...shown.values()], later = x => (rows.includes(x) ? x : rows.find(y => y.calls.some(r => x.calls?.some(q => q.id === r.id)))); // the same visit, with what it asked since
+    const to = [...rows, ...(earlier ? [word('Earlier', e => { e.target.disabled = true; ask = Math.min(MOST, Math.max(ask, records.length) * 5); inTurn(() => load(shown.size)); })] : [])];
+    const pressed = at?.matches('.see-list > .word') && list.contains(at);
+    for (const x of [...list.children]) if (!to.includes(x)) x.remove();
+    let next = list.firstChild;
+    for (const x of to) if (x === next) next = x.nextSibling; else list.insertBefore(x, next); // a row that stays is not touched, nor is what is in it
+    if (inSight && later(inSight)) scroller.scrollTop += later(inSight).getBoundingClientRect().top - stood;
+    if (held && !held.isConnected) later(held)?.querySelectorAll('button, a')[which]?.focus({ preventScroll: true });
+    else if (pressed) list.querySelector(':scope > .word')?.focus({ preventScroll: true });
+  }
+
+  // One after another, and of many words that something was sent only one waits.
+  let going = Promise.resolve(), waits = false;
+  const inTurn = what => (going = going.then(() => list.isConnected && what()).catch(() => {}));
+  const stop = on('elsewhere', ({ changes }) => { if (waits || (changes && !changes.some(c => c.kind === 'sent'))) return; waits = true; inTurn(() => { waits = false; return more(); }); });
 
   function entry(r) {
     const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '') && !isIts(x)).map(titled).filter(Boolean))];
@@ -218,7 +259,7 @@ export function sent(host) {
   }
   const under = text => h('p', { class: 'see-under' }, text);
   const passages = items => items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])).map(passage);
-  const held = all => { const kept = all.filter(x => !isIts(x)); return kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []; };
+  const held = all => { const kept = all.filter(x => !isIts(x)); return kept.length ? [under('Not sent: ' + [...new Set(kept.map(keptAs))].join(', '))] : []; };
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {
@@ -240,10 +281,17 @@ export function sent(host) {
     if (records.some(x => open.has(x.id))) show(true);
     return h('div', { class: 'see-entry' }, say, body);
   }
+  /** What was kept back, by its name: words from a book by the book, never by their address. */
+  function keptAs({ ref, matchedExclusion, title }) {
+    const id = A.typeOf(matchedExclusion) === 'work' ? matchedExclusion : ref || matchedExclusion || '';
+    const { name } = named(id, title || '', new Set());
+    return name === id && !isFiled(id) ? 'A passage' : name;
+  }
   function passage(x) {
     const href = x.ref && hrefFor(x.ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
     const chapter = chapterOf(x.ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
     return h('div', { class: 'see-passage' }, of, h('p', null, x.text || x.excerpt || ''));
   }
-  load();
+  going = load();
+  return stop;
 }
