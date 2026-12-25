@@ -39,6 +39,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/days/<year>.jsonl   what was written on each day, one line for a day on one computer: numbers only, no words (see Writing days below). Deleting it loses only what versions cannot tell
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .alexandria/people/<ms-id>.json         where each name stands, counted from the chapters and `people.json`; delete it and it is counted again
+  .alexandria/note-move.json            what moving a note has still to do; it is there only meanwhile, and the next start ends it
   .alexandria/left-out.json               which books were looked at for a chapter that was left out; delete it and they are looked at again
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted; `copy` stands before <unique> when the file itself stayed in its place and was then written over. A save that takes a paragraph or more out of a note or a day, or most of a short one, leaves such a copy of what stood there: the earlier days of the page list it
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
