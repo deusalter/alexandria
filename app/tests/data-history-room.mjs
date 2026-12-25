@@ -9,7 +9,7 @@ import path from 'node:path';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, getHistoryDayFile, listHistoryDays, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, getHistoryDayFile, listHistoryDays, listPageHistory, pruneHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
@@ -122,6 +122,26 @@ try {
     const f = JSON.parse(await fs.readFile(path.join(dir, 'history', 'days', `${named.id}.json`), 'utf8')).files.find((x) => x.path === extra);
     assert.ok(f.obj && await isKept(dir, f));
     for (let n = 2; n <= 5; n++) assert.equal(await wordsThen(dir, n), wordsOf(n));
+  });
+
+  await check('a day you saved, or that was put aside for a page to come back, does not take the place of that morning', async () => {
+    const dir = await archive('evening', 0, [null, null], 1000 * KB); // the second day begins with what you wrote on the first evening
+    const evening = 'It lifted at nine, and nobody came.\n', file = 'memory/notes/Evening.md';
+    await write(dir, file, evening);
+    await captureArchiveSnapshot(dir, { ...at(3), machineTag: 'win32-room01' });
+    await write(dir, file, 'x');
+    await captureArchiveSnapshot(dir, { name: 'Before the cut', now: at(3).now + 3600_000, machineTag: 'win32-room01' });
+    assert.equal((await restorePageVersion(dir, { relPath: page, versionId: `snap:${idOf(1)}` })).ok, true);
+    const texts = async () => (await listPageHistory(dir, { relPath: file })).versions.map((v) => v.id);
+    assert.ok((await texts()).includes(`snap:${idOf(3)}`), 'on the same day');
+    await captureArchiveSnapshot(dir, at(4));
+    assert.ok((await texts()).includes(`snap:${idOf(3)}`), 'and on the next: ' + (await texts()).join());
+    assert.equal((await getHistoryDayFile(dir, idOf(3), file)).text, evening);
+    // Beyond the days that are kept one by one, they still make way.
+    await pruneHistory(dir, { keepDaily: 1, keepWeekly: 0, keepMonthly: 0 });
+    const left = (await listHistoryDays(dir)).days;
+    assert.deepEqual(left.filter((d) => d.auto), []);
+    assert.equal(left.filter((d) => !d.auto).length, 2);
   });
 
   await check('words that alone need more room still go by whole days, the oldest first', async () => {
