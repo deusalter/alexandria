@@ -3,7 +3,7 @@
 // what an agent's memory claims under its title, a phrase in curly quotes. And its bar stands in the margin.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
+import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, pageErrors = [];
 const srv = await startRealServer(), browser = await launchBrowser();
@@ -129,7 +129,7 @@ try {
   });
   await runner.check('what you look for next is looked for everywhere, whatever you narrowed the last search to', async () => {
     await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-chips [aria-checked=true]').innerText();
-    await type('lantern quay'); await type('quay'); ok(await note(), (await rows()).join(' / ')); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
+    await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); ok(/^In books/.test(await chosen()), 'opened again it shows something else: ' + await chosen()); await type('lantern'); await type('quay'); ok(/^Everything/.test(await chosen()) && await note(), 'your note is kept from you: ' + await chosen()); await page.keyboard.press('Escape');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
