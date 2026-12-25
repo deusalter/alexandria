@@ -26,6 +26,8 @@ function picture(path, more) {
   window.__alexandriaLoadImage(img, raw(path));
   return img;
 }
+/** What a file is called while its note has no name. */
+const NAMELESS = /^Untitled( \d+)?$/;
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 /* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
@@ -65,7 +67,7 @@ export async function note(P, at) {
     busy = null,
     timer = null,
     given = null, // what a template wrote into a new note: there is no file until you write
-    untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
+    untitled = mine ? mine.untitled : !P.path || (NAMELESS.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -260,7 +262,10 @@ export async function note(P, at) {
     P.folder = folder;
     let now = null;
     if (path) {
+      const same = title.value === called(); // or you are giving it one here, and that is next
       P.path = path;
+      if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
+      if (same) sayName();
       now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
       // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
       if (now && (now.content === saved || body.text() === saved)) {
@@ -286,7 +291,6 @@ export async function note(P, at) {
     lastWroteMoved(was, path);
     renamed(place => newName(place, { from: was, to: path }));
     await lies(path, parent(path));
-    sayName();
     if (nowOpen() === P) P.leaf.setAttribute('aria-label', placeName(state.route));
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
@@ -538,7 +542,7 @@ export async function note(P, at) {
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
-                const own = P.path && !/^Untitled( \d+)?$/.test(stem(P.path)) ? stem(P.path) : '';
+                const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
             openMenu(button, [

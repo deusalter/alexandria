@@ -63,6 +63,28 @@ try {
     elsewhere('Bell', 'Buoy'); await page.waitForTimeout(900); await page.keyboard.type(' at Skerry'); await page.keyboard.press('Enter');
     await waitForCondition(() => is('The bell at Skerry') === 'It rings by itself.\n', names()); await at('The bell at Skerry'); must(is('Buoy') === null && is('Bell') === null, 'there are two: ' + names());
   });
+  const begun = async (words) => {
+    await open('human-memory'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type(words); await waitForCondition(() => is('Untitled')?.includes(words), names());
+  };
+  // Back waits until the page that was left has settled: what it did to the name is done by then.
+  const leftAs = async (n, words) => {
+    await at(n); await page.evaluate(() => { location.hash = '#library'; }); await page.waitForFunction(() => !document.querySelector('.ns-title')); await page.goBack(); await at(n); await shows(words);
+    must(is(n)?.includes(words) && is('See') === `Look at [[${n}]].\n`, `${names()}: ${is('See')}`);
+  };
+  await runner.check('a new note that you name in a second window keeps that name when you leave the first', async () => {
+    fs.writeFileSync(file('See'), 'Look at [[Gulls]].\n'); await begun('The gulls sat on the wall.');
+    const other = await ctx.newPage();
+    try {
+      await other.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Untitled.md`); await other.waitForFunction(() => document.querySelector('.sheet')?.innerText.includes('sat on the wall'));
+      await other.click('textarea.ns-title'); await other.keyboard.type('Gulls'); await other.keyboard.press('Enter'); await waitForCondition(() => is('Gulls') !== null, names());
+    } finally { await other.close(); }
+    await leftAs('Gulls', 'The gulls sat on the wall.'); must(is('The gulls sat on the wall') === null, names());
+  });
+  await runner.check('so does one that another program names', async () => {
+    fs.writeFileSync(file('See'), 'Look at [[Terns]].\n'); await begun('The terns went south.'); elsewhere('Untitled', 'Terns');
+    await leftAs('Terns', 'The terns went south.'); must(is('The terns went south') === null, names());
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
