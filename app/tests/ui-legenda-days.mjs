@@ -5,13 +5,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { equal, ok, openStudio } from './helpers/studio.mjs';
 
-const t = await openStudio(), check = t.runner.check, a = await t.archive(), long = await t.archive(), one = await t.archive(), now = await t.archive();
+const t = await openStudio(), check = t.runner.check, a = await t.archive(), long = await t.archive(), one = await t.archive(), now = await t.archive(), half = await Promise.all([150, 185, 420].map(async (n) => ({ n, a: await t.archive() }))), five = await t.archive();
 const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
 // When, and how many letters: the longest is 1,600. No two are so near each other that one covers the next.
 const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-07-30', 1600], ['2025-05-02', 25], ['2024-11-14', 900]];
 for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters); for (let i = 0; i < 400; i++) day(long.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300); day(one.dir, '2025-03-03', 200);
 
-const open = async (from, { light = 'day', theme = 'legenda', size = [1280, 800] } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] } })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.nt-side .fe', { state: 'attached' }); await p.evaluate(() => document.fonts.ready); return p; };
+const back = (i) => new Date(Date.UTC(2025, 11, 20) - i * 864e5).toISOString().slice(0, 10); // the same end, and more or fewer days before it
+for (const { n, a } of half) for (let i = 0; i < n; i++) day(a.dir, back(i), 300 + (i * 37) % 60); for (let i = 0; i < 23; i++) day(five.dir, back(i * 5), i === 5 ? 1600 : 100);
+
+const open = async (from, { light = 'day', theme = 'legenda', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.nt-side .fe', { state: 'attached' }); await p.evaluate(() => document.fonts.ready); return p; };
 const wing = (p) => p.waitForSelector('.fe[data-wing] i', { state: 'attached' }).then(() => p.waitForSelector('.lg-wing canvas'));
 /** For each line: how far its feather goes, from 0 to 1 of the width, and its colour; and how much is drawn under the last of them. */
 const look = (p) => p.evaluate(() => {
@@ -33,6 +36,21 @@ await Promise.all([
       const [nov, aug, jul, may, nov2] = out.map((x) => x.colour); ok(apart(nov, nov2) < 30, `one month, one pencil: ${nov} and ${nov2}`); for (const [x, y] of [[nov, aug], [aug, jul], [jul, may], [may, nov2]]) ok(apart(x, y) > 35, `another month, another pencil: ${x} and ${y}`);
       ok(bird > 4000, 'the bird: ' + bird); await p.context().close();
     }
+  }),
+  check('a month has its pencil however many days there are, also when the months have no names and a feather stands for three days', async () => {
+    const seen = {};
+    for (const { n, a: from } of half) {
+      const p = await open(from); await wing(p); const { out } = await look(p), named = await p.locator('.fe-month').count(); equal(named > 0, n === 150, `names with ${n} days`); equal(out.length < n, n === 420, `lines with ${n} days`);
+      // The dates of the lines, by the same rule as theirs: so many days to each, and none over the end of a year.
+      const each = n === 420 ? await p.evaluate(() => [...document.querySelectorAll('.fe i')].length).then((k) => Math.ceil(420 / k)) : 1, firsts = []; for (let i = 0; i < n;) { firsts.push(back(i)); const year = back(i).slice(0, 4), to = Math.min(n, i + each); do i++; while (i < to && back(i).slice(0, 4) === year); }
+      equal(out.length, firsts.length); for (const month of ['12', '11', '10', '09', '08']) { const at = firsts.flatMap((d, i) => (d.slice(0, 7) === '2025-' + month ? [i] : [])); (seen[month] ||= []).push(out[at[Math.floor(at.length / 2)]].colour); } await p.context().close();
+    }
+    for (const [month, [x, ...others]] of Object.entries(seen)) for (const y of others) ok(apart(x, y) < 26, `month ${month}: ${x} and ${y}`); const all = Object.values(seen).map((x) => x[1]); all.slice(1).forEach((x, i) => ok(apart(x, all[i]) > 26, `two months: ${x} and ${all[i]}`));
+  }),
+  check('a long day under a short one has its line all round, and in forced colours the pen has the colour of the text', async () => {
+    const pens = (p, i, dark) => p.evaluate(([i, dark]) => { const c = document.querySelector('.lg-wing canvas'), b = c.getBoundingClientRect(), f = document.querySelector('.fe').getBoundingClientRect(), k = c.width / b.width, u = c.offsetLeft / -26, y = document.querySelectorAll('.fe i')[i].getBoundingClientRect().top - b.top, w = Math.round(f.width * .3 * k), d = c.getContext('2d').getImageData(Math.round((f.left - b.left + f.width * .5) * k), Math.round((y - 5 * u) * k), w, Math.round(6 * u * k)); const cols = new Set(); for (let n = 0; n < d.data.length; n += 4) { const [R, G, B, A] = d.data.slice(n, n + 4); if (A > 90 && (dark ? R > 200 && G > 200 && B > 200 : B > R + 60 && B > G + 50)) cols.add(n / 4 % d.width); } return cols.size / w; }, [i, dark]);
+    const p = await open(five); await wing(p); const top = await pens(p, 5, false); ok(top > .8, 'of its upper edge: ' + top); await p.context().close();
+    const q = await open(five, { more: { forcedColors: 'active', colorScheme: 'dark' } }); await wing(q); const white = await pens(q, 5, true); ok(white > .8, 'on black: ' + white); await q.context().close();
   }),
   check('the ring is at the days you see, and a press on a feather goes to its day', async () => {
     const p = await open(long), ring = () => p.evaluate(() => { const all = [...document.querySelectorAll('.fe i')], b = document.querySelector('.lg-ring path').getBoundingClientRect(); return { on: all.flatMap((x, i) => { const y = x.getBoundingClientRect().top; return y > b.top && y < b.bottom ? [i] : []; }), said: all.flatMap((x, i) => (x.classList.contains('on') ? [i] : [])), high: b.height }; }); await wing(p); const first = await ring(); ok(first.said.length && first.said.every((i) => first.on.includes(i)) && first.on.length <= first.said.length + 4 && first.high >= 7, JSON.stringify(first));

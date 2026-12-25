@@ -948,6 +948,7 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 .lg-wing canvas { position: absolute; top: 0; left: calc(-26 * var(--u)); }
 html[data-theme=legenda] .fe[data-wing] i { opacity: 0; }
 .lg-ring { position: absolute; top: 0; left: calc(-30 * var(--u)); width: calc(34 * var(--u)); height: 100%; overflow: visible; }
+@media (forced-colors: active) { .lg-wing { forced-color-adjust: none; --p-you: CanvasText; --accent: CanvasText; } }
 
 /* ------------------------------------------------------------------ Furniture slot: folio rules */
 .lg-rule-v {
