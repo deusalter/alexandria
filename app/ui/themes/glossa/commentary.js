@@ -48,6 +48,8 @@ export function commentary(main) {
   function look() {
     if (!here()) { watch.disconnect(); return; }
     const now = leaf.querySelector(':scope > .fp:not(.cs)'); if (now !== list) { list = now; to = null; titles.clear(); }
+    // Named by a class: a rule that asks for the address of a link with :has() has every page styled anew at every change, also an open book.
+    leaf.parentElement.classList.toggle('gl-noted', !!now?.querySelector(`:scope > a.fp-row[href^="${HOME}"]`));
     const rows = [...now?.querySelectorAll(`:scope > a.fp-row[href^="${HOME}"]:not([data-gl])`) || []]; if (!rows.length) return;
     for (const row of rows) row.dataset.gl = '';
     gloss(rows, now);
