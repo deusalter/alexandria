@@ -56,6 +56,14 @@ try {
     must(String(await words()) === String(was), 'It came back in another place: ' + await words());
   });
 
+  await runner.check('a note that comes later stands under its highlight at once, on the page you are on', async () => {
+    await turnTo('Middlemarch');
+    await page.evaluate(text => { const d = new DataTransfer(); d.items.add(new File([text], 'My Clippings.txt')); document.querySelector('.page.library').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); },
+      clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence') + 'Middlemarch (George Eliot)\r\n- Your Note on Location 305 | Added on Monday, 2 March 2026 10:05:00\r\n\r\nRead this one aloud.\r\n==========\r\n');
+    await page.getByText('Read this one aloud.').waitFor({ timeout: patient(15000) });
+    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words());
+  });
+
   await runner.check('the book is added from the page, and its highlight stands in it', async () => {
     await turnTo('The Northern Soundings');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
@@ -124,6 +132,23 @@ try {
     await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 1);
     await leave(0); await inLibrary();
     await open('#library/waiting'); await inLibrary();
+  });
+
+  await runner.check('a book added the moment a note has come is taken in hand like any other', async () => {
+    const lamp = clip('Harbour Lights (Ida Wren)', 601, 'The lamp was trimmed twice in a night, whatever the weather.'), more = path.join(dir, 'Lamp Clippings.txt'); fs.writeFileSync(more, lamp);
+    await open('#library'); await until(() => document.querySelector('.lib-hand .lib-title'));
+    await open('#library/' + await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'Outward Bound').id));
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Outward Bound'); await page.locator('.lib-picker').first().setInputFiles(more);
+    await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) }); await inHand('Harbour Lights');
+    // The book reaches the server only once the page was drawn again for the note.
+    await page.route(/import\/queue\?name=harbour/, async r => { await until(() => document.querySelector('#main .page') !== window.before); await r.continue(); });
+    await page.evaluate(async ([book, note]) => {
+      const { add } = await import('/ui/js/adding.js'), { on } = await import('/ui/js/bus.js'); window.before = document.querySelector('#main .page');
+      const off = on('highlights:wait', () => { off(); add([{ file: new File([Uint8Array.from(atob(book), c => c.charCodeAt(0))], 'harbour-lights.epub') }]); });
+      add([{ file: new File([note], 'My Clippings.txt') }]);
+    }, [createSampleEpub({ title: 'Harbour Lights', author: 'Ida Wren', year: '1911', chapters: [{ title: 'Chapter I', body: ['The lamp was trimmed twice in a night, whatever the weather.'] }] }).toString('base64'),
+      lamp + 'Harbour Lights (Ida Wren)\r\n- Your Note on Location 603 | Added on Monday, 2 March 2026 10:06:00\r\n\r\nBy whom?\r\n==========\r\n']);
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Harbour Lights');
   });
 
   // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.

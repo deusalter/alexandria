@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { captioned, pictureIn } from '../../ui/studio/picture.js';
@@ -232,7 +233,20 @@ function parseLinkTarget(rawInsideParens) {
  */
 export function parseInlines(raw, { smartTypography = false, disableCitations = false } = {}) {
   const nodes = parseInlinesRaw(raw, { disableCitations });
-  return smartTypography ? applySmartTypographyToInlines(nodes) : nodes;
+  if (smartTypography) applySmartTypographyToInlines(nodes);
+  noteBefore(nodes, '');
+  return nodes;
+}
+
+/** Each citation is told the words that stand before it as they are read: italics and bold are no longer in the way. */
+function noteBefore(nodes, said) {
+  for (const node of nodes || []) {
+    if (node.type === 'scholarCitation') { node.before = said; said += 'x'; }
+    else if (node.type === 'lineBreak') said += ' ';
+    else if (node.text) said += node.text;
+    else if (node.children) said = noteBefore(node.children, said);
+  }
+  return said.slice(-8);
 }
 
 function parseInlinesRaw(raw, { disableCitations = false } = {}) {
@@ -1287,6 +1301,30 @@ export const isShortEssay = (ms) => ms.kind === 'essay' && ms.words <= ESSAY_WOR
 /**
  * Load a manuscript directly from `<archive>/manuscripts/<msId>` with full chapter text.
  */
+// The properties at the head of a file that came from Obsidian: `---`, lines of `key: value`, `---`. A break between
+// scenes is a row of dashes too, so the line under the first one has to be a key.
+const PROPERTIES = /^\uFEFF?---[ \t]*\r?\n(?=[A-Za-z_][\w -]{0,40}:(?:\s|$))(?:(?:[A-Za-z_][\w -]{0,40}:.*|[ \t]+.*|-[ \t].*|#.*|)\r?\n)*?---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)*/;
+
+/**
+ * A chapter as it goes into the book. What Obsidian keeps in a file and does not show is left out: the properties at its
+ * head, notes to yourself between %% and %%, the names of blocks, and the brackets of links, which print as the words
+ * they show. Code is left as it is written. The file itself is not touched.
+ */
+export function asPrinted(text) {
+  // Every comment ends at its own %%, whatever follows it: each is marked first, so that no words between two can go.
+  const marked = String(text ?? '').replace(PROPERTIES, '').replace(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)|%%[\s\S]*?%%/gm, (all, code) => code ?? '\u0000')
+    .replace(/^[ \t]*\u0000[ \t\u0000]*(?:\r?\n|$)/gm, '')   // a line of nothing else goes with its end
+    .replace(/^\u0000[ \t]*/gm, '')
+    .replace(/[ \t]?\u0000/g, '');
+  return marked.split(/(^(?:```|~~~)[^\n]*\n[\s\S]*?^(?:```|~~~)[ \t]*$|`[^`\n]*`)/m).map((piece, i) => (i % 2 ? piece : piece
+    .replace(/(?<!!)\[\[([^[\]\n]+)\]\]/g, (all, link) => {
+      const [, target, shown] = /^(.*?)(?:\\?\|(.*))?$/.exec(link);
+      return shown?.trim() || target.split('#')[0].split('/').pop().replace(/\.md$/i, '').trim() || target.replace(/^#\^?/, '');
+    })
+    .replace(/^((?:>[ \t]?)+)\[![A-Za-z-]+\][+-]?[ \t]*/gm, '$1')
+    .replace(/[ \t]+\^[A-Za-z0-9-]+(?=[ \t]*\r?$)/gm, ''))).join('');
+}
+
 export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
   if (typeof msId !== 'string' || !/^[a-z0-9][a-z0-9._-]*$/i.test(msId) || msId.includes('..')) {
     const err = new Error('Invalid manuscript id.');
@@ -1294,6 +1332,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     throw err;
   }
 
+  await finishRenames(archiveDir, msId);
   const msDir = safeResolve(archiveDir, 'manuscripts', msId);
   const metaPath = safeResolve(msDir, 'manuscript.json');
   const meta = await readJsonIfExists(metaPath, null);
@@ -1325,7 +1364,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     const n = ch.n != null ? Number(ch.n) : i + 1;
     let rawText = '';
     let file = null;
-    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries);
+    const found = await findChapterFileOnDisk(msDir, { file: ch.file, n }, dirEntries, declared);
     if (found) {
       file = found.file;
       rawText = await fs.readFile(found.fullPath, 'utf8');
@@ -1335,6 +1374,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       rawText = ch.text.join('\n\n');
     }
     if (file) usedFiles.add(file);
+    rawText = asPrinted(rawText);
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
@@ -1366,8 +1406,8 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       status: 'drafting',
       lastEdited: meta.started || todayIso(),
       file: u.file,
-      rawText: u.text,
-      words: wordCount(captioned(stripHtmlComments(u.text))),
+      rawText: asPrinted(u.text),
+      words: wordCount(captioned(stripHtmlComments(asPrinted(u.text)))),
     });
   }
 

@@ -7,12 +7,12 @@ import path from 'node:path';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { takeFromBackup } from './backups.mjs';
 import { chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
-import { isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
+import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const MOST_BYTES = 1024 * 1024 * 1024;
 const SAMPLE = 8;
 // A saved web page is not among them: its pictures would have to be fetched again.
-const FORMATS = new Set(['epub', 'pdf', 'docx', 'md', 'html', 'txt']);
+const FORMATS = new Set(['epub', 'mobi', 'azw3', 'pdf', 'docx', 'md', 'html', 'txt']);
 
 const words = (data) => JSON.stringify(data.blocks.map((b) => [b.id, b.text]));
 
@@ -168,27 +168,36 @@ export async function rebuildParts(archiveDir, { dir, rels, write = false }) {
 
 /**
  * Everything asked for, ready to be put in place, one book after the other: from its own file, from the backups named
- * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there. A book that fails gives
- * nothing.
+ * in `from`, or its whole folder from the backup `whole`, but for what cannot be read there, and with the
+ * `details` the history has, when those are newer. A book that fails gives
+ * nothing, or `{ full: true }` when there was no room for it.
  */
 export async function rebuildBooks(archiveDir, books) {
   const out = [];
   const stage = () => path.join(stagingDir(path.resolve(archiveDir)), crypto.randomBytes(6).toString('hex'));
-  for (const { dir, rels = [], from = {}, whole, without } of books) {
+  for (const { dir, rels = [], from = {}, whole, without, details } of books) {
     const made = [];
     try {
       if (whole) {
         const folder = stage();
-        out.push({ folder, files: await takeFromBackup(folder, whole, dir, null, { without }) });
+        const files = await takeFromBackup(folder, whole, dir, null, { without });
+        const newest = details && await (await import('../history/engine.mjs')).readHistoryObject(path.resolve(archiveDir), details.obj, details.sha).catch(() => null);
+        if (newest) {
+          await atomicWriteFile(path.join(folder, 'meta.json'), newest);
+          files.find((f) => f.rel === `${dir}/meta.json`).put = crypto.createHash('sha256').update(newest).digest('hex');
+        }
+        out.push({ folder, files });
         continue;
       }
       const own = rels.filter((rel) => !from[rel]);
       if (own.length) made.push(...await rebuildParts(archiveDir, { dir, rels: own, write: true }));
-      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file), { base: path.resolve(archiveDir) }).catch(() => []));
+      for (const file of new Set(Object.values(from))) made.push(...await takeFromBackup(stage(), file, dir, rels.filter((rel) => from[rel] === file), { base: path.resolve(archiveDir) }).catch((err) => { if (isFull(err)) throw err; return []; }));
       const good = new Set(await sparedIn(path.resolve(archiveDir), dir, made.map((m) => m.rel)));
       out.push(made.filter((m) => good.has(m.rel) && m === (made.find((o) => o.rel === m.rel && !o.lost) || made.find((o) => o.rel === m.rel))));
       continue;
-    } catch { /* it changed, or the backup is no longer there */ }
+    } catch (err) { // full, or it changed, or the backup is no longer there
+      if (isFull(err)) { out.push({ full: true }); continue; }
+    }
     out.push([]);
   }
   return out;

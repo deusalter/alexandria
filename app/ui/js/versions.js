@@ -23,14 +23,16 @@ const isAt = route => {
   const at = here(), r = route && plain(route);
   if (!r || !r.includes('/')) return false;
   if (at === r || at.startsWith(r + '/')) return true;
-  if (at === '#agent-memory') return r.startsWith(at + '/'); // where all of them speak
   const { surface, arg } = state.route, open = surface === 'reader' && known((arg || '').split(':')[0]);
   return !!open && r === '#reader/' + open.workId;
 };
 
+/** A day of the daybook, which says it under its date. A note's address goes on with n/. */
+const isDay = route => /^#human-memory\/(?!n\/)/.test(route || '');
+
 let tab = null, said = null;
 function mark() {
-  const c = two.find(x => x.domain !== 'memory' && isAt(x.openRoute)), late = !c && part.some(x => isAt(x.openRoute));
+  const c = two.find(x => x.domain !== 'memory' && isAt(x.openRoute)), late = !c && part.some(x => !isDay(x.openRoute) && isAt(x.openRoute));
   const is = c ? versionHref(c) : late ? 'late' : null;
   if (tab?.isConnected && is === said) return; // it may have the focus
   tab?.remove(); tab = null; said = is;

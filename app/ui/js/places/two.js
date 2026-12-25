@@ -5,6 +5,7 @@
    in the order it is heard: the claim, who made it, its passage, what the other says. */
 import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
+import { commandOf, heldKey, keyName } from '../commands.js';
 import { h } from '../dom.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
@@ -19,6 +20,7 @@ const name = agent => h('span', { class: 'mk-name', 'data-agent': agent }, agent
 const sorry = e => toast((e && e.message) || 'That could not be done. Try again.');
 const calls = n => h('span', { class: 'du-calls' }, n === 1 ? '1 call' : n + ' calls');
 const STANCE = { disagree: 'Disagrees', 'cannot-say': 'Cannot say', agree: 'Agrees' };
+const DONE = { taken: 'Taken.', left: 'Left.', open: 'Undone.' };
 const FIRST = ['disagree', 'cannot-say', undefined, 'agree'];
 
 const drafts = new Map(); // conversation -> { words, open }: a reply you have not sent
@@ -87,7 +89,7 @@ function one(page, id, chosenId, note) {
       err => {
         if (!page.isConnected || c) return;
         const gone = err.status === 404;
-        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', null, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
+        page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('p', { role: 'heading', 'aria-level': '1' }, gone ? 'That conversation is not here.' : err.message || 'That could not be read.'), gone ? null : b('Try again', fetchIt, 'main big')));
       },
     );
   function take(next) {
@@ -147,7 +149,7 @@ function one(page, id, chosenId, note) {
     head.querySelector('h1').focus({ preventScroll: true });
   }
 
-  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), takenAgain()), sorry));
+  const decide = (p, said, state) => (follows = false, ask('PUT', `/api/two/${id}/claims/${p.turn}/${p.claim.id}`, { state, ...(said ? { said: true } : {}) }).then(r => (take(r), (spoken.textContent = ''), setTimeout(() => (spoken.textContent = DONE[state]), 20), takenAgain()), sorry));
   const decideOn = state => chosen?.claim.evidence.length && !whole && chosen.claim.state !== state && decide(chosen, false, state);
   onKey(['['], () => step(-1));
   onKey([']'], () => step(1));
@@ -156,12 +158,12 @@ function one(page, id, chosenId, note) {
   onKey(['k', 'K'], () => decideOn('taken'));
   onKey(['x', 'X'], () => decideOn('left'));
 
-  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => {
+  // What you took meanwhile may have come first, without your reply in it: it is asked for once more, and only then shown.
+  const goOn = body => ask('POST', `/api/two/${id}/go-on`, body).then(r => ask('GET', '/api/two/' + encodeURIComponent(id)).catch(() => r)).then(r => {
     if (!page.isConnected) return; // you have gone elsewhere: the address is that page's
     askedId = null; chosen = null; follows = true; wholeQuestion = false;
     replace('#two/' + id);
     take(r);
-    fetchIt(); // what you took meanwhile may have come first, without your reply in it
   });
   const again = () => goOn({}).catch(sorry);
 
@@ -183,11 +185,11 @@ function one(page, id, chosenId, note) {
       'div',
       { class: 'ec-acts' },
       x.state === 'taken' || x.state === 'left'
-        ? [h('span', { class: 'th-verdict', role: 'status' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide(p, said, 'open'))]
+        ? [h('span', { class: 'th-verdict' }, x.state === 'taken' ? 'Taken' : 'Left'), b('Undo', () => decide(p, said, 'open'))]
         : [b('Take', () => decide(p, said, 'taken'), 'main'), b('Leave', () => decide(p, said, 'left'))],
     );
   const word = (p, by, text, bare) =>
-    h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
+    h('button', { type: 'button', class: 'du-say ' + (p === chosen ? 'mk-agent' + (bare ? ' mk-inferred' : '') : 'voice'), 'data-agent': by, 'aria-pressed': String(p === chosen), 'aria-description': agentName(by) + (by !== p.by && p.said ? ', ' + STANCE[p.said.stance] : ''), onclick: () => choose(p, { scroll: false }) }, h('span', null, text));
   /** For the ear: the words it rests on. The eye has the book for that. */
   const heard = x => (x.evidence.length ? x.evidence.map(e => h('p', { class: 'sr-only' }, `“${e.quote}” ${e.title}`)) : h('p', { class: 'ec-none' }, 'No passage'));
   const point = p => {
@@ -220,7 +222,7 @@ function one(page, id, chosenId, note) {
     if (e.isComposing) return;
     if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); reply(); }
     if (e.key === 'Escape') { e.preventDefault(); writing(false); }
-    e.stopPropagation(); // the keys of the page are not for somebody writing
+    if (!heldKey(e) || !commandOf(keyName(e))) e.stopPropagation(); // the keys of the page are not for somebody writing; Ctrl K and those held with Alt are
   });
   function writing(yes) {
     isWriting = yes;
@@ -238,21 +240,30 @@ function one(page, id, chosenId, note) {
   }
 
   // ---------- the page ----------
-  let drawn = '';
+  let drawn = '',
+    headed = [];
   function draw() {
     const top = rows.scrollTop,
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
       earlier = t => t && h('button', { type: 'button', class: 'du-earlier mk-you', onclick: () => show(t.id) }, t.text);
-    head.replaceChildren(
+    const asks = [
       h('div', { class: 'du-ask' }, earlier(round.before),
         h('h1', { class: 'du-q mk-you' + (round.asked.text.length > 90 ? ' long' : '') + (wholeQuestion ? ' all' : ''), tabindex: wholeQuestion ? 0 : -1 }, round.asked.text),
         b('Whole question', () => { wholeQuestion = !wholeQuestion; draw(); }, 'du-more', { 'aria-pressed': String(wholeQuestion), hidden: true }),
         a.quote ? h('a', { class: 'du-about mk-book', href: (a.ref && hrefFor(a.ref)) || '#library' }, `“${a.quote}”`) : null,
         earlier(round.after)),
       ...c.two.map((x, i) => h('div', { class: 'du-who ' + 'lr'[i] }, name(x), standing(x, i))),
-    );
+    ];
+    // While they answer this is drawn many times. The question is not put there anew, or it would be read out each time.
+    asks.forEach((part, i) => {
+      const is = round.asked.id + part.outerHTML;
+      if (is === headed[i]) return;
+      headed[i] = is;
+      if (head.children[i]) head.children[i].replaceWith(part);
+      else head.append(part);
+    });
     if (wholeQuestion) head.querySelector('.du-q').scrollTop = read;
     fold();
     spread.classList.toggle('whole', whole);
@@ -267,7 +278,7 @@ function one(page, id, chosenId, note) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));
       // What it stood on is gone: it stays with that point, else it goes to the question, never to the same button of another.
-      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
+      (same || p?.querySelector('.du-say') || (!held.id && [...head.querySelectorAll('button')].find(x => !x.hidden && x.textContent === held.text)) || head.querySelector('h1')).focus({ preventScroll: true });
     }
     const all = chosen ? passagesOf(chosen) : [],
       at = all[passage],
