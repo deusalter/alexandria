@@ -388,7 +388,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before, .press-at { background: Highlight !important; forced-color-adjust: none; }
   .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
-  .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came) { background-color: Mark; color: MarkText; }
+  .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came), .db::highlight(marks-found) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
   .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
