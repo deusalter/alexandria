@@ -256,7 +256,7 @@ export function askOnRedraw(stays) {
 
 // ---------- the question ----------
 /** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
-const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
+const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
 /** What lies over the margin goes: a question is never asked out of sight. */
@@ -271,7 +271,18 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     named: shutName,
-    open: t => import('./places/agents-see.js').then(m => m.letRead(t.shut, shutName(t.shut))).then(() => ask(o, { agent: t.by, retry: t })).catch(e => toast(e.message, 6000)),
+    open: async t => {
+      if (t.opening) return; // a second press of the same hand
+      t.opening = true;
+      try {
+        await (await import('./places/agents-see.js')).letRead(t.shut, shutName(t.shut));
+        if (open === o) ask(o, { agent: t.by, retry: t });
+      } catch (e) {
+        toast(e.message, 6000);
+      } finally {
+        t.opening = false;
+      }
+    },
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
@@ -398,7 +409,7 @@ const letGo = new Map(); // conversation → the answer you stopped in it last, 
 const anchorOf = about => (about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
   : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null);
 /** What was private when you asked about it, by the name you know it by. */
-const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.label(ref) || ref);
+const shutName = ref => (ref.startsWith('note:') ? ref.slice(5).split('/').at(-1).replace(/\.md$/i, '') : A.get(ref) ? A.label(ref) : 'This');
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();

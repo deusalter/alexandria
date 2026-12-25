@@ -30,8 +30,9 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */

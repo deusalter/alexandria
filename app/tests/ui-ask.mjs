@@ -857,10 +857,39 @@ try {
     must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
     const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
     must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // The note you go to next is what a question is about there, not the one you came from.
+    await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
+    await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
+    await page.waitForSelector('.dlg', { state: 'detached' });
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
     // Elsewhere among your notes it is about nothing in particular again.
     await page.keyboard.press('Escape');
     await at('human-memory');
     must(await page.evaluate(async () => !(await import('/ui/js/state.js')).state.about?.ref), 'it is still about the note');
+  });
+
+  await runner.check('with all your manuscripts private, the one you ask in is opened where you ask, by its title, and once however often you press', async () => {
+    const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
+    const { manuscript: m } = await send('POST', '/api/manuscripts', { title: 'Winter Notebook' });
+    await send('PUT', `/api/manuscripts/${m.id}/chapters/1`, { title: 'First Light', text: 'The lamp was out before the ship was in, and nobody said so.\n' });
+    await send('POST', '/api/privacy/exclusions', { ref: 'all:manuscripts' });
+    here = ['claude'];
+    await at('studio/' + m.id + '/01');
+    await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('The lamp was out'));
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    next = { text: 'Nobody says so.' };
+    await ask('Who put it out?');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-failed').innerText()) === 'Winter Notebook is private.', await page.locator('.dl-failed').innerText());
+    const before = asked.length;
+    await page.locator('.dl-again button').dblclick();
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('Nobody says so')));
+    await page.waitForTimeout(300);
+    must(asked.length === before + 1, 'it was asked ' + (asked.length - before) + ' times');
+    const rules = await send('GET', '/api/privacy/exclusions');
+    must(rules.allow.some(x => x.ref === m.id) && rules.items.some(x => x.ref === 'all:manuscripts'), 'more or less was opened: ' + JSON.stringify(rules));
+    await send('DELETE', '/api/privacy/exclusions?ref=all:manuscripts');
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
