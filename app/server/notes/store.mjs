@@ -476,6 +476,7 @@ async function takeVersionsAlong(archiveDir, root, fromPath, toPath) {
     if (!one || (other && (other.ino !== one.ino || other.dev !== one.dev))) continue; // the same file: only its letters change
     markInAppPath(archiveDir, from);
     markInAppPath(archiveDir, to);
+    await movedInApp(archiveDir, from, to, false);
     try {
       await moveFileOrDirAtomic(src, dest);
     } catch {
