@@ -33,6 +33,7 @@ try {
       const ends = (p) => { const b = p.getBoundingClientRect(), svg = p.ownerSVGElement, box = svg.getBoundingClientRect(), pts = p.getAttribute('d').slice(1, -1).split('L').map((s) => s.split(' ').map(Number)); return { top: box.top, bottom: box.bottom, first: pts[0][0], last: pts[12][0], b }; };
       return [...new Set([...document.querySelectorAll('[data-tie]')].map((p) => p.dataset.tie))].map((tie) => { const [a, b] = tie.split(' '), head = (i) => { const r = document.querySelector(`[data-head="${i}"]`).getBoundingClientRect(); return r.top + r.height / 2; }; return { pieces: [...document.querySelectorAll(`[data-tie="${tie}"]`)].map(ends), from: head(a), to: head(b) }; });
     });
+    assert.equal(got.length, 2);
     for (const { pieces, from, to } of got) {
       assert.ok(Math.abs(pieces[0].top - from) < 3 && Math.abs(pieces.at(-1).bottom - to) < 3, JSON.stringify([pieces[0].top, from, pieces.at(-1).bottom, to]));
       pieces.slice(1).forEach((p, i) => { assert.ok(Math.abs(p.top - pieces[i].bottom) <= 1.5); assert.ok(Math.abs(p.first - pieces[i].last) < .1, `${p.first} after ${pieces[i].last}`); });
