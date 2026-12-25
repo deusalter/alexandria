@@ -53,7 +53,7 @@
   background: color-mix(in srgb, var(--ink) 7%, transparent);
 }
 .live-note-act.live-note-del:hover:not(:disabled) {
-  color: var(--accent);
+  color: var(--accent-ink);
   border-color: var(--accent);
 }
 .live-note-act:disabled {
@@ -128,7 +128,7 @@
 
 .live-note-err {
   margin-top: 4px;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-size: 12px;
   line-height: 1.35;
 }
