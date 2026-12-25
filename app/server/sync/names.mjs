@@ -509,7 +509,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
