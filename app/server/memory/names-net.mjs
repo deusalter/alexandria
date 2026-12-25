@@ -14,7 +14,7 @@ export const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.f
 
 /** What says which kind of file it is, for one that is not written yet. */
 const KNOWN = String.raw`\.(?:md|markdown|txt|csv|tsv|canvas|base|excalidraw|pdf|epub|docx?|html?|png|jpe?g|gif|webp|svg|avif|bmp|ico|mp3|wav|ogg|m4a|flac|aac|mp4|webm|mov|mkv|sql|sqlite3?|db|dump|jsonl?|xml|ya?ml|log|tar|zip|7z|rar|gz|xlsx?|pptx?|od[tsp]|rtf|heic|tiff?|tex|ics|vcf|eml|mbox)(?:\.(?:gz|bz2|xz|zip|bak|old))?(?![\p{L}\p{N}])`;
-const ENDING = /(?<=[^/])\.[a-z0-9]{1,10}$/;
+const ENDING = /(?<=[^/])\.[a-z0-9][a-z0-9_-]{0,15}$/;
 
 /** A run of letters and signs that are what they are, one written for another, and a space or several. */
 const PLAIN = /(?:[!-$(-*,-.0-[\]-~]|\/(?!\.?[\\/])|'(?!')| (?![\s+]))+/y;
@@ -53,7 +53,10 @@ const small = (t) => t.toLowerCase().replace(/\p{M}/gu, '');
 function read(text, asLines = false) {
   const parts = [], asWritten = [], at = [], from = [], lines = [];
   let length = 0, i = 0;
-  const put = (t, to) => { const low = small(t); at.push(length); from.push(i); parts.push(low); asWritten.push(low.length === t.length ? t : low); length += low.length; i = to; };
+  const put = (t, to) => {
+    if ((t === ' ' || t === '/') && parts.at(-1)?.at(-1) === t) t = ''; // written in two ways one after the other
+    const low = small(t); at.push(length); from.push(i); parts.push(low); asWritten.push(low.length === t.length ? t : low); length += low.length; i = to;
+  };
   const next = (rule) => { rule.lastIndex = i; return rule.exec(text)?.[0]; };
   while (i < text.length) {
     let run = next(PLAIN);
@@ -63,7 +66,7 @@ function read(text, asLines = false) {
     if ((c === '%' || c === '&') && (run = meant(text, i))) { put(simple(run[0]), run[1]); continue; }
     if (c === '\\' && asLines && /[nrt]/.test(text[i + 1] || '')) { lines.push(length); put(' ', i + 2); continue; }
     // A \ before a sign belongs to the sign; before a letter, or twice, it is the step of a path.
-    if (c === '\\' && !/[\p{L}\p{N}\\/]/u.test(text[i + 1] || '')) { put('', i + 1); continue; }
+    if (c === '\\' && !/[\p{L}\p{N}\\/]/u.test((/[%&]/.test(text[i + 1] || '') && meant(text, i + 1)?.[0]) || text[i + 1] || '')) { put('', i + 1); continue; }
     if ((c === '\\' || c === '/') && (run = next(SLASHES))) { put('/', i + run.length); continue; }
     if (c === "'") { put("'", i + 2); continue; } // written twice within ' ', it stands for itself
     const one = String.fromCodePoint(text.codePointAt(i));
@@ -101,7 +104,7 @@ const tailsOf = (path) => { const steps = path.split('/'); return steps.map((_, 
  * The private paths by the words around the first dot or slash of every end of them that is no ordinary word: for those words,
  * how long the names are and where it stands in them, the longest first.
  */
-function indexOf(paths, folders) {
+function indexOf(paths, folders, within) {
   const names = new Map(), inFolders = new Map(), whole = new Map(), onlyFolders = new Set(), known = new RegExp(KNOWN + '$', 'u');
   let longest = 60;
   const put = (name, full, folder = false) => {
@@ -133,15 +136,17 @@ function indexOf(paths, folders) {
       inFolders.get(key).add(name);
     }
   }
+  // "images/new.png" may lie anywhere: a folder in a private one counts only with what it lies in.
+  for (const rel of within) for (const [i, name] of tailsOf(read(rel).text.trim()).entries()) if (name.includes('/') && !NUMBER.test(name)) put(name, i === 0, true);
   for (const [key, some] of names) names.set(key, [...some.values()].sort((a, b) => b[0] - a[0]));
   for (const [key, some] of inFolders) inFolders.set(key, [...some].sort((a, b) => b.length - a.length));
   return { names, whole, onlyFolders, inFolders, longest: Math.min(longest + 2, 400), sorted: [...whole.keys()].sort() };
 }
 /** The same for as long as the private files are the same. */
 let last = { key: null, index: null };
-function indexFor(paths, folders) {
-  const key = `${paths.join('\n')}\0${folders.join('\n')}`;
-  if (last.key !== key) last = { key, index: indexOf(paths, folders) };
+function indexFor(paths, folders, within) {
+  const key = [paths, folders, within].map((some) => some.join('\n')).join('\0');
+  if (last.key !== key) last = { key, index: indexOf(paths, folders, within) };
   return last.index;
 }
 /** Whether one of these, in their order, begins so. */
@@ -155,21 +160,23 @@ function anyBegins(sorted, start) {
 const NOT_YOURS = /\b(?!obsidian:|file:)[a-z][a-z0-9+.-]{0,30}:\/\/[^\s"<>|[\]{}`]*|\bms-[\w-]{1,80}\/\d+/gi;
 const TO_ENDING = new RegExp(String.raw`^[^"\x60<>|()[\]…]{0,160}?${KNOWN}`, 'iu');
 const TOKEN = /^[^\s"'`()[\]<>|,;…]+/, IS_KNOWN = new RegExp(KNOWN + '$', 'iu');
+const SPACED = new RegExp(String.raw`^[^\s"\x60()[\]<>|,;:…]+(?: [^\s"\x60()[\]<>|,;:…]+){1,5}?(?<=${KNOWN})`, 'iu');
 /** What stands before a path that is all there is: nothing, a mark of a list, a colon, a quotation mark. */
 const ALONE = /(?:^|[:,[({"'`>=]|(?:^|\s)[-*+]|(?:^|\s)\d{1,9}[.)]|\])\s*$/;
 
 /**
- * paths: every private file. folders: the private folders. open(name): whether an open page goes by it, opens: all such names.
+ * paths: every private file. folders: the private folders, within: those in them. open(name): whether an open page goes by it, opens: all such names.
  * page(rel): 'open', 'closed' or null for a whole path. shut(rel): whether a page there is private, or would be.
- * → hide(text, { folder, whole, said, put }): the text with … for every one of them, or with what put(it, where) says. folder:
- * where the page lies whose text it is.
+ * → hide(text, { folder, whole, sure, said, put }): the text with … for every one of them, or with what put(as it stands there,
+ * where, as it is read) says. folder: where the page lies whose text it is. sure: only the files that are there, none that a
+ * private folder may have.
  */
-export function netOf({ paths, folders, open, opens, page, shut }) {
+export function netOf({ paths, folders, within: foldersIn, open, opens, page, shut }) {
   let index = null, openSorted = null;
   const openOnes = () => (openSorted ||= [...opens()].map((name) => read(name).text).sort());
-  return function hide(text, { folder = null, whole = false, said = null, put = () => '…' } = {}) {
+  return function hide(text, { folder = null, whole = false, sure = false, said = null, put = () => '…' } = {}) {
     if (!/[./\\]|%(?:25)*(?:2[ef]|5c)|&(?:#|sol|period|amp)/i.test(text)) return text;
-    index ||= indexFor(paths(), folders());
+    index ||= indexFor(paths(), folders(), foldersIn());
     if (!index.names.size && !index.inFolders.size) return text;
     // In JSON \n is a new line; elsewhere it may be the beginning of a folder: Shut\new
     const lines = /\\[nrt]/.test(text);
@@ -183,15 +190,18 @@ export function netOf({ paths, folders, open, opens, page, shut }) {
         const at = all.start(m.index);
         while (w < web.length && web[w][1] <= at) w += 1;
         if (web[w] && web[w][0] <= at) continue;
-        const hit = m[0].length > 1 ? folder !== null && stepsUp(m.index, m.index + m[0].length) : known(m.index) || (m[0] === '/' && within(m.index)) || (!whole && cutShort(m.index));
+        const settled = (one) => (one && !(sure && one.guess) ? one : null);
+        const hit = settled(m[0].length > 1 ? folder !== null && stepsUp(m.index, m.index + m[0].length) : known(m.index) || (m[0] === '/' && within(m.index))) || (m[0].length < 2 && !whole && cutShort(m.index));
         if (!hit) { if (m[0].length > 1) anchor.lastIndex = m.index + m[0].length - (folder === null ? 1 : 0); continue; }
         const span = [all.start(hit.from), all.end(hit.to)];
-        if (hit.shut && (!only || only.test(raw.slice(...span)))) { found.push(span); said?.add(t.slice(hit.from, hit.to)); }
+        // The steps before it belong to it, wherever they lead from.
+        if (hit.shut && folder === null) { const steps = /(?<![\p{L}\p{N}./])(?:\.{1,2}\/)+$/u.exec(t.slice(Math.max(done, hit.from - 60), hit.from)); if (steps) span[0] = all.start(hit.from - steps[0].length); }
+        if (hit.shut && (!only || only.test(raw.slice(...span)))) { found.push([...span, t.slice(hit.from, hit.to)]); said?.add(t.slice(hit.from, hit.to)); }
         done = hit.to;
         anchor.lastIndex = Math.max(hit.to, m.index + 1);
       }
       let out = '', last = 0;
-      for (const [from, to] of found) { if (from < last) continue; out += raw.slice(last, from) + put(raw.slice(from, to), from); last = to; }
+      for (const [from, to, name] of found) { if (from < last) continue; out += raw.slice(last, from) + put(raw.slice(from, to), from, name); last = to; }
       return out + raw.slice(last);
 
       /** The longest private name whose first dot or slash this is, unless what stands there is the name of an open page. */
@@ -201,7 +211,8 @@ export function netOf({ paths, folders, open, opens, page, shut }) {
           if (!name || !index.whole.has(name) || !edge(t, from) || !edge(t, to)) continue;
           const goesOn = t[to] === '/' && isLetter(t[to + 1]), isFolder = index.onlyFolders.has(name);
           if (goesOn && !isFolder && !ENDING.test(name)) continue;
-          return openAround(from, to, index.whole.get(name)) || (goesOn && isFolder && within(to)) || { from, to: goesOn ? to + TOKEN.exec(t.slice(to, to + 300))[0].replace(/[^\p{L}\p{N}]+$/u, '').length : to, shut: true };
+          if (isFolder && !goesOn && t[to] === '/') return { from, to: to + 1, shut: true };
+          return openAround(from, to, index.whole.get(name)) || (goesOn && isFolder && (within(to) || unwritten(from, to + 1, Math.min(all.line(to), to + 300)))) || { from, to: goesOn ? to + TOKEN.exec(t.slice(to, to + 300))[0].replace(/[^\p{L}\p{N}]+$/u, '').length : to, shut: true, guess: goesOn };
         }
         return null;
       }
@@ -263,7 +274,15 @@ export function netOf({ paths, folders, open, opens, page, shut }) {
         // In a list an open page may come after it.
         for (let comma; (comma = t.lastIndexOf(',', to - 1)) > k && open(nameAt(comma + 1, to));) to = comma;
         if (!(to > k)) return null;
-        return (relOf ? shut(relOf(to)) : IS_KNOWN.test(t.slice(k, to))) ? { from, to, shut: true } : null;
+        // A name with a space in it goes on to its ending, unless what stands there is an open page.
+        if (!IS_KNOWN.test(t.slice(k, to))) {
+          const more = SPACED.exec(rest)?.[0].length || 0, last = k + rest.lastIndexOf(' ', more - 1) + 1;
+          if (k + more > to && !open(nameAt(last, k + more))) to = k + more;
+        }
+        if (!(relOf ? shut(relOf(to)) : IS_KNOWN.test(t.slice(k, to)))) return null;
+        // What follows may be the path of a file that is there, only not from here.
+        for (let i = k; i < stop; i += 1) if (t[i] === '/' || t[i] === '.') { const more = known(i); if (more?.shut && more.from < to && more.to > to) to = more.to; }
+        return { from, to, shut: true, guess: true };
       }
       /** What stands there as you would write it. */
       function nameAt(from, to) { return all.cased.slice(from, to).trim(); }
