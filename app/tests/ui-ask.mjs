@@ -839,7 +839,7 @@ try {
 
   await runner.check('from a note it is about the note; a private one is opened to agents where you ask, and nothing beside it', async () => {
     const send = (method, url, body) => fetch(srv.baseUrl + url, { method, headers: { ...srv.headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json().then(j => (must(r.ok, url + ': ' + JSON.stringify(j)), j)));
-    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('PUT', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
+    for (const [name, words] of [['Boredom', 'It has no object.'], ['Letters', 'To nobody.']]) await send('POST', '/api/notes/file', { path: `Harbour/${name}.md`, content: words + '\n' });
     await send('PUT', '/api/notes/privacy', { folders: [{ folder: 'Harbour', allowAgents: false }] });
     here = ['claude'];
     await at('human-memory/n/Harbour/Boredom.md');
