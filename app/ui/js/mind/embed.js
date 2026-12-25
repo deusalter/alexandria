@@ -389,7 +389,7 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   const innerCtx = {
     ...baseCtx,
     links: linksByName(noteData?.content || cleanSrc),
-    base: text => writtenBase(text, basePath, innerCtx),
+    base: (text, how) => writtenBase(text, basePath, innerCtx, how),
     tick: () => {}, // read-only inside embeds: never rewrite the embedded note from here
     link: (target, shown) => {
       const l = known.find(target);
@@ -422,11 +422,11 @@ function renderReadOnlyMarkdown(src, { basePath, noteData, P, baseCtx, trail, sk
   return onlyShown(blocks.map(b => draw({ ...b, start: 0, end: b.end - b.start }, cleanSrc.slice(b.start, b.end), innerCtx)));
 }
 
-/** A base written into a note itself, between two fences. */
-export function writtenBase(text, self, ctx) {
+/** A base written into a note itself, between two fences; or, how: 'dataview', what the note asks in those words. */
+export function writtenBase(text, self, ctx, how = 'base') {
   const wrap = h('div', { class: 'md-embed', 'data-kind': 'shown' });
-  import('./base.js').then(m => {
-    const el = m.base(text, { self, ctx });
+  (how === 'base' ? import('./base.js') : import('./query.js')).then(m => {
+    const el = m[how](text, { self, ctx });
     wrap.append(el);
     wrap.again = el.again;
   });

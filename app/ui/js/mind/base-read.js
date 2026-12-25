@@ -192,16 +192,16 @@ function checked(it) {
 }
 const NAMED = { true: true, false: false, null: null };
 
+export const SPAN = /^\s*([-+]?\d+(?:\.\d+)?)\s*(y|years?|M|months?|w|weeks?|d|days?|h|hours?|m|minutes?|s|seconds?)\s*$/;
 const DAY = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})?)?$/,
-  LINK = /^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/,
-  SPAN = /^\s*([-+]?\d+(?:\.\d+)?)\s*(y|years?|M|months?|w|weeks?|d|days?|h|hours?|m|minutes?|s|seconds?)\s*$/;
+  LINK = /^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]$/;
 export const isDay = v => v?.kind === 'day';
 export const isLink = v => v?.kind === 'link';
 export const isFile = v => v?.kind === 'file';
-const map = of => ({ kind: 'map', of }), // a property with others in it
+export const map = of => ({ kind: 'map', of }), // a property with others in it
   day = (ms, time) => ({ kind: 'day', ms, time }),
   link = (to, shown) => ({ kind: 'link', to, shown: shown || null });
-function dayOf(v) {
+export function dayOf(v) {
   if (isDay(v)) return v;
   const m = DAY.exec(String(v ?? '').trim());
   if (!m || +m[2] < 1 || +m[2] > 12 || +m[3] < 1 || +m[3] > new Date(+m[1], +m[2], 0).getDate()) return null;
@@ -217,7 +217,7 @@ export function valueOf(v) {
   return m ? link(m[1], m[2]) : dayOf(v) || v;
 }
 const propOf = (row, name) => valueOf(Object.hasOwn(row.props, name) ? row.props[name] : null);
-function moved(d, span, way) {
+export function moved(d, span, way) {
   const m = SPAN.exec(typeof span === 'string' ? span : unknown('days and ' + kindOf(span)));
   if (!m) unknown(span);
   const by = way * +m[1],
@@ -232,7 +232,7 @@ function moved(d, span, way) {
   return day(at.getTime(), d.time);
 }
 const kindOf = v => (v == null ? 'nothing' : Array.isArray(v) ? 'a list' : v.kind || typeof v);
-const stemOf = p => String(p).split('#')[0].replace(/^.*\//, '').replace(/\.md$/i, '');
+export const stemOf = p => String(p).split('#')[0].replace(/^.*\//, '').replace(/\.md$/i, '');
 /** Whether two ways to write a link lead to one note. */
 export const sameNote = (a, b) => {
   const [x, y] = [a, b].map(p => String(p).split('#')[0].replace(/\.md$/i, '').replace(/^\.?\//, '').toLowerCase());
@@ -250,7 +250,7 @@ export function wordsOf(v) {
   return v.kind === 'map' ? Object.entries(v.of).map(([k, x]) => `${k}: ${wordsOf(valueOf(x))}`).join(', ') : String(v);
 }
 const two = n => String(n).padStart(2, '0');
-function written(d, as) {
+export function written(d, as) {
   const t = new Date(d.ms),
     name = o => t.toLocaleString('en', o);
   return as.replace(/\[([^\]]*)\]|YYYY|YY|MMMM|MMM|MM|M|DD|Do|D|dddd|ddd|HH|H|hh|h|mm|m|ss|s|A|a|./gs, (x, plain) => plain ?? ({
