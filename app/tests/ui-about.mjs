@@ -6,7 +6,7 @@ import { authenticateContext, createRunner, launchBrowser, patient, startRealSer
 
 const runner = createRunner();
 
-await runner.check('about: Settings → About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
+await runner.check('about: Settings → About lists what the app is built with, run in, a typeface in itself, opening by keyboard in the page', async () => {
   const { writeLicences, parts, LICENCES_FILE, LICENCES_DATA } = await import('../scripts/licences.mjs');
   const made = [LICENCES_FILE, LICENCES_DATA].filter((f) => !fs.existsSync(f));
   writeLicences();
@@ -24,6 +24,9 @@ await runner.check('about: Settings → About lists what the app is built with, 
     assert.equal(await rows.count(), parts().length);
     assert.match(await rows.first().innerText(), /^Electron \d+\.\d+\.\d+, MIT$/);
     assert.match(await rows.nth(1).innerText(), /, OFL-1\.1$/, 'typefaces stand before the small parts');
+    const faces = await page.locator('.set-built .face').evaluateAll((all) => all.map((x) => ({ name: x.firstChild.data, family: getComputedStyle(x).fontFamily, top: x.getBoundingClientRect().top, left: x.getBoundingClientRect().left })));
+    assert.ok(faces.length > 30 && faces.every((x) => x.family.includes(x.name)), `a typeface is not set in itself: ${JSON.stringify(faces.find((x) => !x.family.includes(x.name)) || faces.length)}`);
+    assert.ok(faces.slice(1).filter((x, i) => x.left > faces[i].left && Math.abs(x.top - faces[i].top) < 30).length > faces.length / 2, 'the names do not run in');
     await rows.first().focus();
     const room = await page.evaluate(() => document.querySelector('.set-built summary').getBoundingClientRect().left - document.querySelector('.page.settings > .scroller').getBoundingClientRect().left);
     assert.ok(room >= 6, `the focus frame needs room on the left, has ${room}px`);
@@ -35,8 +38,30 @@ await runner.check('about: Settings → About lists what the app is built with, 
     assert.match((await notice.locator('p').allTextContents()).join('\n'), /Permission is hereby granted, free of charge, to any person obtaining a copy of/);
     const boxes = await page.evaluate(() => [...document.querySelectorAll('.set-built, .set-built *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY)).length);
     assert.equal(boxes, 0, 'the page scrolls, not a box inside it');
-    await page.keyboard.press('Enter');
+    // One at a time, and Esc goes back to its name, however far down its licence you have read.
+    const open = () => page.evaluate(() => [...document.querySelectorAll('.set-built details[open] > summary')].map((x) => x.firstChild.data));
+    const inSight = (n) => rows.nth(n).evaluate((el) => { const a = el.getBoundingClientRect(), b = document.querySelector('.page.settings > .scroller').getBoundingClientRect(); return el === document.activeElement && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; });
+    await rows.nth(4).press('Enter'); await page.locator('.set-built details[open] .set-notice', { hasText: 'SIL OPEN FONT LICENSE' }).waitFor({ timeout: patient(10000) });
+    assert.deepEqual(await open(), [faces[3].name], 'the first stays open too'); assert.ok(await inSight(4), 'the name you pressed has gone out of sight');
+    await page.evaluate(() => { document.querySelector('.set-built details[open] .set-notice').lastChild.scrollIntoView({ block: 'end' }); }); assert.ok(!await inSight(4), 'its licence is too short for this check');
+    await page.keyboard.press('Escape'); assert.deepEqual(await open(), [], 'Esc does not close it'); assert.ok(await inSight(4), 'Esc does not lead back to its name'); assert.equal(await page.evaluate(() => location.hash), '#settings/about');
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) }); await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) });
+    // Esc closes it wherever the keyboard is: after a press on the words, and on another name. What lies over it closes first, and with nothing open Esc leaves.
+    const reading = () => page.waitForSelector('.set-built details[open] .set-notice p', { timeout: patient(10000) });
+    await rows.nth(4).press('Enter'); await reading(); await notice.locator('p').first().click(); await page.keyboard.press('Escape'); assert.deepEqual(await open(), [], 'after a press on its words Esc does not close it'); assert.ok(await inSight(4)); assert.equal(await page.evaluate(() => location.hash), '#settings/about');
+    await rows.nth(4).press('Enter'); await reading(); await page.keyboard.press('Tab'); assert.ok(!await inSight(4)); await page.evaluate(async () => (await import('/ui/js/hand.js')).hand.toggle(true)); await page.waitForSelector('#hand:not([hidden])');
+    const fits = () => page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js'), { theme, light } = document.documentElement.dataset, out = [], column = document.querySelector('.set-about');
+      for (const id of themeOrder) { wear(id, 'day'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); await document.fonts.ready; const right = column.getBoundingClientRect().right + 1;
+        for (const el of document.querySelectorAll('.set-title, .set-built summary')) { const r = document.createRange(); r.selectNodeContents(el.matches('.set-title, [open] > *') ? el : el.firstChild); /* of a closed one its licence is only said */ const b = r.getBoundingClientRect(); if (b.right > right) out.push([id, el.textContent, (b.width / parseFloat(getComputedStyle(el).fontSize)).toFixed(2) + ' em', Math.round(b.right - right)].join(' ')); } }
+      wear(theme, light); return out;
+    });
+    let cut = await fits(); assert.ok(!cut.length, 'beside the changes a word is cut off' + ': ' + cut.slice(0, 12).join('; '));
+    await page.keyboard.press('Escape'); await page.waitForSelector('#hand', { state: 'hidden' }); assert.equal((await open()).length, 1, 'Esc closes both at once'); await page.keyboard.press('Escape'); assert.deepEqual(await open(), []);
+    await rows.filter({ hasText: 'WordNet' }).first().press('Enter'); await reading(); await page.evaluate(() => { document.documentElement.style.fontSize = '32px'; }); cut = await fits(); assert.ok(!cut.length, 'with letters twice as large a word is cut off' + ': ' + cut.slice(0, 12).join('; '));
+    await page.evaluate(() => { document.documentElement.style.fontSize = ''; }); await page.setViewportSize({ width: 600, height: 800 }); cut = await fits(); assert.ok(!cut.length, 'in a narrow window a word is cut off' + ': ' + cut.slice(0, 12).join('; ')); await page.setViewportSize({ width: 1280, height: 800 });
+    await page.keyboard.press('Escape'); assert.deepEqual(await open(), []); assert.equal(await page.evaluate(() => location.hash), '#settings/about'); await page.keyboard.press('Escape'); await page.waitForFunction(() => !location.hash.startsWith('#settings'), null, { timeout: patient(10000) });
   } finally {
     await browser.close();
     await server.stop();

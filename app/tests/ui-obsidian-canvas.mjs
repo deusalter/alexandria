@@ -318,6 +318,7 @@ try {
         return cut;
       });
       must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      await page.waitForFunction(() => document.querySelector('.is-canvas .cv-tools') && document.querySelector('.is-canvas .nc-more')); // a theme draws the page again
       const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
       must(!alone, `${width}: its menu stands alone in a row`);
     }
@@ -517,13 +518,31 @@ try {
       await page.evaluate((w) => { location.hash = '#human-memory/n/' + w; }, where);
       const words = page.locator(where === 'Still.md' ? '.cv-still .cv-said' : '.cv .cv-edge-label');
       await words.waitFor();
-      const at = await words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
-      must(at === 0, where + ': its words lie on a card');
+      const at = () => words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
+      await waitForCondition(async () => (await at()) === 0, where + ': its words lie on a card'); // their typeface may still be on its way
       const img = page.locator('.cv-node.is-picture img');
       await img.waitFor();
       must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
-      if (where === 'Row.canvas') must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+      if (where === 'Row.canvas') {
+        must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+        const size = page.viewportSize(), within = () => page.evaluate(() => document.querySelector('.cv-edge-label').getComputedTextLength() + 10 < +document.querySelector('.cv-edge-label-bg').getAttribute('width'));
+        for (const next of [{ width: 2300, height: 1300 }, size]) {
+          await page.setViewportSize(next);
+          await page.waitForTimeout(150);
+          await waitForCondition(within, next.width + ': the words are wider than what is under them');
+        }
+      }
     }
+  });
+
+  await runner.check('where the words of an arrow have no room of their own, they lie on as little of a card as can be', async () => {
+    const x = await page.evaluate(async () => {
+      const { edgeGeometry } = await import('/ui/js/mind/canvas.js'),
+        card = (x) => ({ x, y: 0, width: 260, height: 160 }),
+        all = [card(0), card(300), card(660)]; // a hundred between the last two, and the words are 130 wide
+      return edgeGeometry(all[0], all[2], {}, all, 130, 26).midX;
+    });
+    must(Math.abs(x - 610) <= 16, 'at ' + x);
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
