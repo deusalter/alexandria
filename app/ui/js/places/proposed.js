@@ -7,7 +7,7 @@ import { h } from '../dom.js';
 import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { besideABook, chapterOfNote, placeOf } from '../../desk/proposed-place.js';
 
@@ -43,7 +43,7 @@ export function mount(main, r) {
     for (const p of items) if (waits(p)) seen.add(key(p)); // decided in another window, it stays too, and says so
     items = all.filter(p => waits(p) || shown(p) || (withLeft && isLeft(p)));
     chosen = items.find(p => (chosen ? key(p) === key(chosen) : p.id === r.arg)) || items[0] || null;
-    if (!items.length && !all.some(isLeft)) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Proposed notes'), h('a', { class: 'mbt main big', href: '#discovery' }, 'Discoveries')));
+    if (!items.length && !all.some(isLeft)) return page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#discovery' }, 'Discoveries')));
     const first = !spread.isConnected;
     if (first) {
       page.replaceChildren(spread, foot);
