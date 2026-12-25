@@ -2,7 +2,7 @@
 // its own ink, and what they do not agree on is yours to decide.
 import fs from 'node:fs';
 import { equal, ok } from './helpers/bare.mjs';
-import { change, held, INES, stage, stepOf, within } from './helpers/team.mjs';
+import { change, held, INES, ONE, stage, stepOf, TWO, within } from './helpers/team.mjs';
 
 const { open: opened, run, check } = await stage('alex-ui-several-'), REL = 'The Salt Assize/People/Ines.md', LAW = 'Nobody spoke of the assessor';
 const work = (gates = {}) => async (call) => { const step = stepOf(call); await gates[step]?.wait(); return step === 'divides' ? ['share Claude Code', 'Chapter 1: what she counted.', 'share Codex', 'Chapter 2, and the page on Ines.', 'end'] : step === 'works' ? (call.agent === 'claude' ? [...change(1, 'Ines counted the baskets.', 'Ines counted the baskets twice.', 'She is not sure.'), 'say', 'She counts twice.', 'end'] : [...change(2, 'Ines could not have said why.', 'Ines knew why.', 'She has read it.'), ...change(REL, 'I do not know yet.', 'She has read the line.'), 'end'])
@@ -23,6 +23,11 @@ const checks = [
     const a = await open({ at: INES, ready: (p) => p.waitForSelector('.sheet .md-block'), answer: async (call) => (stepOf(call) === 'divides' ? ['share Claude Code', 'The first words.', 'share Codex', 'The last.', 'end'] : stepOf(call) === 'works' ? [...(call.agent === 'claude' ? change(REL, 'Keeper of the tally.', 'She keeps the tally.') : change(REL, 'I do not know yet.', 'She has read the line.')), 'end'] : ['end']) }), { p } = a; await p.waitForSelector('.ns-work:not([hidden])');
     await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await p.click('.thr-together'); await p.fill('.thr-ask', 'Say more.'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.nc-work .thr[data-state=done]'); const ink = (who) => p.evaluate((who) => [...(CSS.highlights.get('hand-' + who) || [])].map(String).join('|'), who); await within(async () => (await ink('claude')).includes('She keeps') && (await ink('codex')).includes('read the line'), 'each in its own');
     await p.hover('.nc-work .thr'); await p.click('.nc-work .thr-close'); await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-together[aria-checked=true]'); await p.fill('.thr-ask', '@codex Say less.'); await p.waitForSelector('.thr-together[aria-checked=false]'); equal(await p.textContent('.thr-who [aria-checked=true]'), 'Codex', 'one alone'); await p.press('.thr-ask', 'Enter'); await within(() => { try { return a.record(2).state === 'done'; } catch { return false; } }, 'asked'); equal([a.record(2).agent, a.record(2).agents], ['codex', undefined], 'of Codex only');
+  }),
+  () => check('what they dispute in a chapter that has no words yet is asked of you once, and one press puts it in', async () => {
+    const a = await open({ texts: [ONE, TWO, ''], answer: async (call) => ({ divides: ['share Claude Code', 'Chapter 3: how it begins.', 'end'], works: [...change(3, '', 'She slept.', 'It begins so.'), 'end'], questions: ['doubt s1c1', 'from ms-the-salt-assize/01', 'words', LAW, 'why', 'She would not sleep.', 'end'], answers: ['keep s1c1', 'She must.', 'end'] })[stepOf(call)] }), { p } = a;
+    await p.keyboard.press('Alt+k'); await p.waitForSelector('.thr-with button'); await a.press('.thr-together'); await p.waitForSelector('.thr-calls'); await p.fill('.thr-ask', 'How does it begin?'); await p.press('.thr-ask', 'Enter'); await p.waitForSelector('.thr-dispute', { state: 'attached' });
+    equal((await p.locator('.thr .thr-act').allTextContents()).filter((t) => t === 'Put it in').length, 1, 'once'); await a.press('.thr-dispute .thr-act >> text=Put it in'); await within(() => a.text(3).includes('She slept.'), 'it is in'); await p.waitForSelector('.thr-dispute', { state: 'detached' });
   }),
 ];
 await run(checks);
