@@ -6,10 +6,10 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, sourceOffset } from './markdown.js';
+import { blocksOf, draw, ended, headOf, linksByName, sourceOffset } from './markdown.js';
 import { samePlace } from './same-place.js';
 
-const calls = d => [d, ...d.querySelectorAll('.md-call')].filter(c => c.dataset.fold);
+const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
 const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textContent;
 /** Which callouts stand open in what is taken off the page. A field remembers those of the block it stands for. */
 const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.classList.contains('is-folded') }));
@@ -77,19 +77,30 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     stale = false;
     painted = src;
     blocks = blocksOf(src);
-    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn.
-    const had = new Map();
-    for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
+    const links = linksByName(src),
+      led = JSON.stringify([...links]),
+      wordsOf = b => src.slice(b.start, b.end);
+    // A block that reads the same is the same element: a long page keeps its place, and only what changed is drawn. Those
+    // above what you wrote and those below it are known by where they stand, the others by what they say.
     const fresh = [],
       want = [],
-      mine = held();
+      mine = held(),
+      reading = blocks.map(b => b.kind + wordsOf(b) + (links.size && wordsOf(b).includes(']') ? led : '')), // where a link by a name leads stands in another block
+      known = new Map(), // the number of a block → the element it was
+      kids = [...el.children].filter(d => d !== end);
+    let top = 0,
+      low = 0;
+    while (top < reading.length && kids[top]?.reads === reading[top]) known.set(top, kids[top++]);
+    while (low < Math.min(reading.length, kids.length) - top && kids.at(-1 - low).reads === reading.at(-1 - low)) known.set(reading.length - 1 - low, kids.at(-1 - low++));
+    const had = new Map();
+    for (const d of kids.slice(top, kids.length - low)) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
     blocks.forEach((b, i) => {
       if (open && b.end > open.start && b.start < open.end) return void (mine.dataset.i = i); // under your hands
       if (open && b.start >= open.end && !want.includes(mine)) want.push(mine);
-      const reads = b.kind + src.slice(b.start, b.end);
-      let d = had.has(reads) && had.get(reads).shift();
+      const reads = reading[i];
+      let d = known.get(i) || had.get(reads)?.shift();
       if (!d) {
-        d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
+        d = draw({ ...b, start: 0, end: b.end - b.start }, wordsOf(b), { ...ctx, links, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
         fresh.push(d);
@@ -145,6 +156,27 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   function put(box, text, from, to) {
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
+  }
+  // Italics and bold: for the words chosen or the word at the caret, and off again when they have it.
+  function emphasise(box, n) {
+    const s = box.value, m = '*'.repeat(n), a = s.lastIndexOf('\n', box.selectionStart - 1) + 1, at = box.selectionStart, z = /[^\n]*/.exec(s.slice(at))[0].length + at;
+    let [from, to] = [at, box.selectionEnd];
+    if (from === to) {
+      const e = ended(s.slice(a, at), s.slice(at, z), n);
+      if (e) {
+        if (e.back) put(box, e.insert, at - e.back, at + e.ahead);
+        return box.setSelectionRange(at + e.caret, at + e.caret);
+      }
+      from -= /[\p{L}\p{N}\p{M}'’]*$/u.exec(s.slice(a, at))[0].length;
+      to += /^[\p{L}\p{N}\p{M}'’]*/u.exec(s.slice(at, z))[0].length;
+    }
+    const run = (t, end) => (end ? /\*+$/ : /^\*+/).exec(t)?.[0].length || 0, k = Math.min(run(s.slice(0, from), true), run(s.slice(to), false));
+    if (from < to && (k === n || k === 3)) {
+      put(box, s.slice(from, to), from - n, to + n);
+      return box.setSelectionRange(from - n, to - n);
+    }
+    put(box, m + s.slice(from, to) + m, from, to);
+    box.setSelectionRange(from + n, to + n);
   }
   const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
@@ -222,7 +254,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     } else el.focus({ preventScroll: true });
     back();
   }
-  const CODE = new Set(['code', 'math', 'front']);
+  const CODE = new Set(['code', 'math', 'front', 'indented']);
   /** The way what stands above it runs. */
   const over = box => {
     let x = box.previousElementSibling;
@@ -233,7 +265,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   /* Opens a stretch of the source for editing in place of `at`, or one cell of the table there (see cells.js). */
   function edit(b, caret, at, cell) {
     const box = h('textarea', {
-      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + (/^#+/.exec(src.slice(b.start)) || ['#'])[0].length : ''),
+      class: 'md-edit is-' + (cell ? 'cell' : b.kind) + (b.kind === 'head' ? ' n' + headOf(b, src).level : ''),
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
@@ -375,10 +407,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       box.setSelectionRange(to.a, to.b);
     } else if ((e.ctrlKey || e.metaKey) && /^[bi]$/i.test(e.key) && !e.altKey && !(e.ctrlKey && e.metaKey)) {
       e.preventDefault();
-      const m = /b/i.test(e.key) ? '**' : '*',
-        z = box.selectionEnd;
-      put(box, m + box.value.slice(at, z) + m, at, z);
-      box.setSelectionRange(at + m.length, z + m.length);
+      emphasise(box, /b/i.test(e.key) ? 2 : 1);
     } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
       // nothing left to take back here: on to what was done before it
       const back = /z/i.test(e.key) && !e.shiftKey;
@@ -403,7 +432,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
 
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
-    if (e.target.closest('a, button, .md-edit') || !getSelection().isCollapsed) return;
+    if (e.target.closest('a, button, input, video, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
     if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;

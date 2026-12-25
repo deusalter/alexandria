@@ -1,6 +1,7 @@
 // labels.js (from relief, adapted) — the lettering of the sheet: one occupancy grid for names, spot heights, passes, records, ports and the margin.
 // Every label reads the ground beneath it (a small read-back of the land) and takes ink or light, whichever stands
-// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo of the other.
+// further from that ground; if neither reaches 4.5:1 everywhere under it, it is given a halo, and the colour most of the
+// names around it have.
 const LUM = (r, g, b) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const L_INK = LUM(30, 20, 14), L_LIGHT = LUM(250, 244, 230);
 const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
@@ -176,7 +177,7 @@ export function createLabels(host, S) {
     const hit = (r, id) => { for (const o of occ) if (o.of !== id && r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]) return true; return false; };
     // a name lies on nobody else's mark either
     for (const it of list) if (it.kind === 'massif' && it.alpha > 0.2) { const [sx, sy] = it.sx !== undefined ? [it.sx, it.sy] : toScreen(it.x, it.y, it.e); occ.push(Object.assign([sx - 7, sy - 7, sx + 7, sy + 7], { of: it.id })); }
-    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; const b = e.getBoundingClientRect(); if (b.width && b.height && getComputedStyle(e).opacity !== '0') occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
+    for (const [, e] of reserved) { if (!e || e.hidden || (e.id === 'caption' && !e.classList.contains('on'))) continue; let b = e.getBoundingClientRect(); if (e.matches('#legend, #errata')) b = { left: e.offsetLeft, top: e.offsetTop, right: e.offsetLeft + b.width, bottom: e.offsetTop + b.height, width: b.width, height: b.height }; /* a leaf still coming in has its place already */ else if (getComputedStyle(e).opacity === '0') continue; if (b.width && b.height) occ.push([b.left - 6, b.top - 6, b.right + 6, b.bottom + 6]); }
     for (const it of list) if (((it.kind === 'summit' && it.peak) || it.isSummit) && it.alpha > 0.2) { const [sx, sy] = toScreen(it.x, it.y, it.e); occ.push([sx - 8, sy - 8, sx + 8, sy + 8]); }
     const sorted = list.filter((it) => it.alpha > 0.04).sort((a, b) => (b.pri * (shown.has(b.id) ? 1.25 : 1)) - (a.pri * (shown.has(a.id) ? 1.25 : 1)));
     const accepted = new Map();
@@ -255,15 +256,18 @@ export function createLabels(host, S) {
           halo = cDirect < 5.5;
           best = halo ? (0.775 + 0.05) / (0.00655 + 0.05) : cDirect;
         }
-        rec.g = ok[5]; rec.leans = light;
-        if (!S.oneInk) ink(rec, light, best, halo);
+        rec.g = ok[5]; rec.leans = light; rec.edged = halo && !S.portolanInk;
+        if (!S.oneInk && !rec.edged) ink(rec, light, best, halo);
       }
       accepted.set(it.id, rec);
     }
-    if (S.oneInk) {
-      // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
-      const measured = [...accepted.values()].filter((rec) => rec.g), light = 2 * measured.filter((rec) => rec.leans).length >= measured.length;
-      for (const rec of measured) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
+    // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo.
+    // Elsewhere only those that need one anyway go with the rest, or a dark name in a light edge stands among light ones like a label stuck on
+    const measured = [...accepted.values()].filter((rec) => rec.g), rest = S.oneInk ? measured : measured.filter((rec) => rec.edged);
+    if (rest.length) {
+      const plain = S.oneInk ? [] : measured.filter((rec) => !rec.edged), by = plain.length ? plain : measured;
+      const light = 2 * by.filter((rec) => rec.leans).length >= by.length;
+      for (const rec of rest) { const best = light ? (L_LIGHT + 0.05) / (rec.g[1] + 0.05) : (rec.g[0] + 0.05) / (L_INK + 0.05); ink(rec, light, best, best < 4.5); }
     }
     if (moving || modeChanged) { for (const [id, el0] of [...exiting]) { exiting.delete(id); release(el0, true); } }
     for (const [id, rec] of shown) if (!accepted.has(id)) { release(rec.el, moving || modeChanged, id); shown.delete(id); }
