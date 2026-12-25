@@ -1973,7 +1973,6 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');
@@ -1984,7 +1983,12 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
   else if (subpath) heading = subpath;
 
-  return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
+  const look = () => resolveLinkTarget(getCachedLookup(archiveDir, db), { target, heading, blockId, external: false }, fromNorm);
+  const found = look();
+  if (found.resolvedPath) return found;
+  // It may be among the files that were written a moment ago and are not read yet.
+  await ensureNoteIndexReady(archiveDir, { upToDate: true });
+  return look();
 }
 
 /** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
