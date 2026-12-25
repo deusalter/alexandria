@@ -1838,7 +1838,10 @@ function exprsOf(rawQuery) {
   if (!asked.length) return [];
   const words = asked.map(([w]) => w.toLowerCase()), tell = asked.filter((x, i) => !isSmall(words[i])), last = asked.at(-1)[1];
   const row = (grows) => forIndex(words.join(' '), grows && last), sought = tell.length > 1 ? tell : asked;
-  const near = (grows) => [nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE), ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND '); // the small words may stand anywhere, and are there
+  const near = (grows) => { // the small words may stand anywhere, and are there. Null where the others can be printed in too many ways to ask for
+    const close = nearForIndex(sought.map(([w, open]) => [w, grows && open]), CLOSE);
+    return close && [close, ...asked.filter((x) => !sought.includes(x)).map(([w, open]) => forIndex(w, grows && open))].join(' AND ');
+  };
   const all = [[row(false), HOW.row], [isPhrase(words) && row(true), HOW.phrase], [near(false), HOW.near], [asked.map(([w]) => forIndex(w)).join(' AND '), HOW.apart],
     [row(true), HOW.rowGrows], [near(true), HOW.nearGrows], [buildFtsMatchExpr(rawQuery), HOW.apartGrows]];
   return all.filter(([expr], i) => expr && all.findIndex((x) => x[0] === expr) === i).map(([expr, how]) => ({ expr, how }));
@@ -2025,7 +2028,8 @@ export function queryListSearch(
       const most = combined.length + 500;
       for (const { expr, how } of exprsOf(q)) {
         if (combined.length >= most) break;
-        for (const r of ranked.all(expr, ...scopeParams)) { // one that is in two of them counts once
+        let rows = []; try { rows = ranked.all(expr, ...scopeParams); } catch { /* one that cannot be asked for does not take the others with it */ }
+        for (const r of rows) { // one that is in two of them counts once
           if (seen.has(r.path) || combined.length >= most) continue;
           seen.add(r.path);
           combined.push({ path: r.path, _ftsRowid: r.fts_rowid, _how: how });

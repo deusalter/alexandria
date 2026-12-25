@@ -326,6 +326,9 @@ async function run() {
       // So much typed that all of it in a row is what is meant: then it may still be growing.
       await writeBook('w-lugger', 'Boats', 'Nobody', [{ id: 't-lugger-1', title: 'Here', blocks: ['A brown lugger lay at the pier, and a keel was laid.'] }, { id: 't-lugger-2', title: 'There', blocks: ['A keel. The brown lugger keelson was laid.'] }]);
       assert.deepEqual(await order('brown lugger keel'), ['t-lugger-2:1', 't-lugger-1:1']);
+      // Far apart, but in one paragraph: before one that has only one of them, however often.
+      await writeBook('w-sextant', 'Instruments', 'Nobody', [{ id: 't-sextant-1', title: 'One of them', blocks: ['The binnacle, the binnacle, the binnacle, the binnacle.', far, 'A sextant.'] }, { id: 't-sextant-2', title: 'Both', blocks: ['The binnacle shone. ' + far.repeat(3) + 'There lay a sextant.'] }]);
+      assert.deepEqual((await order('binnacle sextant')).map((b) => b.slice(0, 11)), ['t-sextant-2', 't-sextant-1']);
       // Neither of two words that tell stands beside the other: the rarer one is shown. And a word with a hyphen is found without.
       await writeBook('w-thole', 'Oars', 'Nobody', [{ id: 't-thole-1', title: 'One', blocks: ['The oarlock, the oarlock.', far, 'An oarlock.', far, 'A tholepin.'] }, { id: 't-thole-2', title: 'Two', blocks: ['In the court, in the mill, in the barn, in the shed. '.repeat(6) + 'A flat bottomed punt.'] }]);
       assert.deepEqual(await order('oarlock tholepin'), ['t-thole-1:5']); assert.ok(said((await ask('"the" flat-bottomed')).hits[0]).join(' ').includes('flat'), JSON.stringify((await ask('"the" flat-bottomed')).hits[0].snippet));
