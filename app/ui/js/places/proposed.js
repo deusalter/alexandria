@@ -43,7 +43,10 @@ export function mount(main, r) {
     for (const p of items) if (waits(p)) seen.add(key(p)); // decided in another window, it stays too, and says so
     items = all.filter(p => waits(p) || shown(p) || (withLeft && isLeft(p)));
     chosen = items.find(p => (chosen ? key(p) === key(chosen) : p.id === r.arg)) || items[0] || null;
-    if (!items.length && !all.some(isLeft)) return page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#discovery' }, 'Discoveries')));
+    if (!items.length && !all.some(isLeft)) {
+      if (!page.querySelector(':scope > .nothing')) page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#discovery' }, 'Discoveries'))); // asked again it stays, and so does the keyboard
+      return;
+    }
     const first = !spread.isConnected;
     if (first) {
       page.replaceChildren(spread, foot);

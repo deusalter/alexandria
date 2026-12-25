@@ -46,6 +46,10 @@ try {
     equal(await link.count() && await link.isVisible(), false, 'The link');
     await open('#proposed');
     equal((await page.locator('.nothing').innerText()).split(/\s*\n+\s*/), ['Proposed notes', 'Discoveries'], 'What stands there');
+    // Back in the window it asks again; you stand where you stood.
+    await page.locator('.nothing .primary').focus();
+    await page.evaluate(async () => { const { on } = await import('/ui/js/bus.js'), told = new Promise(r => { on('proposed', r); }); dispatchEvent(new Event('focus')); await told; await new Promise(r => { requestAnimationFrame(r); }); });
+    equal(await page.evaluate(() => document.activeElement.textContent), 'Discoveries', 'The keyboard, back in the window');
   });
 
   // The oldest was proposed before there was a page, by an agent asked inside the app; a claim taken from an errand is none of them.
