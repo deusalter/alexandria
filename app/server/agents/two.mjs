@@ -27,7 +27,6 @@ import {
 const CALLS = 4;
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_CLAIMS = 8;
-const CALL_TIMEOUT_MS = 240_000;
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters: all of these
 // together with the rules stay below it, and both agents are given the same.
 const PASSAGE_ROOM = 13_000;
@@ -275,7 +274,7 @@ async function call(archiveDir, { agent, prompt, question, items, excluded, thre
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
   unlessStopped(signal);
-  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false, timeoutMs: CALL_TIMEOUT_MS });
+  const raw = await streamAgentReply({ agent, prompt, typed: asks(question), archiveDir, outboundId: sent.id, signal, useMcp: false });
   unlessStopped(signal);
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o.claims));
   if (!parsed.ok) throw new Error(`${AGENT_DISPLAY_NAME[agent]} did not answer in a form that can be shown. Try again.`);
