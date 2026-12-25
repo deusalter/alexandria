@@ -34,7 +34,7 @@ export function makePress(o) {
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
-  const track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
+  const own = h('i', { class: 'press-own' }), lit = h('i', { class: 'press-lit' }), marks = h('span'), track = h('div', { class: 'press-track', role: 'slider', tabindex: '0', 'aria-label': 'Page', 'aria-valuemin': '1' }, own, lit, marks, h('b', { class: 'press-at' })), where = h('span', { class: 'press-where' }), page = h('span', { class: 'press-no' });
   const nearer = h('button', { type: 'button', class: 'press-near', 'aria-pressed': 'false', onclick: () => close ? whole() : look(true) }, 'Enlarge');
   const under = h('div', { class: 'press-under', hidden: true }, track, h('div', { class: 'press-line' }, where, nearer, page));
   const by = h('input', { type: 'text', class: 'press-by', 'aria-label': 'Author', placeholder: 'Your name', value: ms.byline || '', autocomplete: 'off', spellcheck: 'false' });
@@ -44,8 +44,8 @@ export function makePress(o) {
 
   // ---- the choices ----
   function draw() {
-    kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
-    asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
+    kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; if (is) o.line(b, b.dataset.id); else b.querySelector('svg')?.remove(); });
+    asks.replaceChildren(...form().asks.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label, key === 'font' ? id : null]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now) return; kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); asks.querySelectorAll('.menu-word > button')[form().asks.findIndex((a) => a[0] === key)]?.focus(); })); }));
   }
   const wantedNow = (key, options) => key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
   function become(id) { if (id === form().id) return; leave(); kept.format = id; store.set('press', kept); draw(); stage = info = null; say.textContent = ''; load(); }
@@ -85,12 +85,14 @@ export function makePress(o) {
   // Back from the page. While others are on their way, those open whole too, and so do these when you go back to them.
   function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get(ms.id + ' ' + id); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
   const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
+  const part = (page) => (page - 1) / Math.max(1, info.count - 1);
   function ruler() {
-    track.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: (s.page - 1) / Math.max(1, info.count - 1) * 100 + '%' }, title: s.title })), h('b', { class: 'press-at' })); track.setAttribute('aria-valuemax', String(info.count));
+    marks.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: part(s.page) * 100 + '%' }, title: s.title }))); // the line has a leaf, a knot, a note where each chapter begins
+    for (const el of [own, lit]) o.line(el, ms.title, { at: info.starts.map((s) => part(s.page)), size: 3.2 }); track.setAttribute('aria-valuemax', String(info.count));
   }
   function tell() {
     const open = stage.pair(at).filter((n) => n >= 1 && n <= info.count), ch = info.starts.findLast((s) => s.page <= open.at(-1)); where.textContent = ch?.title && ch.title !== ms.title ? ch.title : '';
-    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); track.style.setProperty('--at', (open[0] - 1) / Math.max(1, info.count - 1));
+    page.textContent = open.join('–') + ' of ' + info.count; track.setAttribute('aria-valuenow', String(at)); track.setAttribute('aria-valuetext', `${where.textContent ? where.textContent + ', ' : ''}page ${open.join(' and ')} of ${info.count}`); const next = info.starts[info.starts.indexOf(ch) + 1]; for (const [k, v] of Object.entries({ '--at': part(open[0]), '--from': ch ? part(ch.page) : 0, '--to': ch ? next ? part(next.page) : 1 : 0 })) track.style.setProperty(k, v); // the chapter you are at has the colour
   }
   track.addEventListener('pointerdown', (e) => { if (!info) return; const r = track.getBoundingClientRect(), to = (x) => { let n = Math.round((x - r.left) / r.width * (info.count - 1)) + 1; const near = info.starts.find((s) => Math.abs((s.page - 1) / Math.max(1, info.count - 1) * r.width + r.left - x) < 5); if (near) n = near.page; if (n !== at) turn(n, 0); }; to(e.clientX); track.setPointerCapture(e.pointerId); const move = (x) => to(x.clientX); track.addEventListener('pointermove', move); track.addEventListener('pointerup', () => track.removeEventListener('pointermove', move), { once: true }); });
   // Pressing a page turns it; close up, the page is dragged about.
@@ -124,5 +126,5 @@ export function makePress(o) {
   }
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
-  return { root, key, focus: () => save, again: load, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; making?.abort(); root.remove(); } };
+  return { root, key, focus: () => save, again: load, redraw() { draw(); if (info) ruler(); }, get info() { return info; }, get at() { return at; }, destroy() { leave(); dead = true; making?.abort(); root.remove(); } };
 }

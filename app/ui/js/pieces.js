@@ -136,12 +136,12 @@ export const nowhere = () => { const at = document.activeElement; return !at || 
 /** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
   const again = picked === name; // it is drawn again because you chose from it: the keyboard stays with it
-  const label = (options.find(o => o[0] === chosen) || options[0])[1];
+  const set = ([, text, face]) => (face ? h('span', { style: { fontFamily: `"${face}", var(--f-text)` } }, text) : text), label = set(options.find(o => o[0] === chosen) || options[0]); // a typeface is named in itself
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
   const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, h('span', { class: 'sr-only' }, name + ': '), label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
   const root = h('span', { class: 'menu-word' }, button);
-  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
+  const open = () => openMenu(button, options.map(([id, ...rest]) => ({ label: set([id, ...rest]), on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
   if (again) requestAnimationFrame(() => { if (!button.isConnected || picked !== name) return; if (nowhere()) button.focus({ preventScroll: true }); if (chosen === pickedOf) picked = null; }); // once it shows what you chose, that is done
   button.addEventListener('click', open);
   button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
