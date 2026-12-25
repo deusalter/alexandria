@@ -49,6 +49,12 @@ await check('a note that moves beside another of the same name goes on leading t
   const text = await moved({ 'Garden/One.md': '[a](Garden/Low.md)', 'Garden/Low.md': 'mine', 'Low.md': 'other' }, 'Garden', 'Beds', 'Beds/One.md');
   assert.equal(text, '[a](./Low.md)');
 });
+await check('a link on a card of a canvas follows, and the rest of the file is the same', async () => {
+  const board = (a, b) => `\uFEFF{\r\n\t"nodes":[ {"id":"1","x":1.50,"text":"S\\u00f8er\\n\\t\\"[[${a}|low\\/water]]\\" \\ud83d\\ude80 [b](${b}#x) \`[[Low]]\`","type":"text"}, {"id":"2","type":"link","url":"Low.md","text":"[[Low]]"} ],"edges":[]}\n\n`;
+  const text = await moved({ 'Board.canvas': board('Low', 'Low.md'), 'Low.md': 'x' }, 'Low.md', 'High "é".md'.replaceAll('"', "'"), 'Board.canvas');
+  assert.equal(text, board("High 'é'", "High%20'é'.md"));
+  JSON.parse(text.slice(1));
+});
 await check('the properties of a note end at the first line that ends them, also when there are none', () => {
   assert.equal(parseFrontMatter('---\n---\nWords\n\n---\nMore').bodyOffset, 8);
   assert.equal(parseFrontMatter('---\na: 1\n...\nWords').bodyOffset, 13);
@@ -70,6 +76,8 @@ const plain = s => {
     return s;
   }
 };
+/** The words in a file: those on the cards, of a canvas. */
+const said = (p, text) => (p.endsWith('.canvas') ? JSON.parse(text).nodes.map(x => x.text || '').join('\n') : isNote(p) ? text : '');
 /** What stands between the marks, and the text without it. */
 function apart(text) {
   const links = new Map(),
@@ -111,7 +119,7 @@ async function oneFolder(seed, wrong) {
     return `⟦${n}⟧${raw}⟦/⟧`;
   };
   [...paths].forEach((p, i) => (notes[p] = oddNote(seed * 100 + i, { link: linkIn(p) })));
-  for (const f of FILES) notes[f] = f.endsWith('canvas') ? JSON.stringify({ nodes: [...paths].map(file => ({ type: 'file', file })), edges: [] }, null, '\t') : 'x';
+  for (const f of FILES) notes[f] = f.endsWith('canvas') ? JSON.stringify({ nodes: [...paths].flatMap(file => [{ type: 'file', file }, { text: `Card\n${linkIn(f)()} "x"`, type: 'text' }]), edges: [] }, null, '\t') : 'x';
   await having(notes, async ({ dir, has, read }) => {
     const leads = async (raw, from, k) => (await resolveLink(dir, quoted.has(k) ? cut(raw)[0].replace(/''/g, "'") : cut(raw)[0], from)).resolvedPath;
     let now = all;
@@ -125,27 +133,27 @@ async function oneFolder(seed, wrong) {
       const before = new Map();
       for (const p of now) {
         const text = read(p), led = new Map();
-        if (isNote(p)) for (const [k, raw] of apart(text).links) led.set(k, await leads(raw, p, k));
+        for (const [k, raw] of apart(said(p, text)).links) led.set(k, await leads(raw, p, k));
         before.set(p, { text, led });
       }
       await moveNoteOrFolder(dir, from, to);
       const goes = p => (p && (p + '/').startsWith(from + '/') ? to + p.slice(from.length) : p),
-        said = what => wrong.push(`folder ${seed}, ${from} → ${to}: ${what}`);
+        wrote = what => wrong.push(`folder ${seed}, ${from} → ${to}: ${what}`);
       now = now.map(goes);
       for (const [p, { text, led }] of before) {
         const after = read(goes(p));
         if (p.endsWith('.canvas')) {
-          const files = t => JSON.parse(t).nodes.map(x => x.file);
-          if (files(text).map(goes).join() !== files(after).join()) said('the canvas');
-          if (text.replace(/"file": ".*"/g, '') !== after.replace(/"file": ".*"/g, '')) said('more of the canvas than its files');
+          const files = t => JSON.parse(t).nodes.flatMap(x => x.file ?? []);
+          if (files(text).map(goes).join() !== files(after).join()) wrote('the canvas');
+          const frame = t => t.replace(/"(file|text)": ".*"/g, '');
+          if (frame(text) !== frame(after)) wrote('more of the canvas than its files and cards');
         }
-        if (!isNote(p)) continue;
-        const [a, b] = [apart(text), apart(after)];
-        if (a.rest !== b.rest) said(`other words in ${goes(p)}`);
+        const [a, b] = [apart(said(p, text)), apart(said(p, after))];
+        if (a.rest !== b.rest) wrote(`other words in ${goes(p)}`);
         for (const [k, raw] of a.links) {
           const next = b.links.get(k) ?? '';
-          if (!next || cut(raw)[1] !== cut(next)[1]) said(`more than the way: ${raw} → ${next}`);
-          else if (!led.get(k) ? raw !== next : goes(led.get(k)) !== (await leads(next, goes(p), k))) said(`${raw} → ${next}, in ${p}, which led to ${led.get(k)}`);
+          if (!next || cut(raw)[1] !== cut(next)[1]) wrote(`more than the way: ${raw} → ${next}`);
+          else if (!led.get(k) ? raw !== next : goes(led.get(k)) !== (await leads(next, goes(p), k))) wrote(`${raw} → ${next}, in ${p}, which led to ${led.get(k)}`);
         }
       }
     }

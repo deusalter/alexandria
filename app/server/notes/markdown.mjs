@@ -1799,6 +1799,7 @@ function addressLike(was, target, angled) {
  *
  * `rewriter(link)` returns `null | undefined` to leave unchanged, or
  * `{ target: string }` to replace ONLY the link's target path portion.
+ * `edits` says what went where: [{ start, end, replacement }], the last first.
  */
 export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
@@ -1841,7 +1842,7 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   }
 
   if (edits.length === 0) {
-    return { content: text, changes: 0 };
+    return { content: text, changes: 0, edits };
   }
 
   // Apply edits in descending offset order so earlier offsets stay valid
@@ -1850,5 +1851,5 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   for (const edit of edits) {
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
   }
-  return { content: out, changes: edits.length };
+  return { content: out, changes: edits.length, edits };
 }
