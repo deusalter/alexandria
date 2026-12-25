@@ -5,7 +5,7 @@ import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce } from '../pieces.js';
-import { searching } from '../search.js';
+import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
@@ -88,6 +88,7 @@ const context = shell => ({
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
   desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
   ask: () => openAsk(),
+  everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },

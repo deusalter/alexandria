@@ -38,6 +38,12 @@ try {
   put('Cut/german.md', 'The tide '.repeat(13) + 'Er rief: „Komm.“ Niemand sprach.\n');
   put('Cut/french.md', 'The tide '.repeat(13) + 'Il dit : « Viens. » Personne ne parla.\n');
   put('Cut/chinese.md', '潮水退得很远，'.repeat(30) + '\n');
+  // One picture and nothing to read, before all the others by its name; and one of each beside it.
+  fs.mkdirSync(path.join(root, 'Attic'));
+  put('Attic/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  fs.mkdirSync(path.join(root, 'Attic too'));
+  put('Attic too/map.png', Buffer.from('89504e470d0a1a0a', 'hex'));
+  put('Attic too/What it shows.md', 'The bar at low water.\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -63,6 +69,16 @@ try {
     await row('.fp-row', 'Diary').click();
     await open('Garden/Diary.md');
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
+  });
+
+  await runner.check('a folder with only pictures comes after those with something to read, and says how many', async () => {
+    await at('');
+    await page.waitForSelector('.nc-dir');
+    const said = await page.$$eval('.nc-dir', l => l.map(e => [...e.querySelectorAll('span, b')].map(x => x.textContent)));
+    const i = said.findIndex(x => x[0] === 'Attic');
+    must(said[i][1] === '1 picture', 'it says ' + said[i][1]);
+    must(i === said.length - 1, 'it comes before ' + said[i + 1]);
+    must(said.find(x => x[0] === 'Attic too')[1] === '1', 'a folder with a note is not counted by its notes');
   });
 
   await runner.check('how a note begins never stops inside a word', async () => {
