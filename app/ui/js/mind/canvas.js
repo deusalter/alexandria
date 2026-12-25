@@ -294,6 +294,7 @@ function makeReadOnlyCtx(P, currentPath, picture) {
               .then(res => {
                 const resolved = res && res.resolvedPath;
                 if (resolved) go(toNote(resolved) + hash);
+                else if (res?.chapter) go('#studio/' + res.chapter.id); // what you link to is in the Studio now
                 else go(toNote(fallbackPath) + hash);
               })
               .catch(() => go(toNote(fallbackPath) + hash));

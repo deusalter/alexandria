@@ -18,8 +18,9 @@ const props = '---\ntype: chapter\npov: "[[Ilse]]"\ntags:\n  - novel\n---\n\n';
 const files = {
   '.obsidian/app.json': '{}',
   '20 Writing/Draft/01 The wall.md': `${props}[[Ilse Varnham|Ilse]] stood at the wall. %% check the date %% It held. ^held-1\n\n* * *\n\nNight came.\n`,
-  '20 Writing/Draft/02 Low water.md': 'The water went down.\n',
-  '20 Writing/Draft/03 The vote.md': 'They voted.\n',
+  '20 Writing/Draft/02 Low water.md': '%% POV: Ilse %% The water went down.\n\nIt stayed low all week.\n\n%% check the tide tables %%\n',
+  '20 Writing/Draft/03 The vote.md': '---\ntype: chapter\n---\nThey voted.\n',
+  '20 Writing/Board.canvas': JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Begin at [[01 The wall]].', x: 0, y: 0, width: 320, height: 120 }], edges: [] }),
   '20 Writing/Outline.md': '# Outline\n\nStart with [[01 The wall]].\n',
   '20 Writing/Ilse Varnham.md': 'Keeps the sluice.\n',
   '40 Reading/Novels/A book about eels.md': '# Eels\n\nGood on eels.\n',
@@ -86,7 +87,8 @@ try {
   await runner.check('the book has no properties, no notes to yourself and no link brackets, and the chapter file keeps them', async () => {
     const md = await api('POST', `/api/export/manuscript/${ms}`, { format: 'markdown' });
     must(md.includes('Ilse stood at the wall. It held.'), md.slice(0, 600));
-    must(!/type: chapter|%%|check the date|\[\[|\^held/.test(md), md.slice(0, 600));
+    must(!/type: chapter|%%|check the date|tide tables|POV|\[\[|\^held/.test(md), md.slice(0, 600));
+    must(md.includes('The water went down.') && md.includes('It stayed low all week.') && md.includes('They voted.'), 'words between two notes to yourself are gone: ' + md);
     const dir = path.join(srv.archiveDir, 'manuscripts', ms);
     const first = fs.readdirSync(dir).find((f) => f.startsWith('01'));
     must(fs.readFileSync(path.join(dir, first), 'utf8') === files['20 Writing/Draft/01 The wall.md'], 'the chapter file changed');
@@ -120,6 +122,21 @@ try {
     await waitForCondition(async () => (await page.locator('#desk-list').innerText()).includes('Night came'), 'no scenes listed');
     const listed = await page.locator('#desk-list').innerText();
     must(!/type: chapter|---/.test(listed), listed);
+  });
+
+  await runner.check('a link on a canvas card to a chapter opens the chapter', async () => {
+    await at('human-memory/n/20%20Writing/Board.canvas');
+    await page.locator('a.wl', { hasText: '01 The wall' }).click();
+    await page.waitForFunction((id) => location.hash.startsWith(`#studio/${id}/01`), ms);
+  });
+
+  await runner.check('a link from where it stands, and words straight under the properties, are read as they are meant', async () => {
+    const got = await api('GET', '/api/notes/resolve?' + new URLSearchParams({ target: './Draft/01 The wall', from: '20 Writing/Outline.md' }));
+    must(got.chapter?.id === `${ms}/01`, JSON.stringify(got));
+    await at(`studio/${ms}/03`);
+    await page.reload();
+    const kind = await page.locator('.writing-page .cm-line', { hasText: 'They voted.' }).getAttribute('class');
+    must(/\bed-p\b/.test(kind) && !/\bed-line\b|\bind\b/.test(kind), kind);
   });
 
   await runner.check('no errors on the page', async () => {

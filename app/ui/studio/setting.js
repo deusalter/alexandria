@@ -30,11 +30,11 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
-      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
+      if (hidden && own >= line.from && own <= line.to) { hidden = false; kind = near && !['opening', 'part', 'h', 'break', 'picture', 'props'].includes(prev.kind) ? 'line' : 'p'; run = 0; }
     }
     else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
     else {
-      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture'].includes(prev.kind), p = pictureIn(t); run = 0;
+      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break', 'picture', 'props'].includes(prev.kind), p = pictureIn(t); run = 0;
       if (p) extra = { p };
       kind = p ? 'picture' : /^#{1,3}\s/.test(t) ? 'h' : /^\s*(\*\s?\*\s?\*|#)\s*$/.test(t) ? 'break' : /^>\s?/.test(t) ? 'q' : item(t, close && !prev.li, prev?.li) ? 'li' : close && (!prev.li || UNDER.test(t)) ? 'line' : 'p';
       if (kind === 'li' || (kind === 'line' && prev.li)) extra.li = true;
