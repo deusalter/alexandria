@@ -529,7 +529,7 @@ function buildMeta() {
 const LIVE_TYPE_LABELS = {
   work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage',
   annotation: 'note', manuscript: 'manuscript', chapter: 'manuscript chapter', character: 'character',
-  memory: 'memory', motif: 'motif', hypothesis: 'hypothesis', discovery: 'discovery',
+  memory: 'day', motif: 'motif', hypothesis: 'hypothesis', discovery: 'discovery',
   interpretation: 'interpretation', understanding: 'agent note', research: 'research', summons: 'summons',
 };
 function realTypeName(i) {

@@ -27,8 +27,8 @@ export function markSample(k, real, pv = 0) {
 
 const HAND = ['from a book', 'your own', 'Claude’s', 'Codex’s', 'Antigravity’s'];
 const HAND_SHORT = ['book', 'yours', 'Claude', 'Codex', 'Antigravity'];
-const TYPE_WORD = { work: 'a work', author: 'an author', passage: 'a passage', note: 'a note', memory: 'a memory', scene: 'a scene', character: 'a character', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery' };
-const REF_TYPE_WORD = { work: 'a work', text: 'a chapter', passage: 'a passage', block: 'a passage', footnote: 'a footnote', manuscript: 'a manuscript', chapter: 'a manuscript chapter', character: 'a character', annotation: 'a note', memory: 'a memory', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery', interpretation: 'an interpretation', research: 'a research note', understanding: 'an agent note', summons: 'a summon' };
+const TYPE_WORD = { work: 'a work', author: 'an author', passage: 'a passage', note: 'a note', memory: 'a day', scene: 'a scene', character: 'a character', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery' };
+const REF_TYPE_WORD = { work: 'a work', text: 'a chapter', passage: 'a passage', block: 'a passage', footnote: 'a footnote', manuscript: 'a manuscript', chapter: 'a manuscript chapter', character: 'a character', annotation: 'a note', memory: 'a day', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery', interpretation: 'an interpretation', research: 'a research note', understanding: 'an agent note', summons: 'a summon' };
 const BOILERPLATE_RE = /project gutenberg|gutenberg\.org|gutenberg-tm|pglaf|distributed proofreading/i;
 export const fmtYear = (y) => (typeof y === 'number' && isFinite(y) ? (y < 0 ? `${Math.abs(y)} BC` : String(y)) : '');
 

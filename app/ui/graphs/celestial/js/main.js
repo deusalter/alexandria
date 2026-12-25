@@ -881,7 +881,7 @@ function realKindLabel(i) {
     if (t === 'annotation') return 'note';
     if (t === 'manuscript') return 'manuscript';
     if (t === 'chapter') return 'manuscript chapter';
-    if (t === 'memory') return 'memory';
+    if (t === 'memory') return 'day';
     if (t === 'work') return 'work';
     if (t) return t;
   }

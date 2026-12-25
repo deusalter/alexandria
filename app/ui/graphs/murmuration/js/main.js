@@ -1806,7 +1806,7 @@ function placeYears(dt) {
 const detail = $('#detail');
 const PROV_LABEL = { book: 'from a book', human: 'your hand', claude: 'Claude’s reading', codex: 'Codex’s reading', antigravity: 'Antigravity’s reading', correspondent: 'correspondence' };
 const HAND = { book: 'a book', human: 'your hand', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
-const LIVE_TYPE = { work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage', manuscript: 'manuscript', chapter: 'manuscript chapter', character: 'character', annotation: 'note', memory: 'memory', summons: 'summons', hypothesis: 'hypothesis', discovery: 'discovery', interpretation: 'interpretation', understanding: 'understanding', research: 'research', motif: 'motif' };
+const LIVE_TYPE = { work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage', manuscript: 'manuscript', chapter: 'manuscript chapter', character: 'character', annotation: 'note', memory: 'day', summons: 'summons', hypothesis: 'hypothesis', discovery: 'discovery', interpretation: 'interpretation', understanding: 'understanding', research: 'research', motif: 'motif' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const md = (s) => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
 const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges', links: 'links' };
