@@ -26,18 +26,17 @@ try {
       const there = { place: () => root.dataset.surface === to && document.querySelector('#main .page'), light: () => root.dataset.light === to, book: () => document.querySelector('#main .reader .blk') }[what], from = performance.now(); let gap = 0, last = from, moved = false;
       if (what === 'place') go('#' + to); else if (what === 'light') window.AX.toggleLight(); else opens(document.querySelector('.shelf [role=option]'), () => go(to));
       while (!there()) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); }); moved = !!root.dataset.moves || !!document.querySelector('.comes'); await painted(); const at = performance.now() - from; last = performance.now();
-      while (performance.now() - from < at + 700) { await frame(); const now = performance.now(); gap = Math.max(gap, now - last); last = now; } return [at, gap, moved]; }, [what, to]);
+      while (performance.now() - from < at + 500) { await frame(); const now = performance.now(); gap = Math.max(gap, now - last); last = now; } return [at, gap, moved]; }, [what, to]);
     // The same app, with the same transitions, and only what this measures left out: no page is quick enough.
     const moves = (on) => p.evaluate(async (on) => { const { pace } = await import('/ui/js/themes.js'); pace.long = on ? 120 : -1; }, on);
     const WAYS = { 'to Notes': [['place', 'human-memory'], ['place', 'library']], 'to the Library': [['place', 'library'], ['place', 'human-memory']], 'to night': [['light', 'night'], ['light', 'day']], 'into a book': [['book', '#reader/' + id], ['place', 'library']] };
     for (const [name, [way, back]] of Object.entries(WAYS)) {
-      const got = { without: [], with: [] }; if (name === 'to the Library') await once('place', 'human-memory'); else await once('place', 'library');
-      for (let i = 0; i < 5 && (i < 2 || got.with.some((x) => x[2])); i++) for (const how of ['without', 'with']) { await moves(how === 'with'); got[how].push(await once(...way)); await rests(p); await moves(false); await once(...back); await rests(p); }
+      // The quickest says what it costs: another program on the same machine makes a change slower, and never quicker. So three rounds, and two more only where that is not enough to say.
+      const got = { without: [], with: [] }, all = (m, k) => got[m].map((x) => Math.round(x[k])), least = (m, k) => Math.min(...got[m].filter((x) => m === 'without' || x[2]).map((x) => Math.round(x[k]))), later = () => least('with', 0) > least('without', 0) * 1.25 + 60; if (name === 'to the Library') await once('place', 'human-memory'); else await once('place', 'library');
+      for (let i = 0; i < 5 && (i < 2 || got.with.some((x) => x[2]) && (i < 3 || later())); i++) for (const how of ['without', 'with']) { await moves(how === 'with'); got[how].push(await once(...way)); await rests(p); await moves(false); await once(...back); await rests(p); }
       if (!got.with.some((x) => x[2])) { said.push(`${name}: it leaves itself out (${got.with.map((x) => Math.round(x[0])).join(', ')} ms; without ${got.without.map((x) => Math.round(x[0])).join(', ')})`); continue; }
-      // The quickest says what it costs: another program on the same machine makes a change slower, and never quicker.
-      const all = (m, k) => got[m].map((x) => Math.round(x[k])), least = (m, k) => Math.min(...got[m].filter((x) => m === 'without' || x[2]).map((x) => Math.round(x[k])));
       said.push(`${name}: ${least('without', 0)} ms, with movement ${least('with', 0)} ms (${all('without', 0).join(', ')}; with ${got.with.map((x) => Math.round(x[0]) + (x[2] ? ' moved' : '')).join(', ')}); longest without a picture ${least('without', 1)} ms, with movement ${least('with', 1)} ms`);
-      if (least('with', 0) > least('without', 0) * 1.25 + 60) late.push(said.at(-1));
+      if (later()) late.push(said.at(-1));
     }
     console.log(said.join('\n')); assert.deepEqual(late, []); await p.context().close();
   });
