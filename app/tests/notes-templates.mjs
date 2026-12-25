@@ -198,9 +198,15 @@ try {
     assert.equal(made.isDefault, true, 'the default passes to the one that replaces it');
     const { items } = await listTrashedTemplates(dir);
     assert.deepEqual(items.map(i => [i.name, i.kind]), [['Walk', 'day']]);
-    await assert.rejects(() => restoreTemplate(dir, made.replaced), err => err.statusCode === 409);
+    const beside = await restoreTemplate(dir, made.replaced);
+    assert.deepEqual([beside.id, beside.page, beside.isDefault], ['day/Walk 2.md', 'old\n', false], 'beside the one that has its name, which stays the default');
+    assert.deepEqual([(await getTemplate(dir, made.id)).page, (await getTemplate(dir, made.id)).isDefault], ['new\n', true]);
+    const again = await createTemplate(dir, { name: 'Walk 2', kind: 'day', content: 'old\n', replace: true });
+    await assert.rejects(() => restoreTemplate(dir, again.replaced), err => err.statusCode === 409 && /word for word/.test(err.message));
     await trashTemplate(dir, made.id);
-    const back = await restoreTemplate(dir, made.replaced);
+    const gone = await createTemplate(dir, { name: 'Walk', kind: 'day', content: 'old\n', isDefault: true });
+    const back = await restoreTemplate(dir, (await trashTemplate(dir, gone.id)).trashedTo);
+    assert.equal(back.isDefault, true);
     assert.equal(back.id, 'day/Walk.md');
     assert.equal(back.page, 'old\n');
     await assert.rejects(() => restoreTemplate(dir, '../../state.json'), err => err.statusCode === 400);

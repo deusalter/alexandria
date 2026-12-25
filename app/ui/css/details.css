@@ -9,7 +9,7 @@
 .det-row > .det-val { padding: 0 var(--s-2); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); color: var(--ground-soft); font-style: italic; }
 .det-row textarea { display: block; width: 100%; min-height: calc(45 * var(--u)); field-sizing: content; box-sizing: border-box; padding: calc((45 * var(--u) - 1lh) / 2) var(--s-2); margin: 0; border: 0; resize: none; overflow: hidden; background: none; color: inherit; font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); }
 .det-row.tall { align-items: start; } .det-row.tall > label { padding-top: calc(12 * var(--u)); }
-.det-row.tall textarea { height: calc(92 * var(--u)); overflow: auto; field-sizing: fixed; font-family: var(--f-you, var(--f-label)); }
+.det-row.tall textarea { align-self: stretch; min-height: calc(92 * var(--u)); overflow: auto; field-sizing: fixed; font-family: var(--f-you, var(--f-label)); }
 .det-row textarea:hover { background: var(--wash-1); }
 .det-row textarea:focus { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 var(--focus, var(--accent)) !important; background: var(--wash-1); }
 .det-row ::placeholder { color: var(--ground-soft); opacity: .7; font-style: italic; }
