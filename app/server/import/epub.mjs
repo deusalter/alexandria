@@ -1198,7 +1198,7 @@ function deriveChapterHeading(sec, fallbackIndex) {
   const cleanToc = /^(?:contents|table of contents)$/i.test(rawToc) || EDITIONS_RE.test(rawToc) ? '' : rawToc;
   let rawHeading = '';
   let explicit = null;
-  const infoOf = (text) => parseExplicitChapterInfo(text, Boolean(sec.heads[0]?.plain));   // where a plain line is the title, its name stands in the line below
+  const infoOf = (text) => parseExplicitChapterInfo(text, Boolean(sec.heads?.[0]?.plain));   // where a plain line is the title, its name stands in the line below
 
   if (headings.length >= 2) {
     const bare = /^\d{1,3}$/.test(headings[0]) && Number(headings[0]);   // a number, and the title in the line below
@@ -1713,7 +1713,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   for (const sec of rawSections) if (isIndex(sec)) {   // "Index", and under it "A": this is its first word
     const own = sec.leadingHeadings.findIndex((t) => INDEX_RE.test(cleanHeadingTitle(t))), from = own < 0 ? sec.leadingHeadings.findIndex((t) => t.trim().length <= 3) : own + 1;
-    const words = from < 0 ? [] : sec.leadingHeadings.splice(from); if (words.length) sec.heads.splice(from);
+    const words = from < 0 ? [] : sec.leadingHeadings.splice(from); if (words.length) sec.heads?.splice(from);
     sec.bodyItems = entriesOf([...words.map(asWord), ...sec.bodyItems]);
   }
   if (rawSections.length === 0) {
