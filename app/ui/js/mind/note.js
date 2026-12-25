@@ -118,6 +118,7 @@ export async function note(P, at) {
       const x = await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
       if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
+      if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
       const day = dayAt(target);
       if (day) return go(toDay(day));
       const to = target.split('#')[0].replace(/^\/+/, ''),

@@ -52,6 +52,9 @@ const DAYBOOK_FOLDER_RE = /^(?:daily|daybook|journal|journals|diary|diaries|log|
 const MANUSCRIPT_FOLDER_RE = /^(?:manuscripts?|novels?|drafts?|chapters?|fiction|essays?|thesis|dissertation|book)$/i;
 const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|library|readings?|papers?|articles?|clippings?|pdfs?)$/i;
 
+/** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
+const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
+const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
 const NUMBERED_CHAPTER_RE = /^(?:(?:ch(?:apter)?|part|section|act|canto|letter)[\s._-]*)?(\d{1,3})(?:[\s._-]+.*)?$/i;
@@ -859,7 +862,8 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
   // 3. Manuscript: 3+ numbered chapter .md/.txt files OR manuscript folder name with ordered chapters
   if (noteFiles.length > 0) {
     const numbered = noteFiles.filter((f) => f.chapterOrder !== null);
-    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName);
+    const inReading = folderPath.split('/').slice(0, -1).some((part) => READING_FOLDER_RE.test(unnumbered(part)));
+    const isMsName = MANUSCRIPT_FOLDER_RE.test(leafName) && !inReading;
     if (
       (numbered.length >= 3 && numbered.length / noteFiles.length >= 0.5) ||
       (isMsName && numbered.length >= 1) ||
