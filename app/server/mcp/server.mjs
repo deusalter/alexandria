@@ -1001,7 +1001,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
 
     if (targetText === null) {
-      return toolResult(`Target "${target}" does not exist in this archive.`, { isError: true });
+      return toolResult(NOT_FOUND, { isError: true });
     }
     const resolvedEx = matchExclusion(
       exclusions,
@@ -1245,7 +1245,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         case 'revise_own_memory':
           return await runReviseOwnMemory(args);
         default:
-          return toolResult(`Unknown tool "${name}".`, { isError: true });
+          return toolResult('There is no tool by that name.', { isError: true });
       }
     } catch (err) {
       return toolResult(err?.message || String(err), { isError: true });

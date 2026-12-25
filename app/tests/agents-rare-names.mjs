@@ -98,7 +98,7 @@ const call = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id
 /** A page as an agent reads it. */
 const read = async (rel) => (await call('read_passage', { ref: `note:${rel}` })).replace(/^<[^>]*>\n|(?:\n\nLinks: note:[^\n]*)?\n<\/archive-material>$/g, '').trim();
 const wrongIn = async (some) => { const wrong = []; for (const [rel, sent] of some) { const got = await read(rel); if (got !== sent.trim()) wrong.push(`${JSON.stringify(got)} for ${JSON.stringify(sent)}`); } return wrong; };
-const sameAsNowhere = async (word) => assert.equal((await call('search_archive', { query: word })).replaceAll(word, '…'), (await call('search_archive', { query: 'zqnowhere' })).replaceAll('zqnowhere', '…'), `"${word}" finds something`);
+const sameAsNowhere = async (word) => assert.equal(await call('search_archive', { query: word }), await call('search_archive', { query: 'zqnowhere' }), `"${word}" finds something`);
 
 try {
   await check('an address with a plain space in it, and a title in single quotation marks or in brackets', async () => {
@@ -160,6 +160,32 @@ try {
     assert.deepEqual(wrong, []);
     for (const folder of ['Open', 'Shut/Seen']) { const list = await call('list_notes', { folder, limit: 100 }); assert.ok(!/quillwort|ébène/i.test(list), list.split('\n').find((line) => /quillwort|ébène/i.test(line))); }
     for (const word of ['quillwort', 'ébène', 'rc1']) await sameAsNowhere(word);
+  });
+  await check('a private name with its letters written in any way', async () => {
+    // By chance, but the same every time: other letters for it, codes for them, more spaces, signs that show nothing.
+    const names = await closedNames(dir); let seed = 11; const some = (n) => (seed = (seed * 48271) % 2147483647) % n, one = (all) => all[some(all.length)];
+    const code = (c) => [...Buffer.from(c)].map((b) => `%${b.toString(16).padStart(2, '0')}`).join('');
+    const ways = [(c) => c.toUpperCase(), code, (c) => `&#${c.codePointAt(0)};`, (c) => `&#x${c.codePointAt(0).toString(16)};`, (c) => ({ ' ': one(['  ', '\u00a0', '&nbsp;', '+', '%20']), '/': one(['\\', '//', '/./', '%2F']), "'": one(['’', '&apos;']) })[c] || c.normalize('NFD'), (c) => `${c}\u200b`, (c) => (/[^\p{L}\p{N}\s/\\]/u.test(c) ? `\\${c}` : c), (c) => code(c).replaceAll('%', '%25')];
+    const spelt = (at, often) => [...at].map((c) => (some(10) < often ? one(ways)(c) : c)).join('');
+    const put = [(v) => v, (v) => `I keep it in ${v}, mostly.`, (v) => `**${v}**`, (v) => `"${v}"`, (v) => `cover:: ${v}`, (v) => `[x](<${v}>)`, (v) => `[[${v}|x]]`, (v) => `[x]: ${v}`, (v) => `obsidian://open?vault=Mine&file=${v}`, (v) => `<a href="${v}">x</a>`, (v) => JSON.stringify([`a\n${v}`]), (v) => `C:\\Mine\\${v}`];
+    const plain = (t) => { for (let k = 0; k < 4; k += 1) t = t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replaceAll('%', ''), 'hex').toString()).replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16))).replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec))); return t.normalize('NFKD').replace(/[\p{M}\p{Cf}\\]/gu, ''); };
+    const wrong = [];
+    for (let i = 0; i < 6000; i += 1) {
+      const text = one(put)(spelt(one(written), one([1, 3, 8]))), sent = withoutNames(names, text, { whole: some(2) === 0, folder: one([null, 'Open']) });
+      if (/quillwort|ebene/i.test(plain(sent))) wrong.push(`${JSON.stringify(sent)} for ${JSON.stringify(text)}`);
+      const open_ = one(put)(spelt(one(['Open/Harbour.md', 'Harbour, late [1].xlsx', 'Open/Harbour & co (new).7z']), one([1, 3]))), kept = withoutNames(names, open_, { whole: some(2) === 0, folder: 'Open' });
+      if (kept !== open_) wrong.push(`${JSON.stringify(kept)} for ${JSON.stringify(open_)}`);
+    }
+    assert.deepEqual([wrong.length, wrong.slice(0, 5)], [0, []]);
+  });
+  await check('a page that is not written yet and a folder, within a private one, in a sentence', async () => {
+    for (const [text, sent] of [['Is Shut/Deep/Page 9.md, no more', 'Is …, no more'], ['Is Shut/New page here.md there', 'Is … there'], ['It is all in Shut/Deep now', 'It is all in … now'], ['In Shut/Deep/ and in Shut/Seen/ too', 'In … and in Shut/Seen/ too'], ['See Shut/off, or shut/open', 'See Shut/off, or shut/open'], ['A Deep/end, Deep/new.png', 'A Deep/end, Deep/new.png']]) assert.equal(await hideClosedNames(dir, text), sent);
+  });
+  await check('an answer does not repeat what was asked for: … in it would tell that a private file is called so', async () => {
+    for (const at of ['Nowhere/Quillwort 2025.rc1', 'Nowhere/Teasel, Alice.xlsx']) {
+      for (const [tool, args] of [['read_passage', (ref) => ({ ref })], ['propose_note', (target) => ({ target, text: 'x' })], ['list_notes', (ref) => ({ folder: ref.slice(5) })]]) assert.equal(await call(tool, args(`note:${at}`)), await call(tool, args('note:Nowhere/Zqnowhere.rc1')), tool);
+      assert.equal(await call(at, {}), await call('Zqnowhere.rc1', {}));
+    }
   });
   await check('what a cut leaves of the name of a private file', async () => {
     for (const [text, sent] of [['It is in Shut/Deep/Quillw…', 'It is in ……'], ['It is in Open/Teasel, Ali', 'It is in …'], ['He wrote: Quillwort 2025.r...', 'He wrote: ……'], ['It is in Open/Harb…', 'It is in Open/Harb…'], ['Now and/or lat…', 'Now and/or lat…']]) {
