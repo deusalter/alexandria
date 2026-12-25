@@ -211,6 +211,7 @@ export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Write';
   const text = leftAt(w);
+  if (text && w.status === 'read') return 'Open';   // you have come to its end
   if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
 }
