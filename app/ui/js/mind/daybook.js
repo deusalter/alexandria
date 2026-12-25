@@ -7,7 +7,7 @@ import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
-import { finder, light } from './marks.js';
+import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
@@ -156,7 +156,6 @@ keeps(async () => {
 });
 
 // ---------- the page ----------
-const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
 /* P: { leaf, side, stop }. entry: the one to open at. book: only what you wrote in that book. only: 'entries', 'notes', or
    'marks', which is every place you marked in any book, with your note or without one.
    order: as an agent asked for it. */

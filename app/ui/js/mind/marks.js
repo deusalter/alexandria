@@ -2,8 +2,9 @@
 import { A } from '../archive.js';
 import { fold, holds, marked, seek, termsOf } from '../match.js';
 
-/** Every place you marked, with your note or without one, the newest first. */
-export const allMarks = () => A.annotations.filter(a => a.date && (a.quote || a.note)).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : 0));
+export const counted = new Intl.Collator('en', { numeric: true }); // a-1000 comes after a-999
+/** Every place you marked, with your note or without one, the newest first, also within a day. */
+export const allMarks = () => A.annotations.filter(a => a.date && (a.quote || a.note)).sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : counted.compare(y.id, x.id)));
 
 const own = new WeakMap(); // what each says, as it is compared: a note you change stays the same object
 function said(a) {
@@ -16,7 +17,7 @@ function said(a) {
 export function finder(typed) {
   const terms = termsOf(typed), books = new Map(),
     book = id => {
-      if (!books.has(id)) { const w = A.get(id) || {}; books.set(id, fold([w.short || w.title, w.author].filter(Boolean).join(' \n '))); }
+      if (!books.has(id)) { const w = A.get(id) || {}; books.set(id, fold([w.short, w.title, w.author].filter(Boolean).join(' \n '))); }
       return books.get(id);
     };
   return a => {
