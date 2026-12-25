@@ -45,7 +45,7 @@ try {
     const r = await type('binnacle'); ok(/binnacle.*How you read the sea/.test(r[0] || ''), r.join(' / ') || 'nothing');
   });
   await runner.check('a book that is about what you type says so, once, and opens', async () => {
-    const meta = path.join(srv.archiveDir, 'books', fs.readdirSync(path.join(srv.archiveDir, 'books')).find((d) => fs.existsSync(path.join(srv.archiveDir, 'books', d, 'meta.json'))), 'meta.json');
+    const meta = path.join(srv.archiveDir, 'books', work, 'meta.json');
     fs.writeFileSync(meta, JSON.stringify({ ...JSON.parse(fs.readFileSync(meta, 'utf8')), subjects: ['Harbours in art', 'Lighthouses -- Fiction', 'Sea stories'] }));
     let r = []; for (const end = Date.now() + 8000; Date.now() < end && !r.length;) { await type(''); r = (await type('lighthouses')).filter((x) => !/^All /.test(x)); }
     ok(r.length === 1 && r[0] === 'Lighthouses, Fiction Long Quay, Ada Wick', r.join(' / ') || 'nothing');
