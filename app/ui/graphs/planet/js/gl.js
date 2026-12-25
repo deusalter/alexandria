@@ -125,7 +125,7 @@ precision highp float; out vec4 o;
 in vec3 vD; in float vZc;
 uniform highp sampler2DArray uH, uF;
 uniform highp sampler2D uSyT;
-uniform vec4 uMC[48]; uniform vec4 uMF[12]; uniform int uNC;
+uniform vec4 uMC[48]; uniform vec4 uMF[12]; uniform vec4 uMR[12]; uniform int uNC;   // uMR: how near a place has to be to a massif to have any of its ground (reachOf in sphere.js)
 uniform vec3 uStrata[16];
 uniform vec3 uE2;
 uniform vec2 uRes; uniform float uDpr, uSea, uHref, uZS, uShadeZ, uTime, uDecor, uI0, uDim, uHach, uLift, uSigF, uDist, uGrat, uNight, uPaper;
@@ -188,7 +188,8 @@ void main(){
   float tw = 0.0, fold = 0.0;
   for (int c = 0; c < 48; c++) {
     if (c >= uNC) break;
-    float th = acos(clamp(dot(d, uMC[c].xyz), -1.0, 1.0)) / uMC[c].w;
+    float cd = dot(d, uMC[c].xyz); if (cd < uMR[c / 4][c % 4]) continue;   // most are far away, and to say how far takes long
+    float th = acos(clamp(cd, -1.0, 1.0)) / uMC[c].w;
     float w = exp(-2.0 * th * th); w *= w; if (w < 1e-6) continue;
     tw += w; fold += w * uMF[c / 4][c % 4];
     for (int q = 0; q < 4; q++) { vec4 s = texelFetch(uSyT, ivec2(q, c), 0); T[q * 4] += w * s.x; T[q * 4 + 1] += w * s.y; T[q * 4 + 2] += w * s.z; T[q * 4 + 3] += w * s.w; }
@@ -997,7 +998,7 @@ export async function createRenderer() {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.C.t); gl.uniform1i(T.u.uH, 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, R.F.t); gl.uniform1i(T.u.uF, 1);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, R.syT); gl.uniform1i(T.u.uSyT, 2);
-    gl.uniform4fv(T.u.uMC, S.mc); gl.uniform4fv(T.u.uMF, S.mf); gl.uniform1i(T.u.uNC, W0.C);
+    gl.uniform4fv(T.u.uMC, S.mc); gl.uniform4fv(T.u.uMR, S.mr); gl.uniform4fv(T.u.uMF, S.mf); gl.uniform1i(T.u.uNC, W0.C);
     gl.uniform3fv(T.u.uStrata, S.strataCols);
     gl.uniformMatrix4fv(T.u.uVP, false, C.VP); gl.uniform3fv(T.u.uO, C.O);
     gl.uniform3fv(T.u.uT, C.T); gl.uniform3fv(T.u.uE1, C.E1); gl.uniform3fv(T.u.uE2, C.E2); gl.uniform1f(T.u.uMorph, S.morph);
