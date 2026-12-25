@@ -44,7 +44,8 @@ try {
     const wide = () => page.evaluate(() => [document.querySelector('.ns-title').clientWidth, document.querySelectorAll('.p-range').length]);
     await open('Quay', 'mordant'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; }); await page.waitForTimeout(300); const [before] = await wide();
     await open('Quay'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; dispatchEvent(new Event('resize')); }); await waitForCondition(async () => { const [w, n] = await wide(); return !n && Math.abs(w - before) < 3; }, 'the name of the folder has no room; before it had ' + before, 5000);
-    let no = 0; await page.route('**/api/notes/rows', (r) => no++ ? r.continue() : r.fulfill({ status: 500, body: '{}' })); await open('Quay'); await waitForCondition(async () => no === 1 && await page.evaluate(() => !document.querySelector('.has-range')), 'the side is empty', 5000);
+    let no = 0, shut = true; await page.route('**/api/notes/rows', (r) => { no++; return shut ? r.fulfill({ status: 500, body: '{}' }) : r.continue(); }); await open('Quay'); await page.waitForTimeout(1200);
+    must(no > 0 && no < 5, `it was asked ${no} times`); must(await page.evaluate(() => !document.querySelector('.has-range')), 'the side is empty'); shut = false;
     await page.setViewportSize({ width: 1300, height: 800 }); await drawn(); await page.unroute('**/api/notes/rows'); await page.setViewportSize({ width: 1280, height: 800 });
   });
   await runner.check('each hill stands at its note, and nothing of it is behind a word or read aloud', async () => {
@@ -80,6 +81,22 @@ try {
     was = await down(); fs.writeFileSync(path.join(notes, 'Diary', 'New.md'), 'Written elsewhere.\n'); await stays('a note written elsewhere', was, (s) => s.rows === 101);
     await page.setViewportSize({ width: 1240, height: 800 }); await page.waitForTimeout(500); must((await state()).off <= 1, 'after another width'); await page.setViewportSize({ width: 1280, height: 800 });
     await page.evaluate(async () => { const fp = document.querySelector('.fp'); for (let y = 0; y < fp.scrollHeight; y += 400) { fp.scrollTop = y; await new Promise(requestAnimationFrame); } }); must(await page.locator('.p-range canvas').count() < 16, 'bands far away stay');
+  });
+  await runner.check('whatever changes the size of the notes, each hill stands at its own, at the top, halfway and at the end', async () => {
+    const rest = (rows = 101) => page.waitForFunction((n) => { const fp = document.querySelector('.fp'), sheet = document.querySelector('.p-range'); if (!fp || !sheet) return false; const key = [innerWidth, fp.scrollHeight, sheet.clientHeight, sheet.hills.length, document.querySelectorAll('.p-range canvas').length].join(); if (window.lastKey !== key) { window.lastKey = key; window.since = performance.now(); } return sheet.hills.length === n && performance.now() - window.since > 400; }, rows, { timeout: 8000 }).catch(async () => { throw new Error('it never rests: ' + await page.evaluate(() => [location.hash, innerWidth, document.documentElement.style.fontSize, document.querySelector('.has-range') !== null, document.querySelectorAll('a.fp-row').length, document.querySelector('.p-range')?.hills.length, window.lastKey].join(' '))); });
+    const look = async (what) => { const s = await page.evaluate(() => { const fp = document.querySelector('.fp'), rows = [...fp.querySelectorAll('a.fp-row')], sheet = document.querySelector('.p-range'), top = sheet.getBoundingClientRect().top, at = fp.getBoundingClientRect(); return { off: Math.max(...rows.map((r, i) => Math.abs(r.getBoundingClientRect().bottom - top - sheet.hills[i].foot))), bare: ![...sheet.querySelectorAll('canvas')].some((c) => { const r = c.getBoundingClientRect(); return r.top < at.top + 200 && r.bottom > at.top + 200; }), over: Math.round(sheet.getBoundingClientRect().height - Math.max(fp.clientHeight, fp.scrollHeight)), first: rows.find((r) => r.getBoundingClientRect().bottom > at.top + 1)?.querySelector('b').textContent }; }); must(s.off <= 1, `${what}: a hill is ${Math.round(s.off)} from its note`); must(!s.bare, what + ': no land is printed there'); must(!s.over, `${what}: the sheet is ${s.over} longer than the list`); return s.first; };
+    const letters = (px) => page.evaluate((v) => { document.documentElement.style.fontSize = v; window.lastKey = ''; dispatchEvent(new Event('resize')); }, px);
+    const size = async ([width, height]) => { await page.setViewportSize({ width, height }); await page.evaluate(() => { window.lastKey = ''; }); };
+    for (const place of ['top', 'halfway', 'end']) {
+      const go = () => page.evaluate((p) => { window.lastKey = ''; const fp = document.querySelector('.fp'); fp.scrollTop = p === 'top' ? 0 : p === 'end' ? 1e6 : 4800; }, place);
+      for (const sizes of [[[1366, 1000], [1920, 1080]], [[1920, 1080], [1440, 1000]], [[1280, 800], [1920, 1080], [1280, 800]]]) {
+        await size(sizes[0]); await open('Diary'); await rest(); await go(); await rest(); const first = await look(`${place}, ${sizes[0]}`);
+        for (const next of sizes.slice(1)) { await size(next); await rest(); const now = await look(`${place}, ${sizes[0]} to ${next}`); if (place === 'halfway') same(now, first, `the first in sight, ${sizes[0]} to ${next}`); }
+      }
+      await size([1920, 1080]); await rest(); for (const px of ['18px', '14px', '']) { await letters(px); await rest(); await look(`${place}, letters of ${px || 'the usual size'}`); }
+    }
+    await size([1366, 1000]); await open('Many'); await rest(200); await page.evaluate(() => { window.lastKey = ''; document.querySelector('.fp').scrollTop = 1e6; }); await rest(200); await page.getByRole('button', { name: '5 more' }).click(); await rest(205); await look('more');
+    await size([1920, 1080]); await rest(205); await look('more, and wider'); await size([1280, 800]);
   });
   await runner.check('it changes with the light, and goes with the theme', async () => {
     await open('Quay'); await drawn(); const ink = () => page.evaluate(() => { const c = document.querySelector('.p-range canvas'), d = c?.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 0; d && i < d.length; i += 4) if (d[i + 3] && d[i + 2] > 150) return [...d.slice(i, i + 3)].join(); return ''; }), day = await ink();

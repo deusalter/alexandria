@@ -25,17 +25,9 @@ const has = new WeakSet(); // a place that is drawn twice before this file is he
 export function range(main) {
   const leaf = main.querySelector('.nts > .nt-leaf'); if (!leaf || has.has(leaf)) return; has.add(leaf);
   const root = document.documentElement, here = () => leaf.isConnected && root.dataset.theme === 'proof';
-  let list = null, count = 0, all = null, sheet = null, soon = 0, feet = new WeakMap(), known = new WeakMap(), pad = 0, wide = '';
+  let list = null, count = 0, all = null, sheet = null, soon = 0, known = new WeakMap(), spot = null;
 
   function clear() { sheet?.remove(); sheet = null; }
-  /** Gives the empty side back to the list, or takes it. */
-  const aside = (yes) => leaf.parentElement?.classList.toggle('has-range', !yes);
-  /** Where a note ends. Notes out of sight are laid out this once, to know their true height, and keep it. */
-  function measure(rows) {
-    const fresh = rows.filter((r) => !feet.has(r)); for (const r of fresh) r.style.contentVisibility = 'visible';
-    const boxes = fresh.map((r) => r.getBoundingClientRect()), top = list.getBoundingClientRect().top - list.scrollTop; // read last: the browser may have moved the list for the heights above
-    fresh.forEach((r, i) => { feet.set(r, boxes[i].bottom - top); r.style.containIntrinsicHeight = boxes[i].height - pad + 'px'; r.style.contentVisibility = ''; });
-  }
   /** Does something that gives notes other heights, and leaves the first one in sight where it stands. */
   function held(change) {
     const at = () => list.getBoundingClientRect().top, first = list?.scrollTop > 0 && [...list.querySelectorAll('a.fp-row')].find((r) => r.getBoundingClientRect().bottom > at()), was = first && first.getBoundingClientRect().top - at();
@@ -43,32 +35,38 @@ export function range(main) {
     list.style.overflowAnchor = 'none'; change();
     const off = first.getBoundingClientRect().top - at() - was; if (Math.abs(off) > .5) list.scrollTop += off; list.style.overflowAnchor = '';
   }
-  function forget() { if (!list) return; for (const r of list.querySelectorAll('a.fp-row')) if (feet.has(r)) r.style.containIntrinsicHeight = ''; feet = new WeakMap(); }
+  /** Gives the empty side back to the list, or takes it. Beside the country every note is laid out, in sight or not (theme.css): what is
+      read of a note is then always so, and nothing about where it stands is kept. */
+  function aside(yes) { const page = leaf.parentElement; if (page && page.classList.contains('has-range') === yes) held(() => page.classList.toggle('has-range', !yes)); }
+  const rowsOf = () => [...list.querySelectorAll(`:scope > a.fp-row[href^="${HOME}"]`)];
+  /** Where each note ends, from the top of the list. */
+  const feetOf = (rows) => { const boxes = rows.map((r) => r.getBoundingClientRect().bottom), top = list.getBoundingClientRect().top - list.scrollTop; return boxes.map((y) => y - top); };
   function draw(anew) {
     if (!here()) return stop();
     if (!list?.isConnected) return clear(); if (!all) return void look();
     if (anew !== false) clear(); // else there are only more notes than before, under the others, or it is another light
-    const u = kit.scale, title = list.querySelector('.ns-title'), rows = [...list.querySelectorAll(`:scope > a.fp-row[href^="${HOME}"]`)]; if (!rows.length) return clear();
+    const u = kit.scale, title = list.querySelector('.ns-title'), rows = rowsOf(); if (!rows.length) return clear();
     aside(false); const left = parseFloat(getComputedStyle(list, '::before').left), w = list.clientWidth - left;
     if (!(w > 120)) return clear(); // a small window has the list alone
     if (title.clientWidth < 4.2 * parseFloat(getComputedStyle(title).fontSize)) { aside(true); return clear(); } // and so has one with very large letters
-    pad ||= parseFloat(getComputedStyle(rows[0]).paddingTop) + parseFloat(getComputedStyle(rows[0]).paddingBottom);
-    const night = root.dataset.light === 'night'; held(() => { if (anew !== false) forget(); measure(rows); });
+    const night = root.dataset.light === 'night', feet = feetOf(rows);
     const about = rows.map((row) => { let it = known.get(row); if (!it) { const path = pathOf(row), { size = 0, from = 0 } = all.get(path) || {}; known.set(row, it = { path, from, size: letters(size, row.querySelector('.fp-opening')?.textContent || row.querySelector('b').textContent) }); } return it; });
     const longest = about.reduce((most, r) => Math.max(most, r.size), 1);
     const hills = about.map(({ path, from, size }, i) => {
       const seed = seedOf(path);
-      return { foot: feet.get(rows[i]), up: (16 + 124 * high(size, longest)) * u, at: w * (.34 + .52 * (seed % 997) / 997), wide: w * (.25 + .11 * (seed % 89) / 89), sun: round(from) * Math.min(w * .21, 84 * u), seed, size, from, path };
+      return { foot: feet[i], up: (16 + 124 * high(size, longest)) * u, at: w * (.34 + .52 * (seed % 997) / 997), wide: w * (.25 + .11 * (seed % 89) / 89), sun: round(from) * Math.min(w * .21, 84 * u), seed, size, from, path };
     });
+    // After another size the note that was the first in sight is so again, by as much of it.
+    if (anew !== false && spot && feet[spot.i] && list.scrollTop > 0) list.scrollTop = feet[spot.i] - spot.part * (feet[spot.i] - feet[spot.i - 1]);
     const old = sheet; clear();
     const h = Math.max(list.clientHeight, list.scrollHeight);
     sheet = kit.h('div', { class: 'p-range', 'aria-hidden': 'true', style: { left: left + 'px', width: w + 'px', height: h + 'px' } });
     sheet.hills = hills; sheet.longest = longest;
     // Of the sheet that was there the bands stay that look as they did: those well above the first of the new notes.
-    const same = old && old.ink.night === night && old.longest === longest && old.style.width === sheet.style.width ? hills[old.hills.length - 1].foot - 420 * u : 0;
+    const same = old && old.ink.night === night && old.longest === longest && old.style.width === sheet.style.width && old.hills.every((it, i) => it.foot === feet[i]) ? hills[old.hills.length - 1].foot - 420 * u : 0;
     for (const band of [...old?.children || []]) if (band.from + BAND < same) sheet.append(band);
     sheet.has = new Set([...sheet.children].map((band) => band.from)); sheet.ink = { w, u, night }; sheet.high = h;
-    list.append(sheet); near();
+    list.append(sheet); near(); mark();
   }
   /** The bands near what you see are printed, one at a time while you go along. */
   let turn = 0;
@@ -80,22 +78,32 @@ export function range(main) {
       const band = kit.h('div', { style: { top: y + 'px', height: Math.min(BAND, sheet.high - y) + 'px' } }); band.from = y; sheet.has.add(y); sheet.append(band); print(band, sheet.hills, sheet.ink);
     }
   }
-  const next = () => { turn ||= requestAnimationFrame(() => near(1)); };
+  /** Which note is the first in sight, and how much of it: read only while the notes stand where the sheet has them. */
+  function mark() {
+    const feet = sheet.hills, y = list.scrollTop; let i = 0, z = feet.length - 1; while (i < z) { const m = (i + z) >> 1; if (feet[m].foot > y + 1) z = m; else i = m + 1; }
+    const [foot] = feetOf([rowsOf()[i]]); if (Math.abs(foot - feet[i].foot) < .5) spot = i && y ? { i, part: Math.min(1, (foot - y) / (foot - feet[i - 1].foot)) } : null;
+  }
+  const next = () => { turn ||= requestAnimationFrame(() => { near(1); if (sheet) mark(); }); };
   async function look() {
     if (!here()) return stop();
     const now = leaf.querySelector(':scope > .fp:not(.cs)'), n = now?.querySelectorAll(':scope > a.fp-row').length || 0;
     if (now === list && n === count) return;
-    const other = now !== list; if (other) forget(); list?.removeEventListener('scroll', next); list = now; count = n; list?.addEventListener('scroll', next, { passive: true });
-    if (other) { clear(); all = null; pad = 0; size.disconnect(); if (list) size.observe(list); }
+    const other = now !== list; list?.removeEventListener('scroll', next); list = now; count = n; list?.addEventListener('scroll', next, { passive: true });
+    if (other) { clear(); all = spot = null; size.disconnect(); }
+    // A note, the name of the folder or the list itself of another size: then all of them may stand somewhere else.
+    if (list) for (const el of [list, list.querySelector('.ns-title'), rowsOf()[0], rowsOf().at(-1)]) if (el) size.observe(el);
     if (!n) { aside(true); return clear(); }
     if (other) aside(false);
     try { const got = all || measured((await api('GET', '/api/notes/rows')).rows); if (list !== now) return; all = got; draw(other); } catch { count = -1; aside(true); } // the list has the side until it is drawn again, and then they are asked for again
   }
-  const later = () => { clearTimeout(soon); soon = setTimeout(draw, 60); }, resized = () => { const now = list?.clientWidth + ' ' + list?.clientHeight; if (now !== wide) { wide = now; later(); } };
+  const later = () => { clearTimeout(soon); soon = setTimeout(draw, 60); },
+    /** Whether the sheet is still of the size of the list, and each hill at its note. */
+    right = () => sheet && sheet.ink.u === kit.scale && sheet.ink.w === list.clientWidth - parseFloat(sheet.style.left) && sheet.high >= list.clientHeight && feetOf(rowsOf()).every((y, i) => Math.abs(y - sheet.hills[i]?.foot) < .5),
+    resized = () => { if (list?.isConnected && !right()) later(); };
   const watch = new MutationObserver(look), light = new MutationObserver(() => here() ? draw(false) : stop()), size = new ResizeObserver(resized);
-  function stop() { has.delete(leaf); watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); cancelAnimationFrame(turn); list?.removeEventListener('scroll', next); clear(); if (list?.isConnected) held(forget); aside(true); }
+  function stop() { has.delete(leaf); watch.disconnect(); light.disconnect(); size.disconnect(); clearTimeout(soon); cancelAnimationFrame(turn); list?.removeEventListener('scroll', next); clear(); aside(true); document.fonts.removeEventListener('loadingdone', resized); }
   watch.observe(leaf, { childList: true, subtree: true }); watch.observe(main, { childList: true }); light.observe(root, { attributeFilter: ['data-light', 'data-theme'] });
-  document.fonts.ready.then(later); look();
+  document.fonts.addEventListener('loadingdone', resized); look();
 }
 
 /** One band of the sheet, in dots that run on from the band above. */
