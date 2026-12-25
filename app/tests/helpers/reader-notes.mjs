@@ -1,4 +1,4 @@
-// What the suites of notes in the Reader share (ui-reader-notes, -b and -c): an archive of its own for each, and a few moves.
+// What the suites of notes in the Reader share (ui-reader-notes, -b to -e): an archive of its own for each, and a few moves.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, select } from './reader.mjs';
