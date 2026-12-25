@@ -20,13 +20,13 @@ export const unseen = (r) => r.state === 'asks' || r.state === 'done' && (entrie
 /** For the thread: which places of what was found hang together, and how much is read. */
 export const drawnOf = (r) => ({ found: still(r).filter((f) => f.first.f != null || f.second?.f != null).map((f) => { const l = [f.first.f, f.second?.f].filter((x) => x != null); return { id: f.id, by: f.by, disputed: f.disputed, first: l[0], second: f.second && l.length > 1 ? l[1] : null }; }), ink: r.agent, done: r.state === 'running' && r.reading && !r.found ? r.reading.done / Math.max(1, r.reading.of) : null });
 
-const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
+const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), q = (s) => h('q', { class: /["“”„«»]/.test(s) ? 'bare' : null }, s), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
 /** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
 function changed(c) {
   const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
 }
 
-// room: { no(n): the number a chapter has on the page, there(r, side) goes to it, mend(r, found), point(r, id): shows its arc, agentName, wide(), gloss, go(hash), at(r, change) goes to its place, act(r, what, body), answer(r), here: the note it stands beside, if it does, to(change) in it }
+// room: { no(n): the number a chapter has on the page, there(r, side) goes to it, mend(r, found), point(r, id): shows its arc, agentName, wide(), gloss, go(hash), at(r, change) goes to its place, act(r, what, body), answer(r), all(r): shows all of it when you are at one change, here: the note it stands beside, if it does, to(change) in it }
 export function makeBack(room) {
   const word = (text, fn, more = {}) => h('button', { type: 'button', class: 'thr-act', onclick: fn, ...more }, text), ids = (l) => ({ only: l.map((e) => e.id) });
   function sheet(agent, title, path, open, inside) { return h(open ? 'button' : 'div', { ...(open && { type: 'button', onclick: () => room.go('#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/')) }), class: 'thr-sheet', 'data-agent': agent }, h('span', { class: 'thr-text' }, h('span', { class: 'thr-title' }, title), inside)); }
@@ -35,14 +35,14 @@ export function makeBack(room) {
   /** Each where it stands, what is otherwise then, and yours to put in or to take back alone. */
   const further = (r) => [...Map.groupBy(beyond(r), (c) => c.beyond)].map(([how, l]) => h('div', { class: 'thr-further', role: 'group', 'aria-label': FURTHER[how] }, h('p', { class: 'thr-how' }, FURTHER[how]), l.map((c) => h('div', { class: 'thr-one is-' + c.state, 'data-id': c.id, 'data-agent': handOf(r, c) }, c.path ? note(r, c.path, [c]) : h('button', { type: 'button', class: 'thr-where', onclick: () => room.at(r, c) }, c.where), c.story || c.why ? h('p', null, c.story || c.why) : '', ...(c.doubts ? doubts(r, c) : []),
     h('div', { class: 'thr-acts' }, ...(c.state === 'waiting' ? [word('Put it in', () => room.act(r, 'take', ids([c]))), word('Leave it', () => room.act(r, 'leave', ids([c])))] : [word('Take this back', () => room.act(r, 'back', ids([c])))]))))));
-  const named = (a) => h('b', { class: 'mk-name', 'data-agent': a }, room.agentName(a)), quoted = (d) => h('q', null, d.words.length > 180 ? d.words.slice(0, 170) + '…' : d.words);
+  const named = (a) => h('b', { class: 'mk-name', 'data-agent': a }, room.agentName(a)), quoted = (d) => q(d.words.length > 180 ? d.words.slice(0, 170) + '…' : d.words);
   /** What another agent held against it, with the words it rests on, and what the first one says to that. */
   const doubts = (r, e) => e.doubts.map((d) => h('p', { class: 'thr-doubt' }, named(d.by), ' ', d.why, ' ', quoted(d))).concat(e.answer ? h('p', { class: 'thr-doubt' }, named(handOf(r, e)), ' ', e.answer) : []);
   /** What they do not agree on: your words stand until you say. */
   const dispute = (r, e) => { const gone = r.gone.includes(e); return h('div', { class: 'thr-dispute', 'data-agent': handOf(r, e) }, crossing(handOf(r, e), e.doubts[0].by), e.beyond ? h('p', { class: 'thr-how' }, FURTHER[e.beyond]) : '', h('p', { class: 'thr-p is-waiting' }, h('i', null, e.where || e.title), ' ', e.words !== undefined ? changed(e) : gone ? 'Goes to the trash.' : ''), doubts(r, e), h('div', { class: 'thr-acts' }, word(gone ? 'Let it go' : e.words === undefined ? 'Keep the page' : 'Put it in', () => room.act(r, 'take', ids([e]))), word('Leave it', () => room.act(r, 'leave', ids([e]))))); };
   /** What does not hold: why, and the words on both sides, each a way there. The first few; the others when you want them. */
   function finding(r, f) {
-    const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s) }, h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : base(s.path)), ' ', h('q', null, s.words.length > 110 ? s.words.slice(0, 100).replace(/\s+\S*$/, '') + '…' : s.words));
+    const place = (s) => h('button', { type: 'button', class: 'thr-there', onclick: () => room.there(r, s) }, h('i', null, s.n ? String(room.no?.(s.n) ?? s.n) : base(s.path)), ' ', q(s.words.length > 110 ? s.words.slice(0, 100).replace(/\s+\S*$/, '') + '…' : s.words));
     const el = h('div', { class: 'thr-found', 'data-agent': f.by, 'data-id': f.id, role: 'group', 'aria-label': f.why }, h('p', { class: 'thr-why' }, f.why), place(f.first), f.second ? place(f.second) : '', f.doubts ? doubts(r, f) : '', h('div', { class: 'thr-acts' }, word('Mend it', () => room.mend(r, f)), word('It is meant', () => room.act(r, 'leave', ids([f])))));
     for (const on of ['pointerenter', 'focusin']) el.addEventListener(on, () => room.point?.(r, f.id)); for (const off of ['pointerleave', 'focusout']) el.addEventListener(off, () => room.point?.(r, null)); return el;
   }
@@ -56,6 +56,11 @@ export function makeBack(room) {
   }
   /** What was looked up, and where it was found. */
   const hostOf = (u) => new URL(u).hostname.replace(/^www\./, ''), looked = (r) => h('div', { class: 'thr-looks', 'data-agent': r.agent }, r.looks.filter((l) => l.state !== 'left').map((l) => h('div', { class: 'thr-look is-' + l.state, 'data-agent': l.by || r.agent }, h('p', null, l.text), l.found?.length ? h('p', { class: 'thr-at' }, l.found.map((f) => [h('a', { href: f.url, target: '_blank', rel: 'noopener noreferrer', title: f.title + '\n' + f.says }, hostOf(f.url)), ' '])) : l.state === 'going' ? '' : h('p', { class: 'thr-notice' }, l.problem || 'Nothing was found.'))));
+  /** In which chapters it wrote, by their names, when that is not only the one before your eyes. */
+  function places(r) {
+    const l = [...Map.groupBy(r.changes.filter((c) => c.n && !c.beyond && c.state === 'made'), (c) => c.n)].sort(([a], [b]) => a - b); if (!l.length || (!room.here && l.length === 1 && l[0][0] === r.about.n)) return '';
+    const all = l.map(([, [c]]) => h('button', { type: 'button', class: 'thr-place', 'data-agent': handOf(r, c), onclick: () => room.at(r, c) }, c.where)), rest = all.length > MOST + 1 ? all.slice(MOST) : [], more = rest.length && word(`${rest.length} more`, () => more.replaceWith(...rest)); return h('div', { class: 'thr-places', role: 'group', 'aria-label': 'Changed in' }, rest.length ? [...all.slice(0, MOST), more] : all);
+  }
   /** cur: the id of the change you are at. */
   return function body(r, cur) {
     const c = cur && r.changes.find((x) => x.id === cur), several = !!r.agents, asked = h('p', { class: 'thr-asked' }, r.ask), out = [];
@@ -75,10 +80,12 @@ export function makeBack(room) {
     if (open?.length) out.push(h('div', { class: 'thr-disputes' }, open.map((e) => dispute(r, e))));
     if (!c && several) out.push(...(r.parts || []).flatMap((p) => [p.say && h('p', { class: 'thr-says' }, named(p.by), ' ', p.say), p.problem && h('p', { class: 'thr-notice' }, named(p.by), ' ', p.problem), p.unasked && h('p', { class: 'thr-notice' }, named(p.asks), ' ', p.unasked)]).filter(Boolean));
     const says = c ? c.why : r.say; if (c?.beyond) out.push(h('p', { class: 'thr-how' }, FURTHER[c.beyond])); if (says || c) { const g = room.gloss(handOf(r, c), { kind: '', inferred: false, text: says || '' }); if (c?.words.trim()) g.querySelector('.gx').append(h('p', { class: 'thr-was' }, h('s', null, c.words.length > 320 ? c.words.slice(0, 300) + '…' : c.words))); if (c?.doubts) g.querySelector('.gx').append(...doubts(r, c)); out.push(g); }
+    if (!c) out.push(places(r));
     if (!c && out_.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, many(out_.length, 'question') + ' looked up'), looked(r)));
     if (!c) for (const g of live(r.gone)) if (!open.includes(g)) out.push(h('p', { class: 'thr-gone' }, h('s', null, g.title), ' ', word(g.state === 'made' ? 'Keep it' : 'Let it go', () => room.act(r, g.state === 'made' ? 'back' : 'take', ids([g])))));
     if (!c && lost.length + homeless.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, [[lost.length, 'change'], [homeless.length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ') + ' not put in'), homeless.map((p) => h('p', null, h('i', null, p.title), ' ', p.begins || '')), lost.map((x) => h('p', { 'data-agent': handOf(r, x) }, h('i', null, x.where || x.title || base(x.ref || '')), ' ', h('s', null, x.words || ''), ' ', h('b', null, x.instead || ''), x.doubts ? doubts(r, x) : ''))));
     const keep = !c && waits.length ? [word(waits.some((x) => x.words !== undefined) ? 'Put it in' : waits.length > 1 ? 'Keep the pages' : 'Keep the page', () => room.act(r, 'take', ids(waits))), word('Leave it', () => room.act(r, 'leave', ids(waits)))] : [];
-    out.push(h('div', { class: 'thr-acts' }, c ? word('Take this back', () => room.act(r, 'back', ids([c]))) : keep, entries(r).some((e) => e.state === 'made') ? word('Step back', () => room.act(r, 'back'), { title: 'Takes all of it back' }) : '', word('Answer', () => room.answer(r))), ...(c ? [] : further(r))); return out;
+    const only = entries(r).length < 2, back = entries(r).some((e) => e.state === 'made') ? word('Step back', () => room.act(r, 'back'), { title: 'Takes all of it back' }) : '';
+    out.push(h('div', { class: 'thr-acts' }, c ? [only ? back : word('Take this back', () => room.act(r, 'back', ids([c]))), only && !r.say ? word('Answer', () => room.answer(r)) : word('All of it', () => room.all(r))] : [keep, back, word('Answer', () => room.answer(r))]), ...(c ? [] : further(r))); return out;
   };
 }

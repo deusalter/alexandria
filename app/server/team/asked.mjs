@@ -32,7 +32,7 @@ import { against, asItWas, besideWords, changeIn, formFor, layIn, plain, readAns
 import { kept as noted, planReading, readAgainst } from './reading.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { answered, cleaned, lookAround, lookPrompt, mostCalls as callsOnWeb, searchersOf, withFound } from './onweb.mjs';
-import { couldBe, everyNote, foldersOf, inFolders, markBeyond, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
+import { couldBe, everyNote, foldersOf, inFolders, lineOf, markBeyond, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 60_000, codex: 60_000, antigravity: 12_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -322,7 +322,7 @@ export async function drawn(archiveDir, ms, list) {
   let texts = null; const text = async (ref) => { if (ref.startsWith('note:')) return plain((await getNote(archiveDir, ref.slice(5)).catch(() => null))?.content || ''); texts ||= (await getDraft(archiveDir, ms)).texts; return plain(texts[formatChapterKey(Number(ref.split('/').at(-1)))]?.text || ''); };
   /** What was found and still stands there: when you have changed one of the two places, it is settled. */
   const side = async (s) => { const at = stands(await text(s.ref), s); if (at < 0) return null; const n = s.ref.startsWith('note:') ? null : Number(s.ref.split('/').at(-1)); return { ...s, at, ...(n ? { n, f: f(n, at) } : { path: s.ref.slice(5) }) }; }, still = async (x) => { const first = await side(x.first), second = x.second && (await side(x.second)); return first && (!x.second || second) ? { ...x, first, ...(second && { second }) } : null; };
-  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, ...(r.found && { found: (await Promise.all(r.found.filter((x) => x.state === 'open' || x.state === 'meant').map(still))).filter(Boolean) }), ...(r.parts && { parts: r.parts.map(({ got, read, doubts, ...p }) => p) }), pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, r.name && cast.lines.find((l) => l.name === r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
+  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, ...(r.found && { found: (await Promise.all(r.found.filter((x) => x.state === 'open' || x.state === 'meant').map(still))).filter(Boolean) }), ...(r.parts && { parts: r.parts.map(({ got, read, doubts, ...p }) => p) }), pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, lineOf(cast, r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
 }
 export async function listAsked(archiveDir, ms) {
   await novelOf(archiveDir, ms); const known = {}, out = []; for (const f of (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).filter((x) => /^a-\d{4,}\.json$/.test(x)).sort().reverse()) { const r = await read(archiveDir, ms, f.slice(0, -5)).catch(() => null); if (r) out.push(await shown(archiveDir, ms, r, known)); } return out;

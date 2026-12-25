@@ -51,6 +51,9 @@ export async function novelOfNote(archiveDir, path) {
   return its.length && !(its[1] && deep(its[1]) === deep(its[0])) ? { novel: its[0] } : { among: (its.length ? its : all).map(({ id, title }) => ({ id, title })) };
 }
 
+const wordsOf = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = wordsOf(a), y = wordsOf(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
+/** Somebody or a place in the draft by this name, or by a part of it. */
+export const lineOf = (cast, called) => (called && (cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))) || cast.lines.find((l) => alike(l.name, called)))) || null;
 /**
  * What an agent may work on in this novel, and where what you pointed at is found in it.
  * about: { n } a chapter, { n, part: { words, before, after, at } } words in it, { path } a note, { name } somebody or a place.
@@ -61,12 +64,11 @@ export async function reachOf(archiveDir, novel, about) {
   const open = new Set(allowed.map((x) => x.ref)), chapters = draft.manuscript.chapters.map((c) => ({ n: c.n, ref: formatChapterId(novel.id, c.n), title: c.title || '', summary: c.summary || '', words: c.words, open: open.has(formatChapterId(novel.id, c.n)) }));
   const its = notes.filter((n) => inFolders(n.path, novel.folders)).map((n) => ({ path: n.path, title: n.title || nameOf(n.path).replace(/\.md$/i, ''), also: n.aliases || [], words: n.words, open: n.allowAgents }));
   const page = about.path && its.find((n) => n.path.toLowerCase() === about.path.toLowerCase()), called = about.name || page?.title || '';
-  const words = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = words(a), y = words(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
-  const line = called && (cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))) || cast.lines.find((l) => alike(l.name, called)));
+  const line = lineOf(cast, called);
   const own = page || (called && (its.find((n) => [n.title, ...n.also].some((s) => keyOf(s) === keyOf(called))) || its.find((n) => alike(n.title, called)))) || null;
   const thread = threadOf(cast, line, about);
   const where = line ? Object.keys(line.at).map(Number).sort((a, b) => a - b).filter((n) => chapters.some((c) => c.n === n && c.open)) : [];
-  return { draft, cast, thread, chapters, notes: its, name: line?.name || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
+  return { draft, cast, thread, chapters, notes: its, name: (page && line ? page.title : line?.name) || about.name || null, names: [about.name, line?.name, ...(line?.also || []), ...(called && own ? [own.title, ...own.also] : [])].filter(Boolean), page: own?.open ? own.path : null, where: about.n && !where.includes(about.n) ? [about.n, ...where] : where };
 }
 
 // ---- what goes further than you asked ----
