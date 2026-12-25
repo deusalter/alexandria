@@ -64,22 +64,24 @@ uniform highp sampler2DArray uL, uF, uC; uniform float uLayer; uniform vec2 uRes
 void main(){ vec2 tc = gl_FragCoord.xy / uRes; o = vec4(texture(uL, vec3(tc, uLayer)).r + texture(uF, vec3(tc, uLayer)).r, texture(uC, vec3(tc, uLayer)).r, 0.0, 1.0); }`;
 
 // cubic B-spline of one layer of a texture array, with derivatives (by texelFetch: no float filtering needed)
+// No arrays, here and in the land: a small graphics card keeps those outside its registers when a loop reads them.
 const BSPLINE = `
 uniform int uOne;   // always 1 (../../programs.js)
+vec4 only(int k){ return vec4(equal(ivec4(0, 1, 2, 3), ivec4(k))); }
 vec3 bspline(highp sampler2DArray T, vec2 tc, int layer){
-  ivec3 sz3 = textureSize(T, 0); ivec2 sz = sz3.xy;
+  ivec2 sz = textureSize(T, 0).xy;
   vec2 st = tc * vec2(sz) - 0.5; vec2 i = floor(st); vec2 t = st - i;
   vec2 t2 = t * t, t3 = t2 * t, s = 1.0 - t;
   vec2 w0 = s * s * s / 6.0, w1 = (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0, w2 = (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0, w3 = t3 / 6.0;
   vec2 d0 = -s * s * 0.5, d1 = (3.0 * t2 - 4.0 * t) * 0.5, d2 = (-3.0 * t2 + 2.0 * t + 1.0) * 0.5, d3 = t2 * 0.5;
-  float W[4] = float[4](w0.x, w1.x, w2.x, w3.x); float D[4] = float[4](d0.x, d1.x, d2.x, d3.x);
-  float WY[4] = float[4](w0.y, w1.y, w2.y, w3.y); float DY[4] = float[4](d0.y, d1.y, d2.y, d3.y);
+  vec4 W = vec4(w0.x, w1.x, w2.x, w3.x), D = vec4(d0.x, d1.x, d2.x, d3.x), WY = vec4(w0.y, w1.y, w2.y, w3.y), DY = vec4(d0.y, d1.y, d2.y, d3.y);
+  ivec4 xx = clamp(int(i.x) + ivec4(-1, 0, 1, 2), 0, sz.x - 1);
   vec3 r = vec3(0.0);
   for (int y = 0; y < 4 * uOne; y++) {
     int yy = clamp(int(i.y) - 1 + y, 0, sz.y - 1);
-    float rv = 0.0, rd = 0.0;
-    for (int x = 0; x < 4 * uOne; x++) { int xx = clamp(int(i.x) - 1 + x, 0, sz.x - 1); float f = texelFetch(T, ivec3(xx, yy, layer), 0).r; rv += W[x] * f; rd += D[x] * f; }
-    r.x += WY[y] * rv; r.y += WY[y] * rd; r.z += DY[y] * rv;
+    vec4 f = vec4(texelFetch(T, ivec3(xx.x, yy, layer), 0).r, texelFetch(T, ivec3(xx.y, yy, layer), 0).r, texelFetch(T, ivec3(xx.z, yy, layer), 0).r, texelFetch(T, ivec3(xx.w, yy, layer), 0).r);
+    float rv = dot(W, f), wy = dot(WY, only(y));
+    r += vec3(wy * rv, wy * dot(D, f), dot(DY, only(y)) * rv);
   }
   return vec3(r.x, r.y * float(sz.x), r.z * float(sz.y)); // value, d/dtc
 }`;
@@ -144,6 +146,8 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * 
 float h3(vec3 p){ p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+// the last of four heights that lies under this one, counted from 1 and on from how many come before; 0: none does
+int lastUnder(vec4 T, float e, int before){ return T.w < e ? before + 4 : T.z < e ? before + 3 : T.y < e ? before + 2 : T.x < e ? before + 1 : 0; }
 float cline(float v, float fw, float w){ float d = abs(fract(v + 0.5) - 0.5) / max(fw, 1e-6); return 1.0 - smoothstep(w - 0.6, w + 0.6, d); }
 void main(){
   vec3 d = normalize(vD);
@@ -184,7 +188,7 @@ void main(){
   day = mix(day, smoothstep(-0.04, 0.24, dot(d, uSun)) * 0.92, ecl);
 
   // the strata: each massif's year heights, blended by its share of the ground
-  float T[16]; for (int k = 0; k < 16; k++) T[k] = 0.0;
+  vec4 Ta = vec4(0.0), Tb = Ta, Tc = Ta, Td = Ta;   // sixteen of them
   float tw = 0.0, fold = 0.0;
   for (int c = 0; c < 48; c++) {
     if (c >= uNC) break;
@@ -192,13 +196,15 @@ void main(){
     float th = acos(clamp(cd, -1.0, 1.0)) / uMC[c].w;
     float w = exp(-2.0 * th * th); w *= w; if (w < 1e-6) continue;
     tw += w; fold += w * uMF[c / 4][c % 4];
-    for (int q = 0; q < 4; q++) { vec4 s = texelFetch(uSyT, ivec2(q, c), 0); T[q * 4] += w * s.x; T[q * 4 + 1] += w * s.y; T[q * 4 + 2] += w * s.z; T[q * 4 + 3] += w * s.w; }
+    Ta += w * texelFetch(uSyT, ivec2(0, c), 0); Tb += w * texelFetch(uSyT, ivec2(1, c), 0); Tc += w * texelFetch(uSyT, ivec2(2, c), 0); Td += w * texelFetch(uSyT, ivec2(3, c), 0);
   }
   float itw = 1.0 / max(tw, 1e-12); fold *= itw;
-  int k = 0; float dmin = 1e9;
-  for (int i = 0; i < 16; i++) { T[i] *= itw; if (T[i] < e) k = i + 1; dmin = min(dmin, abs(e - T[i])); }
+  Ta *= itw; Tb *= itw; Tc *= itw; Td *= itw;
+  int k = lastUnder(Td, e, 12); if (k == 0) k = lastUnder(Tc, e, 8); if (k == 0) k = lastUnder(Tb, e, 4); if (k == 0) k = lastUnder(Ta, e, 0);
   k = min(k, 15);
-  float below = k > 0 ? T[k - 1] : uSea, above = max(T[k], below + 1e-4);
+  vec4 near4 = min(min(abs(e - Ta), abs(e - Tb)), min(abs(e - Tc), abs(e - Td))); float dmin = min(min(near4.x, near4.y), min(near4.z, near4.w));
+  #define YEAR(j) dot((j) < 4 ? Ta : (j) < 8 ? Tb : (j) < 12 ? Tc : Td, only((j) & 3))
+  float below = k > 0 ? YEAR(k - 1) : uSea, above = max(YEAR(k), below + 1e-4);
   float fr = clamp((e - below) / (above - below), 0.0, 1.0);
 
 #ifdef MADE
@@ -229,13 +235,12 @@ void main(){
   }
 #endif
   // form lines: equal steps of e, finer as you come closer
-  float I[4] = float[4](uI0, uI0 * 0.5, uI0 * 0.25, uI0 * 0.125);
-  float lines = 0.0;
-  for (int Lv = 0; Lv < 4 * uOne; Lv++) {
-    float wL = uLevelW[Lv] * smoothstep(3.0, 7.0, I[Lv] / fwE);
+  float lines = 0.0, I = uI0;
+  for (int Lv = 0; Lv < 4 * uOne; Lv++, I *= 0.5) {
+    float wL = uLevelW[Lv] * smoothstep(3.0, 7.0, I / fwE);
     if (wL <= 0.001) continue;
-    float v = e / I[Lv]; float wid = Lv == 0 ? (mod(floor(v + 0.5), 4.0) < 0.5 ? 1.1 : 0.6) : 0.5;
-    lines = max(lines, cline(v, fwE / I[Lv], wid) * wL * (Lv == 0 ? 1.0 : 0.75));
+    float v = e / I; float wid = Lv == 0 ? (mod(floor(v + 0.5), 4.0) < 0.5 ? 1.1 : 0.6) : 0.5;
+    lines = max(lines, cline(v, fwE / I, wid) * wL * (Lv == 0 ? 1.0 : 0.75));
   }
   vec3 inkC = mix(vec3(0.16, 0.08, 0.07), vec3(0.22, 0.15, 0.10), prt);
   inkC = mix(inkC, vec3(0.08, 0.07, 0.08), cop);
