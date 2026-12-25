@@ -19,7 +19,7 @@ try {
   /** A page that counts what it hears from the server. before: what is held back is set up before it is opened. */
   const open = async (name, until, before) => {
     const p = await context.newPage(); p.setDefaultTimeout(process.env.CI ? 20000 : 9000); p.on('pageerror', (e) => errors.push(e.message));
-    await p.addInitScript(() => { const Plain = window.EventSource; window.heard = []; window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.ready = true; }); this.addEventListener('change', (e) => window.heard.push(...JSON.parse(e.data).changes.map((c) => c.relPath))); } }; });
+    await p.addInitScript(() => { const Plain = window.EventSource; window.heard = []; window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.ready = true; }); this.addEventListener('change', (e) => window.heard.push(...JSON.parse(e.data).changes.map((c) => (c.action === 'removed' ? 'gone ' : '') + c.relPath))); } }; });
     await before?.(p); await p.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${encodeURIComponent(name)}`); if (until) await p.waitForSelector(until); await p.waitForFunction(() => window.ready);
     return { p, hears: (n) => p.waitForFunction((n) => window.heard.includes(n), n) };
   };
@@ -72,7 +72,7 @@ try {
     const aside = fs.mkdtempSync(srv.archiveDir + '-aside-'); try { fs.mkdirSync(path.join(aside, 'Voyage')); for (const n of ['My Chart.png', 'Reef.png']) fs.writeFileSync(path.join(aside, 'Voyage', n), PNG); fs.renameSync(path.join(aside, 'Voyage'), file('Voyage')); } finally { fs.rmSync(aside, { recursive: true, force: true }); }
     await p.waitForFunction(() => document.querySelectorAll('.sheet .md-embed[data-kind="image"] img').length === 2);
     // One you take away is not shown again from what the window kept of it.
-    put('Reef.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Voyage/Reef.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); fs.rmSync(file('Voyage/Reef.png')); await p.waitForFunction(() => window.heard.filter((n) => n === 'Voyage/Reef.png').length > 0);
+    put('Reef.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'Voyage/Reef.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); fs.rmSync(file('Voyage/Reef.png')); await p.waitForFunction(() => window.heard.includes('gone Voyage/Reef.png'));
     await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas')); await p.waitForSelector('.cv-node [data-awaits]', { state: 'attached' }); is(await p.locator('.cv-node img').count(), 0, 'pictures that are gone');
     // Said to be there still, by a list of notes that has not heard of it yet: no broken picture stays, and one that comes back is shown.
     let asked = 0; await p.route('**/api/notes/resolve?*', (r) => ++asked && r.fulfill({ json: { resolvedPath: 'Voyage/Reef.png' } })); await p.evaluate(() => window.AX.go('#human-memory/n/Whole.md')); await p.waitForSelector('.sheet'); await p.evaluate(() => window.AX.go('#human-memory/n/Reef.canvas'));
