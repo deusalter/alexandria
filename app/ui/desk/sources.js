@@ -99,7 +99,7 @@ export function makeSources(given) {
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }
-    if (!shown.length) rows.append(h('p', { class: list.length ? 'pp-none' : 'pp-none yet' }, list.length ? 'Nothing found' : 'No sources yet'));
+    if (!shown.length) rows.append(o.nothing && !list.length ? o.nothing(h('p', null, 'No sources yet')) : h('p', { class: 'pp-none' }, list.length ? 'Nothing found' : 'No sources yet'));
   }
   // Several by one author stand under one name. The years stand along one line, broken where an entry is open.
   const line = o.page ? shape('svg', { class: 'src-axis', 'aria-hidden': 'true' }) : null; let drawing = 0;
