@@ -439,7 +439,7 @@ function lineOver(x) {
 function toPlace(w, chapter, hit) {
   const x = w.piece ? { group: 'yours', name: chapter.title, under: w.of.title, hash: '#studio/' + chapter.id, you: true, text: msParas(A.get(chapter.id)?.text), from: Number(hit.block) }
     : { group: 'words', line: '', under: joined([w.of.short || w.of.title, chapter.title]), hash: `#reader/${chapter.id}?at=${hit.block}`, work: w.of, chapter: { id: chapter.id, title: chapter.title || w.of.title }, block: hit.block };
-  const i = rows.findIndex(r => !r.more && (w.piece ? r.hash === x.hash : r.group === 'words' && r.chapter?.id === chapter.id)); if (i >= 0) { chosen = i; mark(); }
+  const i = rows.findIndex(r => !r.more && (w.piece ? r.hash === x.hash : r.group === 'words' && r.chapter?.id === chapter.id)); if (i >= 0 && i !== chosen) { chosen = i; mark(); }
   aside = x; show(x);
 }
 let aside = null; // the place you went to on the line, while the list still says another
@@ -546,7 +546,7 @@ host.addEventListener('keydown', e => {
     const box = place.parentNode, at = [...box.children].indexOf(place) + by; if (at >= box.children.length - 1) box.more();
     const to = box.children[Math.max(0, Math.min(box.children.length - 1, at))]; place.tabIndex = -1; to.tabIndex = 0; to.focus();
   }
-  else if (by && !e.target.closest('.choice')) { moved = true; chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(); }
+  else if (by && !e.target.closest('.choice')) { moved = true; chosen = Math.max(0, Math.min(rows.length - 1, chosen + by)); mark(); if (!host.contains(document.activeElement)) field.focus(); } // the line you stood on was another book's
   else if (e.key === 'Enter' && e.shiftKey && inField) { if (!toNamed()) return; }
   else if (e.key === 'Enter' && inField) { if (asked.get(typed) === null && (!rows.length || (!chosen && rows[0].group === 'words'))) wanted = true; else open(aside || rows[chosen]); } // a note on its way would stand before a passage
   else if (e.key === 'Enter' && e.target.closest('.whole-book')) open(aside || rows[chosen]);
@@ -559,5 +559,5 @@ host.addEventListener('keydown', e => {
 // What is in the archive changed: it is gathered again when it is next asked.
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
 for (const what of ['archive:changed', 'notes:changed']) on(what, () => { const enter = wanted, got = asked.get(typed); if (!searching()) stood = null; else if (got) stood = { words: typed, got }; cancelAsking(); things = null; line = null; whereOf.clear(); asked.clear(); if (searching()) { look(false); wanted = enter; } }); // what was found stands until the new answer is here: you stay where you are in the list, and an Enter still waits
-on('theme', () => { if (!searching()) { line = null; return; } line?.it.again(); underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
+on('theme', () => { if (line?.it.el.isConnected && searching()) line.it.again(); else line = null; if (searching()) underline(list.querySelector('.fi-hit[aria-selected=true]'), true); }); // each theme draws them in its own hand
 on('manuscripts:changed', () => { things = null; line = null; if (searching()) look(false); });
