@@ -195,8 +195,9 @@ export function keepSettled(el, settle) {
 }
 
 /** Sets the leaf so its words stand at the given height, and shows whole lines only. Many words are set smaller, lines and
-    all, down to a part of their size, so that every one is there to read; a page of them scrolls. */
-export function settleLeaf(el, height = HEIGHT, least = 0.6) {
+    all, down to a part of their size, so that every one is there to read; a page of them scrolls. at: where in the leaf's
+    view their first line begins, instead of the height. */
+export function settleLeaf(el, height = HEIGHT, least = 0.6, at = null) {
   const { view, text, words } = el;
   const box = words.parentElement;
   box.style.fontSize = '';
@@ -219,7 +220,7 @@ export function settleLeaf(el, height = HEIGHT, least = 0.6) {
   const v = rect(view),
     w = rect(words);
   // On a small leaf the first of the words comes before their middle: they are never cut at the top.
-  text.style.transform = `translateY(${Math.round(Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top))}px)`;
+  text.style.transform = `translateY(${Math.round((at ?? Math.max(0, view.clientHeight * height - w.height / 2)) - (w.top - v.top))}px)`;
   let top = v.top,
     foot = v.bottom;
   for (const p of text.children) {
@@ -239,6 +240,36 @@ export function settleLeaf(el, height = HEIGHT, least = 0.6) {
     }
   }
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
+}
+
+/** Sets two leaves that lie beside each other: their words begin on one line, and a leaf with little on it is no longer
+    than what stands there. Two such leaves are of one length. */
+const AIR = 26;
+function settleTwo(both) {
+  for (const l of both) Object.assign(l.style, { height: '', marginTop: '', alignSelf: '' });
+  for (const l of both) settleLeaf(l);
+  const [a, b] = both.map(rect);
+  if (a.bottom <= b.top || both.some(l => l.view.classList.contains('long'))) return;
+  const its = both.map(l => {
+    const box = rect(l),
+      v = rect(l.view),
+      t = rect(l.text),
+      w = rect(l.words),
+      over = v.top - box.top + AIR + w.top - t.top, // from the leaf's edge to its words
+      under = t.bottom - w.top + AIR + box.bottom - v.bottom;
+    return { l, room: box.height, head: v.top - box.top, y: w.top - box.top, over, under, short: over + under <= box.height };
+  });
+  const room = its[0].room,
+    short = its.filter(x => x.short),
+    over = Math.max(0, ...short.map(x => x.over)),
+    under = Math.max(0, ...short.map(x => x.under)),
+    y = short.length === 2 ? Math.max(0, room - over - under) * HEIGHT + over : Math.max(over, Math.min(...its.map(x => x.y)));
+  for (const x of its) {
+    const cut = x.short && y + under <= room,
+      top = cut ? y - over : 0;
+    if (cut) Object.assign(x.l.style, { height: `${over + under}px`, marginTop: `${parseFloat(getComputedStyle(x.l).marginTop) + top}px`, alignSelf: 'start' });
+    settleLeaf(x.l, HEIGHT, 0.6, y - top - x.head);
+  }
 }
 
 /** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it
@@ -343,10 +374,10 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
       });
       return;
     }
-    settleLeaf(left);
-    settleLeaf(right);
+    settleTwo([left, right]);
     const all = rect(el),
-      level = rect(left.view).top + left.view.clientHeight * HEIGHT;
+      lines = [left, right].map(l => rect(l.words)),
+      level = Math.min(lines[0].top + lines[0].height / 2, lines[1].top + lines[1].height / 2);
     middle.style.transform = 'none';
     fit();
     const s = rect(say),
@@ -360,7 +391,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
     canvas.replaceChildren();
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);
-    const nearest = ({ words, view }, onLeft) => {
+    const nearest = ({ words, view }, onLeft, level) => {
       // the end of the line that reaches furthest towards the thought, of those in sight
       const every = [...words.getClientRects()],
         seen = every.filter(l => l.bottom < rect(view).bottom + 2),
@@ -370,9 +401,9 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
         .filter(l => Math.abs((onLeft ? l.right : l.left) - edge) < 14)
         .reduce((x, l) => (Math.abs(l.top + l.height / 2 - level) < Math.abs(x.top + x.height / 2 - level) ? l : x));
     };
-    const a = nearest(left, true),
-      z = nearest(right, false),
+    const a = nearest(left, true, level),
       ya = a.top + a.height / 2,
+      z = nearest(right, false, ya), // from the same line, where there is one
       yz = z.top + z.height / 2;
     if (narrow) {
       // The threads go round by the margins.

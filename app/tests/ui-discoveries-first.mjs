@@ -64,6 +64,18 @@ try {
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT }); await no().click(); await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('both passages begin on one line, a sheet ends where its page does, and the arrow in focus covers no figure', async () => {
+    for (const [width, height] of [[1280, 800], [1920, 1080]]) {
+      await page.setViewportSize({ width, height }); await open(); await page.evaluate(() => document.fonts.ready);
+      await page.waitForFunction(() => { const [a, b] = [...document.querySelectorAll('.lf-words > span')].map((w) => w.getClientRects()[0].top); return Math.abs(a - b) <= 1; });
+      const under = await page.evaluate(() => { const ls = [...document.querySelectorAll('.leaf')], foot = (l) => l.getBoundingClientRect().bottom - l.querySelector('.lf-text').getBoundingClientRect().bottom; return { least: Math.min(...ls.map(foot)), long: ls.map((l) => l.getBoundingClientRect().height), room: document.querySelector('.join').getBoundingClientRect().height }; });
+      assert.ok(under.least >= 0 && under.least < 70 && Math.abs(under.long[0] - under.long[1]) < 1 && under.long[0] < under.room - 60, JSON.stringify(under));
+      const clear = await page.evaluate(() => { const [text, next] = [document.querySelector('.fd-step span'), document.querySelector('.fd-step [aria-label=Next]')]; if (!next) return 99; next.focus(); const o = getComputedStyle(next), r = document.createRange(); r.selectNodeContents(text); return next.getBoundingClientRect().left - (parseFloat(o.outlineOffset) || 0) - (parseFloat(o.outlineWidth) || 0) - r.getBoundingClientRect().right; });
+      assert.ok(clear >= 0, 'the ring lies ' + -clear + 'px over the figure');
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+
   await runner.check('with one book, what you wrote lies on the left and the book on the right', async () => {
     await open('discovery/look'); const side = (n) => page.locator('.pick').nth(n).getByRole('radio').allInnerTexts();
     assert.deepEqual([await side(0), await side(1)], [['All you wrote', 'Your notes', 'The Ferry House'], ['Anything', 'The Pond', 'Your notes', 'The Ferry House']]);

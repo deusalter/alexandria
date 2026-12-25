@@ -549,6 +549,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-ask { display: flex; align-items: center; justify-content: center; gap: var(--s-1); padding: var(--s-2) var(--edge); }
 .fd-ask p { margin: 0 var(--s-3) 0 0; font: var(--t-2)/1.4 var(--f-label); text-wrap: balance; outline-offset: 4px; }
 .fd-step { display: flex; align-items: center; }
+.fd-step > span { margin-inline: var(--s-2); }
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
 .looking .leaf:empty { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
