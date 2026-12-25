@@ -44,6 +44,28 @@ const inside = (raw) => Object.entries(raw).flatMap(([k, v]) => k === 'not' || k
 // What a hand has written beyond the names themselves, each word as often as it stands there: two may have the same note.
 const byHand = (raw) => { const n = new Map(); for (const w of inside(raw)) n.set(w, (n.get(w) || 0) + 1); for (const w of inside(understood(raw))) if (n.get(w) > 0) n.set(w, n.get(w) - 1); return n; };
 const loses = (raw, out) => { const kept = byHand(out); return [...byHand(raw)].some(([w, n]) => n > (kept.get(w) || 0)); };
+/**
+ * What two computers say of the names in a draft, as one: every name with all it is called on either. Two that you hold apart
+ * on one of them are not made one by the other, and a name that is somebody is not none.
+ */
+export function bothSaid(a, b) {
+  const [first, second] = JSON.stringify(a) <= JSON.stringify(b) ? [a, b] : [b, a]; // so that both computers come to the same
+  const once = (list) => [...new Map(list.map((x) => [JSON.stringify(x), x])).values()], of = (l) => [l.name, ...l.also].map(keyOf), lines = [], odd = {};
+  const apart = once([first, second].flatMap((raw) => pairsOf(raw.apart))), held = (x, y) => apart.some((p) => isPair(p) && [x, y].sort().join('\0') === p.map(keyOf).sort().join('\0'));
+  for (const kind of KINDS) {
+    const all = [first, second].flatMap((raw) => listOf(raw[kind])); odd[kind] = once(all.filter((l) => !makesSense(l)));
+    for (const raw of all.filter(makesSense)) {
+      const l = { ...raw, ...lineOf(raw) }, its = lines.filter((x) => (of(x.l).includes(keyOf(l.name)) || l.also.some((s) => keyOf(s) === keyOf(x.l.name))) && !held(keyOf(x.l.name), keyOf(l.name))), was = its.shift();
+      if (!was) { lines.push({ kind, l }); continue; }
+      for (const x of [{ l }, ...its]) was.l = { ...x.l, ...was.l, also: lineOf({ name: was.l.name, also: [...was.l.also, x.l.name, ...x.l.also] }).also };
+      for (const x of its) lines.splice(lines.indexOf(x), 1);
+    }
+  }
+  for (const { l } of lines) l.also = l.also.filter((s) => !held(keyOf(l.name), keyOf(s)));
+  const out = { ...second, ...first }, some1 = new Set(lines.flatMap(({ l }) => of(l)));
+  for (const kind of KINDS) out[kind] = [...lines.filter((x) => x.kind === kind).map((x) => x.l), ...odd[kind]];
+  out.not = [...new Map([first, second].flatMap((raw) => some(raw.not)).map((s) => [isText(s) ? keyOf(s) : JSON.stringify(s), s])).values()].filter((s) => !isText(s) || !some1.has(keyOf(s))); out.apart = apart; return out;
+}
 async function readSaid(archiveDir, id) {
   let bytes; try { bytes = await fs.readFile(filePath(archiveDir, id)); } catch (e) { if (e.code === 'ENOENT') return { rev: '', said: understood(null), raw: {} }; throw e; }
   let raw = null; try { raw = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')); } catch { /* somebody's hand was in it: see saySo */ }

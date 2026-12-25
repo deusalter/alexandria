@@ -1468,7 +1468,7 @@ function extractVolumeMarkers(title) {
   // Ignore parenthetical edition/series tags (e.g. "(Saga Book 1)") so differing series labels don't block matching
   const s = foldPunct(title || '').replace(/\([^)]*\)/g, ' ');
   const out = [];
-  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)\.?\s+(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
+  const re = /(?:^|[\s:;—–,-])(?:#\s*(\d+)|(?:vol(?:ume)?|book|part|tome|series|no)(?:\.\s*|\s+)(?:the\s+)?(\d+|(?:x{0,3}(?:ix|iv|v?i{0,3}))|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|first|second|third|fourth|fifth|sixth))(?=$|[\s:;—–,.)\]])/gi;
   let m;
   while ((m = re.exec(s))) {
     const raw = (m[1] || m[2] || '').toLowerCase();
@@ -1670,30 +1670,33 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
 
 // ---------- Persistence Helpers (Atomic Plain JSONL) ----------
 
-/** Writes the marks of a book anew: `change` makes the new lines of those that are there. */
-async function changeMarks(archiveDir, name, change) {
-  const file = safeResolve(archiveDir, 'notes', name);
+/** Writes a file of highlights anew: `change` makes the new lines of the rows that are there, once more when another program wrote it meanwhile. */
+async function changeRows(file, change) {
+  await ensureDir(path.dirname(file));
   await untilKept(async () => {
     const raw = await fs.readFile(file, 'utf8').catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
-    const lines = (raw || '').split(/\r?\n/).filter((line) => line.trim());
-    await atomicWriteFile(file, change(lines).join('\n') + '\n', 'utf8', { beforeRename: () => stillHolds(file, raw) });
+    const rows = rowsOf(raw || ''), lines = change(rows);
+    if (lines.length === rows.length && lines.every((line, i) => line === rows[i].raw)) return;
+    await atomicWriteFile(file, lines.map((line) => line + '\n').join(''), 'utf8', { beforeRename: () => stillHolds(file, raw) });
   });
 }
+const raws = (rows) => rows.map((row) => row.raw);
 
 /** Adds these marks to the files of their books, after every line that is there. */
 async function addMarks(archiveDir, byWork) {
-  await ensureDir(safeResolve(archiveDir, 'notes'));
-  for (const [workId, marks] of byWork) await changeMarks(archiveDir, `${workId}.jsonl`, (lines) => [...lines, ...marks.map((mark) => JSON.stringify(mark))]);
+  for (const [workId, marks] of byWork) await changeRows(safeResolve(archiveDir, 'notes', `${workId}.jsonl`), (rows) => [...raws(rows), ...marks.map((mark) => JSON.stringify(mark))]);
 }
 
 async function readJsonlFile(filePath) {
-  let raw = '';
   try {
-    raw = await fs.readFile(filePath, 'utf8');
+    return rowsOf(await fs.readFile(filePath, 'utf8'));
   } catch (err) {
     if (err && err.code === 'ENOENT') return [];
     throw err;
   }
+}
+
+function rowsOf(raw) {
   const items = [];
   for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
     if (!line.trim()) continue;
@@ -1874,7 +1877,10 @@ export async function parseHighlightsBuffer(buffer, filename = '', { sourcePath 
 }
 
 /** The names of the books in Apple Books, by what a mark calls them, as far as they were ever brought in. */
-const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => ({}));
+const appleNames = async (archiveDir) => {
+  const names = await readJsonIfExists(safeResolve(archiveDir, APPLE_NAMES_REL), {}).catch(() => null);
+  return names && typeof names === 'object' && !Array.isArray(names) ? names : {};
+};
 
 /**
  * Apple Books keeps the names of its books in a file of their own. Marks that wait get them, and are looked for again;
@@ -1883,20 +1889,27 @@ const appleNames = (archiveDir) => readJsonIfExists(safeResolve(archiveDir, APPL
 async function nameWaitingBooks(archiveDir, titles) {
   const named = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
     if (titles.size) await atomicWriteJson(safeResolve(archiveDir, APPLE_NAMES_REL), { ...(await appleNames(archiveDir)), ...Object.fromEntries(titles) });
-    const waitingPath = safeResolve(archiveDir, WAITING_REL);
-    const rows = await readJsonlFile(waitingPath);
     let count = 0;
-    const lines = rows.map(({ raw, obj }) => {
-      const book = obj && !obj.bookTitle && titles.get(obj.bookRef);
-      if (!book) return raw;
-      count++;
-      return JSON.stringify({ ...obj, bookTitle: book.title, bookAuthor: book.author, key: makeBookGroupKey(book.title, book.author) });
+    await changeRows(safeResolve(archiveDir, WAITING_REL), (rows) => {
+      count = 0;
+      return rows.map(({ raw, obj }) => {
+        const book = obj && !obj.bookTitle && titles.get(obj.bookRef);
+        if (!book) return raw;
+        count++;
+        return JSON.stringify({ ...obj, bookTitle: book.title, bookAuthor: book.author, key: makeBookGroupKey(book.title, book.author) });
+      });
     });
-    if (count) await atomicWriteFile(waitingPath, lines.join('\n') + '\n', 'utf8');
     return count;
   });
   const { placed, works } = named ? await reconcileWaitingHighlights(archiveDir) : { placed: 0, works: [] };
   return { named, placed, works };
+}
+
+/** Of each of these files of highlights, how many are neither here nor among those you removed. */
+export async function countNewHighlights(archiveDir, files) {
+  const { seenKeys, removed } = await scanExistingImportState(archiveDir);
+  const isNew = (key) => !seenKeys.has(key) && !removed.has(key);
+  return Promise.all(files.map(async ({ buffer, filename }) => new Set((await parseHighlightsBuffer(buffer, filename)).items.map(makeImportKey).filter(isNew)).size));
 }
 
 export async function importHighlightsBuffer(archiveDir, buffer, filename = '', options = {}) {
@@ -1980,7 +1993,8 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     let waiting = 0;
     let duplicates = 0;
     let removed = 0;
-    const noted = new Map(); // the id of a highlight that is here -> the note it gets
+    const late = new Map(); // the key of a highlight that is here -> the note it gets
+    let noted = 0;
     const touchedWorks = new Set();
 
     // Process exact matches before fuzzy matches so an exact highlight claims its passage
@@ -2005,7 +2019,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       if (its) {
         state.came.delete(its.was);
         state.seenKeys.add(importKey);
-        noted.set(its.id, { ...its, note: item.note, importKey });
+        late.set(its.was, { ...its, note: item.note, importKey });
         continue;
       }
       // The highlight it belonged to was changed or removed in this very moment.
@@ -2087,15 +2101,21 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     }
 
     // What you wrote since, each on the highlight that is here already, unless another program changed that one meanwhile
-    const withNote = (raw) => {
-      let obj = null;
-      try { obj = JSON.parse(raw); } catch { /* a torn line stays as it is */ }
-      const it = noted.get(obj?.id);
-      if (!it || obj.importKey !== it.was || (obj.note || '') !== it.has) return raw;
-      return JSON.stringify({ ...obj, kind: 'note', note: it.note, importKey: it.importKey, importKeys: [...(Array.isArray(obj.importKeys) ? obj.importKeys : []), it.was] });
+    const withNotes = async (file, more = () => []) => {
+      let count = 0;
+      await changeRows(file, (rows) => {
+        count = 0;
+        return [...rows.map(({ raw, obj }) => {
+          const it = obj && late.get(obj.importKey);
+          if (!it || obj.id !== it.id || (obj.note || '') !== it.has) return raw;
+          count++;
+          return JSON.stringify({ ...obj, kind: 'note', note: it.note, importKey: it.importKey, importKeys: [...(Array.isArray(obj.importKeys) ? obj.importKeys : []), it.was] });
+        }), ...more(rows)];
+      });
+      noted += count;
     };
-    for (const fn of new Set([...noted.values()].map((n) => n.file).filter(Boolean))) {
-      await changeMarks(archiveDir, fn, (lines) => lines.map(withNote));
+    for (const fn of new Set([...late.values()].map((n) => n.file).filter(Boolean))) {
+      await withNotes(safeResolve(archiveDir, 'notes', fn));
     }
 
     // Write newly placed highlights atomically per workId
@@ -2104,11 +2124,12 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     }
 
     // Write newly waiting highlights atomically
-    if (newWaiting.length > 0 || [...noted.values()].some((n) => !n.file)) {
-      await ensureDir(path.dirname(state.waitingPath));
-      const lines = state.waitingRows.map(({ raw }) => withNote(raw));
-      for (const w of newWaiting) lines.push(JSON.stringify(w));
-      await atomicWriteFile(state.waitingPath, lines.join('\n') + '\n', 'utf8');
+    if (newWaiting.length > 0 || [...late.values()].some((n) => !n.file)) {
+      await withNotes(state.waitingPath, (rows) => {
+        const taken = new Set(rows.map(({ obj }) => obj?.id));
+        for (const w of newWaiting) while (taken.has(w.id)) w.id = state.allocWaitingId();
+        return newWaiting.map((w) => JSON.stringify(w));
+      });
     }
 
     return {
@@ -2120,7 +2141,7 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
       placed,
       waiting,
       duplicates,
-      ...(noted.size ? { noted: noted.size } : {}),
+      ...(noted ? { noted } : {}),
       ...(removed ? { removed } : {}),
       works: [...touchedWorks],
     };
@@ -2275,10 +2296,10 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     }
 
     const newByWork = new Map();
-    const keptLines = [];
+    const next = new Map(); // a line that waits -> what it becomes; nothing when it has its place now
     const touchedWorks = new Set();
     let placed = 0;
-    let changed = false;
+    let remaining = state.waitingRows.length;
 
     // Two-pass placement decision so exact matches always claim their span first,
     // and any fuzzy hit that collides with an already-placed highlight stays safely in waiting.jsonl.
@@ -2329,7 +2350,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
         touchedWorks.add(hit.workId);
       }
       placed++;
-      changed = true;
+      next.set(state.waitingRows[idx].raw, null);
       return true;
     };
 
@@ -2346,10 +2367,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       if (acceptedRowIndices.has(idx)) continue;
       const row = state.waitingRows[idx];
       const item = row.obj;
-      if (!item || typeof item !== 'object') {
-        keptLines.push(row.raw);
-        continue;
-      }
+      if (!item || typeof item !== 'object') continue;
       const itemKey = item.key || makeBookGroupKey(item.bookTitle, item.bookAuthor);
       // Only record matchedWorkId on remaining rows if at least one highlight in this group actually matched strictWorkId
       if (
@@ -2359,11 +2377,7 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
         itemKey === key &&
         (item.matchedWorkId !== strictWorkId || item.reason !== 'passage-not-found')
       ) {
-        const updated = { ...item, matchedWorkId: strictWorkId, reason: 'passage-not-found' };
-        keptLines.push(JSON.stringify(updated));
-        changed = true;
-      } else {
-        keptLines.push(row.raw);
+        next.set(row.raw, JSON.stringify({ ...item, matchedWorkId: strictWorkId, reason: 'passage-not-found' }));
       }
     }
 
@@ -2371,17 +2385,17 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       await addMarks(archiveDir, newByWork);
     }
 
-    if (changed) {
-      await atomicWriteFile(
-        state.waitingPath,
-        keptLines.length ? keptLines.join('\n') + '\n' : '',
-        'utf8'
-      );
+    if (next.size > 0) {
+      await changeRows(state.waitingPath, (rows) => {
+        const lines = raws(rows).map((raw) => (next.has(raw) ? next.get(raw) : raw)).filter((line) => line !== null);
+        remaining = lines.length;
+        return lines;
+      });
     }
 
     return {
       placed,
-      remaining: keptLines.length,
+      remaining,
       works: [...touchedWorks],
     };
   });
@@ -2408,7 +2422,6 @@ export async function trashWaitingHighlight(archiveDir, id) {
       throw httpError(404, 'Waiting highlight not found.');
     }
     const removed = rows[idx].obj;
-    const kept = rows.filter((_, i) => i !== idx).map((r) => r.raw);
 
     const trashDir = safeResolve(archiveDir, TRASH_HIGHLIGHTS_REL);
     await ensureDir(trashDir);
@@ -2420,7 +2433,7 @@ export async function trashWaitingHighlight(archiveDir, id) {
       // filename is unused
     }
     await atomicWriteFile(trashPath, JSON.stringify({ ...removed, trashedAt: new Date().toISOString() }, null, 2) + '\n', 'utf8');
-    await atomicWriteFile(waitingPath, kept.length ? kept.join('\n') + '\n' : '', 'utf8');
+    await changeRows(waitingPath, (now) => raws(now.filter((r) => r.raw !== rows[idx].raw)));
 
     return { ok: true, id };
   });
@@ -2461,10 +2474,7 @@ export async function restoreWaitingHighlight(archiveDir, id) {
     }
     const exists = state.waitingRows.some((r) => r.obj && r.obj.id === rawItem.id);
     const item = exists ? { ...rawItem, id: state.allocWaitingId() } : rawItem;
-    await ensureDir(path.dirname(state.waitingPath));
-    const lines = state.waitingRows.map((r) => r.raw);
-    lines.push(JSON.stringify(item));
-    await atomicWriteFile(state.waitingPath, lines.join('\n') + '\n', 'utf8');
+    await changeRows(state.waitingPath, (rows) => [...raws(rows), JSON.stringify(item)]);
     await fs.unlink(trashPath).catch(() => {});
     return { ok: true, item };
   });

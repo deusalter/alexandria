@@ -75,7 +75,9 @@ export function noteIndexDbPath(archiveDir) {
 }
 
 function initSchema(db) {
+  // The worker has the same file open: when both write, one waits for the other.
   db.exec(`
+    PRAGMA busy_timeout = 3000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
@@ -283,8 +285,12 @@ export function invalidateCachedLookup(archiveDir) {
 export function getCachedLookup(archiveDir, db) {
   const entry = dbCache.get(path.resolve(archiveDir));
   if (entry && entry.db === db) {
-    if (!entry.lookup) {
+    // Another number means that the worker has written in the file since.
+    entry.version ??= db.prepare('PRAGMA data_version');
+    const { data_version: version } = entry.version.get();
+    if (!entry.lookup || entry.lookupVersion !== version) {
       entry.lookup = buildLookupFromDb(db);
+      entry.lookupVersion = version;
     }
     return entry.lookup;
   }

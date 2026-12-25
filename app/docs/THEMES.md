@@ -62,7 +62,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 |---|---|---|
 | Ground | `--ground`, `--ground-2`, `--ground-ink`, `--ground-soft` | The window behind everything, and the inks for text that sits directly on it. |
 | Leaf | `--leaf`, `--ink`, `--ink-soft` | The page that text is read from. `--ink` on `--leaf` is body text. |
-| Rule and accent | `--rule`, `--accent` | `--accent` marks the current place, the Open action and focus. |
+| Rule and accent | `--rule`, `--accent`, `--accent-ink` | `--accent` marks the current place, the Open action and focus. `--accent-ink` is for words in that colour: `--accent` unless a theme sets it, at least 4.5:1 on `--leaf` and on `--ground`. |
 | Provenance | `--p-book`, `--p-you`, `--ink-you`, `--p-correspondent`, `--p-claude`, `--p-codex`, `--p-antigravity` | One colour per voice. A theme may give the three agents one hue if it tells them apart by something else (Proof does: one vermilion, three screens). |
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
 | Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
@@ -153,7 +153,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |
 | `page.fold` | `params: { text, keep: [block ids] }`: a chapter with all but the paragraphs that carry it folded to thin lines | The words are all there, and pressing a line opens it. The paragraphs kept are in that chapter. |
 | `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
-| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name, and opens what it is about. |
+| `morning.compose` | `params: { lead, side?, order?, found?, passage?: { ref, quote }, question?: { text, about, words }, day? }`: what leads the morning page (`writing`, `reading`, `found`, `passage` or `question`) and up to three things under it (`#morning`) | It stands for its day only, and is signed and stepped back on that page. The passage is word for word in a book; the question is the agent's own, in its voice and with its name; beside it stand the `words` it is about, yours or a book's, which the app takes from the archive, and it opens there. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 

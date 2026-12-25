@@ -11,6 +11,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
+import { dayReader } from './history/engine.mjs';
 import { COPY, copiesInOrder, daysOfCopies, draftsFromObsidian, latestToday, namesWithoutNumber, realDay } from './history/first-days.mjs';
 import { naturalSort } from './index-db.mjs';
 import { readManifest } from './notes/obsidian-scan.mjs';
@@ -83,7 +84,11 @@ async function firstDaysInHistory(archiveDir, wanted, renumbered) {
   const names = await fsp.readdir(dir).then((all) => all.filter((n) => COPY.test(n)), () => []);
   if (names.length === 0) return first;
   const days = daysOfCopies(renumbered);
-  const read = (name) => fsp.readFile(path.join(dir, name), 'utf8').then(parse, () => null);
+  const asKept = await dayReader(archiveDir);
+  const read = async (name) => {
+    const day = await fsp.readFile(path.join(dir, name), 'utf8').then(parse, () => null);
+    return Array.isArray(day?.files) ? asKept(day) : day;
+  };
   for await (const [name, rec] of copiesInOrder(names, read)) days.copy(name, rec);
   // The files as they are now, which may have got new names since the last copy.
   const files = new Map([...wanted].map((rel) => [rel, null]));
@@ -128,7 +133,9 @@ async function historyKey(archiveDir) {
       const st = await fsp.stat(path.join(dir, n)).catch(() => null);
       parts[i] = st ? `${n}:${st.size}:${Math.round(st.mtimeMs)}` : n;
     });
-    return parts.join('|');
+    // What was forgotten changes what the days say, also before it is taken out of them.
+    const forgotten = await fsp.readdir(path.join(archiveDir, 'history', 'forgotten')).catch(() => []);
+    return [...parts, ...forgotten.sort()].join('|');
   } catch {
     return '';
   }

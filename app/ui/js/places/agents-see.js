@@ -53,7 +53,9 @@ function named(ref, label, vaults) {
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
-  return { ref, name: (x && (x.title || x.note || x.quote)) || label || ref, under: '' };
+  // A chapter is said with its book, and a passage by the chapter it stands in.
+  const it = x?.title || x?.workId ? x : A.get(String(ref).split(/[:#]/)[0]), book = it && it.workId && A.get(it.workId), chapter = it && it.title, whole = book && chapter && chapter !== book.title ? book.title + ', ' + chapter : chapter || (book && book.title);
+  return { ref, name: (x && (x.note || x.quote)) || (!x && label) || whole || label || ref, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
@@ -210,7 +212,7 @@ export function sent(host) {
       [...[r.unsent, ...no.map(x => x.reason)].filter(Boolean).map(under), ...items.map(passage), ...held(kept)]);
   }
   const under = text => h('p', { class: 'see-under' }, text);
-  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', '', new Set()).name))].join(', '))] : []);
+  const held = kept => (kept.length ? [under('Kept from it: ' + [...new Set(kept.map(x => named(x.ref || x.matchedExclusion || '', x.title || '', new Set()).name))].join(', '))] : []);
 
   /** An agent in its own window: what it asked for, one thing after another. */
   function visit(calls) {

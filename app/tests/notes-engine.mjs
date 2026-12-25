@@ -201,7 +201,7 @@ async function run() {
       assert.deepEqual(people.crew, { hands: ['name: Cy', 'name: Di'], port: 'Sund' });
       assert.equal(people.state, '[WIP');
       const own = parseFrontMatter("---\ntags: [the '80s]\nera: [the '90s,\n  drum 'n bass]\nsaid: [WIP\nBo's note: see\nship:\n  sails: [jib\n  crew's port: Sund\n---\n").data;
-      assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', ship: { sails: '[jib' } });
+      assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', "Bo's note": 'see', ship: { sails: '[jib' } });
       const quoted = parseFrontMatter("---\naliases: ['Tom''s boat, the red one', Tern]\nboats: [{ name: 'Ebb, or [Flood]' },\n  Heron]\n---\n").data;
       assert.deepEqual(quoted, { aliases: ["Tom's boat, the red one", 'Tern'], boats: ["{ name: 'Ebb, or [Flood]' }", 'Heron'] });
       const loose = parseFrontMatter("---\ntags: ['90s]\nafter: d\nera: ['80s, rock 'n' roll,\n  \"low, water\", #mine\n  # not \"one\" of them\n  tide] # the end\naliases:\n  # below its name\n  [Ebb,\n  Flood]\nkept: # all of them\n  - [garden,\n    pond]\n  - shelves:\n      - Dune\n  - rope\nmarked: [#a, #b]\n---\n").data;
