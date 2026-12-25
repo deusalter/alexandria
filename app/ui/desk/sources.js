@@ -198,6 +198,7 @@ export function makeSources(given) {
   async function paste(content, filename) { const r = await o.api('POST', '/api/scholar/import', { content, filename, onDuplicate: 'skip' }); await load(); await o.changed(); field.value = ''; draw(r.imported?.[0]?.id); told(r); }
   async function bring(files) {
     for (const f of files) try {
+      if (/\.(pdf|epub|docx?|html?|md)$/i.test(f.name)) { o.say(`${f.name} is not a list of sources. Add it to the Library, and it can be cited from there.`); continue; }
       if (/\.csl$/i.test(f.name)) { const { style } = await o.api('POST', '/api/scholar/styles', { xml: await f.text(), filename: f.name }); await o.restyled?.(style.id); draw(chosen); if (!o.restyled || o.page) o.say((style.title || style.name || f.name) + ' added.'); }
       else if (/\.zip$/i.test(f.name)) { const r = await o.api('POST', '/api/scholar/import?onDuplicate=skip', f, { raw: true, headers: { 'Content-Type': 'application/zip' } }); await load(); await o.changed(); draw(); told(r); }
       else await paste(await f.text(), f.name);
