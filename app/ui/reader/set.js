@@ -213,7 +213,13 @@ function entire(el, left = Infinity, own = el.dataset.shy === 'own') {
   for (let n; left > 0 && (n = walk.nextNode());) { const i = upTo(n.data); if (!n.parentNode.hidden) all.push([n, n.data.slice(0, i), n.data.slice(i)]); }
   for (const [n, s, rest] of all) if (s.includes(SHY)) { if (own) n.replaceWith(...s.split(SHY).flatMap((x, i) => i ? [h('span', { hidden: '' }, SHY), x] : [x]).concat(rest).filter((x) => x !== '')); else n.data = s.replaceAll(SHY, '') + rest; }
 }
-export const PARTS = ['first', 'drop', 'address', 'dateline', 'salutation', 'signature'];
+export const PARTS = ['first', 'drop', 'address', 'dateline', 'salutation', 'signature', 'letter'];
+/** An index: many short entries in the order of the alphabet. They stand close, with room only where a new letter begins. */
+export function indexed(blocks) {
+  const all = blocks.filter((el) => el.matches('.stanza')), letter = (el) => (el._text.match(/\p{L}/u) || [''])[0].normalize('NFD')[0]?.toLowerCase() || '', first = all.map(letter);
+  if (all.length < 20 || new Set(first).size < 6 || first.filter((c, i) => i && c < first[i - 1]).length > all.length / 20) return false;
+  all.forEach((el, i) => { if (i && first[i] !== first[i - 1] && el.previousElementSibling === all[i - 1]) opening(el, 'letter'); }); return true;
+}
 export function opening(el, ...is) { el.classList.add(...is); if (el.matches('p') && is.includes('first')) lead(el); if (is.includes('dateline') || is.includes('signature')) entire(el); }
 // A chapter begins in small capitals, after its first letter. Old books have those words in capitals (CERTAINLY that man was): then it is
 // those. Not a number (IV. Of), not initials (J. R.), and not what is in capitals to its end.

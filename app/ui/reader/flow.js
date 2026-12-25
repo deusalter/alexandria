@@ -1,6 +1,6 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, bookOn, setBlock, setOpening, theirs, setNote, markOpening, opening, PARTS, textOf, turn as turnBlock, wordsOf } from './set.js';
+import { h, bookOn, setBlock, setOpening, theirs, setNote, markOpening, opening, PARTS, indexed, textOf, turn as turnBlock, wordsOf } from './set.js';
 import { SHY, hyphenatorFor, hyphenatorHere, keyOf } from './hyphenate.js';
 import { differing } from '../js/script.js';
 import { fold, layoutMargins, move, shut } from './margin.js';
@@ -264,7 +264,7 @@ export function makeFlow(scroller, o) {
   // A chapter of verse is set in from the edge by half of what its lines leave free, and by less when a long one would run over.
   function placeVerse(P) {
     const lines = [...P.col.querySelectorAll('.stanza .line')]; const verse = lines.length > 5 && lines.length > P.blocks.size * .8 && P.col.querySelectorAll('.stanza').length > P.blocks.size * .6;
-    P.page.classList.toggle('verse', verse); if (!verse) return among(P);
+    P.page.classList.toggle('verse', verse); if (!verse) return among(P); P.page.classList.toggle('index', P.index ??= indexed([...P.blocks.values()].map((x) => x.el)));
     const wide = lines.slice(0, 400).map((l) => l._text?.length || l.textContent.length).sort((a, b) => a - b); const typical = wide[Math.floor(wide.length * .9)] * geo.measure / geo.chars + 2.4 * geo.read * .3;
     let set = Math.max(0, Math.round((geo.measure - typical) / 2)); if (set && P.page.isConnected) {
       const long = [...lines].sort((a, b) => b.textContent.length - a.textContent.length).slice(0, 24), r = document.createRange(); P.col.classList.add('unbroken');

@@ -405,6 +405,13 @@ await Promise.all([
       await q.evaluate(() => { flow.active.chapter.marks = [{ id: 'm', block: 'p-1:2', start: 0, end: 7, kind: 'highlight' }]; flow.replaceBlock(flow.active, 'p-1:2'); }); equal(await is(), was, 'marked, it stands where it stood');
     }
   }),
+  t.runner.check('an index stands close, with room only where a new letter begins, also when an entry is marked; a chapter of short poems does not', async () => {
+    const words = ['Abstraction', 'Academic', 'Action', 'Belief', 'Berkeley', 'Body', 'Cause', 'Chance', 'Custom', 'Definition', 'Desire', 'Energy', 'Evidence', 'Evil', 'Fiction', 'Future', 'Geometry', 'God', 'Habit', 'History', 'Ideas', 'Imagination'], entry = (id) => (w, i) => ({ id: id + ':' + (i + 1), kind: 'verse', lines: [{ text: w, indent: 0 }, { text: 'its nature, ' + (i + 3) + '.', indent: 1 }] }), mixed = [...words].sort((a, b) => a.at(-2) < b.at(-2) ? -1 : 1);
+    const q = await run({ w: 1280, h: 900, chapters: [{ id: 'i-1', title: 'Index', blocks: words.map(entry('i-1')) }, { id: 'i-2', title: 'Short Poems', blocks: mixed.map(entry('i-2')) }] }, {}, 0); await rest(q);
+    const room = () => q.evaluate(() => { const all = [...flow.active.blocks.values()].map((x) => x.el), line = flow.geo.line; return all.slice(1).map((el, i) => Math.round((el.getBoundingClientRect().top - all[i].getBoundingClientRect().bottom) / line)); });
+    const want = words.slice(1).map((w, i) => +(w[0] !== words[i][0])); equal(await room(), want, 'the index'); await q.evaluate(() => { flow.active.chapter.marks = [{ id: 'm', block: 'i-1:4', start: 0, end: 6, kind: 'highlight' }]; flow.replaceBlock(flow.active, 'i-1:4'); }); equal(await room(), want, 'marked');
+    await q.evaluate(() => flow.go('i-2')); await rest(q); equal(await room(), words.slice(1).map(() => 1), 'the poems');
+  }),
   t.runner.check('a page that begins in the middle of a long word is open again when the text was made larger and smaller', async () => {
     const words = 'incomprehensibilities notwithstanding counterrevolutionaries misunderstandings characteristically ', q = await run({ w: 1280, h: 700, chapters: [{ id: 'n-1', title: 'Of Words', blocks: Array.from({ length: 14 }, (_, i) => ({ id: 'n-1:' + (i + 1), kind: 'p', text: words.repeat(8 + i % 3) })) }] }, { turned: true }, 0); await rest(q);
     const r = await q.evaluate(async () => { const out = { moved: [], broken: 0 }, still = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 30))); for (const size of [20, 21, 22]) { flow.setType({ size }); await still(); for (let s = 2; s <= Math.min(9, flow.place().sheets); s++) {
