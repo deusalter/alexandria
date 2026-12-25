@@ -75,6 +75,12 @@ await check('the ways in which people ask', () => {
   assert.deepEqual(got('LIST WITHOUT ID "**" + file.name + "**, " + dateformat(file.ctime, "yyyy") FROM "Mara"'), [[null, `**Mara**, ${new Date().getFullYear()}`]]);
   assert.deepEqual(names('LIST FROM "Boats" WHERE file.name != this.file.name AND !contains(file.path, "Old") AND typeof(date-seen) = "date"'), ['Marten', 'Petrel', 'Wren']);
 });
+await check('a day asks as a page with the day for its name', () => {
+  const day = { path: '2026-03-14.md', props: {}, tags: [], links: [], embeds: [], size: 0, mtime: 0 };
+  assert.deepEqual(names('LIST WHERE date-seen = this.file.day', day), ['Marten']);
+  assert.deepEqual(names('LIST FROM [[]]', day), []);
+  assert.deepEqual(names('LIST FROM [[]]', { ...day, path: 'Mara.md' }), ['Marten']);
+});
 await check('what is worked out', () => {
   for (const [what, want] of [
     ['1 + 2 * 3 - 4 / 2', '5'], ['-height + 14', '-0.25'], ['"a" + 1', 'a1'], ['missing + 1', null], ['missing.of.what', null], ['choice(height > 3, "high", "low")', 'high'], ['default(missing, "none")', 'none'], ['round(3.14159, 2)', '3.14'], ['upper(kind)', 'KETCH'],

@@ -306,7 +306,7 @@ try {
     for (const width of [600, 760, 900, 1280]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Correspondences%20of%20the%20harbour.canvas`);
-      await page.waitForFunction(() => /^Correspondences/.test(document.querySelector('.is-canvas .ns-title')?.textContent) && document.querySelector('.cv-node'));
+      await page.waitForFunction(() => /^Correspondences/.test(document.querySelector('.is-canvas .ns-title')?.textContent) && document.querySelector('.cv-node') && document.querySelector('.is-canvas .nc-more'));
       const cut = await page.evaluate(async () => {
         await document.fonts.ready;
         const { setTheme, themeOrder } = await import('/ui/js/themes.js'), cut = [], word = document.createRange(), title = document.querySelector('.is-canvas .ns-title');

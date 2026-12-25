@@ -8,7 +8,7 @@ import { answered, readQuery } from './query-read.js';
 
 const lost = words => h('p', { class: 'md-embed-lost' }, words);
 
-/** text: what stands between the fences. self: the path of the note it stands in. ctx: as in markdown.js.
+/** text: what stands between the fences. self: the note it stands in, by its path. ctx: as in markdown.js.
     → an element that fills itself, and asks again with .again() */
 export function dataview(text, { self = null, ctx: around }) {
   const ctx = plainly(around),

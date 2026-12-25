@@ -445,12 +445,12 @@ function comes(it, row, at) {
 
 /** As it is put on the page: a note as its link, a length of time in words. */
 const put = v => (Array.isArray(v) ? v.map(put) : v?.kind === 'page' || v?.kind === 'about' ? file(v.row) : isLong(v) || v?.kind === 'task' ? said(v) : (v ?? null));
-/** What is asked, answered. all: every file; self: the path of the note that asks.
+/** What is asked, answered. all: every file; self: the path of the note that asks, or that page itself where it is no file among them (a day).
     → { kind: 'table', heads: [{ name, as }], rows: [[value]] }, own: whether the first column is the notes themselves
       { kind: 'list', rows: [[of, value]] } or { kind: 'task', groups: [{ of, tasks }] } */
 export function answered(asked, all, self) {
   const rows = all.filter(r => /\.md$/i.test(r.path)),
-    base = { rows, self: rows.find(r => r.path === self) || null },
+    base = { rows, self: self?.path ? self : rows.find(r => r.path === self) || null },
     at = x => ({ ...base, here: x }),
     keep = (x, name, y) => (x.kind === 'group' ? { ...x, of: { ...x.of, [name]: y } } : { ...x, more: { ...x.more, [name]: y } });
   const from = asked.steps[0]?.does === 'from' && asked.steps[0].of;

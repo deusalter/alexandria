@@ -472,9 +472,9 @@ export function columnOf(id, at) {
   return m[1] === 'note' ? propOf(at.row, m[2]) : m[2] === 'name' || m[2] === 'basename' ? { kind: 'file', row: at.row } : part({ kind: 'file', row: at.row }, m[2], at);
 }
 
-/** What one view of a base shows: { rows, groups: [{ name, rows }] }. rows: every file. self: the path of the note it is shown in. */
+/** What one view of a base shows: { rows, groups: [{ name, rows }] }. rows: every file. self: the path of the note it is shown in, or that page itself where it is no file among them (a day). */
 export function shownBy(base, view, rows, self) {
-  const mine = rows.find(r => r.path === self) || null,
+  const mine = self?.path ? self : rows.find(r => r.path === self) || null,
     here = row => ({ row, rows, formulas: base.formulas || {}, self: mine });
   readable(base.filters, base.formulas || {});
   readable(view.filters, base.formulas || {});

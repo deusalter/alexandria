@@ -17,6 +17,10 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-ui-asks-')),
   file = p => path.join(root, 'memory', 'notes', p);
 try {
   writeAsks(path.join(root, 'memory', 'notes'));
+  fs.mkdirSync(path.join(root, 'memory', 'yours'), { recursive: true });
+  const DAY = '---\nid: h-2026-03-14\ndate: 2026-03-14\nkind: journal\n---\n\nA clear day.\n\n```dataview\nTASK FROM "Boats/Petrel"\n```\n\n- [ ] Buy rope\n\n```dataview\nLIST WHERE date-seen = this.file.day\n```\n',
+    day = path.join(root, 'memory', 'yours', '2026-03-14.md');
+  fs.writeFileSync(day, DAY);
   srv = await startRealServer({ archiveDir: root });
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -70,6 +74,20 @@ try {
     is([await all.nth(2).locator('.md-embed, img[src=x]').count(), await page.evaluate(() => window.ran ?? null)], [0, null], 'something ran, or shows itself in itself');
     await page.close();
   });
+  await runner.check('a day asks too, and your own box beside an answer is the one that is ticked', async () => {
+    const page = await context.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/h-2026-03-14`);
+    const its = page.locator('.db-day', { hasText: 'A clear day.' });
+    await waitForCondition(async () => (await its.locator('.md-base li').allTextContents()).join() === 'Find the second oar,Paint the name,Marten', 'the day is not answered');
+    await its.locator('.md-box:not(:disabled)').click();
+    await waitForCondition(() => fs.readFileSync(day, 'utf8') !== DAY, 'nothing is ticked');
+    is(fs.readFileSync(day, 'utf8'), DAY.replace('- [ ] Buy rope', '- [x] Buy rope'), 'the day');
+    is(await its.locator('.md-base li').count(), 3, 'its answers');
+    is(fs.readFileSync(file('Boats/Petrel.md'), 'utf8'), NOTES['Boats/Petrel.md'], 'the note');
+    await page.close();
+  });
+
   await runner.check('no error on any page', () => is(errors, [], 'errors'));
 } finally {
   if (browser) await browser.close();
