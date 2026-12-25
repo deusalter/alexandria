@@ -109,7 +109,7 @@ export function makeSources(given) {
   function trace(slot) {
     if (dead || !line.isConnected) return; const top = rows.getBoundingClientRect(), wide = line.getBoundingClientRect().width, u = wide / 24, parts = []; let part = null, x = 0, low = false;
     for (const it of shown) { const when = it.r && !it.el.classList.contains('open') && it.el.querySelector('.src-when'), b = it.el.getBoundingClientRect(), y = b.top - top.top + rows.scrollTop; if (!when) { part = null; continue; } if (!!it.r.shelf !== low) { low = !low; part = null; } if (!part) parts.push(part = { from: y, to: y, hits: [] }); part.to = y + b.height; const w = when.getBoundingClientRect(); x ||= w.right - top.left + wide / 2; if (it.r.year !== '') { const f = document.createRange(); f.selectNodeContents(when); const t = f.getClientRects()[0] || w; part.hits.push(t.top + t.height / 2 - top.top + rows.scrollTop); } }
-    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { parts[0].from = 0; parts[0].to = rows.scrollHeight; }
+    if (rows.dataset.many === 'few' && parts.length === 1 && shown.every((it) => it.r && !it.el.classList.contains('open'))) { if (!low) parts[0].from = 0; parts[0].to = rows.scrollHeight; }
     drawAxis(line, { x: 0, parts, unit: u, slot }); line.style.left = x + 'px';
   }
   const tall = new ResizeObserver(() => { for (const [, b] of bound) if (b?.isConnected) b._settle?.(); axis(); });
