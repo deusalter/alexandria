@@ -6,7 +6,7 @@ import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
 
-const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000;
+const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000, MOST_SEEN = 12;
 
 export const plain = (raw) => raw.replace(/\r\n?/g, '\n');
 export const asItWas = (raw, text) => (/\r\n/.test(raw) ? text.replace(/\n/g, '\r\n') : text);
@@ -29,8 +29,13 @@ export const formFor = (nonce) => [
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
+@@${nonce} saw <the reference of a chapter or note where something is wrong that the request does not ask about, one for each, at most ${MOST_SEEN}, the gravest first>
+@@${nonce} words
+<the words there that are wrong, character for character, a sentence at most>
+@@${nonce} why
+<what is wrong with them and which chapter says otherwise, in at most twenty words>
 @@${nonce} say
-<at most three sentences to the writer: what you did, and what you noticed but did not change>
+<to the writer, in at most three sentences: what you did>
 @@${nonce} end`,
 ].join('\n\n');
 
@@ -38,7 +43,7 @@ const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^
 
 /** The answer in its pieces. One that broke off loses its last piece: half a change is never made. */
 export function readAnswer(raw, nonce) {
-  const out = { say: '', changes: [], pages: [], gone: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|propose|words|instead|why|story|page|gone|say|end)\\b[ \\t]*(.*)$`);
+  const out = { say: '', changes: [], pages: [], gone: [], saw: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|propose|saw|words|instead|why|story|page|gone|say|end)\\b[ \\t]*(.*)$`);
   const parts = []; let before = '';
   for (const line of plain(raw).split('\n')) {
     const m = sign.exec(line); if (m) parts.push({ kind: m[1], name: m[2].replace(/[`*]+$/, '').trim(), body: [] });
@@ -50,6 +55,7 @@ export function readAnswer(raw, nonce) {
   for (const { kind, name, body } of parts) {
     const text = unfenced(body.join('\n'));
     if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
+    else if (kind === 'saw') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '' }; out.saw.push(now); }
     else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
     else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
@@ -59,10 +65,16 @@ export function readAnswer(raw, nonce) {
     else if (kind === 'say') out.say = text.trim().slice(0, 1200);
   }
   out.changes = out.changes.filter((c) => c.ref && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && c.instead.length <= LONGEST_CHANGE).slice(0, MOST_CHANGES);
-  out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
+  out.saw = out.saw.filter((s) => s.ref && s.words?.trim() && s.why).slice(0, MOST_SEEN); out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
 }
 
 // ---- where it stands ----
+/** Where words stand in a text, sign for sign or with other white space: { ...anchor }, or null when they are not there. */
+export function find(text, words, near = 0) {
+  words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
+  const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
+  return best && anchor(text, best.index, best.index + best[0].length);
+}
 const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|[\uE000-\uF8FF]/g) || []).join();
 /** What a change may not touch in a note: its properties, and what is hidden in it. */
 export const guardedNote = (text) => { const out = []; const top = /^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text); if (top) out.push([0, top[0].length]); for (const m of text.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) out.push([m.index, m.index + m[0].length]); return out; };
