@@ -178,7 +178,7 @@ export function buildSky(A, N, seed) {
   let P = 0; for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
   const rho = new Float32Array(C);
   if (C === 1) {
-    rho[0] = 44 * DEG;
+    rho[0] = 58 * DEG;
   } else if (C === 2) {
     const rhoP = 30 * DEG;
     rho[P] = rhoP;
@@ -187,12 +187,12 @@ export function buildSky(A, N, seed) {
       rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
-    const rhoP = (C <= 12 ? 26.5 : 25) * DEG;
+    const few = C <= 7, rhoP = (few ? 34 : C <= 12 ? 26.5 : 25) * DEG; // a few have the sky to themselves
     rho[P] = rhoP;
     let sumD = 0;
     for (let c = 0; c < C; c++) if (c !== P) {
       const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
-      rho[c] = Math.max(10 * DEG, Math.min(21 * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
+      rho[c] = Math.max((few ? 13 : 10) * DEG, Math.min((few ? 32 : 21) * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
       sumD += 2 * rho[c] + 4 * DEG;
     }
     if (sumD > 380 * DEG) {

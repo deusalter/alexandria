@@ -29,10 +29,19 @@ try {
   };
   const card = page.locator('.gc');
 
-  await runner.check('with nothing in the archive: its name, and a way to add a book', async () => {
+  await runner.check('with nothing in the archive: each drawing waits without a book, and there is a way to add one', async () => {
     await at('graph');
     must((await page.textContent('#main h1')) === 'Graph', 'wrong words');
-    must((await page.locator('.gfoot, .gc').count()) === 0, 'there is a line for a graph that is not there');
+    for (const name of [null, 'Uranographia', 'Pixelfield', 'Murmuration', 'Planet', 'Cloisonné']) {
+      if (name) {
+        await page.click('.gfoot-which');
+        await page.locator('.mind-menu').getByText(name, { exact: true }).click();
+        await page.waitForFunction(x => document.querySelector('.gfoot-which .gn')?.textContent === x, name);
+      }
+      await ready();
+      must(!(await page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])').contentDocument.querySelector('#fail')?.offsetHeight > 0)), `${name} cannot be drawn`);
+    }
+    must((await page.locator('.gfoot-find, .gc:not([hidden])').count()) === 0 && !(await page.getByText('Pictures').count()), 'there is something to find in nothing');
     await page.click('#main a');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
