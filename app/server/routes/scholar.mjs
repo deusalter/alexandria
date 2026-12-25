@@ -70,7 +70,7 @@ import {
 } from '../scholar/returns.mjs';
 import { assertSafeId } from '../scholar/util.mjs';
 
-const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite']);
+const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite', 'complete']);
 
 const ATTACHMENT_MIME = {
   '.pdf': 'application/pdf',
@@ -95,7 +95,7 @@ function parseDuplicateMode(raw, httpError) {
   if (raw == null || raw === '') return 'rename';
   const mode = String(raw).trim().toLowerCase();
   if (!VALID_DUPLICATE_MODES.has(mode)) {
-    throw httpError(400, 'onDuplicate must be rename, skip, or overwrite.');
+    throw httpError(400, 'onDuplicate must be rename, skip, complete, or overwrite.');
   }
   return mode;
 }

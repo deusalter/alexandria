@@ -1126,6 +1126,7 @@ export async function importSourcesFromText(
   }
 
   const imported = [];
+  const completed = [];
   const skipped = [];
   const errors = [];
   const warnings = [...parsed.warnings];
@@ -1135,7 +1136,7 @@ export async function importSourcesFromText(
     const cleanItem = { ...rawItem };
     delete cleanItem._attachments;
     try {
-      const { source } = await importSingleSource(
+      const { source, added } = await importSingleSource(
         archiveDir,
         {
           ...cleanItem,
@@ -1146,9 +1147,10 @@ export async function importSourcesFromText(
         },
         { onDuplicate, batchIndex, replaceAttachments: false }
       );
-      imported.push(source);
+      if (added) completed.push({ id: source.id, title: source.title, added });
+      else imported.push(source);
     } catch (err) {
-      if (err && err.statusCode === 409 && onDuplicate === 'skip') {
+      if (err && err.statusCode === 409 && (onDuplicate === 'skip' || onDuplicate === 'complete')) {
         skipped.push({ id: rawItem.id || null, title: rawItem.title || '', reason: err.message });
       } else {
         errors.push({ id: rawItem.id || null, title: rawItem.title || '', error: err?.message || String(err) });
@@ -1159,6 +1161,7 @@ export async function importSourcesFromText(
   return {
     format: resolvedFormat,
     imported,
+    completed,
     skipped,
     errors,
     warnings,
