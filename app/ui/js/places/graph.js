@@ -439,7 +439,7 @@ export function mount(main, route, app) {
   const gid = shownNow(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
-    { type: 'button', class: 'mbt gfoot-which', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: e => openMenu(e.currentTarget, drawings()) },
+    { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
     made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     arrow(),
