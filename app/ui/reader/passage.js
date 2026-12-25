@@ -100,13 +100,13 @@ export function makePassage(o) {
   }
   // Read on, or turned the page: what is out of sight is let go, and no key acts on it. Where it is the page that was set
   // otherwise, as in another theme or a smaller window, the words come back into sight.
-  function moved() {
-    const still = anew, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
+  function moved(went) {
+    const still = anew && !went, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
     clear = inView(rangeOf(p.el, p.start, p.end)); if (here() && (clear || !still || !was)) return draw();
     if (still) back(); else letGo();
   }
   async function back() { busy = clear = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
-  function set() { anew = true; draw(); }
+  function set(gone) { anew = !gone; draw(); }
   function letGo() { if (!on) return false; getSelection().removeAllRanges(); end(); return true; }
 
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
