@@ -226,12 +226,13 @@ function keys(host) {
 }
 
 // ---------- about ----------
-/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+/** Every part the app ships that somebody else made, run in as on the last page of a book, a typeface in itself. Each opens to its notice. */
 function builtWith() {
+  const faces = new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')));
   const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
   fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
     for (const part of parts) {
-      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      const row = h('details', null, h('summary', faces.has(part.name) ? { class: 'face', style: { fontFamily: `"${part.name}", var(--f-text)` } } : null, [part.name, part.version].filter(Boolean).join(' '), h('span', { class: 'set-by' }, `, ${part.licence}`)));
       row.addEventListener('toggle', () => {
         if (!row.open || row.childElementCount > 1) return;
         // A list the app wrote itself (`asIs`) keeps its lines; licence texts are set as prose.
@@ -239,7 +240,7 @@ function builtWith() {
         const shared = part.terms ? paragraphs(terms[part.terms]) : [];
         row.append(h('div', { class: 'set-notice' }, [...own, ...shared].map(p => h('p', null, p))));
       });
-      list.append(row);
+      list.append(row, ' ');
     }
   }).catch(() => list.remove()); // only a built app has the list
   return list;

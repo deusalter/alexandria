@@ -6,7 +6,7 @@ import { authenticateContext, createRunner, launchBrowser, patient, startRealSer
 
 const runner = createRunner();
 
-await runner.check('about: Settings → About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
+await runner.check('about: Settings → About lists what the app is built with, run in, a typeface in itself, opening by keyboard in the page', async () => {
   const { writeLicences, parts, LICENCES_FILE, LICENCES_DATA } = await import('../scripts/licences.mjs');
   const made = [LICENCES_FILE, LICENCES_DATA].filter((f) => !fs.existsSync(f));
   writeLicences();
@@ -24,6 +24,9 @@ await runner.check('about: Settings → About lists what the app is built with, 
     assert.equal(await rows.count(), parts().length);
     assert.match(await rows.first().innerText(), /^Electron \d+\.\d+\.\d+, MIT$/);
     assert.match(await rows.nth(1).innerText(), /, OFL-1\.1$/, 'typefaces stand before the small parts');
+    const faces = await page.locator('.set-built .face').evaluateAll((all) => all.map((x) => ({ name: x.firstChild.data, family: getComputedStyle(x).fontFamily, top: x.getBoundingClientRect().top, left: x.getBoundingClientRect().left })));
+    assert.ok(faces.length > 30 && faces.every((x) => x.family.includes(x.name)), `a typeface is not set in itself: ${JSON.stringify(faces.find((x) => !x.family.includes(x.name)) || faces.length)}`);
+    assert.ok(faces.slice(1).filter((x, i) => x.left > faces[i].left && Math.abs(x.top - faces[i].top) < 30).length > faces.length / 2, 'the names do not run in');
     await rows.first().focus();
     const room = await page.evaluate(() => document.querySelector('.set-built summary').getBoundingClientRect().left - document.querySelector('.page.settings > .scroller').getBoundingClientRect().left);
     assert.ok(room >= 6, `the focus frame needs room on the left, has ${room}px`);
