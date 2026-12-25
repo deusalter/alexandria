@@ -757,6 +757,13 @@ function isHtmlCommentOnlyLine(line) {
   return /^\s*<!--[\s\S]*?-->\s*$/.test(line);
 }
 
+// Between two characters that are written without spaces, the end of a line is not one either. The quotation marks, dashes
+// and points that Chinese shares with other scripts count where a character stands on the other side. Korean has spaces.
+const EAST = '[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\u3000-\\u303f\\uff01-\\uff60\u30fb\u30fc]', EAST_LINE_END = new RegExp(`(?<=${EAST}[*_]{0,3}|${EAST}[”’…—]{1,4})\\n(?=[“‘…—]{0,2}${EAST})|(?<=${EAST})\\n(?=(?:[*_]{1,3}|[“‘…—]{1,2})${EAST})`, 'gu');
+const eastLines = (text) => (/\p{Script=Hangul}/u.test(text) ? text : text.replace(EAST_LINE_END, ''));
+// Emphasis that is still open goes on in the next line, when that line can close it.
+const isOpen = (lines) => (lines.join('\n').replace(/\\\*/g, '').match(/\*/g) || []).length % 2 === 1 || (lines.join('\n').match(/\*\*/g) || []).length % 2 === 1;
+
 function parseBlocksFromLines(lines, options) {
   const blocks = [];
   let i = 0;
@@ -875,6 +882,7 @@ function parseBlocksFromLines(lines, options) {
     while (i < lines.length) {
       const cur = lines[i];
       if (!cur.trim()) break;
+      if (paraLines.length > 0 && cur.startsWith('\u3000') && !(cur.includes('*') && isOpen(paraLines))) break; // set in by its own space, as a paragraph begins in Japanese and Chinese
       if (paraLines.length > 0 && /^={3,}\s*$/.test(cur)) {
         blocks.push({
           type: 'heading',
@@ -907,7 +915,7 @@ function parseBlocksFromLines(lines, options) {
     if (paraLines.length) {
       blocks.push({
         type: 'paragraph',
-        inlines: parseInlines(paraLines.join('\n').trim(), options),
+        inlines: parseInlines(eastLines(paraLines.join('\n').trim()), options),
       });
     }
   }
