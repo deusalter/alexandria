@@ -5,7 +5,6 @@ import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { month } from '../month.js';
 import { clause, dayOf, firstOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
@@ -144,7 +143,7 @@ export function mount(main, route, ctx) {
   // One that comes while this page is open, from another window or your other computer, is laid too, but not while you answer here.
   const come = () => { if (gone) return; if (page.querySelector('.mn-line:focus')) afterYou(700, come); else lay().catch(e => console.error(e)); };
   const heard = onFiles('morning', come, dayOf(now));
-  lay().then(() => (gone ? null : today(now, laid()))).then(made => {
+  Promise.all([lay().then(() => (gone ? null : today(now, laid()))), import('../month.js')]).then(([made, { month }]) => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
     let placed = () => {};
