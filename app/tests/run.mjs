@@ -58,7 +58,7 @@ const SECONDS = {
   'ui-pictures-wait': 110, 'ui-graph-pace-b': 110, 'ui-graph-hands-b': 105, 'ui-pictures-kept': 80, 'ui-reader-notes-e': 79, 'ui-reader-notes-d': 65,
   'ui-shelves-c': 61, 'ui-graph-hands-c': 60, 'ui-reader-notes-b': 60, 'ui-reader-notes-c': 60, 'ui-shelves-d': 60, 'ui-shelves-f': 57,
   'ui-reader-sentence-themes': 42, 'ui-shelves-e': 30,
-  'ui-graph-names': 255, 'ui-graph-pace': 80, 'ui-studio': 229, 'ui-pictures-asked': 190, 'ui-shelves-b': 75, 'ui-reader-page-b': 217, 'ui-reader-notes': 85,
+  'ui-graph-names': 255, 'ui-graph-pace': 80, 'ui-studio': 229, 'ui-pictures-asked': 100, 'ui-pictures-asked-b': 96, 'ui-pictures-asked-c': 30, 'ui-shelves-b': 75, 'ui-reader-page-b': 217, 'ui-reader-notes': 85,
   'ui-graph-hands': 78, 'ui-shelves': 79, 'ui-comes-back-b': 196, 'ui-live-changes': 196, 'ui-library': 171, 'ui-graph-hosted-b': 165,
   'ui-pictures-again': 125, 'ui-frame': 135, 'ui-research-follows': 120, 'ui-desk-near': 117, 'ui-reader-page-a': 116, 'ui-graph-place': 115,
   'ui-rearrange': 111, 'ui-morning': 109, 'ui-arrange': 108, 'ui-search': 107, 'ui-errands': 104, 'ui-first-run': 103, 'ui-waiting': 102,
