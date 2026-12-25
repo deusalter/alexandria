@@ -27,7 +27,7 @@ export function makeBack(room) {
   const page = (r, p) => { const text = (p.begins || '').replace(/^#+ .*\n+/, '').split(/\n{2,}/).slice(0, 5); return sheet(r, p.title, p.path, p.state === 'made', text.map((t) => h('span', { class: 'thr-p', html: md(read(t)) }))); };
   const note = (r, path, l) => sheet(r, l[0].where || base(path), path, true, l.map((c) => h('span', { class: 'thr-p is-' + c.state }, changed(c))));
   /** Each where it stands, what is otherwise then, and yours to put in or to take back alone. */
-  const further = (r) => [...Map.groupBy(beyond(r), (c) => c.beyond)].map(([how, l]) => h('div', { class: 'thr-further', role: 'group', 'aria-label': FURTHER[how] }, h('p', { class: 'thr-how' }, FURTHER[how]), l.map((c) => h('div', { class: 'thr-one is-' + c.state, 'data-id': c.id }, c.path ? note(r, c.path, [c]) : h('button', { type: 'button', class: 'thr-there', onclick: () => room.at(r, c) }, c.where), c.story || c.why ? h('p', null, c.story || c.why) : '',
+  const further = (r) => [...Map.groupBy(beyond(r), (c) => c.beyond)].map(([how, l]) => h('div', { class: 'thr-further', role: 'group', 'aria-label': FURTHER[how] }, h('p', { class: 'thr-how' }, FURTHER[how]), l.map((c) => h('div', { class: 'thr-one is-' + c.state, 'data-id': c.id }, c.path ? note(r, c.path, [c]) : h('button', { type: 'button', class: 'thr-where', onclick: () => room.at(r, c) }, c.where), c.story || c.why ? h('p', null, c.story || c.why) : '',
     h('div', { class: 'thr-acts' }, ...(c.state === 'waiting' ? [word('Put it in', () => room.act(r, 'take', ids([c]))), word('Leave it', () => room.act(r, 'leave', ids([c])))] : [word('Take this back', () => room.act(r, 'back', ids([c])))]))))));
   /** cur: the id of the change you are at. */
   return function body(r, cur) {
