@@ -11,7 +11,7 @@ import { apart, bare } from './bare.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
-import { copiesLeftAlone, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
+import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
@@ -842,9 +842,10 @@ const TOLD_OF = [
   ['people', /^manuscripts\/([^/]+)\/people\.json$/],
 ];
 // The same of what lies among your notes and is none: the news says where it lies there.
-const CANVAS_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base)$/i;
+/** What a note can show besides other notes: the page that shows it, or has a place for it, is told when it comes and changes. */
+const SHOWN_RE = /^memory\/notes\/.+\.(?:canvas|csv|tsv|base|pdf|png|jpe?g|gif|webp|avif|svg|bmp|mp3|wav|ogg|oga|opus|m4a|aac|flac|3gp|mp4|webm|ogv|mov|mkv)$/i;
 /** Whether no table holds it, and it is told of all the same. */
-const isUntabled = (rel) => Boolean(toldOf(rel)) || CANVAS_RE.test(rel);
+const isUntabled = (rel) => Boolean(toldOf(rel)) || SHOWN_RE.test(rel);
 /** `{ kind, id }` of such a file, or null. */
 function toldOf(rel) {
   for (const [kind, place] of TOLD_OF) {
@@ -855,14 +856,11 @@ function toldOf(rel) {
 }
 
 /** Whether a sync program may have given this name to a second version of a file, or to one that has not come yet. */
-function maybeSecond(rel) {
-  const base = path.posix.basename(rel);
-  return (
-    /^privacy\/exclusions.+\.json$/i.test(rel) ||
-    /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-    / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(base)
-  );
-}
+const maybeSecond = (rel) => surelySecond(rel) ||
+  / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)[-.\d]/i.test(path.posix.basename(rel));
+/** The names among them that no person gives. */
+const surelySecond = (rel) => /^privacy\/exclusions.+\.json$/i.test(rel) ||
+  /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(path.posix.basename(rel));
 
 function isIgnoredWatchPath(relPosix) {
   if (!relPosix) return true;
@@ -1516,7 +1514,7 @@ export class ArchiveIndex extends EventEmitter {
       upsertState: db.prepare('INSERT OR REPLACE INTO state_cache (id, data_json) VALUES (1, ?)'),
       getState: db.prepare('SELECT data_json FROM state_cache WHERE id = 1'),
 
-      getLinkedNoteByRel: db.prepare('SELECT id FROM linked_notes WHERE rel_path = ?'),
+      getLinkedNoteByRel: db.prepare('SELECT id, title, aliases_json FROM linked_notes WHERE rel_path = ?'),
       allLinkedNoteTargets: db.prepare('SELECT id, rel_path, file_name, ext, title, aliases_json FROM linked_notes'),
       deleteLinkedNoteByRel: db.prepare('DELETE FROM linked_notes WHERE rel_path = ?'),
       upsertLinkedNote: db.prepare(`
@@ -1525,6 +1523,7 @@ export class ArchiveIndex extends EventEmitter {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
       deleteNoteLinksBySrc: db.prepare('DELETE FROM note_links WHERE src_id = ?'),
+      noteLinksBySrc: db.prepare("SELECT kind, target_raw, target_id, status FROM note_links WHERE src_id = ? AND status != 'external'"),
       insertNoteLink: db.prepare(`
         INSERT INTO note_links (src_id, target_raw, target_id, heading, block_id, alias, kind, line, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -2444,8 +2443,11 @@ export class ArchiveIndex extends EventEmitter {
     return this.sync({ clientId: null });
   }
 
-  /** `wrote`: the files the request has written, so that those no table holds are told of as well. */
-  async finishMutation(dirtyPaths = null, { clientId = null, wrote = [] } = {}) {
+  /**
+   * `wrote`: the files the request has written, so that those no table holds are told of as well. `said`: it has said
+   * itself which file it changed (`notifyArchiveChanged`), so its scope is not looked through.
+   */
+  async finishMutation(dirtyPaths = null, { clientId = null, wrote = [], said = false } = {}) {
     const normalizedPaths = dirtyPaths && dirtyPaths.length > 0 ? dirtyPaths.map(toPosixRel) : null;
     if (normalizedPaths) {
       for (const key of normalizedPaths) {
@@ -2458,6 +2460,12 @@ export class ArchiveIndex extends EventEmitter {
     }
     const mine = this._recentMutations.findIndex(({ scopes }) => String(scopes) === String(normalizedPaths));
     if (mine !== -1) this._recentMutations.splice(mine, 1);
+
+    if (said) {
+      await this._syncQueue;
+      if (!this.closed && !this._hasPendingMutations() && (this._watchDirtyPaths.size > 0 || this._watchNeedsFullScan)) this._scheduleWatchSync();
+      return null;
+    }
 
     let result;
     let others = [];
@@ -2629,7 +2637,7 @@ export class ArchiveIndex extends EventEmitter {
       if (look) break;
       const rel = toPosixRel(rawRel);
       const lower = rel.toLowerCase();
-      look = maybeSecond(rel);
+      look = surelySecond(rel) || (maybeSecond(rel) && await this._isCopyHere(rel));
       if (!look && (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json' || lower === 'privacy/exclusions.json' || madeOf(rel))) {
         try {
           const abs = path.join(this.archiveDir, ...rel.split('/'));
@@ -2653,6 +2661,16 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  /** "Week 2.md" is a name you give as well: a copy, also one that has just gone, has its original beside it. */
+  async _isCopyHere(rel) {
+    const dir = path.posix.dirname(rel) === '.' ? '' : path.posix.dirname(rel);
+    const name = path.posix.basename(rel);
+    const dirAbs = path.join(this.archiveDir, dir);
+    const names = (await safeReadDir(dirAbs)).filter((e) => e.isFile()).map((e) => e.name);
+    if (!names.includes(name)) names.push(name);
+    return copyIn(dir, dirAbs, name, names).then(Boolean, () => true);
+  }
+
   async _doTargetedSync(dirtySet, t0, clientId = null) {
     const existingFiles = this._knownFiles();
 
@@ -2664,7 +2682,7 @@ export class ArchiveIndex extends EventEmitter {
     const touchedMemPaths = new Set();
     const touchedLinkedNoteRels = new Set();
     const touchedOthers = new Map();
-    const touchedCanvases = new Set();
+    const touchedShown = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
     let scanBooksMeta = false;
@@ -2744,8 +2762,8 @@ export class ArchiveIndex extends EventEmitter {
             const ext = path.posix.extname(rel).toLowerCase();
             if (LINKED_NOTE_EXTS.has(ext)) {
               touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
-            } else if (/^\.(?:canvas|csv|tsv|base)$/.test(ext)) {
-              touchedCanvases.add(rel);
+            } else if (SHOWN_RE.test(rel)) {
+              touchedShown.add(rel);
             } else {
               scanAllLinkedNotes = true;
             }
@@ -2769,10 +2787,10 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const changes = [...syncChanges];
-    // A canvas, a base or a list of values is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
+    // A canvas, a picture or another file that a note can show is in no table here, but one that is shown follows its file. Windows also tells of a file that was only
     // read: it is told of again only when it is another than the last time.
-    for (const rel of touchedCanvases) {
-      const { folder, news } = await this._newsOfCanvas(rel);
+    for (const rel of touchedShown) {
+      const { folder, news } = await this._newsOfShown(rel);
       if (folder) scanAllLinkedNotes = true;
       changes.push(...news);
     }
@@ -3062,8 +3080,8 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned, updated, removed, changes };
   }
 
-  /** What is new of a canvas, a base or a list of values; `folder` when it is one of that name. */
-  async _newsOfCanvas(rel) {
+  /** What is new of a file that a note can show; `folder` when it is one of that name. */
+  async _newsOfShown(rel) {
     const st = await safeStat(path.join(this.archiveDir, ...rel.split('/')));
     if (st?.isDirectory()) return { folder: true, news: [] };
     const now = st ? `${st.mtimeMs}:${st.size}` : null;
@@ -3076,7 +3094,7 @@ export class ArchiveIndex extends EventEmitter {
   /** What is new of those among these files that no table holds. */
   async _newsBeside(rels) {
     const news = await this._newsOf(rels.map((rel) => [rel, toldOf(rel)]).filter(([, other]) => other));
-    for (const rel of rels) if (CANVAS_RE.test(rel)) news.push(...(await this._newsOfCanvas(rel)).news);
+    for (const rel of rels) if (SHOWN_RE.test(rel)) news.push(...(await this._newsOfShown(rel)).news);
     return news;
   }
 
@@ -4920,6 +4938,7 @@ export class ArchiveIndex extends EventEmitter {
     let updated = 0;
     let removed = 0;
     let noteSetChanged = false;
+    let resolveLinks = !this._linksResolved; // a link that was not there, a note that is called otherwise now, or the first time
 
     if (toRemove.length > 0) {
       this._runTx(() => {
@@ -4950,8 +4969,11 @@ export class ArchiveIndex extends EventEmitter {
 
       this._runTx(() => {
         for (const { item, parsed } of parsedBatch) {
-          const existed = Boolean(this._stmts.getLinkedNoteByRel.get(item.rel));
+          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+          const existed = Boolean(old);
           if (!existed) noteSetChanged = true;
+          else if (old.title !== sqlStr(parsed.title) || old.aliases_json !== JSON.stringify(parsed.aliases)) resolveLinks = true;
+          const led = new Map(this._stmts.noteLinksBySrc.all(parsed.id).map((l) => [`${l.kind}\0${l.target_raw}`, l]));
 
           this._stmts.upsertLinkedNote.run(
             sqlStr(parsed.id),
@@ -4976,16 +4998,18 @@ export class ArchiveIndex extends EventEmitter {
 
           this._stmts.deleteNoteLinksBySrc.run(parsed.id);
           for (const lnk of parsed.rawLinks) {
+            const before = lnk.external ? null : led.get(`${sqlStr(lnk.kind)}\0${sqlStr(lnk.targetRaw)}`);
+            if (!lnk.external && !before) resolveLinks = true;
             this._stmts.insertNoteLink.run(
               sqlStr(parsed.id),
               sqlStr(lnk.targetRaw),
-              null,
+              before?.target_id ?? null,
               sqlNullableStr(lnk.heading),
               sqlNullableStr(lnk.blockId),
               sqlNullableStr(lnk.alias),
               sqlStr(lnk.kind),
               sqlInt(lnk.line, 1),
-              lnk.external ? 'external' : 'unresolved'
+              lnk.external ? 'external' : before?.status ?? 'unresolved'
             );
           }
 
@@ -5016,10 +5040,11 @@ export class ArchiveIndex extends EventEmitter {
       await yieldEventLoop();
     }
 
-    if (updated > 0 || noteSetChanged) {
+    if (resolveLinks || noteSetChanged) {
       this._runTx(() => {
         this._resolveAllNoteLinks();
       });
+      this._linksResolved = true;
     }
 
     return { scanned: statted.length, updated, removed, changes };

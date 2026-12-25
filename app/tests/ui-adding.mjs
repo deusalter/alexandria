@@ -164,6 +164,13 @@ try {
   await runner.check('what was still asked when the window closed is asked again', async () => {
     await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => (await queue()).some((x) => x.state === 'failed'), 'it did not fail'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`); await reads(/^1 not added$/, 'the line');
   });
+  await runner.check('it is not said once more on another page, each time the app is opened', async () => {
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings`); await page.waitForSelector('.page.settings');
+    // Something that comes now is told, and what was left before is not told with it.
+    await page.evaluate(() => { window.saw = []; new MutationObserver(() => window.saw.push(document.querySelector('#toast').innerText)).observe(document.querySelector('#toast'), { childList: true, characterData: true, subtree: true }); });
+    await page.waitForTimeout(900); ok(!(await page.evaluate(() => window.saw.join('|') + document.querySelector('#toast').innerText)), 'it is said again: ' + await page.locator('#toast').innerText());
+    await files.setInputFiles(path.join(dir, 'broken.epub')); await waitForCondition(async () => /^1 not added\.$/.test(await page.locator('#toast').innerText()), 'a new one is not told: ' + await page.locator('#toast').innerText(), 20000);
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 process.exit(runner.finish() ? 1 : 0);
