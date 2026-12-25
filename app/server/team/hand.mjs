@@ -24,7 +24,7 @@ export const formFor = (nonce) => [
 @@${nonce} why
 <the reason, in at most twenty words>
 @@${nonce} story
-<only when something in the story is otherwise after this change, an event, a fact, what somebody did or knows: what it is now, with the name of whom it concerns, in at most twenty words>
+<only when something in the story is otherwise after this change, an event, a fact, what somebody did or knows: first the name of whom or what it concerns and a colon, then what it is now, in at most twenty words>
 @@${nonce} propose <the reference of a chapter or note, for a change that goes further than the request; its words, instead, why and story follow in the same way. It is not put in: the writer sees it and decides>
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
@@ -171,4 +171,7 @@ export function layIn(text, list) {
   const beside = done.map(({ now, ...c }) => { const at = c.at + more; more += c.instead.length - c.words.length; const { before, after } = anchor(out, at, at + c.instead.length); return { ...c, to: at, ...((before !== c.before || after !== c.after) && { now: { before, after } }) }; }); return { text: out, done: beside, crossed };
 }
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
+const A_PASSAGE = 25;
+/** More than a sentence goes, and little or nothing comes in its place. */
+export const takesOut = (words, instead) => runs(words, instead).some((r) => { const gone = wordsIn(words.slice(r.from, r.to)); return gone - wordsIn(r.insert) >= A_PASSAGE && wordsIn(r.insert) * 3 < gone; });
 export function tooMuch(before, after) { const a = wordsIn(before), b = wordsIn(after); return (a > 0 && !b) || a - b > LARGE_DELETE_WORDS || (a > 40 && b < a / 2); }
