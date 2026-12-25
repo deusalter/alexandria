@@ -10,7 +10,7 @@ import { authenticateContext, createRunner, launchBrowser, startRealServer } fro
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-mordant-folder-')), errors = [], DAY = 864e5, NOW = new Date(2027, 5, 20, 12).getTime();
 const put = (file, text, ago) => { const at = path.join(dir, 'memory/notes', file), then = new Date(NOW - ago * DAY); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, text); fs.utimesSync(at, then, then); };
 const WORDS = 'The hedge was cut back too hard in the spring, and has only now begun to close again from the bottom up.';
-put('Garden/Hedges.md', WORDS, 0); put('Garden/Names.md', '', 1); put('Garden/Soil/Clay.md', WORDS, 3); put('Garden/Trees/Pear.md', 'Late.', 40); put('Garden/Soil/Compost.md', WORDS, 120); put('Garden/First plan of all, with a title that is far too long for one line.md', WORDS, 800);
+put('Garden/Hedges.md', WORDS, 0); put('Garden/Names.md', '', 1); put('Garden/Soil/Clay.md', WORDS, 3); put('Garden/Trees/Pear.md', 'Late.', 40); put('Garden/Soil/Compost.md', WORDS, 120); put('Garden/Of a September.md', WORDS, 635); put('Garden/First plan of all, with a title that is far too long for one line.md', WORDS, 800);
 for (let i = 0; i < 230; i++) put(`Many/Note ${i}.md`, WORDS, i);
 let srv = null, browser = null, context = null;
 const open = async (hash, theme = 'mordant', size = null, now = NOW) => { const p = await context.newPage(); await p.clock.setFixedTime(now); p.setDefaultTimeout(20000); if (size) await p.setViewportSize(size); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector('a.fp-row'); return p; };
@@ -22,7 +22,7 @@ try {
 
   await runner.check('every note has its leaf, one without words a bud, and the longer ago it was written on the less colour it has', async () => {
     const p = await open('#human-memory/f/Garden'); await p.waitForSelector('.m-foot', { state: 'attached' }); const all = await rows(p), of = (name) => all.find((r) => r.name.startsWith(name));
-    equal(all.length, 6, 'notes'); ok(all.every((r) => r.stem === 2 && r.leaf !== r.bud), 'a stem and a leaf or a bud: ' + JSON.stringify(all)); equal(all.filter((r) => r.bud).map((r) => r.name), ['Names'], 'in bud');
+    equal(all.length, 7, 'notes'); ok(all.every((r) => r.stem === 2 && r.leaf !== r.bud), 'a stem and a leaf or a bud: ' + JSON.stringify(all)); equal(all.filter((r) => r.bud).map((r) => r.name), ['Names'], 'in bud');
     const much = ['Hedges', 'Clay', 'Pear', 'Compost', 'First plan'].map((name) => of(name).much); ok(much[0] === 1 && much[1] === 1 && much[2] < 1 && much[3] < much[2] && much[4] < much[3] && much[4] > 0, 'colour by age: ' + much);
     equal(of('Clay').dye, of('Compost').dye, 'one folder, one dye'); equal(new Set(['Hedges', 'Clay', 'Pear'].map((name) => of(name).dye)).size, 3, 'three folders, three dyes'); equal(of('First plan').dye, of('Hedges').dye, 'the folder itself'); await p.close();
     // Of an earlier year the list says the month and no day: then the middle of that month is meant.
