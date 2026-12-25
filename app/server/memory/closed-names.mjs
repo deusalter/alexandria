@@ -96,15 +96,17 @@ const LINKED = /(?:\b|(?<=\\n))class[ \t]+((?:(?!\\n)[^\n;]){1,300}?)[ \t]+inter
 const FRONT = /(?<=^|["\n>\uFEFF]|\\n)---[ \t]*(?:\r?\n|(?:\\r)?\\n)(?=(?:\s|\\[rn])*(?:#|[^\s:"\\][^\n:"\\]{0,60}:(?:\s|\\|$)))[\s\S]*?(?=(?:\n|\\n)---|$)/g;
 /** Where a value ends in any case: with its line, or with the quotation. In JSON both are written with a \. */
 const VALUE_END = /\n|"|(?<=(?<!\\)(?:\\\\)*)\\[nrt"]/g;
-/** A line that is a property, or one of its list: what stands in it, up to its end. */
-const PROPERTY = /((?:(?:^|[\n\uFEFF]|\\n)[ \t>]*|"[ \t]*)(?:-[ \t]+|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
+/** A line that is a property, or one of its list, or a property in a list: what stands in it, up to its end. */
+const PROPERTY = /((?:(?:^|[\n\uFEFF]|\\n)[ \t>]*|"[ \t]*)(?:-[ \t]+(?:[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+)?|[^\s:"'\\#>[\]-][^\n:"\\[\]]{0,60}:[ \t]+))(\[[^\]\n]{1,600}\]?|\\"(?:(?!\\n|\\")[^\n"]){1,600}\\"|"[^"\n]{1,600}"|(?:[^\n"\\]|\\(?![n"])){1,600})(?=[ \t]*(?:\\n|\r?\n|"|$))/g;
 
-/** A field of Dataview, on a line of its own or in brackets within one: "cover:: Diary/tide.png", [up:: Diary/March.md]. */
+/** A field of Dataview, on a line of its own or in brackets within one: "cover:: Diary/tide.png", [up:: Diary/March.md]. What it
+    says may stand in quotation marks, and so may each of a list. */
 const FIELD = new RegExp([
-  String.raw`((?:"[ \t]*|(?:^|[\n\uFEFF]|\\n)[ \t>]*)(?:(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t]+)*KEY)((?:[^\n"\\]|\\(?![n"])){1,600})`,
-  String.raw`(\[KEY)([^\n"\\[\]]{1,600})(?=\])`,
-  String.raw`(\(KEY)((?:[^\n"\\()]|\([^\n"\\()]{0,600}\)){1,600})(?=\))`,
-].join('|').replaceAll('KEY', String.raw`[^\s:"\\()[\]#>][^\n:"\\()[\]]{0,60}::[ \t]*`), 'g');
+  String.raw`((?:"[ \t]*|(?:^|[\n\uFEFF]|\\n)[ \t>]*)(?:(?:[-*+]|\d{1,9}[.)]|\[[^\]\n]\])[ \t]+)*KEY)((?:QUOTED|[^\n"\\]|\\(?![n"])){1,600})`,
+  String.raw`(\[KEY)((?:QUOTED|[^\n"\\[\]]){1,600})(?=\])`,
+  String.raw`(\(KEY)((?:QUOTED|[^\n"\\()]|\([^\n"\\()]{0,600}\)){1,600})(?=\))`,
+].join('|').replaceAll('KEY', String.raw`[^\s:"\\()[\]#>][^\n:"\\()[\]]{0,60}::[ \t]*`)
+  .replaceAll('QUOTED', String.raw`(?<=(?:::|,)[ \t]{0,20})(?:"[^"\n\\]{1,600}"|\\"(?:(?!\\["n])[^"\n]){1,600}\\")(?=[ \t]{0,20}(?:[,\])"\r\n]|\\n|$))`), 'g');
 
 /** Without %20 and its like. A lone % is part of the name. */
 const decoded = (t) => t.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
@@ -384,6 +386,11 @@ function longNames(names) {
 /** Whether `target`, written in `folder`, names something closed. `names` is what `closedNames` answered. */
 export const namesClosed = (names, target, folder = null) => Boolean(closedTarget(names, target, folder));
 
+/** Whether words, as the label of a group on a canvas, are called as a closed file is, with its ending or its whole path. Words
+    with a / between them are words, and a link in them is hidden for itself. */
+export const calledAsFile = (names, words, folder = null) => !words.includes('[')
+  && (/\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,10}\s*$/i.test(words) ? namesClosed(names, words, folder) : /[\\/]/.test(words) && names.is(targetName(words)));
+
 /** The words that closed and open names begin with, and how long a name may be as it is written. */
 const known = new WeakMap();
 const TWO = /^([^\p{L}\p{N}]*[\p{L}\p{N}]+)[^\p{L}\p{N}]+[\p{L}\p{N}]+/u;
@@ -501,12 +508,26 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       if (link) return void (starts.lastIndex = i + link[0].length);
       if (stop < i) { VALUE_END.lastIndex = i; stop = VALUE_END.exec(all)?.index ?? all.length; }
       const was = all[i - 1], before = all.slice(Math.max(done, i - 80), i), mark = /['`]$/.exec(before)?.[0];
+      const up = paths && folder !== null && !/[^\s"'`[(,]/.test(was || '') && /^(?:\.[\\/]{1,4}){0,4}\.\.[\\/]{1,4}[^\s"'`\\/]/.test(all.slice(i, i + 32));
       let end = stop;
-      if (paths && folder !== null && all.startsWith('..', i) && !/[^\s"'`[(,]/.test(was || '')) {
-        const to = valueEnd(i, end), up = upFrom(folder, plain(i, to));
-        if (names.shut(up)) return void ((out += all.slice(done, i) + '…'), (done = to), said?.add(fold(up)), (starts.lastIndex = to));
+      if (mark) for (let k = i; k < Math.min(stop, i + (up ? 600 : longest)); k += 1) {
+        if (all[k] !== mark || all[k - 1] === '\\') continue;
+        if (mark === "'" && all[k + 1] === mark) k += 1; // twice, it stands for itself
+        else if (!letter(all[k + 1])) { end = k; break; }
       }
-      if (mark) for (let k = i; k < Math.min(stop, i + longest); k += 1) if (all[k] === mark && all[k - 1] !== '\\' && !letter(all[k + 1])) { end = k; break; }
+      /** What stands there as it is read: within ' ' a ' is written twice. */
+      const plain = (from, to) => (mark === "'" ? unmarked(from, to).replaceAll("''", "'") : unmarked(from, to));
+      if (up) {
+        let to = valueEnd(i, end), rel = upFrom(folder, plain(i, to));
+        // A , ends it, unless there is a page with one in its name.
+        for (let k = to, n = 0; all[k] === ',' && n < 4; n += 1) {
+          k = all.indexOf(',', k + 1);
+          if (k < 0 || k > end) k = end;
+          const more = upFrom(folder, plain(i, k).trimEnd());
+          if (names.page(more || '') || names.page(`${more}.md`)) { to = k; rel = more; }
+        }
+        if (names.shut(rel)) return void ((out += all.slice(done, i) + '…'), (done = to), said?.add(fold(rel)), (starts.lastIndex = to));
+      }
       const word = /^[^\p{L}\p{N}]*[\p{L}\p{N}]+/u.exec(fold(all.slice(i, i + 80)))?.[0];
       const known = word && first.has(word), goesOn = cut && end - i <= longest && /^(?:$|"\s*(?:[,}\]]|$))/.test(all.slice(end, end + 20));
       if (!known && !goesOn) return;
@@ -521,7 +542,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
         else if (names.inside(t)) lies = true;
       }
       // In a closed folder the rest of the path is told by nothing but the end of the value.
-      if (lies && !(found && !found.shut)) found = { to: valueEnd(i, end), shut: true };
+      if (lies && !(found && !found.shut)) found = { to: Math.max(valueEnd(i, end), found?.to || 0), shut: true };
       if (goesOn && !found?.shut) {
         const t = asPath(plain(i, end));
         if (t.length >= 3 && names.some((name) => name.startsWith(t))) found = { to: end, shut: true };
@@ -542,7 +563,7 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
       if (found.to >= all.length) starts.lastIndex = all.length;
     }
     /** What stands there, without the \ before a sign. */
-    function plain(i, j) { return all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''); }
+    function unmarked(i, j) { return all.slice(i, j).replace(/\\+(?=[^\p{L}\p{N}\s\\])/gu, ''); }
     function valueEnd(i, end) {
       let deep = 0;
       const quoted = /["'`]/.test(all[i - 1] || '');
@@ -576,7 +597,17 @@ function hideIn(text, names, { within = false, beside = '', said = null, whole =
     })
     .replace(FIELD, (raw, ...found) => {
       const [key, value] = found.slice(0, 6).filter((part) => part !== undefined);
-      return key + value.replace(/[^,]+/g, (one) => { const sent = sweep(one, { paths: true }); return /^[\s…"'\\]*$/.test(sent) ? sent : one; });
+      if (sweep(value, { paths: true }) === value) return raw;
+      // One path or a list of them, and a path may have a comma in it. One within a sentence is a word of yours.
+      const parts = value.split(','), sent = [];
+      for (let i = 0, n; i < parts.length; i += n) {
+        for (n = Math.min(4, parts.length - i); ; n -= 1) {
+          const one = parts.slice(i, i + n).join(','), hidden = sweep(one, { paths: true });
+          if (/^[\s…"'\\]*$/.test(hidden)) { sent.push(hidden); break; }
+          if (n === 1) { sent.push(one); break; }
+        }
+      }
+      return key + sent.join(',');
     });
   for (const definition of beside ? beside.matchAll(DEFINITION) : []) defined(definition);
   // First the addresses, which may hold a [[link]] themselves.
@@ -746,8 +777,9 @@ export async function closedNames(archiveDir) {
 
 const MAY_NAME = /(?:inFolder|hasLink|link|file|image|pages?)\(|file\.\w|FROM\s|(?:`{3}|~~~)[ \t]*(?:base|dataview|query|tasks|mermaid)\b|(?:[^\s:]:[: \t]|(?:^|\n|\\n|")[ \t]*-[ \t])[^\n]{0,300}(?:\/|\.[a-z][a-z0-9]{1,9}\b)|\[|\]|\.md\b|obsidian:|file:\/|\b(?:href|src|data|poster|cite|action)\s*=|%[0-9a-f]{2}|&[\w-]+=/i;
 
-/** Whether a text that may be cut short could name a page at all. */
-export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text);
+/** Whether a text that may be cut short could name a page at all: in one that is long enough to be cut, also in a property, a
+    field or a list, which may break off before the end of a name. */
+export const mayName = (text) => MAY_NAME.test(text) || /<[a-z][^<>]*$/i.test(text) || (text.length > 120 && /[^\s:]:[: \t]|(?:^|\s)-[ \t]/.test(text));
 
 /**
  * JSON with each text in it hidden for itself, since in the whole of it nothing says where one ends; also a canvas that

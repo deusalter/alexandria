@@ -19,7 +19,7 @@ const check = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`
 const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-rare-names-'));
 await ensureArchiveLayout(dir);
 const page = async (rel, text) => { const at = path.join(dir, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(at), { recursive: true }); await fsp.writeFile(at, text); };
-for (const file of ['Shut/Zinnia sums (old).xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt']) await page(file, 'x');
+for (const file of ['Shut/Zinnia sums (old).xlsx', 'Shut/Teasel, 2025.xlsx', 'Open/Teasel, Alice.xlsx', 'Open/Zinnia list.xlsx', 'Open/Zinnia.txt', 'Shut/Bramble.sql.gz', 'Shut/Thistle.csv.bak', 'Shut/Thistle.v2.docx', 'Shut/Prof.Lee.zip', 'Open/Periwinkle.txt']) await page(file, 'x');
 await page('Shut/Seen/Harbour.md', 'You let this folder be read.'); await page('Open/Harbour.md', 'Open.'); for (const file of ['Shut/Sorrel.md', 'Shut/Sorrel leaf.md']) await page(file, 'You let this one be read.');
 
 /** Pages by way: what stands in each, and what an agent gets of it. */
@@ -39,26 +39,35 @@ const ways = {
     [`Kept <a href="../${file}">about Foxglove</a>.`, 'Kept <a href="…">…</a>.'],
     [`Kept [about Foxglove].\n\n[about Foxglove]: ../${file} 'Foxglove'`, 'Kept […].\n\n[…]: …'],
     [`---\ncover: ../${file}\n---\nKept.`, '---\ncover: …\n---\nKept.'],
+    [`---\ncover: '../${file}'\nall: ['../${file}', '../../Open/Harbour.md']\n---\nKept.`, `---\ncover: '…'\nall: ['…', '../../Open/Harbour.md']\n---\nKept.`],
+    [`Kept.\ncover:: '../${file}'\n> up: "../${file}"\nall:: "../${file}", ./../${file}`, `Kept.\ncover:: '…'\n> up: "…"\nall:: "…", …`],
   ]),
-  fields: ['../Shut/Bramble.sql.gz', 'Shut/Zinnia sums (old).xlsx', 'Zinnia list.xlsx'].flatMap((at) => [
+  fields: ['../Shut/Bramble.sql.gz', 'Shut/Zinnia sums (old).xlsx', 'Zinnia list.xlsx', 'Shut/Teasel, 2025.xlsx', 'Teasel, Alice.xlsx'].flatMap((at) => [
+    [`Kept.\ncover:: "${at}"\n[cover:: "${at}"] and (cover:: "${at}")\nall:: "${at}", "Open/Harbour.md", "${at}"`, 'Kept.\ncover:: "…"\n[cover:: "…"] and (cover:: "…")\nall:: "…", "Open/Harbour.md", "…"'],
+    [`Kept.\ncover:: '${at}'\n> up: "${at}"\n\n- up: ${at}\n- ${at}`, `Kept.\ncover:: '…'\n> up: "…"\n\n- up: …\n- …`],
     [`Kept.\ncover:: ${at}\n> **seen**:: ${at}\n> up: ${at}`, 'Kept.\ncover:: …\n> **seen**:: …\n> up: …'],
     [`- [ ] Kept [cover:: ${at}] and (seen::${at}) today\n1. all:: ${at}, Open/Harbour.md`, '- [ ] Kept [cover:: …] and (seen::…) today\n1. all:: …, Open/Harbour.md'],
   ]),
 };
+/** Where a list of pages shows how each begins, it breaks off within the name. */
+const begun = 'a '.repeat(60), cut = ['cover:: Zinnia list.xlsx', '(cover:: Zinnia list.xlsx)', '> cover: Zinnia list.xlsx', '- up: "Zinnia list.xlsx"', 'cover:: "Zinnia list.xlsx"'];
 /** What is open, or only looks like it, stays as it is. */
 const open = {
-  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'See <a href="Harbour.md">ours</a> cover: Zinnia.txt', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.'],
-  'Shut/Seen': ['Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
+  Open: ['Kept [the harbour](../Shut/Seen/Harbour.md) and [ours](Harbour.md).', `Kept.\n\n[a]: Harbour.md 'the harbour (old)'`, '[ME]: Zinnia list and more (old)', 'He said "[ME]: Zinnia.txt" loudly.', 'She wrote [ME]: Zinnia "and" left.', 'Kept [[Prof]] and [about v2](Harbour.md).', 'See <a href="Harbour.md">ours</a> cover: Zinnia.txt', 'up:: Open/Harbour.md\nsaid:: he kept Zinnia.txt there\nstd::vector [mood:: calm, and (still)] (site:: https://example.org/Shut/x.png)', '["Zinnia", he said], and "[ME]: Zinnia" too.', 'said:: "he kept Zinnia.txt", and more, or less\n[mood:: "calm, and still"]\nup:: "Open/Harbour.md", Harbour.md', `Home/Shut/Play, and ${begun}: a - b`],
+  'Shut/Seen': [`---\ncover: '../Sorrel.md'\nall: ['../Sorrel.md', '../../Open/Harbour.md']\nsays: 'It''s ../ up'\n---\nBody text.`, `Kept.\ncover:: '../Sorrel.md'\n> up: '../Sorrel.md'\nall:: "../Sorrel.md", "../Sorrel leaf.md"`,'Kept [[Sorrel]] and [[Sorrel leaf|the leaf]].', 'Kept [Foxglove](Foxglove.xlsx), [out](../../Open/Foxglove.xlsx) and [far](../../../Foxglove.xlsx).', '---\nup: ../../Open/Foxglove.png\n---\nKept .. and ../ too.'],
 };
 const pages = { space: [], endings: [], unwritten: [], fields: [] };
 for (const [way, all] of Object.entries(ways)) for (const [i, [text, sent]] of all.entries()) { const rel = `${way === 'unwritten' ? 'Shut/Seen' : 'Open'}/${way}-${i}.md`; await page(rel, text); pages[way].push([rel, sent]); }
 const stays = [];
 for (const [folder, all] of Object.entries(open)) for (const [i, text] of all.entries()) { const rel = `${folder}/stays-${i}.md`; await page(rel, text); stays.push([rel, text]); }
+for (const [i, text] of cut.entries()) await page(`Open/cut-${i}.md`, `${begun}\n${text}\n\nMore text.`);
+const labels = [['My thoughts on [[../Shut/Bramble.sql.gz|the old backup]]', 'My thoughts on [[…|the old backup]]'], ['Notes on [Harbour](../../Open/Harbour.md) and [Bramble](../../Shut/Bramble.sql.gz)', 'Notes on [Harbour](../../Open/Harbour.md) and […](…)'], ['Home/Shut/Play', 'Home/Shut/Play'], ['Shut/Zinnia sums (old)', '…'], ['../Foxglove.xlsx', '…'], ['v1.25', 'v1.25']];
+await page('Shut/Seen/labels.canvas', JSON.stringify({ nodes: labels.map(([label], i) => ({ id: `g${i}`, type: 'group', label, ...(i ? {} : { background: '../Foxglove.png' }) })), edges: [] }));
 await page('Shut/Seen/board.canvas', JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'Kept [about Foxglove](../Foxglove.xlsx)' }, { id: 'b', type: 'link', url: '../Foxglove.xlsx' }, { id: 'c', type: 'group', label: 'Shut/Zinnia sums (old).xlsx' }, { id: 'd', type: 'group', label: 'Sorrel and Zinnia' }], edges: [] }));
 await page('Open/broken.canvas', `{"nodes":[{"id":"a","type":"text","text":${JSON.stringify('Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt')}}],"edges":[`);
 
 await setExclusion(dir, 'note-folder:Shut', true); for (const ref of ['note-folder:Shut/Seen', 'note:Shut/Sorrel.md', 'note:Shut/Sorrel leaf.md']) await setAllowance(dir, ref, true);
-for (const file of ['Zinnia list.xlsx', 'Zinnia.txt', 'Periwinkle.txt']) await setExclusion(dir, `note:Open/${file}`, true);
+for (const file of ['Zinnia list.xlsx', 'Zinnia.txt', 'Periwinkle.txt', 'Teasel, Alice.xlsx']) await setExclusion(dir, `note:Open/${file}`, true);
 
 const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
 const call = async (name, args) => (await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result.content[0].text;
@@ -97,6 +106,14 @@ try {
   await check('a field of Dataview, a property in a quotation, and the label of a group on a canvas', async () => {
     assert.deepEqual(await wrongIn(pages.fields), []);
     assert.deepEqual(JSON.parse(await read('Shut/Seen/board.canvas')).nodes.slice(2).map((node) => node.label), ['…', 'Sorrel and Zinnia']);
+    const { nodes } = JSON.parse(await read('Shut/Seen/labels.canvas'));
+    assert.deepEqual([nodes.map((node) => node.label), nodes[0].background], [labels.map(([, sent]) => sent), undefined]);
+    for (const word of ['teasel', 'alice', '2025']) await sameAsNowhere(word);
+  });
+  await check('how a page begins, in a list of them, where that breaks off within the name', async () => {
+    const some = (await call('list_notes', { folder: 'Open' })).split('\n').filter((line) => line.includes(begun.trim()) && !line.includes('Home/'));
+    assert.equal(some.length, cut.length);
+    assert.deepEqual(some.filter((line) => /zinnia/i.test(line) || !line.includes('…')), []);
   });
   await check('all else stays as you wrote it', async () => {
     assert.deepEqual(await wrongIn(stays), []);
