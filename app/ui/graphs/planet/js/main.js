@@ -1267,7 +1267,7 @@ function labelSet() {
     const ag = agentOf(x.agent);
     out.push({ id: 'ik' + k, kind: 'aname', sub: 'ink', x: d, rn, html: [esc(x.title), ag.sig], agent: ag.key, pri: 1.95e6, alpha: 1 });
   }
-  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'record' ? 0 : 0.3; }
+  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'summit' ? 0.7 : it.kind === 'pass' ? 0.3 : 0; }   // what recedes can still be read, or is not there
   for (const g of S.ports || []) out.push({ id: 'port' + g.c, kind: 'port', sx: g.x, sy: g.y, html: [esc(W.massifs[g.c].name), fmt(g.n)], pri: 8e6 + g.n, alpha: 1, side: g.x > S.vr - 30 ? 'r' : g.x < S.vl + 30 ? 'l' : g.y < S.vt + 30 ? 't' : 'b' });
   return out;
 }
