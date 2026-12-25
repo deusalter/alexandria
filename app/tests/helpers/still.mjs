@@ -55,7 +55,7 @@ function look() {
       const P = w.__still;
       if (P) { all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...[...P.armed.values()].map((t) => ({ ...t, age: Math.round(w.performance.now() - t.since) }))); all.log.push(...P.log.slice(-40)); }
       for (const a of w.document.getAnimations()) {
-        if (a.playState !== 'running') continue;
+        if (a.playState !== 'running' || (a.timeline && !(a.timeline instanceof w.DocumentTimeline))) continue; // what a hand moves by scrolling stands still by itself
         const el = a.effect?.target;
         all.moving.push(`${a.animationName || a.transitionProperty || 'animation'} on ${el?.id ? '#' + el.id : el?.getAttribute?.('class') ? '.' + el.getAttribute('class').trim().split(/\s+/)[0] : el?.localName}`);
       }
