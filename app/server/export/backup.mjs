@@ -1308,7 +1308,9 @@ async function streamZipEntry(
       collectedChunks.push(Buffer.from(chunk));
     }
     if (outFh) {
-      await writeFullBuffer(outFh, chunk);
+      await writeFullBuffer(outFh, chunk).catch((err) => {
+        throw err?.code === 'ENOSPC' || err?.code === 'EDQUOT' ? httpError(507, 'The disk is full: there is no room to unpack the backup.') : err;
+      });
     }
   }
 
@@ -2580,7 +2582,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
       }
       return result;
     }));
-    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base)).catch(() => {});
+    await import('../check/index.mjs').then(({ keepWritten }) => keepWritten(base, { anew: true })).catch(() => {});
     return done;
   } finally {
     await source.close();
