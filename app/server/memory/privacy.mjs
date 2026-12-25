@@ -324,8 +324,9 @@ export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkI
     if (annInfo.workId) push(annInfo.workId);
   }
 
-  // Manuscript chapter -> manuscript
+  // Paragraph of a manuscript (`ms-…/01:5`) -> chapter -> manuscript
   if (cleanRef.startsWith('ms-') && cleanRef.includes('/')) {
+    push(cleanRef.split(':')[0]);
     push(cleanRef.slice(0, cleanRef.indexOf('/')));
   }
   if (typeof meta?.manuscriptId === 'string' && meta.manuscriptId.trim()) {
