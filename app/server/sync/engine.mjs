@@ -16,6 +16,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { computeLineDiff } from '../line-diff.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
 import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -23,7 +24,6 @@ import {
   canonicalPathKey,
   checkPortableFilename,
   classifyArchiveFile,
-  computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
   isSyncTempFile,

@@ -15,6 +15,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { computeLineDiff } from '../line-diff.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
@@ -506,71 +507,6 @@ export function classifyHistoryPath(relPath, sampleText = null) {
     return { domain: 'state', title: 'Saved places & settings', openRoute: null };
   }
   return { domain: 'other', title: rel, openRoute: null };
-}
-
-export function computeLineDiff(currentText, otherText, { maxLcsLines = 400 } = {}) {
-  const a = String(currentText ?? '').replace(/\r\n/g, '\n').split('\n');
-  const b = String(otherText ?? '').replace(/\r\n/g, '\n').split('\n');
-  if (a.length === b.length && a.every((l, i) => l === b[i])) {
-    return a.map((text) => ({ type: 'same', text }));
-  }
-
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) {
-    endA--;
-    endB--;
-  }
-
-  const out = [];
-  for (let i = 0; i < start; i++) out.push({ type: 'same', text: a[i] });
-  const midA = a.slice(start, endA + 1);
-  const midB = b.slice(start, endB + 1);
-
-  if (midA.length === 0) {
-    for (const text of midB) out.push({ type: 'added', text });
-  } else if (midB.length === 0) {
-    for (const text of midA) out.push({ type: 'removed', text });
-  } else if (midA.length <= maxLcsLines && midB.length <= maxLcsLines) {
-    const m = midA.length;
-    const n = midB.length;
-    const dp = new Uint32Array((m + 1) * (n + 1));
-    const stride = n + 1;
-    for (let i = m - 1; i >= 0; i--) {
-      for (let j = n - 1; j >= 0; j--) {
-        if (midA[i] === midB[j]) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-        } else {
-          const down = dp[(i + 1) * stride + j];
-          const right = dp[i * stride + (j + 1)];
-          dp[i * stride + j] = down >= right ? down : right;
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < m && j < n) {
-      if (midA[i] === midB[j]) {
-        out.push({ type: 'same', text: midA[i] });
-        i++;
-        j++;
-      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-        out.push({ type: 'removed', text: midA[i++] });
-      } else {
-        out.push({ type: 'added', text: midB[j++] });
-      }
-    }
-    while (i < m) out.push({ type: 'removed', text: midA[i++] });
-    while (j < n) out.push({ type: 'added', text: midB[j++] });
-  } else {
-    for (const text of midA) out.push({ type: 'removed', text });
-    for (const text of midB) out.push({ type: 'added', text });
-  }
-
-  for (let i = endA + 1; i < a.length; i++) out.push({ type: 'same', text: a[i] });
-  return out;
 }
 
 function historyDaysDir(archiveDir) {
