@@ -459,7 +459,6 @@ kit.registerTheme({
     reader: 'Leaf',
     studio: 'Bench',
     'human-memory': 'Core',
-    'agent-memory': 'Dark field',
     discovery: 'Lieferung',
     graph: 'Haul',
   },

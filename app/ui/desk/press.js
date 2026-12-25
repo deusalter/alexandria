@@ -3,6 +3,9 @@
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 
+/** "et al." stays in one piece at the end of a line, also where a style sets it apart. As CSV it is plain text, and stands as the file has it. */
+export const tied = (runs) => { const all = runs.map((r) => r.text ?? '').join('').replaceAll(' et al.', '\u00a0et\u00a0al.'); let at = 0; return runs.map((r) => ({ ...r, text: all.slice(at, at += (r.text ?? '').length) })); };
+
 const size = [['6x9', '6 × 9 in'], ['5.5x8.5', '5½ × 8½ in'], ['5x8', '5 × 8 in'], ['trade-uk', '129 × 198 mm'], ['royal', '156 × 234 mm'], ['a5', 'A5']];
 const faces = ['EB Garamond', 'Libertinus Serif', 'Libre Caslon Text', 'Source Serif 4', 'Literata', 'Newsreader', 'Crimson Pro'].map((f) => [f, f.replace(/ (Text|4)$/, '')]);
 // Three choices for each at most. The first of each list is what you get.
@@ -116,11 +119,13 @@ export function makePress(o) {
     } catch (e) { say.textContent = ctl.signal.aborted ? 'Stopped.' : 'It could not be saved. ' + e.message; } finally { clearTimeout(long); making = null; if (!dead) { save.disabled = false; stop.hidden = true; root.classList.remove('making'); if (document.activeElement === document.body) save.focus(); } }
   }
   // What the table says, as it will be in the file: Word sets it as scholar/table.mjs does, a CSV has only its words.
+  const one = (t) => tied([{ text: String(t ?? '') }])[0].text;
   function laid(data, waiting, bare) {
-    const set = (runs) => runs.map((r) => (r.italic ? h('em', null, r.text) : r.text)), works = data.bibliography || [];
+    const plain = (r, q) => (data.cells[`${r.rowKey}::${q.questionId}`]?.entries || []).filter((e) => waiting || e.status !== 'proposed').map((e) => h('p', null, [e.quote ? `“${e.quote}”` : '', e.label || '', ((x) => x && `(${x})`)([e.shortCitation || r.shortCitation, ...(e.tags || [])].filter(Boolean).join('; '))].filter(Boolean).join(' ')));
+    const set = (runs) => tied(runs).map((r) => (r.italic ? h('em', null, r.text) : r.text)), works = data.bibliography || [];
     const said = (r, q) => (data.cells[`${r.rowKey}::${q.questionId}`]?.entries || []).filter((e) => waiting || e.status !== 'proposed').map((e) => h('p', null, e.quote ? `“${e.quote}” ` : null, e.label ? h('span', null, e.label + ' ') : null,
-      h('cite', null, e.shortCitationRuns?.length ? set(e.shortCitationRuns) : e.shortCitation || r.shortCitation, e.tags?.length ? h('i', null, `[${e.tags.join(' · ')}]`) : null)));
-    return h('div', { class: 'press-sheet' + (bare ? ' bare' : ''), tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, bare ? null : h('h2', null, data.project?.title || ms.title), h('table', null, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Source'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, h('th', { scope: 'row' }, h('span', null, r.title), h('small', null, [r.author, r.year].filter(Boolean).join(', '))), data.columns.map((q) => h('td', null, said(r, q))))))), bare || !works.length ? null : [h('h3', null, 'Bibliography'), works.map((w) => h('p', { class: 'press-work' }, w.runs?.length ? set(w.runs) : w.text))]);
+      h('cite', null, e.shortCitationRuns?.length ? set(e.shortCitationRuns) : one(e.shortCitation || r.shortCitation), e.tags?.length ? h('i', null, `[${e.tags.join(' · ')}]`) : null)));
+    return h('div', { class: 'press-sheet' + (bare ? ' bare' : ''), tabindex: '0', role: 'group', 'aria-label': 'Reading table' }, bare ? null : h('h2', null, data.project?.title || ms.title), h('table', null, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Source'), data.columns.map((q) => h('th', { scope: 'col' }, q.title)))), h('tbody', null, data.rows.map((r) => h('tr', null, bare ? h('th', { scope: 'row' }, [r.title, r.author, r.year].filter(Boolean).join(' — ')) : h('th', { scope: 'row' }, h('span', null, r.title), h('small', null, one([r.author, r.year].filter(Boolean).join(', ')))), data.columns.map((q) => h('td', null, (bare ? plain : said)(r, q))))))), bare || !works.length ? null : [h('h3', null, 'Bibliography'), works.map((w) => h('p', { class: 'press-work' }, w.runs?.length ? set(w.runs) : w.text))]);
   }
   const known = Promise.resolve(o.table).then((t) => { o.table = t; if (!t || dead) return; const f = tableForm(Object.values(t.data.cells).some((c) => c.entries.some((e) => e.status === 'proposed'))); forms = [...FORMATS, f]; kinds.append(kindOf(f)); if (o.first === 'table') kept.format = 'table'; }, () => { o.table = null; });
   if (o.first === 'table' || kept.format === 'table') known.then(() => { if (!dead) { draw(); load(); } }); else { draw(); load(); known.then(() => { if (!dead) draw(); }); }
