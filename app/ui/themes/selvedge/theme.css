@@ -990,8 +990,8 @@ html[data-theme=selvedge] .your-verdict {
 /* ── Graph place ─────────────────────────────────────────────────────────── */
 
 /* Blackletter is for names set large: what you wrote, and names as small as text, are in your own face. */
-html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big, .rt-q, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
-html[data-theme=selvedge] :is(.rt-book, .rt-add, .gd-names button[data-kind=work], .mn-day) { font-family: var(--f-text); }
+html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big, .rt-corner h1, .rt-q, .ev-new, .ev-row.ev-q) { font-family: var(--f-you); }
+html[data-theme=selvedge] :is(.rt-book, .rt-add, .gd-names button[data-kind=work]:not([data-by=human]), .mn-day) { font-family: var(--f-text); }
 html[data-theme=selvedge] .desk-days { --f-display: var(--f-you); } /* the months around the book of your days: its own drawing asks for the face by this name */
 /* Nor is it for capitals alone, which cannot be told apart in it: a name printed so stands in the book's face. */
 html[data-theme=selvedge] :is(.book .text-title, .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b, .gc-head h2, .gc-name, .wait-name)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
