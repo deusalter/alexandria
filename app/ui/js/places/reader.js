@@ -8,8 +8,9 @@ import { h, lead } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
-import { agentGloss, answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture, said } from '../page.js';
 import { announce, emptyState, toast } from '../pieces.js';
+import { readOn } from '../read.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
@@ -23,12 +24,14 @@ let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no read
 
 // What agents said about this chapter: the answers you asked for here.
 /** A note you took: one that was proposed, or a claim from an errand or from two agents, signed by who made it. Where the other one disputes it, that
-    stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. */
+    stands beside the name, so that it is seen when the margin is folded too, and the objection hangs from it. An
+    objection you took says whom it is against, and what it was said of hangs from it. */
 function takenNote(x) {
-  const { lead: text, rest } = lead(x.text, 34);
-  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(x.disputed.agent) + ' disagrees' : '', text, fullText: rest ? x.text : null,
+  const { lead: text, rest } = lead(x.text, 34), other = x.disputed || x.against;
+  const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text, fullText: rest ? x.text : null,
     foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
-  if (x.disputed) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': x.disputed.agent }, h('b', { class: 'mk-name' }, agentName(x.disputed.agent)), ' ', x.disputed.note)); // in its own colour and letters, hanging from the claim
+  el.says = said(el.says, other?.agent, other?.note);
+  if (other) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': other.agent }, h('b', { class: 'mk-name' }, agentName(other.agent)), ' ', other.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;
   return { id: 'taken/' + x.id, agent: x.agent, target: x.target, el };
 }
@@ -102,6 +105,7 @@ const context = shell => ({
   selectionActions: (info) => [readerCopyCitationAction({ api, store, A }), evidence.action(info)],
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
+  readOn,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
   empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', choose))),
@@ -144,10 +148,13 @@ function pageOf(it, id) {
   if (P) P.lay ||= () => flow.settle(P);
   return P;
 }
+// Back to where you were in the chapter that is open: a passage of it you looked at in between is left again.
+// The Reader says where you were: the page itself has just been taken off and put back, and stands at its top. An opening has no paragraph (null); an address you left before you had rested there says nothing of it, and only the passage is left.
+const returns = (r, to) => { const st = to.state; return !!to.restored && r.flow.active?.id === to.arg && ((r.visiting && !(st && 'visit' in st)) || (!!st && 'block' in st && r.at?.block !== st.block)); };
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };

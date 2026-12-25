@@ -10,7 +10,7 @@ import { state } from './state.js';
 import { store } from './store.js';
 import { hearServer } from './stream.js';
 
-const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
+const KINDS = ['.epub', '.mobi', '.azw3', '.azw', '.prc', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml', '.csv', '.sqlite', '.lua', '.json', '.mrexpt', '.calibre_highlights', '.calibre_annotation_collection'];
 const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
 /** In a folder of yours, much that ends in .json or .lua is another program's own: only what holds highlights is taken (as in server/import/readers.mjs). */
 const HIGHLIGHTS = /"(?:export_userid|calibre_highlights|calibre_annotation_collection|TextQuoteSelector)"|"entries"\s*:\s*\[\s*\{(?:[^{}"]|"(?:[^"\\]|\\.)*")*?"(?:drawer|chapter|page)"\s*:/;
@@ -58,7 +58,7 @@ const queue = new Map();  // id → { id, filename, state, same, error }, as the
 const over = new Set();   // ids of those that are on the shelf, or were let go: nothing more is heard of them
 const heard = new Set();  // ids of all that were ever heard of
 let sending = [], onWay = null; // [{ file, into }] not yet with the server, and the one going there
-let added = [], stopped = false, events = null, closing = 0, fresh = 0;
+let added = [], stops = 0, events = null, closing = 0, fresh = 0, spoken = Promise.resolve(), drawing = Promise.resolve();
 const noHighlights = () => ({ files: 0, placed: 0, waiting: 0, duplicates: 0, names: 0, named: 0, noted: 0, removed: 0, works: new Set() });
 let hlSummary = noHighlights();
 let hlDirty = false;
@@ -68,6 +68,7 @@ const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
+let told = new Set();     // those you were told of, or found here when the app was opened: the line above the shelf has them, and nobody says it again
 const tell = () => { if (line) line(); };
 const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
 /** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
@@ -106,17 +107,19 @@ function hear(item) {
 }
 const letGo = id => { over.add(id); queue.delete(id); tell(); settle(); };
 /** What the server answers to one that was sent. It can come after the queue has told of it, and of its end when you
-    pressed Stop: then it says nothing new. One that comes only now is let go too. */
-function sent(item) {
+    pressed Stop: then it says nothing new. One that comes only now is let go too, whatever you have added since.
+    before: how often Stop had been pressed when it was sent. */
+function sent(item, before) {
   if (!heard.has(item.id)) hear(item);
-  if (stopped) api('POST', '/api/import/' + item.id, { action: 'cancel' }).catch(e => { if (e.status === 404) letGo(item.id); });
+  listen(); // an answer that takes long finds nobody listening
+  if (stops > before) api('POST', '/api/import/' + item.id, { action: 'cancel' }).catch(e => { if (e.status === 404) letGo(item.id); });
 }
 /** The queue tells us how it goes on for as long as something is in it. */
 function listen() {
   if (events) return;
   events = new AbortController();
   hearServer('/api/import/events', events, (kind, said) => {
-    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const [id, x] of queue) if (!there.has(id) && !x.file) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
+    if (kind === 'snapshot') { const there = new Set(said.items.map(x => x.id)); for (const id of queue.keys()) if (!there.has(id) && !id.startsWith('unsent-')) queue.delete(id); said.items.forEach(hear); hearAway(said.away); settle(); }
     else if (kind === 'item') hear(said.item);
     else if (kind === 'away') hearAway(said.away);
     else if (kind === 'removed') letGo(said.id);
@@ -127,10 +130,9 @@ function soon() { if (!fresh) fresh = setTimeout(show, added.length > 1 ? 2500 :
 let shown = 0, newly = true; // newly: the next that comes is taken in hand, the first of what you just added
 async function show() {
   clearTimeout(fresh); fresh = 0;
-  if (shown === added.length && !hlDirty) return;
+  if (shown === added.length && !hlDirty) return drawing; // what is being drawn may not be done
   const first = newly && added[shown]; if (first) newly = false; shown = added.length; hlDirty = false;
-  try { await refresh(); } catch (e) { toast(e.message); return; }
-  await bring(first);
+  return (drawing = Promise.all([drawing, refresh().then(() => bring(first), e => toast(e.message))]));
 }
 /** Draws the shelf with what has come. first: the book that is taken in hand, if one is. */
 export async function bring(first) {
@@ -141,7 +143,7 @@ export async function bring(first) {
   while (menuOpen() || pressing('#main')) await new Promise(done => (menuOpen() ? afterYou(150, done) : setTimeout(done, 150)));
   if (document.querySelector('#main .page') !== page) return;
   // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
-  if (document.activeElement?.classList.contains('adding-url-in')) return;
+  if (document.querySelector('.adding-url-in:is(:focus, :not(:placeholder-shown))')) return;
   if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
   // What you were on is drawn again too: stay on the same word; from a page that gives way to the shelf, go to the book that came.
   const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = leaves && from === 'waiting' ? '.lib-hand .primary' : ['.shelf', '.lib-import', '.lib-from', '.lib-do > .word', '.lib-hand .primary', '.lib-hand .word', '.lib-lead .menu-word:first-of-type button', '.lib-lead .menu-word:last-of-type button'].find(x => on?.matches(x));
@@ -179,11 +181,14 @@ function settle() {
     if (waiting()) return;
     if (events) { events.abort(); events = null; }
     // This batch is taken before the shelf is waited for: what you add meanwhile is counted in the next one.
-    const there = !!line, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    const before = spoken, drawn = show(), n = added.length, heard = hlSummary, marks = again;
+    let said; spoken = new Promise(done => (said = done));
     added = []; shown = 0; again = { moved: 0, waiting: 0, works: [] };
     hlSummary = noHighlights();
-    await drawn;
-    const elsewhere = !there && !line, left = asked().length;
+    await Promise.all([before, drawn]); // one batch is spoken of after the other, however long its shelf takes
+    said();
+    const elsewhere = !line, rest = asked(), left = rest.filter(x => !told.has(x.id)).length; // you may have left before the books were drawn
+    told = new Set(rest.map(x => x.id));
     const hlNote = highlightsLine(heard), wait = heard.waiting || marks.waiting;
     const msg = [(elsewhere && n) ? `${count(n, 'book')} added.` : '', hlNote, marksLine(marks), (elsewhere && left) ? `${left} not added.` : ''].filter(Boolean).join(' ');
     if (msg) toast(msg, wait ? 9000 : 6000, wait && state.route.arg !== 'waiting' ? { label: 'See them', run: () => go('#library/waiting') } : marks.moved ? { label: 'Step back', run: () => marksGo(marks.works, 'back') } : null);
@@ -196,10 +201,10 @@ async function send() {
   if (onWay) return;
   listen();
   while ((onWay = sending.shift() || null)) {
-    const { file, into } = onWay;
+    const { file, into } = onWay, before = stops;
     try {
       const { item } = await api('POST', `/api/import/queue?name=${encodeURIComponent(file.name)}${into ? '&in=' + encodeURIComponent(into) : ''}`, file, { raw: true, headers: { 'Content-Type': 'application/octet-stream' } });
-      sent(item);
+      sent(item, before);
     } catch (e) { queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: file.name, state: 'failed', error: e.message, file, into }); }
     tell();
   }
@@ -210,7 +215,7 @@ let fails = 0;
 export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
-  stopped = false; sending.push(...files); tell(); send();
+  sending.push(...files); tell(); send();
   const said = files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…';
   if (line) announce(said); else toast(said);   // the line above the shelf shows it, and says nothing by itself
 }
@@ -219,19 +224,20 @@ export async function addUrl(rawUrl) {
   if (!url) return;
   if (!/^(?:[a-z][a-z0-9+-]*:|[a-z][a-z0-9+.-]*:\/\/)/i.test(url) && !/\s/.test(url) && /\./.test(url)) url = 'https://' + url;
   if (!waiting()) newly = true;
-  stopped = false;
+  const before = stops;
   listen();
   try {
     const { item } = await api('POST', '/api/import/url', { url });
-    if (item) sent(item);
+    if (item) sent(item, before);
   } catch (e) {
     queue.set('unsent-' + ++fails, { id: 'unsent-' + fails, filename: url, state: 'failed', error: e.message, url });
     tell();
     settle();
   }
 }
-function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stops += 1; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
+  told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
   if (item.url) { queue.delete(item.id); if (action === 'retry') addUrl(item.url); tell(); return; }
   try {
@@ -245,29 +251,43 @@ async function act(item, action) {
   }
 }
 /** What was left when the window closed goes on, or is still asked. */
-export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
+export async function goOnAdding() { try { const { items, away: gone } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); told = new Set(asked().map(x => x.id)); hearAway(gone); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
 
 // ---------- choosing files ----------
 const asks = (folder, kinds = KINDS) => {
   const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: kinds.join(',') }),
-    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(withoutSavedPageFrames(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden))).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
+    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromPicked(files) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
+/* A folder with Obsidian's settings in it (.obsidian, which holds JSON) is a vault, not a folder of books: taken in here its
+   notes would stand on the shelf, the private ones too. It comes through Move in, where you say what goes where and what
+   agents may read. */
+const moveVault = () => { go('#human-memory/movein'); toast('That is an Obsidian vault. It moves in here.', 9000); };
+function fromPicked(files) {
+  const path = f => f.webkitRelativePath.split('/'), vaults = new Set();
+  for (const f of files) { const at = path(f).indexOf('.obsidian'); if (at > 0 && f.name.endsWith('.json')) vaults.add(path(f).slice(0, at).join('/') + '/'); }
+  if ([...vaults].some(v => v.split('/').length === 2)) return moveVault();
+  const mine = files.filter(f => !path(f).slice(1).some(hidden) && ![...vaults].some(v => f.webkitRelativePath.startsWith(v)));
+  fromFolder(withoutSavedPageFrames(mine).map(file => ({ file, into: path(file)[0] })), vaults.size > 0);
+}
 const one = asks(false), many = asks(true);
 export const chooseFiles = () => one.click();
 
-/** Where books and highlights come from, besides files: a word with a menu. "A web page" stands after the others: onUrl(word) opens its line. */
+let ask = null; // one for each kind of file a reader gives out
+const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
+/** Where books and highlights come from, besides files. */
+export const SOURCES = [
+  { label: 'A folder', act: () => many.click() },
+  { label: 'An Obsidian vault', act: () => go('#human-memory/movein') },
+  { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) }, null,
+  marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'),
+];
+/** A word with a menu of them. "A web page" stands after the others: onUrl(word) opens its line. */
 export function addFrom(onUrl) {
-  let ask = null; // one for each kind of file a reader gives out
-  const marks = (label, ...kinds) => ({ label, act: () => { ask?.remove(); (ask = asks(false, kinds)).click(); } });
   const word = h('button', { type: 'button', class: 'word lib-from', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, 'Add from');
-  const open = () => openMenu(word, [
-    { label: 'A folder', act: () => many.click() },
-    { label: 'A Calibre library', act: () => import('./places/calibre.js').then(m => m.begin()).catch(e => toast(e.message)) },
-    ...(state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), null,
-    marks('Kindle highlights', '.txt', '.html', '.htm'), marks('Kobo highlights', '.sqlite'), marks('Readwise highlights', '.csv'), null,
-    { label: 'A web page', act: () => onUrl(word) },
-  ], { label: 'Add from' });
+  // Where the shelf is before you, the ten that come with Alexandria stand among them.
+  const ten = () => (state.route?.surface === 'library' && state.route.arg !== 'classics' ? [{ label: 'Ten classics', act: () => go('#library/classics') }] : []), gap = SOURCES.indexOf(null);
+  const open = () => openMenu(word, [...SOURCES.slice(0, gap), ...ten(), ...SOURCES.slice(gap), null, { label: 'A web page', act: () => onUrl(word) }], { label: 'Add from' });
   word.addEventListener('click', open);
   word.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return word;
@@ -288,6 +308,7 @@ export function urlLine(onToggle) {
   const input = h('input', {
     type: 'url',
     class: 'adding-url-in',
+    'data-unsent': '',
     'aria-label': 'Web page address',
     placeholder: 'https://',
     autocomplete: 'off',
@@ -333,24 +354,30 @@ export function urlLine(onToggle) {
   });
   return { el, open: openLine, close };
 }
-async function fromFolder(all) {
+async function fromFolder(all, leftVault) {
   const good = [];
   for (const x of all) if (await belongs(x)) good.push(x);
   good.sort((a, b) => order(a) - order(b));
-  if (good.length) add(good); else toast('There is nothing to read in that folder.');
+  if (good.length) add(good);
+  if (leftVault) toast('An Obsidian vault in that folder was left for Move in.', 9000, { label: 'Move in', run: () => go('#human-memory/movein') });
+  else if (!good.length) toast('There is nothing to read in that folder.');
 }
 /** Everything in a drop, folders opened. */
 async function dropped(items) {
   const out = [], files = [];
+  let vault = false, leftVault = false;
+  const inside = async (entry) => { const reader = entry.createReader(), kids = []; for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part); return kids; };
   const walk = async (entry, into, insideSavedAssets = false) => {
     if (entry.isFile) {
       if (insideSavedAssets && isHtmlName(entry.name)) return;
       out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into });
       return;
     }
-    const reader = entry.createReader();
-    const kids = [];
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) kids.push(...part);
+    const kids = await inside(entry), settings = kids.find(x => x.isDirectory && x.name === '.obsidian');
+    if (settings && (await inside(settings)).some(x => x.name.endsWith('.json'))) { // as in fromPicked
+      if (entries.includes(entry)) vault = true; else leftVault = true;
+      return;
+    }
     const htmlStems = new Set();
     for (const x of kids) {
       if (!x.isFile || hidden(x.name)) continue;
@@ -370,7 +397,7 @@ async function dropped(items) {
     if (m) topHtmlStems.add(m[1].toLowerCase());
   }
   for (const e of entries) await walk(e, e.isDirectory ? e.name : '', e.isDirectory && isSavedAssetsDir(e.name, topHtmlStems));
-  return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory) };
+  return { all: [...out, ...files.map(file => ({ file }))], folder: entries.some(e => e.isDirectory), vault, leftVault };
 }
 /** Dropping files or folders anywhere on the place adds them. */
 export function takeDrops(page) {
@@ -382,7 +409,7 @@ export function takeDrops(page) {
   page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
   page.addEventListener('drop', files(async e => {
     depth = 0; over(false);
-    try { const { all, folder } = await dropped(e.dataTransfer.items); if (folder) fromFolder(all); else add(all); } catch { toast('Those files could not be read.'); }
+    try { const { all, folder, vault, leftVault } = await dropped(e.dataTransfer.items); if (vault) moveVault(); else if (folder) fromFolder(all, leftVault); else add(all); } catch { toast('Those files could not be read.'); }
   }));
 }
 
