@@ -21,6 +21,7 @@ import { parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
+import { formerPaths } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
@@ -173,7 +174,8 @@ export async function loadArchiveExclusionMap(archiveDir) {
   const rules = await getExclusions(archiveDir);
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters };
+  const former = await formerPaths(archiveDir);
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former };
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -987,6 +989,10 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
       if (alike) return alike;
     }
   }
+
+  // A private note by a name it had before.
+  const formerly = chain[0]?.startsWith('note:') ? chain[0].slice('note:'.length).split('#')[0].toLowerCase() : '';
+  if (formerly && archiveMap?.former?.has(formerly)) return { ref: chain[0], kind: 'linked-note', label: '', former: true };
 
   // Fail closed: if any work is excluded, and a text/block ref (`t-...`) exists that did not map
   // to any known non-excluded work in the archive, do not silently leak it.

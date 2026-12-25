@@ -1,6 +1,7 @@
 // Keeps private notes private when another program gives them, or their folder, another name. A file says nothing of
 // its old name, but it still holds the same words: so what every note held that is private by a rule for itself or
-// for a folder is remembered. This is a cache in `.alexandria/`; without it a rule only knows the name it was given.
+// for a folder is remembered, and what it was called before: open pages may still link to that name. This is a cache in
+// `.alexandria/`; without it a rule only knows the name it was given.
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -50,13 +51,34 @@ export async function notesNow(archiveDir) {
 }
 
 /**
- * As of the last time, or null: `{ files, open, seen, folders }`. `files` are the private notes and `open` those of
+ * As of the last time, or null: `{ files, open, seen, folders, was }`. `files` are the private notes and `open` those of
  * them that you opened since, each `{ path: { size, time, hash } }`; `seen` and `folders` are the paths of all.
+ * `was` are the paths private notes had, `{ path: [the next ones, none when it was deleted] }`.
  */
 async function readPrints(archiveDir) {
   const raw = await readJsonIfExists(safeResolve(archiveDir, ...CACHE), null).catch(() => null);
   const is = (x) => x && typeof x === 'object';
-  return is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders) ? raw : null;
+  return is(raw) && is(raw.files) && is(raw.open) && Array.isArray(raw.seen) && Array.isArray(raw.folders) ? { ...raw, was: is(raw.was) ? raw.was : {} } : null;
+}
+
+/** What came of the note that was at `rel`: the paths where it is now, or the last ones it had. */
+function cameOf(was, rel, here, seen = new Set()) {
+  if (seen.has(rel)) return [];
+  seen.add(rel);
+  const next = here.has(rel) || !Object.hasOwn(was, rel) ? [] : was[rel];
+  return next.length ? next.flatMap((to) => cameOf(was, to, here, seen)) : [rel];
+}
+
+/** The names private notes had, `[{ was, now: [paths] }]`: as long as what came of them is private. `last`: those they had when last seen. */
+export async function formerNames(archiveDir) {
+  const { was = {}, seen = [], files = {} } = (await readPrints(archiveDir)) || {};
+  const here = new Set(seen);
+  return { former: Object.keys(was).map((rel) => ({ was: rel, now: cameOf(was, rel, here) })), last: Object.keys(files) };
+}
+
+/** Of what was written down about a note before, a turn or what an agent remembers: the paths that mean a private one. */
+export async function formerPaths(archiveDir) {
+  return new Set((await formerNames(archiveDir)).former.map((x) => low(x.was)));
 }
 
 /** What a note holds. One that has the size and the time it had is not read again. */
@@ -181,7 +203,9 @@ export async function movedInApp(archiveDir, from, to, isFolder) {
     const now = (rel) => (rel === from ? to : isFolder && rel.startsWith(`${from}/`) ? to + rel.slice(from.length) : null);
     const without = (list) => Object.fromEntries(Object.entries(list).filter(([rel]) => !now(rel)));
     const also = (list) => [...new Set([...list, ...list.map(now).filter(Boolean)])];
-    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), { files: without(prints.files), open: without(prints.open), seen: also(prints.seen), folders: also(prints.folders) });
+    const was = { ...prints.was };
+    for (const rel of Object.keys(prints.files)) if (now(rel)) was[rel] = [now(rel)];
+    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), { files: without(prints.files), open: without(prints.open), seen: also(prints.seen), folders: also(prints.folders), was });
   }).catch(() => {});
 }
 
@@ -252,13 +276,14 @@ export async function learnNoteRules(archiveDir) {
     let next = rules;
     let found = new Set();
     let opened = new Set();
+    let come = [];
     const unread = new Set();
     if (prints) {
       const seen = new Set(prints.seen);
       const access = agentAccess(rules);
       // One can also have been laid over a note that was there already.
       const sizes = new Set(Object.entries(prints.files).filter(([rel]) => !here.has(rel)).map(([, print]) => print.size));
-      const come = await each(all.names, async (rel) => {
+      come = (await each(all.names, async (rel) => {
         const isNew = !seen.has(rel);
         if (!isNew) {
           if (!sizes.size || prints.open[rel] || !access(rel).allowed) return null;
@@ -268,8 +293,8 @@ export async function learnNoteRules(archiveDir) {
         const print = await printOf(archiveDir, rel);
         if (!print) unread.add(rel);
         return print && { rel, print, isNew };
-      });
-      ({ next, found, opened } = followed(rules, come.filter(Boolean), all, prints));
+      })).filter(Boolean);
+      ({ next, found, opened } = followed(rules, come, all, prints));
     }
     next = withoutHidden(next);
     if (next !== asWritten) {
@@ -295,8 +320,14 @@ export async function learnNoteRules(archiveDir) {
       const print = await printOf(archiveDir, rel, known[rel]) || known[rel];
       if (print) (shut ? files : open)[rel] = print;
     });
+    const before = { ...prints?.was };
+    const newWith = groupsOf(come.filter((c) => c.isNew || c.print.size >= SHORT), (c) => c.print.hash);
+    for (const [rel, print] of Object.entries(prints?.files || {})) {
+      if (!here.has(rel)) before[rel] = newWith.get(print.hash)?.map((c) => c.rel) || before[rel] || [];
+    }
+    const was = Object.fromEntries(Object.entries(before).filter(([rel]) => !here.has(rel) && cameOf(before, rel, here).some(byName)));
     // One that could not be read counts as new the next time.
-    const now = { files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders };
+    const now = { files, open, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was };
     if (JSON.stringify(now) !== JSON.stringify(prints)) await atomicWriteJson(cache, now);
     return !unread.size;
   });
