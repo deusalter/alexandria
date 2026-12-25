@@ -7,13 +7,14 @@ import { apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
 import { isSmall, spelled, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
+import { safePath } from './safe-names.mjs';
 import { farFrom, nameWords } from './near.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -682,8 +683,8 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     folder,
     name,
     stem,
-    stem_lower: stem.toLowerCase(),
-    name_lower: name.toLowerCase(),
+    stem_lower: asKey(stem),
+    name_lower: asKey(name),
     ext,
     kind,
     title: stem || name,
@@ -782,11 +783,11 @@ function lookupOf(rows) {
       _blocksJson: r.blocks_json,
     };
     byPath.set(r.path, info);
-    byPathLower.set(r.path.toLowerCase(), r.path);
+    byPathLower.set(asKey(r.path), r.path);
 
     if (r.kind === 'markdown') {
       const noExt = r.ext ? r.path.slice(0, -r.ext.length) : r.path;
-      byPathNoExtLower.set(noExt.toLowerCase(), r.path);
+      byPathNoExtLower.set(asKey(noExt), r.path);
 
       if (!byStemLower.has(r.stem_lower)) byStemLower.set(r.stem_lower, []);
       byStemLower.get(r.stem_lower).push(r.path);
@@ -795,7 +796,7 @@ function lookupOf(rows) {
         try {
           const aliases = r.aliases || JSON.parse(r.aliases_json);
           for (const a of aliases) {
-            const al = String(a).trim().toLowerCase();
+            const al = asKey(String(a).trim());
             if (!al) continue;
             if (!byAliasLower.has(al)) byAliasLower.set(al, []);
             byAliasLower.get(al).push(r.path);
@@ -833,6 +834,9 @@ function lookupOf(rows) {
     },
   };
 }
+
+/** One spelling for a name: a Mac may keep an é in two parts, and a link has it in one. */
+const asKey = (name) => name.normalize('NFC').toLowerCase();
 
 function commonPrefixDepth(folderA, folderB) {
   if (!folderA && !folderB) return 1;
@@ -911,7 +915,15 @@ function verifySubpath(lookup, resolvedPath, heading, blockId) {
 /**
  * Resolve a raw Obsidian wiki-link or local Markdown link target against the lookup table.
  */
-export function resolveLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
+export function resolveLinkTarget(lookup, link, sourcePath) {
+  const found = findLinkTarget(lookup, link, sourcePath);
+  if (found.status !== 'unresolved' || !link.target) return found;
+  // [[What is time?]]: no file here can be called that, and the note of that name is called What is time.
+  const target = safePath(link.target.replace(/\\/g, '/').trim());
+  return target === link.target ? found : findLinkTarget(lookup, { ...link, target }, sourcePath);
+}
+
+function findLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
   if (external) {
     return { resolvedPath: null, status: 'external', matchedBy: null, candidates: [] };
   }
@@ -934,8 +946,8 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
     const joined = path.posix.normalize(srcFolder ? `${srcFolder}/${clean}` : clean);
     if (!joined.startsWith('..')) {
       const exact = lookup.byPath.get(joined)?.path
-        || lookup.byPathLower.get(joined.toLowerCase())
-        || lookup.byPathNoExtLower.get(joined.toLowerCase());
+        || lookup.byPathLower.get(asKey(joined))
+        || lookup.byPathNoExtLower.get(asKey(joined));
       if (exact) {
         const check = verifySubpath(lookup, exact, heading, blockId);
         return { resolvedPath: exact, status: check.status, matchedBy: 'relative', candidates: [exact] };
@@ -945,7 +957,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   }
 
   const noLead = clean.replace(/^\/+/, '');
-  const lower = noLead.toLowerCase();
+  const lower = asKey(noLead);
 
   // 3. Exact or case-insensitive path from notes root
   const directPath =
@@ -960,7 +972,7 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   // 4. Relative to source note's folder (for Markdown links like `[x](sub/Note.md)` without `./`)
   if (srcFolder) {
     const relJoined = `${srcFolder}/${noLead}`;
-    const relLower = relJoined.toLowerCase();
+    const relLower = asKey(relJoined);
     const relPath =
       lookup.byPath.get(relJoined)?.path ||
       lookup.byPathLower.get(relLower) ||
@@ -1017,7 +1029,7 @@ function extractTargetLeafLower(targetRaw) {
   const clean = String(targetRaw || '').replace(/\\/g, '/').trim();
   if (!clean) return '';
   const lastSlash = clean.lastIndexOf('/');
-  const leaf = (lastSlash === -1 ? clean : clean.slice(lastSlash + 1)).toLowerCase();
+  const leaf = asKey(safePath(lastSlash === -1 ? clean : clean.slice(lastSlash + 1)));
   return leaf.replace(/\.(?:md|markdown)$/i, '');
 }
 
@@ -1036,7 +1048,7 @@ function collectLeafKeysForRow(row, targetSet) {
         try { return JSON.parse(row.aliases_json); } catch { return []; }
       })();
   for (const a of aliases) {
-    const al = String(a || '').trim().toLowerCase();
+    const al = asKey(String(a || '').trim());
     if (!al) continue;
     targetSet.add(al);
     const leaf = extractTargetLeafLower(al);
@@ -1579,15 +1591,15 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
   if (prevRow) {
     const oldPath = rec.path;
     lookup.byPath.delete(oldPath);
-    lookup.byPathLower.delete(oldPath.toLowerCase());
+    lookup.byPathLower.delete(asKey(oldPath));
     if (prevRow.kind === 'markdown') {
       const oldNoExt = prevRow.ext ? oldPath.slice(0, -prevRow.ext.length) : oldPath;
-      lookup.byPathNoExtLower.delete(oldNoExt.toLowerCase());
+      lookup.byPathNoExtLower.delete(asKey(oldNoExt));
       removeFromLookupMap(lookup.byStemLower, prevRow.stem_lower, oldPath);
       if (prevRow.aliases_json && prevRow.aliases_json !== '[]') {
         try {
           for (const a of JSON.parse(prevRow.aliases_json)) {
-            const al = String(a || '').trim().toLowerCase();
+            const al = asKey(String(a || '').trim());
             if (al) removeFromLookupMap(lookup.byAliasLower, al, oldPath);
           }
         } catch {}
@@ -1608,13 +1620,13 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
     _blocksJson: null,
   };
   lookup.byPath.set(rec.path, info);
-  lookup.byPathLower.set(rec.path.toLowerCase(), rec.path);
+  lookup.byPathLower.set(asKey(rec.path), rec.path);
   if (rec.kind === 'markdown') {
     const noExt = rec.ext ? rec.path.slice(0, -rec.ext.length) : rec.path;
-    lookup.byPathNoExtLower.set(noExt.toLowerCase(), rec.path);
+    lookup.byPathNoExtLower.set(asKey(noExt), rec.path);
     addToLookupMap(lookup.byStemLower, rec.stem_lower, rec.path);
     for (const a of rec.aliases || []) {
-      const al = String(a || '').trim().toLowerCase();
+      const al = asKey(String(a || '').trim());
       if (al) addToLookupMap(lookup.byAliasLower, al, rec.path);
     }
   }
