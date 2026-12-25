@@ -22,9 +22,9 @@ export function wanted(format, chosen, kind) {
   if (out.fontSizePt) out.fontSizePt = +(TEXT[out.trimSize || '6x9'] + (out.fontSizePt === 'small' ? -0.8 : 1.2)).toFixed(1);
   return out;
 }
-/** Which chapters have a leaf, a knot, a note on the line: each, while they stand clear of each other; else those that begin a part, and as many of the rest as have room. */
+/** Which chapters have a leaf, a knot, a note on the line: each, while they stand clear of each other; else those that begin a part, which are larger, and as many of the rest as have room. */
 export function leaved(starts, gap) {
-  const kept = []; for (const parts of [true, false]) starts.forEach((s, i) => { if (!!s.part === parts && kept.every((k) => Math.abs(starts[k].f - s.f) >= gap)) kept.push(i); });
+  const kept = []; for (const parts of [true, false]) starts.forEach((s, i) => { if (!!s.part === parts && kept.every((k) => Math.abs(starts[k].f - s.f) >= gap * (starts[k].part && !parts ? 1.3 : 1))) kept.push(i); });
   return kept.sort((a, b) => a - b);
 }
 const nameIn = (r) => { const d = r.headers.get('content-disposition') || '', m = /filename\*=UTF-8''([^;]+)/.exec(d) || /filename="([^"]+)"/.exec(d); return m ? decodeURIComponent(m[1]) : 'export'; };
@@ -90,14 +90,14 @@ export function makePress(o) {
   // Back from the page. While others are on their way, those open whole too, and so do these when you go back to them.
   function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get(ms.id + ' ' + id); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
   const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
-  const part = (page) => (page - 1) / Math.max(1, info.count - 1), scale = () => parseFloat(getComputedStyle(track).getPropertyValue('--ax-scale')) || 1; let wide = 0;
+  const part = (page) => (page - 1) / Math.max(1, info.count - 1), scale = () => parseFloat(getComputedStyle(track).getPropertyValue('--ax-scale')) || 1, begun = (s) => s.files?.some((f) => o.parts?.has(f)); let wide = 0;
   // A chapter's colour begins a little before it does, so that what stands there is all its own, and not before the middle of a short one.
-  const begins = (i) => { const f = part(info.starts[i].page), room = i ? (f - part(info.starts[i - 1].page)) / 2 : 1; return f - Math.min(24 * scale() / (wide || 800), room); };
+  const begins = (i) => { const f = part(info.starts[i].page), room = i ? (f - part(info.starts[i - 1].page)) / 2 : 1; return f - Math.min((begun(info.starts[i]) ? 38 : 27) * scale() / (wide || 800), room); };
   const sized = new ResizeObserver(() => { if (info && track.clientWidth && track.clientWidth !== wide) { ruler(); tell(); } }); sized.observe(track);
   function ruler() {
     marks.replaceChildren(...info.starts.map((s) => h('i', { class: 'press-tick', style: { left: part(s.page) * 100 + '%' }, title: s.title }))); // the line has a leaf, a knot, a note where each chapter begins
-    wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ f: part(s.page), part: s.files?.some((f) => o.parts?.has(f)) }));
-    const at = leaved(starts, 46 * px).flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
+    wide = track.clientWidth; const px = scale() / (wide || 800), starts = info.starts.map((s) => ({ f: part(s.page), part: begun(s) }));
+    const at = leaved(starts, 58 * px).flatMap((i) => (starts[i].part ? [-9, -5, -2, 2, 5, 9] : [-2.5, 2.5]).map((x) => starts[i].f + x * px)); for (const el of [own, lit]) o.line(el, ms.title, { at, size: 3.2 });
     o.mark?.(here, track.clientHeight + 6 * scale()); track.setAttribute('aria-valuemax', String(info.count));
   }
   function tell() {

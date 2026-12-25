@@ -10,7 +10,7 @@ export function strand(g, { from, to, half, seed, unit: u }) {
 /** Where you are: the needle, with the end of its thread. */
 export function here(g, { height, unit: u }) {
   const b = height / 2, put = (d, more) => g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': u, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...more }));
-  const it = kit.shape('g', { transform: 'rotate(11)' }), eye = -b + 6.5 * u; g.append(it);
-  put(`M${.8 * u} ${eye}C${7 * u} ${eye - 3 * u} ${9 * u} ${-b * .3} ${4.5 * u} ${-b * .12}`, { opacity: .65, 'stroke-width': 1.3 * u });
-  it.append(kit.shape('path', { d: `M0 ${-b}C${2.3 * u} ${-b} ${2.1 * u} ${-b * .4} ${1.3 * u} ${b * .2}L0 ${b}L${-1.3 * u} ${b * .2}C${-2.1 * u} ${-b * .4} ${-2.3 * u} ${-b} 0 ${-b}ZM0 ${eye - 3 * u}C${-.9 * u} ${eye - 2 * u} ${-.9 * u} ${eye + 2 * u} 0 ${eye + 3 * u}C${.9 * u} ${eye + 2 * u} ${.9 * u} ${eye - 2 * u} 0 ${eye - 3 * u}Z`, fill: 'currentColor', 'fill-rule': 'evenodd' }));
+  const it = kit.shape('g', { transform: 'rotate(9)', stroke: 'var(--ground)', 'stroke-width': 3 * u, 'paint-order': 'stroke' }), eye = -b + 6.5 * u; g.append(it);
+  put(`M${2 * u} ${eye}C${9 * u} ${eye - 4 * u} ${11 * u} ${-b * .34} ${5 * u} ${-b * .16}`, { 'stroke-width': 1.5 * u });
+  it.append(kit.shape('path', { d: `M0 ${-b}C${3 * u} ${-b} ${2.7 * u} ${-b * .4} ${1.8 * u} ${b * .2}L0 ${b}L${-1.8 * u} ${b * .2}C${-2.7 * u} ${-b * .4} ${-3 * u} ${-b} 0 ${-b}ZM0 ${eye - 3 * u}C${-.9 * u} ${eye - 2 * u} ${-.9 * u} ${eye + 2 * u} 0 ${eye + 3 * u}C${.9 * u} ${eye + 2 * u} ${.9 * u} ${eye - 2 * u} 0 ${eye - 3 * u}Z`, fill: 'currentColor', 'fill-rule': 'evenodd' }));
 }
