@@ -59,6 +59,10 @@ try {
   await runner.check('a poem without stanzas keeps its lines, though all are about equally long', async () => {
     const poem = ['The river that goes down beside the wall', 'Has never told the keeper where it went,', 'And he who wrote of it when he was young', 'Remembers now the colour of the stones', 'Below the bridge, and how the winter came', 'With snow on every roof and on the lamp', 'That burned for him who came along the road', 'From Whitby in the evening, with a horse', 'As old as he was, and the letters lay', 'Unopened in the bag beneath his coat', 'Until the bell had rung, and all the town', 'Came out to hear the story he had brought.'];
     assert.deepEqual((await read(archive, typed([lines(poem)]))).blocks.map((b) => [b.kind, b.text]), [['verse', poem.join('\n')]]);
+    // Over two pages, with two lines of it alone on the last.
+    const long = Array.from({ length: 42 }, (_, i) => `${poem[i % 12].slice(0, 34).trim()} ${i + 1}`);
+    const { blocks } = await read(archive, typed([lines(long.slice(0, 40), 50), lines(long.slice(40), 50)]));
+    assert.deepEqual(blocks.map((b) => [b.kind, b.text]), [['verse', long.join('\n')]]);
   });
 
   await runner.check('prose in uneven lines, some of them longer than the others, is not verse', async () => {

@@ -2267,6 +2267,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const room = before.length > 1 ? Math.min(widest([...before, line]), widest(after)) : widest([...lines.slice(0, i + 1), ...after.slice(0, 3)]);
     return roomNeeded(line, lines[i + 1], spare) < room;
   };
+  const headed = (line) => /^["'“‘«(\[]*\p{Lu}/u.test(line.text) && /\p{Ll}/u.test(line.text);
+  const onPages = [];
   for (const pg of pages) {
     const groups = [];
     let last = null;
@@ -2278,7 +2280,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     }
     const counts = groups.map((lines) => {
       const asked = lines.slice(1).map((_, i) => i).filter((i) => !/[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(lines[i].text) && !TOC_DOT_LEADER_RE.test(lines[i].text));
-      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length, capitals: asked.filter((i) => /^["'“‘«(]?\p{Lu}/u.test(lines[i + 1].text)).length };
+      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length, capitals: asked.filter((i) => headed(lines[i + 1])).length };
     });
     // Older verse begins each line with a capital, in the middle of a sentence too. Eight such lines tell; three do where
     // the page had room for more words on them.
@@ -2305,7 +2307,16 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
       if (margin && verse) margin.verse = true;
     }
+    if (counts.length) onPages.push(counts);
   }
+  // A few lines of such a poem at the head or the foot of a page tell too little by themselves: they go with the rest of it.
+  const goesWith = (c, other) => {
+    if (other.lines[0].verse !== 'capitals' || c.lines[0].verse || Math.abs(c.lines[0].height - other.lines[0].height) > 0.6) return;
+    if (c.lines.filter(headed).length >= c.lines.length * 0.8) for (const line of c.lines) line.verse = 'capitals';
+  };
+  for (let i = 1; i < onPages.length; i++) goesWith(onPages[i][0], onPages[i - 1].at(-1));
+  for (let i = onPages.length - 1; i > 0; i--) goesWith(onPages[i - 1].at(-1), onPages[i][0]);
+  const foot = Math.max(0, ...pages.map((pg) => pg.lines.at(-1)?.y || 0));
 
   const asMargins = [...colMargins.values()];
   const poems = asMargins.length > 2 && asMargins.filter((m) => m.verse).length > asMargins.length * 0.8; // a book of them
@@ -2420,6 +2431,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       } else if (prevShort && prevEndedTerminal && !startsLower) {
         startNewParagraph = true;
       }
+    } else if (line.verse === 'capitals' && prev.verse === 'capitals' && line.page !== prev.page) {
+      startNewParagraph = prev.y < foot - normalLeading * 4; // the page was not full: another poem
     } else {
       // Column break or page break: merge seamlessly when prose flows across the boundary,
       // but never merge into a figure/table/diagram in a different font size or full-width zone.
