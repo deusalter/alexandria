@@ -43,6 +43,7 @@ export function closed({ side, label, things, href }) {
 function signed(rows) {
   const said = rows.filter(r => r.by);
   for (const r of said) r.el.dataset.by = r.by;
+  if (!said.length) return;
   const long = said.filter(r => r.el.scrollWidth > r.el.clientWidth);
   for (const r of long) delete r.el.dataset.by;
 }
@@ -102,9 +103,17 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
     const to = things.find(t => t.name.toLowerCase().startsWith(typed)) || things.find(t => t.name.toLowerCase().includes(' ' + typed));
     if (to) take(to.id, false);
   });
+  // Of hundreds of books only those in sight, and a pile's height above and below, are laid out (css/mind.css) and signed.
+  const near = again => {
+    const from = el.scrollTop - el.clientHeight, to = from + 3 * el.clientHeight,
+      come = rows.filter(r => !r.near && r.el.offsetTop + r.el.offsetHeight > from && r.el.offsetTop < to);
+    for (const r of come) { r.near = true; r.el.classList.add('near'); }
+    signed(again ? rows.filter(r => r.near) : come);
+  };
+  el.addEventListener('scroll', () => near(false), { passive: true });
   mark();
   return Object.assign(el, {
     chosen: () => (many ? rows.filter(r => r.cloth && many(r.id)).map(r => r.el) : on == null ? null : now()),
-    settle: () => signed(rows),
+    settle: () => near(true),
   });
 }
