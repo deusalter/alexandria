@@ -493,7 +493,7 @@ function follow(P, moved) {
 }
 export function linksFollowed(done) {
   const n = (done.updatedFiles || []).length;
-  if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
+  if (n) toast(n === 1 ? 'One link follows it.' : `${n} ${done.updatedFiles.some((f) => f.path.startsWith('manuscripts/')) ? 'notes and chapters' : 'notes'} link to it. Their links follow.`);
 }
 async function putHere(P) {
   const from = moving,

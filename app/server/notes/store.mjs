@@ -11,6 +11,7 @@ import {
   readJsonIfExists,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
+import { relinkBeyondNotes } from './beyond.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -1602,10 +1603,29 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           continue;
         }
         const raw = decoded.text;
-        const sourceMoved = movedMap.has(oldSourceRel);
 
         let fileHasUnrepresentableLink = false;
-        const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, (link) => {
+        const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, followingFrom(oldSourceRel, newSourceRel, () => { fileHasUnrepresentableLink = true; }));
+
+        if (fileHasUnrepresentableLink) {
+          skippedFiles.push({ path: newSourceRel, reason: 'unrepresentable-wikilink-target' });
+        }
+
+        if (changes > 0) {
+          markInAppPath(archiveDir, newSourceRel);
+          await atomicWriteFile(sourceAbs, rewritten, 'utf8');
+          updatedFiles.push({ path: newSourceRel, count: changes });
+        }
+      }
+    }
+    // Chapters of your books and your days link to notes too. They stand outside the notes, so their links are read from the top.
+    if (updateLinks) updatedFiles.push(...await relinkBeyondNotes(archiveDir, (text) => rewriteLinksInMarkdown(text, followingFrom('Chapter.md', 'Chapter.md', () => {}))));
+    const beyond = (f) => /^(manuscripts|memory)\//.test(f.path);
+
+    // How a link in one source is written after the move; null leaves it as it is.
+    function followingFrom(oldSourceRel, newSourceRel, unrepresentable) {
+      const sourceMoved = movedMap.has(oldSourceRel);
+      return (link) => {
           if (link.external || !link.target) return null;
 
           // Resolve using the PRE-move index from the PRE-move source path
@@ -1636,7 +1656,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
             ) {
               return { target: bareStem };
             }
-            fileHasUnrepresentableLink = true;
+            unrepresentable();
             return null;
           };
 
@@ -1705,18 +1725,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
             preserveMdExt
           );
           return { target: nextRel };
-        });
-
-        if (fileHasUnrepresentableLink) {
-          skippedFiles.push({ path: newSourceRel, reason: 'unrepresentable-wikilink-target' });
-        }
-
-        if (changes > 0) {
-          markInAppPath(archiveDir, newSourceRel);
-          await atomicWriteFile(sourceAbs, rewritten, 'utf8');
-          updatedFiles.push({ path: newSourceRel, count: changes });
-        }
-      }
+      };
     }
 
     // Surgically update `.canvas` file nodes pointing to moved files without reformatting JSON
@@ -1746,7 +1755,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
-    if (movedMap.size + updatedFiles.length <= 100) {
+    const notesUpdated = updatedFiles.filter((f) => !beyond(f));
+    if (movedMap.size + notesUpdated.length <= 100) {
       const addedFolders = [];
       if (isDir) {
         addedFolders.push(toPath);
@@ -1760,7 +1770,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
       await applyMoveIndexUpdate(archiveDir, {
         deletedPaths: [...movedMap.keys()],
-        updatedPaths: [...movedMap.values(), ...updatedFiles.map((f) => f.path)],
+        updatedPaths: [...movedMap.values(), ...notesUpdated.map((f) => f.path)],
         removedFolderPrefix: isDir ? fromPath : null,
         renamedFolderTo: isDir ? toPath : null,
         addedFolders,
@@ -1771,7 +1781,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
-      ...updatedFiles.map((f) => f.path),
+      ...notesUpdated.map((f) => f.path),
     ]);
 
     return {
