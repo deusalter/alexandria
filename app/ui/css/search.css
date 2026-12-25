@@ -14,7 +14,7 @@
 .fi-list { overflow-y: auto; min-height: 0; margin-left: calc(var(--s-3) * -1); padding: var(--s-2) 0 var(--s-5); scrollbar-width: thin; }
 .fi-group { margin: 0; padding: var(--s-4) var(--s-3) var(--s-1); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); } .fi-group:first-child { padding-top: var(--s-2); }
 .fi-hit { display: flex; align-items: center; gap: var(--s-3); min-height: var(--row-h); padding: var(--s-1) var(--s-3); box-sizing: border-box; cursor: pointer; }
-.fi-hit:hover { background: var(--wash-1); } .fi-hit[aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.fi-hit:hover { background: var(--wash-1); } .fi-hit[aria-selected=true] { background: var(--wash-2); --ground-soft: color-mix(in srgb, var(--ground-ink) 78%, var(--ground)); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
 .fi-cloth { flex: none; width: calc(11 * var(--u)); height: calc(30 * var(--u)); background: var(--ground-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 22%, transparent); }
 .fi-what { flex: 1; min-width: 0; } .fi-name, .fi-line, .fi-under { display: block; }
 .fi-name { font: 400 var(--t-3)/var(--l-3) var(--f-text); } .fi-hit.more .fi-name { font-family: var(--f-label); font-style: var(--bar-style, normal); color: var(--ground-soft); }
