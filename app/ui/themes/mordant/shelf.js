@@ -5,7 +5,7 @@ import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
 
-const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
+const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
 const LIGHT = '#F6F0E2', DARK = '#1D1814';
 const LIFT = 12;            // the chosen book is drawn up from the shelf
@@ -117,7 +117,7 @@ function drawing(w, b, p, { u, night, small }) {
   if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
   edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
   edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
-  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : '#f3eddd';
+  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : PALE;
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
@@ -141,8 +141,8 @@ function paint(canvas, what) {
   const { x, y, w, h: height, strokes, blobs, look, seed } = what, dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
-  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
-  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { plain(); ink(); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
+  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = (inks = INK) => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
+  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { mine.from = performance.now(); plain(); ink(DRY); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
   if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
     plain(); g.translate(-x, -y);
     for (const b of blobs) {
@@ -153,11 +153,11 @@ function paint(canvas, what) {
   }
   ink();
 }
-/** The colour spreads in the drawing that already stands there. */
+/** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
 function soak(canvas, what) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
-  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
-  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / 700)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
+  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
+  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------
@@ -226,7 +226,7 @@ export function shelf(el, ctx) {
         if (now.plate) it.dataset.over = Math.ceil(d.over); // alone on a page, the book is measured with its plant
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
-        s = { key, it, cv, side, head };
+        if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)`;
@@ -234,7 +234,7 @@ export function shelf(el, ctx) {
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
       keep.set(b.id, s);
     }
-    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); }
+    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint = null; }
     shown = keep;
     const c = row.books.find((b) => b.id === now.selected);
     under.hidden = !c;
@@ -255,11 +255,11 @@ export function shelf(el, ctx) {
     const g = ground(null, W, row.i, u, true, edge).stroke; for (let i = 1; i < g.p.length; i += 3) g.p[i] += floor - 6.5 * u; strokes.push(g);
     const cv = h('canvas', { 'aria-hidden': 'true', style: { left: -edge + 'px', top: -HEAD * u + 'px' } });
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
-    row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
+    if (row.cv) row.cv._paint = null; row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
   function drawCase(was, s) {
     if (watch) watch.disconnect();
-    stage.style.height = ''; shown.clear();
+    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) o.cv._paint = null; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
     el.scrollTop = standAgain(p, was, s); holdStill();
