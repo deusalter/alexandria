@@ -398,6 +398,7 @@ try {
     await open('Shared.canvas');
     await says('a', 'Ebb.');
     // Nothing of yours is unsaved: it is simply there, at the size you had, with the focus on its card.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); // it is fitted in the frame after it came
     await page.locator('.cv').focus();
     for (const k of ['-', '-']) await page.keyboard.press(k);
     await page.locator('.cv-node[data-node-id="b"]').focus();
