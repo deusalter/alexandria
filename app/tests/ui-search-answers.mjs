@@ -62,6 +62,10 @@ try {
     for (const words of ['whale ship was my yale college', 'from hells heart i stab at thee', 'abstract deadline']) { await type(words); ok(!await page.locator('.fi-instead').count(), `${words}: ${await page.locator('.fi-instead').allInnerTexts()}`); }
     await type('quequeg'); ok(/Queequeg/i.test(await page.locator('.fi-instead span').innerText()), 'a slip is not put right any more');
   });
+  await runner.check('letters that are printed as one are found and marked, whichever way you type them', async () => {
+    const { note } = await ask('/api/notes/file', { path: 'Rome/Ides.md', content: 'Cæsar was murdered under the statue of Pompey.\n' }); ok(note, 'it is not made');
+    for (const words of ['who murdered caesar', 'cæsar murders']) { await waitForCondition(async () => (await type(words)).some((r) => r.group === 'Notes' && /Cæsar was murdered/.test(r.line)), `${words}: ${JSON.stringify((await type(words)).slice(0, 3))}`); ok((await page.locator('.fi-hit mark').allInnerTexts()).includes('Cæsar') , words + ' is not marked'); }
+  });
   await runner.check('what has your words stands before what nearly has them, and as typed finds nothing else', async () => {
     const [first] = await type('grace darling'); ok(first.group === 'Notes' && /Grace Darling/.test(first.line), JSON.stringify(first));
     ok((await type('"call me ishmael"')).every((r) => /ishmael/i.test(r.line)), 'quoted words find more than themselves');

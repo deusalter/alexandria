@@ -1499,7 +1499,7 @@ export async function searchArchive(archiveDir, opts = {}) {
     const chapterMap = await readChaptersParallel(idx, bookTextIds);
 
     const scattered = { ...parsed, asTyped: null }, growing = { ...parsed, asTyped: { ...typed, grown: true } };
-    const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: f.s, prefix: !f.whole }))) };
+    const loose = nearest && { raw: opts.near, phrases: [], asTyped: null, terms: near.words.flatMap((w) => w.forms.map((f) => ({ word: apart(f.s), prefix: !f.whole }))) };
     const hits = pageRows.map((row) => {
       if (whole.has(row.doc_id) || asTyped.has(row.doc_id) || !nearest?.rows.has(row.doc_id)) {
         const inARow = whole.has(row.doc_id) || asTyped.has(row.doc_id), hit = hydrateHit(row, whole.has(row.doc_id) ? parsed : inARow ? growing : scattered, chapterMap, idx);

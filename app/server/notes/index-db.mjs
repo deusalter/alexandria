@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { anyForm, apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
-import { fold, isSmall, loosely, nearly, spelled, telltale, WORD } from '../../ui/js/match.js';
+import { enough, fold, isSmall, loosely, nearly, spelled, telltale, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
@@ -1954,21 +1954,26 @@ function nearlyRows(db, q, scopeSql, scopeParams, seen) {
   const tale = telltale(words, sets.map((s) => s.size || 1), db.prepare('SELECT COUNT(*) AS n FROM fts_map').get().n);
   if (!tale) return [];
   // A word that no note has counts as the rarest: without it a note must be called what was typed.
-  // The folder counts as part of a name, and the index has it not: of those with the most telling words some more are read than have enough.
   const held = new Map();
   sets.forEach((s, i) => { for (const id of s) held.set(id, (held.get(id) || 0) + tale.weight[i]); });
-  const file = db.prepare(`SELECT f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json, coalesce(n.said, n.body) AS body
-    FROM notes_fts n JOIN files f ON f.path = n.path WHERE n.rowid = ? ${scopeSql}`), found = [];
-  for (const [id] of [...held].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 80)) {
-    const r = file.get(id, ...scopeParams);
-    if (!r || seen.has(r.path)) continue;
-    const { body, ...row } = r, said = String(body || '').slice(0, 200_000), paragraphs = said.slice(r.has_frontmatter ? parseFrontMatter(said).bodyOffset : 0).split(/\n\s*\n/);
+  const file = db.prepare(`SELECT n.rowid AS id, f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words, f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json
+    FROM notes_fts n JOIN files f ON f.path = n.path WHERE n.rowid = ? ${scopeSql}`), text = db.prepare('SELECT coalesce(said, body) AS body FROM notes_fts WHERE rowid = ?'), found = [];
+  // A long note takes time to read: only those are that can be an answer, by the words they have and by their name and folder.
+  const may = [...held].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 80).map(([id]) => file.get(id, ...scopeParams)).filter((r) => r && !seen.has(r.path)).filter((r) => {
+    const name = fold(`${r.title} ${r.folder} ${r.tags_json}`);
+    return nearly(tale, name, [], fold(r.title)) || enough(tale, words.map((w, i) => { w.rx.lastIndex = 0; return sets[i].has(r.id) || w.rx.test(name); }));
+  });
+  let letters = 0;
+  for (const r of may) {
+    if (letters > 600_000) break;
+    const { id, ...row } = r, said = String(text.get(id)?.body || '').slice(0, 200_000), paragraphs = said.slice(r.has_frontmatter ? parseFrontMatter(said).bodyOffset : 0).split(/\n\s*\n/);
+    letters += said.length;
     const best = nearly(tale, fold(`${r.title} ${r.folder} ${r.tags_json}`), paragraphs.map(fold), fold(r.title));
     if (!best) continue;
     const p = paragraphs[best.at] || '', first = p ? words.map((w) => { w.rx.lastIndex = 0; return w.rx.exec(fold(p)); }).filter(Boolean).sort((a, b) => a.index - b.index)[0] : null;
     let from = first ? Math.max(0, first.index - 60) : 0; if (from) from = Math.min(first.index, from + p.slice(from).search(/\s/) + 1);
-    const text = p.slice(from, from + AROUND + 60).trimEnd(), lead = from ? '…' : '', at = first ? lead.length + first.index - from : 0;
-    found.push({ row: { ...row, near: true, match: first ? { text: lead + text + (from + text.length < p.trimEnd().length ? '…' : ''), start: at, end: at + first[0].length } : null }, score: best.score });
+    const shown = p.slice(from, from + AROUND + 60).trimEnd(), lead = from ? '…' : '', at = first ? lead.length + first.index - from : 0;
+    found.push({ row: { ...row, near: true, match: first ? { text: lead + shown + (from + shown.length < p.trimEnd().length ? '…' : ''), start: at, end: at + first[0].length } : null }, score: best.score });
   }
   return found.sort((a, b) => b.score - a.score || b.row.mtime_ms - a.row.mtime_ms).slice(0, 20).map((x) => x.row);
 }

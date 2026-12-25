@@ -128,7 +128,7 @@ export const ASKING = new Set(('a about after all also am an and any are as ask 
 /** An English word without its ending, so that what it finds has any: clothes and clothing, quarrel and quarrelled. */
 function root(w) {
   if (!/^[a-z]{4,}$/.test(w)) return w;
-  const cut = w.replace(/^(.{4,})ies$/, '$1y').replace(/^(.{4,}?)(?:ing|ed)$/, '$1').replace(/([^aeiouls])\1$/, '$1').replace(/([^s])s$/, '$1');
+  const cut = w.replace(/^(.{4,})ies$/, '$1y').replace(/^(.{4,}?)(?:ing|ed)$/, '$1').replace(/([^aeiouls])\1$/, '$1').replace(/^(.{5,})ll$/, '$1l').replace(/([^s])s$/, '$1');
   return cut.length > 5 ? cut.replace(/[ey]$/, '') : cut;
 }
 /** Verbs that change in the middle: who types one form may have written, or read, another. */
@@ -144,7 +144,7 @@ export function loosely(typed) {
     for (const w of t.s.split(BETWEEN)) {
       const grows = t === last && !t.whole, r = root(w), forms = FORMS.get(w) || FORMS.get(r) || [r], s = forms[0]; if (r.length < 2 || out.has(s) || out.size > 7) continue;
       const short = x => x.length < 4 && (forms.length > 1 || x === w); // it is found as it is, and not in every word that begins so
-      const spelt = x => (x.length > 3 && x.length < 9 ? [...x].join('-?') : x) + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `[${WORD}]{0,5}(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
+      const spelt = x => spelled(x, false, x.length > 3 && x.length < 9 ? '-?' : '') + (grows && x === r ? '' : short(x) ? `(?![${WORD}])` : x.length < 4 ? `(?:[${x.at(-1)}]?(?:ed|ing|er|ers)|e?s)?(?![${WORD}])` : `[${WORD}]{0,5}(?![${WORD}])`); // wi-fi for wifi; and only an ending may follow, or "end" is in "endeavouring"
       out.set(s, { s, forms: forms.map(x => ({ s: x, whole: short(x) && !(grows && x === r) })), rx: new RegExp(`(?<![${WORD}])(?:${forms.map(spelt).join('|')})`, 'gu') });
     }
   }

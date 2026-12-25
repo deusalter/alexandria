@@ -235,10 +235,10 @@ function find(typed) {
   const { chapters, notes, words: all, total: every, why, earlier: cut = [] } = got;
   hits.earlier = cut;
   // A book found by its title stands under Books, once: not again among the words in it.
-  const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)), total = every - (all.length - inBooks.length);
+  const inBooks = all.filter(x => x.chapter || !hits.books.some(b => b.work === x.work)); let total = every - (all.length - inBooks.length);
   hits.chapters = chapters; hits.notes = [...hits.notes, ...notes.filter(x => !x.near || asked.get(typed))].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = inBooks;
   const said = ([id, all]) => id !== 'words' && all.some(x => !x.near); // it is called so, or has all your words
-  if (got.guess && Object.entries(hits).some(said)) hits.words = inBooks.filter(x => !x.near); // one of your words stands in no book, and something of yours has them all
+  if (got.guess && Object.entries(hits).some(said)) { hits.words = inBooks.filter(x => !x.near); total -= inBooks.length - hits.words.length; } // one of your words stands in no book, and something of yours has them all
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && foldAll(x.name) === foldAll(newName()));
