@@ -25,3 +25,4 @@
 @media (forced-colors: active) { .bring-cut span { border-bottom: 1px solid Highlight; } .bring-cut i, .bring-row.on .bring-long { color: Highlight; } }
 @media (max-width: 1240px) { .bring-cut span { margin-right: 0; } }
 @media (max-width: 1099px) { .page.bringin { grid-template-columns: calc(340 * var(--u)) minmax(0, 1fr); } .bring-piece h2 { font-size: var(--t-6); } }
+.bringin.empty { overflow: hidden auto; } @media (max-height: 559px) { .bring-none { padding-top: var(--s-4); } } /* in a low window the two ways in are there at once */
