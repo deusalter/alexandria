@@ -145,7 +145,7 @@ export function mount(host, route, ctx) {
     if (!at) return; const c = book.chapter(at.textId), top = at.block == null; original?.follow(leafOf(at));
     if (scan) { at.book = original.page / original.count; for (const b of flow.active?.col.querySelectorAll('.scanned button') || []) { const yes = +b.dataset.leaf === original.page; if (yes !== b.hasAttribute('aria-current')) { b.toggleAttribute('aria-current', yes); if (yes) b.scrollIntoView({ block: 'nearest' }); } } }
     thread.style.setProperty('--at', at.book.toFixed(4));
-    keep(); const where = flow.type.turned ? `${at.sheet} of ${at.sheets}` : Math.round(at.book * 100) + '%';
+    keep(); const where = scan ? Math.round(at.book * 100) + '%' : `${at.sheet} of ${at.sheets}`;
     const name = top ? '' : c.title || c.label;
     const from = trail.at(-1), to = from && 'Back to ' + (from.textId === from.to ? 'where you were' : printed(book.chapter(from.textId).label || book.chapter(from.textId).title, book.lang)), says = to || name + '\n' + where;
     // Set only when it says something else: each word put on the page is work for all of it, and a button you stand on stays.
