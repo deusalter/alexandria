@@ -104,9 +104,9 @@ try {
     await page.keyboard.press('Escape');
   });
   await runner.check('Enter pressed at once waits for the word itself, where the page has only a longer one', async () => {
-    let go; const held = new Promise((r) => { go = r; }); await type('nothing of it'); for (const what of ['search', 'notes/list']) await page.route(`**/api/${what}?*`, async (r) => { await held; await r.continue().catch(() => {}); });
+    const from = await at(); let go; const held = new Promise((r) => { go = r; }); await type('nothing of it'); for (const what of ['search', 'notes/list']) await page.route(`**/api/${what}?*`, async (r) => { await held; await r.continue().catch(() => {}); });
     await page.locator('#finder input').fill('pintle'); await waitForCondition(async () => /The pintleman waits/.test((await rows())[0]), 'your chapter is not there at once'); await page.keyboard.press('Enter'); await page.waitForTimeout(150); const still = await page.locator('#finder').isVisible(); go();
-    await waitForCondition(async () => /Broken/.test(decodeURIComponent(await at())), 'the note that says it is not opened'); ok(still, 'it did not wait'); for (const what of ['search', 'notes/list']) await page.unroute(`**/api/${what}?*`);
+    await waitForCondition(async () => /Broken/.test(decodeURIComponent(await at())), 'the note that says it is not opened'); ok(still, 'it did not wait'); for (const what of ['search', 'notes/list']) await page.unroute(`**/api/${what}?*`); await page.evaluate((hash) => { location.hash = hash; }, from);
   });
   await runner.check('a long note is shown from where the words stand together, as its line is', async () => {
     const list = await type('the skerry'); ok(list.length === 1 && /We row to the skerry at dusk/.test(list[0]), list.join(' / ')); /* the skerryman of the eighth chapter is among yours */ await page.waitForSelector('.fi-see .fi-note'); ok(/^We row to the skerry/.test((await page.locator('.fi-see .fi-note').innerText()).trim()), 'beside it: ' + (await page.locator('.fi-see .fi-note').innerText()).slice(0, 200)); await page.keyboard.press('Escape');
