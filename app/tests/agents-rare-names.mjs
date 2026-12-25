@@ -223,7 +223,7 @@ try {
     }
     const list = await call('list_notes', { folder: 'Aside' }), found = await call('search_archive', { query: 'marigold' });
     assert.ok(list.includes('title="Aside · Home/Shut/Te"'), list.split('\n').find((line) => line.includes('Home-Shut-Te')));
-    assert.ok(list.includes(words.join(' ').slice(0, 130)), list.split('<archive-material ').find((one) => one.includes('Aside/words')));
+    assert.ok(list.replace(/\s+/g, ' ').includes(words.join(' ').slice(0, 130)), list.split('<archive-material ').find((one) => one.includes('Aside/words')));
     assert.ok(found.includes('Marigold: see "list.xls" and "zinnia.tx" for it. He said "Home/Shut/Te" and left. Look at list.xls... and Home/Shut/Te... now.'), found);
     for (const claim of [...lines, 'Edit list.xls', ...words]) await addMemoryEntry(dir, 'codex', { kind: 'understanding', claim, about: 'work' });
     const own = JSON.stringify(JSON.parse((await createMcpDispatcher({ archiveDir: dir, agent: 'codex' }).handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_own_memory', arguments: { limit: 100 } } })).result.content[0].text));
