@@ -6,7 +6,8 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { performance } from 'node:perf_hooks';
 import { startServer } from '../server/index.mjs';
-import { loadArchive } from '../server/archive.mjs';
+import { loadArchive, withArchiveIndex } from '../server/archive.mjs';
+import { importDraftBuffer } from '../server/export/draft-import.mjs';
 import { contentRevision } from '../server/fs-atomic.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { MAX_DRAFT_BYTES, MAX_JSON_BYTES } from '../server/http.mjs';
@@ -218,6 +219,18 @@ async function run() {
       await fs.writeFile(path.join(dir, 'Found.md'), 'One — two.\n\n***\n\nThree.\n');
       const v = await api(srv.baseUrl, 'POST', `/api/manuscripts/${id}/versions`, { name: 'First' }); assert.equal(v.json.version.words, 17, 'in a version');
       const listed = (await readArchive()).manuscripts.find((m) => m.id === id); assert.equal(listed.words, 17, 'in the list, with a file of your own'); assert.deepEqual(listed.chapters.map((c) => c.words), [14, 3]);
+      const out = await fetch(`${srv.baseUrl}/api/export/manuscript/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ format: 'markdown', layout: 'single' }) });
+      assert.equal(out.headers.get('x-export-word-count'), '17', 'in what is sent out'); await out.arrayBuffer();
+      const saved = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${id}/chapters/1`, { title: 'Low Water', text }); assert.equal(saved.json.chapter.words, 14, 'a chapter saved by itself');
+      const brought = (await importDraftBuffer(tmpArchive, Buffer.from(text.replace('# Low Water', '# Chapter 1: Low Water')), 'brought.md')).manuscript, kept = (await readArchive()).manuscripts.find((m) => m.id === brought.id);
+      assert.equal(brought.words, kept.words, 'brought in'); assert.equal(brought.words, wordsIn(kept.chapters[0].rawText));
+    });
+
+    await check('a list that was made when words were counted otherwise is made again once, though no file changed', async () => {
+      const { id } = (await readArchive()).manuscripts.find((m) => m.title === 'Counted'), listed = async () => (await readArchive()).manuscripts.find((m) => m.id === id).words;
+      const old = () => withArchiveIndex(tmpArchive, (idx) => idx.db.prepare("UPDATE manuscripts SET words = 99, data_json = json_set(data_json, '$.words', 99) WHERE id = ?").run(id)), look = () => withArchiveIndex(tmpArchive, (idx) => idx._doFullStatSync(performance.now()));
+      await old(); await look(); assert.equal(await listed(), 99, 'what did not change is read each time');
+      await withArchiveIndex(tmpArchive, (idx) => idx.setMeta('drafts_counted', '')); await look(); assert.equal(await listed(), 17);
     });
 
     // 2. Verbatim bytes: CRLF, no final newline, trailing spaces, exact SHA-256 rev

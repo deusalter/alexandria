@@ -2999,7 +2999,13 @@ export class ArchiveIndex extends EventEmitter {
       const st = await this._syncSingleManuscript(dirName, existingFiles);
       scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
     }
+    this._draftsCounted();
     return { scanned, updated, removed, changes };
+  }
+
+  /** Every draft was read since its words are counted as the Studio counts them: one that did not change need not be read again. */
+  _draftsCounted() {
+    if (this.getMeta('drafts_counted') !== '1') this.setMeta('drafts_counted', '1');
   }
 
   async _syncAllMemoriesDir(existingFiles) {
@@ -3216,6 +3222,7 @@ export class ArchiveIndex extends EventEmitter {
       filesRemoved += st.removed;
       changes.push(...st.changes);
     }
+    this._draftsCounted();
 
     // 4. Human memories (memory/yours/*.md and legacy memory/her/*.md)
     const diskMemRels = [];
@@ -4151,7 +4158,7 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged) {
+    if (!anyChanged && this.getMeta('drafts_counted') === '1') {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 

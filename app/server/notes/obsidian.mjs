@@ -22,6 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { agentAccess, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import {
@@ -1637,7 +1638,7 @@ export async function importObsidianVault(
           collectNotUnderstood(file, buf, decoded, parsed, chNotUnderstood);
           const order = extractChapterOrder(file, parsed?.frontMatter?.data);
           const chTitle = cleanChapterTitle(file.stem, parsed?.title);
-          const chWords = parsed ? parsed.words : (decoded.ok ? wordCount(decoded.text) : 0);
+          const chWords = decoded?.ok ? wordsIn(decoded.text) : 0;
           readChapters.push({
             file,
             buf,
@@ -1848,7 +1849,7 @@ export async function importObsidianVault(
           let diskWords = ch.words;
           try {
             const diskText = await fsp.readFile(destAbs, 'utf8');
-            diskWords = wordCount(diskText);
+            diskWords = wordsIn(diskText);
           } catch {}
           msWords += diskWords;
 
@@ -1927,7 +1928,7 @@ export async function importObsidianVault(
         if (existingCh.file) {
           try {
             const diskText = await fsp.readFile(safeResolve(msDir, existingCh.file), 'utf8');
-            diskWords = wordCount(diskText);
+            diskWords = wordsIn(diskText);
             fileExistsOnDisk = true;
           } catch {}
         }

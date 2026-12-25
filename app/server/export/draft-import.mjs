@@ -9,9 +9,9 @@ import {
   safeResolve,
   slugify,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -767,7 +767,7 @@ function finalizeChapters(rawChapters, fallbackTitle) {
       title,
       part,
       text,
-      words: wordCount(text),
+      words: wordsIn(text),
     };
     if (ch.summary) {
       entry.summary = String(ch.summary).trim();
@@ -1813,7 +1813,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           title: finalTitle,
           part: 1,
           text,
-          words: wordCount(text),
+          words: wordsIn(text),
         },
       ],
       warnings,
@@ -4078,7 +4078,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');
-    const chWords = wordCount(chText);
+    const chWords = wordsIn(chText);
     const chPart = Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1;
 
     // Preserve the person's prose verbatim, atomically.
