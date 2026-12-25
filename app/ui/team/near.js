@@ -12,7 +12,9 @@ export function placeOf(text, c, words) {
   const core = other.trim(), next = (i) => letters(core) > 0 && (text.slice(i + words.length).trimStart().startsWith(core) || text.slice(0, i).trimEnd().endsWith(core));
   const there = (i) => next(i) || (core.length > 24 && [core.slice(0, 24), core.slice(-24)].some((s) => text.slice(Math.max(0, i - other.length - 48), i + words.length + other.length + 48).includes(s)));
   const sides = known(c).map((k) => [k.before.slice(-24), k.after.slice(0, 24)]);
-  for (const [l, r] of sides) { const i = letters(l + r) ? once(text, l + words + r) : -1; if (i >= 0 && !next(i + l.length)) return i + l.length; }
+  const both = sides.map(([l, r]) => { const i = letters(l + r) ? once(text, l + words + r) : -1; return { at: i + l.length, i, whole: (l.length === 24 || i === 0) && (r.length === 24 || i + (l + words + r).length === text.length), enough: letters(l + r) > 11 }; }).filter((x) => x.i >= 0), sure = both.find((x) => x.whole); if (sure) return sure.at;
+  if (letters(core) && known(c).some((k) => stands(text, { ...k, words: other }) >= 0)) return -1;
+  const near = both.find((x) => x.enough && !next(x.at)); if (near) return near.at;
   for (const [l, r] of sides) {
     const i = letters(l) > 11 ? once(text, l + words) : -1, j = letters(r) > 11 ? once(text, words + r) : -1; if (i >= 0 && !there(i + l.length)) return i + l.length; if (j >= 0 && !there(j)) return j;
   } return -1;

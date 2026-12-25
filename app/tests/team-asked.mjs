@@ -8,8 +8,9 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { listOutbound, setExclusion } from '../server/memory/index.mjs';
+import { trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
-import { against, changeIn, layIn, putIn, readAnswer, takeOut, turned } from '../server/team/hand.mjs';
+import { against, changeIn, layIn, putIn, readAnswer, seated, takeOut, turned } from '../server/team/hand.mjs';
 
 const MS = 'ms-the-salt-assize', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-team-')), servers = []; let failed = 0;
 const check = async (name, fn) => { if (process.argv[2] && !name.includes(process.argv[2])) return; try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.stack || e.message).replace(/\s+/g, ' ').slice(0, 600)); } };
@@ -43,6 +44,17 @@ await check('changes that stand close together go in and come out in any order, 
   const t = 'Keeper of the tally.\n\nI do not know yet.\n\nShe is thirty.\n', l = [['Keeper of', 'She keeps'], ['I do not know yet.', 'She has read the line.'], ['She is thirty.', 'At thirty.']].map(([words, instead], i) => ({ id: 'c' + i, ...changeIn(t, { words, instead }) })), x = layIn(t, l);
   equal(takeOut(x.text, x.done).text, t, 'all of them'); for (const c of x.done) { const one = takeOut(x.text, [c]), rest = x.done.filter((o) => o !== c); equal([one.done, one.text.includes(c.words)], [[c.id], true], 'one alone'); equal(takeOut(one.text, rest).text, t, 'then the others'); equal(putIn(one.text, [c]).text, x.text, 'or in again'); }
   const page = 'note:The Salt Assize/People/Ines Quarrie.md', a = await open(), before = a.all(); says({ ref: page, words: 'Keeper of the tally.', instead: 'She keeps the tally.' }, { ref: page, words: 'I do not know yet.', instead: 'She has read it.' }, { ref: page, words: '## Why she leaves', instead: '## Why she goes' }); const { id } = await a.ask(); ok(a.all() !== before, 'in the file'); const r = (await a.call('POST', `/asked/${id}/back`, {})).asked; equal([r.stayed, a.all() === before], [undefined, true], 'one step back');
+});
+await check('whatever is asked of whatever text, each change goes in and out by itself, and the text is what it must be', () => {
+  let seed = 7, wrong = 0; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, pick = (l) => l[Math.floor(rnd() * l.length)], W = 'Ines Tobit the sea salt scale oath went said did not very good was horse stood by night'.split(' '), some = (n, fn, by) => Array.from({ length: n }, fn).join(by), sentence = () => some(2 + Math.floor(rnd() * 7), () => pick(W), ' ') + '.', paragraph = () => some(1 + Math.floor(rnd() * 4), sentence, ' ');
+  const must = (t, l) => [...l].sort((a, b) => b.at - a.at || b.k - a.k).reduce((s, c) => s.slice(0, c.at) + c.instead + s.slice(c.at + c.words.length), t);
+  for (let n = 0; n < 500 && !wrong; n++) {
+    const t = some(2 + Math.floor(rnd() * 6), paragraph, '\n\n') + '\n', asked = Array.from({ length: 6 }, () => { const p = pick(t.trimEnd().split('\n\n')), s = pick(p.match(/[^.]+\./g)).trim(); return pick([[p, ''], [s, ''], [s, sentence()], [s, s + ' ' + sentence()], [s, sentence() + ' ' + s], [p, p + '\n\n' + paragraph()], [p, paragraph() + '\n\n' + p]]); });
+    const x = layIn(t, asked.map(([words, instead], k) => ({ id: 'c' + k, ...changeIn(t, { words, instead }) })).filter((c) => !c.problem)), was = x.done.map((c, k) => ({ ...c, k })), list = seated(x.done.map(({ to, ...c }, k) => ({ ...c, at: to, k, state: 'made' })), (c) => c.k), into = new Set(list.map((c) => c.id)); let now = x.text; if (now !== must(t, was) || takeOut(t, list).done.length) wrong++;
+    for (let q = 0; q < 8 && !wrong; q++) { const back = rnd() < .5, ids = list.filter((c) => into.has(c.id) === back && rnd() < .4).map((c) => c.id), r = turned(now, list, ids, back); for (const id of r.done) { into[back ? 'delete' : 'add'](id); list.find((c) => c.id === id).state = back ? 'back' : 'made'; } for (const [id, at] of r.beside) { const c = list.find((v) => v.id === id); Object.assign(c, at); delete c.now; } now = r.text; if (now !== must(t, was.filter((c) => into.has(c.id)))) wrong++; }
+    if (wrong) throw new Error('text ' + n + ': ' + JSON.stringify([t, asked]));
+  }
+  equal(layIn('One is here. Two is here. Three.\n', [{ id: 'a', ...changeIn('One is here. Two is here. Three.\n', { words: 'Two is here.', instead: '' }) }]).text, 'One is here. Three.\n', 'no second space');
 });
 await check('what is hidden, and the paragraph before, are never drawn into a change', async () => {
   const t = 'Ines could not say. <!-- secret note to myself -->\n\nThe horse ate a hat.\n\nTobit slept.\n', cut = changeIn(t, { words: 'The horse ate a hat.', instead: '' }), put = changeIn(t, { words: 'The horse ate a hat.', instead: 'Suddenly the horse ate a hat.' }); for (const c of [cut, put]) ok(!/myself|--/.test(c.words + c.instead), JSON.stringify(c)); for (const c of [cut, put]) { const x = layIn(t, [{ id: 'a', ...c }]); equal(takeOut(x.text, x.done).text, t, 'and back'); }
@@ -126,7 +138,7 @@ await check('what has become private since is not sent when you answer, and what
   const b = await open({ texts: [] }); fs.writeFileSync(path.join(b.at, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Salt Assize', kind: 'novel', chapters: [] })); await setExclusion(b.dir, MS, true); equal((await b.call('POST', '/asked', { agent: 'claude', ask: 'x', about: {} })).status, 403, 'a private novel, also before its first chapter');
 });
 await check('what it said before is not sent on when something that was open to it then no longer is', async () => {
-  for (const hide of [async (a) => { await a.call('PUT', '/belongs', { folders: ['The Salt Assize/People'] }); await setFolderAgentAccess(a.dir, 'The Salt Assize/World', false); }, async (a) => { fs.rmSync(path.join(a.dir, 'memory', 'notes', 'The Salt Assize', 'World', 'The salt law.md')); }, null]) {
+  for (const hide of [async (a) => { await a.call('PUT', '/belongs', { folders: ['The Salt Assize/People'] }); await setFolderAgentAccess(a.dir, 'The Salt Assize/World', false); }, (a) => trashPath(a.dir, 'The Salt Assize/World/The salt law.md'), null]) {
     const a = await open(); says(WHY); const { id, within } = await a.ask(); equal(within, undefined, 'it is nobody’s concern'); await hide?.(a); says(); await a.ask({ after: id, about: { n: 2 }, ask: 'Go on.' }); equal([seen[0].prompt.includes('You answered: Now it holds.'), seen[0].prompt.includes('The writer asked: Make her reasons')], [!hide, true], hide ? 'left out' : 'else it goes along');
   }
 });
