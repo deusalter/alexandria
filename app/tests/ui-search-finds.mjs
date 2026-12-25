@@ -164,6 +164,18 @@ try {
     await post('/api/notes/file', { path: 'Coast/Quay.md', content: 'The quay at low tide.\n' }); const note = async () => (await rows()).some((r) => /^Quay Coast/.test(r)), chosen = () => page.locator('.fi-chips [aria-checked=true]').innerText();
     await type('lantern quay'); await type('quay'); await waitForCondition(note, 'the note does not come'); await page.locator('.fi-chips button', { hasText: 'In books' }).click(); ok(!await note(), 'it is not narrowed'); await page.keyboard.press('Escape');
     await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); ok(/^In books/.test(await chosen()), 'opened again it shows something else: ' + await chosen()); await type('lantern'); await type('quay'); ok(/^Everything/.test(await chosen()) && await note(), 'your note is kept from you: ' + await chosen()); await page.keyboard.press('Escape');
+    // Opened again: where you say to look before you type is about what you type then.
+    const chip = (name) => page.locator('.fi-chips button', { hasText: name }).click(), field = page.locator('#finder input');
+    await type('quay'); await chip('In books'); await page.keyboard.press('Escape'); await page.keyboard.press('Control+k'); await page.waitForSelector('#finder .fi-hit'); await chip('Notes'); await field.press('End'); await page.keyboard.type(' lantern'); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(/^Notes/.test(await chosen()), 'the first letter takes it back: ' + await chosen());
+    // All of it written over in one go is another search.
+    await type('quay'); await chip('In books'); await field.press('Control+a'); await page.keyboard.type('lantern'); await page.waitForSelector('.fi-list[aria-busy=false]'); ok(/^Everything/.test(await chosen()), 'another word is still looked for only in books: ' + await chosen()); await page.keyboard.press('Escape');
+  });
+  await runner.check('a part of a place is found by its name and the name of the place together, and not by that of the place alone', async () => {
+    for (const [typed, row] of [['settings backup', /^Backup Settings$/], ['trash notes', /^Trash Notes$/], ['export ice', /^Export Field Notes on Ice$/]]) ok((await type(typed)).some((r) => row.test(r)), `${typed}: ${(await rows()).join(' / ')}`);
+    ok(!(await type('settings')).some((r) => /^(Backup|Look|About) /.test(r)), 'every part of it: ' + (await rows()).join(' / ')); await page.keyboard.press('Escape');
+    // In the Studio the piece you are in has a command of its own, and the others are named.
+    await post('/api/manuscripts', { title: 'Tidal Ledger', kind: 'essay' }); await page.goto(page.url().replace(/#.*/, '#studio/' + text)); await page.waitForFunction(() => ALEXANDRIA.manuscripts.length === 2 && document.documentElement.dataset.surface === 'studio');
+    const list = await type('export'); ok(list.some((r) => /^Export Tidal Ledger$/.test(r)) && !list.some((r) => /^Export Field Notes on Ice$/.test(r)), list.join(' / ')); await page.keyboard.press('Escape');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
