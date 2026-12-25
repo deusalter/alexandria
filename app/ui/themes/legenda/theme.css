@@ -962,6 +962,10 @@ html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look 
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
+/* Under the last chapter there is room for the head of the fish. */
+html[data-theme=legenda] .pp-list.lg-fish { padding-bottom: calc(150 * var(--u, 1px)); }
+.lg-bone { position: absolute; left: 0; pointer-events: none; }
+.lg-bone canvas { position: absolute; inset: 0 auto auto 0; }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
 /* How another place, or another light, comes: hatched in with crayon, from the left. */

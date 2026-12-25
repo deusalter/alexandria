@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+// Legenda, the contents of a book: a fish hangs down them. Each chapter is a bone as long as the chapter is, coloured as far as
+// you have read; the head has its colour when you have read the book; and it goes with the list, the theme and the page.
+import { equal, ok, openStudio } from './helpers/studio.mjs';
+import { createSampleEpub, importEpubApi } from './ui-harness.mjs';
+
+const t = await openStudio(), check = t.runner.check, a = await t.archive();
+const LONG = [900, 100, 400, 25, 900, 225], word = 'stone ', chapters = LONG.map((n, i) => ({ title: ['The Road', 'Salt', 'A name long enough to go over more than one line of the list', 'Ash', 'Harbours', 'Home'][i], body: [word.repeat(n).trim() + '.'] }));
+const { work } = await importEpubApi(a.base, createSampleEpub({ title: 'A Long Walk', author: 'Ann Pell', chapters }), 'walk.epub');
+
+const open = async ({ light = 'day', size = [1280, 800], theme = 'legenda' } = {}) => {
+  const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] } })).newPage()); await p.goto(`${a.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#reader/${work.id}`);
+  await p.waitForSelector('.reading-host .col, .reading-host .page'); await p.evaluate(() => document.fonts.ready); return p;
+};
+/** The list, opened when you have read so much of the book. */
+const list = async (p, far) => { await p.evaluate(async ([id, far]) => { const { store } = await import('/ui/js/store.js'), k = 'place.' + id; store.set(k, { ...store.get(k, null), book: far }); }, [work.id, far]); await p.keyboard.press('Alt+c'); await p.waitForSelector('.page-panel:not([hidden]) .pp-row'); };
+const fish = (p) => p.waitForFunction(() => { const r = document.querySelectorAll('.pp-list > .pp-row'); return r.length && [...r].every((x) => x.querySelector('.lg-bone canvas')); });
+/** For each chapter: where its bone ends at the left, how far its colour goes, from its root, and for the last how much colour the head has. */
+const look = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list > .pp-row')].map((row) => {
+  const c = row.querySelector('.lg-bone canvas'), b = c.getBoundingClientRect(), r = row.getBoundingClientRect(), k = c.width / b.width, u = document.documentElement.computedStyleMap && parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+  const scan = (y, high, x0, x1) => { const d = c.getContext('2d').getImageData(Math.round(x0 * k), Math.round((y - b.top) * k), Math.round((x1 - x0) * k), Math.round(high * k)), out = { ink: Infinity, wax: Infinity, n: 0 }; for (let i = 0; i < d.data.length; i += 4) { const [R, G, B, A] = d.data.slice(i, i + 4); if (A < 90) continue; const x = x0 + (i / 4 % d.width) / k; if (Math.abs(R - 36) < 34 && Math.abs(G - 56) < 34 && Math.abs(B - 200) < 34) out.ink = Math.min(out.ink, x); else if (A > 150) { out.wax = Math.min(out.wax, x); out.n++; } } return out; };
+  const root = b.width - 15 * u, left = parseFloat(getComputedStyle(row).paddingLeft), s = scan(r.bottom - 5 * u, 11 * u, left - 4, root - 6 * u);
+  return { long: (root - s.ink) / (root - left), read: (root - s.wax) / (root - s.ink), wax: s.n, head: row.nextElementSibling ? null : scan(r.bottom + 30 * u, 70 * u, root - 90 * u, root).n };
+}));
+
+await Promise.all([
+  check('each bone is as long as its chapter, and coloured as far as you have read', async () => {
+    for (const size of [[1280, 800], [1920, 1080]]) {
+      const p = await open({ size }), all = LONG.reduce((x, y) => x + y), far = (900 + 100 + 200) / all; await list(p, far); await fish(p); const got = await look(p); equal(got.length, LONG.length);
+      const room = 1 - 16 / 250; got.forEach((x, i) => { const due = 1 - room + room * Math.sqrt(LONG[i] / 900); ok(Math.abs(x.long - due) < .06, `chapter ${i + 1} at ${size}: ${x.long.toFixed(2)}, ${due.toFixed(2)} by its length`); });
+      ok(got[0].read > .9 && got[1].read > .8, `read: ${got[0].read}, ${got[1].read}`); ok(Math.abs(got[2].read - .5) < .12, `half read: ${got[2].read}`); equal(got.slice(3).map((x) => x.wax), [0, 0, 0], 'not read'); equal(got[5].head, 0, 'the head waits'); await p.context().close();
+    }
+  }),
+  check('a book you have read is coloured to the head, and one you have not begun has no colour', async () => {
+    const p = await open(); await list(p, .99); await fish(p); const read = await look(p); ok(read.every((x) => x.wax > 20) && read.at(-1).head > 1500, JSON.stringify(read.at(-1))); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' });
+    await list(p, 0); await fish(p); equal((await look(p)).map((x) => x.wax + (x.head || 0)), LONG.map(() => 0)); await p.context().close();
+  }),
+  check('the list is the same to a reader of the screen and to the keyboard, and no name stands on the spine', async () => {
+    const p = await open(), q = await open({ theme: 'mordant' }), said = (p) => p.evaluate(() => [...document.querySelectorAll('.pp-list [role=option]')].map((x) => x.textContent + x.getAttribute('aria-selected'))); for (const x of [p, q]) await list(x, .4); await fish(p); equal(await said(p), await said(q));
+    ok(await p.evaluate(() => [...document.querySelectorAll('.lg-bone')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')));
+    ok(await p.evaluate(() => { const l = document.querySelector('.pp-list'); return l.scrollWidth <= l.clientWidth && [...l.querySelectorAll('.pp-t')].every((t) => { const r = document.createRange(); r.selectNodeContents(t); return r.getBoundingClientRect().right <= t.closest('.pp-row').getBoundingClientRect().right - 19; }); }));
+    await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.waitForFunction(() => document.querySelectorAll('.pp-row')[2].getAttribute('aria-selected') === 'true'); await p.context().close(); await q.context().close();
+  }),
+  check('where the list is of something else there is no fish, and in another theme nothing of it stays', async () => {
+    const p = await open(); await list(p, .4); await fish(p); await p.keyboard.type('stone'); await p.waitForSelector('.pp-row.words'); await p.waitForFunction(() => !document.querySelector('.lg-bone, .lg-fish')); await p.fill('.pp-find', ''); await fish(p);
+    await p.evaluate(async () => (await import('/ui/js/themes.js')).setLight('night')); await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.waitForTimeout(200); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length);
+    await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant'); await p.waitForTimeout(300); equal(await p.locator('.lg-bone, .lg-fish').count(), 0);
+    await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('legenda')); await fish(p); equal(await p.locator('.lg-bone').count(), LONG.length); await p.context().close();
+  }),
+]);
+await t.finish();

@@ -241,6 +241,7 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
+      if (ctx.surface === 'reader') { const host = P.page.closest('.reading-host'); import('./contents.js').then((m) => { if (kit.state.theme === 'legenda') m.contents(host, (w) => { const g = genusOf(w); return [g.col.slice(4, -1), g.over]; }); }, () => {}); }
       // The notes beside this page take their hand, whenever they came; one that grew or shrank by it is given its place again.
       const hands = () => { if ([...P.page.querySelectorAll('.note .nt')].filter(inHand).length) requestAnimationFrame(() => { const flow = P.flow || kit.state.page?.flow; if (flow) flow.settle(P); else P.lay?.(); }); };
       hands(); if (P.notes && !(P.notes instanceof Map)) P.onNotes = hands;
