@@ -1193,9 +1193,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       }
     }
     if (args?.action === 'withdraw') {
-      const withdrawn = sanitizeMemoryForAgent(
-        await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '')
-      );
+      const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
+      const withdrawn = goesToAgents(taken) ? sanitizeMemoryForAgent(taken) : { id: taken.id, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
@@ -1206,7 +1205,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       return toolResult({ withdrawn });
     }
     const { id: _id, action: _action, ...patch } = args || {};
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch));
+    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch, { byAgent: true }));
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',

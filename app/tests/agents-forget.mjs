@@ -161,20 +161,30 @@ try {
 
   await check('what is kept about you goes to no agent and stays in its file, and nothing new is kept', async () => {
     const { dir, lamp } = await archiveWithNine();
-    const old = await addMemoryEntry(dir, 'claude', { claim: 'You write the lamp oil scenes late at night.', about: 'you', sure: 0.95 });
+    const old = await addMemoryEntry(dir, 'claude', { claim: 'You write the lamp oil scenes late at night.', about: 'you', sure: 0.95 }), before = await getMemoryEntry(dir, old.id);
     const tools = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
     const call = async (name, args) => (await tools.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).result;
     try {
-      const { seen, turn, outbound } = await ask(dir, 'When do I write the lamp oil scenes, late at night?', withMemory('I do not know.', [{ action: 'add', claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: lamp.id, claim: 'You sleep badly.', about: 'you' }]));
+      const { seen, turn, outbound } = await ask(dir, 'When do I write the lamp oil scenes, late at night?', withMemory('I do not know.', [{ action: 'add', claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: lamp.id, claim: 'You sleep badly.', about: 'you' }, { action: 'revise', id: old.id, claim: 'You sleep badly.' }, { action: 'revise', id: old.id, about: 'work' }]));
       assert.ok(kept(seen).includes(lamp.id) && !seen.includes(old.claim) && !outbound.items.some((x) => x.ref === old.id));
       assert.equal(turn.memoryUpdates, undefined);
-      assert.equal(turn.memoryRefused?.length, 2);
+      assert.equal(turn.memoryRefused?.length, 4);
       assert.ok((await call('revise_own_memory', { id: lamp.id, claim: 'You sleep badly.', about: 'you' })).isError);
       assert.ok((await call('add_own_memory', { claim: 'You sleep badly.', about: 'you' })).isError);
+      for (const change of [{ claim: 'You sleep badly.' }, { about: 'work' }, { note: 'Seen again.' }]) {
+        const said = await call('revise_own_memory', { id: old.id, ...change });
+        assert.ok(said.isError && !JSON.stringify(said).includes('lamp oil'), 'an entry about you is changed by no agent, and not told to it');
+      }
+      const work = await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim: 'The pilot trusts no charts.' });
+      for (const about of ['', null]) await call('revise_own_memory', { id: work.id, about, note: 'Seen again.' });
+      assert.equal((await getMemoryEntry(dir, work.id)).about, 'work', 'what is about the work stays so when nothing is said');
       const { text } = (await call('list_own_memory', {})).content[0];
       assert.ok(text.includes(LAMP) && !text.includes(old.claim));
       assert.ok(!(await listAgentMemory(dir)).some((e) => e.claim === 'You sleep badly.'));
-      assert.equal((await getMemoryEntry(dir, old.id)).status, 'held');
+      assert.deepEqual(await getMemoryEntry(dir, old.id), before);
+      const gone = await call('revise_own_memory', { id: old.id, action: 'withdraw' });
+      assert.ok(!gone.isError && !JSON.stringify(gone).includes('lamp oil'), 'it can be taken back, and is not told then either');
+      assert.equal((await getMemoryEntry(dir, old.id)).status, 'withdrawn');
     } finally {
       tools.close();
     }

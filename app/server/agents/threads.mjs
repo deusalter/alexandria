@@ -1300,7 +1300,7 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
         const entry = await addMemoryEntry(archiveDir, agent, act);
         applied.push({ action: 'add', entry });
       } else if (action === 'revise' && act.id) {
-        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act);
+        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act, { byAgent: true });
         applied.push({ action: 'revise', entry });
       } else if (withdraws && (act.id || act.claim)) {
         const meant = await entryToWithdraw(archiveDir, agent, act);
