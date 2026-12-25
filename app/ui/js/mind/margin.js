@@ -2,6 +2,7 @@
 import { A, api } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
+import { formulas } from '../formula.js';
 import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -350,8 +351,8 @@ const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, plainLink(text.slice(start, stop))), plainLinks(text.slice(stop))];
-const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
+const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
+const plainLinks = s => formulas(s).replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
   if (m) {
