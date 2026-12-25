@@ -48,6 +48,7 @@ const FILES = {
   'memory/notes/bare.md': '',
   'summons/s-1.json': '{"id":"s-1","prompt":"What is water?"}',
   'scholar/sources/x.json': '{"id":"x","title":"A Source"}',
+  'scholar/files/x/paper.pdf': '%PDF-1.4 a paper',
 };
 const put = async (dir, rel, body) => { const f = path.join(dir, rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, body); };
 const read = (dir, rel) => fs.readFile(path.join(dir, rel), 'utf8');
@@ -287,11 +288,11 @@ check('when the day a mark comes from has been let go meanwhile, only part of it
 });
 
 check('what goes after an earlier day or a backup was put back is seen, in the very same second too', async () => {
-  const rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md', others = ['manuscripts/ms-door/pictures/sea.png', 'memory/notes/idea.md', 'memory/notes/sea.png', 'summons/s-1.json'];
-  for (const which of ['day', 'backup', 'backup, and the app stops at once']) {
+  const rel = 'notes/w-sea.jsonl', chapter = 'manuscripts/ms-door/02-two.md', others = ['manuscripts/ms-door/pictures/sea.png', 'memory/notes/idea.md', 'memory/notes/sea.png', 'summons/s-1.json', 'scholar/files/x/paper.pdf'];
+  for (const which of ['day', 'backup', 'day, and the app stops at once', 'backup, and the app stops at once']) {
     const dir = await archive('put-back-' + which.replace(/\W+/g, '-'));
     const [day] = await fs.readdir(path.join(dir, 'history/days'));
-    const backup = which !== 'day' && (await createArchiveBackup(dir)).buffer;
+    const backup = which.startsWith('backup') && (await createArchiveBackup(dir)).buffer;
     await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
     await atomicWriteFile(path.join(dir, chapter), 'The sea stayed out.\n');
     await new Promise((r) => setTimeout(r, 1010 - (Date.now() % 1000)));
@@ -341,6 +342,9 @@ check('a mark removed on another computer is not missed, though this one wrote i
   // A third is only changed there: its wording from before the change lies in the trash, and says nothing of a removal.
   await put(dir, '.trash/' + new Date().toISOString().replace(/[-:.]/g, '') + '-0a1b2c3f-notes__w-sea__a-003.jsonl', mark(3, 'tide'));
   await put(dir, 'notes/w-sea.jsonl', '');
+  assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
+  // Neither when the app wrote the file since, without it.
+  await createAnnotation(dir, { workId: 'w-sea', textId: 't', start: 0, end: 1, quote: 'x', note: 'new' });
   assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
   await close(dir);
 });
