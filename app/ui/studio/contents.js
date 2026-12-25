@@ -7,7 +7,7 @@ import { lay, mark as only } from './rows.js';
 import { beginIn, writeIn } from './blank.js';
 import { add, bodyOf, headings, indexAt, joinUp, kin, move, moveHeading, moveScene, places, reach, remove, rename, scenes, section, sectionOf, sections, UNTITLED } from './text.js';
 import { carryScene } from './carry.js';
-import { shownName, spoken } from './setting.js';
+import { shownName, spoken, unnoted } from './setting.js';
 
 // o: { host, view, draft, essay, width(), go(pos), back(spot), spot(), generic(i, state), words(s), total(), today(), goals(), want({ targetWords, targetDate, dayTarget }), share(), noteDay(), num(n), say(text, act), meta(), announce(words), undo(), redo(), onClose(from) }
 export function makeContents(o) {
@@ -50,7 +50,7 @@ export function makeContents(o) {
   const called = (x) => spoken(x.text.replace(/\s+#+\s*$/, '')) || x.text;
   // What does not end in a sign, like a caption, a date or a table, stands alone.
   const opening = (t) => { let out = ''; for (const x of t.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split(/\n[ \t]*\n/)) { const w = spoken(x); if (w) out += (out && ' ') + w; if (w && !/[.!?…,;:–—。！？-]["'”’»)」』]*$/.test(w)) break; } return out; };
-  const first = (sc) => { const t = st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 400)); return (opening(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
+  const first = (sc) => { const t = unnoted(st().sliceDoc(sc.from, Math.min(sc.to, sc.from + 4000))).slice(0, 400); return (opening(t.replace(/^(?:#{1,3}[ \t].*(?:\n+|$))+/, '').split(/\n#{1,3}[ \t]/)[0]) || spoken(t)).split(' ').slice(0, 8).join(' '); };
   const rule = (n, most, goal) => h('i', { class: 'pp-rule', style: `--long:${(n / most * 100).toFixed(2)}%${goal ? `;--goal:${(Math.min(goal, most) / most * 100).toFixed(2)}%` : ''}`, 'data-goal': goal ? '' : null });
   function draw(keep) {
     const state = st(), all = sections(state), cur = indexAt(state, state.selection.main.head), key = keep || (rows[on] && rows[on].key), most = Math.max(1, ...all.map((s) => s.kind === 'chapter' ? Math.max(o.words(s), draft.more.get(s.n)?.target || 0) : 0)); rows = []; let no = 0; const out = [];
@@ -117,7 +117,7 @@ export function makeContents(o) {
   // The word that was pressed goes away with its message: the list has the keys again.
   const undone = (key) => { o.undo(); wound(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
   function take() {
-    const r = rows[on]; if (!r || r.inner) return; const t = remove(st(), r.i), what = r.s.title.trim() || o.generic(r.i, st()); if (!t) return; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
+    const r = rows[on]; if (!r || r.inner) return; const t = remove(st(), r.i), what = shownName(r.s.title) || o.generic(r.i, st()); if (!t) return; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
     o.say(r.s.kind === 'part' ? 'Removed. Its chapters stay.' : `Removed ${what}.`, { word: 'Undo', fn: () => undone(r.key) });
   }
 
@@ -132,12 +132,12 @@ export function makeContents(o) {
     else if (k === 'Enter') { done(); const r = rows[on]; was = null; close(true); o.go(into(r)); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); if (!card.hidden) name.focus(); }
   });
   // Pressed twice, it goes there and closes. The first press draws the list anew, so what was pressed is known by its name.
-  let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { twice = e.detail === 2 ? pressed : null; });
+  let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { twice = e.detail === 2 ? pressed : null; if (e.detail === 1) pressed = null; });
   // Where the chapter above has folded in between, the second press meets no row, or the wrong one.
   list.addEventListener('dblclick', () => { const r = open && twice && rows.find((x) => x.key === twice); if (r) { close(true); o.go(into(r)); } });
-  list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; });
+  list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
-    if (!drag) return; if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
+    if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
     const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
     if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && !x.inner && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
