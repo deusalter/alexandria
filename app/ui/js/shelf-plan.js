@@ -5,6 +5,7 @@
 // the window, and past that in a case that scrolls.
 
 const FACE = .66;                                   // a cover's width for its height
+const drawn = (px) => Math.floor(px * 64) / 64;     // as fine as the browser draws. Reckoned finer, the last of many rows is some pixels from where it stands
 const tall = (mm) => (mm > 240 ? 240 + (mm - 240) * .4 : Math.max(165, mm)); // an atlas stands out, but dwarfs nobody
 
 /** A title as it stands on a spine. One that would take more than four or five lines ends after the words that fit. */
@@ -120,7 +121,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     if (best && air >= 100) break;
   }
   if (best) return { ...best.p, over };
-  const base = 30 * u, shut = (n, some) => { const h = caseH / n; return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
+  const base = 30 * u, shut = (n, some) => { const h = drawn(caseH / n); return lay('case', h, Math.max(16 * u, Math.min(26 * u + over / n, h - base - 120 * u)), base, some); }; // in a low window the air above the books gives way before the books do
   let whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); p = shut(whole); // as many rows as go whole into the window, or as few as hold the books
   while (low && whole > 1 && p.rows.length < whole) { const q = shut(whole - 1); if (q.rows.length > whole - 1) break; p = q; whole--; }
   if (low && p.rows.length === 1) p = facing((some) => shut(1, some), true); // choosing one moves nothing in a case
@@ -128,10 +129,11 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
 }
 
 /** Where a shelf that scrolls has to stand so that row i is seen, with every row in the window whole; null when it stands
-    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. */
+    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. A window is
+    whole pixels high and a row is not: at the end the browser stops up to two of them short of the last row's place. */
 export function standAt(p, i, s, first) {
   const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
-  return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
+  return !first && s <= top + 1 && s >= low - 2 ? null : first || s > top ? top : low;
 }
 
 /** The width of the longest word of a title. */
@@ -143,10 +145,14 @@ export const seenAt = (p, id, s) => { const i = p.rows.findIndex((r) => r.books.
 /** A shelf laid out anew, for a window of another size or for other books, stands on a whole row again: the one whose first book
     stood at the top before. was: the plan it had, s: where it stood in it. */
 export function standAgain(p, was, s) {
-  if (!was?.scrolls || !p.scrolls || s < 2) return 0;
-  const id = was.rows[Math.min(was.rows.length - 1, Math.max(0, Math.round((s - was.over) / was.rowH)))].books[0]?.id, i = p.rows.findIndex((r) => r.books.some((b) => b.id === id));
+  const id = was ? topOf(was, s) : left, i = p.scrolls && id ? p.rows.findIndex((r) => r.books.some((b) => b.id === id)) : 0;
   return i > 0 ? p.over + i * p.rowH : 0;
 }
+/** The first book of the row that stands at the top, in a shelf that scrolls and has been moved. */
+const topOf = (p, s) => (p.scrolls && s >= 2 ? p.rows[Math.min(p.rows.length - 1, Math.max(0, Math.round((s - p.over) / p.rowH)))].books[0]?.id : null);
+let left = null;
+/** You leave this shelf: it stands the same when you come back. Without one that is forgotten, for books in another order. */
+export const leaveShelf = (el) => { const at = el?._rows?.(); left = at ? topOf(at.p, el.scrollTop) : null; };
 
 /** Let go between two rows, a shelf that scrolls glides on to the next whole one, the way you were going. (The browser's own
     snapping pulls a single notch of the wheel back, and its own gliding swallows the next one.) plan(): how the books lie now.
@@ -154,15 +160,18 @@ export function standAgain(p, was, s) {
     over that notch. So where the wheel asks it to go is reckoned here, and that is where it comes to rest. Returns what holds
     it still, for whoever has just moved the shelf otherwise. */
 export function restOnRows(el, plan) {
-  let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then
+  let was = el.scrollTop, down = true, wait = 0, frame = 0, goal = null, lay = null, glides = false, ended = -1e4, bound = 0; el._rest?.abort(); el._rest = new AbortController(); // goal: where the wheel asks it to go, until it rests; lay: how the books lay then; bound: where a glide is going
   const on = (kind, fn) => el.addEventListener(kind, fn, { passive: true, signal: el._rest.signal }), still = () => { clearTimeout(wait); cancelAnimationFrame(frame); glides = false; };
   const later = (ms, fn = rest) => { clearTimeout(wait); wait = setTimeout(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => fn()); }, ms); }; // by the next frame the shelf has moved by what the page has heard of
   const short = () => goal !== null && (down ? goal - el.scrollTop : el.scrollTop - goal) > 2; // short: it is not yet where the wheel asked it to go
   const hold = () => { still(); goal = null; was = el.scrollTop; };
   on('wheel', (e) => {
     if (!e.deltaY || e.ctrlKey) return;
+    // A notch that comes while it glides goes a row beyond where that glide was going: by its own 100 px it might not pass it.
+    const broke = glides && Math.abs(e.deltaY) >= 50 && e.deltaY > 0 === down;
     still(); const p = plan(); if (goal === null || lay !== p) { goal = was; lay = p; }
-    goal = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, goal + e.deltaY)); down = e.deltaY > 0; later(160); // if it does not move at all
+    goal += e.deltaY; if (broke) goal = down ? Math.max(goal, bound + 4) : Math.min(goal, bound - 4); // 4: more than the pixel the browser rounds by
+    goal = Math.max(0, Math.min(el.scrollHeight - el.clientHeight, goal)); down = e.deltaY > 0; later(160); // if it does not move at all
   });
   on('pointerdown', hold); on('pointerup', () => later(80)); // held still under the hand, and on its way again when you let go
   on('scroll', () => {
@@ -176,6 +185,7 @@ export function restOnRows(el, plan) {
     if (!p?.scrolls || !el.isConnected) return;
     const at = (from - p.over) / p.rowH, near = Math.round(at), whole = near > 0 && Math.abs(at - near) * p.rowH < 2, m = whole ? near : down ? Math.max(1, Math.ceil(at)) : Math.floor(at); // the browser rounds: a pixel is no way
     const to = from < 2 || from > end - 2 ? from : Math.min(end, m > 0 ? p.over + m * p.rowH : 0), t0 = performance.now(), ms = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 240; if (Math.abs(to - s) < 2) return;
+    bound = to;
     const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; el.scrollTop = k < 1 ? s + (to - s) * (1 - (1 - k) ** 3) : to; was = el.scrollTop; glides = k < 1; if (glides) frame = requestAnimationFrame(step); };
     cancelAnimationFrame(frame); step();
   }
@@ -238,7 +248,7 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
     }
   }
   const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [], air = top(at.c, at.w), deep = named ? linesOver(at.c, at.w) : 1;
-  const rowH = whole ? caseH / whole : tight ? air + h + gy : Math.min(air + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count);
+  const rowH = drawn(whole ? caseH / whole : tight ? air + h + gy : Math.min(air + h * 1.3 + gy, (room - (count > 1 ? foot : 0) + gy) / count));
   let i = 0;
   sets.forEach((g, j) => g.ids.forEach((id, k) => {
     const x = (i % at.c) * pitch(at.c, at.w);

@@ -1,6 +1,8 @@
 // The lines at the head of an entry. The index and the privacy rules both read them here: an entry that had another day
 // or title in one than in the other would lose what is said about it.
 
+import { slugify } from './fs-atomic.mjs';
+
 function parseYamlScalar(raw) {
   const v = raw.trim();
   if (!v || v === 'null' || v === '~') return null;
@@ -16,6 +18,13 @@ function parseYamlScalar(raw) {
     return inner.split(',').map((item) => parseYamlScalar(item)).filter((item) => item !== null && item !== '');
   }
   return v;
+}
+
+/** What an entry is called: its title, or else what its file is called, and a day that is called nothing by its date. */
+export function entryTitle(fm, baseName) {
+  if (typeof fm.title === 'string' && fm.title.trim()) return fm.title;
+  const [, day, words] = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName) || [null, null, slugify(baseName, 'entry')];
+  return words ? words.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : day;
 }
 
 export function parseFrontMatter(raw) {

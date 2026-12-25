@@ -254,7 +254,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote }).catch(() => {});
+            const said = method === 'PUT' && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
             const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
