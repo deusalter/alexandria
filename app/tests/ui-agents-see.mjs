@@ -197,10 +197,27 @@ try {
     await start(); const sent = page.locator('.see-open'); await sent.first().waitFor();
     equal(await sent.evaluateAll(all => all.slice(0, 2).map(x => [...x.children].slice(0, 3).map(y => y.textContent))), [['Claude Code', '“how deep is the bay” · “shingle”', 'Thesis'], ['Codex', 'Nothing sent', 'Letters']], 'Sent');
     await sent.nth(0).click();
-    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found', 'Kept in its memory', 'You sail in winter.'], 'Step by step');
+    equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1 | Twelve fathoms, over shingle.', 'Soundings · ¶2 | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found'], 'Step by step');
     await sent.nth(0).click();
     const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
+  });
+
+  await check('what an agent notes for itself is named nowhere, and what it quotes of yours is still shown', async () => {
+    const texts = path.join(dir, 'books', work.id, 'text'), chapter = JSON.parse(fs.readFileSync(path.join(texts, fs.readdirSync(texts).sort()[0]), 'utf8'));
+    const its = { ref: 'cl-u-07', kind: 'agent-memory', title: 'claude memory (understanding)', text: 'The book turns on the bay.\nQuote (' + chapter.id + ':1): Twelve fathoms, over mud.\nThe bar moves.\nReader reply: Not the bay, the bar.' };
+    await setExclusion(dir, 'all:agent-memory'); await setExclusion(dir, 'cl-u-07');
+    await recordOutbound(dir, { agent: 'claude', items: [{ ref: 'h-1', kind: 'memory', title: 'The pier', text: 'Slate water.' }, { ...its, kind: 'agent-memory:understanding', title: 'The book turns on the bay.', text: 'The book turns on the bay.' }], excluded: [{ ref: 'cl-u-08', matchedExclusion: 'note-folder:Garden', title: 'The beds are a map.' }], promptChars: 12 });
+    await recordOutbound(dir, { agent: 'codex', purpose: 'conversation', items: [{ ...its, kind: 'agent-memory:understanding' }], promptChars: 12 });
+    const from = (tool, items) => recordOutbound(dir, { agent: 'antigravity', purpose: 'mcp:' + tool, place: 'mcp', source: 'external-mcp', tool, project: 'Charts', items });
+    await from('list_own_memory', [its]); await recordOutbound(dir, { agent: 'claude', purpose: 'mcp:add_own_memory', place: 'mcp', source: 'in-app-mcp', tool: 'add_own_memory', items: [its] });
+    await start(); const sent = page.locator('.see-open'), first = i => page.locator('.see-entry').nth(i).locator('.see-sent').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))); await sent.first().waitFor();
+    equal(await sent.evaluateAll(all => all.slice(0, 3).map(x => [...x.children].slice(0, 2).map(y => y.textContent))), [['Antigravity', 'Its own notes'], ['Codex', 'Its own notes'], ['Claude Code', 'The pier']], 'Sent');
+    for (const i of [0, 1, 2]) await sent.nth(i).click();
+    const quoted = [`The Northern Soundings · ${chapter.title} · ¶1 | Twelve fathoms, over mud.`, 'What you answered | Not the bay, the bar.'];
+    await page.locator('.see-of', { hasText: '¶1' }).nth(1).waitFor();
+    equal([await first(0), await first(1), await first(2)], [['Its own notes', ...quoted], quoted, ['The pier | Slate water.', 'Its own notes']], 'What went');
+    ok(!/remember|memory|cl-u-0/i.test(await page.locator('#main').innerText()), 'the page names what an agent keeps: ' + /.*(remember|memory|cl-u-0).*/i.exec(await page.locator('#main').innerText()));
   });
 
   await check('what an agent is sent stands there while you look, and what you read stays open and where it is', async () => {
