@@ -6,7 +6,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from '
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
-import { COMMON, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, marked, outgrown, saysIt, seek, telling, termsOf } from './match.js';
+import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, marked, outgrown, saysIt, seek, telling, termsOf } from './match.js';
 import { longDate } from './mind/daybook.js';
 import { asRead, fileName, forget, isNote, lastNotes, nowMade, stem, toNote, wasIn } from './mind/folders.js';
 import { blocksOf, draw } from './mind/markdown.js';
@@ -89,7 +89,7 @@ async function notes(words, signal) {
   const all = some.map(n => {
     const how = n.match && (n.match.how ?? saysIt([fold(n.match.text)], terms).how);
     const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
-    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holds(fold(name), loose) ? nameRank(fold(name), loose) : 1.9) : 2 + how / 8, longer: !called && outgrown(fold(said), terms, how) }; // as your days are ranked beside them
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: !mine ? 3 : called ? (holds(fold(name), loose) ? nameRank(fold(name), loose) : 1.9) : 2 + how / 8, longer: !called && how >= HOW.rowGrows && outgrown(fold(said), terms) }; // as your days are ranked beside them
   });
   all.more = total > all.length; return all;
 }
@@ -180,7 +180,7 @@ function find(typed) {
   for (const x of [...things, ...doable(), ...inside()]) {
     if (holds(x.folded, loose)) { hits[x.group].push({ ...x, rank: nameRank(x.folded, loose) }); continue; }
     const { at: i, how } = x.quiet || !x.inside ? { at: -1 } : saysIt(x.inside, terms);
-    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: outgrown(x.inside[i], terms, how), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
+    if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 + how / 8, longer: how >= HOW.rowGrows && outgrown(x.inside[i], terms), ...(i < x.yours && { you: true, under: joined(['Your note', x.under]) }) }); // yours: how many of its paragraphs are your note
   }
   for (const id in hits) hits[id].sort((a, b) => !!a.work?.guide - !!b.work?.guide || a.rank - b.rank); // the guide after your own
   const { chapters, notes, words: all, total: every, why } = got;
@@ -400,7 +400,7 @@ const FEW = 40; // as many are drawn at once, and more when you come near the la
 function places(read, chapter) {
   const all = read.filter(b => holds(inFold(b), terms)), tell = telling(terms), some = all.length ? all : read.filter(b => tell.some(t => seek(inFold(b), t) >= 0));
   const sure = new Set(some.filter(b => (all.length ? holdsWhole(inFold(b), terms) : tell.some(t => holdsWhole(inFold(b), [t])))));
-  return [...sure, ...some.filter(b => !sure.has(b))].map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
+  return [...sure, ...some.filter(b => !sure.has(b) && !(sure.size && outgrown(inFold(b), terms)))].map(b => ({ b, hash: `#reader/${chapter.id}?at=${b.id}` }));
 }
 function listOf(some) {
   const el = h('div', { class: 'fi-places' });

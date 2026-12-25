@@ -83,6 +83,8 @@ try {
         // What only has the longer word does not stand above a book that says it: it is in the list of its kind.
         const there = (name) => all.some((l) => l.all.includes(name)); ok(there(first) && there(then) === (chip === 'In books'), `${typed}, everything: ${names(all)}`);
       }
+      // Beside the list, too: the other places of its chapter are those that say it.
+      await page.waitForSelector('.fi-see .fi-text mark'); const beside = await page.locator('.fi-see mark').allInnerTexts(); ok(beside.length === 1 && beside[0] === whole, `${typed}, beside the list: ${beside.join('|')}`);
       await only('Everything');
     }
     ok((await type('boske')).some((r) => /Fourth, /.test(r)), 'typing on does not find it: ' + (await rows()).join(' / ')); ok(/^“?The skerryman/.test((await type('skerrym'))[0]), (await rows()).join(' / '));
