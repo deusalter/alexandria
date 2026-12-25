@@ -75,10 +75,12 @@ export function again(state, s) {
   const doc = state.doc; if (!s || s.kind !== 'chapter' || s.end <= s.body) return null; const n = doc.lineAt(s.body).number, last = doc.lineAt(s.end).number;
   const i = twice((k) => (n + k > last ? null : doc.line(n + k).text), s.title); return i < 0 ? null : doc.line(n + i);
 }
-// Where the words of a chapter begin in its file: after that heading, if there is one.
+// Where the words of a chapter begin in its file: after that heading, if there is one. Where only footnotes follow it, that is
+// the line left for words above them, once there is one.
 export function onset(state, s) {
-  let l = again(state, s); if (!l) return s.body;
-  do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end); return l.from;
+  const named = again(state, s); if (!named) return s.body;
+  let l = named; do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end);
+  return (l.number - named.number > 2 && /^\[\^[^\]\s]+\]:(\s|$)/.test(l.text) ? state.doc.line(l.number - 2) : l).from;
 }
 // The heading and the empty lines after it, while they are not shown: { from, to }, or null.
 export function unseen(state, s) {
@@ -111,8 +113,9 @@ function kept(tr) {
 function shield(st, from, to, out, last = -1) {
   const l = st.field(places);
   for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
-      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), after = (e.kind === 'chapter' && unseen(st, section(st, i))?.to) || Math.min(st.doc.length, head + 1); last = i;
+      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), u = e.kind === 'chapter' ? unseen(st, section(st, i)) : null, next = Math.min(st.doc.length, head + 1), after = u?.from === next ? u.to : next; last = i;
       if (from <= start && to >= head) out.push(start, after); else { out.push(start, e.pos + e.len); if (e.kind === 'chapter') out.push(head, after); }
+      if (u && u.from !== next) out.push(u.from - 1, u.to);   // below its properties, which are yours to change
     }
   return last;
 }

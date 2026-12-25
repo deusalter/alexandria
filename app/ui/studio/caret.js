@@ -14,7 +14,7 @@ function seen(st, pos, own) {
 }
 // A line to write in before anything else in a chapter: its first one, or one made for it above the footnotes it consists of.
 // -> { at, gap } where the words go, and what goes in after them.
-export function opened(st, s) { const at = beginning(st, s); return { at: at ?? s.body, gap: at == null ? '\n\n' : '' }; }
+export function opened(st, s) { const at = beginning(st, s); return { at: at ?? onset(st, s), gap: at == null ? '\n\n' : '' }; }
 // (state, pos) -> true for an empty line the caret may stand in all the same: one a template left for you.
 export const lets = Facet.define();
 // Going somewhere, moving chapters about, and putting in words that end with their footnotes: you go on after the last words
