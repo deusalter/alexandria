@@ -85,6 +85,23 @@ try {
     equal(await page.locator('.du-whole').evaluateAll(all => new Set(all.map(x => Math.round(x.getBoundingClientRect().top))).size), 1, 'They stand side by side');
   });
 
+  await check('a question has room for all its lines, also when its letters come late', async () => {
+    const late = async r => { await new Promise(x => setTimeout(x, 500)); await r.continue().catch(() => {}); };
+    await page.route(/\.woff2?(\?|$)/, late);
+    try {
+      await page.goto('about:blank');
+      await page.goto(`${base}/ui/index.html?theme=engine&light=day&nohint#reader/${t}?at=${t}:1`);
+      await page.locator(`[data-block="${t}:1"]`).waitFor();
+      await page.evaluate(at => getSelection().selectAllChildren(document.querySelector(`[data-block="${at}"]`)), t + ':1');
+      await page.keyboard.press('a');
+      await page.locator('.dl-line').fill('What does this rest on?');
+      await page.waitForFunction(() => { const x = document.querySelector('.dl-line'), s = getComputedStyle(x); return document.fonts.check(`${s.fontSize} ${s.fontFamily}`, x.value) && document.fonts.status === 'loaded'; });
+      const [cut, lines] = await page.locator('.dl-line').evaluate(x => new Promise(done => requestAnimationFrame(() => setTimeout(() => done([x.scrollHeight - x.clientHeight, x.scrollHeight / parseFloat(getComputedStyle(x).lineHeight)]), 50))));
+      equal([lines > 1.8, cut <= 1], [true, true], `Two lines, and none cut off (${lines}, ${cut})`);
+    } finally {
+      await page.unroute(/\.woff2?(\?|$)/, late);
+    }
+  });
   await check('At the same time takes all three and says what it costs; each can be let go of, down to one', async () => {
     calls = 0;
     await ask('Who put the lamp out?');
