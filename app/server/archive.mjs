@@ -12,6 +12,7 @@ import {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
   notifyArchiveChanged,
 } from './index-db.mjs';
 
@@ -37,6 +38,7 @@ export {
   beginArchiveMutation,
   flushArchiveWatchChanges,
   endArchiveMutation,
+  tellOfFiles,
   notifyArchiveChanged,
 };
 

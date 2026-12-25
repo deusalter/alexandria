@@ -1,9 +1,9 @@
 /* The headings of a long note under its name in the column: they lead there, and a section is moved by them with all that
    is under it, by Alt and an arrow or with the mouse. */
 import { h } from '../dom.js';
-import { blocksOf } from './markdown.js';
+import { blocksOf, headOf } from './markdown.js';
 
-const level = (src, b) => /^#+/.exec(src.slice(b.start))[0].length,
+const level = (src, b) => headOf(b, src).level,
   still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The sections of a note: { i: the block that names it, level, from, to }, each with all that is under it. */

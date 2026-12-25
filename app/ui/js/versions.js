@@ -11,6 +11,8 @@ export const twoOf = relPath => two.find(x => x.relPath === relPath) || null;
 export const versionHref = c => '#versions/' + encodeURIComponent(c.id);
 /** The two versions of a day in the daybook, which is all on one page: the day itself says it (mind/daybook.js). */
 export const twoOfDay = id => two.find(x => x.domain === 'memory' && plain(x.openRoute) === '#human-memory/' + id) || null;
+/** Whether a day of the daybook has come only in part. */
+export const dayLate = id => part.some(x => plain(x.openRoute) === '#human-memory/' + id);
 /** Files of a folder the other computer has and this one does not yet. */
 export const awaited = folder => missing.filter(x => x.startsWith(folder + '/') && !x.slice(folder.length + 1).includes('/'));
 
@@ -21,14 +23,16 @@ const isAt = route => {
   const at = here(), r = route && plain(route);
   if (!r || !r.includes('/')) return false;
   if (at === r || at.startsWith(r + '/')) return true;
-  if (at === '#agent-memory') return r.startsWith(at + '/'); // where all of them speak
   const { surface, arg } = state.route, open = surface === 'reader' && known((arg || '').split(':')[0]);
   return !!open && r === '#reader/' + open.workId;
 };
 
+/** A day of the daybook, which says it under its date. A note's address goes on with n/. */
+const isDay = route => /^#human-memory\/(?!n\/)/.test(route || '');
+
 let tab = null, said = null;
 function mark() {
-  const c = two.find(x => x.domain !== 'memory' && isAt(x.openRoute)), late = !c && part.some(x => isAt(x.openRoute));
+  const c = two.find(x => x.domain !== 'memory' && isAt(x.openRoute)), late = !c && part.some(x => !isDay(x.openRoute) && isAt(x.openRoute));
   const is = c ? versionHref(c) : late ? 'late' : null;
   if (tab?.isConnected && is === said) return; // it may have the focus
   tab?.remove(); tab = null; said = is;

@@ -56,6 +56,14 @@ try {
     must(String(await words()) === String(was), 'It came back in another place: ' + await words());
   });
 
+  await runner.check('a note that comes later stands under its highlight at once, on the page you are on', async () => {
+    await turnTo('Middlemarch');
+    await page.evaluate(text => { const d = new DataTransfer(); d.items.add(new File([text], 'My Clippings.txt')); document.querySelector('.page.library').dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true })); },
+      clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence') + 'Middlemarch (George Eliot)\r\n- Your Note on Location 305 | Added on Monday, 2 March 2026 10:05:00\r\n\r\nRead this one aloud.\r\n==========\r\n');
+    await page.getByText('Read this one aloud.').waitFor({ timeout: patient(15000) });
+    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words());
+  });
+
   await runner.check('the book is added from the page, and its highlight stands in it', async () => {
     await turnTo('The Northern Soundings');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Add the book' }).click()]);
@@ -124,6 +132,78 @@ try {
     await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 1);
     await leave(0); await inLibrary();
     await open('#library/waiting'); await inLibrary();
+  });
+
+  await runner.check('a book added the moment a note has come is taken in hand like any other', async () => {
+    const lamp = clip('Harbour Lights (Ida Wren)', 601, 'The lamp was trimmed twice in a night, whatever the weather.'), more = path.join(dir, 'Lamp Clippings.txt'); fs.writeFileSync(more, lamp);
+    await open('#library'); await until(() => document.querySelector('.lib-hand .lib-title'));
+    await open('#library/' + await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'Outward Bound').id));
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Outward Bound'); await page.locator('.lib-picker').first().setInputFiles(more);
+    await page.getByRole('button', { name: 'See them' }).click({ timeout: patient(20000) }); await inHand('Harbour Lights');
+    // The book reaches the server only once the page was drawn again for the note.
+    await page.route(/import\/queue\?name=harbour/, async r => { await until(() => document.querySelector('#main .page') !== window.before); await r.continue(); });
+    await page.evaluate(async ([book, note]) => {
+      const { add } = await import('/ui/js/adding.js'), { on } = await import('/ui/js/bus.js'); window.before = document.querySelector('#main .page');
+      const off = on('highlights:wait', () => { off(); add([{ file: new File([Uint8Array.from(atob(book), c => c.charCodeAt(0))], 'harbour-lights.epub') }]); });
+      add([{ file: new File([note], 'My Clippings.txt') }]);
+    }, [createSampleEpub({ title: 'Harbour Lights', author: 'Ida Wren', year: '1911', chapters: [{ title: 'Chapter I', body: ['The lamp was trimmed twice in a night, whatever the weather.'] }] }).toString('base64'),
+      lamp + 'Harbour Lights (Ida Wren)\r\n- Your Note on Location 603 | Added on Monday, 2 March 2026 10:06:00\r\n\r\nBy whom?\r\n==========\r\n']);
+    await until(() => document.querySelector('.lib-hand .lib-title')?.textContent === 'Harbour Lights');
+  });
+
+  // The same book in a newer edition: one of your marks stands in another chapter now, the words of one stand twice, and those of one nowhere.
+  const soundings = [['Chapter I. On Benchmarks', ['Every coast begins with a cut.', 'The surveyors worked in calm weather, measuring twice across the grey channel before they wrote a figure down.', 'When fog settled over the outer skerries, the chart held nothing but white paper.']],
+    ['Chapter II. White Paper', ['Nothing on a nautical chart speaks louder than an empty bay where soundings stop.', 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', STONE, 'There was a date in pencil, and under it a date in pencil.']]];
+  const theirs = () => page.evaluate(async id => (await import('/ui/js/archive.js')).A.annotations.filter(a => a.workId === id).map(a => [a.quote, a.textId, a.waits || '', a.was ? 'moved' : '']), book);
+  let book = null;
+
+  await runner.check('a book read in again: a mark goes to its words, and those that cannot are seen to wait', async () => {
+    await open('#library'); await until(() => document.querySelector('.lib-title')); const ask = (method, url, body) => page.evaluate(async ([m, u, b]) => (await import('/ui/js/archive.js')).api(m, u, b), [method, url, body]);
+    book = await page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.find(w => w.title === 'The Northern Soundings').id);
+    const texts = (await ask('GET', `/api/works/${book}/texts?include=blocks`)).texts, mark = async quote => { const t = texts.find(x => x.blocks.some(b => b.text.includes(quote))), b = t.blocks.find(x => x.text.includes(quote)), start = b.text.indexOf(quote); await ask('POST', '/api/annotations', { textId: t.id, block: b.id, start, end: start + quote.length, quote, note: 'Whose hand?', kind: 'note' }); };
+    await mark('trusting a single figure'); await mark('a date in pencil'); await open('#library'); await until(() => document.querySelector('.lib-title'));
+    const newer = path.join(dir, 'northern-soundings-2.epub'); fs.writeFileSync(newer, createSampleEpub({ chapters: soundings.map(([title, body]) => ({ title, body })) }));
+    await page.locator('.lib-picker').first().setInputFiles(newer); await page.locator('.adding .word[aria-expanded]', { hasText: 'not added' }).click({ timeout: patient(20000) }); await page.getByRole('button', { name: 'Replace' }).click();
+    await until(() => document.getElementById('toast').textContent.startsWith('1 mark moved to its words. 2 marks wait for their place.')); const got = new Map((await theirs()).map(x => [x[0], x.slice(2).join('')]));
+    must(got.get(STONE) === 'moved' && got.get('trusting a single figure') === 'gone' && got.get('a date in pencil') === 'twice', JSON.stringify([...got]));
+    await page.getByRole('button', { name: 'See them' }).click(); await until(() => location.hash === '#library/waiting' && document.querySelectorAll('.wait-one').length === 2);
+    must(await page.locator('h1').first().innerText() === 'Waiting for their place' && /2 marks without their place/.test(await page.locator('.wait-head').innerText()) && await page.getByRole('button', { name: 'Match a book' }).count() === 0, await page.locator('.wait-head').innerText());
+    must(/stands twice now/.test(await page.locator('.wait-one', { hasText: 'a date in pencil' }).innerText()) && /Whose hand\?/.test(await page.locator('.wait-one').first().innerText()), 'What you wrote, or why it waits, is not there');
+  });
+
+  await runner.check('a link to a paragraph that is in another chapter now leads to it, and so do your bookmark and your place', async () => {
+    const [old, now] = await page.evaluate(async id => { const { A } = await import('/ui/js/archive.js'), { moved } = A.get(id); return Object.entries(moved).find(([k]) => k.includes(':')); }, book);
+    const sees = () => until(words => [...document.querySelectorAll('.book .blk')].some(p => { const r = p.getBoundingClientRect(); return p.textContent.replace(/\u00ad/g, '').includes(words) && r.top >= 0 && r.bottom <= innerHeight; }), STONE)
+      .catch(async () => must(false, 'It is not in sight: ' + await page.evaluate(() => JSON.stringify([location.hash, innerHeight, ...[...document.querySelectorAll('.book .blk')].map(p => [p.dataset.block, Math.round(p.getBoundingClientRect().top), p.textContent.slice(0, 50)])]))));
+    await open('#library'); await until(() => document.querySelector('.lib-title')); await page.evaluate(([id, at]) => { const p = { textId: at.split(':')[0], block: at, at: 0 }; AX.store.set('place.' + id, p, { immediate: true }); AX.store.set('bookmarks.' + id, [p], { immediate: true }); }, [book, old]);
+    await open(`#reader/${old.split(':')[0]}?at=${old}`); await sees(); must(await page.evaluate(id => AX.store.get('bookmarks.' + id)[0].block, book) === now, 'The bookmark is where nothing is');
+    await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, old]); await open('#library/' + book); await until(() => document.querySelector('.lib-title')); must(await page.evaluate(id => AX.store.get('place.' + id).block, book) === now, 'The place you were at is lost');
+    // A chapter and a paragraph that are no more, as if the chapter had gone where that paragraph went: you are at its beginning, also in the chapter you read last.
+    const chapter = now.split(':')[0]; await page.evaluate(async ([id, to]) => { const { A } = await import('/ui/js/archive.js'), at = { textId: 't-no-more-1', block: 't-no-more-1:7', at: 12 }; AX.store.set('place.' + id, at); AX.store.set('last.reader', 't-no-more-1'); A.get(id).moved['t-no-more-1'] = to; (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }); }, [book, chapter]);
+    const kept = await page.evaluate(id => [AX.store.get('place.' + id), AX.store.get('last.reader')], book); must(kept[0].textId === chapter && kept[0].block === null && kept[0].at === 0 && kept[1] === chapter, 'What you read last is lost: ' + JSON.stringify(kept));
+    await page.evaluate(([id, at]) => AX.store.set('place.' + id, { textId: at.split(':')[0], block: at, at: 0 }, { immediate: true }), [book, now]);
+    await open('#reader/' + book); await sees(); await open('#library/waiting'); await until(() => document.querySelectorAll('.wait-one').length === 2);
+  });
+
+  await runner.check('one of them leads to where it was; left out it is gone, and comes back', async () => {
+    const one = page.locator('.wait-one', { hasText: 'trusting a single figure' }); await one.hover(); await one.locator('.wait-out').click(); await until(() => document.querySelectorAll('.wait-one').length === 1); must((await theirs()).length === 2, 'It is still in the book');
+    await page.locator('#toast button').click(); await until(() => document.querySelectorAll('.wait-one').length === 2); must((await theirs()).some(x => x[0] === 'trusting a single figure' && x[2] === 'gone'), 'It came back as something else');
+    await one.hover(); await one.locator('.wait-was').click(); await until(() => /^#reader\//.test(location.hash) && [...document.querySelectorAll('.book .blk')].some(p => /before they wrote a figure down/.test(p.innerText.replace(/\u00ad/g, ''))));
+    must(await page.evaluate(() => { const p = [...document.querySelectorAll('.book .blk')].find(x => /before they wrote a figure down/.test(x.innerText.replace(/\u00ad/g, ''))).getBoundingClientRect(); return p.top >= 0 && p.bottom <= innerHeight; }), 'The paragraph is not in sight');
+  });
+
+  await runner.check('a book with only short words in its name is still yours while its marks wait', async () => {
+    const name = about => page.evaluate(async ([id, body]) => { const { api, refresh } = await import('/ui/js/archive.js'); await api('PATCH', '/api/works/' + id, body); await refresh(); }, [book, about]);
+    await name({ title: 'On It', author: 'A. Fen' }); await open('#library/waiting'); await inHand('On It'); must(await page.locator('.wait-head .primary').textContent() === 'Read', 'A book that is here is taken for one that is missing');
+    await name({ title: 'The Northern Soundings', author: 'Clara Fenwick' });
+  });
+
+  await runner.check('one Step back in its details returns the mark that went, and Undo sends it on', async () => {
+    await open(`#library/${book}/details`); const row = page.locator('.det-row', { hasText: 'moved to its words' }), step = row.getByRole('button', { name: 'Step back' });
+    await page.route('**/marks', r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await step.click({ timeout: ms }); await until(() => /disk is full/.test(document.getElementById('toast').textContent)); must(await step.isEnabled(), 'It cannot be tried again'); await page.unroute('**/marks');
+    await step.click({ timeout: ms });
+    await until(() => /^Where they were/.test(document.getElementById('toast').textContent) && !/moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).every(x => x[2] && !x[3]), JSON.stringify(await theirs()));
+    await page.locator('#toast button').click(); await until(() => /moved to its words/.test(document.querySelector('.det-fields').textContent)); must((await theirs()).some(x => x[0] === STONE && x[3] === 'moved' && !x[2]), JSON.stringify(await theirs()));
   });
 
   await runner.check('no errors on the page', async () => { must(!errors.length, errors.join(' | ')); });

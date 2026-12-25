@@ -29,7 +29,7 @@ export function book(p, yes) {
   const id = whole(p.chapter),
     key = 'beside.' + id;
   if (A.typeOf(id) !== 'manuscript' || store.get(key, false) === yes) return false;
-  if (!(atDesk(p) && draft()?.stand(yes))) store.set(key, yes);
+  if (!(atDesk(p) && draft()?.stand(yes, true))) store.set(key, yes);
   return true;
 }
 

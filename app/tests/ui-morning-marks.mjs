@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, patient, waitForCondition } from './ui-harness.mjs';
+import { brokenWords } from './narrow.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-marks-')), runner = createRunner(), browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
 const start = async (day, hash = '#morning', none = false) => { // none: no mark comes back that day
@@ -88,6 +89,19 @@ try {
     let p = await start('2027-03-07T08:00:00Z', '#morning', true); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); assert.equal(await text(p, '.mn-lead mark.hl'), other.text.trim()); await kept((s) => s.morning.page.marked?.[0]?.seen, 'it is not kept that it was seen');
     await act(p, 'Keep').click(); await p.waitForFunction(() => /Kept/.test(document.querySelector('.mn-acts').textContent)); await kept((s) => s.morning.page.marked[0].done === 'keep', 'not kept'); await p.reload(); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); assert.equal(await text(p, '.mn-acts'), 'Kept'); assert.equal(times('a-901'), was + 1, 'said twice'); await p.context().close();
     p = await start('2027-03-08T08:00:00Z', '#morning', true); await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); await act(p, 'Let it go').click(); await p.waitForFunction(() => document.querySelector('.morning.is-set') && !document.querySelector('.mn-leaf')); await kept((s) => s.morning.page.marked[0].gone, 'not let go'); await p.reload(); await stands(p); assert.equal(await p.locator('.mn-leaf').count(), 0, 'it is back'); await p.context().close();
+  });
+  await runner.check('on a narrow page your note stands under the words you marked, and so does your answer while you write it', async () => {
+    const p = await start('2027-03-09T08:00:00Z', '#library'), words = 'He counts what he has, and finds that it is enough for a winter. '.repeat(8).trim();
+    for (const [width, theme, side] of [[600, 'mordant', 'r'], [600, 'proof', 'l'], [760, 'glossa', 'r'], [900, 'tacet', 'l']]) {
+      await p.setViewportSize({ width, height: 800 }); await p.evaluate(async ([theme, side, work]) => { const { store } = await import('/ui/js/store.js'), { setTheme } = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'); go('#library'); setTheme(theme, { quiet: true }); await new Promise((r) => requestAnimationFrame(r)); store.set('morning.answers', {});
+        store.set('morning', { page: { day: '2027-03-09', lead: 'marked', side, order: ['reading'], marked: [{ id: 'a-902', work, seen: true }] }, past: [] }); go('#morning'); }, [theme, side, work.id]);
+      await p.waitForSelector(`.morning.is-set[data-side=${side}] .mn-leaf.mn-lead`); await p.evaluate(() => document.fonts.ready);
+      const look = () => p.evaluate((narrow) => { const at = (sel) => document.querySelector(sel).getBoundingClientRect(), s = document.querySelector('.mn-sheet'), wide = [...s.querySelectorAll('.mn-words, .mn-note, .mn-line, .mn-acts button, .mn-of')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth - 8 || r.left < 0; }).map((e) => e.className);
+        return [s.scrollWidth > s.clientWidth && 'it is wider than the window', wide.length && wide.join() + ' leaves the page', narrow && at('.mn-lead > .mn-margin').top < at('.mn-lead > .mn-marked').bottom - 1 && 'your note is not under the words', at('.mn-rest').top < Math.max(at('.mn-lead > .mn-margin').bottom, at('.mn-lead > .mn-marked').bottom) - 1 && 'what is under the rule stands over it'].filter(Boolean); }, width < 859);
+      assert.deepEqual([...await look(), ...await brokenWords(p, '.mn-sheet')], [], `${theme}, at ${width}`);
+      await act(p, 'Answer').click(); await p.keyboard.type('Yes. '); await p.fill('.mn-line', words); assert.deepEqual(await look(), [], `${theme}, at ${width}, while you answer`); assert.ok(await onKeys(p, '.mn-line'), 'the keyboard left your answer');
+    }
+    await p.context().close();
   });
 
   await runner.check('nothing broke on the page', () => assert.deepEqual([...new Set(errors)], []));

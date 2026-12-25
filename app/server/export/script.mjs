@@ -2,6 +2,7 @@
  * Which way each paragraph of an exported book runs and which language it is in, told from its letters exactly as the
  * Studio tells it, so that a file opens right in a reader that knows nothing of Alexandria.
  */
+import { tongueOf } from './tongue.mjs';
 import { directionOf, languageOf } from '../../ui/js/script.js';
 
 const LANGUAGE_MAP = {
@@ -12,6 +13,10 @@ const LANGUAGE_MAP = {
   italian: 'it',
   portuguese: 'pt',
   dutch: 'nl',
+  danish: 'da',
+  swedish: 'sv',
+  norwegian: 'no',
+  polish: 'pl',
   latin: 'la',
   greek: 'el',
   russian: 'ru',
@@ -102,11 +107,11 @@ const LATIN = /\p{Script=Latin}+/gu, SCRIPTS = [
 ];
 // Code, tags, and where a link leads.
 const NOT_WORDS = /^( {0,3})(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\2[`~]*[ \t]*$|(?![\s\S]))|`[^`\n]*`|<\/?[a-z][^<>\n]*>|(?<=\])\([^()\s]*(?:\s[^()\n]*)?\)|(?:https?:\/\/|www\.)[^\s<>)\]]+/gim;
-/** The language and direction of the whole book: what it is said to be in, unless most of its letters are of another script.
+/** The language and direction of the whole book: what it is said to be in, or else what its words are in, unless most of its letters are of another script.
     All its words are counted, letters without their signs, so that neither its title nor what its chapters open with nor long quotations decide it. A
     character of the East says more than a letter, and counts for two. */
 export function bookWay(ms) {
-  const said = normalizeBcp47(ms.language), all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || '').replace(NOT_WORDS, ' ')), letters = all.map((t) => t.replace(/\p{M}+/gu, ''));
+  const all = [ms.title, ...(ms.chapters || []).map((c) => c.rawText)].map((x) => String(x || '').replace(NOT_WORDS, ' ')), said = String(ms.language || '').trim() ? normalizeBcp47(ms.language) : tongueOf(all) || 'en', letters = all.map((t) => t.replace(/\p{M}+/gu, ''));
   const count = (re, weight = 1) => { let n = 0; for (const t of letters) for (const m of t.match(re) || []) n += m.length; return n * weight; };
   const latin = count(LATIN); let most = [latin, null], leftward = 0;
   for (const [re, weight, lang] of SCRIPTS) {

@@ -509,10 +509,10 @@ await check('Quotations copy, resolve back to #reader/<text>?at=<block>, verify 
     });
     assert.equal(copyRes.status, 201);
     const copied = await copyRes.json();
-    assert.equal(copied.quotation.id, 'q-001');
+    assert.match(copied.quotation.id, /^q-\d{16}$/);
 
     // Resolve by id and by marker
-    const resById = await fetch(`${baseUrl}/api/scholar/quotations/q-001`);
+    const resById = await fetch(`${baseUrl}/api/scholar/quotations/${copied.quotation.id}`);
     assert.equal(resById.status, 200);
     const target = await resById.json();
     assert.equal(target.exists, true);
@@ -542,7 +542,7 @@ await check('Quotations copy, resolve back to #reader/<text>?at=<block>, verify 
     assert.equal(badReport.changed, 1);
 
     // Delete quotation -> trash
-    const delQ = await fetch(`${baseUrl}/api/scholar/quotations/q-001`, { method: 'DELETE' });
+    const delQ = await fetch(`${baseUrl}/api/scholar/quotations/${copied.quotation.id}`, { method: 'DELETE' });
     assert.equal(delQ.status, 200);
     assert.ok((await delQ.json()).trashedTo.startsWith('trash/scholar/quotations/'));
   });

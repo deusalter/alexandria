@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { detectGitConflictMarkers } from './names.mjs';
+import { done, laid } from '../../ui/js/laid.js';
 
 function stableCanonicalJson(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);
@@ -100,22 +101,58 @@ function mergeAnnotationPair(a, b) {
   return { conflict: false, merged };
 }
 
+/** The steps of an agent's entry. Every change adds one at the end; by hand they may be a single text, or under the other name. */
+const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
+function stepsOf(e) {
+  const [history, revisions] = [listOf(e.history), listOf(e.revisions)];
+  return { history: history.length ? history : revisions, revisions: revisions.length ? revisions : history };
+}
+/** Whether an entry was made from `before`: its next step says so. That two steps look the same says nothing. */
+function goesOnFrom(entry, before) {
+  const [steps, had] = [stepsOf(entry).history, stepsOf(before).history];
+  return steps.length > had.length && steps[had.length]?.madeFrom === linePrint(before);
+}
+
+/** Your answers on both computers. One that you took back on either stays taken back. */
+function mergeReplies(a, b) {
+  const said = ({ cleared, clearedAt, ...r }) => stableCanonicalJson(r);
+  const isRecord = (r) => r && typeof r === 'object';
+  const back = new Map([...listOf(a), ...listOf(b)].filter((r) => isRecord(r) && r.cleared).map((r) => [said(r), r]));
+  const now = (list) => listOf(list).map((r) => (isRecord(r) && back.get(said(r))) || r);
+  return mergeArrayUnion(now(a), now(b));
+}
+
+const GROWS = new Set(['history', 'revisions', 'replies', 'evidence', 'updated']);
 function mergeAgentMemoryPair(a, b) {
-  if (
-    String(a.claim ?? '') !== String(b.claim ?? '') ||
-    String(a.status ?? '') !== String(b.status ?? '') ||
-    String(a.reply ?? '') !== String(b.reply ?? '')
-  ) {
+  // One was changed after the other: it has everything of it, except what was taken away on purpose.
+  if (goesOnFrom(a, b)) return { conflict: false, merged: a };
+  if (goesOnFrom(b, a)) return { conflict: false, merged: b };
+  const said = (x) => (x == null || x === '' || (Array.isArray(x) && !x.length) ? null : x);
+  const differs = (key) => stableCanonicalJson(said(a[key])) !== stableCanonicalJson(said(b[key]));
+  if (String(a.claim ?? '') !== String(b.claim ?? '') || String(a.status ?? '') !== String(b.status ?? '')) {
     return { conflict: true, merged: null };
   }
+  // Changed on both, or by hand, or nobody can say: never guess which is meant.
+  if (Object.keys({ ...a, ...b }).some((key) => !GROWS.has(key) && differs(key))) return { conflict: true, merged: null };
+  const [stepsA, stepsB] = [stepsOf(a), stepsOf(b)];
   const merged = {
     ...a,
     ...b,
-    history: mergeArrayUnion(a.history, b.history),
-    replies: mergeArrayUnion(a.replies, b.replies),
-    evidence: mergeArrayUnion(a.evidence, b.evidence),
+    history: mergeArrayUnion(stepsA.history, stepsB.history),
+    ...(a.revisions != null || b.revisions != null ? { revisions: mergeArrayUnion(stepsA.revisions, stepsB.revisions) } : {}),
+    replies: mergeReplies(a.replies, b.replies),
+    evidence: mergeArrayUnion(listOf(a.evidence), listOf(b.evidence)),
+    ...(a.updated || b.updated ? { updated: [a.updated, b.updated].filter(Boolean).sort().at(-1) } : {}),
   };
   return { conflict: false, merged };
+}
+
+/** Whether two lines are one proposed note. What becomes of it is no part of it. */
+export const isSameProposal = (a, b) => ['id', 'at', 'agent', 'target', 'note'].every((k) => (a[k] ?? null) === (b[k] ?? null));
+/** The one of two that was decided last: a note you took or left does not come back undecided from another computer. */
+export function laterProposal(a, b) {
+  const [was, is] = String(b.resolvedAt || '') > String(a.resolvedAt || '') ? [a, b] : [b, a];
+  return was.disputed && !is.disputed ? { ...is, disputed: was.disputed } : is;
 }
 
 /**
@@ -266,6 +303,19 @@ export function mergeJsonlContent(primaryRaw, conflictRaw, { domain = 'annotatio
       continue;
     }
 
+    if (domain === 'proposals') {
+      const same = out.findIndex((r) => r.obj && isSameProposal(r.obj, rec.obj));
+      if (same >= 0) {
+        const merged = laterProposal(out[same].obj, rec.obj);
+        const canon = stableCanonicalJson(merged);
+        if (canon !== out[same].canon) {
+          out[same] = { raw: JSON.stringify(merged), obj: merged, canon };
+          changed = true;
+        } else duplicateCount += 1;
+        continue;
+      }
+    }
+
     // Other append-only JSONL logs: if two distinct payloads share an id, keep both lines.
     out.push({ ...rec });
     seenCanon.add(rec.canon);
@@ -326,15 +376,15 @@ function getKeyRevEntry(obj, key) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
   const seq = typeof entry.seq === 'number' && Number.isFinite(entry.seq) ? entry.seq : 0;
   const at = typeof entry.at === 'number' && Number.isFinite(entry.at) ? entry.at : 0;
-  const deleted = Boolean(entry.deleted);
-  return { seq, at, deleted };
+  const deleted = Boolean(entry.deleted), last = entry.last && typeof entry.last === 'object' && !Array.isArray(entry.last) ? entry.last : null;
+  return { seq, at, deleted, last };
 }
 
 /**
  * Smart per-key merge for `state.json` (theme, last place, per-book reading positions, `_rev`).
  *
  * Agrees with `PUT /api/state`'s `_rev` format:
- *   `_rev: { [key]: { seq, at, deleted?: true } }`
+ *   `_rev: { [key]: { seq, at, deleted?: true, last?: { [thing]: time } } }`
  *
  * Rules:
  * - For each key, compare `_rev[key].at` (falling back to file `mtimeMs` for legacy keys without `_rev[key]`,
@@ -342,6 +392,7 @@ function getKeyRevEntry(obj, key) {
  * - Honors `deleted: true` tombstones so a deleted/stepped-back key is never resurrected.
  * - Even for legacy files without `_rev`, never resurrects an arrangement key (`hand.state`, `arrangement*`, etc.)
  *   that is absent or cleared in the newer copy.
+ * - Joins lists that remember when each thing was put in or taken out (`last`, see `ui/js/laid.js`): the later counts.
  * - Unions additive per-book reading position maps so reading on Computer B does not erase positions from Computer A.
  * - Keeps `_rev[key].seq = Math.max(aSeq, bSeq)` so sequence numbers remain monotonic across sync.
  */
@@ -436,9 +487,12 @@ export function mergeStateJson(primaryObj, conflictObj, { primaryMtimeMs = 0, co
     } else if (bWins ? hasB : hasA) {
       merged[key] = winnerVal;
     }
+    // A list that remembers when each thing was put in or taken out keeps what was done on both computers.
+    const [ofWinner, ofLoser] = bWins ? [revB, revA] : [revA, revB]; let last = ofWinner?.last;
+    if (ofLoser?.last && Array.isArray(winnerVal) && Array.isArray(loserVal)) ({ list: merged[key], last } = laid(winnerVal, last, done(loserVal, ofLoser.last)));
 
     if (hasAnyRev || revA || revB) {
-      mergedRev[key] = { seq: maxSeq, at: winnerAt };
+      mergedRev[key] = { seq: maxSeq, at: winnerAt, ...(last && { last }) };
     }
   }
 

@@ -47,5 +47,13 @@ checks.push(() => check('with no agent on this computer the words you chose stay
   }
   equal(a.files()['01'], was, 'and in the file');
 }));
+checks.push(() => check('only words you chose go with an errand, not the sentence you are in', async () => {
+  const { p } = await open();
+  for (const chosen of [true, false]) {
+    await put(p, 'Line 2', chosen); await asks(p, 'Why'); await p.click('.dl-errand'); await p.waitForFunction(() => location.hash === '#errands/new');
+    equal(await p.evaluate(async () => { const { question, anchor } = (await import('/ui/js/errands.js')).carried; return [question, anchor?.quote ?? null]; }), ['Why', chosen ? 'Line 2' : null], chosen ? 'the words chosen' : 'nothing chosen');
+    await p.goBack(); await p.waitForFunction(() => window.AX?.state.page?.view);
+  }
+}));
 await Promise.all([0, 1].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();

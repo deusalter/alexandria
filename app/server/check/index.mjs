@@ -7,14 +7,18 @@ import { Worker } from 'node:worker_threads';
 
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
-import { atomicWriteFile, copyToTrash, moveToTrash, renameWithRetry, todayIso } from '../fs-atomic.mjs';
+import { atomicWriteFile, lastWritten, moveToTrash, renameWithRetry, todayIso, writeOver } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { addLeftOut } from '../import/left-out.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
+import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
-import { statOrNull } from './files.mjs';
+import { isFull, statOrNull } from './files.mjs';
+import { readOlderLetters } from './letters.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
 import { clearStaging } from './rebuild.mjs';
+import { joinWritten, MARKS, marksIn, marksOf } from './spoiled.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
 
@@ -29,8 +33,14 @@ const archives = new Map();
 function of(archiveDir) {
   const key = path.resolve(archiveDir);
   let a = archives.get(key);
-  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), stopped: false, isBusy: null }));
+  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), asked: new Set(), stopped: false, isBusy: null, unwritten: null }));
   return a;
+}
+
+/** The list as it was last read or changed. What a full disk would not take is kept here until there is room. */
+const stateOf = async (a) => a.unwritten || readState(a.dir);
+async function keepState(a, state) {
+  a.unwritten = await writeState(a.dir, state).then(() => null, () => state);
 }
 
 /** Everything that reads or writes the list waits its turn. */
@@ -79,6 +89,17 @@ async function rebuild(dir, caches) {
   }
 }
 
+/** What the app itself wrote last in this archive, by path (see joinWritten in spoiled.mjs). */
+function ownWritten(dir) {
+  const own = {};
+  for (const [file, { stamp, when, buf, were }] of lastWritten()) {
+    const rel = path.relative(dir, file);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) continue;
+    own[rel.split(path.sep).join('/')] = [...stamp, when, ...(buf ? [marksIn(buf).map((m) => m.id), Object.fromEntries(were)] : [])];
+  }
+  return own;
+}
+
 function say(dir, items) {
   if (items.length) broadcastArchiveChange(dir, [{ kind: 'check', action: 'issues', count: items.length }]);
 }
@@ -86,10 +107,15 @@ function say(dir, items) {
 export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.running++;
   return inTurn(a, async () => {
     if (a.stopped) throw new Error('The check was stopped.');
-    const result = await inWorker(a, { full, retryMs, synced, databases: full ? databasesOf(a.dir) : [] });
+    const own = ownWritten(a.dir);
+    const result = await inWorker(a, { full, retryMs, synced, own, last: a.unwritten, databases: full ? databasesOf(a.dir) : [] });
+    a.unwritten = result.state || null;
+    const later = ownWritten(a.dir);
+    if (Object.keys(later).some((rel) => later[rel][2] !== own[rel]?.[2])) await putWritten(a);
     await rebuild(a.dir, result.caches);
     if (result.changed) say(a.dir, result.items);
     if (result.again && !a.stopped) a.timers.push(setTimeout(() => runCheck(a.dir).catch(() => {}), result.again).unref());
@@ -103,6 +129,7 @@ const unchanged = (stat, stamp) => Boolean(stat && stamp && stat.size === stamp[
 // there or not.
 async function stillStands(dir, item) {
   if (item.code === 'book') return partsStand(dir, item);
+  if (item.code === 'past') return true; // read anew with every reading
   const stat = await statOrNull(path.join(dir, item.file));
   if (item.code === 'gone') return !stat;
   return item.stamp ? unchanged(stat, item.stamp) : Boolean(stat);
@@ -111,7 +138,7 @@ async function stillStands(dir, item) {
 /** The list as it stands: an entry whose file has since changed is read again, not shown as it was. */
 export async function getCheck(archiveDir) {
   const a = of(archiveDir);
-  const state = await readState(a.dir);
+  const state = await stateOf(a);
   const items = [];
   for (const item of state.items) {
     if (await stillStands(a.dir, item)) items.push(item);
@@ -121,7 +148,7 @@ export async function getCheck(archiveDir) {
 }
 
 // When an earlier copy is from is said as it is today, not as it was when the file was read.
-function shown({ stamp, dir, parts, meta, untried, stays, source, whole, hash, ...item }) {
+function shown({ stamp, dir, parts, meta, untried, stays, source, whole, hash, ids, more, ...item }) {
   const own = item.fix.kind === 'book' && !item.fix.at;
   if (own) return { ...item, fix: { kind: 'book', label: parts.every((p) => p.why === 'moved' && !p.lost) ? 'Put them in order' : item.fix.rels.length === 1 ? 'Bring it back' : 'Bring them back' } };
   if (item.fix.kind !== 'restore' && item.fix.kind !== 'book') return item;
@@ -164,7 +191,7 @@ async function asideName(dir, rel) {
 /** Where what is gone is kept in the list of what is gone. A whole book is known by its details. */
 const goneAt = (item) => (item.whole ? `${item.dir}/meta.json` : item.file);
 
-const DOABLE = new Set(['bring', 'keep', 'restore', 'book']);
+const DOABLE = new Set(['bring', 'keep', 'restore', 'book', 'letters']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
 // The rest of the app takes turns to write these files, and so does bringing one back: a mark saved in that very
@@ -177,22 +204,25 @@ function inItsTurn(dir, rel, work) {
 
 /** Rules that keep notes from agents follow a note when it moves. One that comes back to an old place may need its own. */
 async function keepPrivate(dir, items) {
-  const days = new Map();
-  for (const item of items) {
-    if (item.code !== 'gone' || !item.file.startsWith('memory/notes/') || !item.fix.versionId?.startsWith('snap:')) continue;
-    days.set(item.fix.versionId, [...(days.get(item.fix.versionId) || []), item]);
+  const days = new Map(); // the days and the backups they come from, each with its notes
+  for (const { file, fix } of items) {
+    if (fix.kind !== 'restore' || !file.startsWith('memory/notes/')) continue;
+    const from = fix.backup || fix.versionId;
+    days.set(from, [...(days.get(from) || []), file]);
   }
   if (!days.size) return [];
   const { loadPageVersionBytes, readAllSnapshotManifests } = await import('../history/engine.mjs');
   const { keepNotesPrivate, notesToKeepPrivate } = await import('../history/restore-privacy.mjs');
   const kept = [];
-  for (const record of await readAllSnapshotManifests(dir)) {
-    const back = [];
-    for (const item of days.get(`snap:${record.id}`) || []) {
-      const was = await loadPageVersionBytes(dir, item.file, item.fix.versionId).catch(() => null);
-      if (was) back.push({ path: item.file, existedBefore: false, buf: was.buf });
-    }
-    if (back.length) kept.push(...await notesToKeepPrivate(dir, record, back));
+  const records = new Map((await readAllSnapshotManifests(dir)).map((r) => [`snap:${r.id}`, r]));
+  for (const [from, rels] of days) {
+    let record = records.get(from);
+    let notes = [];
+    if (record) notes = await Promise.all(rels.map(async (rel) => ({ path: rel, buf: (await loadPageVersionBytes(dir, rel, from).catch(() => null))?.buf })));
+    else ({ record, notes } = await dayOfBackup(from, rels).catch(() => ({ notes: [] }))); // how private it was that day, the backup says itself
+    // One that is still there has none of its words any more: it comes back as if it had been gone. What cannot be read here may be read a moment later, so it is in the list too.
+    const back = rels.map((rel) => ({ path: rel, existedBefore: false, buf: record && notes.find((n) => n.path === rel)?.buf }));
+    kept.push(...await notesToKeepPrivate(dir, record || { files: [] }, back));
   }
   if (kept.length) await keepNotesPrivate(dir, kept);
   return kept;
@@ -209,8 +239,7 @@ async function makeWhole(a, item, made) {
       try {
         let kept = null;
         if (item.parts.find((p) => p.rel === rel)?.stamp) {
-          kept = await copyToTrash(a.dir, to);
-          await renameWithRetry(file, to);
+          kept = await writeOver(a.dir, to, () => renameWithRetry(file, to));
         } else {
           await fs.mkdir(path.dirname(to), { recursive: true });
           await moveBeside(file, to);
@@ -272,11 +301,11 @@ async function act(a, item, made) {
   if (!(await stillStands(a.dir, item))) return null;
   if (item.fix.kind === 'book') return item.fix.whole ? putBookBack(a, item, made) : makeWhole(a, item, made);
   if (item.fix.kind === 'restore') {
-    const { loadPageVersionBytes } = await import('../history/engine.mjs');
-    const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
-    if (!earlier) return null; // that day has since been let go: the next reading offers another
+    const { loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
+    const buf = item.fix.backup ? await readFromBackup(item.fix.backup, item.file) : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null))?.buf;
+    if (!buf) return null; // that day or that backup has since been let go: the next reading offers another
     return inItsTurn(a.dir, item.file, async () => {
-      let next = earlier.buf;
+      let next = buf;
       let left = 0;
       if (item.code === 'gone') {
         const beforeRename = async () => { if (await statOrNull(from)) throw Object.assign(new Error('It is there again.'), { statusCode: 409 }); };
@@ -290,13 +319,28 @@ async function act(a, item, made) {
       }
       if (item.fix.mend) {
         // What is there now is mended, with whatever was written to it since it was listed.
-        const made = mend(await fs.readFile(from), earlier.buf);
-        if (!made.mended) return null;
+        const made = mend(await fs.readFile(from), buf, item.fix.ids);
         ({ text: next, left } = made);
+        let { mended } = made;
+        let letGo = 0; // days that are no longer kept
+        for (const day of item.more || []) { // marks that only an older day has
+          const was = await readHistoryObject(a.dir, day.obj, day.sha).catch(() => null);
+          const more = was && mend(next, was, day.ids);
+          if (more) { next = more.text; left = more.left; mended += more.mended; } else letGo++;
+        }
+        if (!mended) return null;
+        left += letGo;
       } else if (!unchanged(await statOrNull(from), item.stamp)) return null;
-      const kept = await copyToTrash(a.dir, from);
-      await atomicWriteFile(from, next);
+      const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, next));
       return { item, from, kept, put: sha(next), left };
+    });
+  }
+  if (item.fix.kind === 'letters') {
+    return inItsTurn(a.dir, item.file, async () => {
+      const text = unchanged(await statOrNull(from), item.stamp) && readOlderLetters(await fs.readFile(from))?.text;
+      if (!text) return null;
+      const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, text));
+      return { item, from, kept, put: sha(Buffer.from(text)) };
     });
   }
   const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
@@ -352,6 +396,7 @@ function said(done, asked) {
     const [{ item, to, dir, left, parts, kept }] = done;
     if (parts) return `${left ? 'Part of it is back; the rest is still listed.' : item.whole || item.parts.length === 1 ? 'It is back.' : 'They are back.'}${kept ? ' What was there is in the trash.' : ''}`;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
+    if (item.fix.kind === 'letters') return 'Its letters can be read again. The old file is in the trash.';
     if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' && item.code !== 'gone' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
@@ -359,7 +404,7 @@ function said(done, asked) {
   const partly = done.filter((d) => d.left).length;
   const whole = done.length - partly;
   const books = done.every((d) => d.parts);
-  const how = books ? 'mended' : done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
+  const how = books ? 'mended' : done.every((d) => d.item.fix.mend || d.item.fix.kind === 'letters') ? 'mended' : 'back';
   const told = [whole && `${whole.toLocaleString('en')} ${books ? 'book' : 'file'}${whole === 1 ? ' is' : 's are'} ${how}.`, partly && `Part of ${partly.toLocaleString('en')} ${whole ? 'more' : books ? 'books' : 'files'} is ${how}; the rest is still listed.`].filter(Boolean).join(' ');
   return `${told}${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? (books ? ' What was there is in the trash.' : ' The broken ones are in the trash.') : ''}`;
 }
@@ -370,13 +415,21 @@ function leftSo(items) {
   return `Left as they are.${items.some((i) => i.stays) ? ` What is missing from them stays missing${items.some((i) => i.stays?.endsWith(' in the Reader.')) ? ' in the Reader' : ''}.` : ''}`;
 }
 
+/** Marks you left as they are stay so, whatever else is written to their file. */
+function leaveMarks(state, item, leave) {
+  const ids = marksOf(item);
+  if (!MARKS.test(item.file)) return;
+  const others = (state.leftMarks?.[item.file] || []).filter((id) => !ids.includes(id));
+  state.leftMarks = { ...state.leftMarks, [item.file]: leave ? [...others, ...ids] : others };
+}
+
 /** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
 export async function resolveCheck(archiveDir, body) {
   const a = of(archiveDir);
   const ids = Array.isArray(body?.ids) ? body.ids : typeof body?.id === 'string' ? [body.id] : [];
   if (typeof body?.undo !== 'string' && (!ids.length || !ids.every((id) => typeof id === 'string'))) throw httpError(400, 'Say which entry.');
   return inTurn(a, async () => {
-    const state = await readState(a.dir);
+    const state = await stateOf(a);
     if (typeof body.undo === 'string') {
       const back = [];
       const done = [];
@@ -385,7 +438,7 @@ export async function resolveCheck(archiveDir, body) {
       for (const was of a.undo.get(body.undo) || []) {
         try {
           const item = was.leftSo ? was.item : await unact(a.dir, was);
-          if (was.leftSo) delete state.left?.[was.item.id];
+          if (was.leftSo) { delete state.left?.[was.item.id]; leaveMarks(state, was.item, false); }
           if (item) { back.push(item); done.push(was); }
         } catch (err) {
           failure = err;
@@ -393,7 +446,7 @@ export async function resolveCheck(archiveDir, body) {
         }
       }
       if (!back.length) {
-        if (failure) throw failure;
+        if (failure) throw plainly(failure);
         throw await changedSince(a, state);
       }
       const rules = done.filter((d) => d.madePrivate).map((d) => d.item.file);
@@ -402,12 +455,18 @@ export async function resolveCheck(archiveDir, body) {
       else a.undo.delete(body.undo);
       // Undo put these into the trash, not you: they are still gone.
       for (const was of done) if (was.known) state.gone = { ...state.gone, [goneAt(was.item)]: { ...was.known, after: Date.now() + 1 } };
+      for (const was of done) {
+        // It is as spoiled as it was. The copy that was made of it in the trash is not your doing.
+        const item = was.spoiled && back.find((i) => i.id === was.item.id);
+        if (item) state.spoiled = { ...state.spoiled, [item.file]: { ...was.spoiled, stamp: item.stamp, after: Date.now() + 1 } };
+      }
       for (const item of back) {
         const proof = await damagedSource(a.dir, item.parts?.find((p) => p.is === 'source' && p.why === 'broken')?.rel);
         if (proof) state.books = { ...state.books, [item.dir]: { ...state.books?.[item.dir], proof } };
       }
-      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id)), ...back].sort(byRisk);
-      await writeState(a.dir, state);
+      state.items = [...state.items.filter((i) => !back.some((b) => b.id === i.id || (b.whole && `${i.file}/`.startsWith(`${b.dir}/`)))), ...back].sort(byRisk);
+      state.written = joinWritten(state.written, ownWritten(a.dir));
+      await keepState(a, state);
       await tell(a, done);
       const words = stuck.length ? `Taken back, but for ${stuck.length.toLocaleString('en')}.` : 'Taken back.';
       return { items: state.items.map(shown), done: words, undo: stuck.length ? body.undo : null };
@@ -418,42 +477,66 @@ export async function resolveCheck(archiveDir, body) {
     const token = crypto.randomBytes(8).toString('hex');
     if (body.leave === true) {
       state.left = { ...state.left, ...Object.fromEntries(items.map((i) => [i.id, i.stamp || 0])) };
+      for (const item of items) leaveMarks(state, item, true);
       state.items = state.items.filter((i) => !items.includes(i));
-      await writeState(a.dir, state);
+      await keepState(a, state);
       a.undo.set(token, items.map((item) => ({ item, leftSo: true })));
       return { items: state.items.map(shown), done: leftSo(items), undo: token };
     }
     const done = [];
     let failure = null;
-    const madePrivate = new Set(await keepPrivate(a.dir, items)); // before any of them can be read
+    const madePrivate = new Set(await keepPrivate(a.dir, items).catch((err) => { throw plainly(err); })); // before any of them can be read
     const books = items.filter((i) => i.fix.kind === 'book');
-    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without })) }) : [];
+    const made = books.length ? await inWorker(a, { books: books.map((i) => ({ dir: i.dir, rels: i.fix.rels, from: i.fix.from, whole: i.fix.whole, without: i.fix.without, details: i.fix.details })) }) : [];
     for (const item of items) {
       // One that will not be written (held open by another program, say) stays listed; the rest keep their Undo.
       try {
-        const did = await act(a, item, made[books.indexOf(item)]);
-        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}) });
+        const did = await act(a, item, partsFor(made[books.indexOf(item)]));
+        if (did) done.push({ ...did, ...(madePrivate.has(item.file) ? { madePrivate: true } : {}), ...(item.code === 'gone' ? { known: state.gone?.[goneAt(item)] } : {}), ...(state.spoiled?.[item.file] ? { spoiled: state.spoiled[item.file] } : {}) });
         if (did?.damaged) state.books = { ...state.books, [item.dir]: { proof: did.damaged } };
       } catch (err) {
         failure = err;
       }
     }
     if (books.length) await clearStaging(a.dir);
+    const without = [...madePrivate].filter((rel) => !done.some((d) => d.item.file === rel));
+    if (without.length) await (await import('../history/restore-privacy.mjs')).forgetRestoreRules(a.dir, without).catch(() => {});
     // A backup or a file that no longer gives what it gave is looked at anew, and passed over.
-    for (const item of books) if (!done.some((d) => d.item === item)) item.untried = true;
+    const failed = items.filter((i) => (i.fix.kind === 'book' || i.fix.backup) && !done.some((d) => d.item === i));
+    for (const item of failed) item.untried = true;
     if (!done.length) {
-      if (books.length) await writeState(a.dir, state);
-      if (failure) throw failure;
+      if (failed.length) await keepState(a, state);
+      if (failure) throw plainly(failure);
       throw await changedSince(a, state);
     }
     a.undo.set(token, done);
     state.items = state.items.filter((i) => !done.some((d) => d.item.id === i.id));
-    await writeState(a.dir, state);
+    state.written = joinWritten(state.written, ownWritten(a.dir));
+    await keepState(a, state);
     await tell(a, done);
-    if (done.some((d) => d.left) || books.some((i) => i.untried)) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
-    return { items: state.items.map(shown), done: said(done, items.length), undo: token };
+    if (done.some((d) => d.left) || failed.length) setImmediate(() => runCheck(a.dir).catch(() => {})); // what is still broken is listed again
+    return { items: state.items.map(shown), done: `${said(done, items.length)}${isFull(failure) ? ' The disk is full.' : ''}`, undo: token };
   });
 }
+
+/** A page and its unfinished save, to be read side by side. Null once the unfinished save has changed or gone. */
+export async function unfinishedPair(archiveDir, id) {
+  const a = of(archiveDir);
+  const item = (await stateOf(a)).items.find((i) => i.id === id && i.code === 'differs' && i.fix.kind === 'open');
+  if (!item) return null;
+  const [saved, other] = await Promise.all([statOrNull(path.join(a.dir, item.target)), statOrNull(path.join(a.dir, item.file))]);
+  if (!saved || !other || other.size !== item.stamp[0] || other.mtimeMs !== item.stamp[1]) return null;
+  return { item, saved, other };
+}
+
+/** What the worker made for a book, or the reason why it made nothing. */
+function partsFor(made) {
+  if (made?.full) throw httpError(507, FULL);
+  return made;
+}
+
+const FULL = 'The disk is full. Nothing was changed. Make some room, then try again.';
+const plainly = (err) => (isFull(err) ? httpError(507, FULL) : err);
 
 // Already in turn: the list is at hand, and asking for it again would wait on ourselves.
 async function changedSince(a, state) {
@@ -466,6 +549,26 @@ async function changedSince(a, state) {
   return err;
 }
 
+/**
+ * Books that came in with an earlier version get the chapters it left out: a few books now, the next a little later, and
+ * without a word. `dirs`: only these. Resolves to the books that were given something.
+ */
+export async function bringLeftOut(archiveDir, { dirs = null } = {}) {
+  const a = of(archiveDir), given = [];
+  const later = () => { if (!a.stopped) a.timers.push(setTimeout(() => bringLeftOut(a.dir).catch(() => {}), BUSY_MS).unref()); };
+  if (!dirs && a.isBusy?.()) { later(); return given; }
+  const more = await inTurn(a, async () => {
+    if (a.stopped) return false;
+    const looked = await inWorker(a, { leftOut: { dirs, skip: [...a.asked] } });
+    for (const dir of [...looked.unsure, ...looked.found.map((it) => it.dir)]) a.asked.add(dir); // once is enough until the next start
+    for (const it of looked.found) if (await inItsTurn(a.dir, it.dir, () => addLeftOut(a.dir, it)).catch(() => false)) given.push(it.dir);
+    if (given.length) await notifyArchiveChanged(a.dir, given).catch(() => {});
+    return looked.more;
+  });
+  if (more) later();
+  return given;
+}
+
 /** You did something: the full reading waits. */
 export function noteCheckActivity(archiveDir) {
   of(archiveDir).activeAt = Date.now();
@@ -474,26 +577,50 @@ export function noteCheckActivity(archiveDir) {
 export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   const a = of(archiveDir);
   a.stopped = false;
+  a.stopping = null;
   a.isBusy = isBusy;
   clearStaging(a.dir);
   const first = () => {
     if (isBusy()) a.timers[0] = setTimeout(first, BUSY_MS).unref();
-    else runCheck(a.dir).catch(() => {});
+    else runCheck(a.dir).then(() => bringLeftOut(a.dir)).catch(() => {});
   };
   const look = async () => {
     if (a.running || isBusy() || Date.now() - a.activeAt < IDLE_MS) return;
-    const { fullAt } = await readState(a.dir);
+    const { fullAt } = await stateOf(a);
     if (Date.now() - fullAt >= WEEK_MS) await runCheck(a.dir, { full: true });
   };
   a.timers = [setTimeout(first, START_MS).unref(), setInterval(() => look().catch(() => {}), LOOK_MS).unref()];
 }
 
-export async function stopCheckScheduler(archiveDir) {
+/** Stopped once: who stops it again waits for the same end, so that nothing is written after the app has closed. */
+export async function stopCheckScheduler(archiveDir, { keep = true } = {}) {
   const a = archives.get(path.resolve(archiveDir));
-  if (!a) return;
+  if (a) await (a.stopping ??= stop(a, keep));
+}
+
+async function stop(a, keep) {
   a.stopped = true;
   for (const t of a.timers) clearTimeout(t);
   a.timers = [];
   await a.worker?.terminate();
   await a.queue;
+  if (keep) await putWritten(a);
+}
+
+/**
+ * What the app wrote since the last reading is known the next time it starts, also when nothing was ever read. After a
+ * backup was put back (`anew`), what the last reading saw says nothing any more. Not to be waited for while the archive is
+ * locked: what is brought back from the list may be waiting for the lock.
+ */
+export async function keepWritten(dir, { anew = false } = {}) {
+  const a = of(dir);
+  if (anew) a.unwritten = null;
+  if (!a.running) await inTurn(a, () => putWritten(a)); // a reading that goes on does it at its end
+}
+
+async function putWritten(a) {
+  const own = ownWritten(a.dir);
+  if (!a.unwritten && !Object.keys(own).length) return;
+  const state = await stateOf(a);
+  await keepState(a, { ...state, written: joinWritten(state.written, own) });
 }

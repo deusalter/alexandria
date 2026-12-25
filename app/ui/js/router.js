@@ -1,28 +1,30 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
-import { A, agentName, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
+import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { followed } from './went.js';
 
 export const PLACES = [
   { id: 'library', key: '1', name: 'Library' },
   { id: 'reader', key: '2', name: 'Reader' },
   { id: 'studio', key: '3', name: 'Studio' },
   { id: 'human-memory', key: '4', name: 'Notes' },
-  { id: 'agent-memory', key: '5', name: 'Agents’ memory' },
-  { id: 'discovery', key: '6', name: 'Discoveries' },
-  { id: 'graph', key: '7', name: 'Graph' },
+  { id: 'discovery', key: '5', name: 'Discoveries' },
+  { id: 'graph', key: '6', name: 'Graph' },
 ];
 
+/** An address, or the Library for one of a page that is no more: what agents remember had one. */
+const still = hash => (/^#?agent-memory(?![\w-])/.test(hash || '') ? '#library' : hash);
 /** '#reader/t-emma-3?at=x' in parts: { surface, arg, query, hash, state }. */
 export function parse(hash) {
-  const h = (hash || '').replace(/^#/, '') || 'library';
+  const h = (still(hash) || '').replace(/^#/, '') || 'library';
   const [path, q] = h.split('?');
   const parts = path.split('/');
-  return { surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null };
+  return followed({ surface: parts[0], arg: parts.slice(1).join('/') || null, query: new URLSearchParams(q || ''), hash: '#' + h, state: null });
 }
 export const currentSurface = () => (state.route && state.route.surface) || 'library';
 
@@ -33,19 +35,27 @@ export function bookName(id) {
   const w = (t.workId && A.get(t.workId)) || t;
   return w.short || w.title || '';
 }
+const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 'Move in', new: 'New note' };
+/** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
+function noteName(arg) {
+  const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
+  let name = rest.at(-1) || ''; try { name = decodeURIComponent(name); } catch (e) {} // a % that stands for itself
+  return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
+}
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
-  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', two: 'Two agents' }[r.surface] || 'Library';
-  let what = '';
+  if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Two agents' }[r.surface] || 'Library';
+  let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
     const c = A.get(r.arg || lastText('studio'));
     const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c);
     what = (m && m.title) || '';
-  } else if (r.surface === 'agent-memory' && r.arg) what = agentName(r.arg.split('/')[0]);
-  else if (r.surface === 'graph' && r.arg) what = 'Pictures';
-  else if (r.surface === 'human-memory' && r.arg) { const m = A.get(r.arg); what = m ? date(m.date) : ''; }
+  } else if (r.surface === 'graph' && r.arg) what = r.arg === 'days' ? 'Days' : 'Pictures';
+  else if (r.surface === 'human-memory' && r.arg) what = noteName(r.arg);
+  else if (r.surface === 'library' && r.arg?.endsWith('/details')) what = bookName(r.arg.split('/')[0]);
   return p.name + (what ? ' · ' + what : '');
 }
 
@@ -74,7 +84,7 @@ function arrive(restore = null) {
 
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
-  if (!hash.startsWith('#')) hash = '#' + hash;
+  hash = still(hash.startsWith('#') ? hash : '#' + hash);
   if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
   leaveMark();
   if (opts.replace) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
@@ -114,7 +124,8 @@ export function backTo(hash) {
 
 // Browser back and forward, a link in the page, or an address typed by hand: all land here.
 function onBrowserMove() {
-  const st = history.state, here = location.hash || '#library';
+  const st = history.state, here = still(location.hash) || '#library';
+  if (here !== (location.hash || '#library')) history.replaceState(st, '', here);
   const known = st && typeof st.ax === 'number' && trail.entries[st.ax];
   if (known && known.hash === here) {
     if (st.ax === trail.at && state.route && state.route.hash === here) return;
@@ -132,12 +143,12 @@ function onBrowserMove() {
 /** An address you come back to: where you had read to, not the note or passage you first came for. */
 function whereYouWere(hash) {
   const r = parse(hash);
-  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && !store.hasPlace(r.arg))) return hash;
+  if (!r.query.has('at') || (store.get('scroll.' + r.arg, null) == null && !store.hasPlace(r.arg))) return r.hash;
   r.query.delete('at');
   return '#' + r.surface + '/' + r.arg + (r.query.size ? '?' + r.query : '');
 }
 
-const LISTS = ['human-memory', 'agent-memory', 'discovery'];
+const LISTS = ['human-memory', 'discovery'];
 /** Where you left off, if it is still there, or null. */
 export function leftOff() {
   const last = store.get('lastPlace', null), r = typeof last === 'string' && last.startsWith('#') ? parse(last) : null;
@@ -148,6 +159,7 @@ export function leftOff() {
 export function startRouter({ fresh = false, first = null } = {}) {
   if (fresh) try { sessionStorage.removeItem('alexandria.trail'); } catch (e) {}
   let finer = null;
+  if (still(location.hash) !== location.hash) history.replaceState(null, '', still(location.hash));
   const last = store.get('lastPlace', null), away = !fresh && location.hash.length < 2;
   if (away && first) history.replaceState(null, '', first);
   else if (away && typeof last === 'string' && last.startsWith('#')) {
@@ -173,8 +185,8 @@ export function startRouter({ fresh = false, first = null } = {}) {
 
 // ---------- the text last open, and where you were in it ----------
 export function lastText(surface) {
-  const saved = store.get('last.' + surface, null);
-  if (canOpen(saved)) return saved;
+  const saved = [surface === 'reader' && store.get('visiting', null)?.textId, store.get('last.' + surface, null)].find(id => id && canOpen(id));
+  if (saved) return saved;
   return surface === 'studio' ? defaultChapter() : defaultText();
 }
 export function savedScroll(r) {
@@ -214,9 +226,9 @@ export function hrefFor(id) {
     case 'chapter': return '#studio/' + id;
     case 'memory': return '#human-memory/' + id;
     case 'discovery': return '#discovery/' + id;
-    case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.two ? '#two/' + id : x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+    default: if (A.typeOf(String(id).split(':')[0]) === 'chapter') return hrefFor(String(id).split(':')[0]); // a paragraph of a draft
+      if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
       return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }

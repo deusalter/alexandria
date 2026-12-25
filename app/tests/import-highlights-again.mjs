@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { detectHighlightFormat, importHighlightsBuffer, listWaitingHighlights, parseKindleHtml, restoreWaitingHighlight, trashWaitingHighlight } from '../server/import/highlights.mjs';
 import { importBuffer } from '../server/import/index.mjs';
 import { reconcileWaitingHighlights } from '../server/import/highlights.mjs';
@@ -75,6 +76,71 @@ await check('a note you wrote since goes to the highlight that is here, and to o
   assert.equal((await marks()).length, 2);
 });
 
+await check('a mark another program writes down in that very moment is kept, and so is a note it changed', async () => {
+  const { dir, marks } = await shelf();
+  const file = path.join(dir, 'notes', `${(await fs.readdir(path.join(dir, 'books')))[0]}.jsonl`);
+  await bring(dir, clip(1), clip(2));
+  const steps = [(all) => [...all, { ...all[0], id: 'a-beside', importKey: undefined, note: 'Written in another program.' }], (all) => all.map((m) => (m.quote === LINES[1] ? { ...m, note: 'Changed in another program.' } : m))];
+  setAtomicFsHooks({ sync: async (fh) => {
+    const step = steps.shift();
+    if (step) await fs.writeFile(file, step(await marks()).map((m) => `${JSON.stringify(m)}\n`).join(''));
+    return fh.sync();
+  } });
+  try { await bring(dir, clip(1, { note: 'Too quiet.' }), clip(2, { note: 'Nobody ever does.' })); } finally { resetAtomicFsHooks(); }
+  assert.equal(steps.length, 0);
+  assert.deepEqual((await marks()).map((m) => m.note), ['Too quiet.', 'Changed in another program.', 'Written in another program.']);
+});
+
+await check('one that another program lets wait in that very moment is kept, whatever is done with those that wait', async () => {
+  const { dir } = await shelf();
+  const other = { book: 'Another Shore (Ben Tester)', text: 'Salt and rope and tar.' }, file = path.join(dir, 'highlights/waiting.jsonl');
+  const waiting = async () => (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  let n = 0;
+  const meanwhile = async (work) => {
+    const line = JSON.stringify({ id: `wh-9${++n}`, bookTitle: 'From another program', quote: `Line ${n}.` });
+    let done = false;
+    setAtomicFsHooks({ sync: async (fh) => {
+      if (!done) { done = true; await fs.appendFile(file, line + '\n'); }
+      return fh.sync();
+    } });
+    try { return await work(); } finally { resetAtomicFsHooks(); }
+  };
+  const ids = async () => (await waiting()).filter((w) => w.bookTitle === 'From another program').map((w) => w.id);
+  await bring(dir, clip(1, other));
+  const [{ id }] = await waiting();
+  await meanwhile(() => bring(dir, clip(1, other), clip(2, { ...other, text: 'And then the sea.' })));
+  assert.deepEqual([await ids(), (await waiting()).length], [['wh-91'], 3], 'another comes in');
+  await meanwhile(() => bring(dir, clip(1, { ...other, note: 'I can smell it.' })));
+  assert.deepEqual([await ids(), (await waiting()).find((w) => w.id === id).note], [['wh-91', 'wh-92'], 'I can smell it.'], 'a note comes late');
+  await meanwhile(() => trashWaitingHighlight(dir, id));
+  assert.deepEqual([(await ids()).length, (await waiting()).some((w) => w.id === id)], [3, false], 'thrown away');
+  await meanwhile(() => restoreWaitingHighlight(dir, id));
+  assert.deepEqual([(await ids()).length, (await waiting()).some((w) => w.id === id)], [4, true], 'and back');
+  await importBuffer(dir, Buffer.from('---\ntitle: Another Shore\nauthor: Ben Tester\n---\n\n# One\n\nSalt and rope and tar.\n\nAnd then the sea.\n'), 'shore.md');
+  await bring(dir, clip(3, { ...other, text: 'It is not in the book.' }));
+  await fs.appendFile(file, JSON.stringify({ id: 'wh-80', bookTitle: 'Another Shore', bookAuthor: 'Ben Tester', quote: 'Salt and rope and tar.', note: 'Once more.' }) + '\n');
+  const { placed } = await meanwhile(() => reconcileWaitingHighlights(dir));
+  assert.deepEqual([placed, (await ids()).length, (await waiting()).some((w) => w.id === 'wh-80')], [1, 5, false], 'it finds its place');
+});
+
+await check('only the notes that were written down are counted, and a line that is torn, or a file that went, is left so', async () => {
+  const { dir, marks } = await shelf();
+  const file = path.join(dir, 'notes', `${(await fs.readdir(path.join(dir, 'books')))[0]}.jsonl`);
+  await bring(dir, clip(1), clip(2));
+  await fs.writeFile(file, `{"torn": \n${(await marks()).map((m) => JSON.stringify(m.quote === LINES[1] ? { ...m, id: undefined } : m)).join('\n')}\n`);
+  const lines = async () => (await fs.readFile(file, 'utf8')).split('\n').filter(Boolean);
+  const change = async (work, step) => {
+    let done = false;
+    setAtomicFsHooks({ sync: async (fh) => { if (!done) { done = true; await step(); } return fh.sync(); } });
+    try { return await work(); } finally { resetAtomicFsHooks(); }
+  };
+  const again = await change(() => bring(dir, clip(1, { note: 'Too quiet.' }), clip(2, { note: 'Nobody ever does.' })), async () => fs.writeFile(file, (await fs.readFile(file, 'utf8')).replace('"note":""', '"note":"Changed in another program."')));
+  assert.deepEqual([again.noted, (await lines()).length, (await lines())[0]], [1, 3, '{"torn": ']);
+  assert.deepEqual((await lines()).slice(1).map((l) => JSON.parse(l).note), ['Changed in another program.', 'Nobody ever does.']);
+  const went = await change(() => bring(dir, clip(2, { note: 'Nobody ever does.\r\n\r\nNor will they.' })), () => fs.rm(file));
+  assert.deepEqual([went.noted, await fs.access(file).then(() => 'there', () => 'gone')], [undefined, 'gone']);
+});
+
 const late = (at, text, { book = 'Harbour Light (Ada Tester)', where = 'Location' } = {}) => `${book}\r\n- Your Note on ${where} ${at} | Added on Friday, April 5, 2024 8:00:00 PM\r\n\r\n${text}\r\n==========\r\n`;
 
 await check('a note written days later stands at the end of the file, and goes to its highlight all the same', async () => {
@@ -137,6 +203,7 @@ await check('a text with an underlined heading and a list is a text', async () =
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from(text)), null);
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Shopping list\n- Milk | monday\n\nPlans\n==========\n')), null);
   assert.equal(detectHighlightFormat('plans.txt', Buffer.from('Plans\n==========\n\n- Task 1 | monday\n- Task 2 | tuesday\n\nAnd then the sea.\n')), null);
+  assert.equal(detectHighlightFormat('notes.txt', Buffer.from('Shopping Notes\n\n- Buy 2 loaves | bakery\n- Buy 3 apples | market\n\n==========\nEnd of list.\n')), null);
   assert.equal(detectHighlightFormat('My Clippings.txt', Buffer.from('\uFEFF' + clip(1))), 'kindle-clippings');
 });
 

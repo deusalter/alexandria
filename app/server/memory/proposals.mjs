@@ -10,7 +10,7 @@ import {
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
 import { normalizeAgentId } from './store.mjs';
-import { linePrint } from '../sync/merge.mjs';
+import { isSameProposal, laterProposal, linePrint } from '../sync/merge.mjs';
 
 const PROPOSALS_REL = ['proposals', 'notes.jsonl'];
 const PROPOSALS_COUNTER_REL = ['proposals', '.counters.json'];
@@ -87,9 +87,10 @@ async function nextProposalId(archiveDir, rows) {
  * Propose a note on a passage. Stored under <archive>/proposals/notes.jsonl;
  * NEVER modifies <archive>/notes/*.jsonl (the person's own notes).
  * disputed: { agent, note } when another agent did not agree. What it said goes along, so the note never stands there as
- * if it were settled. It is not part of the input: no agent can say it for another.
+ * if it were settled. against: { agent, note } when it is an objection itself, with what it was said against. Neither is
+ * part of the input: no agent can say it for another.
  */
-export async function proposeNote(archiveDir, rawAgent, input, { disputed = null } = {}) {
+export async function proposeNote(archiveDir, rawAgent, input, { disputed = null, against = null } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -134,6 +135,7 @@ export async function proposeNote(archiveDir, rawAgent, input, { disputed = null
       ...(typeof input.source === 'string' && input.source.trim() ? { source: input.source.trim() } : {}),
       ...(input.untrustedData ? { untrustedData: true } : {}),
       ...(disputed ? { disputed: { agent: disputed.agent, note: disputed.note } } : {}),
+      ...(against ? { against: { agent: against.agent, note: against.note } } : {}),
     };
 
     rows.push({ raw: JSON.stringify(proposal), obj: proposal });
@@ -155,13 +157,29 @@ export async function disputeProposedNote(archiveDir, id, { agent, note }) {
   });
 }
 
+/** Two computers could leave a note twice in the file, decided and not yet: it is one, as you decided it. */
+function eachOnce(rows) {
+  const byId = new Map();
+  const out = [];
+  for (const { obj } of rows) {
+    if (!obj) continue;
+    const its = byId.get(obj.id) || [];
+    const at = its.find((i) => isSameProposal(out[i], obj));
+    if (at !== undefined) out[at] = laterProposal(out[at], obj);
+    else {
+      byId.set(obj.id, [...its, out.length]);
+      out.push(obj);
+    }
+  }
+  return out;
+}
+
 export async function listProposedNotes(archiveDir, { agent = null, workId = null, textId = null, status = null } = {}) {
   const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
   const rows = await readRows(filePath);
   const wantAgent = agent ? normalizeAgentId(agent) : null;
   const out = [];
-  for (const { obj } of rows) {
-    if (!obj) continue;
+  for (const obj of eachOnce(rows)) {
     if (wantAgent && obj.agent !== wantAgent) continue;
     if (workId && obj.workId !== workId) continue;
     if (textId && obj.textId !== textId) continue;
@@ -171,24 +189,36 @@ export async function listProposedNotes(archiveDir, { agent = null, workId = nul
   return out;
 }
 
-export async function updateProposedNoteStatus(archiveDir, id, status) {
+/**
+ * was: { status, note } as the person saw it. When it is no longer so, nothing is changed, and the error carries the
+ * proposal as it is now. place: where it stands once it is taken.
+ */
+export async function updateProposedNoteStatus(archiveDir, id, status, { was = null, place = null } = {}) {
   if (typeof status !== 'string' || !VALID_STATUSES.has(status)) {
     throw httpError(400, 'Status must be pending, accepted, or dismissed.');
   }
   return withArchiveLock(archiveDir, 'proposals', async () => {
     const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
     const rows = await readRows(filePath);
-    const idx = rows.findIndex((r) => r.obj && r.obj.id === id);
-    if (idx === -1) {
+    const its = eachOnce(rows).filter((p) => p.id === id);
+    const now = its.find((p) => was && p.note === was.note) || its[0];
+    if (!now) {
       throw httpError(404, `Proposed note "${id}" not found.`);
     }
+    if (now.status === status) return now;
+    if (was && (now.status !== was.status || now.note !== was.note)) {
+      throw Object.assign(httpError(409, 'This note has changed meanwhile.'), { proposal: now });
+    }
+    const { place: _before, ...rest } = now;
     const updated = {
-      ...rows[idx].obj,
+      ...rest,
       status,
+      ...(place ? { place } : {}),
       resolvedAt: new Date().toISOString(),
     };
-    rows[idx] = { raw: JSON.stringify(updated), obj: updated };
-    await writeRows(filePath, rows);
+    const first = rows.findIndex((r) => r.obj && isSameProposal(r.obj, now));
+    rows[first] = { raw: JSON.stringify(updated), obj: updated };
+    await writeRows(filePath, rows.filter((r, i) => i === first || !r.obj || !isSameProposal(r.obj, now)));
     return updated;
   });
 }

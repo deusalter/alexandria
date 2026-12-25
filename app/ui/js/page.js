@@ -37,7 +37,7 @@ export function agentGloss(agent, opts) {
     }, 'Read the rest');
   }
   const el = h('div', { class: 'gloss mk-agent' + (opts.inferred !== false ? ' mk-inferred' : ''), 'data-agent': agent },
-    h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')), // its confidence is shown with a meter in its memory, not as a bare number here
+    h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), opts.kind === '' ? null : ' · ' + (opts.kind || 'reading')),
     opts.title ? h('div', { class: 'gt' }, opts.title) : null,
     gx,
     toggle,

@@ -122,7 +122,7 @@ try {
   let releaseRestore = null;
   await runner.check('a folder is made on the first page, and renamed or thrown away with the last words in it', async () => {
     await at('');
-    await page.click('.nc-make');
+    await page.click('.nc-make >> text=New folder');
     await page.keyboard.type('Shed 1.0');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Shed 1.0'), 'the folder was not made');
@@ -226,6 +226,108 @@ try {
     await page.mouse.wheel(0, -(await top()));
     await waitForCondition(async () => (await top()) === 0, 'the page is not at its top');
     await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
+  });
+
+  await runner.check('a file that begins with a sign nobody sees shows its properties, and keeps the sign', async () => {
+    put('Garden/Signed.md', '\uFEFF---\nstatus: draft\n---\n\nIts words.\n');
+    put('Garden/Headed.md', '\uFEFF## At the wall\n\nWarm.\n');
+    await at('/n/Garden/Signed.md');
+    await page.locator('.sheet .md-front', { hasText: 'draft' }).waitFor();
+    must(!(await page.textContent('.sheet')).includes('---'), 'its properties stand there as words');
+    await page.locator('.sheet .md-block', { hasText: 'Its words.' }).click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' And more.');
+    await waitForCondition(() => read('Garden/Signed.md') === '\uFEFF---\nstatus: draft\n---\n\nIts words. And more.\n', 'the file is not as it was: ' + JSON.stringify(read('Garden/Signed.md')));
+    await at('/n/Garden/Headed.md');
+    await page.locator('.sheet h3', { hasText: /^At the wall$/ }).waitFor();
+  });
+
+  await runner.check('what a line leads to stays beside it while you write in it, and can be pressed from there', async () => {
+    const long = 'Words that fill the line before the link comes, so that it is in the second one. ';
+    put('Garden/Path.md', long + 'See [[Garden/Seen|what was seen]] there.\n\nThen [[Seen]] again.\n');
+    await at('/n/Garden/Path.md');
+    const to = page.locator('.mg-to:not([hidden])', { hasText: 'Seen' }), name = to.locator('.mg-title'), box = page.locator('.md-edit');
+    await name.waitFor();
+    /** Where its name is, once it has its place: what is beside a note is drawn anew when the note is saved. */
+    const where = async () => (await page.waitForFunction(() => { const a = [...document.querySelectorAll('.mg-to:not([hidden])')].find(x => x.style.top && /Seen/.test(x.textContent)), r = a?.querySelector('.mg-title').getBoundingClientRect(); return r && { x: r.x, y: r.y, height: r.height }; })).jsonValue();
+    /** How far its name is from the line the link is on: drawn, or in the words under your hands. */
+    const off = async () => {
+      const [r, line] = [await where(), await page.evaluate(() => {
+        const field = document.querySelector('.md-edit'), a = document.querySelector('.sheet .wl').getClientRects()[0], all = field?.getBoundingClientRect();
+        return field?.value.includes('Garden/Seen') ? all.top + all.height * 0.75 : a.top + a.height / 2;
+      })];
+      return Math.abs(r.y + r.height / 2 - line);
+    };
+    must((await off()) < 8, 'it is not beside its line');
+    await page.locator('.sheet .md-block').first().click({ position: { x: 4, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    must(await box.evaluate(b => b.offsetHeight > 40 && b.offsetHeight < 70), 'the words are not on two lines');
+    await page.waitForTimeout(100);
+    must((await to.count()) === 1 && (await off()) < 8, 'it does not stand beside the line you write in');
+    // Written on above it, it goes down with its line; changed itself, it stays.
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.type('One\nand two\n');
+    await page.waitForFunction(() => { const b = document.querySelector('.md-edit').getBoundingClientRect(), t = document.querySelector('.mg-to:not([hidden]) .mg-title')?.getBoundingClientRect(); return t && t.top > b.top + b.height * 0.7; });
+    await box.evaluate(b => { const to = b.value.indexOf('what was') + 4; b.setSelectionRange(to, to); });
+    for (const letter of ' then') { await page.keyboard.type(letter); await where(); must((await to.count()) === 1, 'it went while its link was written in'); }
+    await waitForCondition(() => /what then was seen/.test(read('Garden/Path.md')), 'it was not kept');
+    // The words are drawn when you press beside them, and the lines move. What you pressed opens all the same.
+    const r = await where();
+    await page.mouse.move(r.x + 6, r.y + r.height / 2);
+    await page.mouse.down();
+    await page.waitForFunction(() => !document.querySelector('.md-edit'));
+    await page.waitForTimeout(100);
+    await page.mouse.up();
+    await open('Garden/Seen.md');
+    // In a cell of a table too.
+    put('Garden/Row.md', 'Above.\n\n| One | Two |\n| --- | --- |\n| plain | [[Seen\\|the one seen]] |\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Row.md');
+    await name.waitFor();
+    await page.locator('.sheet td', { hasText: 'plain' }).click();
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.md-edit')?.value === '[[Seen|the one seen]]');
+    await page.waitForTimeout(100);
+    const [there, cell] = [await where(), await box.boundingBox()];
+    must(Math.abs(there.y + there.height / 2 - cell.y - cell.height / 2) < 8, 'it is not beside the cell you write in');
+    // Words too long for the cell break in it where they broke before.
+    put('Garden/Long.md', 'Above.\n\n| One | Two |\n| --- | --- |\n| plain | ' + 'a'.repeat(44) + ' ' + 'b'.repeat(44) + ' [[Seen\\|deep]] |\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Long.md');
+    await name.waitFor();
+    await page.locator('.sheet td', { hasText: 'plain' }).click();
+    await page.keyboard.press('Tab');
+    await page.waitForFunction(() => document.querySelector('.md-edit')?.value.endsWith('[[Seen|deep]]'));
+    await page.waitForTimeout(100);
+    const [deep, tall] = [await where(), await box.boundingBox()];
+    must(deep.y + deep.height / 2 < tall.y + tall.height && deep.y + deep.height / 2 > tall.y + tall.height / 2, 'it is not beside the last line of the cell: ' + JSON.stringify([deep, tall]));
+  });
+
+  await runner.check('it stands by the link you see: not by one that is folded away, and not by one that is code', async () => {
+    put('Garden/Buoy.md', 'It rocks.\n');
+    put('Garden/Folds.md', '> [!note]- Folded\n> [[Seen]] is in here.\n\nThen the [[Buoy]].\n\n' + 'Words between them.\n\n'.repeat(12) + 'And [[Seen]].\n');
+    put('Garden/Coded.md', '---\nrelated: "[[Buoy]]"\n---\n\nOne writes `[[Seen]]` or $[[Seen]]$ for it.\n\n' + 'Words between them.\n\n'.repeat(6) + 'And [[Seen]].\n\n' + 'Words after them.\n\n'.repeat(6) + 'A \\` then the [[Path]] and \\` too.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    /** How far each name is from the last link to it that is drawn. */
+    const off = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.mg-to:not([hidden])')].map(x => { const r = x.querySelector('.mg-title').getBoundingClientRect(), a = [...document.querySelectorAll('.sheet a.wl')].filter(y => y.getAttribute('href') === x.getAttribute('href') && y.getClientRects().length).at(-1)?.getClientRects()[0]; return [x.querySelector('.mg-title').textContent, a ? Math.round(Math.abs(r.y + r.height / 2 - a.y - a.height / 2)) : null]; })));
+    const level = async (names, why) => { let got; try { await waitForCondition(async () => { got = await off(); return names.every(n => got[n] != null && got[n] < 8) && Object.keys(got).length === names.length; }, why); } catch (e) { throw new Error(e.message + ': ' + JSON.stringify(got)); } };
+    await at('/n/Garden/Folds.md');
+    await level(['Buoy', 'Seen'], 'one that is folded away pushes the others down');
+    await at('/n/Garden/Coded.md');
+    await level(['Buoy', 'Seen', 'Path'], 'they do not stand beside their lines');
+    await page.locator('.sheet .md-block', { hasText: 'One writes' }).click({ position: { x: 4, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type('X');
+    await page.waitForTimeout(100);
+    await level(['Buoy', 'Seen', 'Path'], 'it went to what is only code');
+    await page.locator('.sheet .md-block', { hasText: 'A ` then' }).click({ position: { x: 4, y: 8 } });
+    await page.waitForFunction(() => document.querySelector('.md-edit')?.value.startsWith('A \\` then'));
+    await page.waitForTimeout(100);
+    must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'a sign that begins no code hid the link after it');
+    await page.locator('.sheet .md-front').click({ position: { x: 4, y: 8 } });
+    await page.waitForSelector('.md-edit.is-front');
+    await page.waitForTimeout(100);
+    must((await page.locator('.mg-to:not([hidden])').count()) === 3, 'what the properties lead to went while you write in them');
   });
 
   await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
@@ -344,6 +446,67 @@ try {
     must(await page.evaluate(() => document.activeElement.matches('.nc-name')), 'it lost the cursor');
     await page.keyboard.press('Escape');
     await page.unroute('**/api/notes/**');
+  });
+
+  await runner.check('a note you leave and open again before its last words are saved has them', async () => {
+    put('Garden/Held.md', 'Once.\n');
+    put('Garden/Ashore.md', 'Dry.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Held.md');
+    let refuse = false,
+      slow = 0;
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() !== 'PUT') return r.continue();
+      if (refuse) return r.fulfill({ status: 507, json: { error: 'full' } });
+      await new Promise(s => setTimeout(s, slow));
+      await r.continue();
+    });
+    const go = async name => {
+      await row('.nc-note', name).click();
+      await open('Garden/' + name + '.md').catch(async () => {
+        throw new Error(`${name} did not open: ${JSON.stringify(await shown())}`);
+      });
+    };
+    const write = async words => {
+      await page.locator('.sheet .md-block', { hasText: 'Once.' }).first().click();
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(words);
+    };
+    const shown = () => page.evaluate(() => [decodeURIComponent(location.hash), ...[...document.querySelectorAll('.sheet .md-block, .sheet textarea')].map(e => e.value ?? e.textContent)]);
+    const says = words =>
+      page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
+        throw new Error(`the page does not say ${JSON.stringify(words)}: ${JSON.stringify(await shown())}`);
+      });
+    slow = 900; // it is on its way
+    await write(' Twice.');
+    await go('Ashore');
+    await go('Held');
+    await says('Once. Twice.');
+    refuse = true; // and now it cannot be saved
+    await write(' Again.');
+    await go('Ashore');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await go('Held');
+    await says('Once. Twice. Again.');
+    refuse = false;
+    const until = async (test, what) => {
+      for (let i = 0; i < 160 && !test(); i++) await page.waitForTimeout(50);
+      must(test(), what + ': ' + fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')));
+    };
+    await until(() => read('Garden/Held.md') === 'Once. Twice. Again.\n', 'they never reached the file');
+    must(fs.readdirSync(path.join(root, 'Garden')).filter(f => f.startsWith('Held')).length === 1, 'there are two of it');
+    // It changed elsewhere meanwhile: both are kept.
+    refuse = true;
+    await write(' Mine.');
+    await go('Ashore');
+    put('Garden/Held.md', 'Theirs.\n');
+    await go('Held');
+    await says('Once. Twice. Again. Mine.');
+    refuse = false;
+    await until(() => fs.readdirSync(path.join(root, 'Garden')).some(f => f.startsWith('Held (yours') && read('Garden/' + f).includes('Mine.')), 'your words are gone');
+    must(read('Garden/Held.md') === 'Theirs.\n', 'the other version was written over');
+    await page.unroute('**/api/notes/file');
   });
 
   await runner.check('a note you open while its folder is being renamed is saved under the new name, and Undo leaves you where you are', async () => {
@@ -467,6 +630,116 @@ try {
     await page.fill('textarea.ns-title', 'Stair');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Yard/Stair.md'), 'it did not stay in Yard: ' + fs.readdirSync(path.join(root, 'Porch')));
+  });
+
+  // Every PUT of a note is refused while `refuse` says so.
+  let refuse = false;
+  const full = () =>
+    page.route('**/api/notes/file', r => (refuse && r.request().method() === 'PUT' ? r.fulfill({ status: 507, json: { error: 'full' } }) : r.continue()));
+  const asks = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+
+  await runner.check('a note you left takes its waiting words along when it, or its folder, gets another name', async () => {
+    fs.mkdirSync(path.join(root, 'Reeds'));
+    put('Reeds/Start.md', 'Start.\n');
+    put('Reeds/Dry.md', 'Dry.\n');
+    put('Reeds/Untitled.md', '');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    const there = async file => {
+      await open(file).catch(async () => {
+        throw new Error(`${file} did not open: ${await page.evaluate(() => decodeURIComponent(location.hash) + ' ' + document.querySelector('.nc-list')?.innerText)}, ${fs.readdirSync(root, { recursive: true })}`);
+      });
+      await page.waitForSelector('.sheet .sheet-end');
+    };
+    const to = async (name, file) => {
+      await row('.nc-note', name).click();
+      await there(file);
+    };
+    const says = words =>
+      page.waitForFunction(w => [...document.querySelectorAll('.sheet .md-block')].map(e => e.textContent.trim()).join('|') === w, words).catch(async () => {
+        throw new Error(`the page does not say ${JSON.stringify(words)}: ${JSON.stringify(await page.locator('.sheet').innerText())}`);
+      });
+    const kept = async (file, words) => {
+      for (let i = 0; i < 200 && !(has(file) && read(file) === words); i++) await page.waitForTimeout(50);
+      must(has(file) && read(file) === words, `${file} says ${has(file) ? JSON.stringify(read(file)) : 'nothing'}: ${fs.readdirSync(path.join(root, path.dirname(file)))}`);
+    };
+    await full();
+    refuse = true;
+    await at('/n/Reeds/Start.md');
+    await page.waitForSelector('.sheet .md-block');
+    await write(' Unsaved.');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await page.click('textarea.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Moved');
+    await to('Dry', 'Reeds/Dry.md');
+    await to('Moved', 'Reeds/Moved.md');
+    await says('Start. Unsaved.');
+    await write(' Extra.');
+    await to('Dry', 'Reeds/Dry.md');
+    await page.click('.nc-here .nc-more'); // the folder they are both in
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Rushes');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash === '#human-memory/f/Rushes');
+    await to('Moved', 'Rushes/Moved.md');
+    await says('Start. Unsaved. Extra.');
+    await write(' Again.');
+    refuse = false;
+    await kept('Rushes/Moved.md', 'Start. Unsaved. Extra. Again.\n');
+    // one that gets its name from its first words
+    refuse = true;
+    await to('Untitled', 'Rushes/Untitled.md');
+    await page.click('.sheet-end');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type('Morning thought');
+    await to('Dry', 'Rushes/Dry.md');
+    await to('Morning thought', 'Rushes/Morning thought.md');
+    await says('Morning thought');
+    await write(', and more');
+    refuse = false;
+    await kept('Rushes/Morning thought.md', 'Morning thought, and more');
+    const all = fs.readdirSync(path.join(root, 'Rushes')).sort().join();
+    must(all === 'Dry.md,Morning thought.md,Moved.md' && !has('Reeds'), 'there are others: ' + all);
+    await page.unroute('**/api/notes/file');
+  });
+
+  await runner.check('the window asks while words you took back are on their way, and after what could not be saved', async () => {
+    put('Garden/Ghost.md', 'Once.\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Ghost.md');
+    await page.waitForSelector('.sheet .md-block');
+    let written, answer;
+    const there = new Promise(r => (written = r)),
+      answered = new Promise(r => (answer = r));
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() !== 'PUT') return r.fallback();
+      const res = await r.fetch();
+      written();
+      await answered;
+      await r.fulfill({ response: res });
+    });
+    await write(' Ghost.');
+    await there;
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Once.');
+    must(await asks(), 'it closes, and the words you took back are in the file');
+    answer();
+    await waitForCondition(() => read('Garden/Ghost.md') === 'Once.\n', 'they stay in the file');
+    await page.waitForFunction(() => dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    await page.unroute('**/api/notes/file');
+    await full();
+    refuse = true;
+    await page.keyboard.press('Escape');
+    await write(' Precious.');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await row('.nc-note', 'Ashore').click();
+    await open('Garden/Ashore.md');
+    await page.waitForTimeout(300); // it is not trying at this moment
+    must(await asks(), 'it closes without a word, and they are gone');
+    refuse = false;
+    await waitForCondition(() => read('Garden/Ghost.md') === 'Once. Precious.\n', 'they never reached the file');
+    await page.unroute('**/api/notes/file');
   });
 
   await runner.check('before the window closes: a cursor alone changes no file, and what cannot be saved is asked about once', async () => {

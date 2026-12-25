@@ -6,7 +6,7 @@ import { directionOf, languageOf } from '../../ui/js/script.js';
 import { escapeXml } from './markdown-ast.mjs';
 import { setApart } from './script.mjs';
 
-const LOCALES = { en: 'en-US', ar: 'ar-SA', fa: 'fa-IR', ur: 'ur-PK', he: 'he-IL', ps: 'ps-AF', hi: 'hi-IN', mr: 'mr-IN', ne: 'ne-NP', sa: 'sa-IN', th: 'th-TH', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', 'zh-hans': 'zh-CN', 'zh-hant': 'zh-TW', el: 'el-GR', ru: 'ru-RU', uk: 'uk-UA', be: 'be-BY', sr: 'sr-Cyrl-RS', bg: 'bg-BG', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', it: 'it-IT', pt: 'pt-PT', nl: 'nl-NL', la: 'la-Latn' };
+const LOCALES = { en: 'en-US', ar: 'ar-SA', fa: 'fa-IR', ur: 'ur-PK', he: 'he-IL', ps: 'ps-AF', hi: 'hi-IN', mr: 'mr-IN', ne: 'ne-NP', sa: 'sa-IN', th: 'th-TH', ja: 'ja-JP', ko: 'ko-KR', zh: 'zh-CN', 'zh-hans': 'zh-CN', 'zh-hant': 'zh-TW', el: 'el-GR', ru: 'ru-RU', uk: 'uk-UA', be: 'be-BY', sr: 'sr-Cyrl-RS', bg: 'bg-BG', fr: 'fr-FR', de: 'de-DE', es: 'es-ES', it: 'it-IT', pt: 'pt-PT', nl: 'nl-NL', la: 'la-Latn', pl: 'pl-PL', da: 'da-DK', sv: 'sv-SE', no: 'nb-NO' };
 export const localeOf = (lang) => LOCALES[String(lang || '').toLowerCase()] || String(lang || 'en-US');
 
 // Faces that Word has on Windows and on a Mac, or finds something close to.

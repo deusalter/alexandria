@@ -133,6 +133,13 @@ function normalizeAbout(rawAbout, kind) {
   throw httpError(400, 'About must be "you" or "work".');
 }
 
+/** Agents keep what the work needs, and nothing about you. */
+export const isAboutThePerson = (input) => typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim());
+
+/** What agents kept about you before stays in its files and goes to no agent. true, and it goes along again. */
+const WHAT_IS_ABOUT_YOU_GOES = false;
+export const goesToAgents = (entry) => WHAT_IS_ABOUT_YOU_GOES || entry.about !== 'you';
+
 function bucketForKind(kind) {
   return KIND_TO_BUCKET[kind] || 'understanding';
 }
@@ -335,37 +342,38 @@ const listOf = (x) => (Array.isArray(x) ? x : x == null || x === '' ? [] : [x]);
 /** The steps of an entry as its line has them. They stand under one name or the other. */
 const stepsOf = (rawEntry) => (listOf(rawEntry.history).length ? listOf(rawEntry.history) : listOf(rawEntry.revisions));
 
+/** What a step was made from is for a sync alone. */
+const asShown = ({ madeFrom, ...step }) => step;
+
 function hydrateHistory(rawEntry, fallbackSure) {
-  return hydrateSteps(rawEntry, stepsOf(rawEntry).filter(isRecord), fallbackSure);
-}
-
-/**
- * `history` and `revisions` of an entry with one more step. An agent or a person may have written the ones before by hand:
- * what is no record of a step stays as it is, and so do two lists that say different things.
- */
-function withStep(rawEntry, kind, fallbackSure, step) {
-  const grown = (list) => [...list.map((h) => (isRecord(h) ? hydrateSteps(rawEntry, [h], fallbackSure)[0] : h)), step];
-  const steps = stepsOf(rawEntry);
-  const others = listOf(rawEntry.revisions);
-  const history = grown(steps);
-  if (others.length && JSON.stringify(others) !== JSON.stringify(steps)) return { history, revisions: grown(others) };
-  return { history, ...(rawEntry.revisions != null || kind !== 'hypothesis' ? { revisions: history } : {}) };
-}
-
-function hydrateSteps(rawEntry, steps, fallbackSure) {
-  return steps
+  return stepsOf(rawEntry)
+    .filter(isRecord)
     .map((h) => {
       const sure = typeof h.sure === 'number' && Number.isFinite(h.sure)
         ? h.sure
         : (typeof h.confidence === 'number' && Number.isFinite(h.confidence) ? h.confidence : fallbackSure);
       return {
-        ...h,
+        ...asShown(h),
         date: typeof h.date === 'string' && h.date ? h.date : (rawEntry.updated || rawEntry.date || rawEntry.created || todayIso()),
         sure,
         confidence: sure,
         note: typeof h.note === 'string' ? h.note : '',
       };
     });
+}
+
+/**
+ * `history` and `revisions` of an entry with one more step. The ones before stay as they were written, by the app, an agent
+ * or a person, and so do two lists that say different things. The new one says what it was made from (`madeFrom`, a print of the
+ * whole line): by that a sync knows which of two copies came after the other. Only the file has it.
+ */
+function withStep(rawEntry, kind, said) {
+  const step = { ...said, madeFrom: linePrint(rawEntry) };
+  const steps = stepsOf(rawEntry);
+  const others = listOf(rawEntry.revisions);
+  const history = [...steps, step];
+  if (others.length && JSON.stringify(others) !== JSON.stringify(steps)) return { history, revisions: [...others, step] };
+  return { history, ...(rawEntry.revisions != null || kind !== 'hypothesis' ? { revisions: history } : {}) };
 }
 
 function hydrateReply(rawEntry) {
@@ -433,7 +441,7 @@ function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
     confidence: sure,
     evidence,
     history,
-    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions) : history,
+    revisions: Array.isArray(rawEntry.revisions) ? given(rawEntry.revisions).map((h) => (isRecord(h) ? asShown(h) : h)) : history,
     ...(rawEntry.sources !== undefined && { sources: sourcesOf(rawEntry.sources) }),
     ...(rawEntry.findings !== undefined && { findings: given(rawEntry.findings) }),
     status: normalizedStatus,
@@ -660,14 +668,14 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     throw httpError(400, 'Memory entry must be a JSON object.');
   }
 
+  const about = normalizeAbout(input.about, null); // the work, when nothing is said
   const inferredKind = input.kind
     ? normalizeMemoryKind(input.kind)
-    : (input.about === 'work' ? 'hypothesis' : 'understanding');
+    : (about === 'you' ? 'understanding' : 'hypothesis');
   if (!inferredKind) {
     throw httpError(400, 'Invalid memory kind. Expected understanding, interpretation, hypothesis, or research.');
   }
 
-  const about = normalizeAbout(input.about, inferredKind);
   const sure = validateSure(input.sure, input.confidence, 0.6);
   const evidence = normalizeEvidence(input.evidence);
   const today = todayIso();
@@ -775,6 +783,11 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
 
+    // It would stay withdrawn, while the agent believes that it keeps this.
+    if (prevHydrated.status === 'withdrawn') {
+      throw httpError(403, 'This entry was withdrawn. Add what is so as a new entry.');
+    }
+
     if (isContestedOrRejected(raw)) {
       throw httpError(
         403,
@@ -871,7 +884,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       note: revisionNote,
       ...(prevHydrated.claim !== (next.claim || prevHydrated.claim) ? { previousClaim: prevHydrated.claim } : {}),
     };
-    Object.assign(next, withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem));
+    Object.assign(next, withStep(raw, prevHydrated.kind, historyItem));
     next.updated = today;
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
@@ -933,7 +946,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       updated: today,
       withdrawnAt: today,
       withdrawnReason: note,
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
@@ -1029,7 +1042,7 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
       human: reply
         ? { date: reply.date, stance: canonicalStance || nextNormalized, text: reply.text }
         : (raw.human || { date: today, stance: canonicalStance || nextNormalized, text: '' }),
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
     delete next.statusBeforeWithdraw;
     delete next.withdrawnAt;
@@ -1099,7 +1112,7 @@ async function restoreFromTrashUnlocked(archiveDir, id, note) {
       agent: agentId,
       status: typeof snap.entry.rawStatus === 'string' && snap.entry.rawStatus ? snap.entry.rawStatus : snap.entry.status,
       updated: today,
-      ...withStep(snap.entry, kind, restoredSure, historyItem),
+      ...withStep(snap.entry, kind, historyItem),
     };
     delete next.rawStatus;
     rows.push({ raw: JSON.stringify(next), obj: next });
@@ -1191,7 +1204,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       updated: today,
       reply: clearReply ? null : prevHydrated.reply,
       replies: nextReplies,
-      ...withStep(raw, prevHydrated.kind, prevHydrated.sure, historyItem),
+      ...withStep(raw, prevHydrated.kind, historyItem),
     };
     delete next.statusBeforeWithdraw;
     if (clearReply) {
@@ -1349,7 +1362,9 @@ function refMatches(entryRef, wantedRef) {
 
 /**
  * Select the most relevant slice of an agent's own memory to seed a conversation.
- * - Excludes withdrawn entries by default.
+ * - Excludes withdrawn entries, and those that go to no agent (goesToAgents).
+ * - "Forget that" names nothing by itself: what the last turns spoke of (`lately`) or changed (`changed`, ids) goes along
+ *   too, so that the agent has the id of what is meant.
  * - Respects privacy exclusions: skips any memory entry that is itself excluded OR
  *   whose target, evidence, or sources reference an excluded book, memory, or note.
  */
@@ -1361,6 +1376,8 @@ export async function selectRelevantMemory(
     anchorRef = null,
     anchorWorkId = null,
     targetRefs = [],
+    lately = '',
+    changed = [],
     limit = 6,
     respectExclusions = true,
   } = {}
@@ -1384,9 +1401,11 @@ export async function selectRelevantMemory(
     .filter((r) => typeof r === 'string' && r.trim())
     .map((r) => r.trim());
   const promptTokens = tokenize(prompt);
+  const latelyTokens = tokenize(lately);
 
   const scored = [];
   for (const entry of all) {
+    if (!goesToAgents(entry)) continue;
     if (respectExclusions && exclusions && exclusions.items.length > 0) {
       if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
         continue;
@@ -1413,14 +1432,18 @@ export async function selectRelevantMemory(
       tokenScore = Math.min(8, overlap * 2);
     }
 
-    if (entry.status === 'contested' && refScore === 0 && tokenScore === 0) {
+    let latelyScore = changed.includes(entry.id) ? 12 : 0;
+    if (!latelyScore && latelyTokens.size > 0) {
+      const claimTokens = [...tokenize(entry.claim)];
+      const share = claimTokens.filter((tok) => latelyTokens.has(tok)).length / (claimTokens.length || 1);
+      if (share >= 0.5) latelyScore = 6 * share;
+    }
+
+    if (entry.status === 'contested' && refScore === 0 && tokenScore === 0 && latelyScore === 0) {
       continue;
     }
 
-    let score = refScore + tokenScore;
-    if (entry.about === 'you' && entry.status === 'held') {
-      score += 1.5;
-    }
+    let score = refScore + tokenScore + latelyScore;
     score += (typeof entry.sure === 'number' ? entry.sure : 0.5) * 1.2;
 
     if (score > 0) {
