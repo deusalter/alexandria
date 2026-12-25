@@ -1239,6 +1239,7 @@ function joinPieces(secs) {
       for (const part of parts) into(sec, part, [...sec.bodyItems, ...part.heads, ...part.bodyItems]);
     }
   }
+  secs = secs.filter((sec) => !gone.has(sec));
   const leaf = (sec) => called(sec) && !gone.has(sec) && words(sec) < SOME_WORDS && sec.bodyItems.some((it) => it.kind === 'image');
   const units = secs.map((sec, i) => (leaf(sec) && names(sec).length === 1 && UNIT_ALONE_RE.test(names(sec)[0].trim()) ? i : -1)).filter((i) => i >= 0);
   const staves = units.length > 2 && units.every((i, n) => (!n || i - units[n - 1] === 2) && secs[i + 1] && names(secs[i + 1]).length && !UNIT_ALONE_RE.test(names(secs[i + 1])[0].trim()));

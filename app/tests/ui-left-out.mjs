@@ -33,6 +33,11 @@ try {
     await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await row.getByRole('link', { name: 'Preface' }).waitFor();
     ok(await texts() === 4 && await files() === 4, 'it is not in the book');
   });
+  await runner.check('when it cannot be brought back, that is said, and once the file is there again it can be tried again', async () => {
+    const file = path.join(dir, 'source.epub'), away = path.join(archive, 'away.epub'), toast = page.locator('#toast'); await row.getByRole('button', { name: 'Take out' }).click(); await row.waitFor({ state: 'hidden' }); await fs.rename(file, away);
+    await toast.getByRole('button', { name: 'Undo' }).click(); await toast.getByText('It could not be brought back.').waitFor(); await fs.rename(away, file); await toast.getByRole('button', { name: 'Try again' }).click();
+    await row.getByRole('link', { name: 'Preface' }).waitFor(); ok(await texts() === 4, 'it is not in the book');
+  });
   await runner.check('a book that lacks nothing has no such row', async () => {
     await row.getByRole('button', { name: 'Take out' }).click(); await row.waitFor({ state: 'hidden' });
     await open(`library/${id}/details`); await page.waitForSelector('#det-title'); ok(!await row.isVisible(), 'an empty row stands there');

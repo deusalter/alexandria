@@ -176,7 +176,7 @@ export function mountDetails(page, app, w) {
   async function addedGo(button, how) {
     if (button) button.disabled = true;
     try { await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh(); if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') }); }
-    catch (e) { toast(e.message, 6000); }
+    catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
     if (page.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
   }
   sayAdded();

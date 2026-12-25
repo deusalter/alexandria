@@ -6,9 +6,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex, getWorkTexts, loadArchive } from '../server/archive.mjs';
-import { bringLeftOut, getCheck, runCheck, stopCheckScheduler } from '../server/check/index.mjs';
+import { bringLeftOut, getCheck, resolveCheck, runCheck, stopCheckScheduler } from '../server/check/index.mjs';
 import { importBuffer } from '../server/import/index.mjs';
-import { askAgain, lookForLeftOut, takeLeftOut } from '../server/import/left-out.mjs';
+import { askAgain, leaveOut, lookForLeftOut, takeLeftOut } from '../server/import/left-out.mjs';
+import { restoreWork, trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { FOR, hillAsBefore, hillFile, ROAD, WATER, WHY } from './helpers/hill-book.mjs';
 
@@ -76,6 +77,29 @@ await check('a chapter of it that is lost is known to the check by its own file,
   const { dir } = await hillAsBefore(archive); await bringLeftOut(archive); await runCheck(archive, { retryMs: 0 });
   await fs.rm(path.join(dir, 'text', '001a.json')); await fs.rm(path.join(dir, 'text', '003.json')); await runCheck(archive, { retryMs: 0 });
   const { items } = await getCheck(archive); assert.equal(items.length, 1); assert.match(items[0].problem, /2 chapters are gone/); assert.match(items[0].detail, /Preface, On Water/);
+});
+
+await check('the check puts no chapter in the place of another when one after it is lost or spoiled, and puts two that changed places back in order', async (archive) => {
+  const { dir } = await hillAsBefore(archive), at = (n) => path.join(dir, 'text', n), look = async () => { await runCheck(archive, { retryMs: 0 }); return (await getCheck(archive)).items; }; await bringLeftOut(archive);
+  const [road, water] = await Promise.all(['002.json', '003.json'].map((n) => fs.readFile(at(n))));
+  await fs.rm(at('003.json')); let [it] = await look(); assert.match(it.problem, /On Water/); assert.notEqual(it.fix?.kind, 'book', 'it offers a chapter that is another');
+  await fs.writeFile(at('003.json'), water); await fs.writeFile(at('002.json'), '{"id": "t-the-hi'); [it] = await look(); assert.match(it.problem, /On Stones/); assert.notEqual(it.fix?.kind, 'book', 'it offers a chapter that is another');
+  await fs.writeFile(at('002.json'), water); await fs.writeFile(at('003.json'), road); [it] = await look(); assert.equal(it.problem, 'Its chapters are out of order.'); await resolveCheck(archive, { id: it.id });
+  assert.deepEqual(await fs.readFile(at('002.json')), road); assert.deepEqual(await fs.readFile(at('003.json')), water); assert.equal((await json(dir, 'text', '001a.json')).title, 'Preface');
+});
+
+await check('brought back from the trash under another name, the book still knows which chapter came later, and gives it out', async (archive) => {
+  const { dir, id } = await hillAsBefore(archive); await bringLeftOut(archive); const { id: trashId } = await trashWork(archive, id);
+  await fs.mkdir(dir, { recursive: true }); await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify({ id, title: 'Another', textIds: [] }));
+  const { work } = await restoreWork(archive, trashId), copy = path.join(archive, 'books', work.id); assert.notEqual(work.id, id); assert.deepEqual(await said(copy), AFTER);
+  const ids = (await json(copy, 'meta.json')).textIds; assert.deepEqual(work.addedLater.texts.map((t) => t.id), [ids[1]]);
+  await takeLeftOut(archive, work.id); const now = await json(copy, 'meta.json'); assert.deepEqual(await said(copy), BEFORE); assert.deepEqual(now.textIds, ids.filter((x) => x !== ids[1])); assert.equal(now.toc.length, 3);
+});
+
+await check('when it cannot be brought back, it stays taken out as you left it', async (archive) => {
+  const { dir, id } = await hillAsBefore(archive), dirs = { dirs: ['books/w-the-hill'] }; await bringLeftOut(archive); await takeLeftOut(archive, id); const was = await filesOf(archive), file = await fs.readFile(path.join(dir, 'source.epub'));
+  await fs.rm(path.join(dir, 'source.epub')); await askAgain(archive, id); assert.deepEqual(await bringLeftOut(archive, dirs), []); await leaveOut(archive, id);
+  await fs.writeFile(path.join(dir, 'source.epub'), file); assert.deepEqual(await filesOf(archive), was); assert.deepEqual(await bringLeftOut(archive), []);
 });
 
 for (const dir of made) { await stopCheckScheduler(dir).catch(() => {}); closeNoteIndex(dir); await closeArchiveIndex(dir)?.catch?.(() => {}); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {}); }
