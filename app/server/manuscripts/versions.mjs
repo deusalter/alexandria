@@ -237,7 +237,7 @@ export async function createVersionSnapshot(
       buf = chapterBuffers.get(n);
       if (typeof ch.file === 'string' && ch.file) usedMdFiles.add(ch.file);
     } else {
-      const read = await readChapterBytes(msDir, ch, dirEntries);
+      const read = await readChapterBytes(msDir, ch, dirEntries, declaredChapters);
       buf = read.buf;
       if (read.exists && read.file) usedMdFiles.add(read.file);
     }
