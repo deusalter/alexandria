@@ -551,10 +551,9 @@ export function classifyArchiveFile(relPath) {
 
 /**
  * Compute a concise, bounded line-by-line diff between two text versions for side-by-side display.
- * Returns `[{ type: 'same'|'removed'|'added', text }]`. A line with words that both have is worth more than all the empty
- * ones: else a sentence that stands in both is said to differ, for the sake of the empty lines around it.
+ * Returns `[{ type: 'same'|'removed'|'added', text }]`.
  */
-export function computeLineDiff(currentText, otherText, { maxLcsLines = 1500 } = {}) {
+export function computeLineDiff(currentText, otherText, { maxLcsLines = 400 } = {}) {
   const a = String(currentText ?? '').replace(/\r\n/g, '\n').split('\n');
   const b = String(otherText ?? '').replace(/\r\n/g, '\n').split('\n');
 
@@ -587,11 +586,10 @@ export function computeLineDiff(currentText, otherText, { maxLcsLines = 1500 } =
     const n = midB.length;
     const dp = new Uint32Array((m + 1) * (n + 1));
     const stride = n + 1;
-    const worth = midA.map((line) => (/[\p{L}\p{N}]/u.test(line) ? maxLcsLines + 1 : 1));
     for (let i = m - 1; i >= 0; i--) {
       for (let j = n - 1; j >= 0; j--) {
         if (midA[i] === midB[j]) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + worth[i];
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
         } else {
           const down = dp[(i + 1) * stride + j];
           const right = dp[i * stride + (j + 1)];
