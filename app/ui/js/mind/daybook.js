@@ -31,7 +31,7 @@ const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 /* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
-const unsaved = k => k.text !== k.was;
+const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
 let grew = () => {}; // the days are open, and their edge is drawn again when one of them has more words or fewer
 /** How much is written on a day of yours. */
 const length = id => {
@@ -133,7 +133,7 @@ addEventListener('beforeunload', e => {
   let safe = true;
   for (const k of new Set(kept.values()))
     if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
-  if (fresh && !fresh.id && fresh.text.trim())
+  if (fresh && !fresh.id && (fresh.text.trim() || fresh.making)) // emptied while it is on its way, it would come back
     safe =
       !fresh.making &&
       last('POST', '/api/memory', { date: fresh.date, title: longDate(fresh.date), body: fresh.text }) &&
@@ -142,7 +142,7 @@ addEventListener('beforeunload', e => {
   if (!safe) e.preventDefault();
 });
 
-const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && fresh.text.trim());
+const loose = () => [...kept.values()].some(k => k.busy || unsaved(k)) || !!(fresh && !fresh.id && (fresh.text.trim() || fresh.making));
 keeps(async () => {
   const all = () => [...new Set(kept.values())];
   for (let i = 0; i < 3 && loose(); i++) {

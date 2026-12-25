@@ -200,7 +200,7 @@ async function run() {
       assert.deepEqual(people.crew, { hands: ['name: Cy', 'name: Di'], port: 'Sund' });
       assert.equal(people.state, '[WIP');
       const own = parseFrontMatter("---\ntags: [the '80s]\nera: [the '90s,\n  drum 'n bass]\nsaid: [WIP\nBo's note: see\nship:\n  sails: [jib\n  crew's port: Sund\n---\n").data;
-      assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', ship: { sails: '[jib' } });
+      assert.deepEqual(own, { tags: ["the '80s"], era: ["the '90s", "drum 'n bass"], said: '[WIP', "Bo's note": 'see', ship: { sails: '[jib' } });
       const quoted = parseFrontMatter("---\naliases: ['Tom''s boat, the red one', Tern]\nboats: [{ name: 'Ebb, or [Flood]' },\n  Heron]\n---\n").data;
       assert.deepEqual(quoted, { aliases: ["Tom's boat, the red one", 'Tern'], boats: ["{ name: 'Ebb, or [Flood]' }", 'Heron'] });
       assert.equal(parseFrontMatter('---\ntags: [\n' + '  tide,\n'.repeat(900) + '  rope]\n---\n').data.tags.length, 901);

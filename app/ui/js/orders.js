@@ -139,6 +139,9 @@ const MORNING = whole(
   `something ${BIT}${MORE}${TAIL}`,
 );
 
+// ---- a picture of your graph, however you wish it: "paint my graph like the sea" ----
+const PAINT = whole('(?:re)?paint(?: me)? my graph\\b.*', '(?:(?:make|paint|draw|give|show)(?: me)? )?(?:a|another|a new) picture of my graph\\b.*');
+
 // Said before a request, and nothing by themselves: "please", "hey". Then what makes a request of a question: "could you", "can we have".
 const HEY = /^(?:(?:please|pls|kindly|hey|hi|hello|ok|okay|so|and|now|then|just(?! the\b)|do)\b[\s,]*)+(?=\S)/i;
 const WISH = /^(?:would you mind |is it possible to |(?:can|could|would|will) you (?:(?:please|just) )*|(?:can|could|may) (?:i|we) (?:please )?(?:have|see|get) |(?:i|we)(?:'d| would)? (?:really )?(?:want|like|love|prefer|need)(?: you)? (?:to (?:have|see) |to )?|let(?:'s| us| me) (?:(?:have|see|try) )?|any chance of )/i;
@@ -174,7 +177,7 @@ export function isOrder(said, place, names = []) {
   const themed = name && whole(`(?:(?:put|set|show|make|change|switch|turn|use|try|give me|show me|go back to|go to|switch to|change to|back to) )?(?:(?:it|this|the page) )?(?:(?:to|in|into) )?(?:the )?${name} theme`, `(?:go(?: back)? to|switch(?: back)? to|change(?: back)? to|use|try|(?:put|set|show|change|switch) (?:it|this|the page) (?:in|to)|make (?:it|this|the page) look like) ${name}`);
   const doubt = (x, own) => studio && ((TONE.test(x) && !own) || DOUBT.test(x) || UNDO.test(x));
   const page = (x) => ((PAGE.test(x) || ALONE.test(x)) && (!!wish || !NAMES_IT.test(x))) || BACK.test(x) || (!studio && TIDY.test(x)) || (!!name && themed.test(x));
-  const order = (x, own = ours(x)) => (page(x) && !doubt(x, own)) || (studio && AIM.test(x)) || (place === 'morning' && MORNING.test(x)) || (lists && LISTS.test(x)) || ((lists || place === 'morning') && ANY_BACK.test(x));
+  const order = (x, own = ours(x)) => (page(x) && !doubt(x, own)) || PAINT.test(x) || (studio && AIM.test(x)) || (place === 'morning' && MORNING.test(x)) || (lists && LISTS.test(x)) || ((lists || place === 'morning') && ANY_BACK.test(x));
   if (order(core) || NIGHT.test(core)) return true;
   // More than one thing said: each is an order, or says why.
   const parts = clauses(core).map((p) => (WHOLE.test(p.x) ? { ...p, x: '' } : p)), why = parts.map(({ x, tied }, i) => WHY.test(x) || (i > 0 && !tied && REASON.test(x) && !BOOK.test(x)));
