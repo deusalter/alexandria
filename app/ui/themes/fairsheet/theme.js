@@ -155,6 +155,9 @@ kit.registerTheme({
       });
     },
 
+    // ── Reader and Studio: every chapter in the list of contents has its coastal view (views.js), once there is a page to open it from.
+    furniture(el) { import('./views.js').then(m => m.watch(el.closest('#main') || document), () => {}); },
+
     // ── Ornament: Admiralty double neat line & outer-flank coastal washes ──
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
