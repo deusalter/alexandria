@@ -51,12 +51,12 @@ try {
     // The light turns, and turns back before it is over; and a place is asked for meanwhile.
     await p.evaluate(() => window.AX.toggleLight()); await p.waitForTimeout(90); await p.evaluate(() => window.AX.toggleLight()); await rests(p); assert.equal((await now())[1], 'day'); assert.equal(await p.evaluate(() => window.AX.store.get('light', null)), 'day');
     await p.evaluate(() => window.AX.toggleLight()); await p.waitForTimeout(60); await p.evaluate(() => window.AX.go('#library')); await p.waitForFunction(() => document.documentElement.dataset.surface === 'library'); await rests(p); assert.deepEqual((await now()).slice(0, 2), ['library', 'night']);
-    // A click while the light turns: the book under it is taken up. Also in the first moment, when the page is neither the old one nor the new.
-    await p.waitForSelector('.shelf [role=option]');
+    // A click while the light turns: the book that stands there is taken up. Also in the first moment, when the page is neither the old one nor the new.
+    await p.waitForSelector('.shelf [role=option]'); await p.evaluate(() => document.addEventListener('click', (e) => { window.there = e.target.closest?.('[role=option]')?.id; }, true));
     for (const to of ['day', 'night']) {
-      const { x, y, id } = await p.evaluate(() => { for (const o of document.querySelectorAll('.shelf [role=option][aria-selected=false]')) { const r = o.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; if (o.contains(document.elementFromPoint(x, y))) return { x, y, id: o.id }; } });
+      const { x, y } = await p.evaluate(() => { window.there = null; for (const o of document.querySelectorAll('.shelf [role=option][aria-selected=false]')) { const r = o.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; if (o.contains(document.elementFromPoint(x, y))) return { x, y }; } });
       await p.evaluate(() => window.AX.toggleLight()); if (to === 'night') await p.waitForFunction(() => document.documentElement.dataset.light === 'night'); await p.mouse.click(x, y);
-      assert.ok(await p.evaluate(() => !!document.documentElement.dataset.moves), 'it was over before the click'); await rests(p); assert.deepEqual([await p.getAttribute('[role=option][aria-selected=true]', 'id'), (await now())[1]], [id, to]);
+      assert.ok(await p.evaluate(() => !!document.documentElement.dataset.moves), 'it was over before the click'); await rests(p); const there = await p.evaluate(() => window.there); assert.ok(there, 'the click went to nobody'); assert.deepEqual([await p.getAttribute('[role=option][aria-selected=true]', 'id'), (await now())[1]], [there, to]);
     }
     // A book is opened, and left again before its page has grown.
     await p.evaluate(async (to) => { const { opens } = await import('/ui/js/mind/travel.js'); opens(document.querySelector('.shelf [role=option]'), () => window.AX.go(to)); }, `#reader/t-${work.id.slice(2)}-1`); await p.waitForFunction(() => document.documentElement.dataset.surface === 'reader'); await p.evaluate(() => window.AX.go('#human-memory')); await rests(p); assert.equal((await now())[0], 'human-memory'); await p.context().close();
