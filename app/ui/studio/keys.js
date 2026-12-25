@@ -2,7 +2,7 @@
 import { EditorSelection, Facet, Prec } from '../vendor/codemirror/state.js';
 import { EditorView, keymap } from '../vendor/codemirror/view.js';
 import { historyKeymap, isolateHistory, standardKeymap } from '../vendor/codemirror/commands.js';
-import { indexAt, places, section } from './text.js';
+import { indexAt, places, section, unseen } from './text.js';
 import { opened } from './caret.js';
 import { LEAD, lines, pieces } from './setting.js';
 import { shift } from './shift.js';
@@ -99,8 +99,8 @@ const up = (more) => (view) => {
 };
 // Everything means this chapter first, and the whole manuscript when pressed again.
 function all({ state: st, dispatch }) {
-  const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter'));
-  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === s.body && r.to === s.end) && s.end > s.body ? [s.body, s.end] : whole ? [whole.body, st.doc.length] : [s.name, s.head];
+  const r = st.selection.main, s = section(st, indexAt(st, r.head)); if (!s) return true; const whole = section(st, st.field(places).findIndex((e) => e.kind === 'chapter')), words = (x) => unseen(st, x)?.to ?? x.body, on = words(s);
+  const a = r.head >= s.name && r.head <= s.head && !(r.from === s.name && r.to === s.head) && s.head > s.name ? [s.name, s.head] : !(r.from === on && r.to === s.end) && s.end > on ? [on, s.end] : whole ? [words(whole), st.doc.length] : [s.name, s.head];
   dispatch(st.update({ selection: EditorSelection.range(a[0], a[1]), userEvent: 'select' })); return true;
 }
 // Italics and bold: on for the words chosen (or the word at the caret), off when they have it already.

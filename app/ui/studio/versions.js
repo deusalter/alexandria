@@ -23,7 +23,7 @@ export function makeVersions(o) {
     const now = sections(st()).filter((s) => s.kind === 'chapter'), was = v.order.filter((e) => e.n != null), out = [], names = (l) => l.map((e) => (e.n != null && e.kind !== 'part' ? '' : '# ') + (e.title.trim() || 'Untitled')).join('\n\n');
     const order = names(entries(v.order)), here = names(sections(st())); if (order !== here) out.push({ key: 'order', name: 'Order and names', then: order, now: here, d: null, order: true });
     const put = (n, s, w) => { const text = w ? v.texts[nn(n)] ?? '' : '', body = s ? bodyOf(st(), s) : ''; if (s && w && same(text.trimEnd(), body.trimEnd()) && (s.title === (w.title || ''))) return;   // an empty line at the end is no change
-      out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(body) - wordsIn(text) }); };
+      out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(unheaded(body, s?.title || '')) - wordsIn(unheaded(text, w?.title || '')) }); };
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';

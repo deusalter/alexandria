@@ -80,6 +80,15 @@ export function onset(state, s) {
   let l = again(state, s); if (!l) return s.body;
   do l = state.doc.line(l.number + 1); while (!l.text.trim() && l.to < s.end); return l.from;
 }
+// The heading and the empty lines after it, while they are not shown: { from, to }, or null.
+export function unseen(state, s) {
+  const l = again(state, s); return l && !state.selection.ranges.some((r) => [r.anchor, r.head].some((p) => p >= l.from && p <= l.to)) ? { from: l.from, to: onset(state, s) } : null;
+}
+// The same in the words of one chapter: how far in they begin.
+export function onsetIn(text, title) {
+  const l = text.split('\n'), i = twice((k) => l[k] ?? null, title); if (i < 0) return 0;
+  let k = i + 1; while (k < l.length - 1 && !l[k].trim()) k++; return l.slice(0, k).reduce((n, x) => n + x.length + 1, 0);
+}
 // The words of a chapter by themselves, without that heading and the empty lines after it.
 export function unheaded(text, title) {
   const l = text.split(/\r?\n/), i = twice((k) => l[k] ?? null, title); if (i < 0) return text;
@@ -102,7 +111,7 @@ function kept(tr) {
 function shield(st, from, to, out, last = -1) {
   const l = st.field(places);
   for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos - 1 <= to; i++) {
-      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), after = Math.min(st.doc.length, head + 1); last = i;
+      if (i <= last) continue; const e = l[i], head = st.doc.lineAt(e.pos).to, start = Math.max(0, e.pos - 1), after = (e.kind === 'chapter' && unseen(st, section(st, i))?.to) || Math.min(st.doc.length, head + 1); last = i;
       if (from <= start && to >= head) out.push(start, after); else { out.push(start, e.pos + e.len); if (e.kind === 'chapter') out.push(head, after); }
     }
   return last;
@@ -127,8 +136,8 @@ function parted(was, empty) {
   return [name ? first : '', l.join('\n')];
 }
 function instead(tr, { from, to, ins, edge }) {
-  const st = tr.startState, at = edge ? from : clear(st.doc, from + 1), e = section(st, indexAt(st, at)), was = ins.toString(), out = [], cuts = []; shield(st, from, to, out); let pos = at;
-  const two = at <= e.head && e.kind === 'chapter' && e.body > e.head && parted(was, false), text = st.toText(two ? two[1] : at <= e.head ? oneLine(was) : unmarked(was)), put = two ? e.body : at, gap = two && st.doc.sliceString(Math.min(e.end, Math.max(e.body, to)), e.end).trim() ? '\n\n' : '';
+  const st = tr.startState, first = edge ? from : clear(st.doc, from + 1), e = section(st, indexAt(st, first)), at = first === e.body && first > e.head ? unseen(st, e)?.to ?? first : first, was = ins.toString(), out = [], cuts = []; shield(st, from, to, out); let pos = at;
+  const two = at <= e.head && e.kind === 'chapter' && e.body > e.head && parted(was, false), text = st.toText(two ? two[1] : at <= e.head ? oneLine(was) : unmarked(was)), put = two ? onset(st, e) : at, gap = two && st.doc.sliceString(Math.min(e.end, Math.max(put, to)), e.end).trim() ? '\n\n' : '';
   for (let i = 0; i < out.length; i += 2) { if (Math.min(to, out[i]) > pos) cuts.push({ from: pos, to: Math.min(to, out[i]) }); pos = Math.max(pos, out[i + 1]); } if (to > pos) cuts.push({ from: pos, to });
   const changes = st.changes([...cuts, { from: put, insert: text.append(st.toText(gap)) }]); return { changes, selection: { anchor: changes.mapPos(put, -1) + text.length }, userEvent: tr.annotation(Transaction.userEvent) || 'input', scrollIntoView: true };
 }
@@ -186,18 +195,18 @@ const IDS = /\[\^([^\]\s]+)\]/g, idsIn = (t) => new Set([...t.matchAll(IDS)].map
 export function split(state, n, pos = state.selection.main.head) {
   const s = section(state, indexAt(state, pos)); if (!s || s.kind !== 'chapter' || pos < s.body) return null;
   const line = state.doc.lineAt(pos), pic = pictureIn(line.text); if (pic) pos = pos <= line.from + pic.a && pic.b > pic.a ? line.from : line.to;   // a picture is never cut in two
-  let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > s.body && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
+  const on = onset(state, s), top = pos < on ? s.body : on; let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > top && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
   const mark = markOf('chapter', n), first = idsIn(state.doc.sliceString(s.body, a).replace(/^\[\^[^\]\s]+\]:/gm, '')), stay = [], gone = [];
   if (first.size) for (let l = state.doc.lineAt(b); l.from < s.end; l = state.doc.line(l.number + 1)) { const d = /^\[\^([^\]\s]+)\]:/.exec(l.text); if (d && l.from >= b && first.has(d[1])) { stay.push(l.text); if (!idsIn(state.doc.sliceString(b, s.end).replace(/^\[\^[^\]\s]+\]:/gm, '')).has(d[1])) gone.push({ from: Math.max(b, l.from - 1), to: l.to }); } if (l.number === state.doc.lines) break; }
   const notes = stay.length ? '\n\n' + stay.join('\n') : ''; return change(state, [{ from: a, to: b, insert: notes + '\n' + mark + '\n' }, ...gone], { selection: { anchor: a + notes.length + 1 + mark.length }, scrollIntoView: true });
 }
-// A chapter runs on from the one before it: only its name goes.
+// A chapter runs on from the one before it: only its name goes, also where it is said once more below.
 export function joinUp(state, i) {
   const s = section(state, i), before = i > 0 && section(state, i - 1); if (!s || s.kind !== 'chapter' || !before || before.kind !== 'chapter') return null;
-  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n', a = idsIn(state.doc.sliceString(before.body, before.end)), text = state.doc.sliceString(s.body, s.end), b = idsIn(text), other = new Map(); let k = 1;
+  const l = again(state, s), on = onset(state, s), first = l && l.from === s.body ? on : s.body, gap = before.body === before.end || first === s.end ? '' : '\n\n', a = idsIn(state.doc.sliceString(before.body, before.end)), text = state.doc.sliceString(s.body, s.end), b = idsIn(text), other = new Map(); let k = 1;
   for (const id of b) if (a.has(id)) { while (a.has(String(k)) || b.has(String(k))) k++; other.set(id, String(k++)); }
   const renamed = other.size ? [...text.matchAll(IDS)].filter((m) => other.has(m[1])).map((m) => ({ from: s.body + m.index + 2, to: s.body + m.index + 2 + m[1].length, insert: other.get(m[1]) })) : [];
-  return change(state, [{ from: before.end, to: s.body, insert: gap }, ...renamed], { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
+  return change(state, [{ from: before.end, to: first, insert: gap }, ...(l && first < l.from ? [{ from: l.from, to: on }] : []), ...renamed], { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
 }
 export function rename(state, i, title) { const s = section(state, i); return s && { changes: { from: s.name, to: s.head, insert: oneLine(title) }, userEvent: 'input.name' }; }
 
