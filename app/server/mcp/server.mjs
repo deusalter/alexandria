@@ -14,6 +14,7 @@ import {
   reviseMemoryEntry,
   retractMemoryEntry,
   isAboutThePerson,
+  goesToAgents,
   getExclusions,
   entriesForRules,
   entriesNow,
@@ -1114,12 +1115,11 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   }
 
   async function runListOwnMemory(args) {
-    const entries = await listAgentMemory(resolvedArchiveDir, {
+    const entries = (await listAgentMemory(resolvedArchiveDir, {
       agent: canonicalAgent,
       kind: args?.kind || undefined,
-      about: 'work', // what is kept about the person goes to nobody
       includeWithdrawn: args?.includeWithdrawn === true,
-    });
+    })).filter(goesToAgents);
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
     const visible = [];

@@ -136,6 +136,10 @@ function normalizeAbout(rawAbout, kind) {
 /** Agents keep what the work needs, and nothing about you. */
 export const isAboutThePerson = (input) => typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim());
 
+/** What agents kept about you before stays in its files and goes to no agent. true, and it goes along again. */
+const WHAT_IS_ABOUT_YOU_GOES = false;
+export const goesToAgents = (entry) => WHAT_IS_ABOUT_YOU_GOES || entry.about !== 'you';
+
 function bucketForKind(kind) {
   return KIND_TO_BUCKET[kind] || 'understanding';
 }
@@ -1358,7 +1362,7 @@ function refMatches(entryRef, wantedRef) {
 
 /**
  * Select the most relevant slice of an agent's own memory to seed a conversation.
- * - Excludes withdrawn entries, and those about you: they stay in the archive and go to nobody.
+ * - Excludes withdrawn entries, and those that go to no agent (goesToAgents).
  * - "Forget that" names nothing by itself: what the last turns spoke of (`lately`) or changed (`changed`, ids) goes along
  *   too, so that the agent has the id of what is meant.
  * - Respects privacy exclusions: skips any memory entry that is itself excluded OR
@@ -1401,7 +1405,7 @@ export async function selectRelevantMemory(
 
   const scored = [];
   for (const entry of all) {
-    if (entry.about === 'you') continue;
+    if (!goesToAgents(entry)) continue;
     if (respectExclusions && exclusions && exclusions.items.length > 0) {
       if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
         continue;

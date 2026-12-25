@@ -6,6 +6,7 @@ import { readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import {
   addMemoryEntry,
   listAgentMemory,
+  goesToAgents,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -373,7 +374,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
 
     // Load agent's existing memory and filter out excluded entries BEFORE building the prompt or ledger.
     const everyEntry = await listAgentMemory(resolvedArchiveDir, { agent });
-    const existingEntries = everyEntry.filter((e) => e.status !== 'withdrawn' && e.about !== 'you');
+    const existingEntries = everyEntry.filter((e) => e.status !== 'withdrawn' && goesToAgents(e));
     const visibleExisting = [];
     for (const e of existingEntries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
