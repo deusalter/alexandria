@@ -140,4 +140,8 @@ kit.registerTheme({
     },
   },
 
+  // A folder of notes is a wheel (folder.js).
+  decorate(main, ctx) {
+    if (ctx.surface === 'human-memory' && /^f\//.test(kit.state.route?.arg || '')) import('./folder.js').then((m) => main.isConnected && m.folder(main), () => {});
+  },
 });

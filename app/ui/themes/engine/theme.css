@@ -980,6 +980,20 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 .pe-wheel .w-edge { stroke: var(--w-ink); stroke-width: 1; stroke-opacity: .5; }
 .pe-wheel .w-rot { transition: transform var(--dur) var(--ease); }
 
+/* A folder of notes: the wheel under its leaf (folder.js), as large as the room beside it. */
+.pe-folder-wrap { position: absolute; pointer-events: none; }
+.pe-folder { display: block; fill: none; overflow: visible; }
+.pe-folder .w-disc { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; stroke-linejoin: round; }
+.pe-folder .w-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; }
+.pe-folder .w-hair { stroke: var(--ink); stroke-width: .6; stroke-opacity: .5; }
+.pe-folder .f-room { pointer-events: fill; cursor: pointer; }
+.pe-folder .f-cut.on .f-room { fill: var(--accent); fill-opacity: .16; } .pe-folder .f-cut.on .w-hair { stroke: var(--accent); stroke-opacity: 1; }
+.pe-folder :is(.f-tie, .f-out) { stroke: var(--ink); stroke-width: .8; stroke-opacity: var(--sewn); } .pe-folder .f-out { stroke-dasharray: 1.5 3.5; }
+.pe-folder :is(.f-tie, .f-out).on { stroke: var(--accent); stroke-width: 1.8; stroke-opacity: 1; }
+.pe-folder .f-eyes { fill: var(--leaf); stroke: var(--ink); stroke-width: .8; } .pe-folder .f-pins { fill: var(--ink); }
+.pe-folder .f-hand { fill: var(--accent); transition: transform var(--m-3) var(--ease); } .pe-folder .f-hub { fill: var(--accent); }
+html[data-theme=engine] a.fp-row.pe-at b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
 /* The wheel needs its room at the window's edge; a book beside your page takes that room. */
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
 @media (min-width: 1260px) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
