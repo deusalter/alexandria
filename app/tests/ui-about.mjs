@@ -38,7 +38,14 @@ await runner.check('about: Settings → About lists what the app is built with, 
     assert.match((await notice.locator('p').allTextContents()).join('\n'), /Permission is hereby granted, free of charge, to any person obtaining a copy of/);
     const boxes = await page.evaluate(() => [...document.querySelectorAll('.set-built, .set-built *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY)).length);
     assert.equal(boxes, 0, 'the page scrolls, not a box inside it');
-    await page.keyboard.press('Enter');
+    // One at a time, and Esc goes back to its name, however far down its licence you have read.
+    const open = () => page.evaluate(() => [...document.querySelectorAll('.set-built details[open] > summary')].map((x) => x.firstChild.data));
+    const inSight = (n) => rows.nth(n).evaluate((el) => { const a = el.getBoundingClientRect(), b = document.querySelector('.page.settings > .scroller').getBoundingClientRect(); return el === document.activeElement && a.top >= b.top - 1 && a.bottom <= b.bottom + 1; });
+    await rows.nth(4).press('Enter'); await page.locator('.set-built details[open] .set-notice', { hasText: 'SIL OPEN FONT LICENSE' }).waitFor({ timeout: patient(10000) });
+    assert.deepEqual(await open(), [faces[3].name], 'the first stays open too'); assert.ok(await inSight(4), 'the name you pressed has gone out of sight');
+    await page.evaluate(() => { document.querySelector('.set-built details[open] .set-notice').lastChild.scrollIntoView({ block: 'end' }); }); assert.ok(!await inSight(4), 'its licence is too short for this check');
+    await page.keyboard.press('Escape'); assert.deepEqual(await open(), [], 'Esc does not close it'); assert.ok(await inSight(4), 'Esc does not lead back to its name'); assert.equal(await page.evaluate(() => location.hash), '#settings/about');
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) }); await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) });
   } finally {
     await browser.close();
