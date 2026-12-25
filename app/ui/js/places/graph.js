@@ -185,8 +185,8 @@ window.addEventListener('message', ev => {
     if (m.on || !G.shown || document.activeElement !== G.frame || before === G.frame) return;
     G.frame.blur();
     window.focus();
-    // From Search it was asked for on a line that has gone with it.
-    (before?.isConnected && before.getClientRects().length ? before : document.querySelector('.gfoot-which'))?.focus({ preventScroll: true });
+    // Asked for in Search, there was no such place: its line had gone.
+    (before?.isConnected && before !== document.body ? before : document.querySelector('.gfoot-which'))?.focus({ preventScroll: true });
     return;
   }
   if (!G.shown || !card) return;

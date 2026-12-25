@@ -56,8 +56,8 @@ try {
         get: () => graph,
         set(g) {
           graph = g;
-          const moment = g.moment;
-          if (moment) g.moment = at => (moments.push(at), moment(at));
+          let moment = g.moment; // some drawings add it later
+          Object.defineProperty(g, 'moment', { configurable: true, enumerable: true, get: () => moment && (at => (moments.push(at), moment(at))), set: f => (moment = f) });
         },
       });
     });
