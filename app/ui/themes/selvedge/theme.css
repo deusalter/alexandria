@@ -962,3 +962,6 @@ html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2);
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
+
+/* The names of places, before you type, are read at a glance: not in blackletter. */
+html[data-theme=selvedge] .alone .fi-name { font-family: var(--f-text); }
