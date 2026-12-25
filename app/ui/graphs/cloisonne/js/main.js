@@ -1177,11 +1177,11 @@ function placeInscriptions(nameAlpha, panels = []) {
     const real = W.real[i];
     const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(real && rpx >= 78 * vps && quotes < 30 && quoteOf(i));
+    const mayQuote = !!(real && rpx >= 160 * vps && quotes < 30 && quoteOf(i)); // its first lines when you have come near, and only names before
     const maxHFrac = mayQuote ? 0.58 : 0.86;
-    const baseTfs = Math.max(12.5 * vps, Math.min((rpx > 110 * vps ? 19.5 : 17) * vps, rpx * 0.155));
+    const baseTfs = Math.max(12.5 * vps, Math.min(24 * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
-    const roomW = Math.min(availW, boxW - (mayQuote ? 20 : 14)) - 1; // inside the card's own edges
+    const side = mayQuote ? boxW * 0.09 : 0, roomW = Math.min(availW, boxW - 2 * side - 14) - 1; // inside the card's own edges; more lines stand further from the wire
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
       tfs = Math.max(minTfs, baseTfs * Math.pow(0.88, step));
@@ -1202,7 +1202,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     const mode = q ? 'q' : 't';
     if (!el || el._mode !== mode || el._name !== title) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); el.style.visibility = ''; insShown.set(i, el); }
-      el._mode = mode; el._name = title;
+      el._mode = mode; el._name = title; el._w = null;
       const pv = W.prov[i];
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
@@ -1213,13 +1213,13 @@ function placeInscriptions(nameAlpha, panels = []) {
     const hdim = !!(hoverDimming && W.fT && W.fT[i] < 0.45);
     if (el._hdim !== hdim) { el.classList.toggle('hdim', hdim); el._hdim = hdim; }
     const wStr = boxW.toFixed(1) + 'px', hStr = boxH.toFixed(1) + 'px', tfsStr = tfs.toFixed(1) + 'px';
-    if (el._w !== wStr) { el.style.width = wStr; el._w = wStr; }
+    if (el._w !== wStr) { el.style.width = wStr; el.style.paddingInline = side.toFixed(1) + 'px'; el._w = wStr; }
     if (el._h !== hStr) { el.style.height = hStr; el._h = hStr; }
     if (el._tfs !== tfsStr) { el.style.setProperty('--tfs', tfsStr); el._tfs = tfsStr; }
     if (q) {
       const qfs = Math.max(13 * vps, Math.min(16 * vps, rpx * 0.088));
       const avail = boxH - (lines * tfs * 1.18) - 10 - (real ? rpx * 0.12 : 0);
-      const ql = Math.max(1, Math.floor(avail / (qfs * 1.36)));
+      const ql = Math.max(1, Math.min(6, Math.floor(avail / (qfs * 1.36))));
       const qfsStr = qfs.toFixed(1) + 'px', ptStr = (real ? rpx * 0.12 : 0).toFixed(1) + 'px';
       if (el._qfs !== qfsStr) { el.style.setProperty('--qfs', qfsStr); el._qfs = qfsStr; }
       if (el._ql !== ql) { el.style.setProperty('--ql', ql); el._ql = ql; }

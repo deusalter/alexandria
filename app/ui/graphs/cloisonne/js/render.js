@@ -559,10 +559,12 @@ void main(){
   // focus
   { float k = 1.0 - recede; float lum = dot(col, vec3(0.3, 0.55, 0.15)); col = mix(col, vec3(lum) * vec3(0.9, 0.95, 1.0), k * 0.7) * mix(1.0, paleCell > 0.5 ? 0.10 : 0.3, k); }   // the white glass is so bright that it has further to go
   col *= 1.0 + 0.45 * lift;
-  // gentle HDR highlight taming behind inscribed panes (no circular dark smudge — crisp text backing is on the inscription itself)
+  // where a name stands the enamel is fired deeper, in its own colour, but for a light edge along the wire: it is read on the glass itself.
+  // However bright the light is, it stays so deep that ivory letters stand 4.5:1 on it.
   if (ink > 0.01){
-    vec3 cc = col / (1.0 + col * 0.7);
-    col = mix(col, cc, ink * 0.32);
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722)), deep = 0.055 * (1.0 - exp(-lum / 0.055));
+    vec3 hue = pow(max(col, 0.0) / max(max(col.r, max(col.g, col.b)), 1e-4), vec3(1.2));
+    col = mix(col, hue * deep / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3), min(ink * 1.25, 1.0) * smoothstep(0.02, 0.13, gD / max(inPx, 1.0)));
   }
   // animated glazier's sweep frontier: warm kiln / foil gleam along the wave as panes are restored
   float sweepFront = 0.0;
