@@ -75,9 +75,11 @@ function sign({ state: st, dispatch }, side) {
   const p = pieces(l.text, l.from).find((x) => (x.kind === 'ref' || (x.kind === 'note' && !x.text.startsWith('ax-'))) && x[side] === head); if (!p) return false;
   dispatch(st.update({ selection: side === 'to' ? { anchor: p.from, head: p.to } : { anchor: p.to, head: p.from }, userEvent: 'select' })); return true;
 }
-// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote.
+// Backspace where a paragraph begins runs it on from the one before. It never takes a chapter's opening, or a footnote. The
+// number of an item goes whole, as a dash does, and those below count back.
 function back({ state: st, dispatch }) {
   if (sign({ state: st, dispatch }, 'to')) return true; const r = st.selection.main; if (!r.empty) return false; const { here, before, notes, lead } = around(st, r.head), l = here.line;
+  const it = here.li && inList(st, r.head)?.it; if (it?.n && it.x.line.from === l.from && r.head === l.from + it.m[0].length) { dispatch(st.update({ changes: [{ from: l.from, to: r.head }, ...countOn(st, it, l, it.n - 1)], userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (r.head > start(here) + lead) return false;
   if (lead) { dispatch(st.update({ changes: { from: l.from, to: l.from + lead }, userEvent: 'delete.backward', scrollIntoView: true })); return true; }
   if (!before || here.e || before.e) return true;
