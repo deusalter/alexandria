@@ -1,0 +1,58 @@
+{
+  "id": "t-frankenstein-final-v2-1",
+  "workId": "w-frankenstein-final-v2",
+  "n": 1,
+  "title": "Start",
+  "short": "Start",
+  "matter": "body",
+  "depth": 0,
+  "tocPath": [
+    "Start"
+  ],
+  "form": "prose",
+  "words": 11,
+  "chars": 69,
+  "blocks": [
+    {
+      "id": "t-frankenstein-final-v2-1:1",
+      "n": 1,
+      "kind": "p",
+      "text": "FRANKENSTEIN",
+      "type": "para",
+      "strong": [
+        [
+          0,
+          12
+        ]
+      ]
+    },
+    {
+      "id": "t-frankenstein-final-v2-1:2",
+      "n": 2,
+      "kind": "p",
+      "text": "or, the modern prometheus",
+      "type": "para",
+      "strong": [
+        [
+          0,
+          25
+        ]
+      ]
+    },
+    {
+      "id": "t-frankenstein-final-v2-1:3",
+      "n": 3,
+      "kind": "p",
+      "text": "Scanned & proofed by unknown",
+      "type": "para"
+    },
+    {
+      "id": "t-frankenstein-final-v2-1:4",
+      "n": 4,
+      "kind": "p",
+      "text": "v1.1",
+      "type": "para"
+    }
+  ],
+  "footnotes": []
+}

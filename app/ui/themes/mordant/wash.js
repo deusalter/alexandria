@@ -11,6 +11,7 @@
 //   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
 //                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
+//                                        With bare: true only the colour comes, without the sheet it was laid on.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -272,11 +273,15 @@ function paint(ctx, o) {
   return true;
 }
 const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
-function away(all, done) {
-  const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
-  hand.onmessage = ({ data }) => { hand.terminate(); if (data.every(Boolean)) done(data); };
-  hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
-  hand.postMessage(all); return () => hand.terminate();
+// One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
+// What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
+const waiting = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
+function next() {
+  const [n, job] = waiting.entries().next().value || []; clearTimeout(idle); if (busy) return; if (!n) { idle = setTimeout(rest, 4000); return; }
+  if (!hand) { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); hand.onmessage = ({ data }) => { busy = 0; const it = waiting.get(data.n); waiting.delete(data.n); next(); if (it && data.pictures.every(Boolean)) it.done(data.pictures); else data.pictures.forEach((p) => p?.close()); }; hand.onerror = (e) => { e.preventDefault(); waiting.clear(); rest(); }; }
+  busy = n; hand.postMessage({ n, all: job.all });
 }
+function rest() { hand?.terminate(); hand = null; busy = 0; }
+function away(all, done) { const n = ++count; waiting.set(n, { all, done }); next(); return () => { waiting.delete(n); }; }
 
 export const Wash = { paint, picture, away };

@@ -1,0 +1,26 @@
+{
+  "id": "t-the-critique-of-pure-reason-14",
+  "workId": "w-the-critique-of-pure-reason",
+  "n": 15,
+  "title": "§ 6 Transcendental Exposition of the Conception of Time",
+  "short": "§ 6 Transcendental Exposition of the Conception of Time",
+  "matter": "body",
+  "depth": 1,
+  "tocPath": [
+    "I. TRANSCENDENTAL DOCTRINE OF ELEMENTS.",
+    "§ 6 Transcendental Exposition of the Conception of Time"
+  ],
+  "form": "prose",
+  "words": 176,
+  "chars": 1020,
+  "blocks": [
+    {
+      "id": "t-the-critique-of-pure-reason-14:1",
+      "n": 1,
+      "kind": "p",
+      "text": "I may here refer to what is said above (§ 5, 3), where, for or sake of brevity, I have placed under the head of metaphysical exposition, that which is properly transcendental. Here I shall add that the conception of change, and with it the conception of motion, as change of place, is possible only through and in the representation of time; that if this representation were not an intuition (internal) à priori, no conception, of whatever kind, could render comprehensible the possibility of change, in other words, of a conjunction of contradictorily opposed predicates in one and the same object, for example, the presence of a thing in a place and the non-presence of the same thing in the same place. It is only in time that it is possible to meet with two contradictorily opposed determinations in one thing, that is, after each other. Thus our conception of time explains the possibility of so much synthetical knowledge à priori, as is exhibited in the general doctrine of motion, which is not a little fruitful.",
+      "type": "para"
+    }
+  ],
+  "footnotes": []
+}
