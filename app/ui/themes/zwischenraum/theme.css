@@ -327,6 +327,11 @@ html[data-theme=zwischenraum]:not([data-light=night]) .people-page { --v-claude:
 html[data-theme=zwischenraum] .set-sheet { --accent-ink: var(--red-dark); }
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }
 
+/* A folder of notes, hung beside its list (wall.js). */
+.z-wall { position: absolute; inset: calc(28 * var(--u)) 0 auto; pointer-events: none; } .z-wall svg { display: block; overflow: visible; }
+.z-wall .z-tie { fill: none; stroke: var(--red-dark); stroke-width: calc(1.1 * var(--u)); opacity: calc(.75 * var(--thin, 1)); } .z-wall.has-one .z-tie { opacity: calc(.22 * var(--thin, 1)); } .z-wall.has-one .z-tie.on { opacity: 1; stroke-width: calc(1.7 * var(--u)); }
+.z-pins circle { fill: #8d9396; } .z-pins .shine { fill: #f6f7f7; } .z-mark { fill: none; stroke: var(--red-dark); stroke-width: calc(2.6 * var(--u)); stroke-linecap: round; }
+
 /* Nothing here yet (nothing.js): one print on the cloth, and the place that is free. */
 html[data-theme=zwischenraum] .nothing { --no-x: calc(var(--edge) + 44 * var(--u)); --no-y: 36%; } html[data-theme=zwischenraum] .nothing h1 { color: #e8e2d4; }
 .no-print { position: absolute; box-sizing: border-box; border: solid #d8cfbc; background: #111; box-shadow: 0 calc(22 * var(--u)) calc(60 * var(--u)) #000, 0 0 0 1px rgba(255, 255, 255, .05); } .no-art .no-print canvas { width: 100%; height: 100%; }
