@@ -7,9 +7,10 @@ import { equal, ok } from './helpers/bare.mjs';
 import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
-import { listOutbound, setExclusion } from '../server/memory/index.mjs';
+import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
+import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, layIn, putIn, readAnswer, seated, takeOut, turned } from '../server/team/hand.mjs';
 
 const MS = 'ms-the-salt-assize', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-team-')), servers = []; let failed = 0;
@@ -48,13 +49,14 @@ await check('changes that stand close together go in and come out in any order, 
 await check('whatever is asked of whatever text, each change goes in and out by itself, and the text is what it must be', () => {
   let seed = 7, wrong = 0; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, pick = (l) => l[Math.floor(rnd() * l.length)], W = 'Ines Tobit the sea salt scale oath went said did not very good was horse stood by night'.split(' '), some = (n, fn, by) => Array.from({ length: n }, fn).join(by), sentence = () => some(2 + Math.floor(rnd() * 7), () => pick(W), ' ') + '.', paragraph = () => some(1 + Math.floor(rnd() * 4), sentence, ' ');
   const must = (t, l) => [...l].sort((a, b) => b.at - a.at || b.k - a.k).reduce((s, c) => s.slice(0, c.at) + c.instead + s.slice(c.at + c.words.length), t);
-  for (let n = 0; n < 500 && !wrong; n++) {
+  // laid in at once, then decided with "Show me first", where each one waits
+  for (let n = 0; n < 800 && !wrong; n++) {
     const t = some(2 + Math.floor(rnd() * 6), paragraph, '\n\n') + '\n', asked = Array.from({ length: 6 }, () => { const p = pick(t.trimEnd().split('\n\n')), s = pick(p.match(/[^.]+\./g)).trim(); return pick([[p, ''], [s, ''], [s, sentence()], [s, s + ' ' + sentence()], [s, sentence() + ' ' + s], [p, p + '\n\n' + paragraph()], [p, paragraph() + '\n\n' + p]]); });
-    const x = layIn(t, asked.map(([words, instead], k) => ({ id: 'c' + k, ...changeIn(t, { words, instead }) })).filter((c) => !c.problem)), was = x.done.map((c, k) => ({ ...c, k })), list = seated(x.done.map(({ to, ...c }, k) => ({ ...c, at: to, k, state: 'made' })), (c) => c.k), into = new Set(list.map((c) => c.id)); let now = x.text; if (now !== must(t, was) || takeOut(t, list).done.length) wrong++;
-    for (let q = 0; q < 8 && !wrong; q++) { const back = rnd() < .5, ids = list.filter((c) => into.has(c.id) === back && rnd() < .4).map((c) => c.id), r = turned(now, list, ids, back); for (const id of r.done) { into[back ? 'delete' : 'add'](id); list.find((c) => c.id === id).state = back ? 'back' : 'made'; } for (const [id, at] of r.beside) { const c = list.find((v) => v.id === id); Object.assign(c, at); delete c.now; } now = r.text; if (now !== must(t, was.filter((c) => into.has(c.id)))) wrong++; }
+    let x = layIn(t, asked.map(([words, instead], k) => ({ id: 'c' + k, ...changeIn(t, { words, instead }) })).filter((c) => !c.problem)); if (n % 2) { const l = decide(t, t, asked.map(([words, instead], k) => ({ id: 'c' + k, asked: { words, instead } })), { showFirst: true }).waits.sort((a, b) => a.at - b.at || (a.seat || 0) - (b.seat || 0)), free = l.filter((c, i) => !l.slice(0, i).some((d) => d.at + d.words.length > c.at)); x = { text: t, done: free, wait: true }; } const was = x.done.map((c, k) => ({ ...c, k })), list = seated(x.done.map(({ to, ...c }, k) => (x.wait ? { ...c, k, state: 'waiting' } : { ...c, at: to, k, state: 'made' })), (c) => c.k), into = new Set(x.wait ? [] : list.map((c) => c.id)); let now = x.text; if (now !== must(t, x.wait ? [] : was) || (!x.wait && takeOut(t, list).done.length)) wrong++;
+    for (let q = 0; q < 8 && !wrong; q++) { const back = rnd() < .5, ids = list.filter((c) => into.has(c.id) === back && rnd() < .4).map((c) => c.id), r = turned(now, list, ids, back); if (r.done.length < ids.length) wrong++; for (const id of r.done) { into[back ? 'delete' : 'add'](id); list.find((c) => c.id === id).state = back ? 'back' : 'made'; } for (const [id, at] of r.beside) { const c = list.find((v) => v.id === id); Object.assign(c, at); delete c.now; } now = r.text; if (now !== must(t, was.filter((c) => into.has(c.id)))) wrong++; }
     if (wrong) throw new Error('text ' + n + ': ' + JSON.stringify([t, asked]));
   }
-  equal(layIn('One is here. Two is here. Three.\n', [{ id: 'a', ...changeIn('One is here. Two is here. Three.\n', { words: 'Two is here.', instead: '' }) }]).text, 'One is here. Three.\n', 'no second space');
+  equal(layIn('One is here. Two is here. Three.\n', [{ id: 'a', ...changeIn('One is here. Two is here. Three.\n', { words: 'Two is here.', instead: '' }) }]).text, 'One is here. Three.\n', 'no second space'); const three = 'One is here. Two is here. Three.\n'; equal(layIn(three, ['Two is here.', 'Three.'].map((words, i) => ({ id: 'c' + i, ...changeIn(three, { words, instead: '' }) }))).text, 'One is here.\n', 'nor when the last ones go');
 });
 await check('what is hidden, and the paragraph before, are never drawn into a change', async () => {
   const t = 'Ines could not say. <!-- secret note to myself -->\n\nThe horse ate a hat.\n\nTobit slept.\n', cut = changeIn(t, { words: 'The horse ate a hat.', instead: '' }), put = changeIn(t, { words: 'The horse ate a hat.', instead: 'Suddenly the horse ate a hat.' }); for (const c of [cut, put]) ok(!/myself|--/.test(c.words + c.instead), JSON.stringify(c)); for (const c of [cut, put]) { const x = layIn(t, [{ id: 'a', ...c }]); equal(takeOut(x.text, x.done).text, t, 'and back'); }
@@ -124,6 +126,12 @@ await check('Show me first: lines beside each other go in one by one, or all at 
     const two = await a.ask(); for (const c of ['c3', 'c1', 'c2']) equal((await a.call('POST', `/asked/${two.id}/take`, { only: [c] })).asked.stayed, undefined, at + ', ' + c); equal(a.all(), whole, 'one by one'); for (const c of ['c2', 'c3', 'c1']) await a.call('POST', `/asked/${two.id}/back`, { only: [c] }); equal(a.all(), before, 'and out'); }
   const a = await open({ texts: [ONE, 'Keeper of the tally.\n\nI do not know yet.\n\nShe is thirty.\n', THREE] }); await a.call('PUT', '/belongs', { showFirst: true }); says(...[['Keeper of', 'She keeps'], ['I do not know', 'She does not know'], ['She is thirty', 'At thirty']].map(([words, instead]) => ({ ref: `${MS}/02`, words, instead }))); const { id } = await a.ask(); await a.call('POST', `/asked/${id}/take`, { only: ['c1', 'c3'] }); const [s] = (await a.call('GET', '/suggestions')).suggestions; ok(a.chapter(2).includes(s.before + s.words + s.after), 'the one that waits is told what stands beside it now');
 });
+await check('Show me first: the last paragraphs go all at once or one by one, a whole chapter too, and come back as they were', async () => {
+  for (const [text, left] of [['Intro paragraph.\n\nPara one.\n\nPara two.\n', 'Intro paragraph.\n'], ['Para one.\n\nPara two.\n', '\n']]) for (const order of [[undefined], [['c2'], ['c1']], [['c1'], ['c2']]]) {
+    const a = await open({ texts: [ONE, text, THREE] }); await a.call('PUT', '/belongs', { showFirst: true }); says(...['Para one.', 'Para two.'].map((words) => ({ ref: `${MS}/02`, words, instead: '' }))); const { id } = await a.ask({ about: { n: 2 } }); equal(a.chapter(2), text, 'nothing yet');
+    for (const what of ['take', 'back']) { for (const only of order) equal((await a.call('POST', `/asked/${id}/${what}`, { only })).asked.stayed, undefined, `${what} ${only || 'all'}`); equal(a.chapter(2), what === 'take' ? left : text, `${what}: ${order.join(', ') || 'all'}`); }
+  }
+});
 await check('Show me first: what only adds words waits like the rest, and is not put in a second time', async () => {
   const q = 'A first paragraph here.\n\n“Quoted words” [@src] end.\n', a = await open({ texts: [q, ''] }); await a.call('PUT', '/belongs', { showFirst: true }); says({ ref: `${MS}/01`, words: '“Quoted words” [@src] end.', instead: 'Before it, “Quoted words” [@src] end.' }, { ref: `${MS}/02`, words: '', instead: 'Tobit woke up.' }); const r = await a.ask({ about: { n: 1 } });
   equal(r.changes.map((c) => [c.state, c.problem]), [['waiting', undefined], ['waiting', undefined]], 'they wait'); await a.save(1, q.replace('“Quoted', 'Before it, “Quoted')); const t = (await a.call('POST', `/asked/${r.id}/take`, {})).asked; equal(a.chapter(1), q.replace('“Quoted', 'Before it, “Quoted'), 'you had typed it yourself'); equal([a.chapter(2).trim(), t.changes.map((c) => [c.state, c.problem])], ['Tobit woke up.', [['made', undefined], ['made', undefined]]], 'and both are in');
@@ -140,6 +148,12 @@ await check('what has become private since is not sent when you answer, and what
 await check('what it said before is not sent on when something that was open to it then no longer is', async () => {
   for (const hide of [async (a) => { await a.call('PUT', '/belongs', { folders: ['The Salt Assize/People'] }); await setFolderAgentAccess(a.dir, 'The Salt Assize/World', false); }, (a) => trashPath(a.dir, 'The Salt Assize/World/The salt law.md'), null]) {
     const a = await open(); says(WHY); const { id, within } = await a.ask(); equal(within, undefined, 'it is nobody’s concern'); await hide?.(a); says(); await a.ask({ after: id, about: { n: 2 }, ask: 'Go on.' }); equal([seen[0].prompt.includes('You answered: Now it holds.'), seen[0].prompt.includes('The writer asked: Make her reasons')], [!hide, true], hide ? 'left out' : 'else it goes along');
+  }
+});
+await check('nor when a page it wrote, one that came while it was at work, or one it read elsewhere was closed since', async () => {
+  const late = 'The Salt Assize/World/Late.md', wrote = { page: 'People/Secret', text: 'Hers alone.' }, reads = (a) => ({ first: () => recordOutbound(a.dir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: 'note:Diary/Today.md', kind: 'note', title: 'Today', text: 'x' }] }) }), comes = (a) => ({ first: () => { fs.writeFileSync(path.join(a.dir, 'memory', 'notes', late), 'It came late.\n'); } });
+  for (const [with_, ref] of [[() => wrote, 'The Salt Assize/People/Secret.md'], [comes, late], [reads, 'Diary/Today.md'], [reads, null]]) {
+    const a = await open(); says(WHY, with_(a)); const { id } = await a.ask(); if (ref) await setExclusion(a.dir, 'note:' + ref, true); says(); await a.ask({ after: id, about: { n: 2 }, ask: 'Go on.' }); equal([seen[0].prompt.includes('You answered: Now it holds.'), seen[0].prompt.includes('The writer asked: Make her reasons')], [!ref, true], ref || 'else it goes along');
   }
 });
 await check('what is private is neither sent nor changed', async () => {
