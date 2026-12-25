@@ -16,6 +16,7 @@ html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(min(var(
 /* What the theme draws behind it. It takes no room, is no word of the book, and is never in the way. */
 @media (forced-colors: active) { .opens, .ed-opens { display: none; } }
 .opens { position: absolute; inset: 0 0 auto; height: 0; z-index: -1; pointer-events: none; user-select: none; } .opens > * { position: absolute; }
+.book.scrolled, .ed-opens { overflow-x: clip; }   /* what is drawn beside a title ends where the page ends */
 /* Capitals stand apart from one another, and smaller: set as close as small letters they are a wall. */
 :is(.text-title, .book-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book :is(.text-title, .book-title).capitals { font-size: clamp(calc(30 * var(--u, 1px)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46) * .88), min(var(--title-most, calc(132 * var(--u, 1px))) * .7, var(--title-low, 100vh))); line-height: 1.02; letter-spacing: .045em; margin-inline-end: -.045em; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
 /* The first page of a book: who wrote it, its name, and under that the chapter, smaller. */
