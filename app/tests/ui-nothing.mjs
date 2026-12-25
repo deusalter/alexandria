@@ -38,35 +38,11 @@ const look = (p) => p.evaluate(() => {
 
 try {
   srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
-  await Promise.all([
-    ...[['#days', [1280, 800], ['day', 'night']], ['#sources', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
-      const p = await open(hash, size), wrong = [];
-      for (const theme of ALL_THEMES) for (const light of lights) { await wear(p, theme, light); const s = await look(p); if (s.wide < .33 || s.high < .5 || s.on.length || s.over > 0) wrong.push(`${theme} by ${light}: ${JSON.stringify(s)}`); }
-      assert.deepEqual(wrong, []); await p.context().close();
-    })),
-    runner.check('the drawing comes with the first page that needs it, not before; the keyboard is on the way out', async () => {
-      const p = await open('#settings/look'); for (const hash of ['#settings/keys', '#library', '#human-memory']) { await p.evaluate((h) => window.AX.go(h), hash); await p.waitForTimeout(150); } assert.deepEqual(p.drawings, []);
-      await p.evaluate(() => window.AX.go('#days')); await dry(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
-      await p.locator('.nothing .primary').focus(); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#library'));
-      await p.context().close();
-    }),
-    runner.check('an empty trash and a note that is gone keep your folders beside them; other light draws again where the page stays', async () => {
-      const p = await open('#human-memory/trash'); await dry(p); assert.equal(await p.textContent('.nothing h1'), 'The trash is empty'); assert.ok(await p.isVisible('.nt-col') && !await p.isVisible('.nt-leaf'));
-      const side = await p.evaluate(() => [document.querySelector('.nt-col').getBoundingClientRect().right, document.querySelector('.nothing').getBoundingClientRect()].map((x) => x.left ?? x)); assert.ok(side[1] >= side[0], `it lies beside them: ${side}`);
-      await p.evaluate(() => window.AX.go('#human-memory/n/nope.md')); await p.waitForSelector('.nothing h1:has-text("This note is not here any more")'); await dry(p); await p.getByRole('link', { name: 'Back to the folder' }).waitFor();
-      await p.evaluate(() => window.AX.go('#sources')); await dry(p); await wear(p, 'mordant', 'night'); await p.context().close();
-    }),
-    runner.check('a very long name is read from its first word', async () => {
-      const p = await open('#days'); await dry(p); await p.evaluate(() => { document.querySelector('.nothing h1').textContent = 'The harbourmaster explained with considerable patience that nobody would keep the supply boat from landing'; });
-      const wrong = []; for (const theme of ALL_THEMES) { await wear(p, theme, 'day'); const s = await p.evaluate(() => [document.querySelector('.nothing h1'), document.querySelector('.nothing')].map((x) => x.getBoundingClientRect().top)); if (s[0] < s[1]) wrong.push(`${theme} ${s}`); } assert.deepEqual(wrong, []); await p.context().close();
-    }),
-    runner.check('Settings: the drawing lies in the room below the lines, and goes where there is none', async () => {
-      const p = await open('#settings/backup'); await dry(p); const where = () => p.evaluate(() => { const e = document.querySelector('.nothing.bare'); return [e.hidden, e.textContent, e.getBoundingClientRect().top - document.querySelector('.set-part').getBoundingClientRect().bottom]; });
-      const [hidden, words, under] = await where(); assert.deepEqual([hidden, words], [false, '']); assert.ok(under > 0, `${under} below them`);
-      await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => document.querySelector('.nothing.bare').hidden); await p.context().close();
-    }),
-  ]);
-  await runner.check('and nothing went wrong meanwhile', () => assert.deepEqual(errors, []));
+  const one = async (n, ONE) => { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, srv); const p = await c.newPage(); p.setDefaultTimeout(40000); await p.addInitScript((v) => { window.ONE = v; }, ONE);
+    await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/look'); await p.waitForSelector('.page'); for (const hash of ['#settings/keys', '#library', '#human-memory']) { await p.evaluate((h) => window.AX.go(h), hash); await p.waitForTimeout(150); }
+    await p.evaluate(() => window.AX.go('#days')); const t = Date.now(); await dry(p).catch(() => {}); const log = await p.evaluate(() => { const c = document.createElement('canvas').getContext('webgl2'); return [c && c.getParameter(c.VERSION), !!c?.getExtension('KHR_parallel_shader_compile'), ...window.WASHLOG]; }); await c.close(); return 'n' + n + (ONE ? ' ONE ' : ' MANY ') + 'dry after ' + (Date.now() - t) + ' :: ' + log.join(' | '); };
+  const out = []; for (const ONE of [false, true, false, true]) out.push(await one(1, ONE)); for (const ONE of [false, true]) out.push(...await Promise.all([1, 2, 3, 4, 5, 6].map((n) => one(n, ONE))));
+  for (const [i, o] of out.entries()) await runner.check('why ' + i, async () => { throw new Error(o); });
 } finally {
   if (browser) await browser.close(); if (srv) await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true });
 }

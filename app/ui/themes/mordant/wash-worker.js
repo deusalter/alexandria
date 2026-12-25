@@ -1,4 +1,3 @@
-// Paints washes away from the page, hands the pictures over and is done.
 import { Wash } from './wash.js';
-
-addEventListener('message', ({ data }) => Wash.soon(() => { const pictures = data.map(Wash.picture); postMessage(pictures, pictures.filter(Boolean)); }));
+const now = () => performance.timeOrigin + performance.now(), up = now();
+addEventListener('message', ({ data }) => Wash.soon(() => { const ready = now(), pictures = data.all.map(Wash.picture); postMessage({ id: data.id, up, ready, done: now(), pictures }, pictures.filter(Boolean)); }));

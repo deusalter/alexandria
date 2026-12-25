@@ -294,11 +294,18 @@ function paint(ctx, o) {
   return true;
 }
 const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
+const LOG = globalThis.WASHLOG = [], T = () => Math.round(performance.now());
+let hand = null, nr = 0; const jobs = new Map();
 function away(all, done) {
-  const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
-  hand.onmessage = ({ data }) => { hand.terminate(); if (data.every(Boolean)) done(data); };
-  hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
-  hand.postMessage(all); return () => hand.terminate();
+  const id = ++nr, asked = T(), say = (d) => LOG.push(id + ' of ' + all.length + ' asked ' + asked + ' worker up +' + (Math.round(d.up - performance.timeOrigin) - asked) + ' ready +' + (Math.round(d.ready - performance.timeOrigin) - asked) + ' painted +' + (Math.round(d.done - performance.timeOrigin) - asked) + ' here +' + (T() - asked) + ' good ' + d.pictures.map(Boolean).join());
+  if (!globalThis.ONE) {
+    const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
+    hand.onmessage = ({ data }) => { hand.terminate(); say(data); if (data.pictures.every(Boolean)) done(data.pictures); };
+    hand.onerror = (e) => { e.preventDefault(); LOG.push(id + ' error ' + e.message); hand.terminate(); };
+    LOG.push(id + ' asked ' + asked); hand.postMessage({ id, all }); return () => { LOG.push(id + ' called off ' + T()); hand.terminate(); };
+  }
+  if (!hand) { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); hand.onmessage = ({ data }) => { const job = jobs.get(data.id); jobs.delete(data.id); if (job) { job.say(data); if (data.pictures.every(Boolean)) job.done(data.pictures); } }; hand.onerror = (e) => { e.preventDefault(); LOG.push('error ' + e.message); }; }
+  LOG.push(id + ' asked ' + asked); jobs.set(id, { done, say }); hand.postMessage({ id, all }); return () => { LOG.push(id + ' called off ' + T()); jobs.delete(id); };
 }
 
 /** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
