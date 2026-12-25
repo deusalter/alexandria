@@ -69,6 +69,7 @@ await check('it is not fetched twice, and not kept when it is not the one expect
 });
 
 const real = sentenceModelPath(null);
+if (!real) console.log('SKIP the real one: its file is not here');
 if (real) await check('the real one says what its makers’ program says', async () => {
   const reader = await openSentences(null); assert.ok(reader, 'it is not the one we ship');
   for (const [text, said] of REAL) { const n = like(await reader.encode(text), said.split(' ').map((x) => x / 1000)); assert.ok(n > 0.995, `${n}: ${text}`); }

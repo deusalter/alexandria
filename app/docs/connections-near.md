@@ -57,4 +57,4 @@ A passage takes about 40 ms on one core. Of a book at most 600 are read, of all 
 | Ten books, 300 notes, a novel of 40 chapters | about 6,600 | about 5 minutes |
 | 500 books | about 41,000 | about 30 minutes |
 
-It reads only when nothing was typed, clicked or turned for ten seconds and the computer is not on its battery, what you wrote first, then the books you marked last. It stops within one passage when you go on or the app closes. Later only what is new is read.
+It reads only when nothing was typed, clicked or turned for ten seconds, no graph is on the screen, no book is coming in and the computer is not on its battery, what you wrote first, then the books you marked last. It stops within one passage when you go on or the app closes, and goes on from there the next time (what was read in the last fifteen seconds may be read again). What is private is not read, and what was kept of it goes. Later only what is new is read.

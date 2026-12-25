@@ -183,9 +183,9 @@ export const routes = [
     method: 'POST',
     path: '/api/discoveries/activity',
     async handler(req, res, { archiveDir, readRawBody, sendJson, httpError }) {
-      await readOptionalJsonBody(req, readRawBody, httpError);
-      const lastActivityAt = recordArchiveActivity(archiveDir);
+      const said = await readOptionalJsonBody(req, readRawBody, httpError);
       giveWay(archiveDir);
+      const lastActivityAt = said?.looking ? null : recordArchiveActivity(archiveDir); // at a graph: only the reading on this computer waits
       sendJson(res, 200, { ok: true, lastActivityAt });
     },
   },
@@ -285,8 +285,8 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/discoveries/near',
-    async handler(_req, res, { archiveDir, sendJson }) {
-      sendJson(res, 200, await nearYours(archiveDir, { most: 24, wait: 1500 }));
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      sendJson(res, 200, await nearYours(archiveDir, { most: 24, wait: 1500, open: query.get('open') || '' }));
     },
   },
   {

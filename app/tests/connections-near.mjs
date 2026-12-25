@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { getImportQueue } from '../server/import/queue.mjs';
 import { loadArchive, withArchiveIndex } from '../server/archive.mjs';
 import { nearYours } from '../server/connections/near.mjs';
 import { getIndexCache } from '../server/connections/passages.mjs';
@@ -28,7 +29,7 @@ put('memory/notes/Watching.md', NOTE + '\n');
 
 const flat = { encode: () => Float32Array.from({ length: 256 }, (_, d) => Math.sign(weights().thought[d]) * 0.1) }; // word vectors that find a thought in every passage
 const reader = (read, { slow = 0 } = {}) => async () => ({ async encode(text) { read.push(text); if (slow) await new Promise((r) => { setTimeout(r, slow); }); const v = new Float32Array(384); for (const w of wordsOf(text)) v[[...w].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 384, 7)] = 1; return v; }, close() {} });
-const gather = async () => { await loadArchive(dir); return withArchiveIndex(dir, async (idx) => { await idx.sync({ force: true }); return thoughtsOf(dir, idx, getIndexCache(idx), flat, async () => {}); }); };
+const gather = async (may) => { await loadArchive(dir); return withArchiveIndex(dir, async (idx) => { await idx.sync({ force: true }); return thoughtsOf(dir, idx, getIndexCache(idx), flat, async () => {}, may); }); };
 const file = (name) => path.join(dir, '.alexandria/thoughts', name), again = () => stopReading(dir);
 
 await check('a thought is one to three sentences in a row, and a list holds none', () => {
@@ -59,6 +60,17 @@ await check('it waits while you do something, stops within one passage, and goes
   again(); fs.rmSync(path.join(dir, '.alexandria/thoughts'), { recursive: true }); const read = [], all = await gather(), room = roomOf(dir); room.active = Date.now();
   const end = readOn(dir, all, { quietFor: 300, open: reader(read, { slow: 60 }) }); await new Promise((r) => { setTimeout(r, 150); }); assert.equal(read.length, 0, 'it reads while you type');
   while (!read.length) await new Promise((r) => { setTimeout(r, 10); }); giveWay(dir); await new Promise((r) => { setTimeout(r, 200); }); assert.equal(read.length, 1, 'it went on'); await end; assert.equal(read.length, 4);
+});
+
+await check('it waits while books come in', async () => {
+  again(); fs.rmSync(path.join(dir, '.alexandria/thoughts'), { recursive: true }); const read = [], all = await gather(), queue = getImportQueue(dir); queue.processing = true;
+  const end = readOn(dir, all, { quietFor: 1, open: reader(read) }); await new Promise((r) => { setTimeout(r, 200); }); assert.equal(read.length, 0); queue.processing = false; await end; assert.equal(read.length, 4);
+});
+
+await check('what is private is not read, and what was kept of it, or of a book that is gone, goes', async () => {
+  again(); const read = [], kept = () => Object.keys(JSON.parse(fs.readFileSync(file('yours.json'), 'utf8')).said).length; assert.equal(kept(), 2); put('.alexandria/thoughts/w-gone.json', { made: 1, at: '', list: [] });
+  const all = await gather((p) => !/Watching/.test(p.ref) && p.kind !== 'book'); assert.deepEqual([all.yours.length, all.books.length, kept()], [1, 0, 1]); assert.ok(!fs.existsSync(file('w-gone.json')) && fs.existsSync(file('w-pond.json')));
+  await readOn(dir, await gather(), { patient: false, open: reader(read) }); assert.equal(read.length, 1);
 });
 
 await check('when the app closes nothing more is read', async () => {

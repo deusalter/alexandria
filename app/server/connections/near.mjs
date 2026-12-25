@@ -1,6 +1,6 @@
 // What stands near what you wrote or marked, found on this computer. No agent is asked and nothing is sent, so it is
-// there from the first minute, and it may show you what you keep from agents. It claims nothing: whether the two belong
-// together an agent can be asked.
+// there from the first minute. What you made private is not read for it and never stands in a pair. It claims nothing:
+// whether the two belong together an agent can be asked.
 //
 // Every passage of yours that holds a thought is set beside those of the books and of what else is yours, and the pairs
 // most likely to be worth reading come first (thoughts.mjs). What the thoughts say is read in the background
@@ -10,7 +10,8 @@
 import { loadArchive, withArchiveIndex } from '../archive.mjs';
 import { sentenceModelPath } from '../sentences.mjs';
 import { loadStaticVectorModel } from '../vectors.mjs';
-import { checkRefsPrivacy } from './judge.mjs';
+import { buildPrivacyChecker, checkRefsPrivacy } from './judge.mjs';
+import { getExclusions } from '../memory/privacy.mjs';
 import { findShortlist } from './bearing.mjs';
 import { buildLearningProfile } from './learning.mjs';
 import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
@@ -105,17 +106,17 @@ function part(text, stems) {
   const cut = text.slice(best[0], best[1]);
   return [best[0] + cut.length - cut.trimStart().length, best[1] - (cut.length - cut.trimEnd().length)];
 }
-async function byWords(archiveDir, archive, idx, cache) {
+async function byWords(archiveDir, archive, idx, cache, open) {
   const until = performance.now() + TIME, maybeYield = createYieldBudget(PAUSE), may = await rule(archiveDir, archive), starts = [], found = [];
   for (const list of [yourWords, yourDrafts, yourMarks]) {
     const some = [];
-    for await (const p of list(archiveDir, idx, cache, maybeYield)) if (!isList(p.text) && some.push(p) >= FROM) break;
+    for await (const p of list(archiveDir, idx, cache, maybeYield)) if (open(p) && !isList(p.text) && some.push(p) >= FROM) break;
     starts.push(some);
   }
   for (const a of Array.from({ length: FROM }, (_, i) => starts.map((s) => s[i])).flat().filter(Boolean)) {
     if (performance.now() > until && found.length) break;
     const stems = new Set(extractContentTokens(a.text).stems);
-    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, (p) => apart(a, p) && !isList(p.text) && may(a, p), maybeYield, { drafts: true, stays: true });
+    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, (p) => open(p) && apart(a, p) && !isList(p.text) && may(a, p), maybeYield, { drafts: true, stays: true });
     for (const { p, w, shares = 0 } of list.sort((x, y) => (y.shares || 0) - (x.shares || 0)).slice(0, 3)) {
       const text = p.text.slice(w.start, w.end), both = new Set(extractContentTokens(text).stems.filter((s) => stems.has(s)));
       if (shares >= SHARE && both.size > 1 && !sameWords(a.text, p.text)) found.push({ a, b: { ...p, text, charOffset: p.charOffset + w.start }, shares, both });
@@ -137,35 +138,40 @@ async function look(archiveDir, room, patient) {
   const archive = await loadArchive(archiveDir);
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    const cache = getIndexCache(idx), key = () => `${cache.revision}/${room.reading ? Math.floor(room.read / 500) : room.read}/${room.without}`;
+    const cache = getIndexCache(idx), { items, allow } = await getExclusions(archiveDir), secret = JSON.stringify([items, allow]), key = () => `${secret}/${cache.revision}/${room.reading ? Math.floor(room.read / 500) : room.read}/${room.without}`;
     if (room.pairs && room.key === key()) return;
+    const checker = await buildPrivacyChecker(archiveDir, archive), open = (p) => checker.checkEntries([privacyEntryFor(p)]).allowed;
     const model = sentenceModelPath(archiveDir) ? await loadStaticVectorModel({ archiveDir }) : null;
     let all = null;
     if (model) {
-      all = await thoughtsOf(archiveDir, idx, cache, model, createYieldBudget(PAUSE));
+      all = await thoughtsOf(archiveDir, idx, cache, model, createYieldBudget(PAUSE), open);
       const reading = readOn(archiveDir, all, { patient });
       if (!patient) await reading;
     }
     const said = all && !room.without ? { yours: all.yours.filter((t) => t.v), books: all.books.filter((t) => t.v) } : null, now = key();
     let pairs = said?.yours.length ? await byThought(archiveDir, archive, room, said) : [];
     const read = pairs.length > 0;
-    if (!read) pairs = await byWords(archiveDir, archive, idx, cache);
+    if (!read) pairs = await byWords(archiveDir, archive, idx, cache, open);
     Object.assign(room, { pairs, byThought: read, key: now });
   });
 }
 
-/** Up to `most` pairs, the best first: { pairs: [{ key, left, right, words, worth, closed }], more, late, byThought }. left is yours; closed:
-    agents may not read one of them. more: something has still to be read, and there may be better ones later. late: this
+/** Up to `most` pairs, the best first: { pairs: [{ key, left, right, words, worth }], more, late, byThought, stands }. left is yours. more: something has still to be read, and there may be better ones later. late: this
     is what there was the last time. byThought: they were found by what they say, not by their words.
+    stands: the pair with the key `open`, which was shown before, may still be: nothing of it was made private since.
     patient: read only while you do nothing. wait: so many ms at most, and then what there was the last time. */
-export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient = true } = {}) {
+export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient = true, open = '' } = {}) {
   const room = roomOf(archiveDir);
   if (!room.going) { room.going = look(archiveDir, room, patient).finally(() => { room.going = null; }); room.going.catch(() => {}); }
   let late = false;
   await (wait === Infinity ? room.going : Promise.race([room.going, new Promise((r) => { setTimeout(() => { late = true; r(); }, wait).unref(); })]));
-  // What agents may read can have changed since.
-  const pairs = await Promise.all((room.pairs || []).slice(0, most).map(async ({ of, ...p }) => ({ ...p, closed: !(await checkRefsPrivacy(archiveDir, of)).allowed })));
-  return { pairs, more: late || Boolean(room.reading), late, byThought: Boolean(room.byThought) };
+  const pairs = [];
+  for (const { of, ...p } of room.pairs || []) {
+    if (pairs.length >= most) break;
+    if ((await checkRefsPrivacy(archiveDir, of)).allowed) { pairs.push(p); room.shown.set(p.key, of); } // you may have made one private since
+  }
+  const before = room.shown.get(open), stands = Boolean(before) && (await checkRefsPrivacy(archiveDir, before)).allowed;
+  return { pairs, more: late || Boolean(room.reading), late, byThought: Boolean(room.byThought), stands };
 }
 
 const NOW_AND_THEN = 5 * 60_000;

@@ -1,6 +1,7 @@
 // The thoughts of an archive, and what each of them says: weighed at once, and read in the background, a passage at a
-// time (sentences.mjs), never while you type or turn pages, and stopped when the app closes. What was read is kept in
-// .alexandria/thoughts, a cache that can be deleted. Nothing of it goes to an agent.
+// time (sentences.mjs), never while you type or turn pages, look at a graph or bring in books, and stopped when the app
+// closes. What was read is kept in .alexandria/thoughts, a cache that can be deleted. Nothing of it goes to an agent, and
+// what you made private is not read at all.
 //
 // A passage takes some 40 ms on one core. So of a book only its best thoughts are read, fewer of each when there are many
 // books, and in this order: what you wrote and marked, the books you marked last, the books that came last.
@@ -9,6 +10,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, safeResolve } from '../fs-atomic.mjs';
+import { isImporting } from '../import/queue.mjs';
 import { openSentences } from '../sentences.mjs';
 import { yourDrafts, yourMarks, yourWords } from './look.mjs';
 import { isBookDoc, loadPassages } from './passages.mjs';
@@ -20,16 +22,16 @@ const LEAST = -1; // how much of a thought a passage has to hold (weigh)
 const OF_A_BOOK = 600, OF_ALL_BOOKS = 40_000, OF_EACH = 60; // the best of a book; of so many books that this is too much, fewer, but never fewer than the last
 const OF_YOURS = 900, OF_MARKS = 300; // the newest
 const QUIET = 10_000; // ms since you last did something
-const SAVED = 60_000; // ms between two savings
+const SAVED = 15_000; // ms between two savings
 const FINE = 256; // steps of a number that is kept in a byte
 
 const rooms = new Map(); // archive -> its thoughts in memory
 export function roomOf(archiveDir) {
   const key = path.resolve(archiveDir);
-  if (!rooms.has(key)) rooms.set(key, { dir: key, books: new Map(), own: null, ownNew: false, active: 0, reading: null, reader: null, stopped: false, read: 0, without: false, besideBooks: null, pairs: null, byThought: false, key: '', going: null, timer: null });
+  if (!rooms.has(key)) rooms.set(key, { dir: key, books: new Map(), own: null, ownNew: false, active: 0, reading: null, reader: null, stopped: false, read: 0, without: false, besideBooks: null, pairs: null, shown: new Map(), byThought: false, key: '', going: null, timer: null });
   return rooms.get(key);
 }
-/** You type, or turn a page. */
+/** You type, turn a page, or look at a graph. */
 export const giveWay = (archiveDir) => { const room = rooms.get(path.resolve(archiveDir)); if (room) room.active = Date.now(); };
 /** The app closes, or the archive. What was read since the last saving is read again another time. */
 export function stopReading(archiveDir) {
@@ -60,12 +62,13 @@ function weighed(model, text) {
 const thought = (p, start, text, z, v = null) => ({ p, text, z, v, start: p.charOffset + start, end: p.charOffset + start + text.length, at: `${p.ref}@${p.charOffset + start}` });
 
 /** Thoughts of your own notes and drafts, the newest first, and of the paragraphs you marked. */
-async function ofYours(room, archiveDir, idx, cache, model, maybeYield) {
+async function ofYours(room, archiveDir, idx, cache, model, maybeYield, may) {
   if (!room.own) room.own = new Map(Object.entries((await kept(room, 'yours.json'))?.said || {}).map(([k, v]) => [k, unpack(v)]));
   const out = [];
   for (const [list, most] of [[yourWords, OF_YOURS], [yourDrafts, OF_YOURS], [yourMarks, OF_MARKS]]) {
     let n = 0;
     for await (const p of list(archiveDir, idx, cache, maybeYield)) {
+      if (!may(p)) continue;
       for (const t of weighed(model, p.text)) { const x = thought(p, t.start, t.text, t.z); x.id = hash(t.text); x.v = room.own.get(x.id) || null; out.push(x); n += 1; }
       await maybeYield();
       if (n >= most) break;
@@ -112,11 +115,20 @@ async function ofBooks(room, archiveDir, idx, cache, model, maybeYield) {
   return books.flatMap((b) => b.list.slice(0, each));
 }
 
-/** { yours, books }: every thought with what it says in v, or null when that has not been read yet. */
-export async function thoughtsOf(archiveDir, idx, cache, model, maybeYield) {
+/** { yours, books }: every thought with what it says in v, or null when that has not been read yet. may(p): whether a
+    passage may be read. What was kept of one that is private, or gone, goes too. */
+export async function thoughtsOf(archiveDir, idx, cache, model, maybeYield, may = () => true) {
   const room = roomOf(archiveDir);
-  const yours = await ofYours(room, archiveDir, idx, cache, model, maybeYield);
-  return { yours, books: yours.length ? await ofBooks(room, archiveDir, idx, cache, model, maybeYield) : [] };
+  const yours = await ofYours(room, archiveDir, idx, cache, model, maybeYield, may);
+  const books = yours.length ? (await ofBooks(room, archiveDir, idx, cache, model, maybeYield)).filter((t) => may(t.p)) : [];
+  const here = new Set(yours.map((t) => t.id));
+  if ([...room.own.keys()].some((id) => !here.has(id))) room.ownNew = true;
+  if (!room.reading) await save(room, yours).catch(() => {});
+  const folders = new Set([...cache.textsById.values()].map((t) => `${t.dirName}.json`));
+  for (const name of idx.isColdIndexing() ? [] : await fsp.readdir(path.dirname(file(room, 'yours.json'))).catch(() => [])) {
+    if (name !== 'yours.json' && name.endsWith('.json') && !folders.has(name)) await fsp.rm(file(room, name), { force: true }).catch(() => {});
+  }
+  return { yours, books };
 }
 
 async function save(room, yours) {
@@ -134,11 +146,12 @@ async function save(room, yours) {
 }
 
 const rest = (ms) => new Promise((r) => { setTimeout(r, ms).unref(); });
-/** Until you have done nothing for a while and the computer is not on its battery. */
+/** Until you have done nothing for a while, no book is coming in, and the computer is not on its battery. */
 async function quiet(room, quietFor) {
   while (!room.stopped) {
     const ms = room.active + quietFor - Date.now();
     if (ms > 0) await rest(ms);
+    else if (isImporting(room.dir)) await rest(Math.max(50, quietFor / 5));
     else if ((await getPowerStatus()).onBattery) await rest(60_000);
     else return;
   }

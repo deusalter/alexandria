@@ -52,13 +52,13 @@ function readNear() {
   if (nearing?.from === changes) return nearing.done;
   const mine = (nearing = { from: changes });
   known.nearOld = false;
-  return (mine.done = api('GET', '/api/discoveries/near').catch(() => ({ pairs: known.near || [] })).then(({ pairs: all, more, late, byThought }) => {
+  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs: all = [], more, late, byThought, stands = true }) => {
     if (nearing !== mine) return nearing ? nearing.done : false;
     nearing = null;
     const was = known.near,
       pairs = freshFirst(all),
-      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
-      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
+      open = stands && known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too
     known.nearFrom = late ? null : mine.from;
     known.nearMore = Boolean(more);
     known.nearSaid = Boolean(byThought);
@@ -613,7 +613,7 @@ function nearby(page) {
         h(
           'div',
           { class: 'th-acts col' },
-          pair.closed ? h('span', { class: 'th-verdict' }, 'Private') : agent ? b('Ask ' + agentName(agent), () => startLook(agent, pair), mustAsk() ? '' : 'main') : null,
+          agent ? b('Ask ' + agentName(agent), () => startLook(agent, pair), mustAsk() ? '' : 'main') : null,
           b('Look elsewhere', () => go('#discovery/look')),
         ),
       ],
@@ -1035,7 +1035,7 @@ const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothO
 /** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
     It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
 const NO = 'discoveries.no';
-const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
+const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt);
 function question(page) {
   const s = known.settings,
     pressed = asking;
