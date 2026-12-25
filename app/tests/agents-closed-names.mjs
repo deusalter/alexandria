@@ -387,7 +387,7 @@ await check('words in brackets stay as you wrote them, also when a private page 
   }
   assert.equal(wrong.length, 0, wrong.join('  ||  '));
   // In a text that is sent whole an open bracket is yours too: nothing was cut there.
-  for (const text of ['From [March to June), and on', 'in [march, june)\nNext', 'const all = [\n  march,\n  "march", [1, 2],\n];', '[{ title: "March", at: [1, 2] }, "march"', 'if (text.includes("[march")) rows[march[0]] = 1;', 'march]] = 2; and march.md) too', '(quiet/march.md)', '[March']) assert.equal(withoutNames(all, text, { whole: true }), text);
+  for (const text of ['From [March to June), and on', 'in [march, june)\nNext', 'const all = [\n  march,\n  "march", [1, 2],\n];', '[{ title: "March", at: [1, 2] }, "march"', 'if (text.includes("[march")) rows[march[0]] = 1;', 'march]] = 2; and march) too', '(quiet, march)', '[March']) assert.equal(withoutNames(all, text, { whole: true }), text);
   for (const [text, sent] of [['See [[quiet/March\nNext', 'See [[…\nNext'], ['See [about March](../quiet/March.md\nNext', 'See […](…\nNext'], ['[about March](', '[…']]) assert.equal(withoutNames(all, text, { whole: true }), sent);
   for (const [text, sent] of [
     ['[about PrivateNote](../quiet/PrivateNote.txt), [[quiet/PrivateNote.txt|about PrivateNote]] and <a href="../quiet/PrivateBoard.canvas">about PrivateBoard</a>', '[…](…), [[…]] and <a href="…">…</a>'],

@@ -21,7 +21,7 @@ import {
 import { filesOf } from '../notes/moved-outside.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
-import { calledAsFile, closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
+import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
 
 export const TEXT_NOTE_KINDS = new Set(['markdown', 'text', 'table', 'canvas']);
 
@@ -287,7 +287,7 @@ async function scrubCanvasContent(
     }
     if (typeof node.url === 'string' && names && namesClosed(names, node.url, folder)) nextNode = { ...nextNode, url: '…' };
     if (node.type === 'text' && typeof node.text === 'string') nextNode = { ...nextNode, text: await sent(node.text) };
-    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: names && calledAsFile(names, node.label, folder) ? '…' : await sent(node.label) };
+    if (typeof nextNode.label === 'string') nextNode = { ...nextNode, label: await sent(nextNode.label) };
     safeNodes.push(nextNode);
   }
 
