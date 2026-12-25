@@ -1,5 +1,7 @@
 import { notifyArchiveChanged } from '../archive.mjs';
 import { invalidateFallbackSourcesCache } from '../export/scholar-citations.mjs';
+import { bringLeftOut } from '../check/index.mjs';
+import { askAgain, takeLeftOut } from '../import/left-out.mjs';
 import {
   updateWorkMeta,
   listCollectionsAndTags,
@@ -43,6 +45,27 @@ export const routes = [
       const result = go === 'back' ? { moved: await marksBack(archiveDir, params.id) } : await placeMarksIn(archiveDir, params.id, { again: true });
       await notifyArchiveChanged(archiveDir, ['notes']).catch(() => {});
       sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await takeLeftOut(archiveDir, params.id);
+      await notifyArchiveChanged(archiveDir, [`books/${params.id}`]).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      await askAgain(archiveDir, params.id);
+      const [given] = await bringLeftOut(archiveDir, { dirs: [`books/${params.id}`] });
+      if (!given) await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+      sendJson(res, 200, { ok: Boolean(given) });
     },
   },
   {

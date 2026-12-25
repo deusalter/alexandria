@@ -16,13 +16,13 @@ async function check(name, fn) {
   try { await fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name} — ${e.stack || e}`); }
 }
 
-/** chapters: [title, [paragraph, …]]; a paragraph with [[words]] in it has them as a printed note. */
+/** chapters: [title, [paragraph, …]]; a paragraph with [[words]] in it has them as a printed note, and one that begins with # is a heading. */
 function epub(chapters, title = 'The Harbour Year') {
   const zip = new AdmZip(), add = (name, s) => zip.addFile(name, Buffer.from(s, 'utf8'));
   add('mimetype', 'application/epub+zip');
   add('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
   chapters.forEach(([name, paragraphs], i) => {
-    const notes = [], body = paragraphs.map((p) => `<p>${p.replace(/\[\[(.+?)\]\]/g, (_, said) => { notes.push(said); return `<a epub:type="noteref" href="#n${notes.length}">${notes.length}</a>`; })}</p>`).join('\n');
+    const notes = [], body = paragraphs.map((p) => p.startsWith('# ') ? `<h2>${p.slice(2)}</h2>` : `<p>${p.replace(/\[\[(.+?)\]\]/g, (_, said) => { notes.push(said); return `<a epub:type="noteref" href="#n${notes.length}">${notes.length}</a>`; })}</p>`).join('\n');
     add(`OEBPS/c${i + 1}.xhtml`, `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>${name}</title></head><body><h1>${name}</h1>\n${body}\n${notes.map((n, k) => `<aside epub:type="footnote" id="n${k + 1}"><p>${n}</p></aside>`).join('\n')}</body></html>`);
   });
   add('OEBPS/nav.xhtml', `<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol>${chapters.map(([name], i) => `<li><a href="c${i + 1}.xhtml">${name}</a></li>`).join('')}</ol></nav></body></html>`);
@@ -120,6 +120,35 @@ await check('the same file, after the book went to the trash and an import that 
   const { trashId } = await trashWork(dir, work.id), again = await bring(dir, bytes); assert.equal(again.id, work.id);
   const hold = async (when) => { const text = said(await chapters(dir, work.id)); for (const a of await marks(dir, work.id)) assert.equal(text.get(a.target)?.slice(a.start, a.end), a.quote, when); };
   assert.equal((await chapters(dir, work.id)).length, 4); await hold('read in again'); await restoreWork(dir, trashId || (await fs.readdir(path.join(dir, 'trash', 'books')))[0]); await hold('brought back');
+});
+
+await check('the parts of a story that were chapters become one: every mark and every place is at its words, also where these are only “Yes.”', async () => {
+  const ROPE = 'The rope lay where the ferry had left it, and for a week nobody on the quay would say whose turn it was to coil it and carry it in.', part = (k) => [`${ROPE} It was the ${k} morning.`, '“Is it yours?”', '“Yes.”', `He had asked this ${k} time as if nobody had ever been asked before.`, '“Yes.”', `She went in before the ${k} bell.[[The ${k} bell was cast in Riga.]]`];
+  const others = ['Salt', 'Tar', 'Bread', 'Lamps', 'Ice'].map((name) => [name, [`${ROPE} That was the year of the ${name.toLowerCase()}.`, '“Yes.”']]), dir = await archive();
+  const work = await bring(dir, epub([['The Rope', part('first')], ['The second morning', part('second')], ['The third morning', part('third')], ...others])), was = await chapters(dir, work.id), written = await mark(dir, work.id, ['the second morning', 'this third time', 'year of the bread']); assert.equal(was.length, 8);
+  await bring(dir, epub([['The Rope', ['# I.', ...part('first'), '# II.', ...part('second'), '# III.', ...part('third')]], ...others]), { replaceWorkId: work.id }); const now = await chapters(dir, work.id), story = by(now, 'The Rope'); assert.equal(now.length, 6);
+  for (const [i, a] of (await marks(dir, work.id)).entries()) { assert.equal(said(now).get(a.target).slice(a.start, a.end), a.quote); assert.deepEqual(bare(a), bare(JSON.parse(written[i]))); assert.equal(a.waits, undefined); }
+  // Where each paragraph is by now, in the order they are read: the same words in the same places, and no two are one.
+  const { moved } = await details(dir, work.id), to = (x) => moved[x.id] || x.id, all = [...story.blocks.filter((b) => b.kind !== 'h'), ...story.footnotes].map((b) => b.id), old = was.slice(0, 3);
+  assert.deepEqual([...old.flatMap((t) => t.blocks), ...old.flatMap((t) => t.footnotes)].map(to), all); for (const t of old) assert.equal(moved[t.id] || t.id, story.id);
+});
+
+await check('a printed note keeps its number when another comes before it and when a word in it is mended, and a mark in it stays there', async () => {
+  const LAMPS = 'The lamps were lit with whale oil until the spring of that year.', PILOTS = 'The pilots were paid by the tide, and not by the day, untill 1870.', tide = (first, second) => ['Tides', [`${TIDES[1][0]}${first}`, `${TIDES[1][1]}[[${LAMPS}]]`, `${TIDES[1][2]}[[${second}]]`]];
+  const dir = await archive(), work = await bring(dir, epub([tide('', PILOTS)])), notesOf = async () => (await chapters(dir, work.id))[0].footnotes, was = await notesOf(); assert.equal(was.length, 2);
+  const line = JSON.stringify({ id: 'a-001', workId: work.id, textId: was[0].id.split(':')[0], target: was[0].id, start: 4, end: 9, quote: LAMPS.slice(4, 9) }) + '\n'; await fs.mkdir(path.join(dir, 'notes'), { recursive: true }); await fs.writeFile(marksFile(dir, work.id), line);
+  await bring(dir, epub([tide('[[Printed each December by the harbour office.]]', PILOTS.replace('untill', 'until'))]), { replaceWorkId: work.id }); const now = await notesOf(), says = (list, words) => list.find((f) => f.paragraphs.join(' ').includes(words))?.id;
+  assert.equal(now.length, 3); for (const words of ['whale oil', 'paid by the tide']) assert.equal(says(now, words), says(was, words), words); assert.ok(!was.some((f) => f.id === says(now, 'each December')), 'the new one has the number of another');
+  const called = (await chapters(dir, work.id))[0].blocks.flatMap((b) => (b.refs || []).map((r) => r.id)); assert.deepEqual([...called].sort(), now.map((f) => f.id).sort(), 'each is called where it stands'); assert.equal(await fs.readFile(marksFile(dir, work.id), 'utf8'), line);
+  // Words of the text that a note says too are still to be found in one place.
+  const texts = [{ id: 't-n-1', title: 'One', blocks: [{ id: 't-n-1:2', kind: 'p', text: 'He lit the lamps.' }], footnotes: [{ id: 't-n-1:fn1', paragraphs: ['“lit the lamps”: with oil.'] }] }], file = marksFile(dir, 'w-n');
+  await fs.writeFile(file, JSON.stringify({ id: 'a-1', textId: 't-n-1', target: 't-n-1:1', start: 3, end: 16, quote: 'lit the lamps' }) + '\n'); assert.deepEqual(await placeMarks(dir, 'w-n', texts), { moved: 1, waiting: 0 }); assert.equal((await marksOf(dir, 'w-n'))[0].target, 't-n-1:2');
+});
+
+await check('brought back beside the one that is here now, a book has no more to do with where paragraphs of the other went', async () => {
+  const dir = await archive(), work = await bring(dir, epub(FIRST)); await bring(dir, epub(CHANGED), { replaceWorkId: work.id }); assert.ok((await details(dir, work.id)).moved);
+  const { id: trashId } = await trashWork(dir, work.id); await fs.mkdir(path.join(dir, 'books', work.id)); await fs.writeFile(path.join(dir, 'books', work.id, 'meta.json'), JSON.stringify({ id: work.id, title: 'Another', textIds: [] }));
+  const { work: copy } = await restoreWork(dir, trashId); assert.notEqual(copy.id, work.id); assert.equal((await details(dir, copy.id)).moved, undefined);
 });
 
 await check('a book that is new here has the numbers it always had, and one kept beside another has its own', async () => {

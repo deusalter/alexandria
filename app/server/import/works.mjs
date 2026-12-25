@@ -1006,8 +1006,9 @@ export async function restoreWork(archiveDir, trashId) {
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
+    const { moved: _of, ...about } = restoredMeta; // where the paragraphs of the other went: here all have new names
     restoredMeta = {
-      ...restoredMeta,
+      ...about,
       id: targetWorkId,
       textIds: updatedTextIds,
       ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)

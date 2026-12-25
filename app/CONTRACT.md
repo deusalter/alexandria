@@ -24,6 +24,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), addedAt (the moment, for the order within a day; older books have none), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
                                      a block may carry em, strong, sc: [[start, end]] and ruby: [[start, end, reading]], in letters of its text
+  books/<work-id>/text/<nnn>a.json   a chapter that came later (a preface an earlier version left out), read after <nnn>; `addedLater` in meta.json names it: `{ texts: [{ id, title, file }], pictures? }`, and an empty `texts` when you took it out. Nothing else of the book changes, its id is `t-<slug>-pre-<k>`
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order (`formerFiles`: the names a chapter's file had before)
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
@@ -36,6 +37,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/days/<year>.jsonl   what was written on each day, one line for a day on one computer: numbers only, no words (see Writing days below). Deleting it loses only what versions cannot tell
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .alexandria/people/<ms-id>.json         where each name stands, counted from the chapters and `people.json`; delete it and it is counted again
+  .alexandria/left-out.json               which books were looked at for a chapter that was left out; delete it and they are looked at again
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted; `copy` stands before <unique> when the file itself stayed in its place and was then written over. A save that takes a paragraph or more out of a note or a day, or most of a short one, leaves such a copy of what stood there: the earlier days of the page list it
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
@@ -148,6 +150,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
 | `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `binding`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
+| `DELETE /api/works/:id/added` | | Takes out the chapters that came later (their files go to the trash); the book does not get them again by itself; `{ ok }` |
+| `POST /api/works/:id/added` | | Brings them back after that; `{ ok }`, false when the file the book came in cannot be read now |
 | `POST /api/works/:id/marks` | `{ go: 'back' \| 'on' }` | Your marks that went to their words when the book was read in again (see below) go back to where they were, or on once more; `{ moved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
 | `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |

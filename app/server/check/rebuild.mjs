@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
 import { takeFromBackup } from './backups.mjs';
-import { chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
+import { addedTo, chapterIds, chapterPlaces, coverFile, hashOf, isChapter, readChapter, tocOf } from './books.mjs';
 import { isFull, isOnlineOnly, isSyncedFolder, statOrNull } from './files.mjs';
 
 const MOST_BYTES = 1024 * 1024 * 1024;
@@ -17,15 +17,15 @@ const FORMATS = new Set(['epub', 'mobi', 'azw3', 'pdf', 'docx', 'md', 'html', 't
 const words = (data) => JSON.stringify(data.blocks.map((b) => [b.id, b.text]));
 
 /**
- * What the book's own file gives for it: a map from the paths in the archive to their bytes. Null when there is no such
- * file, it is not the one the book was made from, or it no longer gives the same book.
+ * A book read from its own file as it would come in today, beside its details as they stand: { folder, meta, ids, built }.
+ * Null when there is no such file, or it is not the one the book was made from. `only`: of these kinds.
  */
-export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } = {}) {
+export async function readOwnFile(base, dir, { inCloud = isSyncedFolder(base), only = FORMATS } = {}) {
   const folder = path.join(base, ...dir.split('/'));
   const meta = JSON.parse(await fs.readFile(path.join(folder, 'meta.json'), 'utf8'));
   const format = String(meta.sourceFormat || '').toLowerCase();
   const ids = chapterIds(meta);
-  if (!FORMATS.has(format) || !ids.length) return null;
+  if (!only.has(format) || !ids.length) return null;
   // The words of a scanned book were read from its pages by a machine; its file has only the pages.
   if (meta.machineReading || meta.ocrProgress || await statOrNull(path.join(folder, 'ocr-state.json'))) return null;
   const names = await fs.readdir(folder);
@@ -43,6 +43,17 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   const ext = path.extname(kept[0]).toLowerCase();
   const name = String(meta.sourceFilename || '').toLowerCase().endsWith(ext) ? meta.sourceFilename : kept[0];
   const built = await importBuffer(base, buffer, name, { builtOnly: true, workIdOverride: typeof meta.id === 'string' && meta.id ? meta.id : path.basename(folder) });
+  return { folder, meta, ids, built };
+}
+
+/**
+ * What the book's own file gives for it: a map from the paths in the archive to their bytes. Null when the file cannot be
+ * read as above, or no longer gives the same book.
+ */
+export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } = {}) {
+  const own = await readOwnFile(base, dir, { inCloud });
+  if (!own) return null;
+  const { folder, meta, ids, built } = own;
   const made = new Map((built?.builtTexts || []).map((t) => [t.data.id, t.data]));
   if (made.size !== ids.length || !ids.every((id) => made.has(id))) return null;
 
@@ -66,7 +77,7 @@ export async function fromOwnFile(base, dir, { inCloud = isSyncedFolder(base) } 
   if (others > same) return null;
 
   const toc = tocOf(meta);
-  const place = chapterPlaces(ids, here);
+  const place = chapterPlaces(ids, here, addedTo(meta));
   const out = new Map();
   for (const [id, data] of made) {
     const letters = toc.get(id)?.chars || [];
