@@ -115,7 +115,7 @@ async function load(id, o, KEY, free, both) {
     const whole = came, taken = given.length; tried.add(named);
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, ...(orderRev !== undefined && { orderRev }), texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])), ...(whole.length && { came: whole }) }); came = came.filter((c) => !whole.includes(c));
-      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; meant.clear(); say(lost.length ? missing() : null);
+      for (const [k, body, end, tail] of words) { had.set(k, { body, end, tail, rev: r.revs[k] }); meant.delete(k); } order = named; orderRev = r.orderRev; saves++; tried.clear(); met = 0; tries = 0; since = 0; denied = false; say(lost.length ? missing() : null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       says(r.manuscript, taken); o.onSaved?.(); if (st.doc === state.doc && !lost.length) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
