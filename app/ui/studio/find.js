@@ -63,7 +63,7 @@ export function makeFind(o) {
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Find', tabindex: '-1', hidden: true }, h('div', { class: 'pp-top' }, field, h('span', { class: 'pp-count' }, where, count)), second, kinds, list, act); o.host.append(el);
 
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
-  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
+  function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) { left.clear(); moved = false; } draw(); if (rows.length && (!keep || on < 0)) { const { from: at, to } = was?.sel.main || { from: 0, to: 0 }, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); if (to > at && rows[on].x.from === at && rows[on].x.to === to) moved = true; } mark(); }   // a word you had chosen is where you are already
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
