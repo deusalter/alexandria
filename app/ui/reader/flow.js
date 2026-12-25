@@ -516,11 +516,11 @@ export function makeFlow(scroller, o) {
 
   const heldForActive = () => (held && active && held.textId === active.id ? held : null);
   // The window or the foot has another size: the page is set again on the words it held. The browser may have cut the way short
-  // meanwhile, and then the page stands at its very end, as it is or as it was before a name grew with the window; anywhere else it is
-  // you who moved it, in the same moment, and that stands.
+  // meanwhile, and then the page stands at its very end; anywhere else it is you who moved it, in the same moment, and that stands. In a low
+  // window the name of a chapter is smaller: the end is then where the text or the window had one of its two heights, whichever came first.
   function resized() {
-    const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k === size || !geo) return false; size = k;
-    const y = scroller.scrollTop, end = (h) => h - scroller.clientHeight - 2, cutShort = y < still && (y >= end(scroller.scrollHeight) || Math.abs(y - 2 - end(tall)) < 3);
+    const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k === size || !geo) return false; const was = size % 1e5; size = k;
+    const y = scroller.scrollTop, now = scroller.scrollHeight, high = scroller.clientHeight, cutShort = y < still && (y >= now - high - 2 || [now - was, tall - was, tall - high].some((end) => Math.abs(y - end) < 3));
     reflow(!carrying && strayed() && !cutShort ? null : heldForActive()); return true;
   }
   const onScroll = () => {
