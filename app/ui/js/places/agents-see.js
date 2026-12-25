@@ -1,5 +1,5 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
+import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
@@ -190,11 +190,13 @@ const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const titled = x => { const t = A.get(x.ref), w = x.workId && A.get(x.workId); return x.title && x.title !== x.ref ? x.title : (t && t.title) || (w && w.title) || x.ref || ''; };
 
+/** The chapter a passage is in, and where in it: a paragraph, a footnote, or nothing when the whole chapter is meant. */
+const within = ref => { const [id, n] = String(ref || '').split(/[:#]/); return isChapter(id) ? { id, n } : null; };
 /** The same for one of which only its place was written down: the book, the chapter and the paragraph. */
 function placed(x) {
   if (!x.ref || (x.title && x.title !== x.ref)) return titled(x);
-  const id = chapterOf(x.ref); if (!id) return named(x.ref, '', new Set()).name;
-  const t = knownOf(id), n = x.ref.split(':')[1]; return t ? [A.get(t.workId)?.title, t.title, /^\d+$/.test(n) ? '¶' + n : ''].filter(Boolean).join(' · ') : 'A book';
+  const at = within(x.ref); if (!at) return named(x.ref, '', new Set()).name;
+  const t = knownOf(at.id), { n } = at; return t ? [A.get(t.workId)?.title, t.title, /^\d+$/.test(n) ? '¶' + n : ''].filter(Boolean).join(' · ') : 'A book';
 }
 
 export function sent(host) {
@@ -242,7 +244,7 @@ export function sent(host) {
   }
   function passage(x) {
     const href = x.ref && hrefFor(x.ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, placed(x));
-    const chapter = chapterOf(x.ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
+    const chapter = within(x.ref)?.id, off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = placed(x); off(); } });
     return h('div', { class: 'see-passage' }, of, h('p', null, x.text || x.excerpt || ''));
   }
   load();
