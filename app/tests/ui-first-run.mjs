@@ -44,7 +44,9 @@ try {
   });
   await runner.check('Library is now your own shelf, and Search finds the ten again', async () => {
     await page.keyboard.press('1'); await waitForCondition(async () => await page.locator('.shelf [role=option]').count() === 1, 'not one book');
-    await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash === '#library/classics'); await ten(page);
+    const came = page.waitForResponse('**/api/starters'); await page.keyboard.press('/'); await page.keyboard.type('ten classics'); await came; await page.waitForSelector('#hits[aria-busy=false]');
+    if (!/^Ten classics/.test((await page.locator('#hits .fi-hit').first().innerText()).trim())) throw new Error('one of the ten stands before their page: ' + await page.locator('#hits .fi-hit').first().innerText()); // also when Search knows the ten by now
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => location.hash === '#library/classics'); await ten(page);
   });
   await runner.check('Add the rest goes on when you leave, and adds each once', async () => {
     await page.getByRole('button', { name: 'Add the rest' }).click(); await page.keyboard.press('5'); await page.waitForSelector('.page.discovery, [data-place=discovery], #main');
