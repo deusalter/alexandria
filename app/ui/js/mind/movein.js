@@ -3,18 +3,16 @@ import { api, refresh } from '../archive.js';
 import { emit } from '../bus.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
-import { go, hrefFor, redraw } from '../router.js';
+import { go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
-import { enc, forget, HOME } from './folders.js';
+import { forget, HOME } from './folders.js';
+import { arrival } from './arrival.js';
 import { chosen, notebooks, up } from './notebooks.js';
-import { toTemplate } from './templates.js';
 
 const num = n => Number(n || 0).toLocaleString('en');
-const count = (n, one, many) => (n ? `${num(n)} ${n === 1 ? one : many}` : null);
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
-const last = p => p.split(/[\\/]/).filter(Boolean).pop();
 const here = () => state.route.surface === 'human-memory' && state.route.arg === 'movein';
 
 /* path: where the vault is. Then folders, totals, skipped and odd (what is in it, what stays behind, what only Obsidian can show),
@@ -27,7 +25,12 @@ export function moveIn(P) {
   S ||= { path: store.get('movein.path', '') };
   P.page.classList.add('mv');
   P.page.replaceChildren();
-  if (S.report) report(P.page);
+  if (S.report)
+    arrival(P.page, S, {
+      open: () => ((S = null), go(HOME)),
+      again: () => ((S = { path: S.path }), again()),
+      goOn: S.report.stopped && S.folders ? copy : null,
+    });
   else if (S.run) copying(P.page);
   else if (S.folders) notebooks(P.page, P.app, S, { redraw, copy, close: backOut });
   else {
@@ -208,89 +211,4 @@ function copying(page) {
     ),
   );
   fill(S.run);
-}
-
-// ---------- what came of it ----------
-const isNote = p => /^memory\/notes\/.+\.(md|markdown|txt)$/i.test(p);
-/** The chapter beside which one from Obsidian was kept: it says there that it has two versions. */
-const toChapter = p => { const m = /^manuscripts\/([^/]+)\/(\d+)-/.exec(p || ''); return m && `#studio/${enc(m[1])}/${m[2]}`; };
-const toNote = p => `${HOME}/n/${enc(p.replace(/^memory\/notes\//, ''))}`;
-function report(page) {
-  const R = S.report,
-    came = (R.copied || 0) + (R.updated || 0) + (R.conflicts || []).length;
-  const some = (one, many, list, row) =>
-    list && list.length
-      ? h(
-          'details',
-          null,
-          h('summary', null, count(list.length, one, many)),
-          h(
-            'ul',
-            null,
-            list.slice(0, 400).map(x => h('li', null, row(x))),
-            list.length > 400 ? h('li', null, `and ${num(list.length - 400)} more`) : null,
-          ),
-        )
-      : null;
-  const from = (x, why) => [h('span', null, x.path), why ? h('i', null, why) : null];
-  /** You said agents may read it, and it was closed before: it opens where it is, for you to say so there. */
-  const closed = x => {
-    const href = x.ref ? hrefFor(x.ref) : toNote(x.path);
-    return href ? h('a', { href }, x.path) : from(x);
-  };
-  page.append(
-    h(
-      'div',
-      { class: 'mv-report scroller' },
-      h(
-        'h1',
-        null,
-        came
-          ? R.notesImported
-            ? `${num(R.notesImported)} ${R.notesImported === 1 ? 'note is' : 'notes are'} here`
-            : 'They are here'
-          : R.stopped
-            ? 'Nothing was copied'
-            : 'Everything was here already',
-      ),
-      h(
-        'p',
-        null,
-        [
-          count(R.daybookEntries, 'day', 'days'),
-          count((R.manuscripts || []).length, 'manuscript', 'manuscripts'),
-          count((R.sources || []).length, 'book', 'books'),
-          count(R.templates, 'template', 'templates'),
-          count(R.attachments, 'other file', 'other files'),
-          R.stopped ? count(R.remaining, 'file still to come', 'files still to come') : null,
-          R.stopped ? null : count(R.linksKept, 'link kept', 'links kept'),
-        ]
-          .filter(Boolean)
-          .join(' · '),
-      ),
-      h(
-        'div',
-        { class: 'mv-acts' },
-        b('Open them', () => ((S = null), go(HOME)), 'main big'),
-        R.stopped && S.folders ? b('Go on', copy, 'big') : b('Look again', () => ((S = { path: S.path }), again()), 'big'),
-      ),
-      some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
-      some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
-        /^templates\//.test(x.kept || '') ? h('a', { href: toTemplate(x.kept.slice('templates/'.length)) }, x.path) : isNote(x.kept || '') ? h('a', { href: toNote(x.kept) }, x.path) : toChapter(x.kept) ? h('a', { href: toChapter(x.kept) }, x.path) : from(x),
-      ),
-      R.staysPrivate?.every(x => isNote('memory/notes/' + x.path))
-        ? some('note stays private', 'notes stay private', R.staysPrivate, closed)
-        : some('file stays private', 'files stay private', R.staysPrivate, closed),
-      some('file is a sync program’s copy of another one', 'files are sync programs’ copies of other ones', R.syncCopies, x => from(x, last(x.of))),
-      // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
-      some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
-      some(
-        'file is copied as it is, with parts only Obsidian can show',
-        'files are copied as they are, with parts only Obsidian can show',
-        R.notUnderstood,
-        x => from(x, x.kind),
-      ),
-      some('file was left where it is', 'files were left where they are', R.skipped, x => from(x, x.why)),
-    ),
-  );
 }
