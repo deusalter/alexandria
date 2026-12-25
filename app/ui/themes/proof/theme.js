@@ -129,6 +129,8 @@ function colourBar() {
   return bar;
 }
 
+const overprint = kit.later(() => import('./overprint.js').then((m) => m.overprint));
+
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
@@ -163,7 +165,7 @@ kit.registerTheme({
       });
     },
     ornament(el, { surface }) {
-      if (surface === 'discovery') import('./overprint.js').then((m) => m.overprint(document.getElementById('main')), () => {}); // the two books of each discovery in the lists
+      if (surface === 'discovery') { const go = () => overprint(document.getElementById('main')), wait = overprint.coming(); if (wait) wait.then(go, () => {}); else go(); } // the two books of each discovery in the lists
       [['l', 't', 't'], ['r', 't', 't'], ['l', 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
         m.style[x === 'r' ? 'right' : 'left'] = '20px'; // clear of the bar that scrolls
