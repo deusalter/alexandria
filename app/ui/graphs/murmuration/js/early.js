@@ -12,6 +12,7 @@ export const programs =
   gl &&
   beginPrograms(gl, {
     sim: [SH.TRI_VS, SH.SIM_FS],
+    flight: [SH.TRI_VS, SH.FLIGHT_FS],
     bird: [SH.BIRD_VS, SH.BIRD_FS],
     edge: [SH.EDGE_VS, SH.EDGE_FS],
     bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS],
