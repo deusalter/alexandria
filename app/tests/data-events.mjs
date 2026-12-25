@@ -488,7 +488,7 @@ async function run() {
     });
 
     await check('what no table holds is told of also when it comes while something else is being read, or was missed', async () => {
-      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas'];
+      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas', 'memory/notes/Meanwhile.png'];
       const file = (rel) => path.join(tmpArchive, ...rel.split('/')), its = (rel, action) => (e) => e.event === 'change' && e.data.changes.some((c) => c.action === action && (c.kind === 'note-file' ? `memory/notes/${c.relPath}` : c.relPath) === rel);
       const meanwhile = {
         'a window saves while a program that gives no name is writing': async () => { index.beginMutation(null); await flushArchiveWatchChanges(tmpArchive); await index.finishMutation(null); }, // every request that writes flushes first

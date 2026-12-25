@@ -1,12 +1,14 @@
 // Where the caret may stand: never in a line nobody sees, which is an empty one between two paragraphs or after the last,
 // or the words of a footnote. What you typed there would break the footnote, or stand somewhere you did not see.
 import { EditorState, Facet } from '../vendor/codemirror/state.js';
-import { indexAt, section, structural } from './text.js';
+import { again, indexAt, section, structural } from './text.js';
 import { DEF, lines } from './setting.js';
 
 const first = (x) => x.line.from + (x.p?.a || 0), last = (x) => x.line.from + (x.p ? x.p.b : x.line.length);
 // Where the words of a chapter begin on the page, or null when there is no line to write in: only footnotes.
 export function beginning(st, s) { const x = lines(st, s.body, s.end, -1).find((l) => !l.hidden && !l.e); return x ? first(x) : null; }
+// And where they end: before its footnotes, which nobody sees there.
+export function ending(st, s) { const x = lines(st, s.body, s.end, -1).findLast((l) => !l.hidden && !l.e); return x ? last(x) : null; }
 // The nearest place that shows: the end of what stands before it in the chapter, or the beginning of what follows.
 function seen(st, pos, own) {
   const all = lines(st, pos, pos, own); if (!all.at(-1).hidden) return pos;
@@ -29,4 +31,12 @@ export const standing = EditorState.transactionFilter.of((tr) => {
   }
   if (!tr.docChanged && tr.startState.facet(lets).some((may) => may(tr.startState, head))) return tr;
   const at = tr.docChanged ? seen(tr.state, head, tr.selection ? -1 : head) : seen(tr.startState, head); return at === head ? tr : [tr, { selection: { anchor: at }, sequential: true }];
+});
+// A name you change is another one: the heading that said the old one below it goes with the first letter, in the same step.
+export const renamed = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !(tr.isUserEvent('input') || tr.isUserEvent('delete')) || tr.annotation(structural)) return tr;
+  const st = tr.startState; let from = Infinity, to = -1; tr.changes.iterChangedRanges((a, b) => { from = Math.min(from, a); to = Math.max(to, b); });
+  const s = section(st, indexAt(st, from)), l = s && from >= s.name && to <= s.head ? again(st, s) : null; if (!l) return tr;
+  let next = st.doc.line(l.number + 1); while (!next.text.trim() && next.to < s.end) next = st.doc.line(next.number + 1);
+  return [tr, { changes: { from: l.from, to: next.from } }];
 });
