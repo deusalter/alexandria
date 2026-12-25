@@ -24,7 +24,10 @@ import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
 import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
+import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
+import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
+import { lastNumberIn } from '../manuscripts/paths.mjs';
+import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import {
   MAX_SAVED_REPORTS,
   COPY_CONCURRENCY,
@@ -337,6 +340,7 @@ export async function recoverPendingChapterRenames(msDir, metaPath, { msId = nul
         const entry = byOld.get(ch.file.toLowerCase());
         if (entry && entry.newFile !== ch.file) {
           ch.file = entry.newFile;
+          if (entry.newId && entry.newId !== ch.id && plan.numbering) meta.numbering = plan.numbering; // the rules know it already
           if (entry.newId) ch.id = entry.newId;
           if (typeof entry.newN === 'number') ch.n = entry.newN;
           touched = true;
@@ -1686,16 +1690,21 @@ export async function importObsidianVault(
       if (isStopping()) continue;
       // Agents may read a part of it, and which chapter has which number is known only at the end: until then all of it
       // is closed. When the move breaks off in between it stays closed, for you to open.
-      const chapterRules = (await readPrivacyDoc(archiveDir)).items;
+      const rulesBefore = await getExclusions(archiveDir);
+      const chapterRules = rulesBefore.items;
+      const sharedBefore = await chaptersForRules(archiveDir, rulesBefore);
+      const wasClosed = (ref) => Boolean(matchExclusion({ ...rulesBefore, items: chapterRules.filter((x) => isChapterRef(x.ref)) }, ref, { kind: 'chapter', manuscriptId: msId }, { chapters: sharedBefore }));
       const closedMeanwhile =
         (grp.closed.size > 0 || chapterRules.some((x) => x.ref.toLowerCase().startsWith(`${msId}/`.toLowerCase()))) &&
         !chapterRules.some((x) => x.ref === msId)
           ? msId
           : null;
+      const allowed = closedMeanwhile && rulesBefore.allow.find((x) => x.ref === msId);
       if (closedMeanwhile) {
         await setEntityAgentAccess(archiveDir, [{ ref: msId, kind: 'manuscript', label: existingMeta?.title || msTitle, allowAgents: false }]);
       }
       const numberBefore = new Map(); // chapterEntry -> the ref it had until now
+      const isNew = new Set(); // the chapterEntries that never had one
       const toClose = new Set(); // the chapterEntries that agents may not read
 
       // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
@@ -1913,6 +1922,7 @@ export async function importObsidianVault(
           chapterMetaEntries.push(entryObj);
           const before = prevChMeta?.id || (existingChapters.some((c) => c?.id === cls.prev?.chapterId) ? null : cls.prev?.chapterId);
           if (before) numberBefore.set(entryObj, before);
+          else if (!cls.prev) isNew.add(entryObj);
           if (grp.allowAgents && grp.closed.has(ch.file)) toClose.add(entryObj);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
@@ -1931,7 +1941,7 @@ export async function importObsidianVault(
             delete vaultEntry.manuscriptsByFolder[ownerFolder];
           }
         }
-        if (closedMeanwhile) await chaptersNumbered(archiveDir, { moved: new Map(), lift: closedMeanwhile });
+        if (closedMeanwhile) await chaptersNumbered(archiveDir, msId, { lift: closedMeanwhile, allowed });
         continue;
       }
 
@@ -2078,6 +2088,19 @@ export async function importObsidianVault(
         if (said) said.movesTo = `manuscripts/${msId}/${k.newFile}`;
       }
 
+      // Another chapter has a number now than before: then an earlier day or version has other numbers than now. What you say
+      // to agents about a chapter knows its number under both before any file has another name, so it holds wherever this ends.
+      const before = numberingOf(existingMeta);
+      const isMoved = (c) => (numberBefore.has(c) ? numberBefore.get(c).toLowerCase() !== c.id.toLowerCase() : c.n <= lastNumberIn(existingMeta));
+      const numbering = chapterMetaEntries.some(isMoved) ? crypto.randomBytes(4).toString('hex') : before;
+      const { shared: _, ...metaBefore } = existingMeta || {};
+      const chapters = chapterMetaEntries.map((c) => {
+        const was = numberBefore.get(c);
+        return { ref: c.id, was, isNew: isNew.has(c), label: c.title, closed: toClose.has(c) || Boolean(was && wasClosed(was)), shared: Boolean(was && sharedBefore?.has(was)) };
+      });
+      await chaptersNumbered(archiveDir, msId, { from: before, to: numbering, chapters });
+      entityPrivacyEntries.push(...[...toClose].map((c) => ({ ref: c.id, kind: 'chapter', label: c.title, allowAgents: false })));
+
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
       const reorgId = plannedRenames.length > 0
         ? `reorg-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
@@ -2116,6 +2139,7 @@ export async function importObsidianVault(
           reorgId,
           msId,
           phase: 'phase-a',
+          numbering,
           renames: planEntries,
           journalEntries,
         });
@@ -2152,6 +2176,7 @@ export async function importObsidianVault(
           reorgId,
           msId,
           phase: 'phase-b',
+          numbering,
           renames: planEntries,
           journalEntries,
         });
@@ -2175,6 +2200,7 @@ export async function importObsidianVault(
           reorgId,
           msId,
           phase: 'done',
+          numbering,
           renames: planEntries,
           journalEntries,
         });
@@ -2195,7 +2221,8 @@ export async function importObsidianVault(
       }
 
       const nextMeta = {
-        ...(existingMeta || {}),
+        ...(numbering === before ? existingMeta : metaBefore),
+        ...(numbering === FIRST ? {} : { numbering }),
         id: msId,
         title: existingMeta?.title || msTitle,
         kind: existingMeta?.kind || 'novel',
@@ -2212,9 +2239,7 @@ export async function importObsidianVault(
         ...(reorgId ? { lastReorgId: reorgId } : {}),
       };
       await atomicWriteJson(metaPath, nextMeta);
-      const closed = [...toClose].map((c) => ({ ref: c.id, label: c.title }));
-      await chaptersNumbered(archiveDir, { moved: new Map([...numberBefore].map(([c, was]) => [was.toLowerCase(), c.id])), closed, lift: closedMeanwhile });
-      entityPrivacyEntries.push(...closed.map((x) => ({ ...x, kind: 'chapter', allowAgents: false })));
+      if (closedMeanwhile) await chaptersNumbered(archiveDir, msId, { from: numbering, lift: closedMeanwhile, allowed });
       if (plannedRenames.length > 0) {
         await removeWithRetry(reorgPlanPath);
       }

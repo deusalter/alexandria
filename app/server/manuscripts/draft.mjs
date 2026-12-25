@@ -50,6 +50,7 @@ import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import {
+  closeAsIn,
   createVersionSnapshot,
   deriveOrderFromMeta,
   getLastSaveTime,
@@ -1242,6 +1243,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
     if (targetN !== null && !versionEntriesByN.has(targetN)) {
       throw httpError(404, `Chapter ${formatChapterKey(targetN)} is not in that version.`);
     }
+    await closeAsIn(archiveDir, msId, loaded, targetN);
 
     // 1. Always keep the present as a version FIRST before modifying active files.
     await createVersionSnapshot(archiveDir, msId, {

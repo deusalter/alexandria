@@ -540,10 +540,10 @@ export async function throwAway(path, then) {
 
 /* A sentence that has ended, with the quotation marks that close it in any language: “…” „…“ »…« « … » 「…」 */
 const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』】》]|\s[»›])*$/;
-/** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
+/** How a note begins, as read. The server keeps its first 140 letters: a word, a link or an address that was cut there is left out. */
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
-  const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s(?:\S{1,30}|\S*:\/\/\S*))$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
+  const whole = asRead(s.replace(/,?\s*(!?\[\[?[^\]]*|\s(?:\S{1,30}|\S*(?::\/\/|@|\w\.\w+\/)\S*|www\.\S*))$/, '')).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };

@@ -4,6 +4,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
+import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mjs';
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
@@ -25,14 +26,14 @@ function oneOf(a, b, files) {
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
   const { files: _, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}) };
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
 function isOne(a, b) {
   const [mine, theirs] = [filesOf(a), filesOf(b)];
   return (mine && theirs ? mine.some((f) => theirs.includes(f)) : !mine && !theirs) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key])
-    && textOf(a.shared || null) === textOf(b.shared || null);
+    && ['shared', 'numbered'].every((key) => textOf(a[key] || null) === textOf(b[key] || null));
 }
 
 /** A rule about an entry whose id another one has on the other computer: it waits for its file (`learnFiles`). */
@@ -150,9 +151,13 @@ async function readAll(archiveDir) {
   return { file, rules, copies, two };
 }
 
-/** The rules as they are written, joined with those of every other computer that lie beside them. Null when there are none. */
-export async function readRules(archiveDir) {
-  return (await readAll(archiveDir)).rules;
+/**
+ * The rules, joined with those of every other computer that lie beside them. Null when there are none. Those for chapters
+ * have the numbers that the chapters have now; `asWritten` leaves them as they are.
+ */
+export async function readRules(archiveDir, { asWritten = false } = {}) {
+  const { rules } = await readAll(archiveDir);
+  return asWritten ? rules : underNumbersNow(archiveDir, rules);
 }
 
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */

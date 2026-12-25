@@ -9,6 +9,8 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { closeAsThen } from '../notes/privacy.mjs';
+import { FIRST, numberingOf } from './chapter-numbers.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
@@ -309,6 +311,7 @@ export async function createVersionSnapshot(
     auto: Boolean(auto),
     words: totalWords,
     chapters: entries.length,
+    ...(numberingOf(meta) === FIRST ? {} : { numbering: meta.numbering }),
     order,
     entries,
   };
@@ -372,6 +375,8 @@ export async function createNamedVersion(archiveDir, msId, body = {}, options = 
     if (!meta) {
       throw httpError(404, 'Manuscript not found.');
     }
+    // The page is about to bring back words of that version, all of them or those of chapter `n`.
+    if (body?.before) await closeAsIn(archiveDir, msId, await loadVersionFull(archiveDir, msId, body.before), body.n);
     const version = await createVersionSnapshot(archiveDir, msId, {
       meta,
       name: rawName,
@@ -437,6 +442,10 @@ export async function loadVersionFull(archiveDir, msId, versionId) {
     buffersByN,
   };
 }
+
+/** What was closed to agents in a version is closed before its words come back, under whatever numbers: all of them, or chapter `n`. */
+export const closeAsIn = (archiveDir, msId, { record, entries }, n = null) =>
+  closeAsThen(archiveDir, msId, numberingOf(record), entries.filter((e) => n == null || Number(e.n) === Number(n)).map((e) => ({ was: formatChapterKey(e.n), now: formatChapterKey(e.n), label: e.title })));
 
 /**
  * GET /api/manuscripts/:id/versions/:v

@@ -18,6 +18,7 @@ const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
 const low = ref => (isFiled(ref) ? ref.toLowerCase() : ref);
+const draftOf = ref => /^(ms-[^/]+)\/./i.exec(ref)?.[1]; // the manuscript that a chapter is of
 const last = path => path.split('/').pop();
 const above = path => path.split('/').slice(0, -1).join(' / ');
 
@@ -29,7 +30,8 @@ function over(ref) {
     for (let i = parts.length - 1; i > 0; i--) out.push(FOLDER + parts.slice(0, i).join('/'));
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
-  } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
+  } else if (draftOf(ref)) out.push(draftOf(ref), 'all:manuscripts');
+  else if (A.typeOf(ref) === 'memory') out.push('all:memory');
   else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
   return out;
@@ -49,7 +51,8 @@ function named(ref, label, vaults) {
     if (path === '.') return { ref, name: 'All your folders', under: '' };
     return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(path.toLowerCase()) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
-  const x = A.get(ref), kind = A.typeOf(ref);
+  const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
+  if (draftOf(ref)) return { ref, name: label || x?.title || 'Chapter ' + Number.parseInt(last(ref), 10), under: 'Chapter' + (draft?.title ? ' in ' + draft.title : '') };
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
   if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };

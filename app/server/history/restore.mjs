@@ -27,7 +27,7 @@ import {
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
-import { forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { chaptersLeftOver, forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { asPutBack } from '../manuscripts/paths.mjs';
 
@@ -389,11 +389,18 @@ export async function restoreArchiveToDay(
             .filter((x) => x && typeof x.path === 'string')
             .map((x) => [normalizePosix(x.path), x.sha256])
         );
+        const leftOver = new Set();
+        for (const x of undo ? [] : toRestore) {
+          const [, msId] = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(x.path) || [];
+          if (!msId || !x.existedBefore) continue;
+          const words = new Set(record.files.filter((f) => f?.path?.startsWith(`manuscripts/${msId}/`)).map((f) => f.sha256));
+          for (const file of await chaptersLeftOver(base, msId, x.buf, words)) leftOver.add(`manuscripts/${msId}/${file}`);
+        }
         for (const rel of newerFiles) {
-          if (!broughtBack.has(rel)) continue;
+          if (!broughtBack.has(rel) && !leftOver.has(rel)) continue;
           const curBuf = await safeReadBuf(safeResolve(base, ...rel.split('/')));
           const beforeSha = curBuf && sha256Buf(curBuf);
-          if (curBuf && beforeSha === broughtBack.get(rel)) toRemove.push({ path: rel, beforeSha });
+          if (curBuf && (leftOver.has(rel) || beforeSha === broughtBack.get(rel))) toRemove.push({ path: rel, beforeSha });
           else if (undo && curBuf) leftFiles.push(rel);
         }
         if (undo) {

@@ -5,6 +5,7 @@ import {
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
+import { FIRST, isOfDraft, numberedNow, numberIn, numberingNow, numberOf, numbersOf, under } from '../manuscripts/chapter-numbers.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
@@ -84,8 +85,8 @@ export function ancestorFolders(relPath, isFolder = false) {
  * Read `<archive>/privacy/exclusions.json` in a format 100% compatible with
  * the agents area (`items` for exclusions, `allow` for explicit overrides).
  */
-export async function readPrivacyDoc(archiveDir) {
-  const raw = await readRules(archiveDir);
+export async function readPrivacyDoc(archiveDir, options) {
+  const raw = await readRules(archiveDir, options);
   const items = Array.isArray(raw?.items)
     ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];
@@ -404,7 +405,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
           allowMap.delete(refLower);
           changed = true;
         }
-        const nextLabel = label || ref;
+        const nextLabel = label || ref, had = prevItem || prevAllow;
         if (!prevItem || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
           itemsMap.set(refLower, {
             ref,
@@ -412,6 +413,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             label: nextLabel,
             added: prevItem?.added || today,
             ...(prevItem?.files ? { files: prevItem.files } : {}),
+            ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref)),
           });
           changed = true;
         }
@@ -439,31 +441,73 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   });
 }
 
+async function writeRules(archiveDir, doc, items, allow) {
+  const byRef = (a, b) => a.ref.localeCompare(b.ref);
+  const next = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef) };
+  if (JSON.stringify([next.items, next.allow]) === JSON.stringify([doc.items, doc.allow])) return;
+  if (!allow.length) delete next.allow;
+  await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+  rulesChanged.emit('change', archiveDir);
+}
+
 /**
- * The chapters of a manuscript were numbered anew, and a rule names a chapter by its number: each goes along with its
- * chapter. In one write: `moved` (the ref it had, in small letters → the one it has), `closed`, the chapters agents
- * may not read (`[{ ref, label }]`), and `lift`, a rule that closed all of it only while this was done. A rule of a
- * chapter that is gone stays as it is.
+ * After a move the chapters of a manuscript may have other numbers, and a rule about one goes along with it. `from` and
+ * `to` are the numberings before and after (`manuscripts/chapter-numbers.mjs`), `chapters` those there are now:
+ * `[{ ref, was, isNew, label, closed, shared }]`. `was` is the ref it had, `isNew` one that never had any, `closed` one that
+ * agents may not read, and what was allowed of one that had `shared` its number has to be said again. `lift` is a rule
+ * that closed all of it only while this was done, and `allowed` the one it stood in the place of. The rule of a chapter that is gone is no other one's.
  */
-export async function chaptersNumbered(archiveDir, { moved, closed = [], lift = null }) {
+export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = from, chapters = [], lift = null, allowed = null }) {
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
-    const now = (x) => {
-      const [, id, rest] = /^([^/]+\/[^/#:]+)(.*)$/s.exec(x.ref) || [];
-      const to = id && moved.get(id.toLowerCase());
-      return to ? { ...x, ref: to + rest } : x;
+    const doc = await readPrivacyDoc(archiveDir, { asWritten: true });
+    const isOwn = isOfDraft(msId), own = [...doc.items, ...doc.allow].filter(isOwn);
+    const had = new Map(chapters.filter((c) => c.was).map((c) => [numberOf(c.was), c])), taken = new Set(chapters.map((c) => numberOf(c.ref)));
+    const along = (x) => {
+      const nn = isOwn(x) && from !== to ? numberIn(x, from) : undefined;
+      if (nn === undefined) return x;
+      const now = had.has(nn) ? numberOf(had.get(nn).ref) : nn && !taken.has(nn) ? nn : null; // gone: it keeps its number while nobody else has it
+      return under({ ...x, numbered: { ...numbersOf(x), [to]: now } }, to);
     };
-    const once = (list) => list.filter((x, i) => list.findIndex((y) => y.ref.toLowerCase() === x.ref.toLowerCase()) === i);
-    const added = todayIso();
-    const shut = closed.map(({ ref, label }) => ({ ref, kind: 'chapter', label: label || ref, added }));
-    const names = new Set(shut.map((x) => x.ref.toLowerCase()));
-    const items = once([...doc.items.filter((x) => x.ref !== lift).map(now), ...shut]).sort((a, b) => a.ref.localeCompare(b.ref));
-    const allow = once(doc.allow.map(now)).filter((x) => !names.has(x.ref.toLowerCase()));
-    if (JSON.stringify([items, allow]) === JSON.stringify([doc.items, doc.allow])) return;
-    const next = { ...doc, version: 1, updated: new Date().toISOString(), items, allow };
-    if (!allow.length) delete next.allow;
-    await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
-    rulesChanged.emit('change', archiveDir);
+    const is = (c) => (x) => isOwn(x) && under(x, to).ref === c.ref;
+    const items = doc.items.filter((x) => x.ref !== lift).map(along);
+    const notThen = Object.fromEntries([from, ...own.flatMap((x) => Object.keys(numbersOf(x)))].map((at) => [at, null]));
+    for (const c of chapters) {
+      if (!c.closed || items.some(is(c))) continue;
+      const numbered = { ...(c.isNew ? notThen : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
+      items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), ...(Object.keys(numbered).some((at) => at !== FIRST) ? { numbered } : {}) });
+    }
+    const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
+    const again = allowed && doc.items.some((x) => x.ref === lift) ? [allowed] : []; // not when you said something of it meanwhile
+    await writeRules(archiveDir, doc, items, [...doc.allow.map(along).filter((x) => !shut.some((c) => is(c)(x))), ...again]);
+  });
+}
+
+/** Chapters that keep their number when the draft goes back to the numbering `then`, which did not have them, stay closed there. `numbers` are those they have now. */
+export async function closedThenToo(archiveDir, msId, now, then, numbers) {
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir), isOwn = isOfDraft(msId);
+    const items = doc.items.map((x) => (isOwn(x) && numbers.includes(numberIn(x, now)) ? { ...x, numbered: { ...numbersOf(x), [then]: numberIn(x, now) } } : x));
+    await writeRules(archiveDir, doc, items, doc.allow);
+  });
+}
+
+/**
+ * Before words of an earlier day or version come back: `words` is `[{ was, now, label }]`, the number they had under that
+ * `numbering` and the one they get. Where they were a closed chapter's, or nobody can say whose, the chapter that gets
+ * them is closed too. `numbering` is null when it is not known. Resolves to the refs it closed.
+ */
+export async function closeAsThen(archiveDir, msId, numbering, words) {
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir), its = doc.items.filter(isOfDraft(msId)), now = await numberingNow(archiveDir, msId);
+    if (!now || !its.length || (numbering ? numbering === now.numbering : !its.some((x) => x.numbered))) return [];
+    const notThen = Object.fromEntries(its.flatMap((x) => Object.keys(numbersOf(x))).map((at) => [at, null]));
+    const shut = words
+      .filter(({ was }) => its.some((x) => [was, undefined].includes(numberIn(x, numbering))))
+      .map((w) => ({ ref: `${msId}/${w.now}`, kind: 'chapter', label: w.label || `${msId}/${w.now}`, added: todayIso(), numbered: now.numbering ? { ...notThen, [now.numbering]: w.now } : {} }))
+      .filter((x) => !doc.items.some((y) => y.ref === x.ref));
+    const refs = shut.map((x) => x.ref);
+    await writeRules(archiveDir, doc, [...doc.items, ...shut], doc.allow.filter((x) => !refs.includes(x.ref)));
+    return refs;
   });
 }
 

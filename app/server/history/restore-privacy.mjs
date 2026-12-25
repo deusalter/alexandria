@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
-import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject } from './engine.mjs';
+import { isOfDraft, numberIn, numberingOf } from '../manuscripts/chapter-numbers.mjs';
+import { formatChapterKey } from '../manuscripts/paths.mjs';
+import { closedThenToo, evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject, sha256Buf } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
 const isNote = (rel) => rel.startsWith(NOTES);
@@ -142,6 +144,36 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     if (inPrivate) keep.add(x.path);
   }
   return [...keep].sort();
+}
+
+/**
+ * A draft goes back to a day on which its chapters had other numbers, and so other files. Those of now would stay beside
+ * them and be shown as chapters of your own. This names the ones that go, for the checkpoint has them: a chapter whose words
+ * that day has too, and one you keep from agents that comes back under its own number of then, or that nobody would be shown because
+ * its number is another's. One you keep from agents that is shown stays closed. `thatDay` is the `manuscript.json`
+ * that comes back, `words` the hashes of what that day has of the draft.
+ */
+export async function chaptersLeftOver(base, msId, thatDay, words) {
+  let now, then;
+  try {
+    [now, then] = [await fs.readFile(safeResolve(base, 'manuscripts', msId, 'manuscript.json')), thatDay].map((x) => JSON.parse(x.toString('utf8')));
+  } catch {
+    return []; // nobody can say what its chapters are
+  }
+  const [here, there] = [now, then].map(numberingOf);
+  if (here === there) return [];
+  const chapters = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
+  const taken = new Set(chapters(then).map((c) => formatChapterKey(Number(c.n))));
+  const rules = (await readPrivacyDoc(base)).items.filter(isOfDraft(msId));
+  const go = [], stay = [];
+  for (const c of chapters(now)) {
+    const nn = formatChapterKey(Number(c.n)), its = rules.find((x) => numberIn(x, here) === nn), was = its && numberIn(its, there);
+    if (its && was === null && !taken.has(nn)) stay.push(nn);
+    else if (its && was !== undefined) go.push(c.file);
+    else if (!its && words.has(await fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).then(sha256Buf, () => null))) go.push(c.file);
+  }
+  if (stay.length) await closedThenToo(base, msId, here, there, stay);
+  return go;
 }
 
 export async function keepNotesPrivate(base, paths) {

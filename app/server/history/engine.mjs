@@ -15,11 +15,13 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
-import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { asPutBack, chapterFilesOf, formatChapterKey, isManuscriptId, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
+import { closeAsThen } from '../notes/privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 
@@ -146,7 +148,7 @@ async function manuscriptNow(archiveDir, msId, days, there) {
 }
 
 const namesOf = (ch) => [...formerFilesOf(ch), normalizePosix(ch.file)];
-const chapterInfo = (msId, ch, now, manifests) => ({ msId, chNum: Number(ch.n), file: normalizePosix(ch.file), formerFiles: formerFilesOf(ch), now, manifests });
+const chapterInfo = (msId, ch, now, manifests) => ({ msId, chNum: Number(ch.n), title: ch.title, file: normalizePosix(ch.file), formerFiles: formerFilesOf(ch), now, manifests });
 
 /**
  * The page a path stands for: `{ relPath, chapter, others }`. A chapter keeps its days under every name it had, and a file
@@ -335,7 +337,7 @@ function isCopyOf({ paths, shared, own, theirs }, trashName, sha256) {
   return own.has(sha256) ? true : theirs.has(sha256) ? false : null;
 }
 
-function sha256Buf(buf) {
+export function sha256Buf(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
@@ -2379,6 +2381,21 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
   return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
 }
 
+/** What was closed to agents on that day, or in that version, is closed before its words come back into a chapter that may have another number now. */
+async function closeAsOn(archiveDir, manifests, { chapter }, versionId) {
+  if (!chapter) return;
+  const { msId, chNum, title } = chapter, now = formatChapterKey(chNum), [kind, of, version] = versionId.split(':');
+  let numbering = null, was = now; // of a copy in the trash nobody knows
+  if (kind === 'msver') numbering = numberingOf((await loadVersionFull(archiveDir, of, version)).record);
+  const day = kind === 'snap' && manifests.find((m) => m.id === of);
+  if (day) {
+    const list = await manuscriptOnDay(archiveDir, day, msId), file = path.posix.basename((await chapterPathOnDay(archiveDir, day, chapter)) || '');
+    const its = chaptersOf(list).find((c) => lower(c.file) === lower(file));
+    if (its) [numbering, was] = [numberingOf(list), formatChapterKey(Number(its.n))];
+  }
+  await closeAsThen(archiveDir, msId, numbering, [{ was, now, label: title }]);
+}
+
 /** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
 function inTurnOf(base, relPath, fn) {
   const low = relPath.toLowerCase(), second = relPath.split('/')[1]; // the same file in other letters, on most computers
@@ -2460,6 +2477,7 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
+  await closeAsOn(base, manifests, page, versionId);
   await inTurnOf(base, resolvedPath, async () => {
     // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
     const now = await safeReadBuf(targetAbs);
