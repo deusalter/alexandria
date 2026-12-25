@@ -164,7 +164,7 @@ export function setting(o = {}) {
   // sel: the selection the signs show for. live: whether a caret counts. It does once you put it somewhere yourself; where
   // the app has put it (a chapter you have just opened) the page reads as prose. Chosen words always count.
   const draw = (view, sel, live) => {
-    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), touch = o.still ? () => false : (a, b) => sel.ranges.some((r) => (live || !r.empty) && r.from <= b && r.to >= a);
+    const st = view.state, deco = [], held = [], atoms = new RangeSetBuilder(), over = (all) => o.still ? () => false : (a, b) => sel.ranges.some((r) => (all || !r.empty) && r.from <= b && r.to >= a), touch = over(true), placed = over(live);   // placed: what only a caret you put there opens
     const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = directions(st, lines(st, from, to, sel.main.empty ? sel.main.head : -1)), others = st.facet(signs).flatMap((f) => f(st));
     let hang = [];                                   // how far in the last item stands: its class, and the room for its number
     let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
@@ -181,7 +181,7 @@ export function setting(o = {}) {
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && !pic.caption && touch(line.from, line.to)) cls.push('uncaptioned');
       if (kind === 'props') {
-        if (!fold || line.from > fold.end) { const s = section(st, indexAt(st, line.from)), end = propsEnd(st, s), open = touch(s.body, end); fold = { body: s.body, end, open, says: open ? '' : summaryOf(st.sliceDoc(s.body, end)) }; }
+        if (!fold || line.from > fold.end) { const s = section(st, indexAt(st, line.from)), end = propsEnd(st, s), open = placed(s.body, end); fold = { body: s.body, end, open, says: open ? '' : summaryOf(st.sliceDoc(s.body, end)) }; }
         if (!fold.open) { if (line.from === fold.body && fold.says) { cls.push('ed-fold'); deco.push(Decoration.replace({ widget: new Sign('ed-says', fold.says) }).range(line.from, line.to)); } else { cls.push('ed-hidden'); attributes['aria-hidden'] = 'true'; } }
       }
       let remark = null;                             // a callout, and whether this is its first line
@@ -192,10 +192,10 @@ export function setting(o = {}) {
       if (pic) { deco.push(Decoration.replace({ widget: new Picture(pic.name, o.picture) }).range(line.from, line.from + pic.a), HIDE.range(line.from + pic.b, line.to)); atoms.add(line.from, line.from + pic.a, WHOLE); start = line.from + pic.b; }
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0;
       const called = remark && line.number === remark.head ? CALL.exec(line.text)[0].length : 0, off = x.e?.len || pic?.a || (called ? called - lead : 0);
-      if (called > lead) deco.push((touch(remark.from, remark.to) ? SIGN : HIDE).range(line.from + lead, line.from + called));
+      if (called > lead) deco.push((placed(remark.from, remark.to) ? SIGN : HIDE).range(line.from + lead, line.from + called));
       if (li) {                                        // its sign stands before it; a dash shows as the dot it prints as, until the caret comes
         const a = line.from + li.search(/\S/); if (a > line.from) deco.push(IN.range(line.from, a)); deco.push(BEFORE.range(a, line.from + lead)); if (!/\d/.test(li)) deco.push((touch(line.from, line.to) ? SIGN : DOT).range(a, a + 1));
-      } else if (lead) deco.push((touch(line.from, line.to) || (called && touch(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
+      } else if (lead) deco.push((touch(line.from, line.to) || (called && placed(remark.from, remark.to)) ? SIGN : HIDE).range(line.from, line.from + lead));
       const parts = pieces(line.text.slice(lead + off, pic ? pic.b : undefined), line.from + lead + off), raised = [...parts.filter((p) => p.kind === 'note' || p.kind === 'ref'), ...others.filter((s) => s.from >= line.from + lead + off && s.to <= line.to)];
       if (raised.length) for (const [a, b] of holds(line.text, lead + off, raised.sort((p, q) => p.from - q.from).map((s) => ({ from: s.from - line.from, to: s.to - line.from, own: s.own })))) held.push(KEEP.range(line.from + a, line.from + b));
       for (const p of parts) {
@@ -205,7 +205,7 @@ export function setting(o = {}) {
         else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
         else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else if (p.kind === 'link') {
-          const on = touch(p.from, p.to), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
+          const on = placed(p.from, p.to), sign = on ? SIGN : HIDE, a = p.from + p.a, b = p.to - p.b;
           deco.push(Decoration.mark({ class: 'ed-link wl', attributes: { 'data-link': p.target } }).range(a, b), sign.range(p.from, a), sign.range(b, p.to));
           const at = !on && st.sliceDoc(p.from, p.from + 2) === '[[' && st.sliceDoc(a, b).indexOf('#'); if (at > 0) deco.push(Decoration.replace({ widget: new Sign('ed-at', ' › ') }).range(a + at, a + at + (st.sliceDoc(a + at + 1, a + at + 2) === '^' ? 2 : 1)));
         }
