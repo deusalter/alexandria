@@ -39,7 +39,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book h3.blk-h { font-size: var(--t-4); } .book .blk-h.capitals { font-size: calc(var(--t-5) * .8); } .book h3.blk-h.capitals { font-size: calc(var(--t-4) * .84); } :is(.pp-t, .read-name).capitals { font-size: .9em; }
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
-.book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; }
+.book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; } .book p.blk + .stanza { margin-top: var(--line); }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }

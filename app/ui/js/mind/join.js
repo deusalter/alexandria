@@ -70,18 +70,21 @@ function pageOf(n) {
   }
   const found = own && start >= 0 && end > start;
   const name = (work && called(work)) || n.title || '';
+  // A passage, also when only its chapter is named: you come to look at it, and the place where you are reading stays yours.
+  const mine = chapter && chapter.manuscriptId;
+  const to = mine || !blocks.length ? (at < 0 ? textId : n.ref) : blocks[Math.max(at, 0)].id;
   return {
     name,
     chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
     cloth: work && work.spineColor,
-    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    href: chapter ? hrefFor(to) || '#reader/' + textId : null,
     text: found ? own : n.quote,
     start: found ? start : 0,
     end: found ? end : n.quote.length,
     blocks: found ? blocks : [],
     at,
-    yours: !!(n.yours || (chapter && chapter.manuscriptId)),
-    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
+    yours: !!(n.yours || mine),
+    draws: mine ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
