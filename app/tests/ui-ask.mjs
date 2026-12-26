@@ -650,6 +650,27 @@ try {
     await slip.waitFor({ state: 'detached' });
   });
 
+  await runner.check('an answer that broke off says so in the margin after a reload, with the words that had come', async () => {
+    const id = asked.at(-1).threadId, was = kept(id), file = path.join(srv.archiveDir, 'summons', id + '.json'), gloss = page.locator('.margin.left .gloss');
+    const turn = more => ({ ...was.turns.at(-1), ...more });
+    for (const [turns, words, who] of [
+      [[was.turns[0], turn({ id: 'turn-2', text: 'The lamp was out before', status: 'stopped' })], 'The lamp was out before', 'stopped'],
+      [[was.turns[0], turn({ id: 'turn-2', text: '', status: 'failed', error: 'No.' })], '', 'no answer'],
+      [[...was.turns.slice(0, 2), { ...was.turns[0], id: 'turn-3', text: 'And then?' }, turn({ id: 'turn-4', text: 'Then the boat', status: 'failed', error: 'No.' })], 'Then the boat', 'broke off'],
+    ]) {
+      fs.writeFileSync(file, JSON.stringify({ ...was, turns, response: turns.length > 2 ? [was.turns[1].text] : [], followups: [] }));
+      await page.waitForTimeout(50);
+      await page.reload();
+      await gloss.locator('.who', { hasText: who }).waitFor();
+      must((await gloss.locator('.gx').innerText()).trim() === words, `the words: ${await gloss.innerText()}`);
+      must((await gloss.locator('.mk-asked').innerText()) === turns.at(-2).text, 'what was asked');
+    }
+    fs.writeFileSync(file, JSON.stringify(was));
+    await page.reload();
+    await gloss.first().waitFor();
+    must(!/broke off|stopped|no answer/.test(await gloss.locator('.who').innerText()), 'a whole answer is said to have broken off');
+  });
+
   await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
     await card();
     const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
