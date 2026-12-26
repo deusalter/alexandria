@@ -1,0 +1,46 @@
+#!/usr/bin/env node
+// The name of a part in an exported book: its number stands over it, unless the name says its number itself.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { buildBook, closePdfWorkers } from '../server/export/pdf.mjs';
+import { exportManuscriptEpub } from '../server/export/epub.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try { await fn(); console.log(`PASS ${name}`); } catch (err) { failed += 1; console.log(`FAIL ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`); }
+}
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-part-names-'));
+await ensureArchiveLayout(dir);
+const { manuscript: novel } = await createManuscript(dir, { title: 'The Long Watch', kind: 'novel' });
+const parts = [{ n: 1, title: 'Part I: Autumn' }, { n: 2, title: 'Winter' }, { n: 3, title: 'PART THREE' }, { n: 4, title: '' }, { n: 5, title: 'Partings' }];
+for (const { n } of parts) await saveManuscriptChapter(dir, novel.id, n, { title: 'Name ' + n, text: 'The watch was long.' });
+const at = safeResolve(dir, 'manuscripts', novel.id, 'manuscript.json'), meta = JSON.parse(await fs.readFile(at, 'utf8'));
+await atomicWriteJson(at, { ...meta, parts, chapters: meta.chapters.map((c) => ({ ...c, part: c.n })) });
+
+const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const said = (html, re) => [...html.matchAll(re)].map((m) => words(m[1]));
+
+const book = (await exportManuscriptEpub(dir, novel.id)).buffer;
+await check('in an EPUB, on the page of the part and in the contents', async () => {
+  const files = new AdmZip(book).getEntries(), read = (re) => files.filter((e) => re.test(e.entryName)).map((e) => e.getData().toString('utf8'));
+  const pages = files.filter((e) => /part-\d+\.xhtml$/.test(e.entryName)).sort((a, b) => (a.entryName < b.entryName ? -1 : 1)).map((e) => e.getData().toString('utf8'));
+  assert.deepEqual(pages.map((p) => words(/<section class="part-page"[\s\S]*<\/section>/.exec(p)[0])), ['Part I: Autumn', 'Part 2 Winter', 'PART THREE', 'Part 4', 'Part 5 Partings']);
+  const named = ['Part I: Autumn', 'Part 2: Winter', 'PART THREE', 'Part 4', 'Part 5: Partings'];
+  assert.deepEqual(pages.map((p) => words(/<title>([\s\S]*?)<\/title>/.exec(p)[1])), named);
+  assert.deepEqual(said(read(/nav\.xhtml$/)[0], /<a href="[^"]*part-\d+\.xhtml">([\s\S]*?)<\/a>/g).slice(0, 5), named);
+});
+await check('in a PDF, on the page of the part and on the page of contents', async () => {   // the small letters are drawn as small capitals
+  const { html } = await buildBook(dir, novel.id, {});
+  assert.deepEqual(said(html, /<div class="part-opener">([\s\S]*?)<\/div>/g), ['Part I: Autumn', 'Part ii Winter', 'PART THREE', 'Part IV', 'Part v Partings']);
+  assert.deepEqual(said(html, /<div class="toc-line toc-part"[^>]*>([\s\S]*?)<\/div>/g), ['Part I: Autumn', 'Part ii Winter', 'PART THREE', 'Part IV', 'Part v Partings']);
+});
+await closePdfWorkers();
+await fs.rm(dir, { recursive: true, force: true });
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);
