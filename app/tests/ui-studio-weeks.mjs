@@ -88,8 +88,12 @@ const checks = [
     await p.click(PANEL + ' button[aria-pressed]:text-is("Changes")'); equal((await rows()).map((x) => x[0]), ['Before.', '•a gull', '•a tern', '•its young', '1.First.', '2.Second.', 'After.'], 'as it was');
   }),
   () => check('in a chapter beside the page the marks of a footnote and of a note to yourself say what stands there', async () => {
-    const { p } = await open([['One', 'A gull[^1] cried.<!-- was it a tern? -->\n\n[^1]: Seen from the bar.\n'], ['Two', 'Two here.']], '02'); await put(p, 'Two here'); await p.keyboard.press('Alt+b'); await p.locator('.beside-kinds button', { hasText: 'Chapters' }).click(); await p.keyboard.press('Enter');
+    const { p } = await open([['One', 'A gull[^1] cried.<!-- was it a tern? -->\n\n[^1]: Seen *from* the bar.\n'], ['Two', 'Two here.']], '02'); await put(p, 'Two here'); await p.keyboard.press('Alt+b'); await p.locator('.beside-kinds button', { hasText: 'Chapters' }).click(); await p.keyboard.press('Enter');
     for (const [mark, want] of [['.ed-ref', 'Seen from the bar.'], ['.ed-mark', 'was it a tern?']]) { await p.hover('.second ' + mark); await until(() => p.getAttribute('.second ' + mark, 'title'), (x) => x === want, want); }
+    await p.evaluate(() => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('the bar.'); v.dispatch({ changes: { from: at, to: at + 7, insert: 'the mole' } }); }); await p.hover('.beside-head'); await p.hover('.second .ed-ref'); await until(() => p.getAttribute('.second .ed-ref', 'title'), (x) => x === 'Seen from the mole.', 'as it is now');
+  }),
+  () => check('a chapter called "1. Arrival" keeps its whole name over an older version', async () => {
+    const { p } = await open([['1. Arrival', 'A gull.']]); await p.keyboard.press('Alt+v'); await p.fill(PANEL + ' .pp-find', 'first'); await p.keyboard.press('Enter'); await p.waitForSelector(PANEL + ' .vs-when'); await p.keyboard.press('Escape'); await closed(p); await put(p, 'A gull.'); await p.keyboard.type(' More.'); await p.keyboard.press('Alt+v'); await p.waitForSelector('.then-in ins'); equal(await p.textContent('.then-in .ed-opening'), '1. Arrival');
   }),
   () => check('Contents: a chapter called 1986 is found by it, and one without a name by the words it is shown by', async () => {
     const { p } = await open([['One', 'A gull.'], ['1986', 'It rained.'], ['', 'Lanterns were lit.'], ['Four', 'Fog.']]); await contents(p); for (const [q, want] of [['1986', '1986'], ['lant', 'Lanterns were lit.'], ['4', 'Four']]) { await p.keyboard.type(q); await until(() => chosen(p), (x) => x.startsWith(want), want); await p.waitForTimeout(1100); }
