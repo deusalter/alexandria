@@ -28,7 +28,7 @@ import { placeOf } from '../../ui/team/near.js';
 import { closed, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { against, asItWas, besideWords, changeIn, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
-import { couldBe, everyNote, foldersOf, inFolders, markBeyond, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
+import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 60_000, codex: 60_000, antigravity: 12_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -149,7 +149,7 @@ async function begin(archiveDir, ms, id) {
   })(); await ready;
 }
 async function run(archiveDir, ms, id, controller, begun) {
-  let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; }); begun();
+  let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; delete x.moved; }); begun();
   const { agent, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await read(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
   const all = (old = [], now) => [...new Set([...old, ...now])];
   await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [] }; });       // what it may read, so that one knows later whether that is still so
@@ -208,6 +208,7 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
+    const since = (ref) => (ref.startsWith('note:') ? 'note:' + (r.moved || []).reduce((p, [from, to]) => renamed(p, from, to), ref.slice(5)) : ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const c of [...got.changes, ...got.gone]) c.ref = since(c.ref); delete r.moved; }       // it read them under the names they had
     const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
     for (const c of got.changes) {
       const e = { id: next(r.changes, 'c'), ref: c.ref, where: c.ref, why: c.why, ...(c.story && { story: c.story }), ...(c.proposed && { proposed: true }), asked: { words: c.words, instead: c.instead } }; r.changes.push(e);
@@ -274,6 +275,22 @@ export const takeAsked = (archiveDir, ms, id, only = null) => turn(archiveDir, m
 /** Left as it is, where it waits: your words stand. */
 export async function leaveAsked(archiveDir, ms, id, only) { await locked(archiveDir, ms, async () => { const r = await shown(archiveDir, ms, await read(archiveDir, ms, id)), l = [...r.changes, ...r.pages, ...r.gone].filter((e) => only.includes(e.id) && e.state === 'waiting'); for (const e of l) { e.state = 'left'; delete e.along; } const told = Object.fromEntries(l.filter((c) => c.suggestion).map((c) => [c.suggestion, 'left'])); if (Object.keys(told).length) await settleSuggestions(archiveDir, ms, told); await keep(archiveDir, ms, r); }); return getAsked(archiveDir, ms, id); }
 
+// ---- a note or a folder of notes with another name ----
+const stem = (path) => path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+/** You have given it one: the work on it goes along, so that it stands there and can be taken back, and a page that is private by its new place is no longer sent on. */
+export async function renamedInAsked(archiveDir, from, to) {
+  const now = (path) => renamed(path, from, to), ref = (x) => (x.startsWith('note:') ? 'note:' + now(x.slice(5)) : x);
+  for (const m of await fs.readdir(safeResolve(archiveDir, 'manuscripts'), { withFileTypes: true }).catch(() => [])) if (m.isDirectory()) try {
+    const ms = m.name; await folderRenamed(archiveDir, ms, from, to); const ids = (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => f.replace(/\.json$/, '')).filter((id) => ID.test(id));
+    if (ids.length) await locked(archiveDir, ms, async () => { for (const id of ids) {
+      const r = await read(archiveDir, ms, id).catch(() => null), old = JSON.stringify(r); if (!r) continue; if (r.about?.path) r.about.path = now(r.about.path);
+      for (const e of [...r.changes, ...r.pages, ...r.gone.filter((g) => g.state !== 'made')]) if (e.path) { const was = e.path; e.path = now(was); if (e.ref) e.ref = ref(e.ref); for (const k of ['where', 'title']) if (e[k] === stem(was)) e[k] = stem(e.path); }
+      if (r.within) { r.within.notes = (r.within.notes || []).map(now); for (const k of ['closed', 'read']) if (r.within[k]) r.within[k] = r.within[k].map(ref); } if (r.state === 'running') r.moved = [...(r.moved || []), [from, to]];
+      if (JSON.stringify(r) !== old) await keep(archiveDir, ms, r);
+    } });
+  } catch { /* the others go along all the same */ }
+}
+
 // ---- what is seen of it ----
 /** The record as things stand: what you took or left in the Studio, and what was being done when the light went out. */
 async function shown(archiveDir, ms, r, known = {}) {
@@ -287,8 +304,9 @@ export async function getAsked(archiveDir, ms, id) { await novelOf(archiveDir, m
 /** The same with where it runs through the draft, where in it each change is (f, from 0 to 1), and how each page begins: for drawing it. */
 export async function drawn(archiveDir, ms, list) {
   const cast = await castFor(archiveDir, ms).catch(() => ({ lines: [], chapters: [] })), f = placesIn(cast);
+  let texts; const all = () => (texts ||= getDraft(archiveDir, ms).then((d) => new Map(d.manuscript.chapters.map((c) => [c.n, plain(d.texts[formatChapterKey(c.n)]?.text || '')])), () => null)), line = async (name) => (name ? cast.lines.find((l) => l.name === name) || lineOf(cast, name, await all()) : null);
   const begins = async (p) => { const text = p.text || (p.state === 'made' && (await getNote(archiveDir, p.path).catch(() => null))?.content) || ''; return { ...p, text: undefined, begins: plain(text).replace(/^---\n[\s\S]*?\n---\s*/, '').slice(0, 700) }; };
-  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, r.name && cast.lines.find((l) => l.name === r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
+  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, await line(r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
 }
 export async function listAsked(archiveDir, ms) {
   await novelOf(archiveDir, ms); const known = {}, out = []; for (const f of (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).filter((x) => /^a-\d{4,}\.json$/.test(x)).sort().reverse()) { const r = await read(archiveDir, ms, f.slice(0, -5)).catch(() => null); if (r) out.push(await shown(archiveDir, ms, r, known)); } return out;
