@@ -301,4 +301,17 @@ function away(all, done) {
   hand.postMessage(all); return () => hand.terminate();
 }
 
-export const Wash = { paint, picture, away, ready, soon };
+/** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
+export function glaze(canvas, picture, night) {
+  canvas.width = picture.width; canvas.height = picture.height;
+  const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(picture, 0, 0);
+  const img = pen.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = night ? Math.max(d[i], d[i + 1], d[i + 2]) : 255 - Math.min(d[i], d[i + 1], d[i + 2]);
+    if (a) for (let k = 0; k < 3; k++) d[i + k] = night ? d[i + k] * 255 / a : 255 - (255 - d[i + k]) * 255 / a;
+    d[i + 3] = a;
+  }
+  pen.putImageData(img, 0, 0);
+}
+
+export const Wash = { paint, picture, away };

@@ -744,7 +744,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
   if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
-  if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
+  // Where the printed letter stands in an element of its own, hidden under the drawn one, that one takes its place.
+  const again = rest[0].toLowerCase() === said.at(-1).toLowerCase();
+  if (again && !(named && image && firstPiece(next) === said && !next.children.some((c) => c.type === 'text' && c.data.trim() === said))) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
   for (let first = next; first?.children?.length; first = first.children[0]) {
     const c = first.children[0];
@@ -752,8 +754,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  if (again) (function cut(n) { for (const c of n.children || []) if (c.type === 'text' ? c.data.trim() : cut(c)) { if (c.type === 'text') c.data = c.data.trimStart().slice(1); return true; } return false; })(next);
   // "A" and "LARGE" are two words, "A" and "LICE" are one.
-  if (twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
+  if (again ? /^\s/.test(extractPlainTextSimple(next)) : twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -1497,6 +1500,16 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
 }
 
 // ---------- Table Extractor ----------
+
+const cellsOf = (row) => (row.children || []).filter((c) => /^t[dh]$/.test(tagName(c)));
+const isSpeaker = (cell) => getEpubType(cell).some((t) => /(?:^|:)persona$/.test(t));
+/** The rows of a table that is a play, where most of what is said has a speaker beside it; null when it is another. */
+function rowsOfPlay(table) {
+  const rows = [];
+  (function read(n) { for (const ch of n.children || []) if (tagName(ch) === 'tr') rows.push(ch); else if (/^t(?:head|body|foot)$/.test(tagName(ch))) read(ch); })(table);
+  const two = rows.filter((row) => cellsOf(row).filter((c) => extractPlainTextSimple(c).trim()).length > 1);
+  return two.length && two.filter((row) => cellsOf(row).some(isSpeaker)).length * 2 > two.length ? rows : null;
+}
 
 function extractTableBlock(tableNode, opts) {
   const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
@@ -3323,6 +3336,44 @@ export function extractHtmlDocument(html, {
     }
   }
 
+  // A play that is set as a table, who speaks beside what is said: each speech is a paragraph, or lines of verse, of its own,
+  // and begins with the name.
+  function emitPlay(rows, curDir, curLang) {
+    const alone = (name, row, dir, lang) => pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, dir, lang);
+    for (const row of rows) {
+      const id = getAttr(row, 'id').trim(); if (id) pendingIds.add(id);
+      let name = null;
+      for (const cell of cellsOf(row)) {
+        if (isSpeaker(cell)) {
+          const fnHrefs = [], rich = extractRichInline(cell, { skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage });
+          for (const known of collectAnchorIds(cell)) pendingIds.add(known);
+          if (rich.text && name) alone(name, row, curDir, curLang);   // two who speak at once
+          if (rich.text) name = { text: rich.text, fnHrefs };
+          continue;
+        }
+        const from = items.length, dir = getNodeDirection(cell, mergedCss, curDir), lang = getLang(cell) || curLang;
+        if (isVerseElement(cell)) emitVerseContainer(cell, dir, lang);
+        else if (hasBlockDescendant(cell, footnoteNodeSet)) walkContainerChildren(cell, dir, lang);
+        else emitParagraphOrLeaf(cell, dir, lang);
+        const said = items[from];
+        if (!name || !said) continue;
+        if (said.kind === 'p' || said.kind === 'verse') {
+          const front = `${name.text}\u2003`, on = front.length;
+          said.text = front + said.text;
+          if (said.lines) said.lines = said.lines.map((l, i) => (i ? l : { ...l, text: front + l.text }));
+          for (const k of ['em', 'strong', 'sc', 'ruby']) if (said[k]) said[k] = said[k].map(([s, e, ...more]) => [s + on, e + on, ...more]);
+          said.sc = [[0, name.text.length], ...(said.sc || [])];
+          said.fnHrefs = [...name.fnHrefs, ...(said.fnHrefs || []).map((ref) => ({ ...ref, at: ref.at + on, markerStart: ref.markerStart + on, markerEnd: ref.markerEnd + on }))];
+          delete said.dropcap;
+        } else {   // a letter that is read out, a quotation: the name stands over it
+          const all = items.splice(from); alone(name, row, curDir, curLang); items.push(...all);
+        }
+        name = null;
+      }
+      if (name) alone(name, row, curDir, curLang);
+    }
+  }
+
   function walkContainerChildren(container, curDir, curLang) {
     if (!container || !container.children) return;
     let inlineBuf = [];
@@ -3491,6 +3542,14 @@ export function extractHtmlDocument(html, {
     }
 
     if (tryEmitFigureOrImage(node, nextDir, nextLang)) {
+      return;
+    }
+
+    const play = tag === 'table' && rowsOfPlay(node);
+    if (play) {
+      const caption = (node.children || []).find((c) => tagName(c) === 'caption');
+      if (caption) emitParagraphOrLeaf(caption, nextDir, nextLang);
+      emitPlay(play, nextDir, nextLang);
       return;
     }
 
