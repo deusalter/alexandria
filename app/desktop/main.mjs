@@ -1050,6 +1050,14 @@ function applyAndRefreshSpellcheck() {
 let spellingMenu = null;
 /** The menu under the right mouse button, where the page draws it (ui/js/right-menu.js). page: the page that said so. */
 const rightMenu = { page: null, id: 0, items: [] };
+
+/** The folder where a crash is written down. */
+async function revealLogs() {
+  const logsDir = path.join(getUserDataDir(), 'logs');
+  await fs.mkdir(logsDir, { recursive: true }).catch(() => {});
+  await shell.openPath(logsDir);
+}
+
 function rebuildMenu() {
   if (smokeTest) return;
   const template = buildApplicationMenuTemplate({
@@ -1111,11 +1119,7 @@ function rebuildMenu() {
           void shell.openPath(started.archiveDir);
         }
       },
-      revealLogsFolder: async () => {
-        const logsDir = path.join(getUserDataDir(), 'logs');
-        await fs.mkdir(logsDir, { recursive: true }).catch(() => {});
-        void shell.openPath(logsDir);
-      },
+      revealLogsFolder: () => void revealLogs(),
       toggleSpellcheck: async () => {
         if (!desktopConfig) return;
         desktopConfig = {
@@ -1396,6 +1400,12 @@ function registerIpcHandlers() {
   ipcMain.handle('desktop:reveal-archive', async (event) => {
     if (!isMainSender(event) || !started?.archiveDir) return { ok: false };
     await shell.openPath(started.archiveDir);
+    return { ok: true };
+  });
+
+  ipcMain.handle('desktop:reveal-logs', async (event) => {
+    if (!isMainSender(event)) return { ok: false };
+    await revealLogs();
     return { ok: true };
   });
 
