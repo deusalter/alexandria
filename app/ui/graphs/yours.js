@@ -483,6 +483,7 @@ export function yours(archive) {
       pressed: (i, x, y) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y),
       opened: i => inner.opened(i >= 0 ? wholeOfBook[i] : -1),
       went: inner.went,
+      home: inner.home,
     };
   }
 }

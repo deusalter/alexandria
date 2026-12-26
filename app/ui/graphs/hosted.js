@@ -186,11 +186,14 @@ export function hosted(g) {
   };
   // The card is open while something is chosen, however it was chosen and wherever the view goes then.
   const freed = () => g.freed && (chosen >= 0 || chosenLink >= 0) && g.freed(free());
+  const home = () => {
+    away = false;
+    say({ type: 'graph.whole' });
+  };
   const whole = () => {
     g.whole();
     freed();
-    away = false;
-    say({ type: 'graph.whole' });
+    home();
   };
   const went = () => (away = true);
   const move = (dx, dy) => (went(), g.move(dx, dy)),
@@ -229,8 +232,10 @@ export function hosted(g) {
       g.giveBack(before.view);
       away = before.away;
     }
+    const returned = back && before && !away;
     before = null;
     if (had && !quiet) say({ type: 'graph.select', node: null });
+    if (returned) home();
     return had;
   }
   /* An agent may have given a thing any colour, the one it lies on too, and made it as small as it liked. On what it composed
@@ -333,6 +338,8 @@ export function hosted(g) {
     opened: open,
     /** A press that chooses nothing took you somewhere. */
     went,
+    /** Another one took you back to where you see all of it. */
+    home,
     free,
     /** With every picture: the ring goes where the thing goes. */
     ring,
