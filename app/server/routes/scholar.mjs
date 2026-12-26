@@ -39,6 +39,7 @@ import {
   createResearchNote,
   deleteProject,
   deleteResearchNote,
+  moveResearchQuestion,
   getProject,
   getResearchNote,
   listProjects,
@@ -918,6 +919,16 @@ export const routes = [
     async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await deleteResearchNote(archiveDir, params.projectId, params.noteId);
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/notes/:noteId/move',
+    paramLabels: { projectId: 'project id', noteId: 'note id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await moveResearchQuestion(archiveDir, params.projectId, params.noteId, String(body?.projectId || '')));
     },
   },
 
