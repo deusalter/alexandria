@@ -11,7 +11,7 @@ import { filterOutboundItems, listOutbound } from '../memory/privacy.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
 import { getNote, listTrash } from '../notes/store.mjs';
-import { closed, HELD, struck } from '../../ui/desk/withheld.js';
+import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
 import { keyOf } from './reading.mjs';
@@ -28,10 +28,12 @@ export function wordsOf(text) {
   const words = [], short = new Set(); let n = 0; const end = () => { if (n === 1 || n === 2) short.add(words.slice(-n).join(' ')); n = 0; };
   for (const m of folded(text).matchAll(WORD)) if (m[1]) { words.push(m[1]); n++; } else end(); end(); return { words, short };
 }
+/** A note to yourself, or a footnote, without its marks. */
+export const unmarked = (s) => s.replace(/^(?:<!--|%%+)|(?:-->|%%+)$|^\[\^[^\]\s]+\]:/g, '');
 /** A text with notes to yourself or footnotes in its pieces, each { words, short }, and one of those with its mark. */
 function piecesOf(text) {
-  const out = []; let at = 0; if (text.search(HELD) < 0) return out; const add = (s, held) => { const w = wordsOf(s); if (w.words.length) out.push({ ...w, ...(held && { mark: crypto.createHash('sha256').update(w.words.join(' ')).digest('hex').slice(0, 12) }) }); };
-  for (const m of text.matchAll(HELD)) { add(text.slice(at, m.index)); add(m[0].replace(/^<!--|-->$|^\[\^[^\]\s]+\]:/g, ''), true); at = m.index + m[0].length; } add(text.slice(at)); return out;
+  const out = [], marked = placesOf(text, HELD); let at = 0; if (!marked.length) return out; const add = (s, held) => { const w = wordsOf(s); if (w.words.length) out.push({ ...w, ...(held && { mark: crypto.createHash('sha256').update(w.words.join(' ')).digest('hex').slice(0, 12) }) }); };
+  for (const [from, to] of marked) { add(text.slice(at, from)); add(unmarked(text.slice(from, to)), true); at = to; } add(text.slice(at)); return out;
 }
 /** Whether one of the sentences of a reason stands in what you ask. */
 export const saysToo = (ask, why) => { const said = ` ${wordsOf(ask).words.join(' ')} `; return why.split(/(?<=[.!?…。！？])\s*/).map((s) => wordsOf(s).words.join(' ')).some((s) => s && said.includes(` ${s} `)); };
