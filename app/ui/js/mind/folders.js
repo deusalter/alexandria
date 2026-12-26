@@ -600,7 +600,7 @@ function tabled(s) {
   for (let i = 0; i < lines.length; i++) {
     // Rows that were found far down in a table: its head and the line under it are not here, and the first of them may be cut.
     const row = k => !!lines[k] && (/^[ \t]*\|.*\|/.test(lines[k]) || (!k && /\|[ \t]*$/.test(lines[0]) && /^[ \t]*\|/.test(lines[1])) || (k > 0 && k === lines.length - 1 && /^[ \t]*\|/.test(lines[k]) && row(k - 1)));
-    if (row(i) && !rule(lines[i]) && !rule(lines[i + 1])) { const rows = [lines[i]]; while (row(i + 1)) rows.push(lines[++i]); out.push(cells(rows.join('|'))); continue; }
+    if (row(i) && !rule(lines[i]) && !rule(lines[i + 1])) { const rows = [lines[i]]; while (row(i + 1)) rows.push(lines[++i]); out.push(rows.length > 1 ? cells(rows.join('|')) : rows[0]); continue; }
     const cut = !i && rule(lines[0]); // its head is above what was found
     if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
     const rows = cut ? [] : [lines[i++]];
