@@ -75,7 +75,7 @@ const why = b => (b.state === 'missing' ? 'Its file is not in the Calibre librar
 export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) {
   const close = () => { const from = behind(); if (from && /^#library(\/|$)/.test(from.hash) && from.hash !== HERE) back(); else go('#library', { replace: true }); };
   app.onKey(['Escape'], close);
-  if (!S?.books) return where(page, close);
+  if (!S?.books || S.busy) return where(page, close); // not before the first of them have their colours: the shelf is drawn once, and what you press meanwhile is not lost
 
   const by = ORDERS.author[1], last = key => (a, b) => !a[key] - !b[key];
   const orders = Object.fromEntries([
