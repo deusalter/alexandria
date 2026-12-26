@@ -386,6 +386,8 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
+  /* A field that has a line of its own colour elsewhere. Where you write a whole page, the caret is enough. */
+  :root:root:root:root:root :is(input, textarea, [contenteditable]):not(.cm-content, .md-edit, .db-write):focus-visible { outline: 2px solid Highlight !important; outline-offset: 2px !important; }
   .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before { background: Highlight !important; forced-color-adjust: none; }
   .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
