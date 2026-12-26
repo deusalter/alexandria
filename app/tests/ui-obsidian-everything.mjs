@@ -132,6 +132,9 @@ try {
     const p = await open('Marks/Files.md'), still = p.locator('.cv-still'); await p.waitForSelector('.cv-still .cv-node:has-text("They come twice a day")', { state: 'attached' }); await p.waitForSelector('.cv-stage[style*="scale("]', { state: 'attached' }); is(await still.locator('.cv-node').count(), 5, 'cards'); is(await still.locator('.cv-edge').count(), 2, 'lines');
     const out = await still.evaluate((s) => { const a = s.getBoundingClientRect(); return [...s.querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return b.left < a.left || b.right > a.right || b.top < a.top || b.bottom > a.bottom; }).length; }); is(out, 0, 'cards outside'); is(await still.evaluate((s) => s.inert), true, 'only shown'); must(await still.locator('[data-color="1"]').first().evaluate((x) => getComputedStyle(x).getPropertyValue('--cv').trim()), 'its colours');
     await p.close();
+    fs.writeFileSync(file('Lost.canvas'), JSON.stringify({ nodes: [{ id: 'a', type: 'file', file: 'files/gone.png', x: 0, y: 0, width: 300, height: 200 }], edges: [] })); fs.writeFileSync(file('Marks/Lost.md'), '![[Lost.canvas]]\n');
+    const q = await open('Marks/Lost.md', '.cv-still .cv-node:has-text("gone")'); await q.close(); // a picture that is not there leaves its name
+    fs.rmSync(file('Marks/Lost.md')); fs.rmSync(file('Lost.canvas'));
   });
 
   await check('a base shows its views, each with its own order, and its text is at hand', async () => {
