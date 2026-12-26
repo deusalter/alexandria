@@ -149,13 +149,15 @@ try {
     fs.writeFileSync(path.join(tpl, 'day', 'Morning.md'), 'Weather: {{cursor}}\nRead:\n');
     await at('');
     await name('Morning').click();
-    const box = page.locator('.db-write');
-    await page.waitForFunction(() => document.querySelector('.db-write').value === 'Weather: \nRead:\n');
+    // It is a page at once, as every other day is, and the caret stands where the template says.
+    const filled = () => page.waitForFunction(() => { const e = document.activeElement; return e?.matches('.today .sheet .md-edit') && e.value === 'Weather: \nRead:' && e.selectionStart === 9; });
+    await filled();
     must(!list(days).length, 'a day was written before you wrote: ' + list(days));
     await page.keyboard.press('Control+z');
-    must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
+    await page.waitForFunction(() => document.activeElement?.matches('.db-write') && !document.activeElement.value);
+    must(!list(days).length, 'a day was written though you took it back: ' + list(days));
     await name('Morning').click();
-    await page.waitForFunction(() => document.querySelector('.db-write').value === 'Weather: \nRead:\n');
+    await filled();
     await page.keyboard.type('fog');
     await until(() => list(days).length === 1 && read(days, list(days)[0]).includes('Weather: fog\nRead:'), 'the day was not kept');
   });

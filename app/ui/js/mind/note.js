@@ -10,13 +10,14 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
+import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
@@ -164,6 +165,7 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    blanks: true,
     up: () => title.focus(),
     down: () => names.first(),
   };
@@ -191,21 +193,7 @@ export async function note(P, at) {
       clearTimeout(timer);
       timer = setTimeout(save, patience(pace));
     },
-    complete: async q => {
-      // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
-      const last = q.trim() ? [] : (await lastNotes().catch(() => [])).filter(x => x.path !== P.path);
-      const l = last.length ? { notes: last } : await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
-      const all = (l.notes || []).filter(x => isNote(x.path)),
-        same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
-      return all
-        .filter(x => x.path !== P.path)
-        .slice(0, 8)
-        .map(x => ({
-          label: x.title || stem(x.path),
-          where: (x.folder || '').split('/').pop(),
-          insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
-        }));
-    },
+    complete: q => noteNames(q, P.path),
   });
   body.el.setAttribute('aria-labelledby', 'note-name'); // the box you write in goes by the note's name
 

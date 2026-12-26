@@ -247,6 +247,10 @@ try {
 
     const when = renderTemplateText('{{date:Do [of] MMMM}}', { date: '2026-12-22' }).text;
     assert.equal(when, '22nd of December');
+    const near = (t, date) => renderTemplateText(t, { date }).text;
+    assert.equal(near('<< [[{{yesterday}}]] | [[{{tomorrow}}]] >>', '2026-01-01'), '<< [[2025-12-31]] | [[2026-01-02]] >>', 'the days before and after');
+    assert.equal(near('{{date-1d}} {{date+1w:dddd D MMM}} {{date +1M:YYYY-MM-DD}} {{date-1y:YYYY}}', '2024-01-31'), '2024-01-30 Wednesday 7 Feb 2024-02-29 2023', 'so many days, weeks, months and years away');
+    assert.equal(near('{{date+5m}} {{date+x}}', '2024-01-31'), '{{date+5m}} {{date+x}}', 'what is no day stays as it is written');
     assert.equal(renderTemplateText('{{date}}', { date: '2024-02-29' }).text, '2024-02-29', 'leap day renders verbatim');
     assert.equal(renderTemplateText('{{date}} ({{date:YYYY-MM-DD}})', { date: '0050-03-10' }).text, '0050-03-10 (0050-03-10)');
     for (const badDate of ['2026-02-31', '2026-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '2026-01-00', 'not-a-date']) {
