@@ -120,6 +120,31 @@ try {
     await waitForCondition(async () => Math.abs(await level()) < 24, 'left behind by a longer title');
     await title.fill('Reading');
   });
+  await runner.check('a book that comes while the note is open stands beside it, and so do all of them once they are read', async () => {
+    fs.writeFileSync(file, NOTE.replace(/^> .*$/m, '> the lamp was lit before anyone had asked for light'));
+    await page.reload();
+    await page.locator('.sheet blockquote').waitFor();
+    must(!(await slip.count()), 'it stands beside words that are in no book yet');
+    put('books/w-lamp/text/001.json', { id: 't-lamp-1', title: 'Evening', n: 1, blocks: [{ id: 't-lamp-1:1', n: 1, kind: 'p', type: 'para', text: 'So the lamp was lit before anyone had asked for light. Then they sat down.' }], footnotes: [] });
+    put('books/w-lamp/meta.json', { id: 'w-lamp', title: 'The Lamp', short: 'The Lamp', author: 'Ben Tester', year: 1902, language: 'en', acquired: '2026-01-02', spineColor: '#6a5a3a' });
+    await slip.waitFor();
+    must((await slip.innerText()).startsWith('The Lamp'), await slip.innerText());
+    // While the books are read for the first time none of them is known. The page is told when that is done.
+    const ready = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('elsewhere', { changes: [{ kind: 'index', action: 'ready', id: 'archive' }] }));
+    for (const [where, empty, what] of [['human-memory/n/Reading.md', { passages: [] }, slip], ['reader/t-lamp-1', { quotations: [] }, page.locator('.quoting')]]) {
+      let known = false, asked = 0;
+      const answer = (r) => (known ? r.fallback() : (asked++, r.fulfill({ json: empty })));
+      await page.route(/\/api\/notes\/(passages|quoting)/, answer);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${where}`);
+      await page.reload();
+      await waitForCondition(() => asked > 0, 'not asked');
+      must(!(await what.count()), where + ': there already');
+      known = true;
+      await ready();
+      await what.waitFor();
+      await page.unroute(/\/api\/notes\/(passages|quoting)/, answer);
+    }
+  });
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   await browser?.close();

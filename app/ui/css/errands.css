@@ -45,7 +45,7 @@ html .errands .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-3); line-hei
 .ec.bare .ec-say.voice > span { text-decoration: underline dotted 1.5px; text-underline-offset: .34em; }
 .mind .ec-none { font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); padding: 0 var(--s-4) var(--s-2); }
 .ec-acts { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1) 0 var(--s-4) 0; }
-@media (min-width: 860px) { .eo > .du-book > .eo-turn { display: none; } .eo > .many > .leaf .lf-view { margin-bottom: var(--s-4); } } /* there the places stand beside the page */
+@media (min-width: 53.75em) { .eo > .du-book > .eo-turn { display: none; } .eo > .many > .leaf .lf-view { margin-bottom: var(--s-4); } } /* there the places stand beside the page */
 .eo-turn { align-self: end; justify-self: end; z-index: 1; margin: 0 var(--s-4) calc(var(--s-2) + var(--s-3)); /* the leaf's own, and its foot's */ color: var(--ink-soft); font: var(--t-2)/1 var(--f-label); }
 .eo-turn .mbt { color: var(--ink); }
 .many > .leaf .lf-view { margin-bottom: calc(var(--control-h) + var(--s-4)); }
@@ -116,7 +116,7 @@ time.ea-do { color: var(--ground-soft); }
 .en-acts .mbt:disabled { opacity: .45; }
 
 
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .eo > :is(.threads, .wh) { display: none; }
   .eo > .eo-said { grid-area: 4 / 1 / 5 / -1; }
   .mind .eo > .eo-by { grid-column: 1 / -1; padding-inline: 0; }
@@ -131,7 +131,7 @@ time.ea-do { color: var(--ground-soft); }
 .proposed .eo > .eo-said { grid-area: auto; padding: calc(36 * var(--u)) 0 var(--s-6) var(--s-4); mask-image: linear-gradient(transparent, #000 var(--s-5), #000 calc(100% - var(--s-6)), transparent); }
 .proposed .eo-book { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-width: 0; }
 html .errands.proposed .ec .ec-say.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.4; margin: var(--s-3) 0 var(--s-2); }
-@media (max-width: 859px) { .proposed .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; } }
+@media (max-width: 53.6875em) { .proposed .eo { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); gap: 0; } }
 .mind .pn-h { font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); margin-bottom: var(--s-5); }
 .pn-by { display: flex; flex-wrap: wrap; gap: 0 var(--s-3); padding: 0 var(--s-4); font: var(--t-1)/1.4 var(--f-label); color: var(--ground-soft); }
 .proposed .ec { margin-bottom: var(--s-4); }

@@ -172,8 +172,8 @@ function one(page, id, chosenId, note, place = 1) {
   const again = () => goOn({}).catch(sorry);
 
   // ---------- who they are, and what is missing ----------
-  /** Why there is no answer, in a line. */
-  const whyNot = t => (t.status === 'failed' && String(t.error || '').split(/(?<=[.!?])\s/)[0]) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
+  /** Why there is no answer, and what helps: when it is back, or how to sign in. To ask again there is a button. */
+  const whyNot = t => (t.status === 'failed' && String(t.error || '').split(/(?<=[.!?])\s/).filter(x => !/^Try again/.test(x)).join(' ')) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
   function standing(agent, i) {
     const mine = round.answers[i],
       other = round.answers[1 - i];

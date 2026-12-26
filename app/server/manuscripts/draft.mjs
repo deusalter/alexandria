@@ -5,6 +5,8 @@ import {
   atomicWriteJson,
   copyToTrash,
   readJsonIfExists,
+  renameWithRetry,
+  renameLetters,
   safeResolve,
   todayIso,
 } from '../fs-atomic.mjs';
@@ -56,6 +58,7 @@ import {
   loadVersionFull,
   recordSaveTime,
   SITTING_GAP_MS,
+  takesMuch,
 } from './versions.mjs';
 import {
   isObsidianImportRunning,
@@ -277,12 +280,16 @@ async function readUndoCache(archiveDir, msId) {
   }
 }
 
-async function renameCaseOnly(msDir, oldFile, newFile) {
-  const oldPath = safeResolve(msDir, oldFile);
-  const newPath = safeResolve(msDir, newFile);
-  const tmpPath = safeResolve(msDir, `.case-${process.pid}-${Date.now()}-${newFile}`);
-  await fs.rename(oldPath, tmpPath);
-  await fs.rename(tmpPath, newPath);
+const renameCaseOnly = (msDir, oldFile, newFile) => renameLetters(safeResolve(msDir, oldFile), safeResolve(msDir, newFile));
+
+/**
+ * A chapter with another title gets another file name. There is one file of it at every moment: were the app to stop with
+ * two, the one that is not in the list would come back as a chapter of its own when this one is removed. Until the list
+ * is written the chapter is found by its number, so its file may have another name than the list says.
+ */
+async function renameKeepingCopy(archiveDir, from, to) {
+  await copyToTrash(archiveDir, from);
+  if (!isSameFileName(from, to)) await renameWithRetry(from, to);
 }
 
 /**
@@ -590,6 +597,12 @@ export async function getDraft(archiveDir, msId) {
   return buildDraftResponse(archiveDir, msId);
 }
 
+function changedElsewhere(changed, reordered = false) {
+  const err = httpError(409, 'One or more chapters changed on disk since you last loaded them.');
+  err.payload = { error: err.message, changed, ...(reordered && { reordered }) };
+  return err;
+}
+
 /**
  * PUT /api/manuscripts/:id/draft
  * Body: `{ base, order, texts, orderRev? }`
@@ -686,7 +699,9 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const read = await readChapterBytes(msDir, existing, dirEntries, existingChapters);
         diskReadsByN.set(n, read);
         const expectedRev = baseByN.has(n) ? baseByN.get(n) : undefined;
-        if (expectedRev !== read.rev) {
+        // What was sent before the app stopped is there already when it is sent again.
+        const sameBytesRetry = textsByN.has(n) && hashBytes(textsByN.get(n)) === read.rev;
+        if (expectedRev !== read.rev && !sameBytesRetry) {
           changed[nn] = { text: read.text, rev: read.rev };
         }
       } else if (unlistedByN.has(n)) {
@@ -722,19 +737,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const reordered = typeof body.orderRev === 'string' && hasStructureChange && body.orderRev !== orderRevOf(meta);
 
     if (reordered || Object.keys(changed).length > 0) {
-      const err = httpError(
-        409,
-        'One or more chapters changed on disk since you last loaded them.'
-      );
-      err.payload = {
-        error: err.message,
-        changed,
-        ...(reordered && { reordered }),
-      };
-      throw err;
+      throw changedElsewhere(changed, reordered);
     }
 
-    // Determine whether this save makes any real change, and whether a >200-word drop occurs.
+    // Determine whether this save makes any real change, and whether it takes much away.
     let largeWordDrop = false;
     let hasTextChange = false;
 
@@ -758,11 +764,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         const oldText = read ? read.text : '';
         if (newText !== oldText) {
           hasTextChange = true;
-          const oldWords = wordsIn(oldText);
-          const newWords = wordsIn(newText);
-          if (oldWords - newWords > LARGE_DELETE_WORDS) {
-            largeWordDrop = true;
-          }
+          largeWordDrop ||= takesMuch(oldText, newText);
         }
       } else {
         hasTextChange = true;
@@ -801,6 +803,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         unlistedChapters,
         name: null,
         auto: true,
+        once: !isNewSitting,
         now,
       });
     }
@@ -899,11 +902,17 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             await renameCaseOnly(msDir, oldFile, targetFile);
           } else {
             // Never overwrite an unaccounted file sitting at targetFile: move it to `.trash/` first.
-            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
+            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, prevRead?.file || oldFile);
+            if (existing && prevRead?.exists && (oldFile !== targetFile || prevRead.file !== targetFile)) await renameKeepingCopy(archiveDir, prevRead.fullPath, targetPath);
           }
-          await atomicWriteFile(targetPath, newBuf);
+          // Another program may have written it since it was read above: then both texts are shown to you, as when it had before.
+          const was = prevRead?.exists && (existing || isSameFileName(oldFile, targetFile)) ? prevRead.buf : null;
+          await atomicWriteFile(targetPath, newBuf, null, { beforeRename: async () => {
+            const now = await fs.readFile(targetPath).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
+            if (now && !was?.equals(now)) throw changedElsewhere({ [nn]: { text: now.toString('utf8'), rev: hashBytes(now) } });
+          } });
           await cacheChapterStat(targetPath, chRev, chWords);
-          if (oldFile && !isSameFileName(oldFile, targetFile)) {
+          if (!existing && oldFile && !isSameFileName(oldFile, targetFile)) {
             filesToTrashAfterMeta.push(oldFile);
           }
         }
@@ -918,12 +927,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
             await renameCaseOnly(msDir, oldFile, targetFile);
             await cacheChapterStat(targetPath, chRev, chWords);
           } else {
-            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
-            await atomicWriteFile(targetPath, read.buf);
+            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, read.file);
+            if (read.exists) await renameKeepingCopy(archiveDir, read.fullPath, targetPath);
+            else await atomicWriteFile(targetPath, read.buf);
             await cacheChapterStat(targetPath, chRev, chWords);
-            if (read.exists && read.file) {
-              filesToTrashAfterMeta.push(read.file);
-            }
           }
         } else {
           const fresh = untouchedFreshByN.get(n) || (await readChapterRevFresh(msDir, existing, existingChapters));
@@ -1079,7 +1086,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       revs,
       words: totalWords,
       orderRev: orderRevOf(updatedMeta),
-      ...(createdVersion ? { version: createdVersion } : {}),
+      ...(createdVersion && !createdVersion.there ? { version: createdVersion } : {}),
     };
   });
 }
@@ -1305,18 +1312,17 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
       const targetFile = await nameFor(targetN, vEntry, oldFile, buf);
       const targetPath = safeResolve(msDir, targetFile);
+      const old = existing && (await readChapterBytes(msDir, existing, null, existingChapters));
       written.push({ n: targetN, before: await standing(existing), after: buf.toString('utf8') });
 
       if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
         await renameCaseOnly(msDir, oldFile, targetFile);
       } else {
-        await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
+        await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, old?.file);
+        if (old?.exists && (oldFile !== targetFile || old.file !== targetFile)) await renameKeepingCopy(archiveDir, old.fullPath, targetPath);
       }
       await atomicWriteFile(targetPath, buf);
       await cacheChapterStat(targetPath, rev, words);
-      if (oldFile && !isSameFileName(oldFile, targetFile)) {
-        filesToTrashAfterMeta.push(oldFile);
-      }
 
       const existingPartNs = new Set(
         (Array.isArray(meta.parts) ? meta.parts : [])
@@ -1421,18 +1427,17 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
         const targetFile = await nameFor(n, vEntry, oldFile, buf);
         const targetPath = safeResolve(msDir, targetFile);
+        const old = existing && (await readChapterBytes(msDir, existing, null, existingChapters));
         activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
 
         if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
           await renameCaseOnly(msDir, oldFile, targetFile);
         } else {
-          await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
+          await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, old?.file);
+          if (old?.exists && (oldFile !== targetFile || old.file !== targetFile)) await renameKeepingCopy(archiveDir, old.fullPath, targetPath);
         }
         await atomicWriteFile(targetPath, buf);
         await cacheChapterStat(targetPath, rev, words);
-        if (oldFile && !isSameFileName(oldFile, targetFile)) {
-          filesToTrashAfterMeta.push(oldFile);
-        }
 
         const chapterEntry = {
           ...(existing || {}),

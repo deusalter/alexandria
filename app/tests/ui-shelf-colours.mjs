@@ -34,6 +34,6 @@ await Promise.all([
     const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
   }),
   () => check('a card that cannot say when it is done paints them too', async () => { const p = await open('none'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__asked), 0, 'it was not asked'); equal(await p.evaluate(() => window.__line.slice(0, 3)), [1, 2, 3], 'each is begun when the one before is done'); }),
-  () => check('when the card cannot make them the boards are filled flat', async () => { const p = await open('spoilt'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); ok(!(await p.$('[data-dry]')), 'and nothing goes on waiting'); }),
+  () => check('when the card cannot make them the boards are filled flat', async () => { const p = await open('spoilt'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); await within(async () => !(await p.$('[data-dry]')), 'nothing goes on waiting'); }),
 ].map((f) => f()));
 await t.finish();

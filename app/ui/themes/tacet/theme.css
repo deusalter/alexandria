@@ -66,7 +66,7 @@ html[data-theme=tacet] {
   --margin-w: 296px;
   --gutter: 52px;
   --title-size: 54px;
-  --title-weight: 400;
+  --title-weight: 400; --title-firm: .015em;
   --title-style: italic;
 
   --rule-w: 1px;
@@ -177,12 +177,11 @@ html[data-theme=tacet] .page.library .shelf {
 /* The score: books as notes, their titles as words */
 .t-staff { position: absolute; left: 0; top: 0; overflow: visible; } .t-staff line { stroke: var(--ink); stroke-width: 1; opacity: .55; } .t-staff rect { fill: var(--ink); }
 .t-note { position: absolute; left: 0; top: 0; overflow: visible; color: var(--ink); } .t-note.now .hollow { fill: none; } .t-note .now { fill: currentColor; }
-.t-note .stem { stroke: currentColor; stroke-width: calc(1.6px * var(--ax-scale)); } .t-note :is(.flag, .head, .full) { fill: currentColor; } .t-note .hollow { fill: var(--ground); } .t-note .swell { fill: currentColor; opacity: .42; } .t-note .hold { fill: var(--accent); opacity: 0; }
-html[data-theme=tacet] .st-book.offered:not([aria-selected=true], :hover) .t-note { opacity: .42; }
-.t-rest { position: absolute; left: 50%; width: calc(26 * var(--u)); height: calc(16 * var(--u)); margin: calc(-8 * var(--u)) 0 0 calc(-13 * var(--u)); box-sizing: border-box; border: 1px dashed var(--ink-soft); border-radius: 50%; rotate: -22deg; }
+.t-note .stem { stroke: currentColor; stroke-width: calc(1.6px * var(--ax-scale)); } .t-note :is(.flag, .head, .full) { fill: currentColor; } .t-note .hollow { fill: var(--ground); } .t-note .offered { fill: var(--ground); stroke: var(--ink-soft); stroke-width: calc(1.2px * var(--ax-scale)); stroke-dasharray: 3 2.4; } .t-note .swell { fill: currentColor; opacity: .42; } .t-note .hold { fill: var(--accent); opacity: 0; }
+html[data-theme=tacet] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .t-note { opacity: .42; }
 .t-word { position: absolute; left: 0; right: 0; padding: 0 calc(5 * var(--u)); text-align: center; font-family: var(--f-display); font-style: italic; font-weight: 500; line-height: 1.14; text-wrap: balance; }
 html[data-theme=tacet] .st-book:hover .t-word { color: var(--accent); }
-html[data-theme=tacet] .st-book[aria-selected=true] { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .t-note { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .hold { opacity: 1; }
+html[data-theme=tacet] .st-book[aria-selected=true] { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .t-note { color: var(--accent); } html[data-theme=tacet] .st-book[aria-selected=true] .hold { opacity: 1; } html[data-theme=tacet] .st-book[aria-selected=true] .offered { stroke: var(--accent); }
 html[data-theme=tacet] .st-book.yours .t-word { font-family: var(--f-you); }
 
 /* ---------- Reader & Studio ---------- */
@@ -938,13 +937,7 @@ html[data-theme=tacet] #toast {
   border-left: 5px solid var(--p-you);
 }
 
-/* ---------- Ornament & Furniture slot classes ---------- */
-html[data-theme=tacet] .t-orn {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
+/* ---------- Furniture ---------- */
 /* an open list reaches as far as the numbers: they step aside for it */
 html[data-theme=tacet] .reading-host:has(> .page-panel:not([hidden])) .furniture > svg { visibility: hidden; }
 html[data-theme=tacet] .t-brace { opacity: .5; }
@@ -963,6 +956,7 @@ html[data-theme=tacet] .t-barnum {
   font-family: "Bodoni Moda", Georgia, serif;
   font-weight: 700;
   font-size: 12px;
+  font-variation-settings: "opsz" 6 !important;
 }
 
 html[data-theme=tacet] .t-playhead-rail {
@@ -996,17 +990,17 @@ html[data-theme=tacet] .t-playhead-line::before {
   border-left: 4px solid var(--p-you);
 }
 
-@media (max-width: 1360px), (max-height: 860px) {
+@media (max-width: 85em), (max-height: 53.75em) {
   html[data-theme=tacet] .page.library .shelf { margin: 2px 0 0; }
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=tacet] { --margin-w: 224px; --gutter: 48px; }
   html[data-theme=tacet] .where { padding: 20px 36px 0; }
 }
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
 
   html[data-theme=tacet] .page.memory .place-title,
   html[data-theme=tacet] .page.discovery .place-title { font-size: calc(54px * var(--ax-scale, 1)); }
@@ -1044,8 +1038,29 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+/* A rule that sets `font` whole takes that away again, and a 4 without its hairlines is read as a 1. So whatever is set in the
+   display face says it once more; it is a list, not a star, or every word of an open book would be styled again with it. */
+html[data-theme=tacet] :is(h1, h2, h3, b, .fi-field input, .set-nav a, .no-words > *, .wordmark, .big, .cs-plate, .cv-group-label, .cv-node-head, .dl-crux, .fi-group, .fi-title, .fi-name, .gc-name, .gd-date, .gd-names, .gv-name, .held-head, .held-name, .ix-find, .ix-title, .lib-title, .live-empty-line, .look-name, .mg-title, .db-book, .ga-title, .md-base-name, .ns-title, .pn-h, .sh-title, .n1, .th-title, .mn-day, .any, .rt-add, .rt-book, .rt-q, .rt-ends, .set-name, .set-nav, .one, .set-title, .src-when, .src-who, .src-shelf, .tp-sheet, .md-embed-from, .ask-others, .bring-title) { font-variation-settings: "opsz" 13 !important; }
+
+/* Search: a page of your own words is read in ink, as in the Studio; the face says whose they are. */
+html[data-theme=tacet] #finder :is(.fi-text, .fi-line).mk-you { color: var(--ink); }
+
+/* Who is in it is not a place in the text: there is nothing to follow at the edge. */
+html[data-theme=tacet] .writing-page.names .t-playhead-rail { visibility: hidden; }
+
+html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
 
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Your days: a staff runs across the sheet where days lie between, and bears their rests (silence.js). */
+html[data-theme=tacet] .db-day[data-silence] { position: relative; margin-bottom: var(--s-4); padding-bottom: calc(66 * var(--u)); }
+html[data-theme=tacet] .db-day[data-silence] + .db-month { margin-top: var(--s-5); }
+.t-silence { position: absolute; left: 0; bottom: calc(8 * var(--u)); width: 100%; height: calc(33 * var(--u)); grid-column: 1 / -1; pointer-events: none; }
+.t-silence.of { grid-column: -2 / -1; }
+.t-silence .line { fill: var(--rule); } .t-silence .rest { fill: var(--ink); }
+
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
+
+/* How another place, or another light, comes: a bar of four beats. */
+html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }
