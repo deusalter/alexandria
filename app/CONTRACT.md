@@ -78,6 +78,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/graph/<graph>-<light>.jpg  what each graph looked like the last time it opened (safe to delete anytime)
+
+  .alexandria/note-prints.json         what the private notes hold, and what they and their folders were called before, with where each went and when, so that their rules follow them when another program renames them; without it a link by an old name is no longer hidden from agents
   .alexandria/check.json               what the archive check last saw (size and time of each file) and its list; safe to delete
   .alexandria/*.aside                  a broken cache set aside; removed once its successor is whole
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
@@ -445,8 +447,8 @@ At start the server reads, in a worker, the files that changed since the last re
 
 ## Closed names (`app/server/memory/closed-names.mjs`)
 
-- A link in an open note, book or draft to something in `privacy/exclusions.json` (a note, a folder, a book, a manuscript) reaches an agent without its name: `[[…]]`, `[[…|your words]]`, `![[…]]`, `[your words](…)`. Your words for the link are dropped too when they only say that name. Names are compared without case or accents, by path, file name or alias.
-- It is done at the two ways out: the prompt (`streamAgentReply`) and the MCP answers. What you typed in that very question goes as you typed it. A title written without a link goes as written. A quotation that spans such a link is looked up in the real words.
+- A link in an open note, book or draft to something in `privacy/exclusions.json` (a note, a folder, a book, a manuscript) reaches an agent without its name: `[[…]]`, `[[…|your words]]`, `![[…]]`, `[your words](…)`. Your words for the link are dropped too when they only say that name. Names are compared without case or accents, by path, file name or alias. What a private note or its folder was called before counts too, also when the note is deleted, unless an open page is called so now; and what was written down about it under that name, an earlier turn or an agent's memory, stays private.
+- It is done at the two ways out: the prompt (`streamAgentReply`) and the MCP answers. What you typed in that very question goes as you typed it. A title written without a link goes as written; the name of a private file with its ending, or a path to it, does not, whatever stands around it (`server/memory/names-net.mjs`), unless an open page is called the same. A quotation that spans such a link is looked up in the real words.
 
 ## Live arrangement (`POST /api/arrange`)
 

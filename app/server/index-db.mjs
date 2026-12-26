@@ -5779,7 +5779,7 @@ export class ArchiveIndex extends EventEmitter {
       } else {
         const rel = toPosixRel(String(filename));
         if (isIgnoredWatchPath(rel)) return;
-        if (rel === 'privacy/exclusions.json' || rel.startsWith('memory/notes/')) this.emit('notes-or-rules');
+        if (rel === 'privacy/exclusions.json' || rel.startsWith('memory/notes/')) this.emit('notes-or-rules', rel);
         if (this._coldIndexing.active && (rel === 'books' || rel.startsWith('books/'))) return;
         this._watchDirtyPaths.add(rel);
       }
