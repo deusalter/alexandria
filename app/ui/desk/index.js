@@ -32,7 +32,7 @@ export function makeDesk(room) {
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
-    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions, asked.extensions, near.extensions], start() { citing.start(); quoting.start(); suggesting.start(); asked.start(); }, quote: quoting.take, sources, style: now, suggest: suggesting.strip, asked, pictures, near: { open: near.open, holds: near.holds, retune: near.retune, hush: (target) => !popped() && near.hush(target) }, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); },
+    extensions: [citing.extensions, pictures.extensions, quoting.extensions, suggesting.extensions, asked.extensions, near.extensions], start() { citing.start(); quoting.start(); suggesting.start(); asked.start(); }, quote: quoting.take, sources, style: now, suggest: suggesting.strip, asked, pictures, near: { open: near.open, holds: near.holds, retune: near.retune, hush: (target) => !popped() && near.hush(target) }, printed, press: (pos) => { const c = citing.at(pos); if (c) citing.enter(c); }, seat: citing.seat,
     get open() { return popped() || near.whole; }, destroy() { heard(); near.destroy(); pictures.destroy(); sources.destroy(); citing.destroy(); quoting.destroy(); suggesting.destroy(); asked.destroy(); },
   };
 }

@@ -122,5 +122,5 @@ export async function together({ r, nonce, fence, textOf, call, save, signal }) 
 /** What is left of all shares, as one answer: each piece with who did it. `since`: its text is no longer the one that was read. */
 export function gathered(parts, textOf) {
   const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, ...e }) => ({ ...e, by: p.by, ...(key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(textOf(e.ref) ?? '') && { since: true }) })));
-  return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), say: '', whole: true };
+  return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), saw: list('saw'), say: '', whole: true };
 }

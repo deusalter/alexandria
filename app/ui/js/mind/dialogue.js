@@ -22,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
+/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -112,16 +112,20 @@ export function dialogue(act) {
     foot.hidden = foot.childElementCount < (sendOff.hidden ? 2 : 1) || (!who.hidden && !!now.turns.length);
   }
   const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
+  const forgets = m => m.action === 'withdraw' || m.action === 'retract';
+  const refusedToForget = t => (t.memoryRefused || []).some(forgets) && !(t.memoryUpdates || []).some(forgets);
   function answer(t) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
-    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.error || 'No answer came.'));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.error || 'No answer came.'));
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
       body,
+      // It may have said that it forgot something, and nothing came of it.
+      refusedToForget(t) ? h('p', { class: 'label dl-unforgotten' }, 'Nothing was forgotten.') : null,
       t.status === 'done' && (t.directives || []).length
         ? h(
             'div',
@@ -133,7 +137,7 @@ export function dialogue(act) {
         ? h(
             'div',
             { class: 'dl-again' },
-            button('Try again', () => act.again(t)),
+            t.shut ? button('Agents may read it', () => act.open(t)) : button('Try again', () => act.again(t)),
           )
         : null,
     );
@@ -182,6 +186,7 @@ export function dialogue(act) {
             onmousedown: e => e.preventDefault(), // the question keeps the focus
             onclick: () => {
               draw(pick(id));
+              act.chosen?.();
               if (now.slip) now.slip.look();
               line.focus();
             },
