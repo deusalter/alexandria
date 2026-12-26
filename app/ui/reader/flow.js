@@ -126,13 +126,13 @@ export function makeFlow(scroller, o) {
     // Older imported PDFs kept the chapter title as block 0. Hide that duplicate without rewriting archive files,
     // unless a mark, note, or footnote is anchored to it.
     const titleNorm = normHead(title);
-    const first = chapter.blocks[0];
+    const first = chapter.blocks.find((b) => !b.picture);   // a cover may stand before it
     const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
     const els = [], ways = differing(chapter.blocks.map(wordsOf), own);   // which way each runs, and in what language, where the page does not say it
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
-      if (i === 0 && skipFirstHead) continue;
+      if (b === first && skipFirstHead) continue;
       const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
@@ -167,14 +167,14 @@ export function makeFlow(scroller, o) {
       P.chapter = nextChapter; P.own = own; P.page.lang = own.lang; P.page.dir = own.dir;
       const marks = Map.groupBy(nextChapter.marks || [], (m) => m.target || m.block);
       const titleNorm = normHead(P.title);
-      const first = nextChapter.blocks[0];
+      const first = nextChapter.blocks.find((b) => !b.picture);   // a cover may stand before it
       const skipFirstHead = nextChapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
       let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
       const wanted = [], ways = differing(nextChapter.blocks.map(wordsOf), P.own);
       const wantedIds = new Set();
       for (let i = 0; i < nextChapter.blocks.length; i++) {
         const b = nextChapter.blocks[i], bn = b.n ?? i + 1;
-        if (i === 0 && skipFirstHead) continue;
+        if (b === first && skipFirstHead) continue;
         const leaves = b.kind === 'pdf-page' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
         wanted.push({ b, bn, leaves, way: ways[i] });
         wantedIds.add(b.id);
@@ -472,7 +472,7 @@ export function makeFlow(scroller, o) {
 
   async function turn(d) {
     const P = active; if (!P) return; held = null; endCarry();
-    if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return rested; }
+    if (!type.turned) { const still = calm(), rested = still ? undefined : atRest(); scroller.scrollBy({ top: d * pageStep(), behavior: still ? 'auto' : 'smooth' }); return still ? new Promise(requestAnimationFrame) : rested; }   // without motion the scroll is told of with the next frame
     const next = sheet + d;
     if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); let Q; try { Q = await open(id); } catch (e) { if (!dead) o.onTrouble?.(e, () => turn(d)); return; } if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
     sheet = next; slide(P, to(P, sheet));
@@ -499,8 +499,8 @@ export function makeFlow(scroller, o) {
   function unfold(P) { fill(P); compose(P); settle(P); }
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
-    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()); geo = geometry();   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
-    lie();
+    arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place());   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
+    scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
     for (const [, P] of pages) if (P.page) dress(P);
     o.onSet?.(); if (!at) return;
     const P = active; active = null;
@@ -566,12 +566,12 @@ export function makeFlow(scroller, o) {
   // A face that arrives late changes every line: set the page again on the same words.
   const faces = (e) => {
     if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
-    came++; if (!dead && geo && active && !resized()) {
-      reflow(carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
+    came++; if (!dead && geo && !resized()) {   // also before the first page is there: its lines are counted already
+      reflow(!active ? null : carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
     }
   }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
-  geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
+  scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
   return { go, turn, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };

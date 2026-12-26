@@ -39,6 +39,7 @@ import {
   createResearchNote,
   deleteProject,
   deleteResearchNote,
+  moveResearchQuestion,
   getProject,
   getResearchNote,
   listProjects,
@@ -46,6 +47,7 @@ import {
   updateProject,
   updateResearchNote,
 } from '../scholar/notes.mjs';
+import { listForSearch } from '../scholar/for-search.mjs';
 import { describeLookup, lookupSource } from '../scholar/lookup.mjs';
 import {
   addTableSource,
@@ -460,6 +462,11 @@ export const routes = [
       const { sources, picker } = await listSourcesWithPicker(archiveDir, filter);
       sendJson(res, 200, { sources, picker });
     },
+  },
+  {
+    method: 'GET',
+    path: '/api/scholar/for-search',
+    async handler(_req, res, { archiveDir, sendJson }) { sendJson(res, 200, await listForSearch(archiveDir)); },
   },
   {
     method: 'POST',
@@ -912,6 +919,16 @@ export const routes = [
     async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await deleteResearchNote(archiveDir, params.projectId, params.noteId);
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/notes/:noteId/move',
+    paramLabels: { projectId: 'project id', noteId: 'note id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await moveResearchQuestion(archiveDir, params.projectId, params.noteId, String(body?.projectId || '')));
     },
   },
 

@@ -16,14 +16,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const ALSO = { notes: 'human-memory', daybook: 'human-memory', agents: 'agent-memory', discoveries: 'discovery' };
+const ALSO = { notes: 'human-memory', daybook: 'human-memory', discoveries: 'discovery' };
 const ON_A_SHEET = 12, MOST = 264, MANY = 26; // more than this many are shared by two machines
 export const GRAPHS = ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet'];
 
 /** What a line asks for, or an error in words. app: the folder that holds ui/, whose themes and places are meant. */
 export function planOf(line, app) {
   const read = (f) => fs.readFileSync(path.join(app, 'ui', f), 'utf8');
-  const themes = [...read('index.html').matchAll(/href="themes\/([\w-]+)\/theme\.css"/g)].map((m) => m[1]);
+  const themes = [...read('index.html').matchAll(/(?:href|data-lazy)="themes\/([\w-]+)\/theme\.css"/g)].map((m) => m[1]);
   const places = [...read('js/places/index.js').split('export const places')[1].matchAll(/^ {2}'?([\w-]+)'?[,:]/gm)].map((m) => m[1]);
   const got = { places: [], themes: [], lights: [], sizes: [], archives: [], script: '', out: '', branch: '', part: 1, parts: 1 };
   const put = (list, x) => { if (!list.includes(x)) list.push(x); }, names = new Set();
