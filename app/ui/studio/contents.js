@@ -149,15 +149,24 @@ export function makeContents(o) {
   list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; addEventListener('pointerup', () => { if (drag && !drag.on) drop(false); }, { once: true }); });   // let go beside the list: nothing was pressed
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
-    const box = list.getBoundingClientRect(), y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
+    drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
+  });
+  // Held near the top or the bottom, the list goes on by itself, the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
+  function roll(t, before) {
+    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(60, box.height / 4); if (drag.at === false) return;
+    const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; return; }
+    const by = (drag.left || 0) + Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.1, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
+  }
+  function over() {
+    const box = list.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
     if (drag.r.scene != null && y0 >= box.top && y0 < box.bottom) into = rows.find((x) => { const r = x.el.getBoundingClientRect(); return x.s.kind === 'chapter' && !x.inner && x.i !== drag.r.i && y0 >= r.top && y0 < r.bottom; }) || null;
     if (drag.into !== into) { drag.into?.el.classList.remove('into'); into?.el.classList.add('into'); drag.into = into; }
-    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner); if (e.clientY < box.top + 30) list.scrollTop -= 12; else if (e.clientY > box.bottom - 30) list.scrollTop += 12;
+    const heads = drag.r.heading != null && headings(st(), section(st(), drag.r.i)), near = heads && kin(heads, drag.r.heading), may = rows.filter((x) => heads ? near.includes(x.heading) : drag.r.scene != null ? x.scene != null : drag.r.s.kind === 'part' ? x.s.kind === 'part' : !x.inner);
     const next = may.find((x) => { const r = x.el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; }); drag.to = next || null; drag.at = true;
     const end = (heads ? rows.findLast((x) => x.inner && x.pos <= heads[near.at(-1)].to) : drag.r.inner ? rows.findLast((x) => x.inner) : rows.at(-1)).el, y = next ? next.el.offsetTop : end.offsetTop + end.offsetHeight; gap.hidden = !!into; gap.style.top = y + 'px';
-  });
+  }
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; cancelAnimationFrame(g?.roll); if (!g) return; g.r.el.classList.remove('dragged'); g.into?.el.classList.remove('into'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(into(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places);
     if (g.into) { const c = section(state, g.into.i), at = scenes(state, c).length, t = carryScene(state, section(state, g.r.i), g.r.scene, c, at); if (t) { send(t, g.r); draw(`s${c.n}.${at}`); see(rows[on]); } return; }

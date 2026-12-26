@@ -10,7 +10,7 @@ import { hiddenIn } from '../../ui/studio/picture.js';
 import { getDraft } from './draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
 
-const PIECE = 7000, AT_ONCE = 2, PATIENCE = 240_000, LONGEST = 1500, STATES = new Set(['open', 'taken', 'left']);
+const PIECE = 7000, AT_ONCE = 2, PATIENCE = 240_000, LONGEST = 1500, STATES = new Set(['open', 'taken', 'left']), PASSING = new Set(['empty', 'broke_off']);
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'suggestions.json');
 
@@ -121,7 +121,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     if (!jobs.length) throw fail(400, 'There are no words here yet.');
     const items = jobs.map((j) => { const send = (a, b) => closed(j.open.slice(a, b)).trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: given(j.c.title) || given(manuscript.title), text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.open.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.open.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.open.length : end); } j.item = item; return item; });
     const seen = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), todo = jobs.filter((j) => !held.has(j.item.ref)); if (!todo.length) throw fail(403, seen.excluded[0]?.reason || 'This is marked never to be sent to agents.');
-    open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, unread = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
+    const total = todo.length; open(); tell('started', { pieces: total, held: held.size }); let done = 0, added = 0, dropped = 0, unread = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
@@ -137,7 +137,11 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong; if (!said) unread++;       // that nothing should change is said, never silence
     };
     try {
-      await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) { if (stop.signal.aborted && !signal?.aborted) return; failed ||= e; stop.abort(); } } }));
+      await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) {
+        if (stop.signal.aborted && !signal?.aborted) return;
+        // One answer that did not come, of a hundred for a novel, is passed over and told at the end. When none is read, it stops.
+        if (total > 1 && !stop.signal.aborted && PASSING.has(e.errorCode) && (done > unread || unread < AT_ONCE)) { unread++; done++; tell('read', { n: j.c.n, done }); continue; }
+        failed ||= e; stop.abort(); } } }));
     } finally { signal?.removeEventListener('abort', off); }
     if (failed && !signal?.aborted) throw Object.assign(failed, { added }); if (unread) throw Object.assign(new Error(notReadable(agent, done > unread)), { added }); return { added, dropped };
   } finally { running.delete(key); }
