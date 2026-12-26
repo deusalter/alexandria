@@ -1731,6 +1731,7 @@ export async function importObsidianVault(
       // One that has another name in the vault comes as a new one. With the words of a chapter that you closed here it is that one.
       const hasKept = knownBefore && (await wordsKept(archiveDir, msId));
       const shutBefore = new Set(knownBefore ? Object.values(vaultEntry.files).filter((r) => r?.own && r.manuscriptId === msId && !knownBefore([r.own])).map((r) => r.sourceSha256) : []);
+      for (const [sha, own] of Object.entries(vaultEntry.chaptersGone || {})) if (knownBefore && !knownBefore([own])) shutBefore.add(sha);
       const isKeptOne = (ch) => Boolean(knownBefore) && (shutBefore.has(ch.srcHash) || hasKept(ch.buf.toString('utf8')));
       const toClose = new Set(); // the chapterEntries that agents may not read
 

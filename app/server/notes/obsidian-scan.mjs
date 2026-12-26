@@ -699,6 +699,8 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths, mo
           changed = true;
         } else if (destHit || copyHit) {
           delete ve.files[relPath];
+          // It comes back as a new one, and what you said of it is known by its words.
+          if (rec.action === 'manuscript' && rec.own) ve.chaptersGone = { ...ve.chaptersGone, [rec.sourceSha256]: rec.own };
           if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
             if (rec.destRelPath) delete ve.datesFromFiles[rec.destRelPath];
             if (rec.lastConflictCopy) delete ve.datesFromFiles[rec.lastConflictCopy];
