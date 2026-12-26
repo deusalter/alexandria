@@ -337,6 +337,7 @@ export function makeNotes(o) {
     let it = page.items.right.find((x) => x.id === m.id);
     if (!it) { it = item(page, m); flow().add(page, 'right', it); }
     it.open = true; flow().settle(page); m._words.focus({ preventScroll: true });
+    if (it.el.classList.contains('under')) toSight(page, it.el);   // in a narrow window it stands below its paragraph, which may end further down than you see
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }

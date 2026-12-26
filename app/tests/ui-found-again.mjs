@@ -1,0 +1,33 @@
+// What people meet in their first weeks: a new note out of sight, a link closed twice, and what the keyboard, the ear and
+// high contrast were not given.
+import fs from 'node:fs';
+import path from 'node:path';
+import { equal, ok, openReader } from './helpers/reader.mjs';
+
+const DANTE = 'w-divine-comedy-longfellow-s-translation-complete', t = await openReader([DANTE]), { check } = t.runner;
+const put = (file, text) => { const at = path.join(t.dir, file); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.writeFileSync(at, typeof text === 'string' ? text : JSON.stringify(text)); };
+put('books/w-keeper/meta.json', { id: 'w-keeper', title: 'The Keeper', author: 'Clara Fenwick', language: 'English' });
+for (const c of [1, 2, 3, 4]) put(`books/w-keeper/text/00${c}.json`, { id: 't-keeper-' + c, workId: 'w-keeper', title: 'The Lamp', blocks: [1, 2, 3, 4].map((n) => ({ id: `t-keeper-${c}:${n}`, kind: 'p', text: `Entry ${n} is short. ` + 'The tide came in and went out again, and nobody on the island counted the hours it took. '.repeat(14) })) });
+put('manuscripts/ms-road/01-toll.md', 'The lorries came down before light.\n\nNobody spoke.\n');
+put('manuscripts/ms-road/manuscript.json', { id: 'ms-road', title: 'The Salt Road', kind: 'novel', parts: [], chapters: [{ id: 'ms-road/01', n: 1, title: 'The Toll', file: '01-toll.md' }] });
+for (const n of [1, 2, 3]) put(`memory/notes/Harbour/Low water ${n}.md`, 'Mud.\n');
+
+const listen = () => { window.heard = []; new MutationObserver(() => { const s = document.getElementById('say')?.textContent; if (s && window.heard.at(-1) !== s) window.heard.push(s); }).observe(document, { subtree: true, childList: true, characterData: true }); };
+const said = (p, words) => p.waitForFunction((w) => window.heard.includes(w), words);
+const note = async (p, words) => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.matches('.note .nt')); if (words) await p.keyboard.type(words); };
+const place = (p) => p.evaluate(() => { const r = document.activeElement.getBoundingClientRect(), w = document.querySelector('.page-run').getBoundingClientRect(); return { seen: r.top >= w.top && r.bottom <= w.bottom, at: document.querySelector('.page-run').scrollTop }; });
+
+try {
+  await t.together([
+  () => check('in a narrow window a new note is in sight at once', async () => {
+    const p = await t.page('#reader/t-keeper-1', { w: 800, h: 600 }), was = await p.evaluate(() => document.querySelector('.page-run').scrollTop);
+    await note(p); const low = await place(p); ok(low.seen, 'the new note is out of sight'); ok(low.at > was, 'its paragraph ended in sight: this shows nothing');
+  }),
+
+  () => check('a new note that is in sight moves nothing', async () => {
+    const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 }), was = (await place(p)).at; await note(p); const now = await place(p); ok(now.seen, 'in sight'); equal(now.at, was, 'where the page stands');
+  }),
+
+  ]);
+} catch (e) { t.errors.push(e.stack || String(e)); }
+await t.finish();
