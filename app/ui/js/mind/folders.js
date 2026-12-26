@@ -7,7 +7,7 @@ import { keyed } from '../commands.js';
 import { h } from '../dom.js';
 import { putAway } from '../formula.js';
 import { hand } from '../hand.js';
-import { putBack as toSight } from '../in-sight.js';
+import { inSight as sightOf, putBack as toSight, recall } from '../in-sight.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -182,7 +182,7 @@ export const lookFor = words => ((seekingAt = location.hash), (sought = words));
 let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
-  const list = h('div', { class: 'nc-list' });
+  const list = h('div', { class: 'nc-list', 'data-held': 'column' });
   let turn = 0,
     timer = null,
     telling = null;
@@ -231,6 +231,7 @@ export function column(P) {
     foot = (to, name) => h('a', { class: 'mbt', href: HOME + '/' + to, 'aria-current': here === to ? 'page' : null }, name);
   P.col.append(top, list, h('div', { class: 'nc-foot' }, foot('templates', 'Templates'), foot('trash', 'Trash')));
   if (moving) top.querySelector('button').focus({ preventScroll: true }); // you are putting it somewhere: here, or in a folder of the list under this
+  let brought = '', shownFor = ''; // the page the list has brought you to, and the words it was last looked through for
   const entry = n =>
     h(
       'a',
@@ -253,7 +254,7 @@ export function column(P) {
     P.narrow?.(moving ? '' : P.find.value.trim());
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
     clearTimeout(telling);
-    told = '';
+    told = shownFor = '';
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -339,8 +340,10 @@ export function column(P) {
     );
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
-    const here = list.querySelector('.on');
-    if (here && list.scrollHeight > list.clientHeight + 1 && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
+    // You are brought to the page that is open when you open it, and not again when only something in the list has changed.
+    const here = list.querySelector('.on'), first = here && brought !== here.getAttribute('href');
+    if (here) brought = here.getAttribute('href');
+    if (!recall(list) && first && list.scrollHeight > list.clientHeight + 1 && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
@@ -362,7 +365,9 @@ export function column(P) {
       return;
     }
     if (mine !== turn) return;
-    const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = q === shownFor && sightOf(list, 'a');
+    shownFor = q;
+    brought = ''; // when you have looked, it brings you back to the page that is open
     const terms = termsOf(q),
       { tags, rest } = tagsAsked(q),
       asWords = m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms), // each of the words, wherever it stands, as in a note
@@ -404,8 +409,9 @@ export function column(P) {
     const count = rows.length - books.length - last.length + marks.length;
     if (q !== told) telling = setTimeout(() => ((told = q), announce(count ? count + ' found' : 'Nothing found')), 450);
     const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
-    if (same) same.focus();
-    else list.scrollTop = 0;
+    if (same) same.focus({ preventScroll: !!stood });
+    if (stood) toSight(list, stood, 'a');
+    else if (!same) list.scrollTop = 0;
   }
   P.col.addEventListener('keydown', e => {
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -763,6 +769,7 @@ export async function contents(P) {
       'div',
       {
         class: 'fp scroller' + (shown ? ' cs' : ''),
+        'data-held': 'folder ' + P.folder,
         onclick: e => {
           const row = e.target.closest(ROWS);
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
@@ -777,6 +784,7 @@ export async function contents(P) {
     ),
   );
   if (back && P.leaf.children.length === 1) putBack(P.leaf.firstElementChild, opened.get(P.folder)) || toSight(P.leaf.firstElementChild, back);
+  else recall(P.leaf.lastElementChild);
   back = 0;
 }
 
@@ -802,7 +810,7 @@ export async function trash(P) {
   P.leaf.append(
     h(
       'div',
-      { class: 'fp tr scroller' },
+      { class: 'fp tr scroller', 'data-held': 'trash' },
       h('h1', { class: 'ns-title' }, 'Trash'),
       items.map((t, i) => {
         const day = t.at ? when(t.at) : '',
@@ -812,7 +820,7 @@ export async function trash(P) {
         last = day;
         return h(
           'div',
-          { class: 'fp-row tr-row' },
+          { class: 'fp-row tr-row', 'data-id': t.id },
           h('span', { class: 'fp-when' }, say),
           h(
             'span',
@@ -837,5 +845,6 @@ export async function trash(P) {
       }),
     ),
   );
+  recall(P.leaf.firstElementChild);
   if (row >= 0 && nowhere()) P.leaf.querySelectorAll('.tr-row > button')[Math.min(row, items.length - 1)]?.focus({ preventScroll: true });
 }

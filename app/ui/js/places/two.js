@@ -9,6 +9,7 @@ import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { commandOf, heldKey, keyName } from '../commands.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
@@ -264,7 +265,7 @@ function one(page, id, chosenId, note, place = 1) {
   let drawn = '',
     headed = [];
   function draw() {
-    const top = rows.scrollTop,
+    const top = inSight(rows),
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
@@ -301,7 +302,7 @@ function one(page, id, chosenId, note, place = 1) {
         ? round.answers.map((t, i) => h('article', { class: 'du-whole ' + 'lr'[i], 'data-agent': c.two[i], 'aria-label': agentName(c.two[i]) }, three ? h('div', { class: 'du-who' }, name(c.two[i]), standing(c.two[i], i)) : null, (t?.claims || []).map(x => h('p', { class: 'voice', 'data-agent': t.by }, x.text))))
         : round.points.map(point)),
     );
-    rows.scrollTop = top;
+    putBack(rows, top);
     if (held && !spread.contains(document.activeElement)) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));
