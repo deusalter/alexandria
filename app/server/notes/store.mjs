@@ -1509,6 +1509,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       fromPath.toLowerCase() === toPath.toLowerCase() &&
       path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
 
+    // Where capitals make another name (Linux), the one that is there may be another note.
     const destStat = await pathStat(destAbs);
     if (destStat && !(isCaseOnlyRename && (await areSameFile(srcAbs, destAbs)))) {
       const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));

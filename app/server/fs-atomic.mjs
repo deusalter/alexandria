@@ -471,7 +471,12 @@ export async function renameLetters(srcPath, dstPath) {
   if (await statHere(dstPath)) return;
   const between = path.join(path.dirname(srcPath), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
   await renameWithRetry(srcPath, between);
-  await renameWithRetry(between, dstPath);
+  try {
+    await renameWithRetry(between, dstPath);
+  } catch (err) {
+    await renameWithRetry(between, srcPath); // or nobody would see it any more
+    throw err;
+  }
 }
 
 const MAX_TRASH_REL_BYTES = 96;

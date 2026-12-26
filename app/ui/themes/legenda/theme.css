@@ -548,6 +548,13 @@ html[data-theme=legenda] .mk-agent a:not(.lf-head) {
 }
 html[data-theme=legenda] .gloss .gf a:hover,
 html[data-theme=legenda] .mk-agent a:not(.lf-head):hover { color: var(--accent); border-bottom-color: var(--accent); }
+/* What you asked is yours: in your ink, as you wrote it. */
+html[data-theme=legenda] .mk-asked {
+  font: italic 400 var(--t-2)/1.4 var(--f-you);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink-you);
+}
 html[data-theme=legenda] .tether.agent {
   stroke-dasharray: 1.4 4;
   stroke-linecap: round;
@@ -913,98 +920,40 @@ html[data-theme=legenda] #toast {
   font-family: var(--f-display); font-style: italic;
 }
 
-/* ------------------------------------------------------------------ Ornament slot: inner gutter fold & night lamp */
+/* ------------------------------------------------------------------ Ornament slot: inner gutter fold */
 .lg-gutter-shade {
   position: fixed;
   top: 0;
   bottom: 0;
   left: 0;
-  width: 78px;
+  width: clamp(20px, 4vw, 78px);
+  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
+  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
   pointer-events: none;
   background: linear-gradient(90deg, rgba(36, 35, 43, .03), transparent);
 }
 html[data-theme=legenda][data-light=night] .lg-gutter-shade {
   background: linear-gradient(90deg, rgba(0, 0, 0, .36), transparent);
 }
-.lg-night-lamp {
-  position: fixed;
-  inset: var(--bar-h) 0 0 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse 64% 76% at 50% 42%, transparent 48%, rgba(0, 0, 0, .38) 100%);
-}
 
-/* ------------------------------------------------------------------ Furniture slot: folio rules, brackets, left stem */
+/* ------------------------------------------------------------------ Furniture slot: folio rules */
 .lg-rule-v {
   position: absolute;
   width: 0;
   border-left: 1px solid var(--lg-rule-2);
   pointer-events: none;
 }
-.lg-bracket {
-  position: absolute;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--ink-soft);
-  opacity: .55;
-  pointer-events: none;
-}
-.lg-bracket.tl { border-right: 0; border-bottom: 0; box-shadow: inset 3px 3px 0 var(--leaf), inset 4px 4px 0 var(--rule); }
-.lg-bracket.tr { border-left: 0; border-bottom: 0; box-shadow: inset -3px 3px 0 var(--leaf), inset -4px 4px 0 var(--rule); }
-.lg-bracket.bl { border-right: 0; border-top: 0; box-shadow: inset 3px -3px 0 var(--leaf), inset 4px -4px 0 var(--rule); }
-.lg-bracket.br { border-left: 0; border-top: 0; box-shadow: inset -3px -3px 0 var(--leaf), inset -4px -4px 0 var(--rule); }
 .lg-art-mark {
   position: absolute;
   pointer-events: none;
   color: var(--ink);
   opacity: .8;
 }
-/* Left Admiralty-blue ink progress stem */
-.lg-progress-rail {
-  position: fixed;
-  left: 14px;
-  top: 96px;
-  bottom: 52px;
-  width: 12px;
-  pointer-events: none;
-  z-index: 4;
-}
-.lg-progress-rail::before {
-  content: "";
-  position: absolute;
-  left: 5px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--rule);
-}
-.lg-progress-fill {
-  position: absolute;
-  left: 4.5px;
-  top: 0;
-  width: 2px;
-  height: 0%;
-  background: var(--p-you);
-}
-.lg-progress-nib {
-  position: absolute;
-  left: 2px;
-  top: 0%;
-  width: 7px;
-  height: 7px;
-  border: 1.5px solid var(--p-you);
-  background: var(--leaf);
-  transform: translateY(-50%) rotate(45deg);
-}
-.lg-progress-tick {
-  position: absolute;
-  left: 2px;
-  width: 7px;
-  height: 1px;
-  background: var(--rule);
-}
-
-/* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
-html[data-theme=legenda] .even { font-variation-settings: "opsz" 13; }
+/* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. Every “font:” puts them back, so this one has the last word;
+   the names of the other themes keep their own cut. */
+html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look *) { font-variation-settings: "opsz" 13 !important; }
 
 /* People: no columns, so no rules between them */
-html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
+html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark) { display: none; }
+/* An open panel has an edge of its own there. */
+html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }

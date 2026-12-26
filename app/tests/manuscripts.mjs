@@ -575,6 +575,53 @@ async function run() {
       assert.equal(draft.json.manuscript.chapters[0].part, 1);
     });
 
+    await check('what is written over is kept as a version, however many other words take its place', async () => {
+      clearSittingState();
+      const id = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Written Over', kind: 'novel' })).json.manuscript.id;
+      const place = `/api/manuscripts/${id}`,
+        long = makeWords(300, 'alpha'),
+        short = makeWords(50, 'beta');
+      await api(srv.baseUrl, 'PUT', `${place}/chapters/1`, { title: 'One', text: long });
+      await api(srv.baseUrl, 'PUT', `${place}/chapters/2`, { title: 'Two', text: short });
+      // Saves a chapter, and answers what the version made before it says there.
+      const save = async (n, text) => {
+        const { texts } = (await api(srv.baseUrl, 'GET', `${place}/draft`)).json;
+        const saved = await api(srv.baseUrl, 'PUT', `${place}/draft`, {
+          base: { [n]: texts[n].rev },
+          order: [
+            { n: 1, title: 'One' },
+            { n: 2, title: 'Two' },
+          ],
+          texts: { [n]: text },
+        });
+        assert.equal(saved.status, 200);
+        return saved.json.version && (await api(srv.baseUrl, 'GET', `${place}/versions/${saved.json.version.id}`)).json.texts[n].text;
+      };
+      const kept = async (n, text, was, what) => assert.equal(await save(n, text), was, what);
+      const on = `${long} evening`;
+      await kept('01', on, long, 'the first change of a sitting');
+      await kept('01', makeWords(320, 'delta'), on, 'a chapter written over with more words was not kept');
+      await kept('01', `${makeWords(320, 'delta')} evening`, undefined, 'writing on is no reason for a version');
+      await kept('02', 'x', short, 'a short chapter typed over was not kept');
+      const verse = Array.from({ length: 300 }, (_, i) => String.fromCodePoint(0x4e00 + i * 7)).join('');
+      await kept('02', verse, undefined, 'a letter is no reason for a version');
+      await kept('02', '月', verse, 'a short chapter in Chinese typed over was not kept');
+      // A longer text has every sign of the one it takes the place of.
+      const other = [...verse].filter((_, i) => i % 2).join(''),
+        signs = [...other].reverse().join('');
+      await kept('02', other, undefined, 'a sign is no reason for a version');
+      await kept('02', signs + signs, other, 'the same signs in another order are another text');
+      const versions = async () => (await api(srv.baseUrl, 'GET', `${place}/versions`)).json.length;
+      const poem = 'The tide went out at four,\nand left the lamp, the net, the door,\nand one white shell upon the shore.';
+      await save('02', poem);
+      await kept('02', 'Tomorrow, then.', poem, 'four lines written over were not kept');
+      // Undo and Redo.
+      await save('02', poem);
+      const before = await versions();
+      for (let i = 0; i < 3; i++) await save('02', 'Tomorrow, then.'), await save('02', poem);
+      assert.equal(await versions(), before, 'the same texts are kept again and again');
+    });
+
     // 6. Automatic versions (sitting, 30-min idle, >200 word drop), deduplication, named versions, restore
     await check('automatic versions, deduplication, listing newest-first, and single/whole restore work', async () => {
       clearSittingState();
@@ -613,8 +660,8 @@ async function run() {
       assert.equal(s1.json.version.auto, true);
       assert.equal(s1.json.version.words, 350);
 
-      // Immediate second small edit (removing 150 words <= 200) -> NO automatic version.
-      const ch1v2 = makeWords(151, 'alpha'); // 301 - 151 = 150 words removed (<= 200)
+      // Immediate second small edit (removing 100 words <= 200) -> NO automatic version.
+      const ch1v2 = makeWords(201, 'alpha'); // 301 - 201 = 100 words removed (<= 200)
       const s2 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s1.json.revs['01'] },
         order: [
@@ -626,8 +673,8 @@ async function run() {
       assert.equal(s2.status, 200);
       assert.equal(s2.json.version, undefined, 'Small edit within sitting should not auto-version');
 
-      // Add 300 words back (no auto-version), then remove 210 words (> 200) -> MUST auto-version!
-      const ch1Big = makeWords(400, 'gamma');
+      // Add 199 words (no auto-version), then remove 220 words (> 200) -> MUST auto-version!
+      const ch1Big = `${ch1v2} ${makeWords(199, 'gamma')}`;
       const s3 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s2.json.revs['01'] },
         order: [
@@ -639,7 +686,7 @@ async function run() {
       assert.equal(s3.status, 200);
       assert.equal(s3.json.version, undefined);
 
-      const ch1Cut = makeWords(180, 'gamma'); // 400 - 180 = 220 words removed (> 200)
+      const ch1Cut = makeWords(180, 'alpha'); // 400 - 180 = 220 words removed (> 200)
       const s4 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${vMsId}/draft`, {
         base: { '01': s3.json.revs['01'] },
         order: [
