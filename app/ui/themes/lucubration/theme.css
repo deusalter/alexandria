@@ -86,7 +86,7 @@ html[data-theme=lucubration][data-light=night] {
 }
 
 /* On two rows the lower words stand nearer the edge. */
-html[data-theme=lucubration]:is([data-lines], [data-bar="6"]) { --luc-dusk: calc(18 * var(--u)); --luc-lamp: calc(5 * var(--u)); }
+html[data-theme=lucubration]:is([data-lines], [data-bar="6"]) { --luc-dusk: calc(14 * var(--u)); --luc-lamp: calc(4 * var(--u)); }
 
 /* ---------- Day tokens (limewash north light) ---------- */
 html[data-theme=lucubration][data-light=day] {
