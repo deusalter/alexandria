@@ -3,7 +3,18 @@
 import { h } from './dom.js';
 import { closeMenu } from './menu.js';
 
-let up = null; // { id, box, before }
+let up = null; // { id, box, before, keys }
+
+// While a question is up every key is its own: it is heard here, before anything else in the page (main.js loads this
+// first), and goes no further. What the browser does by itself still happens (Tab, and Enter or Space on a button), and so
+// do copying, the size of the page and quitting. Any other held key or F key is spent, so the app's menu does not run it.
+addEventListener('keydown', (e) => {
+  if (!up) return;
+  e.stopImmediatePropagation();
+  if (up.keys(e)) return e.preventDefault();
+  const held = e.ctrlKey || e.metaKey, spared = (held && !e.altKey && /^[acq0+=-]$/i.test(e.key)) || (e.altKey && e.key === 'F4');
+  if ((held || e.altKey || /^F\d+$/.test(e.key)) && !spared && !/^(Alt|Control|Meta|Shift)$/.test(e.key)) e.preventDefault();
+}, true);
 
 function down() {
   if (!up) return;
@@ -24,17 +35,17 @@ export function askBox(q, { shown, answer }) {
     h('h2', { id: 'qbox-what' }, q.message),
     q.detail ? h('p', { id: 'qbox-more', class: 'qbox-detail' }, q.detail) : null,
     h('div', { class: 'qbox-do' }, buttons));
-  box.addEventListener('keydown', (e) => {
-    e.stopPropagation(); // the keys of the page behind are not heard
+  const keys = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
     const to = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (to) buttons[(buttons.indexOf(document.activeElement) + to + buttons.length) % buttons.length].focus();
     else if (e.key === 'Escape') say(q.cancelId);
-    else return;
-    e.preventDefault();
-  });
+    else return false;
+    return true;
+  };
   box.addEventListener('cancel', (e) => { e.preventDefault(); say(q.cancelId); });
   box.addEventListener('close', () => say(q.cancelId));
-  up = { id: q.id, box, before: document.activeElement };
+  up = { id: q.id, box, before: document.activeElement, keys };
   document.body.append(box);
   box.showModal();
   buttons[q.defaultId]?.focus();
