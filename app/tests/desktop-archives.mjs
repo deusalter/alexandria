@@ -10,6 +10,7 @@ import { _electron as electron } from 'playwright-core';
 
 import {
   checkPortableFolderAccess,
+  cloudOf,
   defaultArchiveDir,
   formatStartupError,
   formatWindowTitle,
@@ -20,6 +21,7 @@ import {
   resolveStarterLibraryDir,
   seedStarterBooks,
   shouldShowFirstRun,
+  suggestedArchiveDir,
 } from '../desktop/archives.mjs';
 import { defaultDesktopConfig, loadDesktopConfig } from '../desktop/config.mjs';
 import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
@@ -29,7 +31,7 @@ import { importEpubBuffer } from '../server/epub.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { addStarter } from '../server/starters.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
-import { createRunner, createSampleEpub } from './ui-harness.mjs';
+import { createRunner, createSampleEpub, launchBrowser } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -47,8 +49,8 @@ function hasElectronBinary() {
   }
 }
 
-async function launchDesktopNoArchive(userDataDir) {
-  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
+async function launchDesktopNoArchive(userDataDir, extraEnv = {}) {
+  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1', ...extraEnv };
   delete env.ELECTRON_RUN_AS_NODE;
   delete env.ALEXANDRIA_ARCHIVE;
   const electronApp = await electron.launch({
@@ -121,6 +123,81 @@ try {
     // Window title formatting.
     assert.equal(formatWindowTitle(path.join(docsDir, 'Alexandria'), path.join(docsDir, 'Alexandria')), 'Alexandria');
     assert.equal(formatWindowTitle(existingDir, path.join(docsDir, 'Alexandria')), 'Alexandria — ExistingArchive');
+  });
+
+  await runner.check('archives: where Documents is copied to a cloud, the folder suggested is in the home folder', async () => {
+    const home = path.join(tempRoot, 'home');
+    const cloud = path.join(home, 'OneDrive');
+    const inCloud = path.join(cloud, 'Documents');
+    const plain = path.join(home, 'Documents');
+    await fsp.mkdir(inCloud, { recursive: true });
+    await fsp.mkdir(plain, { recursive: true });
+
+    for (const name of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
+      const where = { platform: 'win32', env: { [name]: cloud }, home };
+      assert.equal(cloudOf(inCloud, where), 'OneDrive', name);
+      assert.equal(cloudOf(cloud, where), 'OneDrive', 'the OneDrive folder itself');
+      assert.equal(suggestedArchiveDir(inCloud, where), path.join(home, 'Alexandria'), name);
+      assert.equal(suggestedArchiveDir(plain, where), path.join(plain, 'Alexandria'), 'Documents on this computer');
+    }
+    const where = { platform: 'win32', env: { OneDrive: cloud.toUpperCase() }, home };
+    assert.equal(cloudOf(inCloud, where), 'OneDrive', 'whatever the capitals');
+    assert.equal(cloudOf(`${cloud}Old`, where), null, 'a name that only begins the same');
+    assert.equal(cloudOf(inCloud, { platform: 'win32', env: {}, home }), null);
+    assert.equal(cloudOf(inCloud, { platform: 'win32', env: { OneDrive: '' }, home }), null);
+
+    // An archive that already stands in Documents is not left behind.
+    await fsp.mkdir(path.join(inCloud, 'Alexandria', 'books'), { recursive: true });
+    assert.equal(suggestedArchiveDir(inCloud, where), path.join(inCloud, 'Alexandria'));
+
+    assert.equal((await inspectArchiveFolder(path.join(cloud, 'New'), where)).cloud, 'OneDrive');
+    assert.equal((await inspectArchiveFolder(inCloud, where)).cloud, 'OneDrive');
+    assert.equal((await inspectArchiveFolder(plain, where)).cloud, null);
+
+    const mac = (on) => ({ platform: 'darwin', home: '/Users/someone', syncsDocuments: () => on });
+    assert.equal(cloudOf('/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/Notes', mac(false)), 'iCloud');
+    assert.equal(cloudOf('/Users/someone/Documents', mac(true)), 'iCloud');
+    assert.equal(cloudOf('/Users/someone/Desktop/Alexandria', mac(true)), 'iCloud');
+    assert.equal(cloudOf('/Users/someone/Documents', mac(false)), null);
+    assert.equal(cloudOf('/Users/someone/Alexandria', mac(true)), null);
+    assert.equal(suggestedArchiveDir('/Users/someone/Documents', mac(true)), path.join('/Users/someone', 'Alexandria'));
+    assert.equal(suggestedArchiveDir('/Users/someone/Documents', mac(false)), defaultArchiveDir('/Users/someone/Documents'));
+    assert.equal(cloudOf(inCloud, { platform: 'linux', env: { OneDrive: cloud }, home }), null);
+  });
+
+  await runner.check('welcome: the status line says where a chosen folder is copied to, and nothing is blocked', async () => {
+    const ws = await startWelcomeServer();
+    const browser = await launchBrowser();
+    try {
+      const page = await browser.newPage();
+      await page.addInitScript(() => {
+        const look = (p) => ({
+          path: p, valid: true, exists: false, isArchive: false, bookCount: 0, manuscriptCount: 0, empty: true,
+          canOfferStarterBooks: true, cloud: p.includes('OneDrive') ? 'OneDrive' : p.includes('Mobile Documents') ? 'iCloud' : null,
+        });
+        window.alexandriaSetup = {
+          getInitialState: async () => ({ suggestedPath: '/home/someone/Alexandria', recentArchives: [] }),
+          inspectFolder: async (p) => look(p),
+          setLight() {},
+          onSeedProgress() {},
+        };
+      });
+      await page.goto(`${ws.origin}/`);
+      const status = page.locator('#folder-status');
+      const says = (text) => page.waitForFunction((t) => document.getElementById('folder-status').textContent === t, text);
+      await says('A new archive folder will be created here.');
+      await page.fill('#path-input', '/home/someone/OneDrive/Alexandria');
+      await says('A new archive folder will be created here. Copied to OneDrive.');
+      assert.equal(await page.locator('#open-btn').isEnabled(), true);
+      await page.fill('#path-input', '/Users/someone/Library/Mobile Documents/Alexandria');
+      await says('A new archive folder will be created here. Copied to iCloud.');
+      await page.fill('#path-input', '/home/someone/Alexandria');
+      await says('A new archive folder will be created here.');
+      assert.equal(await status.evaluate((el) => el.classList.contains('is-error')), false);
+    } finally {
+      await browser.close();
+      await ws.close();
+    }
   });
 
   await runner.check('archives: real writability check and portable read-only folder notice', async () => {
@@ -319,10 +396,18 @@ try {
       const archiveSeeded = path.join(tempRoot, 'SecondWithBooks');
 
       // 1. Launch without --archive -> First-Run screen appears.
-      const run1 = await launchDesktopNoArchive(udDir);
+      const ownCloud = path.join(tempRoot, 'Cloud');
+      const run1 = await launchDesktopNoArchive(udDir, { OneDriveCommercial: ownCloud });
       try {
         const setupPage = await run1.electronApp.firstWindow({ timeout: 45000 });
         await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 30000 });
+        await setupPage.waitForFunction(() => document.getElementById('path-input').value !== '', null, { timeout: 25000 });
+        const documents = await run1.electronApp.evaluate(({ app }) => app.getPath('documents'));
+        assert.equal(await setupPage.inputValue('#path-input'), suggestedArchiveDir(documents), 'the folder suggested first');
+        if (process.platform === 'win32') {
+          await setupPage.fill('#path-input', path.join(ownCloud, 'Chosen'));
+          await setupPage.waitForFunction(() => /Copied to OneDrive\.$/.test(document.getElementById('folder-status').textContent), null, { timeout: 20000 });
+        }
 
         // Starter books are offered, NOT forced (wait for async initial inspection before asserting).
         await setupPage.locator('#starter-row').waitFor({ state: 'visible', timeout: 25000 });

@@ -1,6 +1,8 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { importEpubFile } from '../server/epub.mjs';
@@ -16,6 +18,68 @@ function pathKey(p) {
 
 export function defaultArchiveDir(documentsDir) {
   return path.join(path.resolve(documentsDir), 'Alexandria');
+}
+
+const ARCHIVE_MARKS = ['books', 'manuscripts', 'state.json', 'notes', 'memory'];
+const ONEDRIVE = ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'];
+
+let finderSays;
+/** Whether this Mac keeps Desktop and Documents in iCloud Drive, as Finder notes it. */
+function finderSyncsDocuments() {
+  finderSays ??= ['FXICloudDriveDocuments', 'FXICloudDriveDesktop'].some((key) => { // one switch there, two notes
+    try {
+      return execFileSync('/usr/bin/defaults', ['read', 'com.apple.finder', key],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000 }).trim() === '1';
+    } catch {
+      return false;
+    }
+  });
+  return finderSays;
+}
+
+/** A path with its links followed, as far as it exists. */
+function followed(target) {
+  const rest = [];
+  for (let at = target; ; at = path.dirname(at)) {
+    try {
+      return path.join(fsSync.realpathSync.native(at), ...rest);
+    } catch {
+      if (path.dirname(at) === at) return target;
+      rest.unshift(path.basename(at));
+    }
+  }
+}
+
+/**
+ * The cloud this computer's own sync copies a folder to, as far as that can be told: 'OneDrive', 'iCloud' or null.
+ * It only looks.
+ */
+export function cloudOf(dir, { platform = process.platform, env = process.env, home = os.homedir(), syncsDocuments = finderSyncsDocuments } = {}) {
+  if (platform !== 'win32' && platform !== 'darwin') return null;
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const forms = (x) => (platform === process.platform ? [p.resolve(x), followed(p.resolve(x))] : [p.resolve(x)]).map((f) => f.toLowerCase());
+  const at = forms(dir);
+  const within = (root) => forms(root).some((r) => at.some((x) => {
+    const rel = p.relative(r, x);
+    return rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
+  }));
+
+  if (platform === 'win32') {
+    return ONEDRIVE.some((name) => env[name] && p.isAbsolute(env[name]) && within(env[name])) ? 'OneDrive' : null;
+  }
+  if (within(p.join(home, 'Library', 'Mobile Documents'))) return 'iCloud';
+  return ['Documents', 'Desktop'].some((name) => within(p.join(home, name))) && syncsDocuments() ? 'iCloud' : null;
+}
+
+/**
+ * The folder suggested for an archive: Alexandria in Documents, or in the home folder where Documents is copied to a
+ * cloud. An archive that already stands in Documents is still the one suggested.
+ */
+export function suggestedArchiveDir(documentsDir, where = {}) {
+  const usual = defaultArchiveDir(documentsDir);
+  if (!cloudOf(documentsDir, where)) return usual;
+  if (ARCHIVE_MARKS.some((mark) => fsSync.existsSync(path.join(usual, mark)))) return usual;
+  return path.join(where.home || os.homedir(), 'Alexandria');
 }
 
 export function resolveStarterLibraryDir({ appDir, resourcesPath = null } = {}) {
@@ -165,7 +229,7 @@ async function clearStarterStages(base, bundled) {
 /**
  * Inspect a candidate archive folder without creating or modifying anything on disk.
  */
-export async function inspectArchiveFolder(dirPath) {
+export async function inspectArchiveFolder(dirPath, where = {}) {
   if (typeof dirPath !== 'string' || !dirPath.trim()) {
     return {
       path: '',
@@ -237,17 +301,13 @@ export async function inspectArchiveFolder(dirPath) {
       manuscriptCount: 0,
       empty: true,
       canOfferStarterBooks: true,
+      cloud: cloudOf(resolved, where),
     };
   }
 
   const entries = await fs.readdir(resolved).catch(() => []);
   const entrySet = new Set(entries);
-  const isArchive =
-    entrySet.has('books') ||
-    entrySet.has('manuscripts') ||
-    entrySet.has('state.json') ||
-    entrySet.has('notes') ||
-    entrySet.has('memory');
+  const isArchive = ARCHIVE_MARKS.some((mark) => entrySet.has(mark));
 
   const [bookCount, manuscriptCount] = await Promise.all([
     countSubdirs(path.join(resolved, 'books')),
@@ -266,6 +326,7 @@ export async function inspectArchiveFolder(dirPath) {
     empty: entries.length === 0,
     canOfferStarterBooks: bookCount === 0 || cutShort,
     startersCutShort: cutShort, // some of the starter books are there already
+    cloud: cloudOf(resolved, where),
   };
 }
 

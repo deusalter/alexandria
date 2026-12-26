@@ -61,6 +61,11 @@
   function describeFolder(info) {
     if (!info) return '';
     if (!info.valid) return info.error || 'Choose a valid folder.';
+    const said = describeContents(info);
+    return info.cloud ? `${said} Copied to ${info.cloud}.` : said;
+  }
+
+  function describeContents(info) {
     if (!info.exists) {
       if (missingPreviousArchive && info.path && info.path.toLowerCase() === missingPreviousArchive.toLowerCase()) {
         return 'Your previous archive folder is no longer here. Choose its new location, or create a new archive.';
