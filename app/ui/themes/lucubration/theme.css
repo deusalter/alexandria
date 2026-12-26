@@ -224,6 +224,16 @@ html[data-theme=lucubration] .luc-plate[data-surface=human-memory] {
     radial-gradient(ellipse 48% 58% at 92% 14%, rgba(226, 164, 102, .32) 0%, transparent 72%),
     linear-gradient(180deg, var(--ground) 0%, #0E1128 55%, #0B0D1D 100%);
 }
+/* The daybook: the moon of each evening, before its date, and tonight's in the empty sky */
+html[data-theme=lucubration] .db-date { position: relative; }
+html[data-theme=lucubration] .luc-moon { position: absolute; left: calc(16 * var(--u)); top: calc(3 * var(--u)); width: calc(24 * var(--u)); height: calc(24 * var(--u)); background: var(--luc-moons) 0 0 / auto 100% no-repeat; pointer-events: none; }
+html[data-theme=lucubration][data-light=day] .luc-moon { border-radius: 50%; box-shadow: 0 0 0 1px rgb(92, 82, 68); }
+html[data-theme=lucubration] .today .luc-moon { top: calc(10 * var(--u)); }
+html[data-theme=lucubration] .is-first .luc-moon { display: none; } /* that date fills its page */
+@media (max-width: 859px) { html[data-theme=lucubration] .db-date .luc-moon { position: static; flex: none; align-self: center; margin-block: calc(-8 * var(--u)); } }
+html[data-theme=lucubration] .luc-tonight { position: absolute; pointer-events: none; }
+html[data-theme=lucubration] .luc-tonight canvas { display: block; width: 100%; height: 100%; border-radius: 50%; box-shadow: 0 0 calc(70 * var(--u)) calc(10 * var(--u)) rgba(236, 214, 170, calc(.04 + .2 * var(--full))); }
+html[data-theme=lucubration][data-light=day] .luc-tonight canvas { box-shadow: none; }
 html[data-theme=lucubration] .luc-plate[data-surface=discovery] {
   background-image:
     radial-gradient(ellipse 40% 52% at 50% 40%, rgba(236, 174, 96, .38) 0%, rgba(178, 114, 56, .16) 40%, transparent 74%),
@@ -376,7 +386,7 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head ~ p.first::first-line {
+html[data-theme=lucubration] .page.reader .column p.first::first-line {
   font-variant-caps: all-small-caps;
   letter-spacing: calc(.05em + var(--open-by, 0em));
 }
@@ -1008,7 +1018,7 @@ html[data-theme=lucubration] #toast {
 }
 
 /* ---------- Compact viewport fit (1280x800 zero clipping) ---------- */
-@media (max-width: 1440px) {
+@media (max-width: 90em) {
   html[data-theme=lucubration],
   html[data-theme=lucubration][data-light=night],
   html[data-theme=lucubration][data-light=day] {
@@ -1050,7 +1060,7 @@ html[data-theme=lucubration] #toast {
   html[data-theme=lucubration] .disc-pane { padding: 24px 36px 70px; }
   html[data-theme=lucubration] .disc { padding: 28px 34px 36px; }
 }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   html[data-theme=lucubration] .luc-wick { right: -4px; }
   html[data-theme=lucubration] .chapters { padding: 10px 10px; }
   html[data-theme=lucubration] .chl { padding: 2.5px 0 2.5px 26px; font-size: 12.5px; line-height: 1.3; }
@@ -1060,7 +1070,7 @@ html[data-theme=lucubration] #toast {
 }
 
 /* ---------- Large monitors: every place grows with --ax-scale (1.167 at 1920, 1.5 at 2560) ---------- */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
   html[data-theme=lucubration] .page.library { --title-size: calc(56px * var(--ax-scale, 1)); --label-size: calc(13px * var(--ax-scale, 1)); }
 
   /* Your memory & Discoveries scale cleanly instead of sitting as small islands */
