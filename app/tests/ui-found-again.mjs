@@ -28,6 +28,11 @@ try {
     const p = await t.page('#reader/t-keeper-2', { w: 800, h: 1300 }), was = (await place(p)).at; await note(p); const now = await place(p); ok(now.seen, 'in sight'); equal(now.at, was, 'where the page stands');
   }),
 
+  () => check('after Escape in the Studio the chapter you are in is said', async () => {
+    const p = await t.page('#studio/ms-road/01', { ready: '.cm-content .cm-line', init: listen }); await p.waitForFunction(() => document.activeElement.matches('.cm-content')); await p.evaluate(() => { window.heard = []; });
+    await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement === document.body); await said(p, 'The Toll');
+  }),
+
   ]);
 } catch (e) { t.errors.push(e.stack || String(e)); }
 await t.finish();
