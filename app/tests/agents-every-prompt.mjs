@@ -149,19 +149,19 @@ try {
     put('memory/yours/2026-12-21-walk.md', `---\ndate: 2026-12-21\nkind: journal\ntitle: A walk\n---\n${as(LATER.day)}\n\nThen it rained.\n`);
     put('notes/w-ferry.jsonl', `${marks}${JSON.stringify({ id: 'a-2', date: '2026-12-21', kind: 'note', workId: 'w-ferry', textId: 't-ferry-1', target: 't-ferry-1:2', block: 't-ferry-1:2', quote: 'the rope held', note: as(LATER.margin) })}\n`); await ensureNoteIndexReady(dir, { force: true });
   };
-  const discovery = (what) => ({ id: `d-1${what}`, agent: 'claude', date: '2026-12-21', status: 'new', title: `Of zqlater${what}`, thesis: `Both speak of zqlater${what}.`, nodes: [{ ref: AT[what], quote: LATER[what] }, { ref: 't-toll-1:1', quote: TOLL }] });
+  const discovery = (what) => ({ id: `d-91${Object.keys(AT).indexOf(what)}`, agent: 'claude', date: '2026-12-21', status: 'new', title: `Of zqlater${what}`, thesis: `Both speak of zqlater${what}.`, nodes: [{ ref: AT[what], quote: LATER[what] }, { ref: 't-toll-1:1', quote: TOLL }] });
   const thread = (what) => ({ id: `s-91${Object.keys(AT).indexOf(what)}`, date: '2026-12-21', agent: 'claude', participants: ['claude'], anchor: { ref: AT[what], quote: LATER[what] }, prompt: 'What is it?', turns: [{ id: 'turn-1', by: 'you', text: 'What is it?', status: 'done' }, { id: 'turn-2', by: 'claude', text: 'A sentence.', status: 'done' }] });
   const kept = [{ claim: 'He writes.', evidence: Object.keys(AT).map((what) => ({ ref: AT[what], quote: LATER[what], note: LATER[what] })) }], onDisk = () => { for (const f of fs.readdirSync(path.join(dir, 'discoveries'))) if (/^d-/.test(f)) fs.rmSync(path.join(dir, 'discoveries', f)); };
   /** Every way in which a quotation from there goes out again; gives the words of LATER that did, and those in the record. */
   const again = async (what) => {
-    fs.rmSync(path.join(dir, 'discoveries', 'usage.jsonl'), { force: true }); onDisk(); put(`discoveries/d-1${what}.json`, discovery(what)); put(`summons/${thread(what).id}.json`, thread(what)); const from = seen.length, was = ledger().length, now = await loadArchive(dir);
+    fs.rmSync(path.join(dir, 'discoveries', 'usage.jsonl'), { force: true }); onDisk(); put(`discoveries/${discovery(what).id}.json`, discovery(what)); put(`summons/${thread(what).id}.json`, thread(what)); const from = seen.length, was = ledger().length, now = await loadArchive(dir);
     await composeMorning(dir, { day: '2026-12-25' }); await call('POST', '/api/arrange', { agent: 'claude', request: 'Make it quieter.', place: 'morning', state: { supportedVerbs: ['morning.compose'] } }); const morning = held(seen.slice(from).join('\n'));
     await answerContestedDiscovery(dir, now, { ...discovery(what), status: 'contested', response: { text: 'I doubt it.' } }); await judgeCandidate(dir, now, { left: { ref: AT[what], start: 0, end: 200 }, right: { ref: 't-toll-1:1', start: 0, end: 60 }, signal: 'bears-on' }).catch(() => {});
     await call('POST', '/api/conversations', { agent: 'claude', prompt: 'And then?', threadId: thread(what).id }); return { morning, all: held(seen.slice(from).join('\n') + JSON.stringify(ledger().slice(was))) };
   };
   await check('a quotation that was kept goes out while it stands open, and no more once it is in a comment', async () => {
     await lay((s) => s); await updateDiscoverySettings(dir, { ceiling: 100 });
-    for (const what of Object.keys(AT)) { const { morning } = await again(what); assert.ok(morning.includes(`zqlater${what}`), `${what}: open, and not told`); }
+    const quiet = []; for (const what of Object.keys(AT)) if (!(await again(what)).morning.includes(`zqlater${what}`)) quiet.push(what); assert.deepEqual(quiet, [], 'open, and not told');
     assert.deepEqual((await stillQuoted(dir, kept))[0].evidence.map((e) => e.quote), Object.values(LATER));
     for (const [name, as] of [['%%', (s) => `%%${s}%%`], ['a part of it', (s) => s.replace(/zq\w+/, (w) => `<!-- ${w} -->`)]]) {
       await lay(as); for (const what of Object.keys(AT)) assert.deepEqual((await again(what)).all, [], `${what}, ${name}`);
