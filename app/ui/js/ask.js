@@ -147,7 +147,7 @@ const openTextId = blockId => state.route.arg || lastText(state.route.surface) |
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
 function thing() {
   const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
-  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || A.label(chosen.ref) || '' } : {};
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen } : {};
 }
 
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
@@ -353,6 +353,17 @@ export function askOnRedraw(stays) {
 const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
+// A note you ask about takes another name: the question is about it as it was, and is asked by that name.
+on('notes:renamed', ({ by }) => {
+  const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
+  for (const o of new Set([...coming, ...(open ? [open] : [])])) {
+    const { about } = o, ref = now(about.ref);
+    for (const t of o.turns) if (t.shut) t.shut = now(t.shut);
+    if (ref === about.ref) continue;
+    Object.assign(about, { ref, title: shutName(ref) });
+    if (o === open) draw(o);
+  }
+});
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
 /** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
@@ -411,6 +422,8 @@ function wear(o) {
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice, shut = null) {
+  const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
+  if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
   o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
