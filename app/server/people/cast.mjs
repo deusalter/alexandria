@@ -15,10 +15,12 @@ function settle(found, perhaps, offered, said) {
   const never = new Set((said.not || []).map(keyOf)), two = new Set((said.apart || []).flatMap(([a, b]) => [keyOf(a) + '\n' + keyOf(b), keyOf(b) + '\n' + keyOf(a)])), apart = (a, b) => a.some((x) => b.some((y) => two.has(x.key + '\n' + y.key)));
   const forms = (l) => [l.name, ...(l.also || [])].map((text) => ({ text, key: keyOf(text) })), claimed = new Map(), lines = [];
   for (const kind of KINDS) for (const l of said[kind] || []) { const mine = forms(l).filter((f) => f.key && !claimed.has(f.key)); if (!mine.length) continue; const line = { kind, name: l.name, forms: mine, said: true }; for (const f of mine) claimed.set(f.key, line); lines.push(line); }
+  // What was said of “The Glass” holds for the Glass Room, which was once found by that name; not where the Glass is somebody still.
+  const there = new Set(found.flatMap((l) => forms(l).map((f) => f.key))), short = (l, f) => { const k = l.short?.[f.key]; return k && !there.has(k) ? k : ''; };
   for (const l of found) {
-    let rest = forms(l).filter((f) => !never.has(f.key));
+    let rest = forms(l).map((f) => ({ ...f, was: short(l, f) })).filter((f) => !never.has(f.key) && (claimed.has(f.key) || !never.has(f.was)));
     while (rest.length) {   // names the person has set apart go each their own way
-      const mine = [rest[0]]; for (const f of rest.slice(1)) if (!apart(mine, [f])) mine.push(f); rest = rest.filter((f) => !mine.includes(f)); const own = mine.filter((f) => !claimed.has(f.key)), of = mine.map((f) => claimed.get(f.key)).find((x) => x && !apart(x.forms, own));
+      const mine = [rest[0]]; for (const f of rest.slice(1)) if (!apart(mine, [f])) mine.push(f); rest = rest.filter((f) => !mine.includes(f)); const own = mine.filter((f) => !claimed.has(f.key)), of = mine.map((f) => claimed.get(f.key) || claimed.get(f.was)).find((x) => x && !apart(x.forms, own));
       if (!own.length) continue; if (of) { of.forms.push(...own); for (const f of own) claimed.set(f.key, of); continue; }
       const line = { kind: l.kind, name: own[0].key === keyOf(l.name) ? l.name : own[0].text, forms: own }; for (const f of own) claimed.set(f.key, line); lines.push(line);
     }

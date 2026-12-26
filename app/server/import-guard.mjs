@@ -19,7 +19,7 @@ export const IMPORT_LIMITS = Object.freeze({
   maxImageDimension: 16384,
   maxImagePixels: 64_000_000,
   maxRawSpineRefs: 5000,
-  maxSpineItems: 2000,
+  maxSpineItems: 5000,   // the Mahabharata has 2,014
   maxTotalParsedHtmlBytes: 64 * 1024 * 1024, // 64 MB
   maxExtractedChars: 30_000_000,
   maxExtractedBlocks: 200_000,
