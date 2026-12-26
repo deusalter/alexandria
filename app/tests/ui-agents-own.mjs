@@ -159,7 +159,7 @@ try {
     for (const how of ['portable', 'none']) {
       fresh(); if (how === 'portable') available = false; else installed = []; const got = how === 'portable' ? page.waitForResponse('**/api/mcp/external') : page.waitForResponse('**/api/agents');
       await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await got; await page.locator('.see-none').first().waitFor();
-      await page.locator('.own-line').waitFor({ state: 'hidden' }); equal(await page.locator('.set-agent').allTextContents(), how === 'portable' ? ['Claude Code2.1.4', 'Codex2.1.4', 'AntigravityNot installed'] : ['Claude CodeNot installed', 'CodexNot installed', 'AntigravityNot installed'], 'Agents');
+      await page.locator('.own-line').waitFor({ state: 'hidden' }); equal(await page.locator('.set-agent').allTextContents(), how === 'portable' ? ['Claude Code2.1.4', 'Codex2.1.4', 'AntigravityNot installedGet it'] : ['Claude CodeNot installedGet it', 'CodexNot installedGet it', 'AntigravityNot installedGet it'], 'Agents');
     }
   });
 

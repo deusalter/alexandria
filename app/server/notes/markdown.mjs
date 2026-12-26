@@ -10,6 +10,7 @@
  */
 
 import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
+import { wordCount } from '../fs-atomic.mjs';
 
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
@@ -89,6 +90,7 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
   const lines = text.split(/\r?\n/);
   // What says nothing by itself: a row of a table, a task still empty, a picture alone on its line, the text of a footnote.
   const wordless = (s) => /^\|/.test(s) || /^(?:[-*+]|\d+[.)])(?:[ \t]+\[[^\]]\])?$/.test(s) || /^(?:!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]\s*|!\[[^\]]*\]\([^)]*\)\s*)+$/i.test(s) || /^\[\^[^\]\s]+\]:/.test(s);
+  const uncommented = (s) => (s.includes('`') ? s : s.replace(/ ?%%.*?%%/g, ''));
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -121,18 +123,24 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       continue;
     }
     if (isStandaloneBlockId(trimmed)) continue;
+    if (/^\[\^[^\]\s]+\]:/.test(trimmed)) {
+      // the text of a footnote goes on in the lines below it, and in those set in after an empty one
+      while (i + 1 < lines.length && (lines[i + 1].trim() ? !/^#{1,6}[ \t]|^(?:`{3}|~{3})|^ {0,3}(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(lines[i + 1]) : /^(?: {4}|\t)[ \t]*\S/.test(lines[i + 2] || ''))) i++;
+      continue;
+    }
     if (wordless(trimmed)) continue;
+    if (/^(?:>[ \t]*)+(?:\[![\w-]+\][+-]?)?$/.test(trimmed)) continue; // a quotation, or a box, that has not begun to say anything
     // A comment is not read on the page: %% … %%, on one line or over several.
     if (trimmed.startsWith('%%')) {
       const ends = trimmed.indexOf('%%', 2);
-      if (ends === trimmed.length - 2) continue;
-      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : -1;
-      if (last > 0) {
-        i = last;
+      const last = ends < 0 ? lines.findIndex((l, k) => k > i && l.includes('%%')) : i;
+      if (last >= 0) {
+        lines[last] = last === i ? trimmed.slice(ends + 2) : lines[last].slice(lines[last].indexOf('%%') + 2); // what stands after it is read
+        i = last - 1;
         continue;
       }
     }
-    const first = stripTrailingBlockId(trimmed);
+    const first = uncommented(stripTrailingBlockId(trimmed));
     if (!first) continue;
 
     const collected = [first];
@@ -143,12 +151,12 @@ export function extractOpening(content, bodyOffset = 0, maxChars = 140) {
       if (/^#{1,6}(?:[ \t]+|$)/.test(nextRaw)) break;
       if (/^(`{3,}|~{3,})/.test(nextRaw)) break;
       if (isStandaloneBlockId(nextRaw) || wordless(nextRaw)) break;
-      const next = stripTrailingBlockId(nextRaw);
+      const next = uncommented(stripTrailingBlockId(nextRaw));
       if (!next) break;
       collected.push(next);
       totalLen += 1 + next.length;
     }
-    const joined = collected.join(' ');
+    const joined = collected.join('\n'); // a dash that begins a line is a mark, one between two words is theirs
     return joined.length <= maxChars ? joined : joined.slice(0, maxChars);
   }
   return '';
@@ -225,18 +233,19 @@ function parseYamlScalar(raw) {
   return v;
 }
 
+// Some old programs end a line with \r alone, and the page shows a line there. Read as \n it keeps every place in the text.
+const asLines = (text) => (/\r(?!\n)/.test(text) ? text.replace(/\r(?!\n)/g, '\n') : text);
+
 /**
  * Parse YAML front matter without ever mutating the original text.
  */
 export function parseFrontMatter(text) {
-  const src = String(text || '');
+  const src = asLines(String(text || ''));
   // Allow optional UTF-8 BOM at offset 0.
   const bomOffset = src.startsWith('\uFEFF') ? 1 : 0;
   const sub = bomOffset ? src.slice(1) : src;
-  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
-  if (!match) {
-    // Also handle empty front matter `---\n---`
-    const emptyMatch = /^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
+  // Nothing between its lines (`---\n---`): asked first, or it would go on to the next line across the page.
+  const emptyMatch = /^---[ \t]*\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(sub);
     if (emptyMatch) {
       return {
         hasFrontMatter: true,
@@ -247,6 +256,8 @@ export function parseFrontMatter(text) {
         bodyOffset: bomOffset + emptyMatch[0].length,
       };
     }
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(sub);
+  if (!match) {
     return {
       hasFrontMatter: false,
       raw: '',
@@ -330,7 +341,8 @@ export function parseFrontMatter(text) {
           blockIndent = 0;
         }
       } else {
-        data[key] = parseYamlScalar(rest);
+        const value = parseYamlScalar(rest);
+        data[key] = key === 'title' && /^(?:number|boolean)$/.test(typeof value) ? rest : value; // a note called 1984, or True
         currentListKey = null;
       }
     } else if (/^\s+/.test(line) && currentListKey && typeof data[currentListKey] === 'object') {
@@ -1142,12 +1154,24 @@ export function parseWikiInner(inner) {
  * Parse a Markdown file completely without altering any bytes.
  */
 /** The stretches of a note no link stands in or may be made in: front matter, code and comments. */
-export function unlinkable(content) {
+export function unlinkable(said) {
+  const content = asLines(said);
   return scanProtectedRanges(content, parseFrontMatter(content).bodyOffset, buildLineOffsets(content)).protectedRanges;
 }
 
+/**
+ * What a note is called, on its page and everywhere else: the `title` in its front matter, else the name of its file
+ * (without the ending, also that of a drawing), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
+ * behind that heading. `otherwise` is said of one that has neither.
+ */
+export function nameOfNote(title, file, heading, otherwise = file) {
+  const fileName = typeof file === 'string' ? file.replace(/\.excalidraw$/i, '') : file;
+  const given = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName);
+  return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || otherwise || '';
+}
+
 export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = '' } = {}) {
-  const text = String(content || '');
+  const text = asLines(String(content || ''));
   const lineOffsets = buildLineOffsets(text);
   const frontMatter = parseFrontMatter(text);
   const fm = frontMatter.data;
@@ -1707,19 +1731,10 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
     });
   }
 
-  // Title resolution: front matter `title`, else first H1 heading, else filename stem.
-  // A note (fileName given) is called what its page is called, by its file, whatever its first heading says; only a name
-  // nobody gave (Untitled, a row of digits) stands back behind that heading.
-  const named = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName) ? fileName : '';
-  const firstH1 = headings.find((h) => h.level === 1);
-  const title =
-    (typeof fm.title === 'string' && fm.title.trim()) ||
-    named ||
-    (firstH1 && firstH1.text) ||
-    fallbackTitle;
+  const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text, fallbackTitle);
 
   const bodyText = text.slice(frontMatter.bodyOffset);
-  const words = (bodyText.match(/\S+/g) || []).length;
+  const words = wordCount(bodyText);
   const opening = extractOpening(text, frontMatter.bodyOffset, 140);
 
   const pluginBlocks = codeBlocks
@@ -1735,6 +1750,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
       data: fm,
       startOffset: frontMatter.startOffset,
       endOffset: frontMatter.endOffset,
+      bodyOffset: frontMatter.bodyOffset,
     },
     aliases,
     tags: [...tagMap.values()],
@@ -1768,12 +1784,33 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
   };
 }
 
+const decoded = (url) => {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+};
+/** An address in a Markdown link that leads to `target`, written the way the one before it was: folders that stay keep
+ *  their letters, and signs are written as %20 only where they were or have to be. */
+function addressLike(was, target, angled) {
+  const every = (seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'),
+    few = (seg) => seg.replace(angled ? /[%<>]/g : /[\s%()<>#?[\]\\"`]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29')),
+    all = !angled && /%(?!2[023589]|3[CEF]|5[BCD]|60)[\dA-F]{2}/i.test(was), // more signs than had to be
+    kept = new Map(was.split('/').map((seg) => [decoded(seg), seg])),
+    write = (each) => target.split('/').map(each).join('/');
+  if (angled && !/[<>]/.test(target) && decoded(target) === target) return target;
+  const like = write((seg) => kept.get(seg) ?? (all ? every : few)(seg));
+  return decoded(like) === target ? like : write(angled ? few : every);
+}
+
 /**
  * Surgically rewrite link targets inside a Markdown document without altering
  * any surrounding bytes, front matter, code blocks, line endings, or unknown syntax.
  *
  * `rewriter(link)` returns `null | undefined` to leave unchanged, or
  * `{ target: string }` to replace ONLY the link's target path portion.
+ * `edits` says what went where: [{ start, end, replacement }], the last first.
  */
 export function rewriteLinksInMarkdown(content, rewriter) {
   const text = String(content || '');
@@ -1804,27 +1841,19 @@ export function rewriteLinksInMarkdown(content, rewriter) {
         replacement: leadWs + nextTarget + trailWs,
       });
     } else if (link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef') {
-      // Encode spaces, parens, and special chars if not wrapped in `<...>`
-      let encodedPath = result.target;
-      if (!link.angled) {
-        encodedPath = result.target
-          .split('/')
-          .map((seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'))
-          .join('/');
-      }
       const origUrl = text.slice(link.targetStart, link.targetEnd);
       const hashIdx = origUrl.indexOf('#');
       const suffix = hashIdx === -1 ? '' : origUrl.slice(hashIdx);
       edits.push({
         start: link.targetStart,
         end: link.targetEnd,
-        replacement: encodedPath + suffix,
+        replacement: addressLike(hashIdx === -1 ? origUrl : origUrl.slice(0, hashIdx), result.target, link.angled) + suffix,
       });
     }
   }
 
   if (edits.length === 0) {
-    return { content: text, changes: 0 };
+    return { content: text, changes: 0, edits };
   }
 
   // Apply edits in descending offset order so earlier offsets stay valid
@@ -1833,5 +1862,5 @@ export function rewriteLinksInMarkdown(content, rewriter) {
   for (const edit of edits) {
     out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
   }
-  return { content: out, changes: edits.length };
+  return { content: out, changes: edits.length, edits };
 }

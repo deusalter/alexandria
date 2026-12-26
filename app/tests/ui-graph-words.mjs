@@ -307,14 +307,18 @@ try {
   });
 
   await check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
+    // The two pages of the discovery are here already: where they take more than a moment, the card says meanwhile why.
+    await page.evaluate(async ids => { const { openChapter } = await import('/ui/js/archive.js'); for (const id of ids) await openChapter(id); }, [t1, t2]);
+    await page.locator('.gfoot-which').click(); // its menu, opened once, does not take the arrows from then on
+    await page.keyboard.press('Escape');
     await page.locator('.gfoot-which').focus();
     await ear.said();
     ear.kept.length = 0;
-    const node = await ear.press('ArrowDown');
+    const node = await ear.press('ArrowDown', { some: true });
     const thing = await name();
     ok(node.length === 1 && node[0].startsWith(thing + ', ') && node[0].endsWith('Open, button'), 'Heard at a thing: ' + JSON.stringify(node));
     const walk = [];
-    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'PageDown']) walk.push([key, await ear.press(key)]);
+    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'PageDown']) walk.push([key, await ear.press(key, { some: true })]);
     for (const [key, heard] of walk) ok(heard.length === 1 && !twice(heard).length, `${key} is not said once: ${JSON.stringify(heard)}`);
     ok(!ear.kept.length, 'Keys the screen reader would keep for itself: ' + ear.kept.join(' '));
 

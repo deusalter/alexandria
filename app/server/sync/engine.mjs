@@ -1173,7 +1173,7 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
       const meta = JSON.parse(raw);
       await createVersionSnapshot(archiveDir, msId, {
         meta,
-        name: 'Before conflict resolution',
+        name: 'Before two versions became one',
         auto: true,
       });
     });
