@@ -1734,6 +1734,7 @@ export async function importObsidianVault(
       for (const [sha, own] of Object.entries(vaultEntry.chaptersGone || {})) if (knownBefore && !knownBefore([own])) shutBefore.add(sha);
       const isKeptOne = (ch) => Boolean(knownBefore) && (shutBefore.has(ch.srcHash) || hasKept(ch.buf.toString('utf8')));
       const toClose = new Set(); // the chapterEntries that agents may not read
+      const shutBeside = [], shutNow = []; // the files of these that are new, or have new words
 
       // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
       // so new chapters can NEVER overwrite existing/edited chapters or steal another chapter's metadata.
@@ -1952,6 +1953,7 @@ export async function importObsidianVault(
           if (prevChMeta?.id) numberBefore.set(entryObj, prevChMeta.id);
           else if (cls.prev) beside.add(entryObj);
           if (grp.allowAgents && (grp.closed.has(ch.file) || (!prevChMeta && !cls.prev && isKeptOne(ch)))) toClose.add(entryObj);
+          if (grp.allowAgents && grp.closed.has(ch.file) && cls.status !== 'same') shutNow.push(ch);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
@@ -2022,13 +2024,16 @@ export async function importObsidianVault(
       }
 
       // A chapter that you put into a folder that agents may not read comes from there as a new one. What came of it here
-      // before, also when it was divided since, is closed with it.
-      if (grp.allowAgents && grp.closed.size > 0) {
-        const there = new Map(readChapters.map((ch) => [ch.relPath, ch.srcHash])), nameIn = (rel) => path.posix.basename(rel).toLowerCase();
-        const left = Object.entries(vaultEntry.files).filter(([rel, r]) => r?.manuscriptId === msId && there.get(rel) !== r.sourceSha256);
-        const moved = readChapters.filter((ch) => grp.closed.has(ch.file) && left.some(([rel, r]) => r.sourceSha256 === ch.srcHash || (!there.has(rel) && nameIn(rel) === nameIn(ch.relPath))));
-        const isOfThem = sharesWith(moved.map((ch) => ch.buf.toString('utf8')));
-        if (moved.length) for (const c of chapterMetaEntries) if (isOfThem(await fsp.readFile(safeResolve(msDir, c.file), 'utf8').catch(() => ''))) toClose.add(c);
+      // before, also when it was divided since, is closed with it. What the vault has in an open folder with the same words is not.
+      if (shutNow.length) {
+        const isOfThem = sharesWith(shutNow.map((ch) => ch.buf.toString('utf8'))), openThere = new Set(readChapters.filter((ch) => !grp.closed.has(ch.file)).map((ch) => ch.srcHash));
+        for (const c of chapterMetaEntries) {
+          const now = await fsp.readFile(safeResolve(msDir, c.file)).catch(() => null);
+          if (now && !openThere.has(sha256(now)) && isOfThem(now.toString('utf8'))) toClose.add(c);
+        }
+        for (const r of rulesBefore.shown?.get(msId.toLowerCase())?.rows || []) { // and what lies there without being listed
+          if (r.rev && isOfThem(await fsp.readFile(safeResolve(msDir, r.file), 'utf8').catch(() => ''))) shutBeside.push({ ref: r.ref, own: r.names[0], label: r.title, closed: true });
+        }
       }
 
       // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
@@ -2136,7 +2141,7 @@ export async function importObsidianVault(
         const closed = toClose.has(c) || (was ? wasClosed(was) : beside.has(c) && Boolean(knownBefore) && !knownBefore([c.own]));
         return { ref: c.id, own: c.own, label: c.title, closed, again: Boolean(renumbered && was && sharedBefore?.has(was)) };
       });
-      await chaptersCame(archiveDir, msId, chapters);
+      await chaptersCame(archiveDir, msId, [...chapters, ...shutBeside.filter((x) => !chapters.some((c) => c.own === x.own))]);
       entityPrivacyEntries.push(...[...toClose].map((c) => ({ ref: c.id, kind: 'chapter', label: c.title, allowAgents: false })));
 
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
