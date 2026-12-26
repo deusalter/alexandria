@@ -9,6 +9,7 @@ import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
+import { bookEnd } from './book-end.js';
 import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn } from '../read.js';
 import { go, lastText } from '../router.js';
@@ -55,6 +56,8 @@ function saidBeside(P) {
     .filter(x => !taken.some(t => t.from === x.id && (t.target === x.target || t.text === A.get(x.id)?.parting?.text)));
   return taken.map(takenNote).concat(asked.map(x => ({ ...x, summons: x.id })));
 }
+
+on('archive:changed', () => now?.reader?.flow?.ending());
 
 // Your marks change in memory at once.
 export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
@@ -107,6 +110,7 @@ const context = shell => ({
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
   asset,
+  end: bookEnd,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   opens: (P, work, part) => { if (state.route.surface === 'reader') drawOpening(P, work, part); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
