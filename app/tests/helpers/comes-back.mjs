@@ -58,9 +58,9 @@ export async function comesBackIn(...names) {
       let first; // a new archive is still being read at the start: its first book is there before its chapters are
       for (const end = Date.now() + 30000; !(first = (await get('/api/corpus.json')).works[0]?.anchorTexts?.[0]) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
       assert.ok(first, 'the first book never had a chapter');
-      const { blocks } = await get('/api/texts/' + first);
-      const words = [...new Set(JSON.stringify(blocks).toLowerCase().match(/[a-z]{4,}/g))];
-      assert.ok(words.length >= 200, `${words.length} words to search for`);
+      const words = [], ROUNDS = 5; // before the first count: until then the browser itself goes on preparing scripts
+      for (const work of works) if (words.length < (ROUNDS + 2) * 40) for (const w of JSON.stringify((await get('/api/works/' + work + '/texts?include=blocks')).texts).toLowerCase().match(/[a-z]{4,}/g)) if (!words.includes(w) && words.length < (ROUNDS + 2) * 40) words.push(w);
+      assert.equal(words.length, (ROUNDS + 2) * 40, `${words.length} words to search for`);
       const app = await openWatched(browser, srv, { named: false });
       // Each is waited for: the page asks a moment after you type, and one typed over before that is never asked.
       const search = async (word) => {
@@ -77,7 +77,7 @@ export async function comesBackIn(...names) {
         if (n > 1) for (const word of [...words.slice(0, 39), 'the']) await search(word);
         await app.quiet('Search');
         await app.page.keyboard.press('Escape'); await app.page.keyboard.press('Escape');
-      }, 3, 1);
+      }, ROUNDS, 1);
       assert.equal(left, '', 'forty more searches leave');
       await app.context.close();
     });
