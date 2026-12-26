@@ -677,8 +677,17 @@ function writeToday(P, has) {
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
+  let gone = null; // the page that was emptied: { words, given, by }, by: whether a step back did it, and not you
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
+    const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase(), back = key === 'z' && !e.shiftKey, on = key === 'y' || (key === 'z' && e.shiftKey);
+    if (!gone || box.value || !(gone.by ? on : back)) return;
+    // What you took out of it is one step away, as on every page.
+    e.preventDefault();
+    const { words, given } = gone;
+    gone = null;
+    f.given = given;
+    asPage('').fill(words, words.length);
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
@@ -687,7 +696,8 @@ function writeToday(P, has) {
     hold();
     fit();
     names.sync();
-    if (!box.value) (f.cleared = true), (f.given = null);
+    if (box.value) gone = null; // you have begun anew
+    else (f.cleared = true), (f.given = null);
     wrote(box.value);
     // A link begins: the names of your notes are offered on a page.
     if (box.selectionStart !== box.selectionEnd || !box.value.slice(0, box.selectionStart).endsWith('[[')) return;
@@ -710,12 +720,19 @@ function writeToday(P, has) {
   }
   /** From a template on, and from the first link, today is read as it is written, as every other day is. Emptied, it is the box again. */
   function asPage(text) {
+    let words = text, undone = false; // the last there were, and whether a step back is under way
     const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
       wrote(now);
-      if (!now.trim()) queueMicrotask(asBox);
+      if (now.trim()) return void (words = now);
+      const by = undone;
+      queueMicrotask(() => asBox(by));
     } });
-    const asBox = () => {
+    s.el.addEventListener('keydown', e => {
+      undone = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
+    }, true);
+    const asBox = by => {
       if (!s.el.isConnected || s.text().trim()) return;
+      gone = words.trim() ? { words, given: f.given, by } : null;
       const here = s.el.contains(document.activeElement) || document.activeElement === document.body;
       s.close();
       s.destroy();
