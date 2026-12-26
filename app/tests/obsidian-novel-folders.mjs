@@ -90,8 +90,16 @@ try {
   await comes('two drafts are two manuscripts', ['Novel/Draft 1/Chapter 1.md', 'Novel/Draft 1/Chapter 2.md', 'Novel/Draft 1/Chapter 3.md', 'Novel/Draft 2/Chapter 1.md', 'Novel/Draft 2/Chapter 2.md', 'Novel/Draft 2/Chapter 3.md'],
     Object.fromEntries([1, 2].map((n) => [`Novel, Draft ${n}`, [[], '1 Chapter 1', '1 Chapter 2', '1 Chapter 3']])));
   await comes('the parts lie at the top: the vault is the novel', ['Ideas.md', 'Part 1/Boat.md', 'Part 2/Fog.md'], { 'My Vault': [[1, 2], '1 Boat', '2 Fog'] }, ['Ideas.md']);
-  await comes('what is no novel stays notes', ['10 Projects/Roof.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md'], {},
-    ['10 Projects/Roof.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md']);
+  await comes('scenes with two numbers make a book of any folder', ['Bell/01 Quay/1.1 Boat.md', 'Bell/02 Fog/2.1 Rope.md'], { Bell: [['Quay', 'Fog'], '1 Boat', '2 Rope'] });
+  await check('a part at the top of the vault that comes later is not mixed into the one that came before', async () => {
+    const part = (n, names) => names.map((x, i) => `Part ${n}/0${i + 1} ${x}.md`), v = await vaultOf(part(1, ['Quay', 'Boat', 'Net']));
+    await v.move();
+    await v.put(part(2, ['Fog', 'Rope', 'End']));
+    const then = { 'Part 1': [[], '1 Quay', '1 Boat', '1 Net'], 'Part 2': [[], '1 Fog', '1 Rope', '1 End'] };
+    assert.deepEqual([(await v.move()).books, (await v.move()).books], [then, then]);
+  });
+  await comes('what is no novel stays notes', ['10 Projects/Roof.md', 'Plans/01 Alpha/01 Kickoff.md', 'Plans/02 Beta/01 Kickoff.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md'], {},
+    ['10 Projects/Roof.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md', 'Plans/01 Alpha/01 Kickoff.md', 'Plans/02 Beta/01 Kickoff.md']);
 
   const index = (scenes, folder = '/') => `---\nlongform:\n  format: scenes\n  title: The Drowned Bell\n  workflow: Default Workflow\n  sceneFolder: ${folder}\n  scenes:\n${scenes.map((x) => `    - ${x}\n`).join('')}  ignoredFiles: []\n---\n`;
   await comes('the scenes of Longform come in its order, under its title, and what its list does not name is a note',

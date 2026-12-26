@@ -32,8 +32,10 @@ function partsIn(folder, { folders, notesIn, isBook }) {
   if (parts.length >= 2 && !(parts.every((f) => /^(?:\d+[\s._-]+)?(?:book|buch|livre|libro)/i.test(leaf(f))) && parts.some(deeper))) return parts;
   if (!folder) return []; // "10 Projects" beside "20 Areas" is how people keep a whole vault
   const counted = kids.filter((f) => CHAPTER.test(leaf(f)) || COUNTED.test(leaf(f)));
-  const written = counted.flatMap(notesIn).filter((f) => isNamedChapter(f.stem));
-  return counted.length >= 2 && (isBook(folder) || written.length * 2 >= counted.flatMap(notesIn).length) ? counted : [];
+  // "01 Alpha" and "02 Beta" may be projects: then it takes scenes, "1.2 Quay" or "Scene 2", to say that this is a book.
+  const said = counted.some((f) => CHAPTER.test(leaf(f))) ? isNamedChapter : (stem) => /^(?:\d+\.\d|scene[\s._-]*\d)/i.test(stem);
+  const all = counted.flatMap(notesIn), written = all.filter((f) => said(f.stem));
+  return counted.length >= 2 && (isBook(folder) || written.length * 2 >= all.length) ? counted : [];
 }
 
 /**
