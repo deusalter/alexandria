@@ -10,7 +10,7 @@ import {
   renderManuscriptCitationsSync,
 } from '../server/scholar/citations.mjs';
 import { prepareManuscriptCitations } from '../server/export/scholar-citations.mjs';
-import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
+import { createCslProcessor, formatPageRanges } from '../server/scholar/csl-engine.mjs';
 import { shortTitleAlone } from '../server/scholar/util.mjs';
 import {
   deleteCustomStyle,
@@ -1358,6 +1358,28 @@ await check('a short title that begins with the author does not name the author 
   assert.equal(shortTitleAlone('Emerson, Mind on Fire', 'Emerson, Mind on Fire: A Life', emerson), 'Emerson, Mind on Fire');
   assert.equal(shortTitleAlone('Moby-Dick', 'Moby-Dick; or, The Whale', emerson), 'Moby-Dick');
   assert.equal(shortTitleAlone(undefined, 'Essays', undefined), '');
+});
+
+await check('pages are shortened as each style shortens them, and only pages', async () => {
+  const said = (page, format) => formatPageRanges(page, format);
+  assert.deepEqual(['3-10', '71–72', '100–104', '107–8', '321-25', '1087-1089', '1496-1504', '11564-11615'].map((x) => said(x, 'chicago-16')), ['3–10', '71–72', '100–104', '107–8', '321–25', '1087–89', '1496–504', '11564–615']);
+  assert.equal(said('1496–1504', 'chicago'), '1496–1504');
+  assert.deepEqual(['103-104', '395-401', '1159–1168'].map((x) => said(x, 'minimal-two')), ['103–04', '395–401', '1159–68']);
+  assert.deepEqual(['321-25', '3, 304–345'].map((x) => said(x, 'expanded')), ['321–325', '3, 304–345']);
+  for (const kept of ['e102–e109', '345–304', '275a–275b', 'xii–xv', '12:304–12:345', '9–A']) assert.equal(said(kept, 'chicago-16'), kept);
+  assert.equal(said('304-345', ''), '304–345');
+  const goody = { id: 'goody', type: 'article-journal', title: 'Letters', author: [{ family: 'Goody', given: 'Jack' }], 'container-title': 'Studies', volume: '5', issued: { 'date-parts': [[1963]] }, page: '304-345' };
+  for (const [styleId, pages] of [['chicago-note-bibliography', '304–45'], ['chicago-author-date', '304–45'], ['mla', '304–45'], ['apa', '304–345']]) {
+    const [entry] = renderManuscriptCitationsSync('[@goody]', { sources: new Map([['goody', goody]]), styleId, styleXml: await fs.readFile(new URL(`../server/scholar/styles/${styleId}.csl`, import.meta.url), 'utf8') }).bibliography;
+    assert.ok(new RegExp(`(?<!\\d)${pages}(?!\\d)`).test(entry.text), `${styleId}: ${entry.text}`);
+  }
+});
+
+await check('a note begins with a capital, and words in the middle of your own note do not', async () => {
+  const ong = { id: 'ong', type: 'book', title: 'Orality', author: [{ family: 'Ong', given: 'Walter' }] }, styleXml = await fs.readFile(new URL('../server/scholar/styles/chicago-note-bibliography.csl', import.meta.url), 'utf8');
+  const { citations: [first, own] } = renderManuscriptCitationsSync('A store [see @ong, 78; cf. @ong, 80]. Mine.[^a]\n\n[^a]: On this [see @ong, 90].', { sources: new Map([['ong', ong]]), styleId: 'chicago-note-bibliography', styleXml });
+  assert.match(first.text, /^See Walter Ong, .*; cf\. /);
+  assert.match(own.text, /^\(?see /);
 });
 
 if (failed > 0) {
