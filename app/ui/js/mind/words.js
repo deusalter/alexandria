@@ -4,7 +4,7 @@ import { printed } from '../../reader/set.js';
 import { fold, meaning } from '../../reader/word.js';
 import { A, api } from '../archive.js';
 import { h } from '../dom.js';
-import { toast } from '../pieces.js';
+import { nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -23,7 +23,7 @@ function said(w, lang) {
 export async function words(P, ctx) {
   const guide = [h('span'), h('span')], turn = [['Newer', -1], ['Older', 1]].map(([name, by]) => h('button', { type: 'button', class: 'mbt', onclick: () => to(at + by) }, name));
   const run = h('div', { class: 'wd-run' }), blank = h('div', { class: 'wd-blank' }), page = h('div', { class: 'wd-page' }, h('header', { class: 'wd-guide', 'aria-hidden': 'true' }, guide), run, h('div', { class: 'wd-foot' }, turn));
-  let all, at = 0, gone = false;
+  let all, at = 0, gone = false, none = null;
   P.page.classList.add('is-words');
   try { all = (await api('GET', '/api/words')).words; } catch (e) { P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Your words could not be read'), h('p', null, e.message))); return; }
   if (!P.page.isConnected) return;
@@ -79,14 +79,14 @@ export async function words(P, ctx) {
     const lang = /^en/i.test(book?.lang || book?.language || 'en') ? 'en' : 'und', from = [by ? h('span', { class: 'wd-by' }, by) : null, by ? ', ' : null, h('cite', null, printed(name, lang))];
     const el = h('article', { class: 'wd', 'data-id': w.id }, h('h3', null, h('button', { type: 'button', class: 'wd-word', 'aria-expanded': 'false', ...runs(w.word), onclick: e => open(w, el, e.currentTarget) }, printed(w.word, lang))),
       h('p', { class: 'wd-said', ...runs(w.quote || '') }, said(w, lang)),
-      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}`, onclick: () => replace(location.hash, { state: { word: w.id } }) }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
+      h('p', { class: 'wd-from' }, book ? h('a', { href: `#reader/${w.textId}?at=${w.target}&start=${w.start}&end=${w.end}${w.met ? '&words=' + encodeURIComponent(w.met) : ''}`, onclick: () => replace(location.hash, { state: { word: w.id } }) }, from) : from, h('button', { type: 'button', class: 'wd-out', 'aria-label': `Take out ${w.word}`, onclick: () => out(w, el) }, 'Take out')));
     return el;
   }
 
   function draw() {
     if (!all.length) A.meta.words = false;
-    if (!all.length) { page.remove(); if (!P.leaf.querySelector('.mind-empty')) P.leaf.append(h('div', { class: 'mind-empty' }, h('h1', null, 'No words yet'), h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'))); return; }
-    P.leaf.querySelector('.mind-empty')?.remove(); let was = '';
+    if (!all.length) { page.remove(); if (!none) P.page.append(none = nothing('No words yet', h('a', { class: 'primary', href: '#library' }, 'Go to the Library'))); return; }
+    none?.remove(); none = null; let was = '';
     run.replaceChildren(...all.flatMap(w => { const m = w.date ? month(new Date(w.date)) : was, head = m === was ? null : h('h2', null, was = m); return [head, entry(w)].filter(Boolean); }));
     if (!page.isConnected) P.leaf.append(page);
     again();

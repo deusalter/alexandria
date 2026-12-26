@@ -990,17 +990,17 @@ html[data-theme=tacet] .t-playhead-line::before {
   border-left: 4px solid var(--p-you);
 }
 
-@media (max-width: 1360px), (max-height: 860px) {
+@media (max-width: 85em), (max-height: 53.75em) {
   html[data-theme=tacet] .page.library .shelf { margin: 2px 0 0; }
 }
 
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=tacet] { --margin-w: 224px; --gutter: 48px; }
   html[data-theme=tacet] .where { padding: 20px 36px 0; }
 }
 
 /* Large monitors (1920 & 2560): scale Library, Memory & Discoveries with --ax-scale so places fill the screen */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
 
   html[data-theme=tacet] .page.memory .place-title,
   html[data-theme=tacet] .page.discovery .place-title { font-size: calc(54px * var(--ax-scale, 1)); }
@@ -1048,8 +1048,17 @@ html[data-theme=tacet] #finder :is(.fi-text, .fi-line).mk-you { color: var(--ink
 /* Who is in it is not a place in the text: there is nothing to follow at the edge. */
 html[data-theme=tacet] .writing-page.names .t-playhead-rail { visibility: hidden; }
 
+html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
+
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Your days: a staff runs across the sheet where days lie between, and bears their rests (silence.js). */
+html[data-theme=tacet] .db-day[data-silence] { position: relative; margin-bottom: var(--s-4); padding-bottom: calc(66 * var(--u)); }
+html[data-theme=tacet] .db-day[data-silence] + .db-month { margin-top: var(--s-5); }
+.t-silence { position: absolute; left: 0; bottom: calc(8 * var(--u)); width: 100%; height: calc(33 * var(--u)); grid-column: 1 / -1; pointer-events: none; }
+.t-silence.of { grid-column: -2 / -1; }
+.t-silence .line { fill: var(--rule); } .t-silence .rest { fill: var(--ink); }
+
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
 

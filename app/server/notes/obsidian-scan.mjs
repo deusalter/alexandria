@@ -11,12 +11,14 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { placeAmongNotes } from './safe-names.mjs';
 import {
   classifyExtension,
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
 import { agesOf } from './vault-look.mjs';
+import { byFormat, daysNamed } from '../../ui/js/mind/day-names.js';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -28,9 +30,6 @@ export const MAX_TEXT_IMPORT_BYTES = 128 * 1024 * 1024;
 export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
 
 const BLOCKED_EXTS = new Set([
   '.exe', '.dll', '.so', '.dylib', '.app', '.msi', '.dmg',
@@ -372,10 +371,6 @@ function classifySkippedEntry(name, isDir, isSymlink) {
     if (lower.startsWith('.~lock.')) return 'Editor lock file';
     if (lower === '.ds_store' || lower === '.stfolder') return 'System or sync metadata';
     return isDir ? 'Hidden folder' : 'Hidden file';
-  }
-
-  if (ILLEGAL_OS_SEGMENT_RE.test(name) || WINDOWS_RESERVED_RE.test(name)) {
-    return 'Unsupported file or folder name';
   }
 
   if (isDir) {
@@ -738,7 +733,7 @@ export function extractChapterOrder(file, fmData = null) {
       if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
     }
   }
-  if (DATED_FILENAME_RE.test(file.stem)) return null;
+  if (file.day || DATED_FILENAME_RE.test(file.stem)) return null;
   const numMatch = NUMBERED_CHAPTER_RE.exec(file.stem);
   if (numMatch) {
     const n = Number(numMatch[1]);
@@ -846,13 +841,13 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
     return { suggest: 'sources', chapters: null };
   }
 
-  // 2. Daybook: dated YYYY-MM-DD*.md filenames (>= 60%) OR explicit journal/daily folder name with dated notes
+  // 2. Daybook: names that are a day, however it is written (>= 60%) OR explicit journal/daily folder name with dated notes
   if (noteFiles.length > 0) {
     let datedFilenameCount = 0;
     let explicitDateCount = 0;
     for (const f of noteFiles) {
       const m = DATED_FILENAME_RE.exec(f.stem);
-      if (m && isValidIsoDate(m[1])) {
+      if (f.day || (m && isValidIsoDate(m[1]))) {
         datedFilenameCount += 1;
         explicitDateCount += 1;
       } else if (f.fmDate) {
@@ -944,6 +939,47 @@ export async function templatesOfVault(vaultPath, folders) {
   return { folders: folders.filter((f) => named.has(pathKey(f))), day: pathKey(daily?.template).replace(/\.(?:md|markdown)$/, '') };
 }
 
+/**
+ * Puts on each note that is named after a day which one it is (`day`), when that is not written 2026-03-01 anyway: as
+ * Obsidian's own daily notes or Periodic Notes make the name, or as people write a day. Of 03-04-2026 the other notes of
+ * the folder, then of the vault, say which number is the month; where none does, it stays unsaid.
+ */
+export async function nameDays(vaultPath, files) {
+  const [own, periodic] = await Promise.all([
+    readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'plugins', 'periodic-notes', 'data.json'),
+  ]);
+  const made = [own, periodic?.daily]
+    .filter((s) => s && typeof s.format === 'string' && s.format.trim())
+    .map((s) => ({ under: pathKey(s.folder), dayOf: byFormat(s.format.trim()) }));
+  const open = []; // those that can be two days
+  const seen = new Map(); // folder, and null for the vault -> which orders its notes show
+  for (const f of files) {
+    if (!f.isNote || DATED_FILENAME_RE.test(f.stem)) continue;
+    const way = f.folder ? `${f.folder}/${f.stem}` : f.stem;
+    for (const { under, dayOf } of made) {
+      const depth = under ? under.split('/').length : 0;
+      const inIt = !under || pathKey(f.folder) === under || pathKey(f.folder).startsWith(`${under}/`);
+      if (!f.day && inIt) f.day = dayOf(way.split('/').slice(depth).join('/')) || undefined;
+    }
+    if (f.day) continue;
+    const days = daysNamed(way);
+    if (days.length && daysNamed(way, true)[0] !== daysNamed(way, false)[0]) open.push([f, way, days]);
+    else if (days.length) {
+      f.day = days[0];
+      const [, first] = /^\D*(\d{1,2})\D+\d{1,2}\D+\d{4}\D*$/.exec(f.stem) || [];
+      const day = Number(f.day.slice(8)), month = Number(f.day.slice(5, 7));
+      if (first && day !== month) for (const at of [f.folder, null]) seen.set(at, (seen.get(at) || new Set()).add(Number(first) === month));
+    }
+  }
+  for (const [f, way, days] of open) {
+    // With dots the day is first nearly everywhere: only its own folder can say otherwise.
+    const order = [seen.get(f.folder), days.length > 1 ? seen.get(null) : null].find((s) => s?.size === 1);
+    if (order) f.day = daysNamed(way, [...order][0])[0];
+    else if (days.length === 1) f.day = days[0];
+  }
+}
+
 /** Commands of Templater, which only Obsidian can carry out. */
 export const hasTemplaterCommands = (text) => /<%[\s\S]*?%>/.test(text);
 
@@ -1020,7 +1056,7 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
         if (targetAction === 'notes') {
-          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
           if (blockingAncestor) {
             return {
               status: 'conflict',
@@ -1049,11 +1085,11 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
 
   // Never imported before (or action changed): check pre-existing file for a target that keeps the file's name
   if (targetAction === 'notes' || targetAction === 'templates') {
-    const destRel = targetAction === 'notes' ? `memory/notes/${file.relPath}` : templateDest;
+    const destRel = targetAction === 'notes' ? `memory/notes/${file.at}` : templateDest;
     const destAbs = safeResolve(archiveDir, ...destRel.split('/'));
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
-      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
       if (blockingAncestor) {
         return { status: 'conflict', prev: null, conflictReason: 'destination-parent-is-file', blockingAncestor };
       }
@@ -1069,6 +1105,13 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   }
 
   return { status: 'new', prev: null };
+}
+
+/** Earlier versions left the properties of a day behind. They come with the next move, where you have changed nothing since. */
+export async function cameWithoutProperties(archiveDir, cls, hasProperties) {
+  const prev = cls.status === 'same' && hasProperties && cls.prev;
+  if (!prev || prev.action !== 'daybook' || prev.properties || !prev.destRelPath || !prev.destSha256) return false;
+  return (await hashFileIfExists(safeResolve(archiveDir, ...prev.destRelPath.split('/')))) === prev.destSha256;
 }
 
 // ---------- Conflict sibling filename helper ----------
@@ -1145,7 +1188,9 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const vaultManifest = manifest.vaults[vaultKey]?.files || {};
 
   const { files, folders: walkedFolders, skipped } = await walkVaultReadOnly(resolvedVault);
+  await nameDays(resolvedVault, files);
   const notUnderstood = [];
+  placeAmongNotes(files, vaultManifest);
 
   // Read & inspect every discovered file read-only with bounded concurrency.
   // Large files and binary attachments are hashed as streams so files over 2 GiB
@@ -1159,6 +1204,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
+      let hasProperties = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1191,6 +1237,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
           if (decoded.ok) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
+            hasProperties = parsed.frontMatter.hasFrontMatter;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
             opening = parsed.opening;
@@ -1226,6 +1273,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         opening,
         chapterOrder,
         templater,
+        hasProperties,
       };
     } catch (err) {
       skipped.push({
@@ -1292,10 +1340,11 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
-    suggestionByFolder.set(
-      fp,
-      holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree)
-    );
+    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
+    // Days that came as something else before are here already: as days they would come a second time.
+    const before = its.suggest === 'daybook' && chosenBefore.get(fp);
+    if (before && before !== 'daybook' && (direct.length ? direct : subtree).some((f) => f.day && vaultManifest[f.relPath]?.action === before)) its = { suggest: before, chapters: null };
+    suggestionByFolder.set(fp, its);
   }
 
   // Classify each file against manifest + current archive state
@@ -1307,7 +1356,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
       const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-      statusByPath.set(f.relPath, cls.status);
+      statusByPath.set(f.relPath, (await cameWithoutProperties(archiveDir, cls, f.hasProperties)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({
         path: f.relPath,
