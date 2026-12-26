@@ -14,6 +14,7 @@ import {
   validateRelPath,
 } from '../notes/store.mjs';
 import { parseMarkdown } from '../notes/markdown.mjs';
+import { drawnWords } from '../../ui/js/mind/drawing-read.js';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -464,6 +465,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     return { notFound: false, excluded: null, unreadable: true, note: null };
   }
 
+  if (loaded.kind === 'markdown') loaded = { ...loaded, content: drawnWords(loaded.content) }; // of a drawing its words, and not its lines
+
   // Scrub outgoing links, backlinks, and inline links pointing to any excluded note or folder.
   const allOutgoing = Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : [];
   const safeOutgoing = allOutgoing
@@ -594,7 +597,7 @@ const NOTES_READ = 80;
 function buildOrFtsExpr(words) {
   const unique = new Map();
   for (const { word, prefix } of words) {
-    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) {
+    for (const t of bare(word).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu) || []) {
       if (t.length >= 2 && unique.size < 12) unique.set(t, prefix || CJK_RE.test(t));
     }
   }

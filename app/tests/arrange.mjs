@@ -658,7 +658,7 @@ async function main() {
       const doneEvents = res.events.filter((e) => e.event === 'done');
       assert.equal(doneEvents.length, 0, 'Should not emit done event on double invalid JSON');
       assert.equal(errorEvents.length, 1, `Expected 1 error event, got ${errorEvents.length}`);
-      assert.match(errorEvents[0].data?.message || '', /did not return valid arrangement JSON/i);
+      assert.equal(errorEvents[0].data?.message, 'Claude Code gave no answer that can be read. Try again.');
 
       const afterFiles = await listArrangementFiles(tempArchive);
       const newFiles = afterFiles.filter((f) => !beforeFiles.has(f));

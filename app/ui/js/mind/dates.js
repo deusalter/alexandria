@@ -17,5 +17,5 @@ export function onlyDate(words, date) {
   // its name first: the 12 of 12 December is the day
   return take(w => +w === y) && (take(w => w.length > 2 && month.startsWith(w)) || take(w => +w === m)) && take(w => +w === d) && !left.length;
 }
-/** What a day is called besides its date, or nothing. */
-export const calledOf = m => (m?.title && !(m.date && onlyDate(m.title, m.date)) ? m.title : '');
+/** What a day is called besides its date, or nothing: a note called 2026-12-23 Wednesday has only the name of its weekday left. */
+export const calledOf = m => (m?.title && !(m.date && (onlyDate(m.title, m.date) || m.title === DAYS[dayOf(m.date).getDay()])) ? m.title : '');

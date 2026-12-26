@@ -195,7 +195,9 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
     shelf(el, ctx) {
@@ -241,6 +243,7 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
+      if (ctx.surface === 'reader') { const host = P.page.closest('.reading-host'); import('./contents.js').then((m) => { if (kit.state.theme === 'legenda') m.contents(host, (w) => { const g = genusOf(w); return [g.col.slice(4, -1), g.over]; }); }, () => {}); }
       // The notes beside this page take their hand, whenever they came; one that grew or shrank by it is given its place again.
       const hands = () => { if ([...P.page.querySelectorAll('.note .nt')].filter(inHand).length) requestAnimationFrame(() => { const flow = P.flow || kit.state.page?.flow; if (flow) flow.settle(P); else P.lay?.(); }); };
       hands(); if (P.notes && !(P.notes instanceof Map)) P.onNotes = hands;
@@ -292,6 +295,8 @@ kit.registerTheme({
   },
 
   decorate(main) {
+    if (/^f\/./.test(kit.state.route.arg || '') && main.querySelector('.nts')) { const page = main.querySelector('.nts'); import('./folder.js').then((m) => m.folder(page), () => {}); }
     main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
+    const days = main.querySelector('.nts.days'); if (days) import('./wing.js').then((m) => m.wing(days), () => {});
   },
 });

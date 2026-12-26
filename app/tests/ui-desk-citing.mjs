@@ -99,6 +99,12 @@ const checks = [
     const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));
     await within(async () => (await works(p)).length === 2, 'two works');
   }),
+  () => check('a source named in your sentence has its note beside it too, and is printed inside your footnotes', async () => {
+    const { p, file } = await open('One [@yates-1966, 129]. @plato-phaedrus [275a] doubts it, and @melville-moby-dick does not[^1].\n\n[^1]: Compare @yates-1966 [130], and [@plato-phaedrus, 276].'), was = file();
+    await within(async () => (await beside(p)).length === 4, 'four notes').catch(async (e) => { throw new Error(e.message + ': ' + JSON.stringify(await beside(p))); }); const n = await beside(p);
+    equal(n.map((x) => x[0]), ['1', '2', '3', '4'], 'none is left out'); ok(/^2 Plato.*275a/.test(n[1]) && /^3 Herman Melville/.test(n[2]), n.join(' | ')); ok(/^4 Compare .*Yates.*130, and Plato.*276\.$/.test(n[3]) && !n[3].includes('@'), n[3]);
+    equal(file(), was, 'the words in the file');
+  }),
   () => check('a citation inside a sentence of your footnote gives up its full stop, and one that ends it keeps it', async () => {
     const { p } = await open('It is so[^1].\n\n[^1]: See [@yates-1966, 129], which began it, and [@plato-phaedrus, 275a]. Then [@melville-moby-dick, 42]'); await within(async () => { const [n = '@'] = await beside(p); return !n.includes('@'); }, 'the footnote as it prints'); const [n] = await beside(p);
     ok(n.includes('129, which began it') && /275a\. Then/.test(n) && n.endsWith('42.'), n);
@@ -129,6 +135,14 @@ const checks = [
   () => check('references pasted from another program are added, and nothing asks the network', async () => {
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
     await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
+  }),
+  () => check('a list pasted again gives a source what it lacks, says so, and one Undo takes it out for good, but not what you changed since', async () => {
+    const { a, p, source } = await open('Words.', []), one = (id, title, more = '') => `@book{${id}, author={Yates, Frances A.}, title={${title}}, year={1966}${more}}`, more = ', publisher={Routledge}, address={London}';
+    await a.api('POST', '/api/scholar/import', { content: one('yates', 'The Art of Memory') + one('bruno', 'Giordano Bruno') }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one');
+    const paste = async (text, says) => { await p.evaluate((x) => navigator.clipboard.writeText(x), text); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v'); await p.waitForSelector('text=' + says); };
+    await paste(one('yates', 'The Art of Memory', more), '1 completed'); let s = await source('yates'); equal([s.publisher, s['publisher-place']], ['Routledge', 'London'], 'what it lacked');
+    await p.click('button:text-is("Undo")'); await p.waitForSelector('text=1 source is as before.'); s = await source('yates'); equal([s.publisher, s['publisher-place'], s.title], [undefined, undefined, 'The Art of Memory'], 'all of it, and only that'); await paste(one('yates', 'The Art of Memory', more), '1 was here already');
+    await paste(one('bruno', 'Giordano Bruno', more), '1 completed'); await a.api('PATCH', '/api/scholar/sources/bruno', { publisher: 'Pimlico' }); await p.click('button:text-is("Undo")'); await within(async () => !(await source('bruno'))['publisher-place'], 'taken out again'); equal((await source('bruno')).publisher, 'Pimlico', 'yours stays');
   }),
   () => check('typing @ in a chapter or part title offers nothing and inserts no citation', async () => {
     const a = await t.archive({ title: 'On Shelves', kind: 'novel', parts: [{ n: 1, title: 'First Part' }], chapters: [{ n: 1, part: 1, title: 'Opening Chapter', text: 'Body line.' }] });
