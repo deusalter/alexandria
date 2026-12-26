@@ -360,7 +360,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       at = box.selectionStart,
       flat = at === box.selectionEnd;
     if (e.isComposing) return;
-    if (choosing && pick(e)) return;
+    if ((choosing && pick(e)) || shutting(e)) return;
     if (chosen.beyond(e) || (open.cell && cells.key(e))) return;
     if (e.key === 'Escape') {
       e.preventDefault();
@@ -446,7 +446,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
 
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
-    if (e.target.closest('a, button, input, video, .md-edit') || !getSelection().isCollapsed) return;
+    if (e.target.closest('a, button, input, video, .md-film.runs, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
     if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
@@ -609,25 +609,63 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     choosing = { el: list, found, i: on, box, from: at - m[1].length, words: m[1] };
     sayChosen();
   }
+  /** The rest of the link the caret is in, when it is closed on its line: how much of the old name is left, and what
+      stands behind the name, a heading or words of your own, which stay. */
+  const restAt = (value, at) => {
+    const [all, name, more] = /^([^\][\n|#\\]*)([^\][\n]*)\]\]/.exec(value.slice(at)) || ['', '', ''];
+    return { to: at + all.length, name, more };
+  };
+  const shaped = (insert, more) => (more ? insert.split('|')[0] : insert) + more + ']]';
   function take(i) {
     const { box, found, from } = choosing;
-    const at = caret,
-      shut = box.value.startsWith(']]', at) ? 2 : 0;
+    const { to, more } = restAt(box.value, caret);
     hide();
-    put(box, found[i].insert + ']]', from, at + shut);
+    put(box, shaped(found[i].insert, more), from, to);
+    closed = closedAt(box, from);
     announce(`Linked to ${found[i].label}.`);
+  }
+  /** "]]" typed by habit where the link is closed already: behind a name you have just chosen, or at the end of one you
+      mended. It is not written twice. */
+  let closed = null;
+  /** Unless a bracket of yours stands open before the link: then it is that one you close. */
+  const closedAt = (box, from) => {
+    const before = box.value.slice(box.value.lastIndexOf('\n', from - 1) + 1, from - 2);
+    return before.split('[').length > before.split(']').length ? null : { box, value: box.value, at: box.selectionStart, left: 2 };
+  };
+  function shutting(e) {
+    const { box } = open,
+      at = box.selectionStart,
+      { value } = box,
+      sign = e.getModifierState('AltGraph');
+    if (e.key !== ']' || at !== box.selectionEnd || (!sign && (e.ctrlKey || e.metaKey))) return void (e.key.length === 1 && (closed = null));
+    if (!closed || !closed.left || closed.box !== box || closed.value !== value || closed.at !== at) {
+      closed = null;
+      if (CODE.has(open.kind) || !value.startsWith(']]', at) || !/\[\[[^\][\n]+$/.test(value.slice(0, at))) return;
+      closed = { box, value, at, left: 2, over: true };
+    }
+    e.preventDefault();
+    hide();
+    closed.left--;
+    if (closed.over) box.setSelectionRange(++closed.at, closed.at);
+    return true;
   }
   /** Enter came before the names did: the link holds what you typed until the first name that fits is known. */
   async function takeFirst(box, from, words) {
-    const at = from + words.length;
+    const rest = restAt(box.value, from + words.length),
+      now = words + rest.name + rest.more + ']]',
+      at = from + now.length;
     hide();
-    put(box, words + ']]', from, at + (box.value.startsWith(']]', at) ? 2 : 0));
+    if (rest.to === from + words.length) put(box, ']]', rest.to, rest.to);
+    else box.setSelectionRange(at, at);
+    closed = closedAt(box, from);
     const [first] = await complete(words);
-    if (!first || !open || open.box !== box || box.value.slice(from - 2, at + 2) !== `[[${words}]]`) return;
-    const more = first.insert.length - words.length,
-      kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + more : x));
-    put(box, first.insert, from, at);
+    if (!first || !open || open.box !== box || box.value.slice(from - 2, at) !== '[[' + now) return;
+    const linked = shaped(first.insert, rest.more),
+      kept = [box.selectionStart, box.selectionEnd].map(x => (x >= at ? x + linked.length - now.length : x)),
+      still = closed?.value === box.value;
+    put(box, linked, from, at);
     box.setSelectionRange(...kept);
+    if (still) Object.assign(closed, { value: box.value, at: kept[0] });
     announce(`Linked to ${first.label}.`);
   }
   function pick(e) {
