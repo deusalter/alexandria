@@ -1795,11 +1795,11 @@ const decoded = (url) => {
  *  their letters, and signs are written as %20 only where they were or have to be. */
 function addressLike(was, target, angled) {
   const every = (seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'),
-    few = (seg) => seg.replace(angled ? /[%<>]/g : /[\s%()<>#?[\]\\"`]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29')),
-    all = !angled && /%(?!2[023589]|3[CEF]|5[BCD]|60)[\dA-F]{2}/i.test(was), // more signs than had to be
+    few = (seg) => seg.replace(angled ? /[%<>#?:]/g : /[\s%()<>#?:[\]\\"`]/g, (c) => encodeURIComponent(c).replace('(', '%28').replace(')', '%29')),
+    all = !angled && /%(?!2[023589]|3[ACEF]|5[BCD]|60)[\dA-F]{2}/i.test(was), // more signs than had to be
     kept = new Map(was.split('/').map((seg) => [decoded(seg), seg])),
     write = (each) => target.split('/').map(each).join('/');
-  if (angled && !/[<>]/.test(target) && decoded(target) === target) return target;
+  if (angled && !/[<>#?:]/.test(target) && decoded(target) === target) return target;
   const like = write((seg) => kept.get(seg) ?? (all ? every : few)(seg));
   return decoded(like) === target ? like : write(angled ? few : every);
 }

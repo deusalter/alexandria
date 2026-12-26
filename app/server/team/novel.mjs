@@ -68,7 +68,7 @@ export async function novelOfNote(archiveDir, path) {
 const wordsOf = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = wordsOf(a), y = wordsOf(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
 const at = (s, text) => { const l = []; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) l.push(i); return l; }, daily = (word, texts) => [...texts.values()].some((t) => whole(word.toLowerCase(), t));
 const LITTLE = /^(?:of|the|and|de|del|della|der|den|di|da|du|la|le|van|von|zu|al|el|bin|ibn|y)$/, isName = (s) => s.split(/\s+/).every((w) => /^\p{Lu}/u.test(w) || LITTLE.test(w));
-/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ines Quarrie is there as Ines too. texts: Map(n -> text). */
+/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ada Quarrie is there as Ada too. texts: Map(n -> text). */
 export function lineOf(cast, called, texts = null) {
   if (!called) return null; const is = cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))), line = is || cast.lines.find((l) => alike(l.name, called)) || null; if (is || !texts) return line;
   const others = new Set(cast.lines.filter((l) => l !== line).flatMap((l) => [l.name, ...l.also].flatMap(partsOf))), parts = partsOf(called).filter((w) => !others.has(w) && !daily(w, texts)), places = {}; if (!parts.length) return line;

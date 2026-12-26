@@ -63,19 +63,19 @@ import {
   rulesIn,
 } from './privacy.mjs';
 import { fieldsIn } from './fields.mjs';
-import { getMachineHistoryTag } from '../history/engine.mjs';
+import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
 import { movedInApp, wroteHere } from './moved-outside.mjs';
+import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
 
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-// OS-illegal characters (always refused)
-const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
 // Characters that break wiki-link syntax (refused on newly created / rename-target paths)
 const LINK_META_SEGMENT_RE = /[#^\[\]]/;
+/** With these a wiki-link would lead somewhere else: `|` begins the words it is shown with. */
+const LINK_BREAKING_RE = /[#[\]|]/;
 const MARKDOWN_EXT_RE = /\.(?:md|markdown)$/i;
 // ignoreBOM: true preserves any leading UTF-8 BOM (\uFEFF) verbatim on read/rewrite
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -165,12 +165,12 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
   if (typeof rawPath !== 'string') {
     throw httpError(400, 'Path must be a string.');
   }
-  const cleaned = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
-  if (!cleaned) {
+  const cleaned = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  if (!cleaned.trim()) {
     if (allowEmpty) return '';
     throw httpError(400, 'Path is required.');
   }
-  if (/^[A-Za-z]:/.test(cleaned)) {
+  if ((process.platform === 'win32' ? /^\s*[A-Za-z]:/ : /^\s*[A-Za-z]:(?:\/|$)/).test(cleaned)) {
     throw httpError(400, 'Absolute drive paths are not allowed.');
   }
   const segments = cleaned.split('/');
@@ -181,7 +181,7 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
     if (seg.startsWith('.')) {
       throw httpError(400, 'Hidden dot paths are not allowed in notes.');
     }
-    if (ILLEGAL_OS_SEGMENT_RE.test(seg) || WINDOWS_RESERVED_RE.test(seg)) {
+    if (cannotBeHere(seg)) {
       throw httpError(400, `Invalid file or folder name "${seg}".`);
     }
     if (forWriteTarget && LINK_META_SEGMENT_RE.test(seg)) {
@@ -193,15 +193,11 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
 }
 
 /**
- * Resolve the exact on-disk casing of an existing relative path under `rootDir`.
- * Returns the canonical POSIX relative path, or null if not found.
+ * Refuse what a link or Windows cannot have in a name (`#`, `^`, `[`, `]`, `?`, `:` …) only on path segments that do NOT
+ * already exist on disk, so a person can still create notes, save attachments, or move files inside an
+ * existing folder whose name has them (such as `Papers [2024]` or `What? #1`). `own`: what is moved is called this already.
  */
-/**
- * Refuse `#`, `^`, `[`, `]` only on path segments that do NOT already exist on disk,
- * so a person can still create notes, save attachments, or move files inside an
- * existing folder whose name contains brackets (such as `Papers [2024]`).
- */
-async function assertNoLinkMetaOnNewSegments(rootDir, relPath) {
+async function assertGoodNewSegments(rootDir, relPath, own = null) {
   const segments = relPath.split('/');
   let cur = path.resolve(rootDir);
   let existsPrefix = true;
@@ -216,10 +212,19 @@ async function assertNoLinkMetaOnNewSegments(rootDir, relPath) {
       }
       existsPrefix = false;
     }
+    if (isLast && seg === own) continue;
+    if (!hasRoom(seg)) throw httpError(400, 'That name is too long.');
+    if (notForWindows(seg)) throw httpError(400, `Invalid file or folder name "${seg}".`);
     if (LINK_META_SEGMENT_RE.test(seg)) {
       throw httpError(400, `Name "${seg}" cannot contain #, ^, [, or ].`);
     }
   }
+}
+
+/** A path that something new is asked for at, without spaces around it, unless a folder there begins with one. */
+async function newRelPath(rootDir, relPath) {
+  const end = relPath.trimEnd(), top = end.split('/')[0];
+  return top === top.trimStart() || (end.includes('/') && (await pathStat(path.join(rootDir, top)))) ? end : end.trimStart();
 }
 
 /**
@@ -456,7 +461,7 @@ async function pathStat(absPath) {
   try {
     return await fsp.lstat(absPath);
   } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
+    if (err && (err.code === 'ENOENT' || err.code === 'ENAMETOOLONG')) return null; // nothing can have a name that long
     throw err;
   }
 }
@@ -1188,7 +1193,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
   let untitledMode = false;
 
   if (typeof rawPath === 'string' && rawPath.trim()) {
-    relPath = validateRelPath(rawPath);
+    relPath = validateRelPath(rawPath).trimEnd();
     if (!path.posix.extname(relPath)) relPath += '.md';
   } else if (typeof title === 'string' && title.trim()) {
     const cleanTitle = title.trim().replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1215,10 +1220,10 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
       }
       relPath = candidate;
     } else {
-      relPath = await canonicalizeExistingSegments(root, relPath, { includeFinal: false });
+      relPath = await canonicalizeExistingSegments(root, await newRelPath(root, relPath), { includeFinal: false });
     }
 
-    await assertNoLinkMetaOnNewSegments(root, relPath);
+    await assertGoodNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
     const taken = () => {
       if (isThere(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
@@ -1244,7 +1249,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
  */
 export async function keepBeside(archiveDir, relPath, content, { closed = false } = {}) {
   const at = validateRelPath(relPath), { dir, name, ext } = path.posix.parse(at);
-  const clean = name.replace(/[#^[\]]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
+  const clean = name.replace(/[#^[\]<>:"|?*]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
   for (let k = 1; ; k++) {
     const its = path.posix.join(dir, `${clean} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`.trim());
     const there = await getNote(archiveDir, its).catch((err) => { if (err.statusCode !== 404) throw err; return null; });
@@ -1380,8 +1385,8 @@ export async function createFolder(archiveDir, folderPath) {
   const requested = validateRelPath(folderPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
-    const norm = await canonicalizeExistingSegments(root, requested, { includeFinal: true });
-    await assertNoLinkMetaOnNewSegments(root, norm);
+    const norm = await canonicalizeExistingSegments(root, await newRelPath(root, requested), { includeFinal: true });
+    await assertGoodNewSegments(root, norm);
     const absDir = await assertNoSymlinkEscape(root, norm);
     const existing = await pathStat(absDir);
     if (existing && !existing.isDirectory()) {
@@ -1400,8 +1405,8 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
   const requested = validateRelPath(relPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
-    let normPath = await canonicalizeExistingSegments(root, requested, { includeFinal: false });
-    await assertNoLinkMetaOnNewSegments(root, normPath);
+    let normPath = await canonicalizeExistingSegments(root, await newRelPath(root, requested), { includeFinal: false });
+    await assertGoodNewSegments(root, normPath);
     let absPath = await assertNoSymlinkEscape(root, normPath);
     const existingStat = await pathStat(absPath);
     if (existingStat) {
@@ -1564,11 +1569,14 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const root = notesRootDir(archiveDir);
     const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);
-    await assertNoLinkMetaOnNewSegments(root, toPath);
     const canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
     if (!canonicalFrom) {
       throw httpError(404, 'Source note or folder not found.');
     }
+    // A name it had before is no new one: it can have it back.
+    await assertGoodNewSegments(root, toPath, path.posix.basename(canonicalFrom)).catch(async (err) => {
+      if (!(await hadName(archiveDir, `memory/notes/${canonicalFrom}`, `memory/notes/${toPath}`))) throw err;
+    });
     const fromPath = canonicalFrom;
     if (fromPath === toPath) {
       throw httpError(400, 'Source and destination paths are identical.');
@@ -1711,14 +1719,20 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
         const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
 
+        // Its `#` is in the name of the note, not before a heading: no other name fits in its place.
+        if (resolved.matchedBy === 'whole') {
+          if (wouldRepointOrBreak) cannot();
+          return null;
+        }
+
         const leadsThere = (target) =>
           resolveLinkTarget(postLookup, { ...link, target }, newSourceRel).resolvedPath === expectedNewTarget;
 
-        // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
+        // Helper: ensure any wiki-link target we emit never contains `# [ ] |` (e.g. when a note moves
         // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
         // otherwise leave link unchanged and mark the file skipped rather than corrupting the link.
         const pickSafeWikiTarget = (candidateTarget) => {
-          if (!LINK_META_SEGMENT_RE.test(candidateTarget)) {
+          if (!LINK_BREAKING_RE.test(candidateTarget)) {
             return { target: candidateTarget };
           }
           const isMd = isMarkdownPath(expectedNewTarget);
@@ -1726,7 +1740,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const baseName = path.posix.basename(expectedNewTarget);
           const bareStem = isMd ? (hadMdExt ? baseName : stripMarkdownExt(baseName)) : baseName;
           if (
-            !LINK_META_SEGMENT_RE.test(bareStem) &&
+            !LINK_BREAKING_RE.test(bareStem) &&
             resolveLinkTarget(postLookup, { ...link, target: bareStem }, newSourceRel).resolvedPath === expectedNewTarget
           ) {
             return { target: bareStem };

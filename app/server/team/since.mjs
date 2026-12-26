@@ -4,6 +4,7 @@
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
 import { listOutbound } from '../memory/privacy.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import { getNote } from '../notes/store.mjs';
 import { closed, HELD, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
@@ -50,7 +51,7 @@ export async function pastOf(archiveDir, ms, chain, texts, also = []) {
 }
 /** With them what it read outside this novel for that work, as it stands today: notes, and chapters of another novel. Without what is gone or private. */
 export async function elsewhere(archiveDir, ms, chain, texts, mayGo) {
-  const out = new Map(texts), drafts = new Map(), refs = new Set(chain.flatMap((b) => [...(b.within?.read || []), ...b.changes.map((c) => c.ref || ''), ...(b.found || []).flatMap((f) => [f.first.ref, f.second?.ref || ''])]).map((x) => (x.startsWith('note:') ? x.replace(/#.*$/, '') : chapterOf(x))));
+  const out = new Map(texts), drafts = new Map(), refs = new Set(chain.flatMap((b) => [...(b.within?.read || []), ...b.changes.map((c) => c.ref || ''), ...(b.found || []).flatMap((f) => [f.first.ref, f.second?.ref || ''])]).map((x) => (x.startsWith('note:') ? withoutPlace(x) : chapterOf(x))));
   for (const ref of refs) if (ref && !out.has(ref) && !ref.startsWith(ms + '/') && await mayGo(ref)) {
     if (ref.startsWith('note:')) { const n = await getNote(archiveDir, ref.slice(5)).catch(() => null); if (typeof n?.content === 'string') out.set(ref, plain(n.content)); continue; }
     const [id, n] = ref.split('/'); if (!/^\d+$/.test(n || '')) continue; if (!drafts.has(id)) drafts.set(id, await getDraft(archiveDir, id).catch(() => null)); const t = drafts.get(id)?.texts[formatChapterKey(Number(n))]?.text; if (t) out.set(ref, plain(t));
