@@ -162,7 +162,7 @@ try {
     await page.waitForSelector('.db-note', { timeout: 6000 });
     const rowsAfterReload = await page.locator('.db-note').count();
     if (rowsAfterReload !== 1) throw new Error(`Expected 1 note after reload, got ${rowsAfterReload}`);
-    const paneAfterReload = await page.locator('.db').innerText();
+    const paneAfterReload = await page.locator('.db').evaluate((e) => e.textContent); // a day that is not painted yet has no innerText
     if (!paneAfterReload.includes('Edited benchmark note from memory.')) {
       throw new Error('Edited note missing after reload');
     }

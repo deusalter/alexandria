@@ -246,13 +246,15 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
-function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
+ *  read on while the answer comes: one you have left behind does not fetch you back. */
+function keepInView(o, grown) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (grown && scroller.matches('.page-run') && (r.bottom < s.top + 24 || r.top > s.bottom)) return;
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: (grown && scroller.matches('.page-run')) || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });   // while it grows, line by line: a page still on its way would take you back from where you have gone on reading
 }
 /** What you asked and nobody took is not said as if it had been: its words are yours again, to be sent. */
 function takeBack(o) {
@@ -379,12 +381,12 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: backOutOfAsk,
-    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o, true); } },
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
-  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o); } }).observe(o.view.el);
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   return show(o);
 }

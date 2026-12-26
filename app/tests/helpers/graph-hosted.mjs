@@ -225,9 +225,15 @@ async function behaves(name, browser) {
           const light = graph().__pf?.light || graph().MURM.light;
           return Math.max(...G.nodes.flatMap((n, i) => (n.id.startsWith('note:') ? [] : [light(n.ref || n.id)])));
         });
-      const before = await books();
+      const before = await books(),
+        high = () => page.evaluate(() => graph().__pf?.high());
+      if (name === 'pixelfield') must((await high()) > 0, 'the land lies flat, seen from afar');
       await ask({ op: 'go', id: mine.id });
       const behind = await books();
+      if (name === 'pixelfield') {
+        await still();
+        must((await high()) === 0, 'the land still stands up behind what is chosen');
+      }
       await ask({ op: 'clear', back: true });
       await still();
       must(behind < before && (await books()) === before, `the books behind a note without any: ${behind}, before: ${before}`);
@@ -236,6 +242,15 @@ async function behaves(name, browser) {
       must((await page.evaluate(() => graph().__pf.R.dustCount)) > 0, 'the dust is not drawn');
       const over = await page.evaluate(() => graph().__pf.overNotes());
       must(over?.length === 0, `${over} on the page of your notes`);
+      const lost = await page.evaluate(() => {
+        const [x0, y0, x1, y1] = graph().__pf.notes(),
+          on = ([a, b], [c, d]) => Math.min(a, c) < x1 && Math.max(a, c) > x0 && Math.min(b, d) < y1 && Math.max(b, d) > y0;
+        return graph()
+          .__pf.ways()
+          .filter(w => w.way?.some((q, i, all) => i > 0 && on(all[i - 1], q)))
+          .map(w => w.of.join(' and '));
+      });
+      must(!lost.length, `the ways between these run over the page of your notes: ${lost.join(', ')}`);
       // What a chapter is tied to beyond the window is named inside the part the app leaves free.
       await ask({ op: 'go', id: link.source.id });
       for (let i = 0; i < 8 && !(await page.evaluate(() => graph().__pf.atEdge().length)); i++) {
@@ -539,7 +554,7 @@ async function folderNames() {
           y: Math.sin(i * 0.698) * h * 0.4,
           r: h * 0.1,
         }));
-        const painter = sheet({ eye: () => size, clouds: () => clouds, ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
+        const painter = sheet({ eye: () => size, clouds: () => clouds, sea: () => ({ x: 0, y: 0, w: size.w / size.home, h: size.h / size.home }), ink: () => ({ id: 1, ink: '#123', paper: '#fff' }), bring() {} })({
           count,
           folders: list,
           weight: many(),

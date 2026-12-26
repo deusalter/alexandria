@@ -23,6 +23,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
+import { pagesBeyond, relinkBeyond } from './beyond.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -1829,9 +1830,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (page) pages.push({ ...page, rel, work });
       }
     }
+    // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
+    const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
+    const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
-    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })) };
+    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     const at = await beginMove(archiveDir, plan);
 
     const moveIt = async (from, to, look) => {
@@ -1901,6 +1905,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         skippedFiles.push({ path: planned.path, reason: 'busy' });
       }
     }
+    const others = await relinkBeyond(archiveDir, beyond, inOthers);
     await endMove(archiveDir);
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
@@ -1941,7 +1946,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         filesMoved: movedMap.size,
       },
       updatedFiles,
-      ...(skippedFiles.length ? { skippedFiles } : {}),
+      ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
+      ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
   });
 }
