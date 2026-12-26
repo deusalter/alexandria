@@ -782,6 +782,7 @@ export async function createResearchNote(archiveDir, projectId, input) {
 }
 
 function serializeFieldLines(key, note) {
+  if (key === 'updated' && !note.updated) return [];
   if (key === 'id' || key === 'projectId' || key === 'kind' || key === 'title' || key === 'status' || key === 'updated') {
     return [`${key}: ${yamlScalar(note[key])}`];
   }
@@ -1053,17 +1054,18 @@ export async function moveResearchQuestion(archiveDir, projectId, noteId, toProj
       for (const { src, dest, raw } of moved.reverse()) {
         await go(dest, src).then(() => atomicWriteFile(src, raw, 'utf8')).catch(() => {});
       }
+      if (['EPERM', 'EACCES', 'EBUSY'].includes(err?.code)) throw httpError(409, 'Another program holds one of its files open.');
       throw err;
     }
 
-    // Where an agent found nothing for this question in a book, that goes along.
+    // Where an agent found nothing for this question in a book, that goes along, and so does the book if you had added it.
     const checks = (from.tableChecks || []).filter((c) => c && going.some((f) => f.note.id === c.questionId));
     if (checks.length) {
-      const updated = new Date().toISOString();
-      await atomicWriteJson(at(toProjectId, 'project.json'), { ...to, tableChecks: [...(to.tableChecks || []), ...checks.map((c) => ({ ...c, questionId: now(c.questionId) }))], updated });
+      const updated = new Date().toISOString(), books = (from.tableSources || []).filter((x) => checks.some((c) => c.rowKey === x) && !(to.tableSources || []).includes(x));
+      await atomicWriteJson(at(toProjectId, 'project.json'), { ...to, tableChecks: [...(to.tableChecks || []), ...checks.map((c) => ({ ...c, questionId: now(c.questionId) }))], ...(books.length ? { tableSources: [...(to.tableSources || []), ...books] } : {}), updated });
       await atomicWriteJson(at(projectId, 'project.json'), { ...from, tableChecks: from.tableChecks.filter((c) => !checks.includes(c)), updated });
     }
-    return { ok: true, id: now(noteId), projectId: toProjectId, moved: going.length };
+    return { ok: true, id: now(noteId), projectId: toProjectId, moved: going.length, renumbered: Object.fromEntries(ids) };
   });
 }
 

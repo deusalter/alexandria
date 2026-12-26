@@ -56,7 +56,7 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
-  if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
+  if (top === 'history') return { name: 'Earlier versions', ...(item.target ? { href: '#settings/backup' } : {}), ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
   if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
   if (top === 'books' && parts.length > 1) {
@@ -74,6 +74,11 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
     if (words) return words;
     const day = /"(?:createdAt|date|at)"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] || (stat && localDay(stat.mtime));
     return { name: 'A conversation', ...(day ? { day } : {}) };
+  }
+  if (top === '.alexandria' && parts[1] === 'undo' && parts.length === 3) {
+    const meta = json((await read(path.join(base, 'manuscripts', stem, 'manuscript.json'), inCloud)).text);
+    const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(stem);
+    return { name: `The steps back of ${title}`, href: `#studio/${stem}` };
   }
   if (top === 'manuscripts' && parts.length === 3) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);

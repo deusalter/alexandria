@@ -47,6 +47,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] })); // on any computer
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
@@ -355,8 +356,12 @@ try {
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
     await page.locator('.pick').nth(1).locator('.sp').nth(1).click();
     await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
-    await page.keyboard.type(books[0].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[0], 'the letters did not go to the book');
+    const chosen = () => page.locator('.pick').nth(1).locator('.on').innerText();
+    for (let i = 0; i < 4 && (await chosen()) !== books[0]; i++) { // letters that come more than 900 ms after each other begin anew, and a slow computer is as slow as that
+      if (i) await page.waitForTimeout(1000);
+      await page.keyboard.type(books[0].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    }
+    must((await chosen()) === books[0], 'the letters did not go to the book');
     await page.keyboard.press('ArrowDown');
     must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[1], 'the arrow did not go on from it');
     await page.click('text=Look between them');

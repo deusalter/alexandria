@@ -62,3 +62,20 @@ export function faces() {
   const rule = (sel, first) => `${sel} { ${had.map(([f, v]) => `${f}: ${around(v, first)};`).join(' ')} }`;
   style.textContent = [rule('html[data-theme][data-light]'), ...Object.entries(LANGS).map(([k, sel]) => rule('html[data-theme][data-light] ' + sel, k))].join('\n');
 }
+
+/** When the faces of what stands on the page are here, or after so many ms: a page is not shown in one face and then in another. */
+export async function facesHere(ms) {
+  const end = performance.now() + ms;
+  // What is drawn asks for its faces as soon as it is laid out; one that came can let the next be asked for.
+  for (let i = 0; i < 4; i++) {
+    void document.body.offsetWidth;
+    const left = end - performance.now();
+    if (document.fonts.status !== 'loading' || left <= 0) return;
+    await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, left))]);
+  }
+}
+/** Once the app is quiet: the faces the worn theme uses that no page has asked for yet, so that the next place has them. */
+export const facesToCome = () => {
+  const now = getComputedStyle(document.documentElement), lists = new Set([...FACES, '--f-claude', '--f-codex', '--f-antigravity'].map((f) => now.getPropertyValue(f).trim()).filter(Boolean));
+  return Promise.all([...lists].flatMap((l) => ['', 'italic '].map((s) => document.fonts.load(s + '16px ' + l, 'Aa').catch(() => {}))));
+};
