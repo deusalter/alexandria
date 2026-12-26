@@ -826,6 +826,31 @@ async function run() {
       }
     });
 
+    await check('a notes folder that is deleted whole is told of a few times, not without end, and one that comes in its place is read', async () => {
+      const its = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-whole-')), notes = path.join(its, 'memory', 'notes'), origWatch = nodeFs.watch;
+      nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Before.md'), '# Before\n');
+      let told = 0;
+      nodeFs.watch = (dir, o, on) => origWatch.call(nodeFs, dir, o, (...a) => { told += 1; return on(...a); });
+      try {
+        const { db } = await syncNoteIndex(its), has = (rel) => Boolean(db.prepare('SELECT path FROM files WHERE path = ?').get(rel));
+        const until = async (ok, what) => { for (const end = Date.now() + 10_000; !ok(); ) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 50)); } };
+        assert.ok(has('Before.md')); nodeFs.rmSync(notes, { recursive: true });
+        await until(() => !has('Before.md'), 'the deleted note is still listed');
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'After.md'), '# After\n');
+        await until(() => has('After.md'), 'the new note is not listed');
+        assert.ok(told < 200, `told of ${told} times`);
+        nodeFs.rmSync(notes, { recursive: true }); await until(() => !has('After.md'), 'it is still listed'); await new Promise((r) => setTimeout(r, 700)); // now the folder above is watched
+        nodeFs.rmSync(path.dirname(notes), { recursive: true }); await new Promise((r) => setTimeout(r, 700));
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Again.md'), '# Again\n');
+        await until(() => has('Again.md'), 'after the folder above went too, the new note is not listed');
+        assert.ok(told < 400, `told of ${told} times`);
+      } finally {
+        nodeFs.watch = origWatch;
+        await flushAndCloseNoteIndex(its);
+        await fs.rm(its, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
     // 4c. The first window after a start: nobody has listened yet when its page is made
     await check('what is written while the first window after a start is still opening is told to it', async () => {
       const freshArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-events-first-'));

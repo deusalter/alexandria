@@ -8,8 +8,10 @@ import {
   normalizeRanges,
   normalizeReadings,
   stripSoftHyphens,
+  countTextWords,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
+import { partsInOrder } from './columns.mjs';
 
 export const FORBIDDEN_TAGS = new Set([
   'script',
@@ -64,6 +66,8 @@ export const BLOCK_DESCENDANT_TAGS = new Set([
 export const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
 const DROPCAP_CLASS_RE = /^(dropcap|drop-cap|drop_cap|initial|first-letter|firstletter|lettrine|bigcap|cap|dropinitial|drop-letter|letra|illus-cap)$/;
+
+const NO_ALT_RE = /^(?:(?:alternat(?:iv)?e? )?(?:text|description) (?:is )?(?:not|un)[ -]?available|no (?:alt(?:ernative)?|description)\b.*|math(?:ml)?|equation|formula|image)\.?$/i;   // what a program writes when nobody said what a formula is
 
 // ---------- Safe DOM Helpers ----------
 
@@ -819,7 +823,7 @@ const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\
 const EAST_PUNCT_CP_RE = /^[“”‘’—―…]$/;
 
 // twoWords: whether a letter is a word of its own before the word after it, where that is known.
-function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
+function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
     let out = '';
     const emRanges = [];
@@ -987,6 +991,16 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
     }
   }
 
+  // A line that is pushed in with spaces that hold, or as it was typed, stands further in than the others by about as much.
+  // Where nothing was typed, the ordinary spaces before a line only lay out the file, and several between two that hold are one. What the book's style pushes in comes on top.
+  const before = (line) => { const by = /^\s*/.exec(line)[0]; return isPreformatted ? by : by.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '').replace(/[ \t\n\f\r]+/g, ' '); };
+  const pushed = rawLines.map((rl) => { const by = before(rl.segs.map((s) => s.text || '').join('')); return by.length < 2 && !/[\u00A0\u2002\u2003]/.test(by) ? 0 : by.length + 3 * by.split('\u2003').length + by.split('\u2002').length - 4; });
+  const said = rawLines.map((rl) => rl.segs.some((s) => /\S/.test(s.text || ''))), least = Math.min(...pushed.filter((_, i) => said[i]));
+  rawLines.forEach((rl, i) => {
+    if (!said[i] || !pushed[i]) return; if (pushed[i] > least) rl.indent = Math.min(8, (rl.indent || 0) + Math.max(1, Math.round((pushed[i] - least) / 3)));
+    rl.segs = rl.segs.map((s, k) => (rl.segs.slice(0, k).some((x) => /\S/.test(x.text || '')) ? s : { ...s, ...(s.text ? { text: s.text.trimStart() } : {}) }));
+  });
+
   const normLines = rawLines.map((rl) => {
     const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
     return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, ruby: r.ruby, refMarks: r.refMarks, indent: rl.indent || 0 };
@@ -1112,7 +1126,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     // MathML: preserve readable text via alttext or math content
     if (tag === 'math') {
       const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
-      if (alt) {
+      if (alt && !(NO_ALT_RE.test(alt) && extractPlainTextSimple(n).trim())) {
         hasAnyContent = true;
         segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: state.indent });
         return;
@@ -1201,7 +1215,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
 
       // In a table or in another note the sign of a note stays among the words, apart from them: "2,840 [162]", not "2,840162".
-      if (calls && (hasAnyContent || !stripBacklinks)) {
+      if (calls && (!stripBacklinks || segments.some((x) => /[\p{L}\p{N}]/u.test(x.text || '')))) {   // what stands before the first word of a note leads back
         const to = resolveHrefTarget(sourcePath, href), mark = inner.replace(/^[[(]\s*(.*?)\s*[\])]$/, '$1');
         const raised = state.inSup || countElements(n, (el) => tagName(el) === 'sup') > 0;
         if (to && MARK_RE.test(inner) && (isNoteRef || raised || NOTE_NAME_RE.test(to.frag)) && !/(?:anchor|ref)[-_:]?\w*$/i.test(to.frag)) {
@@ -1289,7 +1303,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   for (const n of nodeList) {
     walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
-  const result = normalizeSegmentList(segments, { preserveBreaks, twoWords: opts.twoWords });
+  const result = normalizeSegmentList(segments, { preserveBreaks, isPreformatted, twoWords: opts.twoWords });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
     fnHrefs.push(...result.refMarks);
   }
@@ -1512,7 +1526,9 @@ function rowsOfPlay(table) {
 }
 
 function extractTableBlock(tableNode, opts) {
-  const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
+  const leads = (el) => tagName(el) === 'a' && /^(?!https?:|mailto:)./i.test(getAttr(el, 'href')) && !/\b(?:noteref|fnanchor)\b/.test(`${getAttr(el, 'epub:type')} ${getAttr(el, 'role')} ${getAttr(el, 'class')}`)
+    && !(MARK_RE.test(collapseProseWhitespace(extractPlainTextSimple(el))) && (tagName(el.parent) === 'sup' || countElements(el, (x) => tagName(x) === 'sup') > 0 || NOTE_NAME_RE.test(getAttr(el, 'href').split('#')[1] || '')));   // the mark of a note leads to no chapter
+  const linkCount = countElements(tableNode, leads);
   const rowNodes = [], calls = [];
   opts = { ...opts, calls };
   let caption = '';
@@ -1535,8 +1551,9 @@ function extractTableBlock(tableNode, opts) {
 
   if (rowNodes.length === 0) return { skip: true };
 
-  // Skip TOC / List-of-Illustrations link grids
-  if (linkCount >= 5 && linkCount >= rowNodes.length) {
+  // Skip TOC / List-of-Illustrations link grids: line for line something leads into the book. Words to read that have links in them are none.
+  const lines = rowNodes.filter(({ node }) => countElements(node, leads) > 0).length, words = rowNodes.reduce((n, { node }) => n + countTextWords(extractPlainTextSimple(node)), 0);
+  if (linkCount >= 5 && linkCount >= rowNodes.length && (isInternalLinkOnlyNode(tableNode, Infinity, 0.5) || (lines >= 5 && words <= rowNodes.length * 30))) {
     return { skip: true, links: linkCount };
   }
 
@@ -1987,11 +2004,12 @@ export function extractHtmlDocument(html, {
       if (isFootnotesWrapperNode(ch)) {
         footnoteNodeSet.add(ch);
         // What only holds several notes together is no note: each of those in it is one.
-        const holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 0;
-        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => (holds(kid) ? apart(kid) : [kid])); };
+        const within = new Set(), holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 1;
+        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => { if (el !== ch && !isFootnoteContainerNode(kid)) within.add(kid); return holds(kid) ? apart(kid) : [kid]; }); };
         const kids = [];
         for (const kid of apart(ch)) {   // the second paragraph of a note may say that it goes on
-          if (kids.length && getClasses(kid).includes('cont')) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
+          const on = getClasses(kid).includes('cont') || (within.has(kid) && tagName(kid) === 'p' && !collectAnchorIds(kid).size);
+          if (on && kids.length && /^(?:p|div|aside)$/.test(tagName(kids.at(-1)))) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
         }
         let wrapperPending = [...pendingAnchorIds];
         pendingAnchorIds = [];
@@ -2681,7 +2699,7 @@ export function extractHtmlDocument(html, {
 
   function emitSingleVerseNode(node, isPre, curDir, curLang) {
     const fnHrefs = [];
-    const rich = extractRichInline(node, {
+    const rich = extractRichInline(isPre ? partsInOrder(node) : node, {
       preserveBreaks: true,
       isPreformatted: isPre,
       skipNodeSet: footnoteNodeSet,
@@ -3405,7 +3423,8 @@ export function extractHtmlDocument(html, {
         }
         return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
       };
-      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
+      let next = at + 1; while (next < container.children.length && isSkipBetween(container.children[next])) next++;
+      const after = container.children[next];
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();

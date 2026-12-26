@@ -64,7 +64,7 @@
 
   <macro name="title-note">
     <choose>
-      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
+      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary thesis webpage post post-weblog" match="any">
         <text variable="title" quotes="true"/>
       </if>
       <else>
@@ -75,7 +75,7 @@
 
   <macro name="title-short">
     <choose>
-      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
+      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary thesis webpage post post-weblog" match="any">
         <text variable="title" form="short" quotes="true"/>
       </if>
       <else>
@@ -122,6 +122,31 @@
         <text variable="edition"/>
       </else>
     </choose>
+  </macro>
+
+  <macro name="report-number">
+    <choose>
+      <if type="report">
+        <group delimiter=" ">
+          <text variable="genre"/>
+          <choose>
+            <if variable="number">
+              <text variable="number"/>
+            </if>
+            <else>
+              <text variable="issue"/>
+            </else>
+          </choose>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
+  <macro name="series">
+    <group delimiter=" ">
+      <text variable="collection-title"/>
+      <text variable="collection-number"/>
+    </group>
   </macro>
 
   <macro name="issued-year">
@@ -182,7 +207,7 @@
       <if variable="DOI">
         <text variable="DOI" prefix="https://doi.org/"/>
       </if>
-      <else-if type="article-magazine article-newspaper entry-encyclopedia entry-dictionary webpage post post-weblog" match="any">
+      <else-if type="article-magazine article-newspaper entry-encyclopedia entry-dictionary webpage post post-weblog report thesis document dataset" match="any">
         <text variable="URL"/>
       </else-if>
     </choose>
@@ -190,6 +215,11 @@
 
   <macro name="publisher-note">
     <group prefix="(" suffix=")" delimiter=", ">
+      <choose>
+        <if type="thesis">
+          <text variable="genre"/>
+        </if>
+      </choose>
       <group delimiter=": ">
         <text variable="publisher-place"/>
         <text variable="publisher"/>
@@ -200,6 +230,11 @@
 
   <macro name="publisher-bib">
     <group delimiter=", ">
+      <choose>
+        <if type="thesis">
+          <text variable="genre" text-case="capitalize-first"/>
+        </if>
+      </choose>
       <group delimiter=": ">
         <text variable="publisher-place"/>
         <text variable="publisher"/>
@@ -208,13 +243,22 @@
     </group>
   </macro>
 
+  <macro name="volume">
+    <group delimiter=" ">
+      <text term="volume" form="short"/>
+      <text variable="volume"/>
+    </group>
+  </macro>
+
   <macro name="container-note">
     <choose>
       <if type="article-journal article-magazine article-newspaper" match="any">
         <group delimiter=" ">
-          <text variable="container-title" font-style="italic"/>
           <group delimiter=", ">
-            <text variable="volume"/>
+            <group delimiter=" ">
+              <text variable="container-title" font-style="italic"/>
+              <text variable="volume"/>
+            </group>
             <group delimiter=" ">
               <text term="issue" form="short"/>
               <text variable="issue"/>
@@ -226,9 +270,12 @@
         </group>
       </if>
       <else-if type="chapter paper-conference entry-encyclopedia entry-dictionary" match="any">
-        <group delimiter=" ">
-          <text term="in"/>
-          <text variable="container-title" font-style="italic"/>
+        <group delimiter=", ">
+          <group delimiter=" ">
+            <text term="in"/>
+            <text variable="container-title" font-style="italic"/>
+          </group>
+          <text macro="volume"/>
         </group>
       </else-if>
     </choose>
@@ -245,6 +292,20 @@
             <text term="in" text-case="capitalize-first"/>
             <text variable="container-title" font-style="italic"/>
           </group>
+          <choose>
+            <if type="chapter paper-conference" match="any">
+              <text macro="edition-note"/>
+            </if>
+          </choose>
+          <text macro="volume"/>
+          <names variable="editor">
+            <label form="verb" suffix=" "/>
+            <name and="text" delimiter=", "/>
+          </names>
+          <names variable="translator">
+            <label form="verb" suffix=" "/>
+            <name and="text" delimiter=", "/>
+          </names>
           <text variable="page"/>
         </group>
       </else-if>
@@ -330,13 +391,19 @@
                     <text macro="container-note"/>
                     <text macro="secondary-contributors-note"/>
                     <text macro="edition-note"/>
+                    <choose>
+                      <if type="chapter paper-conference entry-encyclopedia entry-dictionary" match="none">
+                        <text macro="volume"/>
+                      </if>
+                    </choose>
+                    <text macro="report-number"/>
                   </group>
                   <text macro="publisher-note"/>
                 </group>
                 <text macro="locator-note"/>
               </group>
               <choose>
-                <if type="entry-encyclopedia entry-dictionary" match="any">
+                <if type="entry-encyclopedia entry-dictionary report thesis document dataset" match="any">
                   <text macro="address" prefix=", "/>
                 </if>
               </choose>
@@ -392,8 +459,20 @@
             <text macro="author-bib"/>
             <text macro="title-note"/>
             <text macro="container-bib"/>
-            <text macro="secondary-contributors-bib"/>
-            <text macro="edition-note"/>
+            <choose>
+              <if type="chapter paper-conference entry-encyclopedia entry-dictionary" match="none">
+                <group delimiter=". ">
+                  <text macro="secondary-contributors-bib"/>
+                  <text macro="edition-note"/>
+                  <text macro="volume" text-case="capitalize-first"/>
+                </group>
+              </if>
+              <else-if type="entry-encyclopedia entry-dictionary" match="any">
+                <text macro="edition-note"/>
+              </else-if>
+            </choose>
+            <text macro="report-number" text-case="capitalize-first"/>
+            <text macro="series"/>
             <text macro="publisher-bib"/>
             <text macro="address"/>
           </group>

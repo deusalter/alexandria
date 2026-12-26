@@ -19,7 +19,10 @@ const spot = (p, line, piece, pane = '') => p.evaluate(([line, piece, pane]) => 
   const el = [...document.querySelectorAll(`${pane || '.writing-page:not(.second)'} .cm-line`)].find((x) => x.textContent.includes(line)), walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), r = document.createRange();
   for (let n; (n = walk.nextNode());) { const i = n.data.indexOf(piece); if (i >= 0) { r.setStart(n, i); r.setEnd(n, i + piece.length); break; } } const b = r.getClientRects()[0]; return { x: b.x, y: b.y + b.height / 2, w: b.width };
 }, [line, piece, pane]);
-const see = async (p, line) => { await p.evaluate(async (line) => { const { EditorView } = await import('/ui/vendor/codemirror/view.js'), v = AX.state.page.view; v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.toString().indexOf(line), { y: 'center' }) }); }, line); await settle(p); };
+const look = (p, line) => p.evaluate(async (line) => { const { EditorView } = await import('/ui/vendor/codemirror/view.js'), v = AX.state.page.view; v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.toString().indexOf(line), { y: 'center' }) }); }, line);
+// Until it stands there: a chapter asked for just before may still be on its way, and takes the page along.
+const see = async (p, line) => { const y = () => p.evaluate((line) => { const el = [...document.querySelectorAll('.writing-page:not(.second) .cm-line')].find((x) => x.textContent.includes(line)), b = el?.getBoundingClientRect(); return b && b.top > 0 && b.bottom < innerHeight ? b.top : null; }, line);
+  for (let i = 0; i < 20; i++) { await look(p, line); await settle(p); const at = await y(); await settle(p); if (at !== null && at === await y()) return; } throw new Error('never in sight: ' + line); };
 // The button goes down, a face of the page arrives, and in the same moment the hand moves by so much.
 const down = (p, x, y, clickCount = 1) => p.mouse.move(x, y).then(() => p.mouse.down({ clickCount }));
 const stir = (p, x, y) => p.evaluate(([x, y]) => { document.fonts.dispatchEvent(new Event('loadingdone')); document.elementFromPoint(x, y).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 1 })); }, [x, y]);

@@ -40,11 +40,15 @@
 /* What marks the chosen one ends before its book, which some themes draw on paper of its own. */ .page.sources .src:not(.open):has(> .mn-plate):is([aria-selected=true], :hover) { --mark: var(--wash-1); background: linear-gradient(var(--mark), var(--mark)) 0 0 / calc(100% - var(--s-4) - var(--tall) * .72 - 12 * var(--u)) 100% no-repeat; } .page.sources .src:not(.open)[aria-selected=true]:has(> .mn-plate) { --mark: var(--wash-2); }
 .src-lack { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5em; color: var(--accent-ink, var(--accent)); font: italic 400 var(--t-3)/1.3 var(--f-you); white-space: nowrap; } .src-lack svg { width: .8em; height: 1em; } .src-lack i { margin-left: .12em; } .src-what .src-lack { display: flex; }
 .page.sources .src.open { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-5); align-items: center; padding-block: var(--s-6); } .page.sources .src-open { grid-area: 1 / 1; } .page.sources .src.open > .mn-plate { display: block; grid-area: 1 / 2; width: calc(150 * var(--u)); height: calc(200 * var(--u)); margin: 0; }
-@media (max-width: 1099px) { .page.sources { grid-template-columns: calc(248 * var(--u)) minmax(0, 1fr); } .page.sources .pp-list:not([data-many=many]) { --name: var(--t-6); --what: var(--t-4); --when: var(--t-5); --tall: calc(104 * var(--u)); } .page.sources .src { padding-inline: var(--s-4) var(--s-3); } .page.sources .src.one { column-gap: calc(24 * var(--u)) ; } }
+@media (max-width: 68.6875em) { .page.sources { grid-template-columns: calc(248 * var(--u)) minmax(0, 1fr); } .page.sources .pp-list:not([data-many=many]) { --name: var(--t-6); --what: var(--t-4); --when: var(--t-5); --tall: calc(104 * var(--u)); } .page.sources .src { padding-inline: var(--s-4) var(--s-3); } .page.sources .src.one { column-gap: calc(24 * var(--u)) ; } }
 /* In a small window the name stands over the title. */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .page.sources { grid-template-columns: calc(196 * var(--u)) minmax(0, 1fr); } .src-side { padding-right: var(--s-3); } .page.sources .src-side h1 { font-size: var(--t-6); }
   .page.sources .pp-list:not([data-many=many]) { --name: var(--t-5); --tall: calc(84 * var(--u)); --air: var(--s-3); } .page.sources .src.one:not(.open) { grid-template: auto auto / calc(var(--when) * 2.7) minmax(0, 1fr) calc(var(--tall) * .66); row-gap: var(--s-1); }
   .page.sources .src-who { grid-area: 1 / 2; } .page.sources .src-what { grid-area: 2 / 2; } .page.sources .src-when { grid-area: 1 / 1 / 3 / 2; } .page.sources .mn-plate { grid-area: 1 / 3 / 3 / 4; } .page.sources .src.open > .mn-plate { width: calc(72 * var(--u)); height: calc(100 * var(--u)); } .page.sources .src.open { column-gap: var(--s-3); padding-block: var(--s-4); }
 }
 @media (prefers-reduced-motion: reduce) { .src.working .pp-t { animation: none; background-size: 100% 1px; } }
+/* In a very narrow one the list stands under what looks into it, and all of it scrolls as one. */
+@media (max-width: 34.9375em) {
+  .page.sources { display: block; overflow: hidden auto; } .src-side { overflow: visible; padding: var(--s-4) var(--edge); border-right: 0; } .page.sources .pp-list { overflow: visible; min-height: 100%; padding-inline: calc(var(--edge) - var(--s-4)); }
+}

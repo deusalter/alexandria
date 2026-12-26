@@ -774,6 +774,32 @@ async function main() {
       assert.ok(arrangeLog.excluded.some((x) => /frankenstein/i.test(x.ref || x.label || '')), 'Expected excluded item noted');
     });
 
+    await check('an agent is told every chapter of the draft you are in, by the number it has on the page, and none that is private', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-chapters-told-'));
+      try {
+        const draft = async (id, many, order = [...Array(many).keys()].map((i) => i + 1)) => {
+          const at = path.join(dir, 'manuscripts', id), nn = (n) => String(n).padStart(2, '0');
+          await fs.mkdir(at, { recursive: true });
+          for (const n of order) await fs.writeFile(path.join(at, `${nn(n)}.md`), `Words ${n}.\n`);
+          await fs.writeFile(path.join(at, 'manuscript.json'), JSON.stringify({ id, title: id, kind: 'novel', parts: [], chapters: order.map((n) => ({ id: `${id}/${nn(n)}`, n, title: `Title ${n}`, file: `${nn(n)}.md` })) }));
+        };
+        await draft('ms-another', 20);
+        await draft('ms-novel', 40, [31, ...[...Array(40).keys()].map((i) => i + 1).filter((n) => n !== 31)]);
+        await draft('ms-long', 300);
+        await setExclusion(dir, 'ms-novel/05', true);
+        for (const state of [{ openText: { id: 'ms-novel/33' } }, { lastOpen: { manuscript: { id: 'ms-novel' } } }]) {
+          const told = await buildArchivePromptContext(dir, { place: 'studio', state });
+          assert.ok(told.includes('ms-novel/31: chapter 1, Title 31') && told.includes('ms-novel/40: chapter 40, Title 40'), 'every chapter, by its number on the page');
+          assert.ok(told.includes('ms-novel/06: chapter 7, Title 6') && !told.includes('ms-novel/05'), 'a private one is left out and still counted');
+          assert.ok(told.indexOf('- ms-novel:') < told.indexOf('- ms-another:') && told.includes('ms-another/10: ') && !told.includes('ms-another/11: '), 'yours first, the other only begun');
+        }
+        const long = await buildArchivePromptContext(dir, { place: 'studio', state: { openText: { id: 'ms-long/01' } } }), listed = long.match(/- ms-long\/\d+: chapter/g).length;
+        assert.ok(listed < 300 && long.includes(`  - and ${300 - listed} more chapters`) && long.includes('ms-another/10: '), 'a very long one says how many are left out, and the others have room');
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
     await check('buildConversationPrompt includes compact graph vocabulary, preserves text after unclosed tags, and hides archive-verb examples without supportedVerbs', () => {
       const prompt = buildConversationPrompt({
         agent: 'codex',
