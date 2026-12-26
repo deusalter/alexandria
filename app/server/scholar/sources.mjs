@@ -1230,15 +1230,19 @@ function isSameWork(existing, candidate) {
   return eYear === cYear;
 }
 
-/** A paper often says nothing of its year or its journal: then its title and everybody who wrote it tell what it is. */
-function saysNoYearOf(existing, candidate) {
-  const names = (src) => (src.author || []).map((n) => foldText(formatNamePlain(n)).split(/\s+/).sort().join(' ')).sort().join('|');
-  return !candidate.issued && !candidate['original-date'] && normField(candidate.title) !== '' && normField(existing.title) === normField(candidate.title)
-    && names(candidate) !== '' && names(existing) === names(candidate) && translatorsKey(existing) === translatorsKey(candidate) && normField(existing.edition) === normField(candidate.edition);
+const everyName = (src) => (src.author || []).map((n) => foldText(formatNamePlain(n)).split(/\s+/).sort().join(' ')).sort().join('|');
+/** Whether two entries for one file say the same of it, as far as both say something. */
+function agree(a, b) {
+  const years = [a, b].map((s) => extractYear(s.issued) ?? extractYear(s['original-date']));
+  return normField(a.title) !== '' && normField(a.title) === normField(b.title) && everyName(a) === everyName(b) && (years.includes(undefined) || years.includes(null) || years[0] === years[1])
+    && translatorsKey(a) === translatorsKey(b) && !(a.edition && b.edition && normField(a.edition) !== normField(b.edition));
 }
+/** A paper often says nothing of its year or its journal: then its title and everybody who wrote it tell what it is. */
+const saysNoYearOf = (existing, candidate) => !candidate.issued && !candidate['original-date'] && everyName(candidate) !== '' && agree(existing, candidate);
 
 /** Whether one of the files that came with a source is this book's own. */
 async function cameWithFile(archiveDir, source, meta) {
+  if (source.type === 'chapter' && normField(source.title) !== normField(meta.title)) return false; // the file may be the whole volume
   const print = typeof meta.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase();
   if (!print) return false;
   const own = (await safeReadDir(safeResolve(archiveDir, 'books', meta.id))).find((e) => e.isFile() && /^source\.[^.]+$/i.test(e.name));
@@ -1571,22 +1575,21 @@ export async function importSingleSource(
 
     let replacedId = null;
 
-    // The file it brings is a book of your Library that you have cited already: it is that source, under the name your
-    // drafts use. What the book said of itself gives way to the list, and what you wrote yourself stays.
+    // The file it brings is a book of your Library that you have cited already, under the same name: it is that source, under
+    // the key your drafts use, and is given what it lacks. Nothing that stands there is changed but how a name is parted
+    // ("Echeverría Ruiz, Marta") and what kind of work it is; and where the two say different things they stay two.
     if (!matchedExisting && book) {
-      const [cited] = await listSources(archiveDir, { workId: book });
-      if (cited && !cited['citation-key'] && !cited['x-alexandria']?.importedFrom) {
-        const asBook = (await sourceFromWork(archiveDir, book, { save: false }).catch(() => ({}))).source || {}, emptied = new Set(cited['x-alexandria']?.emptied || []);
-        const yours = (k) => emptied.has(k) || (cited[k] != null && JSON.stringify(cited[k]) !== JSON.stringify(asBook[k]));
-        const said = ['type', ...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => normalized[k] != null && !yours(k)).map((k) => [k, normalized[k]]);
-        const saved = normalizeSource({ ...Object.fromEntries(said), ...(hasExplicitId && rawKey !== cited.id ? { 'citation-key': rawKey } : {}), 'x-alexandria': { ...cited['x-alexandria'], importedFrom: input?.['x-alexandria']?.importedFrom } }, { existingId: cited.id, existing: cited });
+      const [cited, ...others] = await listSources(archiveDir, { workId: book });
+      if (cited && !others.length && !cited['citation-key'] && !cited['x-alexandria']?.importedFrom && agree(cited, normalized)) {
+        const emptied = new Set(cited['x-alexandria']?.emptied || []), given = ['type', 'author', ...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => normalized[k] != null && !emptied.has(k) && (k === 'type' || k === 'author' || cited[k] == null || cited[k].length === 0));
+        const saved = normalizeSource({ ...Object.fromEntries(given.map((k) => [k, normalized[k]])), ...(hasExplicitId && rawKey !== cited.id ? { 'citation-key': rawKey } : {}), 'x-alexandria': { ...cited['x-alexandria'], importedFrom: input?.['x-alexandria']?.importedFrom } }, { existingId: cited.id, existing: cited });
         await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
         const newGen = bumpArchiveGeneration(archiveDir);
         idx.update(saved, newGen);
         await syncCacheAfterWrite(archiveDir, { saved, newGen, preDirStat });
         return { source: saved, replacedId: null };
       }
-      if (!cited) normalized['x-alexandria'].workId = book;
+      if (!cited && !(normalized.type === 'chapter' && normField(normalized.title) !== normField((await readJsonIfExists(safeResolve(archiveDir, 'books', book, 'meta.json'), null).catch(() => null))?.title))) normalized['x-alexandria'].workId = book;
     }
 
     // A book of your Library, cited before this list came: the list's entry is that source, which takes its key and what

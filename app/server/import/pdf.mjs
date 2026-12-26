@@ -1694,6 +1694,13 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels, within = null) {
     pg.pageLabel = found ? best : String(pg.page);
     printed ||= Boolean(found);
   }
+  // Numbers at the edges that go up with the pages count for more than the entry, also where they stand in heads that are not alike.
+  const other = new Map();
+  if (within) pages.forEach((pg, i) => {
+    const off = new Set([...pageCands[i].topCands, ...pageCands[i].botCands].flatMap((l) => edgePageNumbers(l.text)).filter((n) => /^\d+$/.test(n)).map((n) => Number(n) - pg.page));
+    for (const n of off) if (n > 0 && n !== within.from - 1) other.set(n, (other.get(n) || 0) + 1);
+  });
+  printed ||= [...other.values()].some((n) => n > 1);
   // No page says its number, and there are as many as the paper has in its journal: they are those.
   if (!printed && within && within.to - within.from + 1 === pages.length) for (const pg of pages) pg.pageLabel = String(within.from + pg.page - 1);
 }

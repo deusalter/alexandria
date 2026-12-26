@@ -34,6 +34,7 @@ async function bring(archiveDir, id) {
     let work = (await findDuplicateWork(archiveDir, { sourceHash: crypto.createHash('sha256').update(buffer).digest('hex') }))?.match, created = false;
     if (!work) {
       try { ({ work } = await importBuffer(archiveDir, buffer, file.filename, { within: pagesOf(source) })); } catch (err) { last = err; continue; }
+      if (!work?.id) { last = httpError(400, 'It is no text that can be read as a book.'); continue; } // a list of highlights, say
       created = true;
       ({ work } = await updateWorkMeta(archiveDir, work.id, namesFrom(source)));
     }
@@ -42,9 +43,9 @@ async function bring(archiveDir, id) {
   throw last;
 }
 
-/** Where the paper stands in its journal: `{ from, to }`, or null when that is not said in two plain numbers. */
+/** Where the paper stands in its journal: `{ from, to }`, or null when that is not said in plain numbers. */
 function pagesOf(source) {
-  const [, from, to] = /^\s*(\d+)\s*[-–—]+\s*(\d+)\s*$/.exec(source.page || '') || [];
+  const [, from, to = from] = /^\s*(?:pp?\.\s*)?(\d+)(?:\s*[-–—]+\s*(\d+))?\s*$/.exec(source.page || '') || [];
   if (!from) return null;
   const last = to.length < from.length ? from.slice(0, from.length - to.length) + to : to; // 304-45
   return { from: Number(from), to: Number(last) };
@@ -55,7 +56,7 @@ function namesFrom(source) {
   const people = (source.author?.length ? source.author : source.editor || []), names = people.map(formatNamePlain).filter(Boolean), year = extractYear(source.issued);
   const first = people[0];
   return {
-    ...(source.title ? { title: source.title } : {}),
+    ...(source.title ? { title: source.title.replace(/<\/?(?:i|b|em|strong|sub|sup|sc|span)\b[^>]*>/gi, '') } : {}),
     ...(names.length ? { author: names.join(', ') } : {}),
     ...(first?.family && first.given ? { authorSort: `${first.family}, ${first.given}` } : {}),
     ...(Number.isInteger(year) ? { year } : {}),

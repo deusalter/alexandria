@@ -161,10 +161,11 @@ export function makeSources(given) {
     }
   }
   // A paper that came with its source is put among your books when you first read it.
+  const gone = (id) => !o.A.works?.some((w) => w.id === id); // taken out of the Library since
   const canRead = (s) => (s['x-alexandria']?.attachments || []).some((f) => READS.test(f.filename));
   function reads(it, work) {
     const b = act('Read', once(async () => {
-      if (!work) { b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !b.isConnected) return; }
+      if (!work || (gone(work) && canRead(it.r.s))) { b.classList.add('working'); b.setAttribute('aria-busy', 'true'); try { work = await readSource(o.api, it.id, o.arrived); await load(); } catch (e) { o.say('It could not be opened. ' + e.message); return; } finally { b.classList.remove('working'); b.removeAttribute('aria-busy'); } if (dead || !b.isConnected) return; }
       close(); o.read(work);
     })); return b;
   }

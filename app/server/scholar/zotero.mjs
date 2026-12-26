@@ -518,6 +518,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
   let totalCopiedBytes = 0;
   // A paper that stands in your Library already is one with its entry here.
   const books = parsedItems.some((x) => x._attachments?.length) ? await buildDuplicateWorkIndex(archiveDir) : null;
+  // A file that several entries bring is none of them alone.
   const bookOf = async (attachments) => {
     for (const att of attachments) {
       const rel = normalizeRelativeAttachmentPath(att.path), buf = rel && /\.(pdf|epub|docx)$/i.test(rel) ? await readAttachmentFn(rel).catch(() => null) : null;
@@ -526,6 +527,12 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     }
     return null;
   };
+
+  const booksOf = new Map(), brought = new Map();
+  if (books) for (const item of parsedItems) {
+    const id = item._attachments?.length ? await bookOf(item._attachments) : null;
+    if (id) { booksOf.set(item, id); brought.set(id, (brought.get(id) || 0) + 1); }
+  }
 
   for (const rawItem of parsedItems) {
     const rawAttachments = Array.isArray(rawItem._attachments) ? rawItem._attachments : [];
@@ -545,7 +552,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        { onDuplicate, batchIndex, replaceAttachments: false, withFiles: rawAttachments.length > 0, book: books && rawAttachments.length ? await bookOf(rawAttachments) : null }
+        { onDuplicate, batchIndex, replaceAttachments: false, withFiles: rawAttachments.length > 0, book: brought.get(booksOf.get(rawItem)) === 1 ? booksOf.get(rawItem) : null }
       );
       saved = res.source;
       replacedId = res.replacedId;
