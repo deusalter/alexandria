@@ -84,6 +84,8 @@ try {
     () => runner.check('beside a panel or in a narrow window there are only the words, and nothing is fetched for the month', async () => {
       const p = await open('2027-03-10', { size: [700, 800] }); await p.waitForSelector('.morning.is-set'); await p.waitForTimeout(300); assert.ok(!await p.isVisible('.mn-month')); assert.deepEqual(p.drawings, []); assert.ok(await p.isVisible('.mn-lead'));
       await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); assert.deepEqual(p.drawings, ['mordant']);
+      // What the checks beside this one have on the page is kept in the same archive, and could be too tall for the lowest window: here it is the book alone.
+      await p.evaluate(async () => { const { store } = await import('/ui/js/store.js'), { go } = await import('/ui/js/router.js'); store.set('morning', { page: { day: '2027-03-10', lead: 'reading', side: 'l', order: ['reading'] }, past: [] }); go('#library'); go('#morning'); }); await p.waitForFunction(() => document.querySelectorAll('.morning.is-set .mn-it').length === 1); await drawn(p);
       await p.setViewportSize({ width: 1280, height: 320 }); await p.waitForFunction(() => !document.querySelector('.mn-month').childElementCount); await p.setViewportSize({ width: 1280, height: 800 }); await drawn(p); await p.context().close();
     }),
     () => runner.check("today's piece comes before your eyes once a day, and never where things are to keep still", async () => {
