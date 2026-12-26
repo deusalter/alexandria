@@ -19,7 +19,7 @@ export function root(long, side, { u, y, seed, free, thick }) {
 }
 
 function draw(edge, back, today, night) {
-  const u = kit.scale, W = edge.clientWidth, all = [...edge.children].map((c) => ({ c, line: c.tagName === 'I', y: c.offsetTop, h: c.offsetHeight, long: c.offsetWidth })), lines = all.filter((o) => o.line);
+  const u = kit.scale, W = edge.clientWidth, all = [...edge.children].map((c) => ({ c, line: c.tagName === 'I', y: c.offsetTop, h: c.offsetHeight, long: c.offsetWidth })), lines = W ? all.filter((o) => o.line) : []; // in a narrow window there is no room beside the page
   back.replaceChildren(); edge.classList.toggle('m-rooted', !!lines.length); if (!lines.length) return;
   const mid = Math.round(W / 2), soil = all[0].line ? 0 : all[0].h + 3 * u, last = lines.at(-1).y, stout = Math.min(8, 3 + lines.length / 40) * u, end = Math.min(edge.clientHeight - 4 * u, last + (26 + Math.min(40, lines.length * .4)) * u), seed = numberOf(kit.state.route.arg || 'daybook');
   const sway = kit.wander(seed + 2), X = (y) => mid + 3.5 * u * sway(y / (70 * u)) * Math.min(1, (y - soil) / (40 * u)), wide = (y) => Math.max(.5 * u, stout * (1 - (y - soil) / (end - soil)) ** .7);
@@ -39,7 +39,7 @@ function draw(edge, back, today, night) {
 
 /** Beside these days, whenever the page has drawn their lines: they come after it, and again when a day has more words. */
 export function roots(page, night) {
-  const side = page.querySelector('.nts.days > .nt-side'); if (!side || side.dataset.roots) return; side.dataset.roots = '';
+  const side = page.querySelector('.nts.days > .nt-side'); if (!side || 'roots' in side.dataset) return; side.dataset.roots = '';
   const back = svg('m-taproot'); let edge = null;
   const now = () => draw(edge, back, page.querySelector('.db-day.today'), night);
   const find = () => {
