@@ -1708,9 +1708,26 @@ function looksLikeNonFootnoteContent(fullText, restText) {
   return false;
 }
 
-/** A raised number that calls for a note hangs on the word before it, and that of a verse stands before the word after it. */
-const callsIn = (line) => line.supers.filter((s) => !s.atStart && /^\d{1,3}$/.test(s.mark) && /\S/.test(line.text[s.start - 1]) && !/[\p{L}\p{N}]/u.test(line.text[s.end] || ''));
-const verseNumbersIn = (line) => line.supers.filter((s) => !s.atStart && /^\d{1,3}$/.test(s.mark) && /\s/.test(line.text[s.start - 1]) && /^\s*["'“‘«(]*\p{L}/u.test(line.text.slice(s.end)));
+const RAISED = /^\d{1,3}$/;
+/** The raised numbers within a line, which may call for notes. */
+const callsIn = (line) => line.supers.filter((s) => !s.atStart && RAISED.test(s.mark)).map((s) => s.mark);
+
+/**
+ * The notes of a document that are set as large as its text: line -> how it begins. A paper has a note for nearly every raised
+ * number and begins no other line with one. A Bible or a psalter has hundreds of them and here and there a line at the foot of
+ * a page that looks like a note: there, and wherever it is not clear, everything stays in the text.
+ */
+function largeNotes(pages, bodyFontSize) {
+  const found = new Map(); let owed = new Set(), calls = 0, begun = 0;
+  for (const pg of pages) {
+    const here = notesAsLarge(pg, bodyFontSize, owed), said = pg.lines.flatMap(callsIn), noted = [...here.values()].map((n) => n.mark);
+    for (const [line, how] of here) found.set(line, how);
+    calls += said.length;
+    begun += pg.lines.filter((l) => l.height > bodyFontSize * 0.92 && l.supers[0]?.atStart && RAISED.test(l.supers[0].mark)).length;
+    owed = new Set(said.filter((mark) => !noted.includes(mark)));
+  }
+  return found.size >= Math.max(calls, begun) * 0.8 ? found : new Map();
+}
 
 /**
  * Notes set as large as the text, at the foot of a column: line -> how it begins. Only the raised number tells them from the
@@ -1718,7 +1735,7 @@ const verseNumbersIn = (line) => line.supers.filter((s) => !s.atStart && /^\d{1,
  * to the foot, and each is called. Otherwise everything stays in the text, where it can be read.
  */
 function notesAsLarge(pg, bodyFontSize, owed) {
-  const found = new Map(), calls = new Set([...owed, ...pg.lines.flatMap(callsIn).map((s) => s.mark)].map(Number));
+  const found = new Map(), calls = new Set([...owed, ...pg.lines.flatMap(callsIn)].map(Number));
   for (const col of new Set(pg.lines.map((l) => l.col))) {
     const lines = pg.lines.filter((l) => l.col === col);
     const starts = lines.filter((l) => l.supers[0]?.atStart && /^\d{1,3}$/.test(l.supers[0].mark) && l.text.slice(l.supers[0].end).trim().length > 1);
@@ -1735,7 +1752,7 @@ function notesAsLarge(pg, bodyFontSize, owed) {
 // Extract bottom-of-page smaller-font footnotes from each page.
 // Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
 // or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
-function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null, owed = null) { // owed: numbers called on the page before, whose notes had no room there; null where the numbers are those of verses
+function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null, asLarge = new Map()) { // asLarge: from largeNotes
   const lowerY = pg.height * 0.72;
   const maxFnSize = bodyFontSize * 0.88;
   const maxSupFnSize = bodyFontSize * 0.92;
@@ -1774,7 +1791,6 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
   const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
   const calledAbove = (mark, line) => pg.lines.some((l) => l !== line && l.height > line.height * 1.08 && (l.supers || []).some((s) => s.mark === mark && !s.atStart));
 
-  const asLarge = owed ? notesAsLarge(pg, bodyFontSize, owed) : new Map();
   const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
     if (CAPTION_START_RE.test(line.text)) return null;
 
@@ -3327,10 +3343,10 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       const documentHyphenWords = collectDocumentHyphenWords(pages);
       const footnotesByPage = new Map();
       let prevPageLastFn = null, owed = new Set(), before = null;
-      const everyLine = pages.flatMap((pg) => pg.lines), verses = everyLine.flatMap(verseNumbersIn).length * 4 > everyLine.flatMap(callsIn).length;
+      const asLarge = largeNotes(pages, bodyFontSize);
       for (const pg of pages) {
         const called = pg.lines.flatMap((l) => l.supers.filter((s) => !s.atStart).map((s) => s.mark));
-        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn, verses ? null : owed);
+        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn, asLarge);
         const late = pg.footnotes.filter((f) => owed.has(f.mark) && !called.includes(f.mark)), here = pg.footnotes.filter((f) => !late.includes(f)); // these belong to the page before
         if (late.length) footnotesByPage.set(before, [...(footnotesByPage.get(before) || []), ...late]);
         owed = new Set(called.filter((mark) => !here.some((f) => f.mark === mark)));

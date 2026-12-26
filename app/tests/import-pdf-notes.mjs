@@ -63,6 +63,13 @@ try {
     const chance = await read(archive, typed([lines(Array(30).fill('The boatman knew the river and the keeper knew it.'), 80), two]));
     assert.equal(chance.notes.length, 0); assert.ok(chance.blocks.some((b) => b.text.includes('green pastures')));
   });
+  await runner.check('verses in paragraphs, one of which begins with a number at the foot of a page, all stay in the text', async () => {
+    const up = (n, x, y) => [n, x, y - 4, 6], run = (from, n) => lines(Array(n).fill('And the waters returned from off the earth again,'), from);
+    const verse = (y, before, n, after) => [[before, LEFT, y], up(n, LEFT + before.length * LETTER, y), [after, LEFT + before.length * LETTER + 10, y]];
+    const one = [['Psalm 1', LEFT, 60, 16], up('1', LEFT, 90), ['Blessed is the man that walketh not in the way.', 64, 90], ...run(103, 6), ...verse(181, 'and it was so.', '5', 'Therefore the ungodly shall not stand'), ...run(194, 5), ['Psalm 23', LEFT, 290, 16], up('1', LEFT, 320), ['The LORD is my shepherd; I shall not want.', 64, 320], ...run(333, 12)];
+    const two = [...run(80, 20), up('5', LEFT, 353), ['Thou preparest a table before me in the presence', 64, 353], ...lines(['of mine enemies: thou anointest my head with oil.'], 366), ...verse(379, 'My cup runneth over.', '6', 'Surely goodness and mercy'), ...lines(['shall follow me all the days of my life.'], 392)];
+    const { notes, blocks } = await read(archive, typed([one, two])); assert.equal(notes.length, 0); assert.ok(blocks.some((b) => b.text.includes('Thou preparest a table')));
+  });
   await runner.check('a list with raised numbers that is called in part stays whole', async () => {
     const list = Array.from({ length: 6 }, (_, i) => [[String(i + 1), LEFT, 400 + i * STEP - 4, 6], [`The keeper, his book of the year ${1900 + i}.`, LEFT + 3.6, 400 + i * STEP]]).flat();
     const { notes } = await read(archive, typed([[...called([...PROSE, 'the wall^5 was old, and the', 'lamp^6 was out.'], 80), ...list], lines(PROSE, 80)])); assert.equal(notes.length, 0);
