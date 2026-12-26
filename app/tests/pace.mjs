@@ -21,6 +21,7 @@ function computer({ full, fixed = 0, beat = 16.67 }) {
   return {
     pace,
     busy: ms => (fixed = ms), // with something else, from now on
+    shows: ms => (beat = ms), // the screen: a picture every so often, from now on
     pass: ms => (now += ms),
     /** Draws for so many seconds: pictures a second in the last of them. */
     draw(how, seconds, hitch = 0) {
@@ -133,6 +134,41 @@ test('a weak one that is tried finer now and then stutters for a moment only', (
     c.pass(2000000);
     c.draw('still', 0.1);
     assert.ok(c.draw('travels', 2) >= 58, `time ${i + 1}`);
+  }
+});
+test('a weak one whose screen goes down to thirty a second, as on battery, has every pixel again: fewer do not help there', () => {
+  const c = computer({ full: 31 });
+  c.draw('travels', 4);
+  assert.ok(c.pace.grain('travels') < 1);
+  c.shows(33.33);
+  let whole = 0;
+  for (let i = 0; i < 60; i++) {
+    c.draw('travels', 1);
+    if (i >= 10 && c.pace.grain('travels') === 1) whole++;
+  }
+  assert.ok(whole >= 42, `${whole} seconds of 50 with every pixel`);
+  c.shows(16.67);
+  c.draw('travels', 90);
+  assert.ok(c.draw('travels', 2) >= 58, 'and is as quick as before when the screen is');
+});
+test('also when each journey is short', () => {
+  const c = computer({ full: 31 });
+  c.draw('travels', 4);
+  c.shows(33.33);
+  for (let i = 0; i < 12; i++) {
+    c.draw('still', 0.1);
+    c.draw('travels', 1.2);
+  }
+  assert.equal(c.pace.grain('travels'), 1);
+});
+test('a very weak one keeps fewer pixels on such a screen: there they still help', () => {
+  const c = computer({ full: 60 });
+  c.draw('travels', 5);
+  c.shows(33.33);
+  c.draw('travels', 12);
+  for (let i = 0; i < 20; i++) {
+    assert.ok(c.draw('travels', 2) >= 29);
+    assert.ok(c.pace.grain('travels') < 1);
   }
 });
 console.log(`failed: ${failed}`);

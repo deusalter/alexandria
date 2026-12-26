@@ -132,6 +132,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m.day)),
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
@@ -270,6 +271,7 @@ kit.registerTheme({
         }
       });
     }
+    if (ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side')) import('./water.js').then((m) => kit.state.theme === 'lucubration' && m.water(main), () => {});
     const daybook = ctx.surface === 'human-memory' && main.querySelector('.nts.days'); if (daybook && /^(h-|$)/.test(kit.state.route.arg || '')) import('./moon.js').then((m) => daybook.isConnected && kit.state.theme === 'lucubration' && m.moons(main));
   },
 });

@@ -35,7 +35,7 @@ function busy() {
   const { surface } = state.route;
   if (surface === 'studio') return inHand('.desk-beside'); // the manuscript has its words from the server, not from what is read here (studio/draft.js)
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
-  if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
+  if (surface === 'graph') return !document.querySelector('#main .graph.bare');   // it would begin again from nothing: it is drawn afresh when you come back. With nothing in it, it waits for what comes
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed) || pressing('#main')
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), #main .adding-url-in:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
