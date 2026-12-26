@@ -355,6 +355,7 @@ html[data-theme=zwischenraum] .z-cut { display: block; position: absolute; inset
 html[data-theme=zwischenraum] .z-cut canvas { position: absolute; top: 0; left: calc(-20 * var(--u)); }
 html[data-theme=zwischenraum] .z-seen { position: absolute; inset: 0; }
 html[data-theme=zwischenraum] .fe[data-cut] { gap: var(--z-gap, 2px); }
-html[data-theme=zwischenraum] .fe[data-cut] .fe-year { margin-bottom: calc(6 * var(--u) - var(--z-gap, 2px) / 2); } /* a name stands nearer to its own strips than to those above it */
+html[data-theme=zwischenraum] .fe[data-cut] .fe-year { margin-bottom: calc(5 * var(--u) - var(--z-gap, 2px) / 2); } /* a name stands nearer to its own strips than to those above it */
 html[data-theme=zwischenraum] .fe[data-cut] i { opacity: 0; }
+html[data-theme=zwischenraum] .fe[data-cut] + .fe-tip { margin-right: calc(20 * var(--u)); }
 @media (forced-colors: active) { html[data-theme=zwischenraum] .z-cut { display: none; } html[data-theme=zwischenraum] .fe[data-cut] i { opacity: 1; } }
