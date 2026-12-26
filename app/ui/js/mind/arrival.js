@@ -174,7 +174,7 @@ function listsOf(R) {
     ...some('file is a sync program’s copy', 'files are sync programs’ copies', R.syncCopies, x => from(x, last(x.of))),
     // Of a copy that was stopped nobody knows yet: what a link leads to may still come.
     ...some('link leads nowhere', 'links lead nowhere', R.stopped ? null : R.unresolved, x => [h('a', { href: toNote(x.path) }, x.link), h('i', null, x.path)]),
-    ...some('file has parts only Obsidian can show', 'files have parts only Obsidian can show', (R.notUnderstood || []).filter(x => x.kind !== 'canvas'), x => from(x, x.kind)),
+    ...some('file has parts only Obsidian can show', 'files have parts only Obsidian can show', (R.notUnderstood || []).filter(x => !['canvas', 'dataview'].includes(x.kind)), x => from(x, x.kind)),
     ...some('file was left where it is', 'files were left where they are', R.skipped, x => from(x, x.why)),
   ];
 }

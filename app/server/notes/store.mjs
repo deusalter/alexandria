@@ -61,6 +61,7 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
+import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
@@ -2154,8 +2155,8 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   return look();
 }
 
-/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
-export async function listRows(archiveDir, { made = false } = {}) {
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. said: also what its text says of itself, and its tasks. */
+export async function listRows(archiveDir, { made = false, said = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir);
   const links = new Map();
   for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
@@ -2167,6 +2168,14 @@ export async function listRows(archiveDir, { made = false } = {}) {
     path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
     links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
   }));
+  if (said) {
+    const at = new Map(rows.map((r) => [r.path, r]));
+    for (const t of db.prepare('SELECT source_path AS at, line, status, done, text FROM tasks ORDER BY source_path, line').all()) (at.get(t.at).tasks ||= []).push({ line: t.line, status: t.status, done: !!t.done, text: t.text });
+    for (const n of db.prepare("SELECT path, coalesce(said, body) AS text FROM notes_fts WHERE instr(body, '::')").iterate()) {
+      const fields = /\.md$/i.test(n.path) && fieldsIn(n.text);
+      if (fields) at.get(n.path).fields = fields;
+    }
+  }
   if (made) {
     const root = notesRootDir(archiveDir);
     for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
