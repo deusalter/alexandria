@@ -39,6 +39,7 @@ try {
   for (let i = 1; i <= 260; i++) write('Harbour', `Harbour ${i}`);
   for (let i = 1; i <= 90; i++) write('Weather', `Weather ${i}`);
   for (const name of ['Snow', 'Ice', 'Frost']) write('Winter', name);
+  for (let i = 1; i <= 40; i++) write('Letters', `Principles of Harbour Soundings · Letter ${i}, Quaternions and Catchwords`);
   browser = await launchBrowser();
   const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: 'reduce' });
   await authenticateContext(context, srv);
@@ -115,6 +116,38 @@ try {
     must(!says.some(s => /#|\*\*|\[/.test(s)), `with its marks: ${says.find(s => /#|\*\*|\[/.test(s))}`);
     must(says.some(s => s.includes('2 * 3 * 4')), `the stars of a sum are gone: ${says[0]}`);
     must(says.some(s => s.startsWith('Set down on the quay, see the first')), says[0]);
+  });
+  await runner.check('a name that is there stays there as you come closer', async () => {
+    await control({ op: 'go', id: 'note:Letters/Principles of Harbour Soundings · Letter 7, Quaternions and Catchwords.md' });
+    await rests();
+    await control({ op: 'clear' });
+    for (let i = 0; i < 12; i++) await control({ op: 'further' });
+    await rests();
+    const had = new Map();
+    let both = 0;
+    for (let step = 0; step < 16; step++) {
+      // The panes that are whole in the window, and the name in the middle of each.
+      const whole = await page.evaluate(() => {
+        const { W, state } = window.__cloisonne,
+          names = [...document.querySelectorAll('.ins.on')].map(el => ({ r: el.getBoundingClientRect(), name: el.querySelector('.tt').textContent, says: !!el.querySelector('.qq') })),
+          out = [];
+        for (let i = 0; i < W.N; i++) {
+          const [x, y] = window.graph.at(i) || [-1, -1], r = W.incR[i] * state.zoom;
+          if (x < r || y < r || x + r > innerWidth || y + r > innerHeight) continue;
+          const its = names.find(n => Math.hypot(n.r.x + n.r.width / 2 - x, n.r.y + n.r.height / 2 - y) < 3);
+          out.push({ i, r, name: its?.name, says: its?.says });
+        }
+        return out;
+      });
+      const lost = whole.filter(p => !p.name && had.has(p.i));
+      must(!lost.length, `step ${step}: ${lost.length} of ${whole.length} have lost their name, like ${had.get(lost[0]?.i)}`);
+      for (const p of whole) if (p.name) had.set(p.i, p.name);
+      both += whole.filter(p => p.says).length;
+      await control({ op: 'nearer' });
+      await rests();
+    }
+    must([...had.values()].filter(n => /^Principles/.test(n)).length > 6, `only these had a name: ${[...had.values()].join(', ')}`);
+    must(both, 'no pane told its first lines');
   });
   await runner.check('in a small folder every note has its name, and the folder too', async () => {
     await control({ op: 'go', id: 'note:Winter/Snow.md' });

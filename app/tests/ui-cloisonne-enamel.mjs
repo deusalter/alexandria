@@ -117,6 +117,28 @@ try {
     must(!grey.length, `without a colour of its own: ${grey.slice(0, 6).map(said).join('; ')}`);
     must(!errors.length, errors.join(' | '));
   });
+  await runner.check('white enamel stays white beside a pane that is chosen, wherever the names of books go', async () => {
+    const dark = [];
+    let seen = 0;
+    for (const id of [...books, ...['Narrative Bars', 'Ocean Counts', 'Driftwood Framing', 'Whaling Specimens', 'Print Typography', 'Archival Currents'].map(name => `note:Harbour/${name}.md`)]) {
+      await page.evaluate(id => window.postMessage({ type: 'graph.control', op: 'go', id }, location.origin), id);
+      await page.waitForFunction(id => JSON.stringify(window.graph.lit()).includes(id) && window.graph.resting(), id);
+      for (const by of [0, 240, 240, 240, 240]) {
+        await page.mouse.move(SIZE.width / 2, SIZE.height / 2);
+        if (by) await page.mouse.wheel(0, by);
+        await page.waitForTimeout(150);
+        await rests();
+        const now = await page.evaluate(() => {
+          const { W, state } = window.__cloisonne;
+          return W.g.nodes.map((_, i) => i).filter(i => W.opal[W.cl[i]] && window.graph.at(i) && W.incR[i] * state.zoom > 24).map(i => ({ name: W.g.nodes[i].label, deep: W.deepT[i] }));
+        });
+        seen += now.length;
+        dark.push(...now.filter(p => p.deep > 0).map(p => `${p.name}, with ${id} chosen`));
+      }
+    }
+    must(seen > 100, `only ${seen} white panes were seen`);
+    must(!dark.length, `${dark.length} of ${seen} went dark: ${dark.slice(0, 4).join('; ')}`);
+  });
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

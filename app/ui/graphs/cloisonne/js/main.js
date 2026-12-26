@@ -1122,7 +1122,7 @@ function placeNames(occupied, alpha, panels = []) {
       x = Math.max(boundL, Math.min(boundR - m.w, x));
       y = Math.max(boundT, Math.min(boundB - m.h, y));
       const r = [x - gutter, y - gutter, x + m.w + gutter, y + m.h + gutter];
-      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels) || (!p.yours && overlaps(r, named))) return null;
+      if (overlaps(r, placed) || overlaps(r, chromeRects) || overlaps(r, occupied) || overlaps(r, panels) || (!p.yours && overWhite(r))) return null;
       if (away ? glassAt(x + m.w / 2, y + m.h / 2) < 1 : a >= inside ? [0.1, 0.5, 0.9].some((u) => glassAt(x + m.w * u, y + m.h / 2) < 0) : a > 0 && glassAt(x + m.w / 2, y + m.h / 2) < 0) return null;
       return { x, y, w: m.w, h: m.h, r, fs: m.fs, wrap: m.wrap, a };
     };
@@ -1183,7 +1183,18 @@ function placeNames(occupied, alpha, panels = []) {
 
 // inscriptions: titles and quotations set inside the glass of cells big enough to hold them
 const insPool = []; const insShown = new Map(); const insFading = new Map();
-let named = []; // the white panes with a name in them, on the window
+let white = []; // the white panes on the window that are large enough for a name: { box, at: the middle, rim: [[x, y]] }
+function whitePane(i) {
+  const rim = [];
+  for (let k = W.cvOff[i]; k < W.cvOff[i + 1]; k++) rim.push(toScreen(W.LX[W.cvData[k]], W.LY[W.cvData[k]]));
+  const xs = rim.map(([x]) => x), ys = rim.map(([, y]) => y);
+  return { box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], at: toScreen(W.incX[i], W.incY[i]), rim };
+}
+/** Whether something lies over one of them, be it only over a corner: the whole pane would be fired deeper. No pane is hollow: clear of it is what lies beyond one of its sides. */
+const overWhite = (r) => white.some(({ box, at, rim }) => overlaps(r, [box]) && !rim.some(([ax, ay], k) => {
+  const [bx, by] = rim[(k + 1) % rim.length], side = ([x, y]) => (bx - ax) * (y - ay) - (by - ay) * (x - ax), inner = Math.sign(side(at));
+  return [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]].every((corner) => side(corner) * inner <= 0) && (ax !== bx || ay !== by);
+}));
 function inscriptionCaps() { return state.ambient ? 60 : 160; }
 function hideInsInstant(el) {
   el.style.visibility = 'hidden';
@@ -1204,34 +1215,32 @@ function placeInscriptions(panels = []) {
   const hoverDimming = state.selected < 0 && state.hover >= 0 && state.hoverDim && state.hoverMoved;
   // candidates: visible records by inscribed radius on screen
   const cand = [];
+  white = [];
   const rlim = minPx / z;
   if (!W.byInR) { W.byInR = Array.from({ length: W.N }, (_, i) => i).sort((a, b) => W.incR[b] - W.incR[a]); }
-  if (state.link < 0) for (const i of W.byInR) {
+  for (const i of W.byInR) {
     if (W.incR[i] < rlim) break;
     if (!isThere(i)) continue;
     const x = W.incX[i], y = W.incY[i], r = W.incR[i];
+    if (W.opal[W.cl[i]] && x + r * 4 > x0 && x - r * 4 < x1 && y + r * 4 > y0 && y - r * 4 < y1) white.push(whitePane(i)); // a corner of it may be in the window
     if (x + r < x0 || x - r > x1 || y + r < y0 || y - r > y1) continue;
     if (r * z < SPEAKS * vps && !alone() && plateSpeaks(i)) continue;
-    if (hideReceding && W.fT && W.fT[i] < 0.45) continue; // only hide receding words on explicit selection or ambient pair, never on hover
+    if (state.link >= 0 || (hideReceding && W.fT && W.fT[i] < 0.45)) continue; // only hide receding words on explicit selection or ambient pair, never on hover
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
   }
   const keep = new Set(); const occupied = []; const newlyAdded = [];
   let quotes = 0;
-  for (const i of cand) {
-    const rpx = W.incR[i] * z;
+  /** Where the name of a pane stands and how large, with the first lines under it (`q`) or alone; null when there is no room for that. */
+  const setIn = (i, title, q) => {
+    const rpx = W.incR[i] * z, real = W.real[i], boxH = rpx * 1.36, whole = isWhole(i);
     let [sx, sy] = toScreen(W.incX[i], W.incY[i]);
     let boxW = rpx * 1.56;
-    const boxH = rpx * 1.36;
-    const whole = sx - boxW / 2 >= 4 && sy - boxH / 2 >= 4 && sx + boxW / 2 <= state.W - 4 && sy + boxH / 2 <= state.H - 4;
-    const real = W.real[i];
-    const title = nameThere(i);
     const availW = Math.max(12, boxW - 14 * vps);
-    const mayQuote = !!(whole && real && rpx >= 112 * vps && quotes < 30 && quoteOf(i)); // its first lines when you have come near, and only names before
-    const maxHFrac = mayQuote ? 0.58 : 0.86;
+    const maxHFrac = q ? 0.58 : 0.86;
     const baseTfs = Math.max(12.5 * vps, Math.min(24 * vps, rpx * 0.155));
     const minTfs = Math.max(10.5, 10.5 * vps);
-    const side = mayQuote ? boxW * 0.09 : 0; // more lines stand further from the wire
+    const side = q ? boxW * 0.09 : 0; // more lines stand further from the wire
     let roomW = Math.min(availW, boxW - 2 * side - 14) - 1; // inside the card's own edges
     let tfs = baseTfs, lines = 99, fitsTitle = false;
     for (let step = 0; step < 3 && !fitsTitle; step++) {
@@ -1243,25 +1252,32 @@ function placeInscriptions(panels = []) {
     }
     const dark = rpx * (W.opal[W.cl[i]] ? 1 : 0.88); // coloured enamel stays light along the wire (render.js)
     // a long word goes nearly from edge to edge through the middle of the pane, where it is widest
-    if (!fitsTitle && !mayQuote) {
+    if (!fitsTitle && !q) {
       const across = 2 * Math.sqrt(Math.max(0, dark * dark - (minTfs * 1.18 + 4) ** 2));
       lines = titleLines(i, title, (tfs = minTfs), across - 15);
       if (lines <= 2) { fitsTitle = true; boxW = across; roomW = across - 15; }
     }
-    if (!fitsTitle) continue;
-    const low = mayQuote ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
+    if (!fitsTitle) return null;
+    const low = q ? rpx * 0.12 : real ? Math.min(rpx * 0.16, 14 * vps) : 0;   // room above it for the pearl
     // what is written, without the glass around it; a pane that the window cuts has its name in the part that is seen
-    const halfW = mayQuote ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = mayQuote ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
+    const halfW = q ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = q ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
     if (!whole) {
       const tx = Math.max(4 + halfW, Math.min(state.W - 4 - halfW, sx)), ty = Math.max(4 + halfH - low / 2, Math.min(state.H - 4 - halfH - low / 2, sy));
-      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > dark) continue;
+      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > dark) return null;
       sx = tx; sy = ty;
     }
-    const rect = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];
     const tight = [sx - halfW, sy - halfH + low / 2, sx + halfW, sy + halfH + low / 2];
-    if (overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied)) continue;
-    let q = null;
-    if (mayQuote) { q = quoteOf(i); if (q) quotes++; }
+    return overlaps(tight, chromeRects) || overlaps(tight, panels) || overlaps(tight, occupied) ? null : { q, sx, sy, boxW, boxH, side, tfs, lines, tight };
+  };
+  const isWhole = (i) => { const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * z; return x - r * 0.78 >= 4 && y - r * 0.68 >= 4 && x + r * 0.78 <= state.W - 4 && y + r * 0.68 <= state.H - 4; };
+  for (const i of cand) {
+    const rpx = W.incR[i] * z, real = W.real[i], title = nameThere(i);
+    // Its first lines when you have come near, where there is room for both; else its name alone, so that it stays as you come closer.
+    const says = real && rpx >= 112 * vps && quotes < 30 && isWhole(i) ? quoteOf(i) : null;
+    const at = (says && setIn(i, title, says)) || setIn(i, title, null);
+    if (!at) continue;
+    const { q, sx, sy, boxW, boxH, side, tfs, lines, tight } = at;
+    if (q) quotes++;
     let el = insShown.get(i);
     if (!el && insFading.has(i)) { el = insFading.get(i).el; insFading.delete(i); insShown.set(i, el); el.classList.add('on'); }
     const mode = q ? 'q' : 't';
@@ -1331,8 +1347,6 @@ function placeInscriptions(panels = []) {
     });
   }
   placePins(keep, occupied, panels);
-  // the name of a book stays clear of white glass that has a name; the label of a folder lies on the wires between
-  named = [...keep].filter((i) => W.opal[W.cl[i]]).map((i) => { const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * z; return [x - r, y - r, x + r, y + r]; });
   return occupied;
 }
 const pinPool = []; const pinShown = new Map();
