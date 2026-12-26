@@ -1,60 +1,87 @@
-// What an agent said before goes out again when the work goes on. By then you may have withheld what it was drawn from: a sentence
-// is a note to yourself now, or is not in the novel any more. So nothing is told again from what was kept of it alone: words of
-// the novel only as they stand there today, and its own account of them only while all that it was given is still open to agents.
+// What was said before goes out again when the work goes on: your question, the answer and its reasons, what it saw and what it
+// did. By then you may have kept something from agents that it was drawn from: a chapter, a note, or a sentence that is a note to
+// yourself now. One gate decides for all of that: an earlier exchange goes along as it was while everything that was given for it
+// is still open to agents, and otherwise nothing of it does. What you deleted or wrote anew was never kept from anybody.
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import { safeResolve } from '../fs-atomic.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
-import { listOutbound } from '../memory/privacy.mjs';
+import { filterOutboundItems, listOutbound } from '../memory/privacy.mjs';
+import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { withoutPlace } from '../notes/same-name.mjs';
-import { getNote } from '../notes/store.mjs';
+import { getNote, listTrash } from '../notes/store.mjs';
 import { closed, HELD, struck } from '../../ui/desk/withheld.js';
 import { stands } from '../../ui/desk/passage.js';
 import { plain } from './hand.mjs';
 
 export const forAgents = (text) => closed(struck(text));       // notes to yourself stay with you
-const openly = (text, i, words) => (i >= 0 && !struck(text).slice(i, i + words.length).includes('\0') ? i : -1);
-/** Where words that were kept stand in a text for everybody to read, or -1. place: how they are looked for. */
-export const standsOpen = (text, kept, place = stands) => (typeof text === 'string' ? openly(text, place(text, kept, kept.words), kept.words) : -1);
+/** Where words that were kept stand in a text for everybody to read, or -1. */
+export const standsOpen = (text, kept) => { const i = typeof text === 'string' ? stands(text, kept) : -1; return i >= 0 && !struck(text).slice(i, i + kept.words.length).includes('\0') ? i : -1; };
 
-const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu, LONGEST = 8, AT_LEAST = 3, wordsOf = (s) => s.toLowerCase().match(WORD) || [];
-/** Every run of two to eight of its words; of a single word, that. */
-function runsOf(s) { const w = wordsOf(s), out = new Set(w.length === 1 ? w : []); for (let i = 0; i < w.length; i++) for (let k = i + 1, r = w[i]; k < w.length && k < i + LONGEST; k++) out.add(r += ' ' + w[k]); return out; }
-/** Those of the runs that stand in one of these texts, which are given as their words. */
-function standIn(runs, texts) {
-  const got = new Set(); if (runs.size) for (const w of texts) for (let i = 0; i < w.length; i++) { let r = w[i]; if (runs.has(r)) got.add(r); for (let k = i + 1; k < w.length && k < i + LONGEST; k++) { r += ' ' + w[k]; if (!runs.has(r)) break; got.add(r); } }
-  return got;
+// ---- words as they are compared: whatever the case, the marks and the spaces between them; where a script has no spaces, sign by sign ----
+const SIGN = String.raw`[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]`, LETTERS = String.raw`[[\p{L}\p{N}\p{M}]--${SIGN}]+`, WORD = new RegExp(String.raw`(${LETTERS}(?:'${LETTERS})*|${SIGN})|[.!?…。！？؟।\n]`, 'gv');
+const folded = (s) => s.normalize('NFC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '').replace(/[’‘ʼ´`＇]/g, "'").toLowerCase();
+/** { words, short: its sentences of one word or two }. */
+function wordsOf(text) {
+  const words = [], short = new Set(); let n = 0; const end = () => { if (n === 1 || n === 2) short.add(words.slice(-n).join(' ')); n = 0; };
+  for (const m of folded(text).matchAll(WORD)) if (m[1]) { words.push(m[1]); n++; } else end(); end(); return { words, short };
 }
-const strings = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(strings) : []), chapterOf = (ref) => ref.split('/').slice(0, 2).join('/');
-const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took) )/;       // a line about earlier work: its words are not the novel's
-/** What it was given of your own texts for this work, word for word as it was written down when it went out; null when that is not known any more. went: what went out to an agent, the last first. */
-async function given(archiveDir, ms, b, went, yours) {
-  const here = (x) => x.threadId === `${ms}/${b.id}`, agents = new Set([b.agent, ...(b.agents || [])]), lists = [...agents].map((a) => went.get(a)), own = lists.flat().filter(here), until = b.ended || (b.state === 'running' ? '~' : b.at || ''); if (!own.length) own.push(...await listOutbound(archiveDir, { threadId: `${ms}/${b.id}` }));
-  if (!own.length || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null;
-  return [...own, ...lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until)].flatMap((x) => x.items || []).filter((i) => i.kind !== 'request' && i.kind !== 'work' && yours(i.ref || '')).map((i) => i.text || '').filter((t) => !TOLD.test(t));
+/** A text with notes to yourself or footnotes in its pieces, each { words, short }, and one of those with its mark. */
+function piecesOf(text) {
+  const out = []; let at = 0; if (text.search(HELD) < 0) return out; const add = (s, held) => { const w = wordsOf(s); if (w.words.length) out.push({ ...w, ...(held && { mark: crypto.createHash('sha256').update(w.words.join(' ')).digest('hex').slice(0, 12) }) }); };
+  for (const m of text.matchAll(HELD)) { add(text.slice(at, m.index)); add(m[0].replace(/^<!--|-->$|^\[\^[^\]\s]+\]:/g, ''), true); at = m.index + m[0].length; } add(text.slice(at)); return out;
 }
+/** Whether one of the sentences of a reason stands in what you ask. */
+export const saysToo = (ask, why) => { const said = ` ${wordsOf(ask).words.join(' ')} `; return why.split(/(?<=[.!?…。！？])\s*/).map((s) => wordsOf(s).words.join(' ')).some((s) => s && said.includes(` ${s} `)); };
+const counted = (l) => { const out = new Map(); for (const x of l) out.set(x, (out.get(x) || 0) + 1); return out; };
+/** The marks of all notes to yourself in these texts, for the record of work that begins; with those of before, only what was one all the time. */
+export function heldIn(texts, before = null) { const now = [...texts].flatMap(piecesOf).map((p) => p.mark).filter(Boolean); if (!before) return now; const there = counted(now); return before.filter((m) => there.get(m) > 0 && there.set(m, there.get(m) - 1)); }
+
+/** What gives these pieces away: three words in a row that touch one of them, where it stands; its sentences of one word or two; and any one or two of its words, which may have been a sentence. is(piece): whether it is one of them. */
+function signsOf(texts, is) {
+  const into = { three: new Set(), short: new Set(), parts: new Set() }; for (const pieces of texts) if (pieces.some(is)) {
+    const row = pieces.filter((p) => !p.mark || is(p)).flatMap((p) => p.words.map((w) => [w, !!p.mark])); for (let i = 2; i < row.length; i++) if (row[i - 2][1] || row[i - 1][1] || row[i][1]) into.three.add(`${row[i - 2][0]} ${row[i - 1][0]} ${row[i][0]}`);
+    for (const p of pieces) if (is(p)) { for (const s of p.short) into.short.add(s); p.words.forEach((w, i) => { into.parts.add(w); if (i) into.parts.add(`${p.words[i - 1]} ${w}`); }); }
+  } return into;
+}
+/** Which of them stand in a text. */
+function found(text, { three, short, parts }) {
+  if (!three.size && !short.size) return []; const { words, short: own } = wordsOf(text), out = new Set([...own].filter((s) => parts.has(s)));
+  for (let i = 0; i < words.length; i++) { const one = words[i], two = i ? `${words[i - 1]} ${one}` : ''; if (short.has(one)) out.add(one); if (short.has(two)) out.add(two); if (i > 1 && three.has(`${words[i - 2]} ${two}`)) out.add(`${words[i - 2]} ${two}`); } return [...out];
+}
+
+/** Whether agents may read all of these still. */
+const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
+const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took) )/;       // a line about earlier work, for which that work answers
 /**
- * Of every piece of earlier work: { kept, bare(text) }. kept: something it was given, or wrote into the novel, is a note to yourself now. bare: a text without the
- * words, three or more in a row, that stood in the novel then and do not now. texts: what agents may read today, by its reference;
- * also: what else of the novel is no secret, such as the names of its chapters.
+ * reach: the novel as it is today; texts: Map(reference -> text) of what agents may read of it; list: what they are told of it as a whole; read(id): a piece of work.
+ * -> { chapter(e), note(path): whether that is open; textOf(ref); open(b): whether that piece of work may go out again }.
  */
-export async function pastOf(archiveDir, ms, chain, texts, also = []) {
-  if (!chain.length) return new Map(); const went = new Map(); for (const a of new Set(chain.flatMap((b) => [b.agent, ...(b.agents || [])]))) went.set(a, await listOutbound(archiveDir, { agent: a, limit: 1000 }));       // read once, for it is long
-  const now = [...texts.values()], open = [...now.map(forAgents), ...also].map(wordsOf), held = new Set(now.flatMap((t) => t.match(HELD) || []).flatMap((m) => [...runsOf(m)])), there = standIn(held, open), out = new Map(), yours = (ref) => ref.startsWith('note:') || ref.startsWith(ms + '/') || texts.has(chapterOf(ref));
-  for (const b of chain) {
-    const got = await given(archiveDir, ms, b, went, yours), read = (got || []).map(wordsOf), looked = new Set(), gone = new Set();
-    const learn = (runs) => { const fresh = new Set([...runs].filter((r) => !looked.has(r))); if (!fresh.size) return; const stand = standIn(fresh, open), then = standIn(fresh, read); for (const r of fresh) { looked.add(r); if ((then.has(r) || held.has(r)) && !stand.has(r)) gone.add(r); } }; learn(new Set(strings([b.ask, b.say, b.changes, b.found]).flatMap((s) => [...runsOf(s)])));       // all at once, for the novel is long
-    out.set(b.id, { kept: !got || [...standIn(held, [...read, ...b.changes.map((c) => wordsOf(c.instead || ''))])].some((r) => !there.has(r)), bare(text) {
-      learn(runsOf(text)); const all = [...text.matchAll(WORD)], w = all.map((m) => m[0].toLowerCase()), off = new Array(w.length).fill(false); for (let i = 0; i < w.length; i++) for (let k = i + 1, r = w[i]; k < w.length && k < i + LONGEST; k++) { r += ' ' + w[k]; if (k - i + 1 >= AT_LEAST && gone.has(r)) off.fill(true, i, k + 1); }
-      let s = '', at = 0; for (let i = 0; i < w.length; i++) if (off[i]) { let k = i; while (off[k + 1]) k++; s += text.slice(at, all[i].index) + '…'; at = all[k].index + all[k][0].length; i = k; } return s + text.slice(at);
-    } });
+export function gateOf(archiveDir, ms, { reach, texts, list, read }) {
+  const once = (fn) => { const got = new Map(); return (key, ...more) => { if (!got.has(key)) got.set(key, fn(key, ...more)); return got.get(key); }; }, trash = once(async () => (await listTrash(archiveDir).catch(() => ({ items: [] }))).items.reverse());
+  const thrown = async (p) => { const e = (await trash()).find((x) => x.originalPath === p || (x.isDir && p.startsWith(x.originalPath + '/'))); return e?.rules?.closed === false ? e : null; };       // you let go of it, and it was open then
+  const chapter = (e) => reach.chapters.some((x) => x.n === e.n && x.open), note = once(async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!(await getNote(archiveDir, p).catch(() => null) || await thrown(p)) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); });
+  const draft = once((id) => getDraft(archiveDir, id).catch(() => null)), textOf = once(async (ref) => {
+    if (texts.has(ref)) return texts.get(ref); if (ref === ms) return list; if (!ref.startsWith('note:')) { const [id, n] = ref.split('/'), t = /^\d+$/.test(n || '') ? (await draft(id))?.texts[formatChapterKey(Number(n))]?.text : null; return typeof t === 'string' ? plain(t) : null; }
+    const p = ref.slice(5), n = await getNote(archiveDir, p).catch(() => null), e = !n && await thrown(p); return typeof n?.content === 'string' ? plain(n.content) : e ? fs.readFile(safeResolve(archiveDir, 'trash', 'notes', ...(e.trashRelPath + p.slice(e.originalPath.length)).split('/')), 'utf8').then(plain, () => null) : null;
+  });
+  const went = once((agent) => listOutbound(archiveDir, { agent, limit: 1000 })), pieces = once((_, text) => piecesOf(text)), spoken = once((_, text) => ` ${wordsOf(forAgents(text)).words.join(' ')} `), all = once(() => [...texts].map(([ref, t]) => spoken(ref, t)).join('\n'));
+
+  /** What was given for it, word for word as it was written down when it went out: [{ ref, text, own: it was fetched by the agent itself }]; null when that is not known any more. */
+  async function given(b) {
+    const here = (x) => x.threadId === `${ms}/${b.id}`, lists = await Promise.all([...new Set([b.agent, ...(b.agents || [])])].map((a) => went(a))), until = b.ended || (b.state === 'running' ? '~' : b.at || ''); let own = lists.flat().filter(here); if (!own.length) own = await listOutbound(archiveDir, { threadId: `${ms}/${b.id}` });
+    if (!own.length || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null; const items = (l, more) => l.flatMap((x) => x.items || []).map((i) => ({ ref: i.ref || '', kind: i.kind, text: i.text || '', ...more }));
+    return [...items(own), ...items(lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until), { own: true })];
   }
-  return out;
-}
-/** With them what it read outside this novel for that work, as it stands today: notes, and chapters of another novel. Without what is gone or private. */
-export async function elsewhere(archiveDir, ms, chain, texts, mayGo) {
-  const out = new Map(texts), drafts = new Map(), refs = new Set(chain.flatMap((b) => [...(b.within?.read || []), ...b.changes.map((c) => c.ref || ''), ...(b.found || []).flatMap((f) => [f.first.ref, f.second?.ref || ''])]).map((x) => (x.startsWith('note:') ? withoutPlace(x) : chapterOf(x))));
-  for (const ref of refs) if (ref && !out.has(ref) && !ref.startsWith(ms + '/') && await mayGo(ref)) {
-    if (ref.startsWith('note:')) { const n = await getNote(archiveDir, ref.slice(5)).catch(() => null); if (typeof n?.content === 'string') out.set(ref, plain(n.content)); continue; }
-    const [id, n] = ref.split('/'); if (!/^\d+$/.test(n || '')) continue; if (!drafts.has(id)) drafts.set(id, await getDraft(archiveDir, id).catch(() => null)); const t = drafts.get(id)?.texts[formatChapterKey(Number(n))]?.text; if (t) out.set(ref, plain(t));
+  async function decide(b) {
+    const { within } = b; if (!within || !within.chapters.every((n) => chapter({ n })) || ![...reach.chapters, ...reach.notes].every((x) => x.open || within.closed?.includes(x.ref || `note:${x.path}`)) || !(await Promise.all([...within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map((p) => note(p)))).every(Boolean) || !await stillOpen(archiveDir, within.read || [])) return false;
+    const got = await given(b); if (!got) return false; for (const id of new Set([b.mends, ...got.map((i) => /^(a-\d+):request$/.exec(i.ref)?.[1])])) if (id && id < b.id) { const e = await read(id).catch(() => null); if (!e || !await open(e.id, e)) return false; }       // what was said before that went into it
+    const mine = []; for (const i of got) { const ref = i.ref.startsWith('note:') ? withoutPlace(i.ref) : i.ref.split('/').slice(0, 2).join('/'), text = i.kind === 'request' || i.kind === 'work' || TOLD.test(i.text) ? null : await textOf(ref); if (text !== null || (ref.startsWith('note:') && i.kind !== 'work')) mine.push({ ...i, ref, now: text }); }       // of your own texts, and not of a book
+    for (const c of b.changes) if (c.state === 'made') mine.push({ ref: c.ref, text: c.before + c.instead + c.after, now: await textOf(c.ref) }); for (const p of b.pages) if (p.wrote && p.state === 'made') mine.push({ ref: `note:${p.path}`, text: p.wrote, now: await textOf(`note:${p.path}`) });
+    const today = new Map(texts); for (const i of mine) if (i.now !== null) today.set(i.ref, i.now); const cut = [...today].map(([ref, t]) => pieces(ref, t)), now = counted(cut.flat().map((p) => p.mark).filter(Boolean)), then = counted(within.held || []);
+    const fresh = signsOf(cut, (p) => p.mark && now.get(p.mark) > (then.get(p.mark) || 0)), any = { ...fresh, three: new Set([...fresh.three, ...signsOf(cut, (p) => !!p.mark).three]) };       // what it fetched it may have read while an old one stood open
+    for (const i of mine) { const l = found(i.text, i.own ? any : fresh); if (!l.length) continue; const there = i.now === null ? all() : spoken(i.ref, i.now); if (l.some((s) => !there.includes(` ${s} `))) return false; } return true;
   }
-  return out;
+  const open = once((_, b) => decide(b)); return { chapter, note, textOf, open: (b) => open(b.id, b) };
 }

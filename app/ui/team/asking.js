@@ -7,17 +7,17 @@ import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeThread } from './thread.js';
 
 /** Your first words for mending what was seen: you change them, or send them as they are. */
-export const toMend = (f) => `${f.why.replace(/[.!?]?$/, '.')} Mend it.`;
-/** What such a request is about, who saw it, and what is read first for it. */
-export const mendsOf = (f) => { const l = [f.first, f.second].filter(Boolean), { before, words, after, at, ...s } = f.first; return { by: f.by, about: { ...(s.n ? { n: s.n } : { path: s.path }), part: { before, words, after, at } }, reads: { chapters: [...new Set(l.filter((x) => x.n).map((x) => x.n))].sort((a, b) => a - b), notes: [...new Set(l.filter((x) => x.path).map((x) => x.path))] } }; };
-const unsent = [];                       // words you wrote and did not send, the newest last, until a line has them: { words, ms, of: the work they answer }
+const toMend = (f) => `${f.why.replace(/[.!?]?$/, '.')} Mend it.`;
+/** What such a request is about, which work saw it and who did that, and what is read first for it. */
+export const mendsOf = (r, f) => { const l = [f.first, f.second].filter(Boolean), { before, words, after, at, ...s } = f.first; return { mends: r.id, words: toMend(f), by: f.by, about: { ...(s.n ? { n: s.n } : { path: s.path }), part: { before, words, after, at } }, reads: { chapters: [...new Set(l.filter((x) => x.n).map((x) => x.n))].sort((a, b) => a - b), notes: [...new Set(l.filter((x) => x.path).map((x) => x.path))] } }; };
+const unsent = [];                       // words you wrote and did not send, the newest last, until a line has them: { words, ms, of: the work they answer, mends }
 const base = (p) => p.slice(p.lastIndexOf('/') + 1).replace(/\.md$/i, ''), some = (l, n = 2) => (l.length > n + 1 ? [...l.slice(0, n), `${l.length - n} more`] : l).join(', ');
 /** Numbers as an index has them: 1–3, 7. */
 export const ranges = (l) => l.reduce((out, n) => { const r = out.at(-1); if (r && r[1] === n - 1) r[1] = n; else out.push([n, n]); return out; }, []).map(([a, b]) => (b > a + 1 ? `${a}–${b}` : b > a ? `${a}, ${b}` : a)).join(', ');
 
-// o: { api, id, about, near, title, words: the first words of your line, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, before: [pieces of work], agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown(), failed(text): it could not be asked, and the line has gone }
+// o: { api, id, about, near, title, words: the first words of your line, mends: the work they are from, reads, by: who is asked, ready(): what you wrote is in the archive, after: a piece of work it goes on from, before: [pieces of work], agents(), agentName, store, slot, coming, wide(), send(body), open(id), close(), grown(), failed(text): it could not be asked, and the line has gone }
 export function makeAsking(o) {
-  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, about = o.about, reads = o.reads || null, agent = o.after?.agent || o.by || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false;
+  const url = `/api/manuscripts/${encodeURIComponent(o.id)}`; const wide = []; let plan = null, about = o.about, reads = o.reads || null, agent = o.after?.agent || o.by || null, agents = null, busy = false, pick = '', dead = false, turn = 0, came = false, mends = o.mends;
   const thread = makeThread({ ...o, press() {} }), name = h('button', { type: 'button', class: 'thr-name', 'aria-expanded': 'false', onclick: () => choose('could') }, o.title), could = h('div', { class: 'thr-could', role: 'radiogroup', 'aria-label': 'What it is about', hidden: true });
   const line = h('textarea', { class: 'thr-ask', rows: 1, 'aria-label': o.after ? 'Your answer' : 'What you want done', placeholder: o.after ? 'Answer' : 'What do you want done?', maxlength: 4000 }), go = h('button', { type: 'button', class: 'thr-go', onclick: () => send() }, 'Ask');
   const who = h('div', { class: 'thr-who', role: 'radiogroup', 'aria-label': 'Who does it' }), told = h('div', { class: 'thr-with' }), picker = h('div', { class: 'thr-pick', hidden: true }), notice = h('p', { class: 'thr-notice', role: 'status', hidden: true }), before = h('div', { class: 'thr-before', role: 'group', 'aria-label': 'Asked before' });
@@ -25,12 +25,12 @@ export function makeAsking(o) {
   const say = (t) => { notice.replaceChildren(...(t === NO_AGENT ? [t, ' ', getOne()] : [t || ''])); notice.hidden = !t; o.grown(); }, grow = () => { line.style.height = 'auto'; line.style.height = line.scrollHeight + 'px'; before.hidden = !!line.value.trim() || !before.childElementCount; o.grown(); };
 
   /** What you began and did not send comes back, to an answer only what was meant for it. Words you were offered and left as they were are not yours. */
-  function resume() { if (came || line.value) return; came = true; const here = (x) => x.ms === o.id, of = o.after?.id; let i = unsent.findLastIndex((x) => here(x) && x.of === of); if (i < 0 && !of) i = unsent.findLastIndex(here); if (i >= 0) line.value = unsent.splice(i, 1)[0].words; }
-  function keep() { const words = line.value; if (words.trim() && words !== o.words && !unsent.some((x) => x.words === words && x.ms === o.id)) unsent.push({ words, ms: o.id, of: o.after?.id }); }
+  function resume() { if (came || line.value) return; came = true; const here = (x) => x.ms === o.id, of = o.after?.id; let i = unsent.findLastIndex((x) => here(x) && x.of === of); if (i < 0 && !of) i = unsent.findLastIndex(here); if (i >= 0) { const [x] = unsent.splice(i, 1); line.value = x.words; mends = x.mends; } }
+  function keep() { const words = line.value; if (words.trim() && words !== o.words && !unsent.some((x) => x.words === words && x.ms === o.id)) unsent.push({ words, ms: o.id, of: o.after?.id, mends }); }
 
   // ---- what it is about ----
   async function look(body = {}) {
-    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); draw(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
+    const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); draw(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
@@ -62,7 +62,7 @@ export function makeAsking(o) {
   async function send() {
     const ask = withoutHandle(line.value); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
     busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
-    o.store.set('lastAgent', agent); try { await o.send({ agent, ask, about, ...(reads && { reads }), ...(o.after && { after: o.after.id }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
+    o.store.set('lastAgent', agent); try { await o.send({ agent, ask, about, ...(reads && { reads }), ...(o.after && { after: o.after.id }), ...(mends && { mends }) }); } catch (e) { if (dead) { keep(); o.failed(e.message || 'It could not be asked.'); } else { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
   }
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelectorAll('button')[was === 'reads' ? 0 : 1])?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); send(); }

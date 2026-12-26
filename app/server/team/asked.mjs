@@ -30,7 +30,7 @@ import { closed, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { watchReading } from './eye.mjs';
 import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
-import { elsewhere, forAgents, pastOf, standsOpen } from './since.mjs';
+import { forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
 import { couldBe, everyNote, folderRenamed, foldersOf, inFolders, lineOf, markBeyond, namingThem, novelOf, placesIn, reachOf, renamed, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, READS = 4_000, AT_ONCE = 4, TRIES = 4;
@@ -58,12 +58,16 @@ function pointed(raw) {
   const p = a.part; if ((out.n || out.path) && p && typeof p.words === 'string' && p.words.trim()) out.part = { before: plain(String(p.before || '')).slice(-200), words: plain(p.words).slice(0, 20_000), after: plain(String(p.after || '')).slice(0, 200), at: Number(p.at) || 0 }; if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
   if (!Object.keys(out).length) out.novel = true; return out;
 }
+/** Words that are a note to yourself, or that an answer goes back to and that are gone: then it is about the whole. */
+function pointsAt(about, text, after) {
+  const { part } = about, i = part ? locate(text, part) : 0; if (i < 0 && !after) throw httpError(409, 'These words are not in the archive yet.'); if (part && (i < 0 || !closed(struck(text).slice(i, i + part.words.length)).trim())) delete about.part;
+}
 async function prepared(archiveDir, ms, body, looking = false) {
   const agent = normalizeAgentId(body?.agent); if (!agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await reachOf(archiveDir, novel, about); if (agent) await assertAgentAllowedOnArchive(archiveDir, agent);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
-  if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.'); if (about.part && locate(plain(reach.draft.texts[formatChapterKey(about.n)]?.text || ''), about.part) < 0) throw httpError(409, 'These words are not in the archive yet.'); }
-  if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; if (about.part && locate(plain((await getNote(archiveDir, n.path)).content || ''), about.part) < 0) throw httpError(409, 'These words are not in the archive yet.'); }
+  if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.'); pointsAt(about, plain(reach.draft.texts[formatChapterKey(about.n)]?.text || ''), body.after); }
+  if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; if (about.part) pointsAt(about, plain((await getNote(archiveDir, n.path)).content || ''), body.after); }
   // Of a name: where they are, their page and the notes that name them. Of a chapter: what comes before and after it, too.
   const said = body.reads, i = reach.name || !about.n ? -1 : reach.chapters.findIndex((c) => c.n === about.n), around = i < 0 ? reach.where : reach.chapters.slice(Math.max(0, i - 1), i + 2).filter((c) => c.open).map((c) => c.n);
   const chapters = Array.isArray(said?.chapters) ? said.chapters.filter((n) => reach.chapters.some((c) => c.n === n && c.open)) : around;
@@ -102,16 +106,15 @@ function material(r, reach, novel, was, room) {
   return { text: out.join('\n\n'), items, given: [...given] };
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)];
-/** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, on what it read elsewhere and on its own pages, so it goes along only while all of that still is, and nothing of this novel was closed since, a chapter or a sentence. Of the novel's own words only what stands there today. texts: what agents may read now; past: what pastOf() told. */
-const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
-async function before(archiveDir, chain, reach, most, texts, past) {
-  const chapter = (c) => reach.chapters.some((x) => x.n === c.n && x.open), note = async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!await getNote(archiveDir, p).catch(() => null) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); }, out = []; let whole = true;
+/** What was asked and done before, each piece of work as it was, or not at all: the gate says which. What it saw goes along where its words stand today, for it is to be found there. */
+async function before(chain, reach, most, { chapter, note, open, textOf }) {
+  const out = [];
   for (const b of chain) {
-    const said = [], items = [], { kept, bare } = past.get(b.id); whole &&= !kept && !!b.within && b.within.chapters.every((n) => chapter({ n })) && [...reach.chapters, ...reach.notes].every((x) => x.open || b.within.closed?.includes(x.ref || `note:${x.path}`)) && (await Promise.all([...b.within.notes, ...b.pages.filter((p) => p.state === 'made').map((p) => p.path)].map(note))).every(Boolean) && await stillOpen(archiveDir, b.within.read || []);
-    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const there = c.state === 'made' ? standsOpen(texts.get(c.ref), { ...c, words: c.instead }, (text) => placeOf(text, c, c.instead)) >= 0 : whole, put = there ? short(forAgents(c.state === 'made' ? c.instead : bare(c.instead)), 300) : ''; said.push(`- ${c.where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}${put && ': ' + put}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
-    for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map((s) => (s.ref.startsWith('note:') ? note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open))))).every(Boolean) || l.some((s) => standsOpen(texts.get(s.ref), s) < 0)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}${whole ? ': ' + bare(f.why) : ''}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
+    if (!await open(b)) continue; const said = [], items = [];
+    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; said.push(`- ${c.where}: ${c.state === 'made' ? 'your change stands' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
+    for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
-    const top = [`The writer asked: ${bare(b.ask)}`, whole && b.say && `You answered: ${bare(b.say)}`].filter(Boolean).join('\n'); out.push({ text: [top, ...said].join('\n'), items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
+    const top = [`The writer asked: ${b.ask}`, b.say && `You answered: ${b.say}`].filter(Boolean).join('\n'); out.push({ text: [top, ...said].join('\n'), items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
   }
   while (out.length > 1 && out.reduce((n, x) => n + x.text.length + 2, 0) > most) out.shift(); return { text: out.map((x) => x.text).join('\n\n').slice(-most), items: out.flatMap((x) => x.items) };       // the oldest goes first
 }
@@ -141,14 +144,25 @@ const works = new Map();       // archive -> { closing, at: Map(ms/id -> { contr
 const theirs = (archiveDir) => { const key = path.resolve(archiveDir); if (!works.has(key)) works.set(key, { closing: false, at: new Map(), begins: new Set() }); return works.get(key); };
 const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
+/** What agents may read of this novel now, and the gate for all that was said before. */
+async function gateNow(archiveDir, ms, novel, reach, texts = null) {
+  if (!texts) { texts = new Map(reach.chapters.filter((c) => c.open).map((c) => [c.ref, plain(reach.draft.texts[formatChapterKey(c.n)]?.text || '')])); for (const n of reach.notes) if (n.open) { const it = await getNote(archiveDir, n.path).catch(() => null); if (typeof it?.content === 'string') texts.set(`note:${n.path}`, plain(it.content)); } }
+  return { texts, ...gateOf(archiveDir, ms, { reach, texts, list: [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary || ''] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path] : []))].join('\n'), read: (id) => read(archiveDir, ms, id) }) };
+}
+/** What was asked, before it goes out once more, or with the reason that "Mend it" began your line with: only while what it rests on is open. */
+async function reasonOpen(archiveDir, ms, { ask, mends, ...r }) {
+  const b = mends && await read(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b?.found?.some((f) => saysToo(ask, f.why)) && b].filter(Boolean); if (!l.length) return;
+  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0].about)); for (const x of l) if (!await gate.open(x)) throw httpError(409, 'What this rests on is not for agents any more. Say it in your own words.');
+}
 export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
   const free = () => { const room = theirs(archiveDir); if (room.closing) throw httpError(503, 'Alexandria is closing.'); if (room.at.size >= AT_ONCE) throw httpError(409, `${AT_ONCE} are at work already.`); return room; }; free();
   const prior = body.after ? await getAsked(archiveDir, ms, body.after) : null, p = await prepared(archiveDir, ms, prior ? { agent: prior.agent, about: prior.about, reads: prior.reads, ...body } : body);
+  const mends = typeof body.mends === 'string' && ID.test(body.mends) ? body.mends : null; await reasonOpen(archiveDir, ms, { ask, mends });
   const { begins } = theirs(archiveDir); let key; const r = await locked(archiveDir, ms, async () => {
     const last = Math.max(0, ...(await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).map((f) => Number(/^a-(\d+)\.json$/.exec(f)?.[1]) || 0));
     const id = `a-${String(last + 1).padStart(4, '0')}`; begins.add(key = `${ms}/${id}`);       // whoever reads it before the agent is called sees it at work, not stopped
-    return keep(archiveDir, ms, { id, agent: p.agent, asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
+    return keep(archiveDir, ms, { id, agent: p.agent, asked: now(), ask, about: p.about, ...(p.reach.name && { name: p.reach.name }), reads: p.reads, ...(prior && { after: prior.id }), ...(mends && { mends }), state: 'running', calls: 0, changes: [], pages: [], gone: [] });
   }).catch((e) => { begins.delete(key); throw e; });
   try { await begin(archiveDir, ms, r.id); } catch (e) { begins.delete(key); await change(archiveDir, ms, r.id, (x) => { x.state = 'stopped'; }).catch(() => {}); throw e; } begins.delete(key); return getAsked(archiveDir, ms, r.id);
 }
@@ -162,17 +176,15 @@ async function begin(archiveDir, ms, id) {
   })(); await ready;
 }
 /** What was found in this novel before by others, but not what you have put away unanswered: that may be told once more. */
-async function foundBefore(archiveDir, ms, id) { return (await listAsked(archiveDir, ms)).filter((x) => x.id !== id).flatMap((x) => (x.found || []).filter((f) => f.state === 'meant' || (f.state === 'open' && !x.seen))); }
+const foundIn = (l) => l.flatMap((x) => (x.found || []).filter((f) => f.state === 'meant' || (f.state === 'open' && !x.seen))), others = async (archiveDir, ms, id) => (await listAsked(archiveDir, ms)).filter((x) => x.id !== id);
 async function run(archiveDir, ms, id, controller, begun) {
   let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; delete x.moved; delete x.eye; }); begun();
   const { agent, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await read(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
   const all = (old = [], now) => [...new Set([...old, ...now])];
-  await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [] }; });       // what it may read, so that one knows later whether that is still so
-  const was = new Map(Object.entries(reach.draft.texts).map(([k, v]) => [formatChapterId(ms, Number(k)), plain(v.text)]));     // as they stand when it begins to read
-  for (const n of reach.notes) if (n.open) { const it = await getNote(archiveDir, n.path).catch(() => null); if (typeof it?.content === 'string') was.set(`note:${n.path}`, plain(it.content)); }
-  const others = await foundBefore(archiveDir, ms, id), may = new Set([...reach.chapters.filter((c) => c.open).map((c) => c.ref), ...reach.notes.filter((n) => n.open).map((n) => `note:${n.path}`)]), readable = new Map([...was].filter(([ref]) => may.has(ref))), meant = others.filter((f) => f.state === 'meant').map((f) => [f.first, f.second].filter(Boolean)).filter((l) => l.every((s) => standsOpen(readable.get(s.ref), s) >= 0)).flat();       // words of a chapter that is private now stay here, and words that do not stand there for agents any more
-  const texts = chain.length ? await elsewhere(archiveDir, ms, chain, readable, (ref) => stillOpen(archiveDir, [ref])) : readable, past = await pastOf(archiveDir, ms, chain, texts, [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path] : []))]);
-  let text, items, given, prompt; for (let room = ROOM[agent]; ; room = Math.floor(room * .7)) { ({ text, items, given } = material(r, reach, novel, was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(archiveDir, chain, { ...reach, id: ms }, Math.min(6000, room), texts, past); items.push(...earlier.items); prompt = promptFor({ ...r, agent }, reach, novel, { text, nonce, earlier: earlier.text, given, meant }); if (agent !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
+  const gate = await gateNow(archiveDir, ms, novel, reach), was = gate.texts, may = new Set(was.keys());       // as they stand when it begins to read
+  await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [], held: x.calls ? x.within?.held && heldIn(was.values(), x.within.held) : heldIn(was.values()) }; });       // what it may read, and what was a note to yourself before, so that one knows later whether that is still so
+  const meant = []; for (const x of await others(archiveDir, ms, id)) for (const f of (x.found || []).filter((y) => y.state === 'meant')) { const l = [f.first, f.second].filter(Boolean); if (l.every((s) => standsOpen(was.get(s.ref), s) >= 0) && await gate.open(x)) meant.push(...l); }
+  let text, items, given, prompt; for (let room = ROOM[agent]; ; room = Math.floor(room * .7)) { ({ text, items, given } = material(r, reach, novel, was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...reach, id: ms }, Math.min(6000, room), gate); items.push(...earlier.items); prompt = promptFor({ ...r, agent }, reach, novel, { text, nonce, earlier: earlier.text, given, meant }); if (agent !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
   const seen = await previewOutbound(archiveDir, { agent, prompt: r.ask, place: 'novel', contextItems: items }); if (seen.excluded?.length) throw httpError(403, seen.excluded[0].reason || 'This is marked never to be sent to agents.');
   r = await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made
   const out = await recordOutbound(archiveDir, { agent, purpose: 'asked', place: 'novel', threadId: `${ms}/${id}`, items: [{ ref: `${id}:request`, kind: 'request', title: 'What you asked', text: r.ask }, ...items] });
@@ -259,14 +271,14 @@ async function put(archiveDir, ms, id, got, was) {
     for (const e of r.changes) if (e.asked) { Object.assign(e, e.asked); delete e.asked; }
     for (const p of got.pages) {
       const e = { id: next(r.pages, 'p'), title: p.title, state: 'waiting' }; r.pages.push(e);
-      try { const content = signed(r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made' }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
+      try { const content = signed(r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made', wrote: p.text }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
       const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting' }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } if (showFirst) continue;
       try { e.trash = (await trashPath(archiveDir, n.path)).trashed.id; e.state = 'made'; await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200) }); }
     }
     // What it saw and was not asked about: only where its words do stand there, and nothing that was told already.
-    const side = (s) => { const own = s && since(s.ref).toLowerCase(), ref = own && (reach.chapters.find((c) => c.open && c.ref === s.ref)?.ref || reach.notes.map((n) => n.open && `note:${n.path}`).find((x) => x && x.toLowerCase() === own)), at = ref && find(was.get(ref) || '', s.words); return at ? { ref, ...at } : null; }, told = await foundBefore(archiveDir, ms, id); r.found = [];
+    const side = (s) => { const own = s && since(s.ref).toLowerCase(), ref = own && (reach.chapters.find((c) => c.open && c.ref === s.ref)?.ref || reach.notes.map((n) => n.open && `note:${n.path}`).find((x) => x && x.toLowerCase() === own)), at = ref && find(was.get(ref) || '', s.words); return at ? { ref, ...at } : null; }, told = foundIn(await others(archiveDir, ms, id)); r.found = [];
     for (const s of got.saw || []) { const first = side(s), second = side(s.against), f = first && { id: 'f' + (r.found.length + 1), by: r.agent, kind: 'saw', why: s.why, first, ...(second && !over(first, second) && { second }), state: 'open' }; if (f && ![...told, ...r.found].some((x) => alike(x, f))) r.found.push(f); }
     if (!r.found.length) delete r.found; delete r.eye; Object.assign(r, { say: got.say, state: 'done', ended: now() }); if (!got.whole) r.problem = 'The answer broke off. What came whole is here.'; await keep(archiveDir, ms, r);
   });
@@ -287,7 +299,7 @@ async function turn(archiveDir, ms, id, only, back) {
     }
     for (const [rel, l] of by('path')) { let x = { done: [], beside: [] }; try { await intoNote(archiveDir, rel, (text) => (x = hand(text, l, 'path'))); } catch (e) { if (e.statusCode !== 404) throw e; } did(l, x.done); stand(x.beside); }
     for (const p of r.pages.filter(mine)) {
-      if (back) { const n = await getNote(archiveDir, p.path).catch(() => null); if (n && n.rev !== p.rev) { stayed.push(p.id); continue; } if (n) p.trash = (await trashPath(archiveDir, p.path)).trashed.id; } else if (p.trash) { try { await restoreTrash(archiveDir, p.trash); delete p.trash; } catch { stayed.push(p.id); continue; } } else if (p.text) { const n = await newPage(archiveDir, p.path, p.text); Object.assign(p, { path: n.path, rev: n.rev }); delete p.text; } else { stayed.push(p.id); continue; } p.state = to;
+      if (back) { const n = await getNote(archiveDir, p.path).catch(() => null); if (n && n.rev !== p.rev) { stayed.push(p.id); continue; } if (n) p.trash = (await trashPath(archiveDir, p.path)).trashed.id; } else if (p.trash) { try { await restoreTrash(archiveDir, p.trash); delete p.trash; } catch { stayed.push(p.id); continue; } } else if (p.text) { const n = await newPage(archiveDir, p.path, p.text); Object.assign(p, { path: n.path, rev: n.rev, wrote: p.text }); delete p.text; } else { stayed.push(p.id); continue; } p.state = to;
     }
     for (const g of r.gone.filter(mine)) try { if (back) { await restoreTrash(archiveDir, g.trash); delete g.trash; } else g.trash = (await trashPath(archiveDir, g.path)).trashed.id; g.state = to; } catch { stayed.push(g.id); }
     if (back && (only || !stayed.length)) for (const e of all) if (e.state === 'waiting' && (!only || only.includes(e.id))) e.state = 'left';       // when something had to stay, what waits stays in sight
@@ -335,7 +347,7 @@ export async function getAsked(archiveDir, ms, id) { await novelOf(archiveDir, m
 export async function drawn(archiveDir, ms, list) {
   const cast = await castFor(archiveDir, ms).catch(() => ({ lines: [], chapters: [] })), f = placesIn(cast);
   let got, texts; const draft = () => (got ||= getDraft(archiveDir, ms).catch(() => null)), all = () => (texts ||= draft().then((d) => d && new Map(d.manuscript.chapters.map((c) => [c.n, plain(d.texts[formatChapterKey(c.n)]?.text || '')])))), line = async (name) => (name ? cast.lines.find((l) => l.name === name) || lineOf(cast, name, await all()) : null);
-  const begins = async (p) => { const text = p.text || (p.state === 'made' && (await getNote(archiveDir, p.path).catch(() => null))?.content) || ''; return { ...p, text: undefined, begins: plain(text).replace(/^---\n[\s\S]*?\n---\s*/, '').slice(0, 700) }; };
+  const begins = async (p) => { const text = p.text || (p.state === 'made' && (await getNote(archiveDir, p.path).catch(() => null))?.content) || ''; return { ...p, text: undefined, wrote: undefined, begins: plain(text).replace(/^---\n[\s\S]*?\n---\s*/, '').slice(0, 700) }; };
   const nOf = (ref) => (ref.startsWith('note:') ? null : Number(ref.split('/').at(-1))), where = async (ref) => { const n = nOf(ref); return n ? { n, title: (await draft())?.manuscript.chapters.find((c) => c.n === n)?.title || `Chapter ${n}` } : { path: ref.slice(5), title: stem(ref) }; };
   const side = async (s) => { const n = nOf(s.ref), at = standsOpen((n ? (await all())?.get(n) : plain((await getNote(archiveDir, s.ref.slice(5)).catch(() => null))?.content || '')) || '', s); return at < 0 ? null : { ...s, at, ...(await where(s.ref)), ...(n && { f: f(n, at) }) }; }, still = async (x) => { const first = await side(x.first), second = x.second && (await side(x.second)); return first && (!x.second || second) ? { ...x, first, ...(second && { second }) } : null; };       // when you have changed one of the two places, or made it a note to yourself, it is settled
   const reading = async (e) => { const one = async (ref) => ref && { ...(await where(ref)), ...(nOf(ref) && { from: f(nOf(ref), 0), to: f(nOf(ref), Infinity) }) }; return { has: await Promise.all(e.has.map(one)), now: await one(e.now), hand: /^(?:note:|[^/]+\/\d+$)/.test(e.hand || '') ? await one(e.hand) : e.hand && { title: short(e.hand, 80) } }; };
@@ -361,7 +373,7 @@ export async function seenAsked(archiveDir, ms, id, only = null) { await locked(
 export async function stopAsked(archiveDir, ms, id) {
   const it = ours(archiveDir, ms, id); if (it) { it.controller.abort(); let timer; await Promise.race([it.done, new Promise((ok) => { timer = setTimeout(ok, 5_000); })]); clearTimeout(timer); } return getAsked(archiveDir, ms, id);
 }
-export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.'); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
+export async function goOnAsked(archiveDir, ms, id) { const r = await getAsked(archiveDir, ms, id); if (r.state !== 'stopped') throw httpError(409, 'There is nothing to go on with.'); await reasonOpen(archiveDir, ms, r); await begin(archiveDir, ms, id); return getAsked(archiveDir, ms, id); }
 
 /** When the app closes: the agents' processes end. */
 export async function closeAsked(archiveDir) { const room = theirs(archiveDir); room.closing = true; for (const it of room.at.values()) it.controller.abort(); await Promise.all([...room.at.values()].map((it) => it.done)); }
