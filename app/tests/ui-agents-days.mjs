@@ -19,7 +19,7 @@ try {
   page.setDefaultTimeout(patient(10000)); page.on('pageerror', e => errors.push(e.message));
   await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] }));
   const start = async () => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await page.waitForSelector('.see-list .choice'); };
-  const shown = () => page.locator('.see-list .see-row').evaluateAll(all => all.map(r => [r.querySelector('.see-name').textContent, r.querySelector('.see-under')?.textContent || '', r.querySelector('[aria-checked=true]').textContent]));
+  const shown = () => page.locator('.see-list .see-row').evaluateAll(all => all.map(r => [r.querySelector('.see-name').textContent, r.querySelector('.see-under')?.textContent || '', r.querySelector('[aria-checked=true]')?.textContent || '']));
   const turn = (ref, to) => page.locator(`.see-row[data-ref="${ref}"]`).getByRole('radio', { name: to }).click();
   const until = (want, what) => waitForCondition(async () => JSON.stringify(await shown()) === JSON.stringify(want), what).catch(async () => equal(await shown(), want, what));
 
@@ -37,10 +37,20 @@ try {
   await check('one of them alone is found by its date, closed, and stands by itself', async () => {
     await page.fill('.see-find', '7 Apr 2024'); await page.waitForSelector('.see-row[data-ref="h-2024-04-07"]'); await turn('h-2024-04-07', 'Private');
     await waitForCondition(async () => (await closed()).length === 2, 'closed'); await start();
-    await until([['Days from Obsidian', '30 days', 'Agents may read'], ['5 Jan 2025', 'Day', 'Private'], ['7 Apr 2024', 'Day', 'Private']], 'the others are open');
+    await until([['Days from Obsidian', '1 of 30 private', ''], ['5 Jan 2025', 'Day', 'Private'], ['7 Apr 2024', 'Day', 'Private']], 'the others are open');
   });
   await check('all are closed again with one press', async () => { await turn('days', 'Private'); await waitForCondition(async () => (await closed()).length === 31, 'closed'); await start(); await until([['Days from Obsidian', '30 days', 'Private'], ['5 Jan 2025', 'Day', 'Private']], 'as before'); });
-  await check('where a few of them are open the line says how many are not', async () => { await setEntriesExcluded(dir, refs.slice(0, 3).map(ref => ({ ref })), false); await start(); await until([['Days from Obsidian', '27 of 30 days', 'Private'], ['5 Jan 2025', 'Day', 'Private']], 'some'); });
+  await check('where only some are open the line says so, and one press closes or opens the rest', async () => {
+    const some = [['Days from Obsidian', '27 of 30 private', ''], ['5 Jan 2025', 'Day', 'Private']], three = refs.slice(0, 3).map(ref => ({ ref }));
+    await setEntriesExcluded(dir, three, false); await start(); await until(some, 'some');
+    await page.focus('.see-find'); await page.keyboard.press('Tab'); equal(await page.evaluate(() => [document.activeElement.closest('.see-row')?.dataset.ref, document.activeElement.textContent]), ['days', 'Private'], 'by keyboard'); await page.keyboard.press('Enter'); await waitForCondition(async () => (await closed()).length === 31, 'closed');
+    await setEntriesExcluded(dir, three, false); await start(); await until(some, 'some again'); await turn('days', 'Agents may read'); await waitForCondition(async () => (await closed()).join() === own, 'open');
+  });
+  await check('while all your days and notes are private none of them is opened, and each keeps its own mark', async () => {
+    await setEntriesExcluded(dir, refs.map(ref => ({ ref }))); await setExclusion(dir, 'all:memory', true); await start(); await turn('days', 'Agents may read');
+    await page.locator('#toast', { hasText: 'All your days and notes are private' }).waitFor(); equal((await closed()).length, 31, 'marks');
+    await setExclusion(dir, 'all:memory', false); equal(Boolean(await isExcluded(dir, refs[9])), true, 'one of them, after that');
+  });
   await check('no errors in the page', async () => equal(errors, [], 'errors'));
 } finally {
   await browser.close(); await srv.stop();

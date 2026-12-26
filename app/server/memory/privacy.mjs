@@ -669,6 +669,8 @@ export async function setEntriesExcluded(archiveDir, entries, excluded = true) {
 async function changeExclusions(archiveDir, all, excluded) {
   const done = await withRules(archiveDir, async () => {
     const current = withoutHidden(await getExclusions(archiveDir));
+    // They would stay closed, and lose what says so of each of them.
+    if (!excluded && all.length > 1 && current.items.some((x) => x.ref === 'all:memory')) throw httpError(409, 'All your days and notes are private. Open those first.');
     let rules = { items: current.items, allow: current.allow };
     const ids = all.length > 1 ? await idsOfEntries(safeResolve(archiveDir, 'memory', 'yours')) : null; // read once for all of them
     for (const { ref, ...said } of all) rules = await withOne(archiveDir, rules, ref, excluded, said, ids);
