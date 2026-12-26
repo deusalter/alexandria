@@ -272,8 +272,15 @@ export function makeNotes(o) {
     return true;
   }
 
+  /** Brought back by hand: it is said, and the keyboard, whose button has gone, is at its paragraph. */
+  async function back(entry) {
+    const page = P(); if (!await restore(entry) || dead) return false;
+    ctx.announce?.(entry.note ? 'The note is back.' : 'The mark is back.');
+    if (document.activeElement === document.body && page && page === P() && page.id === entry.kept.textId) page.land(entry.kept.block);
+    return true;
+  }
   function undo() {
-    for (let i = removed.length - 1; i >= 0; i--) if (!removed[i].done && !removed[i].failed) return restore(removed[i]);
+    for (let i = removed.length - 1; i >= 0; i--) if (!removed[i].done && !removed[i].failed) return back(removed[i]);
     return false;
   }
 
@@ -309,7 +316,7 @@ export function makeNotes(o) {
         const typed = !cur && unsavedEdit && m._words; if (typed) { m._words.textContent = note; m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note, ...(m.rev ? { rev: m.rev } : {}) }, m._keepKey); }
         o.say(e.status === 409 ? 'This note changed elsewhere. The newer version is shown.' : why(e, 'It could not be removed.')); if (typed) save(page, m, note, true); return;
       } finally { leaving.delete(m); }
-      if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => restore(entry) });
+      if (entry && !entry.done) o.say(note ? 'Note removed.' : 'Mark removed.', { word: 'Undo', fn: () => back(entry) });
     })();
     if (entry) entry.pending = job;
     return job;

@@ -171,10 +171,10 @@ export function mount(host, route, ctx) {
     if (was && visit.met) trail = [];   // you have read up to it
     if (store.get('visiting', null)) store.set('visiting', null); if (late) { late = false; opened(at.textId); } store.set(KEY.place, it); ctx.readOn?.(book.work);
   }
-  let sayTimer = 0;
+  let sayTimer = 0, offered = false;   // offered: something can be taken back just now. Tab goes from the text to its button
   function say(text, act, long) {
-    clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
-    if (!long) sayTimer = setTimeout(hush, act ? 9000 : Math.max(2200, 80 * String(text).length));
+    offered = !!act && !long; clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
+    const wait = () => { sayTimer = setTimeout(() => (status.contains(document.activeElement) ? wait() : hush()), act ? 9000 : Math.max(2200, 80 * String(text).length)); }; if (!long) wait();
   }
   // Words the archive does not have are said for as long as it is so. soft: what is being said just now is not cut short.
   function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); }
@@ -350,7 +350,9 @@ export function mount(host, route, ctx) {
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
-    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
+    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
+    if (k === 'Tab' && !typing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && offered && (e.target === document.body || e.target.matches('.blk'))) { offered = false; const undo = status.querySelector('button'); if (undo) { done(); undo.focus(); return; } }
+    if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;
