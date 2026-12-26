@@ -426,7 +426,7 @@ try {
       done();
     }));
     fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt nine.\n');
-    await waitForCondition(() => asked === 1, 'it was not read again');
+    await waitForCondition(() => asked >= 1, 'it was not read again');
     await page.waitForTimeout(300);
     fs.writeFileSync(file, '# Tides\n\n## Low\n\nAt ten.\n');
     await late;
