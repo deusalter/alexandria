@@ -1049,3 +1049,5 @@ html[data-theme=tacet] .writing-page.names .t-playhead-rail { visibility: hidden
 
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
+html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }

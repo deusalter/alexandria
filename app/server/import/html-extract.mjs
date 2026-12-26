@@ -744,7 +744,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   // of a word only when the paragraph goes on in the middle of one (lowercase or ALL-CAPS), not a Title-Case label/section.
   if ((!named || looseText) && !/^(?:\p{Ll}|\p{Lu}{2})/u.test(rest) && !(!looseText && /^(?![AIOÀY])\p{Lu}(?!\p{L})/u.test(rest) && (times(rest[0]) < 2 || times(said.at(-1) + rest[0]) > 0))) return false;
   // A paragraph that already begins with the letter has its whole word, and the block over it is only its ornament.
-  if (rest[0].toLowerCase() === said.at(-1).toLowerCase()) return false;
+  // Where the printed letter stands in an element of its own, hidden under the drawn one, that one takes its place.
+  const again = rest[0].toLowerCase() === said.at(-1).toLowerCase();
+  if (again && !(named && image && firstPiece(next) === said && !next.children.some((c) => c.type === 'text' && c.data.trim() === said))) return false;
   // The space a source file leaves at the head of a paragraph is no space between its first letter and the rest.
   for (let first = next; first?.children?.length; first = first.children[0]) {
     const c = first.children[0];
@@ -752,8 +754,9 @@ function joinLoneInitial(block, next, cssHints, times, twoWords) {
   }
   // Away from its block it must still be known for the first letter, or a picture saying “É” would be only a picture.
   if (!isDropcapNode(letter, cssHints)) letter.attribs.class = ((letter.attribs.class || '') + ' dropcap').trim();
+  if (again) (function cut(n) { for (const c of n.children || []) if (c.type === 'text' ? c.data.trim() : cut(c)) { if (c.type === 'text') c.data = c.data.trimStart().slice(1); return true; } return false; })(next);
   // "A" and "LARGE" are two words, "A" and "LICE" are one.
-  if (twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
+  if (again ? /^\s/.test(extractPlainTextSimple(next)) : twoWords(said.at(-1), /^[\p{L}’']+/u.exec(rest)?.[0] || '')) { letter.apart = true; next.children.unshift({ type: 'text', data: ' ', parent: next }); }
   next.children.unshift(letter); letter.parent = next;
   return true;
 }
@@ -1054,6 +1057,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     resolveImage = null,
     pageAnchors = null,
     skipCaptionNodes = false,
+    calls = null,
   } = opts;
 
   const segments = [];
@@ -1196,6 +1200,18 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       // Skip "Full Size" image zoom links
       if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
 
+      // In a table or in another note the sign of a note stays among the words, apart from them: "2,840 [162]", not "2,840162".
+      if (calls && (hasAnyContent || !stripBacklinks)) {
+        const to = resolveHrefTarget(sourcePath, href), mark = inner.replace(/^[[(]\s*(.*?)\s*[\])]$/, '$1');
+        const raised = state.inSup || countElements(n, (el) => tagName(el) === 'sup') > 0;
+        if (to && MARK_RE.test(inner) && (isNoteRef || raised || NOTE_NAME_RE.test(to.frag)) && !/(?:anchor|ref)[-_:]?\w*$/i.test(to.frag)) {
+          calls.push({ frag: to.frag, targetPath: to.targetPath, isNoteRef: true, mark, inWords: true });
+          segments.push({ text: /^[\p{L}\p{N}]/u.test(inner) ? ` [${mark}]` : inner, em: false, strong: false, sc: false, dropcap: false, indent: state.indent });
+          hasAnyContent = true;
+          return;
+        }
+      }
+
       if (href && fnHrefs) {
         const resolved = resolveHrefTarget(sourcePath, href);
         if (resolved) {
@@ -1304,13 +1320,14 @@ export function looksLikeVerseParagraph(pNode, cssHints = null) {
 
 // ---------- Footnote Extractor (multi-paragraph, lists, tables, pre, bare text) ----------
 
-export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '' } = {}) {
+export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '', marks = [] } = {}) {
   const idSet = collectAnchorIds(fnNode);
   if (called) for (const id of trailingIds(fnNode)) idSet.delete(id);   // the name of what comes after it
   for (const eid of extraIds) if (eid) idSet.add(eid);
   const ids = [...idSet];
   const primaryId = getAttr(fnNode, 'id').trim() || ids[0] || '';
   const rawParas = []; // { text, em, strong, sc }
+  const calls = [];   // the notes this one calls itself
 
   const pushInlineRun = (nodes, preserveBreaks = false) => {
     if (!nodes.length) return;
@@ -1320,6 +1337,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       isPreformatted: preserveBreaks,
       cssHints,
       sourcePath,
+      calls,
     });
     if (r.text) rawParas.push(r);
   };
@@ -1355,6 +1373,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       } else if (t === 'table') {
         const tbl = extractTableBlock(ch, { stripBacklinks: true, cssHints, sourcePath });
         if (tbl.block && tbl.block.text) {
+          calls.push(...tbl.block.fnHrefs);
           rawParas.push({ text: tbl.block.text, em: [], strong: [], sc: [], ruby: [] });
         } else if (tbl.unwrap) {
           walkFnBlocks(ch);
@@ -1401,6 +1420,11 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   const first = rawParas[0];
   const calledBy = called ? markAtStart(fnNode, first.text, called) : null;
   let m = first.text.match(/^(\*+|†|‡|§|\[\d+\]|\[\*+\]|\(\d+\)|Footnote\s+\d+:?|\d+[.)])\s+([\s\S]+)$/i);
+  // "§ 7 confines it" and "25. Hen. VIII." begin with their own words where the note is called by another sign.
+  if (m && marks.length && /^(?:§|\d+[.)])$/.test(m[1]) && !marks.includes(m[1].replace(/[.)]$/, ''))) m = null;
+  const byItself = !m && marks.find((x) => x === firstPiece(fnNode).replace(/^[[(]\s*|\s*[\])]$/g, ''));   // "1", in a link or a label of its own, and then the words
+  const said = byItself && markAtStart(fnNode, first.text, byItself);
+  if (said && first.text.length > said.length) m = [first.text, byItself, first.text.slice(said.length)];
   if (fnNode.noteMark) {   // it stood as a term before it
     mark = fnNode.noteMark;
   } else if (calledBy) {
@@ -1467,6 +1491,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     sourcePath,
     mark,
     paragraphs: cleaned.map((p) => p.text),
+    ...(calls.length ? { calls } : {}),
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
@@ -1476,9 +1501,20 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
 
 // ---------- Table Extractor ----------
 
+const cellsOf = (row) => (row.children || []).filter((c) => /^t[dh]$/.test(tagName(c)));
+const isSpeaker = (cell) => getEpubType(cell).some((t) => /(?:^|:)persona$/.test(t));
+/** The rows of a table that is a play, where most of what is said has a speaker beside it; null when it is another. */
+function rowsOfPlay(table) {
+  const rows = [];
+  (function read(n) { for (const ch of n.children || []) if (tagName(ch) === 'tr') rows.push(ch); else if (/^t(?:head|body|foot)$/.test(tagName(ch))) read(ch); })(table);
+  const two = rows.filter((row) => cellsOf(row).filter((c) => extractPlainTextSimple(c).trim()).length > 1);
+  return two.length && two.filter((row) => cellsOf(row).some(isSpeaker)).length * 2 > two.length ? rows : null;
+}
+
 function extractTableBlock(tableNode, opts) {
   const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
-  const rowNodes = [];
+  const rowNodes = [], calls = [];
+  opts = { ...opts, calls };
   let caption = '';
 
   function collectRows(n) {
@@ -1549,6 +1585,7 @@ function extractTableBlock(tableNode, opts) {
       headers,
       rows,
       text,
+      fnHrefs: calls,
     },
   };
 }
@@ -1870,7 +1907,8 @@ export function extractHtmlDocument(html, {
   let domCounter = 0;
 
   function registerFootnote(node, extraIds = [], called = '') {
-    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds, called });
+    const marks = [...collectAnchorIds(node), ...extraIds].flatMap((id) => (noteCalls.get(`${sourcePath.toLowerCase()}#${id}`) || []).map((c) => c.mark));
+    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds, called, marks });
     if (entry) {
       const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
       chargeBudget(entry.paragraphs.length, fnChars);
@@ -1948,7 +1986,13 @@ export function extractHtmlDocument(html, {
 
       if (isFootnotesWrapperNode(ch)) {
         footnoteNodeSet.add(ch);
-        const kids = (ch.children || []).filter(isElement);
+        // What only holds several notes together is no note: each of those in it is one.
+        const holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 0;
+        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => (holds(kid) ? apart(kid) : [kid])); };
+        const kids = [];
+        for (const kid of apart(ch)) {   // the second paragraph of a note may say that it goes on
+          if (kids.length && getClasses(kid).includes('cont')) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
+        }
         let wrapperPending = [...pendingAnchorIds];
         pendingAnchorIds = [];
         for (const kid of kids) {
@@ -3292,6 +3336,44 @@ export function extractHtmlDocument(html, {
     }
   }
 
+  // A play that is set as a table, who speaks beside what is said: each speech is a paragraph, or lines of verse, of its own,
+  // and begins with the name.
+  function emitPlay(rows, curDir, curLang) {
+    const alone = (name, row, dir, lang) => pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, dir, lang);
+    for (const row of rows) {
+      const id = getAttr(row, 'id').trim(); if (id) pendingIds.add(id);
+      let name = null;
+      for (const cell of cellsOf(row)) {
+        if (isSpeaker(cell)) {
+          const fnHrefs = [], rich = extractRichInline(cell, { skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage });
+          for (const known of collectAnchorIds(cell)) pendingIds.add(known);
+          if (rich.text && name) alone(name, row, curDir, curLang);   // two who speak at once
+          if (rich.text) name = { text: rich.text, fnHrefs };
+          continue;
+        }
+        const from = items.length, dir = getNodeDirection(cell, mergedCss, curDir), lang = getLang(cell) || curLang;
+        if (isVerseElement(cell)) emitVerseContainer(cell, dir, lang);
+        else if (hasBlockDescendant(cell, footnoteNodeSet)) walkContainerChildren(cell, dir, lang);
+        else emitParagraphOrLeaf(cell, dir, lang);
+        const said = items[from];
+        if (!name || !said) continue;
+        if (said.kind === 'p' || said.kind === 'verse') {
+          const front = `${name.text}\u2003`, on = front.length;
+          said.text = front + said.text;
+          if (said.lines) said.lines = said.lines.map((l, i) => (i ? l : { ...l, text: front + l.text }));
+          for (const k of ['em', 'strong', 'sc', 'ruby']) if (said[k]) said[k] = said[k].map(([s, e, ...more]) => [s + on, e + on, ...more]);
+          said.sc = [[0, name.text.length], ...(said.sc || [])];
+          said.fnHrefs = [...name.fnHrefs, ...(said.fnHrefs || []).map((ref) => ({ ...ref, at: ref.at + on, markerStart: ref.markerStart + on, markerEnd: ref.markerEnd + on }))];
+          delete said.dropcap;
+        } else {   // a letter that is read out, a quotation: the name stands over it
+          const all = items.splice(from); alone(name, row, curDir, curLang); items.push(...all);
+        }
+        name = null;
+      }
+      if (name) alone(name, row, curDir, curLang);
+    }
+  }
+
   function walkContainerChildren(container, curDir, curLang) {
     if (!container || !container.children) return;
     let inlineBuf = [];
@@ -3460,6 +3542,14 @@ export function extractHtmlDocument(html, {
     }
 
     if (tryEmitFigureOrImage(node, nextDir, nextLang)) {
+      return;
+    }
+
+    const play = tag === 'table' && rowsOfPlay(node);
+    if (play) {
+      const caption = (node.children || []).find((c) => tagName(c) === 'caption');
+      if (caption) emitParagraphOrLeaf(caption, nextDir, nextLang);
+      emitPlay(play, nextDir, nextLang);
       return;
     }
 

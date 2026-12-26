@@ -12,6 +12,7 @@ const grey = (hex, night) => {
 
 // Tafel A ("The wall", 03-atlas): open fitted to the shell's graph stage with no 150 px HUD void and
 // crisp, wrapped board titles. Bounds of the deterministic n=5000 constellation wall: 1470 x 926.4.
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',
@@ -23,19 +24,24 @@ kit.registerTheme({
   reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
+      // Beside its details a book is no taller than the room they leave it, or its photograph would lie on them in a large window.
+      const air = ctx.alone ? Math.max(64, ctx.room().row / kit.scale - 517) : 64;
       kit.stand(el, ctx, {
-        spine: { font: '500 "IBM Plex Sans"', track: .02 }, cover: { font: '400 "Instrument Serif"' }, air: 64, apart: 48,
+        spine: { font: '500 "IBM Plex Sans"', track: .02 }, cover: { font: '400 "Instrument Serif"' }, air, apart: 48,
         dress(book, w) {
-          if (w.offered) return;
+          if (kit.unknown(w)) return;
           const night = kit.state.light === 'night', yours = w.id.startsWith('ms-');
           book.style.background = yours ? '' : grey(w.spineColor, night); book.classList.toggle('dark', !yours && (night || lum(w.spineColor) < .45));
         },
-        row(at, { u, floor, top, runs, small }) {
-          const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 27 : 99)) * u;
-          for (const r of runs) at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - 7 * u - rim + 'px', width: r.end - r.x + 2 * (7 * u + rim) + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' })));
+        row(at, { u, floor, top, runs, small, width }) {
+          if (ctx.plate) return; // one book on the morning page is a print by itself: theme.css
+          const rim = (small ? 7 : 10) * u, room = Math.max(small ? 6 : 26, Math.min(ctx.above || 0, small ? 27 : 99)) * u, side = 17 * u; // as far out as the shelf is set in: theme.css
+          // One run is one photograph as wide as the page: it ends where the lines above and below it end.
+          for (const r of runs) { const wide = !ctx.alone && runs.length === 1 ? Math.max(r.end, width) : r.end; at.append(kit.h('div', { class: 'z-photo', style: { left: r.x - side + 'px', width: wide - r.x + 2 * side + 'px', top: top - room - rim + 'px', height: floor - top + room + 2 * rim + 'px', borderWidth: rim + 'px' } }, kit.h('i', { class: 'z-pin' }))); }
         },
       });
     },
@@ -52,7 +58,7 @@ kit.registerTheme({
       const leaf = document.createElement('div'); leaf.className = 'z-leaf';
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const k = kit.scale, L = Math.max(10, P.left.getBoundingClientRect().right - pageR.left + Math.round((P.page.classList.contains('narrow') ? 2 : 13) * k));
-      const R = Math.min(pageR.width - 10, (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
+      const R = Math.min(pageR.width - (ctx.surface === 'studio' ? 20 : 10), (rightR.width ? rightR.right + 28 * z : colR.right + 48 * z) - pageR.left); // without a margin it ends as far from the text as it begins
       const T = (ctx.surface === 'studio' ? 0 : bodyR.top - pageR.top) + Math.round(22 * z);   // in the Studio the words move and the sheet stays, wherever they were when it was drawn
       const H = Math.ceil(bodyR.height + 30 * z);
       Object.assign(leaf.style, { left: L + 'px', width: (R - L) + 'px', top: T + 'px', height: H + 'px' });
