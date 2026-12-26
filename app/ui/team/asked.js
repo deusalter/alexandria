@@ -77,7 +77,7 @@ export function makeAsked(room) {
   function make(r) {
     const it = { id: r.id, r }; it.thread = makeThread({ slot: room.slot, coming: room.coming, press: (id) => { const c = it.r.changes.find((x) => x.id === id); if (c) go(r, c); } });
     it.name = h('span', { class: 'thr-name' }); it.body = h('div', { class: 'thr-body', onscroll: () => it.body.classList.toggle('down', it.body.scrollTop > 2) }); it.el = h('section', { class: 'thr even', 'data-work': room.id + '/' + r.id, role: 'group', tabindex: '-1' }, h('button', { type: 'button', class: 'thr-close', 'aria-label': 'Put away', title: 'Put away', onclick: () => away(it.r) }), it.head = h('div', { class: 'thr-head' }, it.name), it.thread.el, it.body, it.foot = h('div', { class: 'thr-foot' }));
-    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); return it;
+    it.item = { id: r.id, el: it.el, kind: 'agent', agent: r.agent, fold: false, rise: room.sides().P.rise(it.el, () => under(r.id)) }; it.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); room.view().focus(); } }); new ResizeObserver(() => { if (!it.fits && it.body.offsetHeight) soon(); }).observe(it.body); return it;
   }
   const called = (r) => calledBy(r, room.title), standsAt = (r) => stands(r) ?? room.view().state.selection.main.head;
   /** Where several stand at one place, one of them is open: what you are asking for, or else what you opened, the change you are at, what came first. The others are a line each under it. */
