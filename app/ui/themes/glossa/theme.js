@@ -47,6 +47,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;
@@ -127,6 +128,7 @@ kit.registerTheme({
   },
 
   decorate(main, ctx) {
+    if (/^f\//.test(kit.state.route?.arg || '')) import('./commentary.js').then((m) => m.commentary(main), () => {});
     if (ctx.surface === 'reader') import('./contents.js').then((m) => m.contents(main), () => {});
   },
 });

@@ -229,7 +229,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   }));
   const started = await Promise.race([
     bound,
-    new Promise((r) => setTimeout(() => r(null), patient(20000)).unref()),
+    new Promise((r) => setTimeout(() => r(null), process.env.CI ? 60000 : 20000).unref()),
     new Promise((r) => proc.once('exit', () => r(null))),
   ]);
   if (!started || !started.port || !started.token) {
