@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { askedOf, does, installAskedPrograms } from './fixtures/agents-gone-wrong.mjs';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-going-on-'));
@@ -153,6 +155,29 @@ await check('what you close while an agent reads your draft without you does not
   assert.deepEqual(await reads('r-reads-0001', `${id}/05`), [1, 2, 3, 4, 6], 'one chapter');
   assert.deepEqual(await reads('r-reads-0002', id), [1, 2], 'the whole draft');
   assert.equal(JSON.parse(JSON.stringify(await a.json('GET', '/api/privacy/outbound'))).records.filter((r) => r.purpose === 'suggestions').length, 7, 'and nothing else is said to have gone');
+});
+
+if (process.platform !== 'win32') await check('a server that is told to end takes the program along, and keeps what had come', async (a) => {
+  does(home, 'claude', { says: SEA, between: 60_000 });
+  const dir = path.join(home, 'told'), proc = spawn(process.execPath, [fileURLToPath(new URL('../server/index.mjs', import.meta.url)), '--archive', dir, '--port', '0'], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+  const ended = new Promise((ok) => proc.once('exit', (code, signal) => ok(signal)));
+  try {
+    let out = ''; proc.stdout.on('data', (d) => { out += d; });
+    await until(() => /token=\S+/.test(out), 'it starts');
+    const [, base, token] = /(http:\S+?)\/\?token=(\S+)/.exec(out);
+    const gone = new AbortController();
+    fetch(`${base}/api/summon`, { method: 'POST', signal: gone.signal, headers: { 'X-Alexandria-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: 'claude', prompt: 'Why the sea?', place: 'reader', run: 'r-told-to-end' }) }).then((r) => r.text()).catch(() => {});
+    await until(() => programs().length === 1, 'the agent is asked');
+    await new Promise((r) => setTimeout(r, 300)); // its first words are on their way
+    gone.abort();
+    const { pid } = programs()[0];
+    proc.kill('SIGTERM');
+    assert.equal(await ended, 'SIGTERM');
+    await until(() => !alive(pid), 'its program has ended');
+    const [name] = fs.readdirSync(path.join(dir, 'summons')).filter((f) => /^s-/.test(f)), last = JSON.parse(fs.readFileSync(path.join(dir, 'summons', name), 'utf8')).turns.at(-1);
+    assert.equal(last.status, 'stopped');
+    assert.ok(last.text && SEA.startsWith(last.text));
+  } finally { proc.kill('SIGKILL'); }
 });
 
 // ---------- the morning page ----------

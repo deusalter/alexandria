@@ -17,7 +17,7 @@ const MS = 'ms-the-lamp', draft = path.join(root, 'manuscripts', MS), notes = pa
 for (const d of [draft, notes]) fs.mkdirSync(d, { recursive: true });
 for (const n of [1, 2]) fs.writeFileSync(path.join(draft, `0${n}-c.md`), LAMP);
 fs.writeFileSync(path.join(draft, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Lamp', kind: 'novel', chapters: [1, 2].map((n) => ({ id: `${MS}/0${n}`, n, title: `Night ${n}`, file: `0${n}-c.md` })) }));
-fs.writeFileSync(path.join(notes, 'Lamps.md'), LAMP);
+for (const name of ['Lamps.md', 'Café lamps, 100%.md']) fs.writeFileSync(path.join(notes, name), LAMP);
 const srv = await startServer({ archiveDir: root, port: 0 }), base = `http://${srv.host}:${srv.port}`, headers = { 'X-Alexandria-Token': srv.token };
 for (let i = 1; i <= 6; i++) await importEpubApi(base, createSampleEpub({ title: `Soundings ${i}` }), `${i}.epub`, srv.token); // each check has a page of its own
 /** The last question that came from a window, and whether that window is gone. */
@@ -158,7 +158,7 @@ try {
   });
 
   await check('beside a draft and beside a note it is there again too, and is not in the way of what you write', async () => {
-    for (const [at, there] of [[`#studio/${MS}/02`, '.cm-content'], ['#human-memory/n/Lamps.md', '.ns-body']]) {
+    for (const [at, there] of [[`#studio/${MS}/02`, '.cm-content'], ['#human-memory/n/Lamps.md', '.ns-body'], ['#human-memory/n/' + encodeURIComponent('Café lamps, 100%.md'), '.ns-body']]) {
       p = await open(c, at, there);
       const go = await ask(p, 'What does the lamp do?' + at.length);
       await p.reload();

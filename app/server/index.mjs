@@ -532,6 +532,12 @@ if (isDirectEntry()) {
     const { archiveDir, port } = parseCliArgs(process.argv.slice(2));
     const envToken = process.env.ALEXANDRIA_TOKEN ? process.env.ALEXANDRIA_TOKEN.trim() : undefined;
     const started = await startServer({ archiveDir, port, token: envToken });
+    // Told to end, it first ends the agents' programs, so that none goes on alone, and keeps what had come.
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
+      const dir = started.archiveDir, late = new Promise((done) => setTimeout(done, 3000));
+      await Promise.race([late, Promise.allSettled([closeAnswers(dir), closeErrands(dir), closeTwo(dir), closeAsked(dir)])]);
+      process.kill(process.pid, signal); // and now as it would have
+    });
     console.log(
       `Alexandria server listening at http://${started.host}:${started.port}/ (archive: ${started.archiveDir})`
     );
