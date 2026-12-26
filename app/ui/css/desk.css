@@ -69,6 +69,8 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 /* An open panel stands where agents' remarks do: they wait behind it. */
 .desk-host:has(> .desk-panel:not([hidden])) :is(.margin.left, .tethers .agent, .said-spot) { visibility: hidden; }
 .desk-dock { position: absolute; z-index: 23; left: 0; right: 0; bottom: calc(48 * var(--u, 1px)); padding: var(--s-3) var(--edge, 52px); background: var(--leaf); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); max-height: 62%; overflow: hidden auto; box-sizing: border-box; } .desk-dock[hidden], .desk-dock > [hidden] { display: none !important; } .desk-dock > * { position: relative !important; inset: auto !important; max-width: 60ch; margin-inline: auto; }
+.desk-host:has(> .desk-panel:not([hidden])) > .desk-dock { left: min(var(--panel, 0px), max(0px, 100% - 400px)); }   /* beside the panel, not under it */
+.desk-host:has(> .page > :is(.desk-days, .desk-then, .people-page):not([hidden])) > .desk-dock:has(> .sug:not([hidden])) { visibility: hidden; }   /* an edit belongs to the page, and waits while your days, your people or an older version lie over it */
 .desk-host.tight .read-name { display: none; }
 .desk-gone { max-width: 34em; margin: 20vh auto; padding: 0 var(--s-4); font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-3); }
 
