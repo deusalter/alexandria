@@ -6,6 +6,7 @@ import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
+import { looseRef, sameName } from '../same-name.js';
 import * as looks from '../discoveries-yes.js';
 import { asks, says, setWhileWriting, whileWriting } from '../while-writing.js';
 import { DOT, about, isIts, ITS_OWN, names, steps, together, visits, yoursIn } from './agents-visits.js';
@@ -18,7 +19,7 @@ const FOLDER = 'note-folder:', NOTE = 'note:';
 const SCOPES = { 'all:memory': 'All your days and notes', 'all:notes': 'All your notes', 'all:linked-notes': 'All your folders', 'all:manuscripts': 'All your manuscripts' };
 const isFolder = ref => ref.startsWith(FOLDER), isFiled = ref => isFolder(ref) || ref.startsWith(NOTE);
 const pathOf = ref => (isFolder(ref) ? ref.slice(FOLDER.length) : ref.slice(NOTE.length));
-const small = text => text.normalize('NFC').toLowerCase(), low = ref => (isFiled(ref) ? small(ref) : ref); // é can be one sign or two
+const low = ref => (isFiled(ref) ? sameName(ref) : ref);
 const lowOpen = /mac/i.test(navigator.platform) ? low : ref => (isFiled(ref) && /win/i.test(navigator.platform) ? ref.toLowerCase() : ref); // elsewhere a permission is about the one it names
 const draftOf = ref => /^(ms-[^/]+)\/./i.exec(ref)?.[1]; // the manuscript that a chapter is of
 const last = path => path.split('/').pop();
@@ -40,10 +41,11 @@ function over(ref) {
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
 function reader(rules) {
-  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => lowOpen(x.ref)));
-  const first = refs => { for (const ref of refs) { if (shut.has(low(ref))) return false; if (open.has(lowOpen(ref))) return true; } return true; };
+  const shut = new Set(rules.items.map(x => low(x.ref))), open = new Set(rules.allow.map(x => lowOpen(x.ref))), older = new Set(rules.items.map(x => x.ref).filter(isFiled).map(looseRef));
+  const isShut = ref => shut.has(low(ref)) || (isFiled(ref) && !open.has(lowOpen(ref)) && older.has(looseRef(ref)));
+  const first = refs => { for (const ref of refs) { if (isShut(ref)) return false; if (open.has(lowOpen(ref))) return true; } return true; };
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
-  const own = ref => shut.has(low(ref)) || open.has(lowOpen(ref));
+  const own = ref => isShut(ref) || open.has(lowOpen(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
 }
 /** Opens one thing to agents, also where something over it is private. */
@@ -56,7 +58,7 @@ function named(ref, label, vaults) {
   if (isFiled(ref)) {
     const path = pathOf(ref);
     if (path === '.') return { ref, name: 'All your folders', under: '' };
-    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(small(path)) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
+    return { ref, name: isFolder(ref) ? last(path) : last(path).replace(/\.md$/i, ''), under: (isFolder(ref) ? 'Folder' : 'Note') + (above(path) ? ' in ' + above(path) : '') + (isFolder(ref) && vaults.has(sameName(path)) ? (above(path) ? ',' : '') + ' from Obsidian' : '') };
   }
   const x = A.get(ref), kind = A.typeOf(ref), draft = A.get(draftOf(ref));
   if (/^[at]-/.test(ref)) {
@@ -98,7 +100,7 @@ export function mayRead(host, changed = () => {}) {
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
       // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
-      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || small(pathOf(x.ref)).startsWith(small(pathOf(ref)) + '/'))).map(x => x.ref);
+      const inside = may ? [] : rules.allow.filter(x => isFiled(x.ref) && low(x.ref) !== low(ref) && (ref === FOLDER + '.' || sameName(pathOf(x.ref)).startsWith(sameName(pathOf(ref)) + '/'))).map(x => x.ref);
       const folder = r => (r === FOLDER + '.' ? '' : pathOf(r));
       await api('PUT', '/api/notes/privacy', { folders: [ref, ...inside.filter(isFolder)].map(r => ({ folder: folder(r), allowAgents: may })) });
       for (const r of inside.filter(x => !isFolder(x))) await send('DELETE', { ref: r, allow: '1' });
@@ -120,15 +122,15 @@ export function mayRead(host, changed = () => {}) {
   let turn = 0;
   async function draw() {
     if (!rules) return;
-    const mine = ++turn, words = small(find.value).split(/\s+/).filter(Boolean);
+    const mine = ++turn, words = sameName(find.value).split(/\s+/).filter(Boolean);
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = small([x.name, x.under, x.also].join(' ')); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = sameName([x.name, x.under, x.also].join(' ')); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
-      const starts = x => !small(x.name).startsWith(words[0]);
+      const starts = x => !sameName(x.name).startsWith(words[0]);
       refs.sort((x, y) => starts(x) - starts(y));
     } else {
       // What stands in a private folder is private with it, and is not said again.
@@ -148,7 +150,7 @@ export function mayRead(host, changed = () => {}) {
   }
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
-    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(small(f));
+    for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(sameName(f));
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
   // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
   return on('elsewhere', ({ changes, own }) => {

@@ -802,7 +802,7 @@ export async function listNotes(
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const privacyDoc = await readPrivacyDoc(archiveDir);
+  const access = agentAccess(await readPrivacyDoc(archiveDir));
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
@@ -838,7 +838,7 @@ export async function listNotes(
         hasFrontMatter: Boolean(r.has_frontmatter),
         tags: JSON.parse(r.tags_json || '[]'),
         aliases: JSON.parse(r.aliases_json || '[]'),
-        allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
+        allowAgents: access(r.path).allowed,
         ...(r.match ? { match: r.match } : {}),
         ...(r.shared ? { shared: true } : {}),
         ...(r.near ? { near: true } : {}),
@@ -909,7 +909,7 @@ export async function listNotes(
       hasFrontMatter: Boolean(r.has_frontmatter),
       tags: JSON.parse(r.tags_json || '[]'),
       aliases: JSON.parse(r.aliases_json || '[]'),
-      allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
+      allowAgents: access(r.path).allowed,
     })),
   };
 }

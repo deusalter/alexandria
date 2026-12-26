@@ -10,6 +10,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { fold, holds, termsOf } from '../match.js';
+import { sameName } from '../same-name.js';
 import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nothing, nowhere, toast } from '../pieces.js';
@@ -423,8 +424,7 @@ export function column(P) {
   };
   draw();
 }
-const alike = s => s.normalize('NFC').toLowerCase(), // é can be one sign or two
-  within = (path, folder) => alike(path).startsWith(alike(folder) + '/');
+const within = (path, folder) => sameName(path).startsWith(sameName(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
 async function mayRead(P, allowAgents, all) {
   try {
