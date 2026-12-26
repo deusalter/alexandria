@@ -90,7 +90,11 @@ const checks = [
   () => check('a word that stands in a long book forty thousand times is replaced without a wait, and one undo takes it back', async () => {
     const { p } = await open(Array.from({ length: 40 }, (_, i) => ['Night ' + i, Array.from({ length: 100 }, () => 'the tide '.repeat(10).trim() + '.').join('\n\n')])), was = await doc(p);
     await put(p, 'the', false); await p.keyboard.press('Control+h'); await p.fill(PANEL + ' [aria-label="Find"]', 'the'); await until(() => p.textContent(PANEL + ' .pp-do'), (x) => /40,000$/.test(x), 'found'); await p.fill(PANEL + ' [aria-label="Replace with"]', 'that');
-    const ms = await p.evaluate((s) => { const from = performance.now(); document.querySelector(s).click(); return performance.now() - from; }, PANEL + ' .pp-do'); ok(ms < patient(4000), `${Math.round(ms)} ms`);
+    // Beside the same replacement made without Find, so that a slow computer is not taken for a slow page.
+    const [ms, bare] = await p.evaluate((s) => {
+      const v = AX.state.page.view, text = v.state.doc.toString(), changes = [...text.matchAll(/the /g)].map((m) => ({ from: m.index, to: m.index + 3, insert: 'that' })), time = (f) => { const from = performance.now(); f(); return performance.now() - from; };
+      const ms = time(() => document.querySelector(s).click()), now = v.state.doc.toString(); [...document.querySelectorAll('.read-status button')].find((b) => b.textContent === 'Undo').click(); const bare = time(() => v.dispatch({ changes, userEvent: 'input.replace' })); if (v.state.doc.toString() !== now) throw new Error('not the same replacement'); return [ms, bare];
+    }, PANEL + ' .pp-do'); ok(ms < 6 * bare + 500, `${Math.round(ms)} ms, and ${Math.round(bare)} without Find`);
     equal(await doc(p), was.replaceAll('the ', 'that '), 'replaced'); await p.evaluate(() => AX.state.page.view.focus()); await p.keyboard.press('Control+z'); await within(async () => (await doc(p)) === was, 'undone');
   }),
   () => check('the numbers at the foot are whole in every window, and those of today stay longest', async () => {

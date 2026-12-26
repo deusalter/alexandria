@@ -15,8 +15,8 @@ const sum = (s) => { let n = 2166136261; for (const c of s) n = Math.imul(n ^ c.
 /** What the edge of an address in Notes is woven in: `n/Essays/On ponds.md` and every other note of Essays share their dyes. */
 export function weave(arg) {
   const [kind, ...way] = (arg || '').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
-  if ((kind !== 'n' && kind !== 'f') || !way.length) return { dyes: YOURS, figure: 0 };
-  const inFolder = kind === 'f' || way.length > 1;
+  if (!['n', 'f', 'new'].includes(kind) || !way.length) return { dyes: YOURS, figure: 0 };
+  const inFolder = kind !== 'n' || way.length > 1; // a new note is begun in its folder: new/Essays
   return { dyes: inFolder ? PAIRS[sum(way[0]) % PAIRS.length] : YOURS, figure: sum(way.join('/')) % FIGURES.length };
 }
 

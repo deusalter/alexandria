@@ -7,3 +7,11 @@ export function strand(g, { from, to, half, hits, kind, seed, unit: u }) {
   g.append(kit.shape('path', { d: `M${from.toFixed(1)} 0H${to.toFixed(1)}`, fill: 'none', stroke: 'currentColor', 'stroke-width': .9 * u, 'stroke-dasharray': `${7 * u} ${3 * u}` }));
   if (kind === 'people' && hits) queueMicrotask(() => { const page = g.closest('.page.sources'); if (page) import('./years.js').then((m) => m.begin(page), () => {}); });   // beside the years of what you cite stands their coast
 }
+
+/** Where you are: a fix, as it is laid down on a chart. */
+export function here(g, { height, unit: u }) {
+  const b = height / 2, put = (d, more) => g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': u, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...more }));
+  put(`M0 ${-b}V${-5.6 * u}M0 ${5.6 * u}V${b}M${-9 * u} 0H${-5.6 * u}M${5.6 * u} 0H${9 * u}`, { 'stroke-width': 1.2 * u, 'stroke-linecap': 'butt' });
+  put(`M${5.6 * u} 0A${5.6 * u} ${5.6 * u} 0 1 1 ${-5.6 * u} 0A${5.6 * u} ${5.6 * u} 0 1 1 ${5.6 * u} 0Z`, { 'stroke-width': 1.4 * u });
+  put('M0 0h.01', { 'stroke-width': 3 * u });
+}
