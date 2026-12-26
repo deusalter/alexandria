@@ -63,8 +63,8 @@ try {
 
   await runner.check('a day shown in a note has its words, or the part that was asked for', async () => {
     await at('human-memory/n/Home.md');
-    const shown = page.locator('.ns .sheet .md-embed');
-    await shown.nth(1).waitFor();
+    await page.locator('.ns .sheet .md-embed .md-embed img').waitFor(); // the picture of that day, which has no words
+    const shown = page.locator('.ns .sheet .md-embed:not([data-kind="image"])');
     // By what stands there: a day further down that is not painted yet has no innerText.
     const words = (all) => all.evaluateAll((els) => els.map((e) => e.textContent.trim()));
     await waitForCondition(async () => (await words(shown)).every(Boolean), 'one of them stays empty');
