@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -3290,7 +3290,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       stats = null;
     }
 
-    const slug = slugify(ms.title, ms.id);
+    const slug = fileNameFor(ms.title, ms.id);
     return {
       filename: `${slug}.pdf`,
       contentType: 'application/pdf',

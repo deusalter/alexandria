@@ -54,6 +54,7 @@ try {
   await runner.check('Library: empty archive shows empty state without sample books', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
+    await page.waitForFunction(() => /Add your own/.test(document.getElementById('main').innerText), null, { timeout: 15000 }).catch(() => {});
     const text = await page.locator('#main').innerText();
     if (!/Add your own/.test(text)) {
       throw new Error('Expected a way to add your own, got: ' + text.slice(0, 140));

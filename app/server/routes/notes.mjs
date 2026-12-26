@@ -1,3 +1,5 @@
+import { notifyArchiveChanged } from '../archive.mjs';
+import { refsFollow } from '../notes/followed.mjs';
 import path from 'node:path';
 import {
   getNotesTree,
@@ -27,6 +29,8 @@ import {
   setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
+import { noteThatWas } from '../history/engine.mjs';
+import { openNoteIndex, syncNoteIndex } from '../notes/index-db.mjs';
 import { inTurn } from '../turns.mjs';
 import {
   validateObsidianVaultPath,
@@ -65,6 +69,16 @@ function parseBoolParam(val, fallback) {
   return fallback;
 }
 
+/** No note has this name. When one had it that has another since, the answer says so: `{ error, now }`. Else `err` is thrown on. */
+async function notHere(archiveDir, relPath, err, res, sendJson) {
+  if (err?.statusCode !== 404) throw err;
+  // The index still has it: another program renamed it a moment ago, and nobody has looked since.
+  if ((await openNoteIndex(archiveDir)).prepare('SELECT 1 FROM files WHERE path = ?').get(relPath)) await syncNoteIndex(archiveDir);
+  const now = await noteThatWas(archiveDir, relPath);
+  if (!now) throw err;
+  sendJson(res, 404, { error: err.message, now });
+}
+
 /** A card of a canvas names a note as it is called in the vault it came from: What is time?.md is What is time.md here. */
 const asKept = (relPath) => (/^[A-Za-z]:[\\/]/.test(relPath) ? relPath : safePath(relPath.replace(/\\/g, '/')));
 
@@ -98,7 +112,7 @@ export const routes = [
       const offset = query.get('offset') ? Number(query.get('offset')) : 0;
       const sync = parseBoolParam(query.get('sync'), false);
       const among = query.getAll('path'); // these notes and no others, in this order
-      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among });
+      const list = () => listNotes(archiveDir, { folder, recursive, tag, kind, q, sort, limit, offset, sync, among, near: parseBoolParam(query.get('near'), false) });
       const result = await (q ? inTurn(res, list) : list());
       if (result) sendJson(res, 200, result);
     },
@@ -111,8 +125,11 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
-      const note = await getNote(archiveDir, asKept(relPath));
-      sendJson(res, 200, { note });
+      try {
+        sendJson(res, 200, { note: await getNote(archiveDir, asKept(relPath)) });
+      } catch (err) {
+        await notHere(archiveDir, relPath, err, res, sendJson);
+      }
     },
   },
 
@@ -166,7 +183,7 @@ export const routes = [
           });
           return;
         }
-        throw err;
+        await notHere(archiveDir, body.path, err, res, sendJson);
       }
     },
   },
@@ -219,7 +236,10 @@ export const routes = [
       }
       const updateLinks = body.updateLinks !== false;
       const result = await moveNoteOrFolder(archiveDir, body.from, body.to, { updateLinks });
-      sendJson(res, 200, result);
+      // Discoveries and conversations about it go along. The note is in its new place by now, whatever comes of that.
+      const followed = await refsFollow(archiveDir, result.moved).catch(() => []);
+      if (followed.length) await notifyArchiveChanged(archiveDir, followed).catch(() => {});
+      sendJson(res, 200, { ...result, ...(followed.length ? { followed: followed.length } : {}) });
     },
   },
 
