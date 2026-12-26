@@ -25,6 +25,7 @@ const page = lines([...PROSE, ...PROSE, ...PROSE, ...PROSE, ...PROSE], 80), work
   'Wick, Ada. 1901. The Keeper of the Bridge and Other Accounts of the River. London: Harbour Press.',
   'Vela, Marta. 1911. “On the Keeping of Tide Tables.” Harbour Studies 4 (2): page 41.',
   'Orne, Jo. 1899. Salt.',
+  'de Vries, Jan. 1905. The Lamp and Those Who Kept It Burning, Told by a Son of the House. London: Harbour Press.',
   'Quarrie, Tobit. 1920. A Dinner at the Weigh House, with an Account of the Scales. Edited by Ada Wick. London: Harbour Press.',
 ];
 const said = async (rows) => (await read(archive, typed([page, [['Works Cited', LEFT, 60, 16], ...rows]]))).texts.at(-1).blocks.filter((b) => b.kind !== 'h' && b.page === 2).map((b) => b.text);

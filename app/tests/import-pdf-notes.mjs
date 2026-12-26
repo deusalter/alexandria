@@ -44,13 +44,28 @@ try {
     assert.deepEqual(at(text), [['1', 'wall']]);
   });
 
-  await runner.check('notes as large as the text, begun by a raised number that is called further up; a verse with a number of its own stays', async () => {
+  await runner.check('notes as large as the text, begun by a raised number that is called further up', async () => {
     const raised = (mark, words, y) => [[mark, LEFT, y - 4, 6], [words[0], LEFT + mark.length * 3.6, y], ...lines(words.slice(1), y + STEP)];
-    const page = [...called([...PROSE, 'and the wall^1 was old, and the bridge was not.', 'The lamp^2 was out.'], 80), ...raised('5', ['And they went down to the river in the morning.'], 330), ...lines([...PROSE], 330 + STEP), ...raised('1', ['Said by the keeper himself, in a letter which is', 'lost, and so is the answer.'], 510), ...raised('2', ['It was made in the town.'], 510 + STEP * 2)];
+    const page = [...called([...PROSE, 'and the wall^1 was old, and the bridge was not.', 'The lamp^2 was out.'], 80), ...lines([...PROSE], 330), ...raised('1', ['Said by the keeper himself, in a letter which is', 'lost, and so is the answer.'], 510), ...raised('2', ['It was made in the town.'], 510 + STEP * 2)];
     const { texts: [text] } = await read(archive, typed([page, lines([...PROSE, ...PROSE, ...PROSE, ...PROSE], 80)]));
     assert.deepEqual(text.footnotes.map((n) => [n.mark, n.paragraphs[0]]), [['1', 'Said by the keeper himself, in a letter which is lost, and so is the answer.'], ['2', 'It was made in the town.']]);
     assert.deepEqual(at(text), [['1', 'wall'], ['2', 'lamp']]);
-    assert.ok(text.blocks.some((b) => b.text.includes('And they went down to the river')) && !text.blocks.some((b) => b.text.includes('Said by')));
+    assert.ok(!text.blocks.some((b) => b.text.includes('Said by')));
+  });
+
+  await runner.check('verses with raised numbers, which begin anew in each chapter, all stay in the text', async () => {
+    const psalm = (name, y, from = 1) => [[name, LEFT, y, 16], ...Array.from({ length: 6 }, (_, i) => i).flatMap((i) => { const at = y + 30 + i * STEP, n = String(from + i); return [[n, LEFT, at - 4, 6], [`He leadeth me beside the waters${i}. `, LEFT + 3.6, at], [String(from + i + 7), LEFT + 3.6 + 33 * LETTER, at - 4, 6], ['And they went.', LEFT + 7.2 + 33 * LETTER, at]]; })];
+    const page = [...psalm('Psalm 1', 60, 3), ...psalm('Psalm 23', 350)], { texts, blocks } = await read(archive, typed([page, page]));
+    assert.equal(texts.flatMap((t) => t.footnotes).length, 0);
+    assert.equal(blocks.map((b) => b.text).join(' ').match(/He leadeth me beside the waters/g).length, 24);
+    // One number that hangs on a word by chance, and a verse that has it, with no room between it and the line above.
+    const up = (n, x, y) => [n, x, y - 4, 6], two = [...lines(['Blessed is the man that walketh not in the counsel'], 300), up('2', LEFT + 51 * LETTER, 300), ...lines(['But his delight is in the law, day and night.'], 313), ['Psalm 23', LEFT, 350, 16], ...lines(['The LORD is my shepherd; I shall not want.'], 380), up('2', LEFT, 393), ['He maketh me to lie down in green pastures.', LEFT + 4, 393], ...lines(['He leadeth me beside the still waters.'], 406)];
+    const chance = await read(archive, typed([lines(Array(30).fill('The boatman knew the river and the keeper knew it.'), 80), two]));
+    assert.equal(chance.notes.length, 0); assert.ok(chance.blocks.some((b) => b.text.includes('green pastures')));
+  });
+  await runner.check('a list with raised numbers that is called in part stays whole', async () => {
+    const list = Array.from({ length: 6 }, (_, i) => [[String(i + 1), LEFT, 400 + i * STEP - 4, 6], [`The keeper, his book of the year ${1900 + i}.`, LEFT + 3.6, 400 + i * STEP]]).flat();
+    const { notes } = await read(archive, typed([[...called([...PROSE, 'the wall^5 was old, and the', 'lamp^6 was out.'], 80), ...list], lines(PROSE, 80)])); assert.equal(notes.length, 0);
   });
 
   await runner.check('a note that had no room on its page and stands at the foot of the next goes to its word', async () => {
