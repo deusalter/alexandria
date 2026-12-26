@@ -40,5 +40,9 @@ for (const f of files) {
     console.log(`FAIL ${path.relative(APP, f)}:${i + 1} ${line.trim().slice(0, 140)}`);
   });
 }
+// Nor is the person "the owner" where a graph names something of theirs.
+for (const f of walk(path.join(APP, 'ui', 'graphs')).filter((x) => /\.m?js$/.test(x))) fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+  if (/(['"`])Owner\1/.test(line)) { failed++; console.log(`FAIL ${path.relative(APP, f)}:${i + 1} ${line.trim().slice(0, 140)}`); }
+});
 console.log(`${files.length} files read, failed: ${failed}`);
 process.exit(failed ? 1 : 0);
