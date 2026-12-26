@@ -125,7 +125,7 @@ try {
     await p.keyboard.type('zymurgy');
     await p.keyboard.press('Enter');
     await p.locator(`${panel} .pp-row`).first().click();
-    await p.waitForFunction(() => [...(CSS.highlights.get('page-came') || [])].some((r) => r.toString() === 'zymurgy'));
+    await p.waitForFunction(() => [...(CSS.highlights.get('page-came') || [])].some((r) => r.toString().replace(/\u00ad/g, '') === 'zymurgy'));
   });
 
   await check('a Latin word is answered from your Latin dictionary, under the word it is a form of', async () => {

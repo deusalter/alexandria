@@ -23,6 +23,7 @@ const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Cha
 const FROM_RIGHT = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Adlam}]/u;
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).map(x => (FROM_RIGHT.test(x) ? `\u2068${x}\u2069` : x)).join(', ');
 const foldAll = s => fold(unbroken(s)); // to look through, not to cut: its places are not those of the text
+const nameAs = s => foldAll(String(s).normalize('NFC')).trim(); // one name, however its accents are written
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
   .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /-->[ \t]/.test(m) ? ' ' : ''))
@@ -132,7 +133,7 @@ async function readNote(x, was) {
   const by = typed, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
   if (by !== typed) return; // you ask for something else by now
   x.src = src; if (was?.drawn && was.src === src) { x.drawn = was.drawn; x.dress = was.dress; return; } // as it stood
-  if (all[0]?.kind === 'head' && foldAll(asRead(src.slice(all[0].start, all[0].end))).trim() === foldAll(x.name).trim()) all.shift(); // its name stands above it
+  if (all[0]?.kind === 'head' && nameAs(asRead(src.slice(all[0].start, all[0].end))) === nameAs(x.name)) all.shift(); // its name stands above it
   foundBy(x, () => {
   const folded = all.map(b => foldAll(asRead(src.slice(b.start, b.end)))), at = beginsAt(folded, terms), sure = grownIn(folded.slice(at, at + 2).join('\n'), terms);
   const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
@@ -251,7 +252,7 @@ function find(typed) {
   const tells = [...telling(terms), terms.at(-1)], exact = Object.values(hits).some(all => all.some(x => x.line && !x.longer && (x.group === 'words' || x.group === 'earlier' ? holdsWhole(foldAll(x.line), tells) : !x.less))); // your words stand somewhere to the letter
   return { terms, nearTerms: words ? words.flatMap(w => w.forms) : terms, hits, exact, why, instead, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
-const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && foldAll(x.name) === foldAll(newName()));
+const newName = () => fileName([...typed.replace(/\.md\s*$/i, '')].slice(0, 60).join('')), called = () => find(typed).hits.notes.find(x => x.note && nameAs(x.name) === nameAs(newName()));
 /** The note of the name you typed: the one there is, or a new one. */
 function toNamed() { const name = /["“”]/.test(typed) && rows[0]?.group !== 'New note' && !called() ? '' : newName(); if (name) open(called() || { run: () => makeNote(name) }); return !!name; }
 /** A note of the name you typed, made and opened. One that is there already is opened. */
