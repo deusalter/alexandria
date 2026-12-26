@@ -20,6 +20,7 @@ import {
 import { templateFileName } from './templates.mjs';
 import { agesOf } from './vault-look.mjs';
 import { byFormat, daysNamed } from '../../ui/js/mind/day-names.js';
+import { onlyDate } from '../../ui/js/mind/dates.js';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -55,6 +56,9 @@ const SOURCES_FOLDER_RE = /^(?:sources?|references?|bibliography|bib|books?|libr
 
 /** Folders of what you read: a "Novels" or "Essays" in one holds notes about other people's books, not drafts of yours. */
 const READING_FOLDER_RE = /^(?:readings?|reading notes|read|books|library|sources|references|research|clippings)$/i;
+/** And here the notes on them lie, one for each book, when they are written as notes are. */
+const BOOK_NOTES_FOLDER_RE = /^(?:books?|library|readings?)$/i;
+const A_TEXT = 3000; // words: longer than this on the average, they are the texts themselves
 const unnumbered = (name) => name.replace(/^\d+(?:\.\d+)?[\s._-]+/, ''); // "40 Reading" is Reading
 const DATED_FILENAME_RE = /^(\d{4}-\d{2}-\d{2})(?:[\s._-].*)?$/;
 export const ANY_DATE_IN_NAME_RE = /(\d{4}-\d{2}-\d{2})/;
@@ -862,7 +866,8 @@ export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
   return { ordered, parts: parted.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => parted.indexOf(folderOf(c)) + 1 };
 }
 
-function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
+/** keepsDays: Obsidian itself keeps the days of this vault in another folder than this one. */
+function suggestFolderAction(folderPath, directFiles, subtreeFiles, keepsDays = false) {
   if (!folderPath) return { suggest: 'notes', chapters: null };
 
   const leafName = path.posix.basename(folderPath);
@@ -894,6 +899,9 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
         explicitDateCount += 1;
       }
     }
+    // "2026-03-02 Budget with Ana" beside a folder of daily notes is a note on a meeting.
+    const called = noteFiles.filter((f) => { const day = f.day || DATED_FILENAME_RE.exec(f.stem)?.[1]; return day && /\p{L}/u.test(f.stem) && !onlyDate(f.stem, day); }).length;
+    if (keepsDays && !DAYBOOK_FOLDER_RE.test(leafName) && datedFilenameCount && called / noteFiles.length >= 0.6) return { suggest: 'notes', chapters: null };
     if (
       datedFilenameCount / noteFiles.length >= 0.6 ||
       (DAYBOOK_FOLDER_RE.test(leafName) && explicitDateCount >= 1)
@@ -937,7 +945,9 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
 
   // 4. Explicit Sources / References / Bibliography / Books folder name
   if (SOURCES_FOLDER_RE.test(leafName)) {
-    return { suggest: 'sources', chapters: null };
+    const asNotes = noteFiles.filter((f) => f.hasProperties || f.linked).length, words = noteFiles.reduce((n, f) => n + f.words, 0);
+    const onBooks = BOOK_NOTES_FOLDER_RE.test(leafName) && !binarySourceFiles.length && asNotes / noteFiles.length > 0.5 && words / noteFiles.length < A_TEXT;
+    return { suggest: onBooks ? 'notes' : 'sources', chapters: null };
   }
 
   return { suggest: 'notes', chapters: null };
@@ -1019,6 +1029,17 @@ export async function nameDays(vaultPath, files) {
     if (order) f.day = daysNamed(way, [...order][0])[0];
     else if (days.length === 1) f.day = days[0];
   }
+}
+
+/** The folders in which Obsidian keeps the days of the vault, as its settings name them and where days do lie. */
+export async function folderOfDays(vaultPath, files) {
+  const [own, periodic] = await Promise.all([
+    readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'plugins', 'periodic-notes', 'data.json'),
+  ]);
+  const within = (f, folder) => pathKey(f) === folder || pathKey(f).startsWith(`${folder}/`);
+  const named = [own?.folder, periodic?.daily?.folder].map(pathKey).filter(Boolean).filter((folder) => files.some((f) => f.isNote && within(f.folder, folder) && (f.day || DATED_FILENAME_RE.test(f.stem))));
+  return { none: !named.length, holds: (f) => named.some((folder) => within(f, folder)) };
 }
 
 /** Commands of Templater, which only Obsidian can carry out. */
@@ -1262,6 +1283,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
       let hasProperties = false;
+      let linked = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1295,6 +1317,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
             hasProperties = parsed.frontMatter.hasFrontMatter;
+            linked = parsed.links.some((l) => !l.external);
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
             opening = parsed.opening;
@@ -1331,6 +1354,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         chapterOrder,
         templater,
         hasProperties,
+        linked,
       };
     } catch (err) {
       skipped.push({
@@ -1408,11 +1432,12 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const explicit = (folder) => (said.get(folder) !== 'exclude' && folder ? said.get(folder) : null);
 
   // Determine suggested action per folder
+  const days = await folderOfDays(resolvedVault, inspected);
   const suggestionByFolder = new Map();
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
-    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
+    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree, !days.none && !days.holds(fp));
     // A folder goes where what is in it went before: notes would come a second time as days.
     const before = its.suggest === 'templates' ? null : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
     if (before && before !== its.suggest) its = { suggest: before, chapters: null };

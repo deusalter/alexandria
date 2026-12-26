@@ -878,6 +878,7 @@ function drawn(b, src, ctx) {
       return quoteEl;
     }
     default:
+      if (/^\s*\^[A-Za-z0-9-]+\s*$/.test(text)) return h('p', { class: 'md-id', hidden: true }); // the name of the block above it, for links
       return h('p', { class: text.split('\n').every(l => LINK_DEF.test(l)) ? 'md-aside' : null }, inline(text, ctx));
   }
 }
