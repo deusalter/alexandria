@@ -174,8 +174,10 @@ try {
   });
 
   await runner.check('welcome: the status line says where a chosen folder is copied to, and nothing is blocked', async () => {
+    // The Windows checks at GitHub install no browser: there this is said, and the checks on Linux run it.
+    const browser = await launchBrowser().catch((e) => { if (!/Executable doesn't exist/.test(e.message)) throw e; });
+    if (!browser) return console.log('SKIP welcome status line: no browser on this machine');
     const ws = await startWelcomeServer();
-    const browser = await launchBrowser();
     try {
       const page = await browser.newPage();
       await page.addInitScript(() => {

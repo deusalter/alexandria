@@ -30,7 +30,7 @@ export function walk(a, b) {
 const WORD = /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu, DEF = /^\[\^([^\]\s]+)\]:\s*/;
 // One line -> its kind, and its words, each with how it is dressed. An item of a list: its sign, and how far in it stands.
 function read(line, listed) {
-  if (listed) { const li = LI.exec(line)[0], sign = li.trim(), deep = Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1), dot = !/\d/.test(sign); return [{ kind: 'li', sign: dot ? '•' : sign, deep, key: '\nli' + deep + dot }, ...read(line.slice(li.length)).slice(1)]; }
+  if (listed) { const li = LI.exec(line + ' ')[0], sign = li.trim(), deep = Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1), dot = !/\d/.test(sign); return [{ kind: 'li', sign: dot ? '•' : sign, deep, key: '\nli' + deep + dot }, ...read(line.slice(li.length)).slice(1)]; }
   const kind = /^\s*(\*\s?\*\s?\*|#)\s*$/.test(line) ? 'break' : LEAD.h.test(line) ? 'h' : LEAD.q.test(line) ? 'q' : DEF.test(line) ? 'def' : 'p', out = [{ kind, key: '\n' + kind }], put = (text, c) => out.push({ text, c, key: c + '\u0001' + text });
   if (kind === 'break') { put('* * *', ''); return out; }
   const picture = pictureIn(line); if (picture) put(picture.name + ' ', 'picture');
@@ -62,8 +62,9 @@ function calm(runs) {
   return runs;
 }
 // then, now: the words of a chapter -> [{ kind, op, parts: [{ op, text, c }] }], one for each paragraph. op: 0, -1 gone, 1 new.
-export function compare(then, now) {
-  const LISTED = '\u0002', full = (t) => { const out = []; let goesOn = false, within = false; for (const l of t.replace(/\r\n?/g, '\n').split('\n')) { if (!l.trim()) { goesOn = false; continue; } const li = item(l, goesOn && !within, within); within = li || (within && (goesOn || UNDER.test(l))); goesOn = true; out.push((li ? LISTED : '') + l.trimEnd()); } return out; }, set = (l) => (l[0] === LISTED ? read(l.slice(1), true) : read(l)), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
+// names: they are titles, and "1. Arrival" is no item of a list.
+export function compare(then, now, names = false) {
+  const LISTED = '\u0002', full = (t) => { const out = []; let goesOn = false, within = false; for (const l of t.replace(/\r\n?/g, '\n').split('\n')) { if (!l.trim()) { goesOn = false; continue; } const li = !names && item(l, goesOn && !within, within); within = li || (within && (goesOn || UNDER.test(l))); goesOn = true; out.push((li ? LISTED : '') + l.trimEnd()); } return out; }, set = (l) => (l[0] === LISTED ? read(l.slice(1), true) : read(l)), A = full(then), B = full(now), ids = new Map(), id = (k) => ids.get(k) ?? (ids.set(k, ids.size), ids.size - 1);
   const rough = walk(A.map(id), B.map(id)), runs = [];
   for (let i = 0; i < rough.length; i++) {
     const [op, x, y] = rough[i]; if (!op) { runs.push({ op: 0, ts: A.slice(x, y).flatMap(set) }); continue; }

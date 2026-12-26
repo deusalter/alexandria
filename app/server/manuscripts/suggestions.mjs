@@ -5,7 +5,7 @@ import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from '../agents/cli.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
-import { closed, HELD, placesOf, struck } from '../../ui/desk/withheld.js';
+import { closed, HELD, struck } from '../../ui/desk/withheld.js';
 import { hiddenIn } from '../../ui/studio/picture.js';
 import { getDraft } from './draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from './paths.mjs';
@@ -50,12 +50,12 @@ const QUOTED = /(?:“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|»[^«\n
 export function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
-  out.push(...placesOf(text, HELD)); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
+  add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
 }
 // Pieces of whole paragraphs, each short enough to be answered soon: [[from, to]].
 export function piecesOf(text, from = 0, to = text.length) {
   const out = []; let a = from, last = from; for (const m of text.slice(from, to).matchAll(/\n\s*\n/g)) { const end = from + m.index + m[0].length; if (end - a > PIECE && last > a) { out.push([a, last]); a = last; } last = end; }
-  if (to - a > PIECE && last > a && to > last) { out.push([a, last]); a = last; } out.push([a, to]); return out.filter(([x, y]) => /[\p{L}\p{N}]/u.test(closed(struck(text.slice(x, y)))));   // a note to self is no words
+  if (to - a > PIECE && last > a && to > last) { out.push([a, last]); a = last; } out.push([a, to]); return out.filter(([x, y]) => /[\p{L}\p{N}]/u.test(text.slice(x, y).replace(HELD, '')));   // a note to self is no words
 }
 const fence = (s) => String(s).replace(/<(\/?)\s*(draft|request|before|after)\b/gi, '<\\$1$2');
 export function promptFor({ agent, ask, title, chapter, text, before = '', after = '' }) {
@@ -88,7 +88,7 @@ export function proposal(raw, text, from, to) {
   if (typeof raw?.words !== 'string' || typeof raw.instead !== 'string' || !raw.words.trim() || raw.words.length > LONGEST || raw.instead.length > 2 * LONGEST) return null;
   const part = text.slice(from, to), lead = /^\s*/.exec(raw.words)[0].length, words = raw.words.trim(), i = flat(part).indexOf(flat(words)); if (i < 0 || flat(part).indexOf(flat(words), i + 1) >= 0) return null;
   const a = from + i, mine = text.slice(a, a + words.length); let instead = lead || /\s$/.test(raw.words) ? raw.instead.trim() : raw.instead; if (/[‘’“”]/.test(part) && !/['"]/.test(mine)) instead = curled(instead);
-  if (/\n/.test(mine) || /[\n\r\uE000-\uF8FF]|<!--|-->|%%/.test(instead)) return null;
+  if (/\n/.test(mine) || /[\n\r\uE000-\uF8FF]|<!--|-->/.test(instead)) return null;
   const list = runs(mine, instead); if (!list.length || flat(mine) === flat(instead)) return null;
   const held = guarded(text); if (list.some((r) => held.some(([x, y]) => (r.from === r.to ? a + r.from > x && a + r.from < y : a + r.from < y && a + r.to > x)))) return null;
   if (list.some((r) => /\[\^|\[[^\]]*@/.test(r.insert))) return null;                 // no source and no footnote is made up

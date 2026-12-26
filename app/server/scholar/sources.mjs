@@ -1392,7 +1392,7 @@ export async function createImportBatchIndex(archiveDir) {
       if (extraExcluded && extraExcluded.has(fid)) return null;
       return found;
     },
-    findSameWork(candidate, extraExcluded = null) {
+    findSameWork(candidate, extraExcluded = null, { only = false } = {}) {
       const candidates = new Set();
       const doi = normDoiForMatch(candidate.DOI);
       if (doi && byDoi.has(doi)) {
@@ -1402,13 +1402,11 @@ export async function createImportBatchIndex(archiveDir) {
       if (title && byTitle.has(title)) {
         for (const s of byTitle.get(title)) candidates.add(s);
       }
-      for (const s of candidates) {
+      const same = [...candidates].filter((s) => {
         const sid = s.id.toLowerCase();
-        if (batchCreatedIds.has(sid)) continue;
-        if (extraExcluded && extraExcluded.has(sid)) continue;
-        if (isSameWork(s, candidate)) return s;
-      }
-      return null;
+        return !batchCreatedIds.has(sid) && !extraExcluded?.has(sid) && isSameWork(s, candidate);
+      });
+      return only && same.length > 1 ? null : same[0] || null; // only: where two fit equally well, neither
     },
     recordWrite(saved, replacedId = null, newGeneration = null) {
       if (replacedId) removeSourceById(replacedId);
@@ -1546,7 +1544,7 @@ export async function importSingleSource(
     // A book of your Library, cited before this list came: the list's entry is that source, which takes its key and what
     // else it says. One that brings files stays by itself, so that none of them is left behind.
     if (!matchedExisting && hasExplicitId && onDuplicate === 'complete' && !withFiles) {
-      const book = idx.findSameWork(normalized, batchCreatedIds);
+      const book = idx.findSameWork(normalized, batchCreatedIds, { only: true });
       if (book?.['x-alexandria']?.workId && !book['citation-key']) {
         const own = Object.fromEntries(['note', 'annote', 'abstract', 'keyword'].filter((k) => normalized[k] && !book[k]).map((k) => [k, normalized[k]]));
         const more = { ...whatIsMissing(book, normalized), ...own, 'citation-key': rawCitationKey || rawKey };

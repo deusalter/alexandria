@@ -1,6 +1,6 @@
 // What stands in a draft, for agents that are asked about it and have no way to look for themselves.
 import { loadArchive } from '../archive.mjs';
-import { blank, closed } from '../../ui/desk/withheld.js';
+import { NOTES, closed } from '../../ui/desk/withheld.js';
 
 const LONG = 3_000; // of a longer paragraph only what stands around the words
 
@@ -8,7 +8,7 @@ const LONG = 3_000; // of a longer paragraph only what stands around the words
 const flat = (words) => words.replace(/\[\^[^\]\s]+\]|[*_~`=\\]/g, '').replace(/\s+/g, ' ').trim();
 
 /** The paragraphs of a chapter with their numbers as they are, and without your notes to yourself: one may run over several. */
-const open = (paragraphs) => blank(paragraphs.join('\n\n'), undefined, '\0').split('\n\n').map((p) => closed(p).trim());
+const open = (paragraphs) => paragraphs.join('\n\n').replace(NOTES, (note) => note.replace(/[^\n]/g, '\0')).split('\n\n').map((p) => closed(p).trim());
 
 /** A whole draft as a book is read ({ work, texts }): its chapters in order, every paragraph under its own number, without
     your notes to yourself. Null when it is not there. What is private in it is for whoever sends it to leave out. */

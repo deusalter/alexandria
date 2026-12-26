@@ -358,9 +358,7 @@ try {
       });
       assert.equal(fRes.overflowSheets, 0, `Expected 0 overflowing sheets at ${trimSize}, got ${fRes.overflowSheets}`);
       assert.equal(fRes.footnoteOverlaps, 0, `Expected 0 footnote/body overlaps at ${trimSize}, got ${fRes.footnoteOverlaps}`);
-      // At 6 × 9 the note begins under the title and ends on the next page: the title no longer has a page to itself.
-      const least = trimSize === '6x9' ? 2 : 3;
-      assert.ok(fRes.pageCount >= least, `Expected >= ${least} pages for the long footnote at ${trimSize}, got ${fRes.pageCount}`);
+      assert.ok(fRes.pageCount >= 3, `Expected >= 3 pages for >2-page footnote at ${trimSize}, got ${fRes.pageCount}`);
       assert.equal(fRes.footnoteCount, 3);
       assert.ok(fRes.placedFootnoteWords >= 500, `Expected all footnote words placed at ${trimSize}, got ${fRes.placedFootnoteWords}`);
     }

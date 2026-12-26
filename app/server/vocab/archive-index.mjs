@@ -2,8 +2,6 @@ import { realQuote } from '../agents/quotes.mjs';
 import { loadArchive } from '../archive.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
-import { asGiven } from '../memory/as-given.mjs';
-import { given } from '../../ui/desk/withheld.js';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -297,7 +295,7 @@ function createIndexApi(byRef, textBlocks, workAndManuscriptIds, chapterIds, tex
 /** given: takes each line as `{ text, work }`, work being the book whose own words it has; without one it may be the person's. The app's headings are left out. */
 export async function buildArchivePromptContext(archiveDir, { place = 'reader', state = null, maxChars = 14500, given = null } = {}) {
   const [archive, exclusions] = await Promise.all([
-    loadArchive(archiveDir).then(asGiven),
+    loadArchive(archiveDir),
     getExclusions(archiveDir),
   ]);
   const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
@@ -357,7 +355,7 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     const lo = state.lastOpen;
     const loLines = [];
     if (lo.manuscript?.id && !isExcluded(lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' })) {
-      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(given(lo.manuscript.title) || lo.manuscript.id, 60)})`);
+      loLines.push(`- Last open manuscript: ${lo.manuscript.id} (${clipText(lo.manuscript.title || lo.manuscript.id, 60)})`);
     }
     if (lo.book?.id && !isExcluded(lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId, kind: 'work' })) {
       loLines.push(`- Last open book: ${lo.book.id} (${clipText(lo.book.title || lo.book.id, 60)})`);

@@ -36,6 +36,20 @@ const FORMS = {
   'the number of a footnote': 'She buried the NAME[^1] under[^the-mill] the old mill.',
   'a footnote in its place': 'She buried the NAME^[Or [[People/Tobit|him]]?] under the old mill.',
   'a raised number': 'She buried the NAME<sup>1</sup> under the old mill².',
+  'a number that leads to a footnote': 'She buried the NAME[1](#fn1) under[2.](notes.xhtml#fn2) the old mill.',
+  'a number in brackets that leads there': 'She buried the NAME[\\[1\\]](#fn1) under[[2]](#fn2) the old mill.',
+  'a raised number that leads there': 'She buried the NAME<sup>[1](#fn1)</sup> under the old mill.',
+  'a raised number in a tag that leads there': 'She buried the NAME<sup><a href="#fn1">1</a></sup> under the old mill.',
+  'a raised number in brackets that leads there': 'She buried the NAME<sup>[[1]](#fn1)</sup> under<sup>[\\[2\\]](#fn2)</sup> the old mill.',
+  'a raised number with a name of its own': 'She buried the NAME<sup id="r1">[1](#fn1)</sup> under the old mill.',
+  'a number between two signs that leads there': 'She buried the NAME[^1^](#fn1){#fnref1 .footnote-ref} under[^2](#fn2) the old mill.',
+  'raised in what leads there': 'She buried the NAME[<sup>1</sup>](#fn1) under[²](#fn2) the old mill.',
+  'several raised numbers': 'She buried the NAME<sup>1, 2</sup> under<sup><a href="#a">3</a>–<a href="#b">5</a></sup> the old mill.',
+  'letters and signs that lead to footnotes': 'She buried the NAME[a](#fna)[b](#fnb) under<sup>[iv](#fn4)</sup> the<a class="n" href="#c">c</a> old[†](#fn6) mill.',
+  'a number by itself': 'She buried the NAME 12 under the 3 old mill.',
+  'a number on a word': 'She buried the NAME1 under2, the old mill.',
+  'a number in slanted signs': 'She buried the NAME*1* under ^2^ the old mill.',
+  'numbers of other hands': 'She buried the NAME١ under Ⅳ the old mill.',
   'a number in brackets': 'She buried the NAME [12] under (3) the old mill.',
   'a footnote': '[^1]: She buried [[People/Baron|the NAME]] under the old mill.',
   'whom you cite': 'She buried the NAME [see @browne-1643, p. 12] under the old mill.',
@@ -107,7 +121,7 @@ await check('closed plainly, it is known in any of these forms', async () => { e
 await check('and in one form when it was closed in another', async () => { const FROM = 'a link with words of its own', hits = await open(rows.map((_, i) => says(FORMS[FROM], 3, i))); equal(missed(hits, 3), [], 'from a link to any other'); });
 await check('what stands beside a sentence is looked at as well, and what only looks alike is not taken for it', async () => {
   const hits = await open(['He came home.^[She sold [[World/Mill|the mill]] to a man from the north.]', 'Tobit [[People/Hale|knew]] it.', '[[People/Ines Quarrie|She]] came by the north road at night.']), n = (s) => hits(s).size;
-  equal([n('She sold the mill to a man from the north.'), n('Tobit knew it.'), n('Tobit never knew it.'), n('She came by the north road at noon.'), n('She came by the north road at night.'), n('People Ines Quarrie')], [5, 1, 0, 2, 3, 0], 'as many as there are');
+  equal([n('She sold the mill to a man from the north.'), n('Tobit knew it.'), n('Tobit never knew it.'), n('She came by the north road at noon.'), n('She came by the north road at night.'), n('People Ines Quarrie')], [5, 1, 0, 2, 3, 0], 'as many as there are'); equal(asRead('“[I](ines.md#sea) went with [a](lamps.md#mine) lamp, the 2nd of 1643.').text, ['“I went with a lamp, the 2nd of 1643.'], 'a word of one letter is a word');
 });
 await check('every form that the page of notes can draw stands in this table', async () => {
   const inLine = new Set(), kinds = new Set(); for (const [, form] of rows) { for (const m of form.matchAll(INLINE)) for (const [k, v] of Object.entries(m.groups)) if (v !== undefined) inLine.add(k); for (const b of blocksOf(form)) kinds.add(b.kind); }
@@ -115,7 +129,7 @@ await check('every form that the page of notes can draw stands in this table', a
 });
 await check('a text without any of this is read once, and a long one with much of it in a moment', async () => {
   equal(asRead('She buried the baron.\n\nIt rained.\n'), { text: ['She buried the baron.\n\nIt rained.\n'], aside: [] }, 'as it is'); const all = rows.map(([, form]) => form).join('\n\n').repeat(40), from = Date.now(); asRead(all); equal(Date.now() - from < 4000, true, `${all.length} letters in ${Date.now() - from} ms`);
-  for (const s of ['[', '![', '[[', '](', '](a(', '<!--', '%%', '^[', '<s>', '~~a', '&a', '<a ', '- ', '> ', '[a@', '{.', '`', 'a-\n', '#a', '::']) { const at = Date.now(); asRead(s.repeat(20_000)); equal(Date.now() - at < 3000, true, `${JSON.stringify(s)} many times: ${Date.now() - at} ms`); }
+  for (const s of ['[', '![', '[[', '](', '](a(', '<!--', '%%', '^[', '<s>', '~~a', '&a', '<a ', '<sup>', '[1](#', 'a[1', '1 ', '- ', '> ', '[a@', '{.', '`', 'a-\n', '#a', '::', '@a:']) { const at = Date.now(); asRead(s.repeat(50_000)); equal(Date.now() - at < 3000, true, `${JSON.stringify(s)} many times: ${Date.now() - at} ms`); }
 });
 
 closeAllNoteIndexes(); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 }); console.log(`${failed} failed`); process.exit(failed ? 1 : 0);
