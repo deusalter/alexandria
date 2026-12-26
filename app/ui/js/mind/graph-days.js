@@ -2,7 +2,7 @@
    something came, as long as all there was by then. Coming here it plays from the first of them to the last; it stops
    on the day you press, and says what came on it. The drawings are told the days and the moment by
    window.graph.came() and window.graph.moment() (ui/graphs/came.js), and do the rest themselves. */
-import { A, api } from '../archive.js';
+import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
 import { announce } from '../pieces.js';
@@ -28,21 +28,25 @@ export function pace(counts) {
 export function cameOn(nodes) {
   const books = new Set(nodes.filter(n => n.type === 'work').map(n => n.cluster));
   const said = nodes.filter(n => ORDER.includes(n.type) || !books.has(n.cluster));
-  return said.sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type) || b.weight - a.weight);
+  const rank = n => ORDER.indexOf(n.type) + 1 || ORDER.length + 1; // what has no place in it comes last
+  return said.sort((a, b) => rank(a) - rank(b) || b.weight - a.weight);
 }
 
 /** graph(): window.graph of the drawing, once it can be spoken to. show(id): chooses a thing in it; letGo(): lets go of it,
-    true if there was one. from: the day to stand on, or null: it plays. */
-export function graphDays({ graph, show, letGo, from }) {
+    true if there was one. chosen(): the id of what is chosen; drop(): puts its card away. from: the day to stand on, or
+    null: it plays. left: now() of the days that stood here in another theme: it goes on from there. */
+export function graphDays({ graph, show, letGo, chosen, drop, from, left }) {
   const date = h('h1', { class: 'gd-date' }),
     side = h('div', { class: 'gd-edge', onclick: () => playing && stop() }), // also on the day that is just playing
     button = h('button', { type: 'button', class: 'mbt gd-play', onclick: () => (playing ? stop() : play()) }, 'Play'),
     el = h('aside', { class: 'gdays', 'aria-label': 'Days' }, date, side, button);
   let days = [], // [{ day, nodes, words }], the oldest first
     given = null, // what the drawings are told
+    came = new Map(), // the day of each thing, counted from 0; -1 has none
     strip = null,
     at = 0, // between two days: at 3 the first three are there
     shown = -1, // the day the strip has open
+    named = -1, // the day whose names stand under it
     playing = false,
     frame = 0,
     gone = false;
@@ -62,13 +66,14 @@ export function graphDays({ graph, show, letGo, from }) {
     strip.choose(days[k].day);
   }
   const more = n => h('div', { class: 'gd-more' }, `and ${n} more`);
-  function names(k) {
+  function names(k, most = MOST) {
     const all = cameOn(days[k].nodes);
+    named = k;
     strip.beneath(
       h(
         'div',
         { class: 'gd-names', onkeydown: e => e.key === 'Escape' && letGo() && (e.preventDefault(), e.stopPropagation()) },
-        all.slice(0, MOST).map(n => {
+        all.slice(0, most).map(n => {
           const at = n.type === 'work' ? -1 : n.label.lastIndexOf(' · ');
           const by = ['claude', 'codex', 'antigravity'].includes(n.provenance) ? n.provenance : null;
           return h(
@@ -84,10 +89,14 @@ export function graphDays({ graph, show, letGo, from }) {
             n.label.slice(at < 0 ? 0 : at + 3),
           );
         }),
-        all.length > MOST ? more(all.length - MOST) : null,
+        all.length > most ? more(all.length - most) : null,
       ),
     );
+    const box = side.querySelector('.eg-beneath');
+    if (most > 1 && box.scrollHeight > box.clientHeight + 1) names(k, Math.min(most, all.length) - 1); // as many as there is room for, none cut through
   }
+  const sized = new ResizeObserver(() => requestAnimationFrame(() => !gone && named >= 0 && days[named] && !side.contains(document.activeElement?.closest('.gd-names')) && names(named)));
+  sized.observe(side);
   function animate(step) {
     cancelAnimationFrame(frame);
     let last = performance.now();
@@ -106,6 +115,7 @@ export function graphDays({ graph, show, letGo, from }) {
       end = k + 1,
       long = quick || calm.matches ? 0 : Math.min(1.5, 0.4 + 0.06 * Math.abs(end - begin));
     let t = 0;
+    if (came.get(chosen()) > k) drop(); // it has not come by then
     name(k);
     names(k);
     replace(`${DAYS}?d=${days[k].day}`); // so that a reload, and Back, find this day
@@ -137,7 +147,10 @@ export function graphDays({ graph, show, letGo, from }) {
     playing = true;
     button.textContent = 'Stop';
     if (at >= days.length) at = 0;
+    if (came.get(chosen()) >= at) drop();
+    named = -1;
     strip.beneath(null);
+    name(Math.max(0, Math.ceil(at) - 1));
     const long = pace(days.map(d => d.nodes.length)),
       every = Math.ceil(days.length / 60);
     let wait = at ? 0 : 0.5,
@@ -174,6 +187,7 @@ export function graphDays({ graph, show, letGo, from }) {
     const place = new Map(g.timeline.days.map((day, k) => [day, k]));
     const k = x => place.get(x.day) ?? -1; // without a day: there from the start
     given = { days: place.size, nodes: g.nodes.map(n => [n.id, k(n)]), edges: g.edges.map(k) };
+    came = new Map(given.nodes);
     let there = g.timeline.unknownNodes;
     days = g.timeline.days.map(day => ({ day, nodes: [] }));
     for (const n of g.nodes) if (n.day) days[k(n)].nodes.push(n);
@@ -196,12 +210,13 @@ export function graphDays({ graph, show, letGo, from }) {
     graph().came(given);
     if (shown >= 0) return void tell(); // another drawing, or the same one drawn again
     const asked = days.findIndex(d => d.day === from);
-    at = days.length;
-    if (asked >= 0 || calm.matches) stand(asked >= 0 ? asked : days.length - 1, { quick: true, quiet: true });
-    else {
-      name(0);
-      play();
-    }
+    const on = left?.playing;
+    at = Math.min(on ? left.at : days.length, days.length);
+    left = null;
+    if (from && asked < 0) replace(DAYS); // no such day
+    if (on) play();
+    else if (asked >= 0 || calm.matches) stand(asked >= 0 ? asked : days.length - 1, { quick: true, quiet: true });
+    else play();
   }
   read().catch(e => {
     console.error(e);
@@ -212,9 +227,15 @@ export function graphDays({ graph, show, letGo, from }) {
     el,
     /** The drawing can be spoken to now. */
     ready: begin,
-    /** The archive has changed. */
-    again: () => read().catch(console.error),
+    /** The archive has changed: you stay on the day you are on. */
+    again() {
+      if (shown >= 0) [from, left] = [days[shown].day, { at, playing }];
+      return read().catch(console.error);
+    },
     play: () => (playing ? stop() : play()),
+    now: () => ({ at, playing }),
+    /** Something was chosen in the drawing. What came later than the day that is shown is shown on its own. */
+    chose: id => shown >= 0 && came.get(id) > shown && stand(came.get(id)),
     /** An arrow, Page Up or Down, Home or End: along the days. */
     step(key) {
       const list = side.querySelector('.eg-list');
@@ -225,6 +246,7 @@ export function graphDays({ graph, show, letGo, from }) {
     },
     destroy() {
       gone = true;
+      sized.disconnect();
       cancelAnimationFrame(frame);
       strip?.destroy();
       try {

@@ -3,7 +3,7 @@
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { emit, on, onFiles } from './bus.js';
-import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
+import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { carried, slip } from './errands.js';
 import { hand } from './hand.js';
@@ -27,6 +27,7 @@ const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
 // ---------- which agents are installed ----------
+export const NO_AGENT = 'No agent is installed on this computer.'; // and where to get one: no-agent.js
 let known = null; // { at, map: { id: { installed, version } } }
 let asking = null;
 const knownAgents = () => (known && Date.now() - known.at < 15000 ? known.map : null);
@@ -234,7 +235,7 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent });
+    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
@@ -245,13 +246,15 @@ function stand(o) {
   }
   settleCard(o.at);
 }
-/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. */
-function keepInView(o) {
-  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller');
+/** The page follows a dialogue that grows below the window, as far as its first line stays in sight. In the Reader you may
+ *  read on while the answer comes: one you have left behind does not fetch you back. */
+function keepInView(o, grown) {
+  const el = o.view.el, scroller = o.at && o.at.P && el.contains(document.activeElement) && el.closest('.scroller, .cm-scroller, .reading-host:not(.turning) > .page-run');
   if (!scroller) return;
   const s = scroller.getBoundingClientRect(), r = el.getBoundingClientRect();
+  if (grown && scroller.matches('.page-run') && (r.bottom < s.top + 24 || r.top > s.bottom)) return;
   const by = Math.min(r.bottom + 24 - s.bottom, r.top - s.top - 24);
-  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  if (by > 1 || r.bottom < s.top + 24) scroller.scrollBy({ top: by, behavior: (grown && scroller.matches('.page-run')) || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });   // while it grows, line by line: a page still on its way would take you back from where you have gone on reading
 }
 /** What you asked and nobody took is not said as if it had been: its words are yours again, to be sent. */
 function takeBack(o) {
@@ -291,6 +294,7 @@ function leave(o) {
     item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
     P.left.append(item.el);
+    unfolds(o.at);
   } else takeCardAway(o.at);
   settleCard(o.at);
 }
@@ -351,6 +355,19 @@ const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith
 on('address', () => { if (open) open.hash = whereOf(open.about); });
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
+/** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
+async function letIn(x, then) {
+  if (x.opening) return; // a second press of the same hand
+  x.opening = true;
+  try {
+    await (await import('./places/agents-see.js')).letRead(x.shut, shutName(x.shut));
+    then();
+  } catch (e) {
+    toast(e.message, 6000);
+  } finally {
+    x.opening = false;
+  }
+}
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
@@ -363,28 +380,18 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     recall: t => recall(o, t),
     unkeep: (t, id) => unkeep(o, t, id),
     named: shutName,
-    open: async t => {
-      if (t.opening) return; // a second press of the same hand
-      t.opening = true;
-      try {
-        await (await import('./places/agents-see.js')).letRead(t.shut, shutName(t.shut));
-        if (open === o) ask(o, { agent: t.by, retry: t });
-      } catch (e) {
-        toast(e.message, 6000);
-      } finally {
-        t.opening = false;
-      }
-    },
+    open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
+    openForAll: shut => letIn(shut, () => { if (open === o) { o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
     close: backOutOfAsk,
-    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
+    grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o, true); } },
     chosen: () => wear(o),
     typed: () => { if (!o.slip || heed(o)) draw(o, ''); },
   });
   // However it grows, with an answer, a slip or a line that came late, the page beside it grows too.
-  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o); } }).observe(o.view.el);
+  new ResizeObserver(() => { if (open === o && !o.out && o.view.el.isConnected) { settleCard(o.at); keepInView(o, true); } }).observe(o.view.el);
   o.back = () => openOut(o, false);
   return show(o);
 }
@@ -405,8 +412,8 @@ function wear(o) {
 }
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
-function draw(o, notice) {
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
+function draw(o, notice, shut = null) {
+  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -415,9 +422,19 @@ async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT, shut: null });
   draw(o);
 }
+
+// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+addEventListener('focus', async () => {
+  const o = open;
+  if (!known || installed(known.map).length) return;
+  known = null; // whoever asks next looks again
+  if (!o) return;
+  await findWho(o);
+  if (open === o && installed(known?.map).length && o.view.attended) o.view.focus();
+});
 
 /** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
     here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */
@@ -480,7 +497,7 @@ function send(o, words) {
   return true;
 }
 
-/** The question goes to two at once, and their answers have a page of their own. The words stay here until it is on its way. */
+/** The question goes to two or three at once, and their answers have a page of their own. The words stay here until it is on its way. */
 async function askTwo(o, prompt) {
   if (o.off) return;
   o.off = true;
@@ -491,7 +508,8 @@ async function askTwo(o, prompt) {
     go('#two/' + c.id);
   } catch (e) {
     o.off = false;
-    if (open === o) draw(o, e.message || 'That could not be sent.');
+    const shut = e.data?.private; // of one agent the refused answer says it; here there is none yet
+    if (open === o) draw(o, shut ? shutName(shut) + ' is private.' : e.message || 'That could not be sent.', shut ? { shut } : null);
   }
 }
 
@@ -649,7 +667,7 @@ function glossOfTwo(s) {
   const at = s.parting;
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
   return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, 'Read both'));
+    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {
