@@ -10,9 +10,9 @@ import {
 import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
-import { onDisk } from '../notes/same-name.mjs';
+import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
-import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
@@ -580,7 +580,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
     }
   };
   const notesRoot = safeResolve(archiveDir, 'memory', 'notes'), notesRead = new Map();
-  const scannedNoteFolders = new Set();
+  const scannedNoteFolders = new Set(), copiesIn = new Set(), foldersRead = new Map();
   let scannedAllNotes = false;
   let scannedAllAnnotations = false;
   let scannedAllMemories = false;
@@ -797,7 +797,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   const allItems = Array.isArray(exclusions?.items) ? exclusions.items : [];
   for (const ex of allItems) {
     if (remaining.size === 0) return;
-    const ref = typeof ex?.ref === 'string' ? ex.ref.trim() : '';
+    const ref = typeof ex?.ref === 'string' ? wholeRef(ex.ref) : '';
     if (!ref) continue;
 
     try {
@@ -856,17 +856,27 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
         }
       } else if (ref.startsWith('note:')) {
-        const rel = ref.slice('note:'.length);
         const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
         if (hit) {
-          for (const its of await onDisk(notesRoot, rel, notesRead)) {
+          for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) {
             const content = stripFrontMatter(await fs.readFile(safeResolve(notesRoot, its), 'utf8').catch(() => ''));
             if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
           }
         }
+        // The copies a sync program makes of a note are as private as it is, and may hold other words.
+        for (const folder of await onDisk(notesRoot, path.posix.dirname(ref.slice('note:'.length)), foldersRead)) {
+          if (copiesIn.has(folder)) continue;
+          copiesIn.add(folder);
+          const copies = [];
+          for (const name of await fs.readdir(safeResolve(notesRoot, folder || '.')).catch(() => [])) {
+            const its = folder ? `${folder}/${name}` : name, shut = originalsOfNote(its).length && matchExclusion(exclusions, `note:${its}`, { kind: 'linked-note' }, archiveMap);
+            if (shut) copies.push({ full: safeResolve(notesRoot, its), noteRef: `note:${its}`, hit: shut });
+          }
+          await inTurn(copies, (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
+          if (remaining.size === 0) return;
+        }
       } else if (ref.startsWith('note-folder:')) {
-        const folderRel = ref.slice('note-folder:'.length);
-        for (const its of await onDisk(notesRoot, folderRel, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
+        for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
       } else if (ref.startsWith('h-')) {
         if (await scanHumanMemories(ex, ref)) return;
       } else if (ref.startsWith('ms-')) {
