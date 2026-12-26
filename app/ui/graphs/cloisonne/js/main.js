@@ -1241,9 +1241,10 @@ function placeInscriptions(panels = []) {
       if (lines <= maxLines) fitsTitle = true;
       if (tfs <= minTfs + 0.05) break;
     }
+    const dark = rpx * (W.opal[W.cl[i]] ? 1 : 0.88); // coloured enamel stays light along the wire (render.js)
     // a long word goes nearly from edge to edge through the middle of the pane, where it is widest
     if (!fitsTitle && !mayQuote) {
-      const across = 2 * Math.sqrt(Math.max(0, rpx * rpx - (minTfs * 1.18 + 4) ** 2));
+      const across = 2 * Math.sqrt(Math.max(0, dark * dark - (minTfs * 1.18 + 4) ** 2));
       lines = titleLines(i, title, (tfs = minTfs), across - 15);
       if (lines <= 2) { fitsTitle = true; boxW = across; roomW = across - 15; }
     }
@@ -1253,7 +1254,7 @@ function placeInscriptions(panels = []) {
     const halfW = mayQuote ? boxW / 2 : Math.min(boxW, widestLine(i, title, tfs, roomW) + 16) / 2, halfH = mayQuote ? boxH / 2 : (lines * tfs * 1.18 + 7) / 2;
     if (!whole) {
       const tx = Math.max(4 + halfW, Math.min(state.W - 4 - halfW, sx)), ty = Math.max(4 + halfH - low / 2, Math.min(state.H - 4 - halfH - low / 2, sy));
-      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > rpx) continue;
+      if (Math.hypot(Math.abs(tx - sx) + halfW, Math.abs(ty - sy) + halfH) > dark) continue;
       sx = tx; sy = ty;
     }
     const rect = [sx - boxW / 2, sy - boxH / 2, sx + boxW / 2, sy + boxH / 2];

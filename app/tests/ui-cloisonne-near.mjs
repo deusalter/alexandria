@@ -55,6 +55,7 @@ try {
   };
   await rests();
   await page.evaluate(() => document.fonts.ready);
+  await rests(); // and the names are set in them
 
   /** The names on the window, and the bloom whose glass takes up most of it. */
   const look = () =>
@@ -101,8 +102,13 @@ try {
       for (const { name, box } of blooms) must(kept.some(k => k[0] <= box[0] + 1 && k[1] <= box[1] + 1 && k[2] >= box[2] - 1 && k[3] >= box[3] - 1), `step ${step}: ${name} takes ${box.map(Math.round)} and has ${kept.map(k => k.map(Math.round)).join(' or ')}`);
     must(steps.some(s => s.blooms.some(b => b.name === 'The Northern Soundings')), 'the name of the book was never seen');
   });
-  await runner.check('close by, a pane reads as the note does', () => {
+  await runner.check('close by, a pane reads as the note does', async () => {
     const says = steps.flatMap(s => s.panes.map(p => p.says)).filter(Boolean);
+    for (let i = 0; i < 8 && !says.length; i++) {
+      says.push(...(await look()).panes.map(p => p.says).filter(Boolean));
+      await control({ op: 'nearer' });
+      await rests();
+    }
     must(says.length, 'no pane said anything');
     must(!says.some(s => /#|\*\*|\[/.test(s)), `with its marks: ${says.find(s => /#|\*\*|\[/.test(s))}`);
     must(says.some(s => s.includes('2 * 3 * 4')), `the stars of a sum are gone: ${says[0]}`);
