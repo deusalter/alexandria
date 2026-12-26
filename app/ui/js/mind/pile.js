@@ -43,6 +43,7 @@ export function closed({ side, label, things, href }) {
 function signed(rows) {
   const said = rows.filter(r => r.by);
   for (const r of said) r.el.dataset.by = r.by;
+  if (!said.length) return;
   const long = said.filter(r => r.el.scrollWidth > r.el.clientWidth);
   for (const r of long) delete r.el.dataset.by;
 }
@@ -78,12 +79,12 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
       if (press) choose(id);
       mark();
       now().focus({ preventScroll: true });
-      now().scrollIntoView({ block: 'nearest' });
+      show(now());
       return;
     }
     mark();
     now().focus({ preventScroll: true });
-    now().scrollIntoView({ block: 'nearest' });
+    show(now());
     choose(id);
   }
   // The arrows go through the pile; the first letters of a name go straight to it.
@@ -102,9 +103,30 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
     const to = things.find(t => t.name.toLowerCase().startsWith(typed)) || things.find(t => t.name.toLowerCase().includes(' ' + typed));
     if (to) take(to.id, false);
   });
+  // Of hundreds of books only those in sight, and a pile's height above and below, are laid out (css/mind.css) and signed.
+  const layOut = (come, again) => {
+    for (const r of come) { r.near = true; r.el.classList.add('near'); }
+    const top = el.scrollTop; // a pile is shorter while authors are tried, for their titles stand on one line, and then it moves
+    signed(again ? rows.filter(r => r.near) : come);
+    if (el.scrollTop !== top) el.scrollTop = top;
+  };
+  const near = again => {
+    const from = el.scrollTop - el.clientHeight, to = from + 3 * el.clientHeight;
+    layOut(rows.filter(r => !r.near && r.el.offsetTop + r.el.offsetHeight > from && r.el.offsetTop < to), again);
+  };
+  /** Brings one into sight: the chosen one, or the first of several. One far down is reached by laying out all above it: a title on two lines among them would push it out again. */
+  function show(it = el.querySelector('.on')) {
+    const at = rows.findIndex(r => r.el === it);
+    if (at < 0) return;
+    if (!rows[at].near) layOut(rows.slice(0, at + 1).filter(r => !r.near), false);
+    rows[at].el.scrollIntoView({ block: 'nearest' });
+    near(false);
+  }
+  el.addEventListener('scroll', () => near(false), { passive: true });
   mark();
   return Object.assign(el, {
     chosen: () => (many ? rows.filter(r => r.cloth && many(r.id)).map(r => r.el) : on == null ? null : now()),
-    settle: () => signed(rows),
+    settle: () => near(true),
+    show: () => show(),
   });
 }

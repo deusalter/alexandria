@@ -62,6 +62,11 @@ try {
     assert.deepEqual(seen, []);
   });
 
+  await check('nor are the others in its folder looked at, also when you save again and again', async () => {
+    const seen = await lookedAt('Day 40.md', async () => { for (let i = 0; i < 6; i++) { await save('Year/Day 40.md', (s) => `${s}\nWind.\n`); await new Promise((r) => setTimeout(r, i * 60)); } await settled('Year/Day 40.md'); });
+    assert.deepEqual(seen, []);
+  });
+
   await check('links stay as they were while you write, a new one finds its note, and a new title is found by others', async () => {
     assert.deepEqual(links('Harbour.md'), [['Week 2', 'note:Week 2.md', 'resolved'], ['Lantern', null, 'unresolved']]);
     await save('Harbour.md', (s) => `${s}\nAnd [[Day 7]].\n`); await settled('Harbour.md');
