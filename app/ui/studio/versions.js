@@ -4,7 +4,7 @@
 import { edge } from '../js/edge.js';
 import { h } from '../reader/set.js';
 import { compare, same } from './diff.js';
-import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, wordsIn } from './text.js';
+import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, unheaded, wordsIn } from './text.js';
 
 const day = (d) => { const a = new Date(d), b = new Date(), k = (x) => x.toDateString(), y = new Date(b); y.setDate(b.getDate() - 1); return k(a) === k(b) ? 'Today' : k(a) === k(y) ? 'Yesterday' : a.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(a.getFullYear() !== b.getFullYear() && { year: 'numeric' }) }); };
 const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -23,13 +23,13 @@ export function makeVersions(o) {
     const now = sections(st()).filter((s) => s.kind === 'chapter'), was = v.order.filter((e) => e.n != null), out = [], names = (l) => l.map((e) => (e.n != null && e.kind !== 'part' ? '' : '# ') + (e.title.trim() || 'Untitled')).join('\n\n');
     const order = names(entries(v.order)), here = names(sections(st())); if (order !== here) out.push({ key: 'order', name: 'Order and names', then: order, now: here, d: null, order: true });
     const put = (n, s, w) => { const text = w ? v.texts[nn(n)] ?? '' : '', body = s ? bodyOf(st(), s) : ''; if (s && w && same(text.trimEnd(), body.trimEnd()) && (s.title === (w.title || ''))) return;   // an empty line at the end is no change
-      out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(body) - wordsIn(text) }); };
+      out.push({ key: n, n, s, w, then: text, now: body, name: s ? o.nameOf(s) : w.title.trim() || 'Chapter ' + n, d: wordsIn(unheaded(body, s?.title || '')) - wordsIn(unheaded(text, w?.title || '')) }); };
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
   const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
   // As the archive counts, so that the line of today and that of a version kept a moment ago are of one length.
-  const long = () => sections(st()).filter((s) => s.kind === 'chapter').reduce((n, s) => n + (bodyOf(st(), s).match(/\S+/g) || []).length, 0);
+  const long = () => sections(st()).filter((s) => s.kind === 'chapter').reduce((n, s) => n + wordsIn(bodyOf(st(), s)), 0);
   // A day chosen elsewhere: the version it began with, or the last one before it.
   const ofDay = (d) => { const key = (v) => { const x = new Date(v.at); return `${x.getFullYear()}-${nn(x.getMonth() + 1)}-${nn(x.getDate())}`; }; return (list.findLast((x) => key(x) === d) || list.find((x) => key(x) < d) || list.at(-1)).id; };
   async function load(key) {
@@ -55,7 +55,8 @@ export function makeVersions(o) {
     if (!c) { then.hidden = true; then.replaceChildren(); return; }
     const paint = (l) => l.parts.map((p) => { const x = draws[p.c]?.(p) || p.text; return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';
     if (!c.order) { const t = compare(c.w?.title || '', c.s ? c.s.title : c.w.title)[0]; out.push(h('div', { class: 'ed-opening' }, t ? paint(t) : c.name)); before = 'opening'; }
-    for (const l of compare(c.then, c.now)) {
+    const [then0, now0] = c.order ? [c.then, c.now] : [unheaded(c.then, c.w?.title || ''), unheaded(c.now, c.s?.title || '')];
+    for (const l of compare(then0, now0)) {
       const mixed = l.op && l.parts.some((p) => !p.op); if (mixed && out.length) out.at(-1).append(h(l.op < 0 ? 'del' : 'ins', { class: 'then-par' }, '¶'));
       out.push(h('div', { class: 'cm-line ed-' + l.kind + (l.kind === 'p' && before === 'p' && !c.order ? ' ind' : '') + (l.op < 0 && !mixed ? ' gone' : ''), dir: 'auto' }, paint(l))); before = l.kind;
     }
