@@ -10,8 +10,10 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
+import { homesOf, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -554,6 +556,16 @@ export function recordImportedFile(vaultEntry, relPath, entry) {
   vaultEntry.files[relPath] = entry;
 }
 
+/** Chapters that have other names in the vault by now: `files` and `folders` say what is known under each name, null for nothing. */
+export function recordMoved(vaultEntry, { files, folders }) {
+  for (const [now, said] of [[vaultEntry.files, files], [vaultEntry.manuscriptsByFolder, folders]]) {
+    for (const [name, what] of Object.entries(said || {})) {
+      if (what) now[name] = what;
+      else delete now[name];
+    }
+  }
+}
+
 export async function readManifest(archiveDir) {
   const filePath = safeResolve(archiveDir, ...MANIFEST_REL);
   let raw;
@@ -608,6 +620,8 @@ export async function readManifest(archiveDir) {
 
       if (rec.type === 'file' && typeof rec.relPath === 'string' && rec.entry && typeof rec.entry === 'object') {
         recordImportedFile(ve, rec.relPath, rec.entry);
+      } else if (rec.type === 'moved') {
+        recordMoved(ve, rec);
       } else if (rec.type === 'manuscript' && typeof rec.folder === 'string' && typeof rec.msId === 'string') {
         ve.manuscriptsByFolder[rec.folder] = rec.msId;
       } else if (rec.type === 'vaultMeta') {
@@ -632,12 +646,19 @@ export async function writeManifest(archiveDir, manifest) {
   await atomicWriteJson(filePath, next);
 }
 
+/** The record of a chapter, whose id and number are those of this numbering of its draft. */
+export function asChapter({ numbering: _, ...rec }, numbering) {
+  return { ...rec, ...(numbering && numbering !== FIRST ? { numbering } : {}) };
+}
+
 /**
  * Remove Obsidian manifest entries whose archive files were actually removed by
  * a whole-archive history restore so a later re-import brings those missing files
  * back, while keeping records for files that still exist (even if rewritten).
+ * A chapter that is there under another name and number again keeps its record too:
+ * `moved` has `{ path, becomes: { path, id, n, numbering } }` for each.
  */
-export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
+export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths, moved = []) {
   if (!Array.isArray(removedRelPaths) || removedRelPaths.length === 0) return { pruned: 0 };
   const manifestPath = safeResolve(archiveDir, ...MANIFEST_REL);
   const journalPath = safeResolve(archiveDir, ...JOURNAL_REL);
@@ -658,6 +679,7 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
     return caseInsensitive ? clean.toLowerCase() : clean;
   };
   const removed = new Set(removedRelPaths.map(normKey).filter(Boolean));
+  const became = new Map(moved.filter((x) => x?.becomes).map((x) => [normKey(x.path), x.becomes]));
   if (removed.size === 0) return { pruned: 0 };
 
   const isGoneOnDisk = async (rel) => {
@@ -684,7 +706,11 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths) {
           rec.lastConflictCopy &&
           removed.has(normKey(rec.lastConflictCopy)) &&
           (await isGoneOnDisk(rec.lastConflictCopy));
-        if (destHit || copyHit) {
+        const now = destHit && rec.action === 'manuscript' && became.get(normKey(rec.destRelPath));
+        if (now) {
+          ve.files[relPath] = asChapter({ ...rec, destRelPath: now.path, chapterId: now.id, chapterN: now.n }, now.numbering);
+          changed = true;
+        } else if (destHit || copyHit) {
           delete ve.files[relPath];
           if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
             if (rec.destRelPath) delete ve.datesFromFiles[rec.destRelPath];
@@ -1051,7 +1077,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
 
 /** `templateDest`: where a file goes that is to be a template, from `templatePlaces`. */
 export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest, file, srcHash, targetAction, templateDest = null) {
-  const prev = vaultFilesManifest?.[file.relPath] || null;
+  let prev = vaultFilesManifest?.[file.relPath] || null;
 
   if (prev && prev.action === targetAction) {
     // Follow a Studio-retitled manuscript chapter (where the file was renamed in place while keeping chapterId)
@@ -1060,7 +1086,9 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
     if (targetAction === 'manuscript' && prev.manuscriptId && prev.chapterId) {
       const metaPath = safeResolve(archiveDir, 'manuscripts', prev.manuscriptId, 'manuscript.json');
       const msMeta = await readJsonIfExists(metaPath, null).catch(() => null);
-      const matched = Array.isArray(msMeta?.chapters)
+      // A number of another numbering than the draft has now is another chapter's: you went back to a day before it.
+      if (msMeta && numberingOf(prev) !== numberingOf(msMeta)) prev = { ...prev, chapterId: null };
+      const matched = prev.chapterId && Array.isArray(msMeta?.chapters)
         ? msMeta.chapters.find((c) => c && c.id === prev.chapterId && typeof c.file === 'string' && c.file)
         : null;
       if (matched) {
@@ -1329,7 +1357,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
 
   // The folder of templates, unless you sent it, or a folder it is in, somewhere else in an earlier move. What goes for the
   // whole vault was not said of the templates.
-  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).map((c) => [c.path, c.action]));
+  const said = new Map((manifest.vaults[vaultKey]?.folderConfigs || []).filter((c) => c.action).map((c) => [c.path, c.action]));
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
@@ -1377,14 +1405,22 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     }
   }
 
+  // A manuscript whose folder has another name or place by now is still one.
+  const vaultEntry = manifest.vaults[vaultKey], there = new Set(files.map((f) => f.relPath)), gone = new Map();
+  for (const msId of new Set(Object.values(vaultEntry?.manuscriptsByFolder || {}))) {
+    const its = Object.entries(vaultManifest).filter(([, rec]) => rec?.action === 'manuscript' && rec.manuscriptId === msId);
+    if (!its.some(([rel]) => there.has(rel))) for (const [, rec] of its) gone.set(rec.sourceSha256, rec);
+  }
+  const recordOf = (f) => vaultManifest[f.relPath] || gone.get(f.srcHash);
+
   /**
    * Where most of these files went in an earlier move. What is no note goes to the notes from beside days and chapters too,
    * and says nothing then; only where nothing else says anything does a paper among the notes.
    */
   const wentTo = (files) => {
-    const count = new Map(), came = files.filter((f) => vaultManifest[f.relPath]?.action && vaultManifest[f.relPath].action !== 'exclude');
+    const count = new Map(), came = files.filter((f) => recordOf(f)?.action && recordOf(f).action !== 'exclude');
     for (const f of came) {
-      const to = vaultManifest[f.relPath].action;
+      const to = recordOf(f).action;
       if (f.isNote || to !== 'notes') count.set(to, (count.get(to) || 0) + 1);
     }
     return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || (came.some((f) => SOURCE_DOC_EXTS.has(f.ext)) ? 'notes' : null);
@@ -1404,15 +1440,36 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     suggestionByFolder.set(fp, its);
   }
 
+  // A chapter is known under the name it has by now.
+  const known = { ...vaultManifest }, drafts = new Map();
+  if (vaultEntry) for (const f of inspected) {
+    if (!f.isNote || suggestionByFolder.get(f.folder)?.suggest !== 'manuscript') continue;
+    let owner = f.folder;
+    for (let up = owner; up.includes('/'); ) if (suggestionByFolder.get((up = up.slice(0, up.lastIndexOf('/'))))?.suggest === 'manuscript') owner = up; else break;
+    drafts.set(owner, [...(drafts.get(owner) || []), f]);
+  }
+  const chosen = [...drafts];
+  drafts.clear();
+  for (const [owner, chapters] of chosen) {
+    const homes = await homesOf(archiveDir, vaultEntry, owner, chapters);
+    for (const f of chapters) drafts.set(homes.get(f.relPath), [...(drafts.get(homes.get(f.relPath)) || []), f]);
+  }
+  for (const [owner, chapters] of drafts) {
+    const folder = vaultEntry.manuscriptsByFolder?.[owner] ? owner : await movedFolder(archiveDir, vaultEntry, chapters, { folders: drafts, there });
+    const was = folder === null ? [] : await whereTheyWere(archiveDir, vaultEntry.manuscriptsByFolder[folder], vaultManifest, chapters, there, { byWords: folder !== owner });
+    if (folder !== null) for (const f of chapters) if (known[f.relPath]?.action === 'manuscript') delete known[f.relPath];
+    for (const [now, then] of was) known[now] = vaultManifest[then];
+  }
+
   // Classify each file against manifest + current archive state
   const statusByPath = new Map();
   await mapConcurrent(inspected, READ_CONCURRENCY, async (f) => {
     try {
-      const prev = vaultManifest[f.relPath];
+      const prev = known[f.relPath];
       const suggested = suggestionByFolder.get(f.folder)?.suggest || 'notes';
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
-      const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
+      const cls = await classifyFileAgainstArchive(archiveDir, known, f, f.srcHash, targetAction, places.get(f.relPath));
       statusByPath.set(f.relPath, (await cameWithoutProperties(archiveDir, cls, f.hasProperties)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({

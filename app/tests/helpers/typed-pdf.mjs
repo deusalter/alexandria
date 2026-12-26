@@ -7,13 +7,13 @@ export const W = 420, H = 600, LEFT = 60, SIZE = 10, LETTER = 6, STEP = 13;
 
 const code = (c) => (c === '—' ? '\x97' : c === '’' ? '\x92' : c === '“' ? '\x93' : c === '”' ? '\x94' : c === '•' ? '\x95' : c);
 
-/** pages: lists of [text, x, y from the top, size]. */
+/** pages: lists of [text, x, y from the top, size, 'bold']. */
 export function typed(pages, { title = 'A Typed Book', author = '' } = {}) {
   const objects = ['', '', '<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>', `<< /Title (${title}) /Author (${author}) >>`], kids = [];
   for (const page of pages) {
-    const stream = page.map(([text, x, y, size = SIZE]) => `BT /F1 ${size} Tf 1 0 0 1 ${x} ${H - y} Tm (${[...text].map(code).join('').replace(/[\\()]/g, '\\$&')}) Tj ET`).join('\n');
+    const stream = page.map(([text, x, y, size = SIZE, bold = '']) => `BT /${bold ? 'F2' : 'F1'} ${size} Tf 1 0 0 1 ${x} ${H - y} Tm (${[...text].map(code).join('').replace(/[\\()]/g, '\\$&')}) Tj ET`).join('\n');
     objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
-    kids.push(objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${objects.length} 0 R >>`));
+    kids.push(objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 3 0 R /F2 << /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >> >> >> /Contents ${objects.length} 0 R >>`));
   }
   objects[0] = '<< /Type /Catalog /Pages 2 0 R >>';
   objects[1] = `<< /Type /Pages /Kids [${kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${kids.length} >>`;

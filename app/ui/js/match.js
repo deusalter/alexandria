@@ -9,6 +9,11 @@ export const alike = c => ALIKE[c] || (c.length > 1 ? c.normalize('NFKC') : c > 
 const LATIN = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Arabic}\p{Script=Hebrew}ёЁ]/u, folded = new Map();
 const foldOne = c => { let to = folded.get(c); if (to == null) folded.set(c, to = PLAIN[c] || alike(LATIN.test(c) ? c.normalize('NFD')[0] : c)); return to; };
 export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, foldOne).toLowerCase().replace(/ς/g, 'σ');
+/** A note's path, or a rule about it, as names are compared: in small letters, and each letter one sign with its accents. A Mac
+    and some sync programs write é as two signs; it is the same name. `e` is another letter here, unlike in what is searched. */
+export const sameName = path => path.normalize('NFC').toLowerCase();
+/** A rule without the spaces around the name it is about. It could lose them once: it still closes what it was about. */
+export const looseRef = ref => sameName(ref.replace(/^(note(?:-folder)?:)\s+/, '$1').trim());
 /** Scripts that put no spaces between words: there a word is found wherever it stands. */
 export const UNSPACED = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]|[\ud840-\ud88d][\udc00-\udfff]/;
 /** Korean sets the small words after a noun against it: 학교 is found in 학교에서, though it was typed to its end. */
@@ -45,6 +50,16 @@ export const spelled = (w, grows, sign = '') => {
 
 /** One word that may be printed with a hyphen in it: to-day, e-mail, whale-ship. HYPHEN may stand between its letters. */
 export const mayPart = w => /^\p{L}{4,}$/u.test(w), HYPHEN = '[-\\u2010\\u2011]?', PARTED = /[-\u2010\u2011]/;
+/** And the other way about: typed with a hyphen, printed with none or with a space (e-mail, ice-cream). */
+const HYPHENED = /[\p{L}\p{N}]-[\p{L}\p{N}]/u, OR_NONE = `[^${WORD}]{0,3}`;
+/** A word typed without the apostrophe it is printed with, as [before it, after it], or null: O'Brien, D'Arcy, don't. */
+export const elided = w => (/^(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo|would)nt$/.test(w) ? [w.slice(0, -1), 't'] : /^o\p{L}{3,}$|^d\p{L}{4,}$/u.test(w) ? [w[0], w.slice(1)] : null);
+/** One word as a regular expression finds it, however its hyphen or apostrophe is printed. */
+export function asPrinted(w, grows) {
+  if (HYPHENED.test(w)) return w.split('-').map((x, i, all) => spelled(x, grows && i === all.length - 1)).join(OR_NONE);
+  const cut = elided(w), one = spelled(w, grows, mayPart(w) ? HYPHEN : '');
+  return cut ? `(?:${one}|${spelled(cut[0])}['\u2019]${spelled(cut[1], grows)})` : one;
+}
 
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
@@ -86,7 +101,7 @@ function span(text, { s, whole }, from = 0) {
     const lead = before.length ? `(?:(?:${before.map(w => [...w].join(sign)).join('|')})${sign})?` : '';
     return at(text, `(?<![${WORD}]${sign})${lead}${letters}${sign}${whole ? `(?!${sign}[${WORD}])` : ''}`, from);
   }
-  if (mayPart(s) && PARTED.test(text)) return at(text, `(?<![${WORD}])${spelled(s, !whole, HYPHEN)}${whole ? `(?![${WORD}])` : ''}`, from);
+  if (HYPHENED.test(s) || (mayPart(s) && PARTED.test(text)) || (text.includes("'") && elided(s))) return at(text, `(?<![${WORD}])${asPrinted(s, !whole)}${whole ? `(?![${WORD}])` : ''}`, from);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (i && LETTER.test(text[i - 1])) continue;
     if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;

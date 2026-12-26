@@ -293,6 +293,20 @@ export function normalizeNameList(input, { bibtexOrder = false } = {}) {
 /** The people a book of the Library names in one line, as CSL-JSON names. Nobody, where it only says that nobody knows. */
 export const peopleOf = (line) => (isNameless(line) ? [] : peopleIn(line).map((x) => normalizeName(x)).filter(Boolean));
 
+/**
+ * Who wrote a book of the Library. How it is sorted says where the family name begins: "García Márquez, Gabriel".
+ */
+export function authorsOf(meta) {
+  const people = peopleOf(meta?.author), first = people[0];
+  const said = !first?.literal && /^[^,;&]+,[^,;&]+$/.test(meta?.authorSort || '') ? normalizeName(meta.authorSort) : null;
+  // "Le Guin, Ursula K.": with a capital the small word is part of the name; "van Gogh, Vincent" keeps it apart.
+  const small = said?.['non-dropping-particle'];
+  if (small && /^\p{Lu}/u.test(small)) { said.family = `${small} ${said.family}`; delete said['non-dropping-particle']; }
+  const whole = (p) => foldText([p.given, p['non-dropping-particle'], p.family, p.suffix].filter(Boolean).join(' ')).trim();
+  const family = (p) => [p['non-dropping-particle'], p.family].filter(Boolean).join(' ').length;
+  return said && whole(said) === whole(first) && (family(said) > family(first) || said.family.length > first.family.length) ? [said, ...people.slice(1)] : people;
+}
+
 export function splitTopLevelNames(raw) {
   const s = String(raw || '').trim();
   if (!s) return [];
