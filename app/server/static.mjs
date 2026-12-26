@@ -81,6 +81,14 @@ function sendJson(res, statusCode, payload, { head = false, headers = {} } = {})
   res.end(head ? undefined : body);
 }
 
+/** What is not there. Somebody who opened the address as a page is shown so in the app; whatever else asked is told. */
+export function sendMissing(req, res) {
+  const isHead = (req.method || 'GET').toUpperCase() === 'HEAD';
+  if (String(req.headers['sec-fetch-dest'] || '').toLowerCase() !== 'document') return sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+  res.writeHead(302, { ...STATIC_SECURITY_HEADERS, Location: `${START_PATH}#nowhere`, 'Cache-Control': 'no-store' });
+  res.end();
+}
+
 function getMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPES[ext] || 'application/octet-stream';
@@ -313,7 +321,7 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
   const relPath = normalizedStaticPath.slice('/ui/'.length);
 
   if (!relPath || relPath.startsWith('/')) {
-    sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+    sendMissing(req, res);
     return true;
   }
 
@@ -335,14 +343,14 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     stat = await fs.stat(filePath);
   } catch (err) {
     if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
-      sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+      sendMissing(req, res);
       return true;
     }
     throw err;
   }
 
   if (!stat.isFile()) {
-    sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+    sendMissing(req, res);
     return true;
   }
 
