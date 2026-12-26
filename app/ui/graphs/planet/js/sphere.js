@@ -25,6 +25,8 @@ export function rot(v, k, a) {
   return [v[0] * c + kv[0] * s + k[0] * kd * (1 - c), v[1] * c + kv[1] * s + k[1] * kd * (1 - c), v[2] * c + kv[2] * s + k[2] * kd * (1 - c)];
 }
 export const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
+/** The cosine of how far a massif of this width reaches: from there on its share of the ground, exp(-4 (angle / width)²), is less than a millionth. */
+export const reachOf = (width) => (width * 1.86 < Math.PI ? Math.cos(width * 1.86) : -2);
 // a tangent basis at d
 export function basis(d) { const ref = Math.abs(d[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]; const e1 = norm(cross(ref, d)); return [e1, cross(d, e1)]; }
 // the unit tangent at a pointing toward b along the great circle

@@ -7,23 +7,23 @@ import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { inDay } from './embed.js';
-import { keeps } from './keeping.js';
+import { amidst, keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
 import { direct, runs } from '../script.js';
 import { blocksOf, draw, inline } from './markdown.js';
-import { MONTHS, DAYS, dayOf, iso, longDate } from './dates.js';
+import { MONTHS, DAYS, calledOf, dayOf, iso, longDate, onlyDate } from './dates.js';
 import { sheet } from './sheet.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { offer, takesBack, useAsTemplate } from './templates.js';
 import { dayLate, twoOfDay, versionHref } from '../versions.js';
 
-export { iso, longDate };
+export { calledOf, iso, longDate, onlyDate };
 const monthOf = s => `${MONTHS[dayOf(s).getMonth()]} ${s.slice(0, 4)}`;
 
 // ---------- keeping your words ----------
-/* id → { id, was: what its file has, text: what you have written, timer, busy, late }. Outlives the page. */
+/* id → { id, was: what its file has, text: what you have written, timer, since, last, busy, late }. Outlives the page. */
 const kept = new Map();
 const place = id => '/api/memory/' + encodeURIComponent(id);
 const unsaved = k => k.text !== k.was || (k.busy && k.text !== k.sent); // words you took back while they are on their way are to go after them
@@ -47,13 +47,16 @@ function write(id, text) {
   k.text = text;
   grew();
   clearTimeout(k.timer);
-  k.timer = setTimeout(send, 700, k);
+  k.timer = setTimeout(send, patience(k), k, true);
 }
-async function send(k) {
+/** going: you may be in the middle of writing. */
+async function send(k, going) {
   clearTimeout(k.timer);
+  k.since = 0;
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
-  let again = 0;
+  let again = 0,
+    pause = false;
   const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
@@ -63,15 +66,18 @@ async function send(k) {
     putWords(k.id, text.split(/\r?\n\s*\r?\n/).filter(p => p.trim()));
     emit('notes:changed', { words: true });
   } catch (e) {
-    if (e.status === 409 || e.status === 404) again = await beside(k, e.status === 404).catch(() => 4000);
-    else again = 4000;
+    const other = e.status === 409 || e.status === 404;
+    if (other && going && amidst(k)) pause = true;
+    else again = other ? await beside(k, e.status === 404).catch(() => 4000) : 4000;
     if (again) {
       if (!k.late) toast('Not saved yet. Trying again.');
       k.late = true;
     }
   }
   k.busy = false;
-  if (unsaved(k)) k.timer = setTimeout(send, again || 300, k);
+  if (!unsaved(k)) return;
+  clearTimeout(k.timer);
+  k.timer = setTimeout(send, again || (pause ? 700 : 300), k, true);
 }
 /** The file changed or went away while you wrote: it stays as it is, and your words become an entry of the same day. */
 async function beside(k, gone) {
@@ -94,12 +100,13 @@ async function beside(k, gone) {
   return 0;
 }
 
-let fresh = null; // today before it has a file: { date, text, making, timer, late }
+let fresh = null; // today before it has a file: { date, text, making, timer, since, last, late }
 let cursor = null; // the address of the days whose empty box had the keyboard when they were taken down
 let waiting = null; // and of those where the caret stood at the end of today, and nothing had been done there yet
 async function begin() {
   const f = fresh;
   clearTimeout(f.timer);
+  f.since = 0;
   if (f.making || f.id || !f.text.trim()) return;
   f.making = true;
   const text = (f.sent = f.text);
@@ -144,7 +151,7 @@ keeps(async () => {
   for (let i = 0; i < 3 && loose(); i++) {
     while ((fresh && fresh.making) || all().some(k => k.busy)) await new Promise(r => setTimeout(r, 25));
     if (fresh && !fresh.id) await begin();
-    await Promise.all(all().map(send));
+    await Promise.all(all().map(k => send(k)));
     if ((fresh && !fresh.id && fresh.late) || all().some(k => k.late)) break; // it could not be saved: you are asked
   }
   return !loose();
@@ -360,28 +367,22 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-/** Whether these words are the date of a day and no more, whatever way it is written: 2026-12-23, Wednesday 23 December 2026, 23.12.2026. */
-export function onlyDate(words, date) {
-  const [y, m, d] = date.split('-').map(Number), month = new Date(y, m - 1, d).toLocaleDateString('en', { month: 'long' }).toLowerCase();
-  const left = (words.toLowerCase().match(/\p{L}+|\d+/gu) || []).filter(w => !/^((mon|tues?|wed(nes)?|thu(rs?)?|fri|sat(ur)?|sun)(day)?|st|nd|rd|th|of)$/.test(w));
-  const take = is => { const i = left.findIndex(is); return i >= 0 && !!left.splice(i, 1); };
-  return take(w => +w === y) && take(w => (w.length > 2 && month.startsWith(w)) || +w === m) && take(w => +w === d) && !left.length;
-}
 export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 /** What it is called, unless that is its day, or what it begins with itself. */
 const titleOf = (m, text = '') => {
   const bare = s => s.replace(/[*_=~`[\]]/g, '').trim(),
     first = /^\s*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*(?:\r?\n|$)/.exec(text);
-  return m.title && m.title !== longDate(m.date || iso()) && !onlyDate(m.title, m.date || iso()) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
+  return calledOf(m) && bare(m.title) !== bare(first?.[1] || '') ? h('h3', null, m.title) : null;
 };
 /** The words of a day as you have them now. */
 export const wordsOf = m => {
   const k = kept.get(m.id);
   return k && (unsaved(k) || !m.text) ? k.text : (m.text || []).join('\n\n');
 };
-/** The day that [[2026-12-22]] or [[Daily/2026-12-22 Tuesday]] means: your days stand here, and not among the notes. */
+/** The day that [[2026-12-22]], [[Daily/2026-12-22 Tuesday]] or a path written for the web means: your days stand here, and not
+    among the notes. server/notes/days-here.mjs asks the same of the files. */
 export function dayAt(target) {
-  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(target.split('#')[0].trim().replace(/\.md$/i, '')) || [],
+  const [, date, rest] = /(?:^|\/)(\d{4}-\d\d-\d\d)(?:[\s._-]+([^/]+))?$/.exec(written(target.split('#')[0].trim().replace(/\.markdown$/i, ''))) || [],
     days = date ? A.memories.filter(m => m.date === date && isYours(m)) : [];
   if (rest && !/^[a-z]+day$/i.test(rest)) return days.find(m => m.title === rest) || null;
   return days.find(m => m.title !== longDate(date)) || days[0] || null;
@@ -660,7 +661,7 @@ function writeToday(P, has) {
       return write(f.id, f.text);
     }
     clearTimeout(f.timer);
-    f.timer = setTimeout(begin, 700);
+    f.timer = setTimeout(begin, patience(f));
   });
   return h('div', { class: 'db-new' }, box, names);
 }
