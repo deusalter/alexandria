@@ -1,4 +1,4 @@
-import { withoutPlace } from '../notes/same-name.mjs';
+import { looseRef, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -40,7 +40,7 @@ function httpError(statusCode, message) {
 
 function normalizeRef(raw) {
   if (typeof raw !== 'string') return '';
-  let s = raw.trim();
+  let s = wholeRef(raw);
   if (s.startsWith('note:') || s.startsWith('note-folder:')) {
     const colon = s.indexOf(':');
     const prefix = s.slice(0, colon + 1);
@@ -926,11 +926,12 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   if (items.length === 0) return null;
 
   const byExcluded = new Map();
-  const byExcludedNoteLower = new Map();
+  const byExcludedNoteLower = new Map(), loose = new Map();
   for (const x of items) {
     byExcluded.set(x.ref, x);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
       byExcludedNoteLower.set(x.ref.toLowerCase(), x);
+      loose.set(looseRef(x.ref), x);
     }
   }
 
@@ -958,7 +959,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
+      return byExcludedNoteLower.get(candidate.toLowerCase()) || (!findAllowed(candidate) && loose.get(looseRef(candidate))) || null;
     }
     return null;
   };

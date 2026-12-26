@@ -9,6 +9,7 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
+import { looseRef, wholeRef } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
@@ -23,9 +24,8 @@ export const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 export function normalizeFolderPath(raw) {
   const s = String(raw ?? '')
     .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .trim();
-  if (!s || s === '.') return '';
+    .replace(/^\/+|\/+$/g, '');
+  if (!s.trim() || s === '.') return '';
   if (s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
     const err = new Error('Invalid folder path.');
     err.statusCode = 400;
@@ -37,9 +37,8 @@ export function normalizeFolderPath(raw) {
 export function normalizeNotePath(raw) {
   const s = String(raw ?? '')
     .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .trim();
-  if (!s || s === '.' || s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+    .replace(/^\/+|\/+$/g, '');
+  if (!s.trim() || s === '.' || s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
     const err = new Error('Invalid note path.');
     err.statusCode = 400;
     throw err;
@@ -97,14 +96,14 @@ export async function readPrivacyDoc(archiveDir) {
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
     items: items.map((x) => ({
-      ref: x.ref.trim(),
+      ref: wholeRef(x.ref),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
       ...filesOfRule(x),
     })),
     allow: allow.map((x) => ({
-      ref: x.ref.trim(),
+      ref: wholeRef(x.ref),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
@@ -125,11 +124,12 @@ export function evaluateAgentAccess(privacyDoc, relPath, options) {
 /** The same for many notes: `(relPath, { isFolder })` asks the rules as they are now. */
 export function agentAccess(privacyDoc) {
   const excludedExact = new Set();
-  const excludedLower = new Map();
+  const excludedLower = new Map(), loose = new Map();
   for (const x of privacyDoc?.items || []) {
     excludedExact.add(x.ref);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
       excludedLower.set(x.ref.toLowerCase(), x.ref);
+      loose.set(looseRef(x.ref), x.ref);
     }
   }
 
@@ -143,7 +143,7 @@ export function agentAccess(privacyDoc) {
     }
   }
 
-  const findExcluded = (ref) => excludedExact.has(ref) ? ref : excludedLower.get(ref.toLowerCase()) || null;
+  const findExcluded = (ref) => (excludedExact.has(ref) ? ref : excludedLower.get(ref.toLowerCase()) || (!findAllowed(ref) && loose.get(looseRef(ref))) || null);
   const findAllowed = (ref) =>
     allowExact.has(ref) ? ref : (caseInsensitiveAllow ? allowLower.get(ref.toLowerCase()) || null : null);
 
@@ -370,7 +370,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   const list = (Array.isArray(entries) ? entries : [])
     .filter((e) => e && typeof e.ref === 'string' && e.ref.trim())
     .map((e) => ({
-      ref: e.ref.trim(),
+      ref: wholeRef(e.ref),
       kind: typeof e.kind === 'string' && e.kind.trim() ? e.kind.trim() : 'item',
       label: typeof e.label === 'string' ? e.label : '',
       allowAgents: Boolean(e.allowAgents),
@@ -519,10 +519,10 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
       changed = true;
     }
 
-    // A rule names a folder without the spaces around its name. It may be about another one as well, so it stays there too.
+    // An older rule names a folder without the spaces around its name. It may be about another one as well, so it stays there too.
     if (isFolder && fromRel !== fromRel.trim()) {
       const was = evaluateAgentAccess(doc, fromRel, { isFolder });
-      if (was.matchedRule?.toLowerCase() === folderRef(fromRel).toLowerCase() && !was.allowed && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) {
+      if (!was.allowed && looseRef(was.matchedRule) === looseRef(folderRef(fromRel)) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) {
         items.push({ ref: folderRef(toRel), kind: 'note-folder', label: toRel, added: todayIso() });
         changed = true;
       }

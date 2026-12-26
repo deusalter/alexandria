@@ -95,6 +95,20 @@ try {
     const { trashed } = await trashPath(dir, `F/${n}`); await restoreTrash(dir, trashed.id); await shut(inside(n, i), 'back from the trash');
     await moveNoteOrFolder(dir, `F/${n}`, `F/plain ${i}`); await shut(`F/plain ${i}/inside ${i}.md`, 'renamed'); await moveNoteOrFolder(dir, `F/plain ${i}`, `F/${n}`); await shut(inside(n, i), 'its name again');
   });
+  if (process.platform !== 'win32') await check('private inside a folder with a space at either end stays private: renamed, thrown away, moved by another program, and by an older rule', async () => {
+    const shut = async (rel, when) => { assert.doesNotMatch(await asks('read_passage', { ref: `note:${rel}` }), /Heron/, `${rel} ${when}`); assert.doesNotMatch(await asks('search_archive', { query: 'Heron' }), /salt marsh/, `${rel} ${when}, by a search`); assert.equal((await getNote(dir, rel)).allowAgents, false, `${rel} ${when}`); };
+    for (const [i, [top, closed]] of [[' a', ' a'], ['b ', 'b '], [' c', ' c/sub'], ['d ', 'd /sub'], [' e ', ' e /sub']].entries()) { // a name of its own each time: no rule of the one before helps
+      const x = `${top}/sub/x.md`, plain = `Plain ${i}`; put(at(x), 'Heron on the salt marsh.\n'); await getNotesTree(dir, { sync: true });
+      await setFoldersAgentAccess(dir, [{ folder: closed, allowAgents: false }]); await shut(x, 'closed');
+      await moveNoteOrFolder(dir, top, plain); await shut(`${plain}/sub/x.md`, 'renamed'); await moveNoteOrFolder(dir, plain, top); await shut(x, 'its name again');
+      const { trashed } = await trashPath(dir, top); await restoreTrash(dir, trashed.id); await shut(x, 'back from the trash');
+      fs.renameSync(at(top), at(plain)); await getNotesTree(dir, { sync: true }); await shut(`${plain}/sub/x.md`, 'renamed by another program');
+      fs.rmSync(at(plain), { recursive: true }); await getNotesTree(dir, { sync: true });
+    }
+    // Written down before, without the space.
+    put(at(' old/x.md'), 'Heron on the salt marsh.\n'); const rules = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(fs.readFileSync(rules, 'utf8')); doc.items.push({ ref: 'note-folder:old', kind: 'note-folder' }); fs.writeFileSync(rules, JSON.stringify(doc));
+    await getNotesTree(dir, { sync: true }); await shut(' old/x.md', 'by an older rule'); await moveNoteOrFolder(dir, ' old', 'Newer'); await shut('Newer/x.md', 'renamed, by an older rule');
+  });
   await check('nothing new gets a name that a link or Windows cannot have, inside such a folder neither', async () => {
     for (const bad of ['What?', 'a:b', 'con', 'a|b', 'C#', 'x'.repeat(300)]) {
       await assert.rejects(createFolder(dir, `New/${bad}`), { statusCode: 400 }, bad); await assert.rejects(createNote(dir, { path: `New/${bad}.md`, content: '' }), { statusCode: 400 }, bad);
