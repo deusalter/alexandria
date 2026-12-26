@@ -747,7 +747,7 @@ function drawn(b, src, ctx) {
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       const words = lines.slice(1, closed ? -1 : undefined).join('\n');
-      if (lang === 'base' && ctx.base) return ctx.base(words);
+      if ((lang === 'base' || lang === 'dataview') && ctx.base) return ctx.base(words, lang);
       return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':

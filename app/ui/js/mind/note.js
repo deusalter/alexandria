@@ -157,7 +157,7 @@ export async function note(P, at) {
         resolveLocal: resolved,
         baseCtx: ctx,
       }),
-    base: text => writtenBase(text, P.path, ctx),
+    base: (text, how) => writtenBase(text, P.path, ctx, how),
     up: () => title.focus(),
     down: () => names.first(),
   };

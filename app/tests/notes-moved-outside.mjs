@@ -231,6 +231,39 @@ try {
     await open();
     await are({ 'Quick/Idea.md': true, 'Quick/Free.md': false }, 'Both at once');
   });
+  await check('what another program writes into a private note, or lays over one you opened, stays private', async () => {
+    const pages = { 'Laid/Open.md': 'an old page', 'Laid/Shut/May.md': 'an allowed page', 'Laid/Kept.md': 'a page there is twice', 'Laid/Twin.md': 'a page there is twice', 'Laid/First.md': 'the first hidden page', 'Laid/Second.md': 'the second hidden page', 'Laid/Written.md': 'a page to write in' };
+    for (const [rel, what] of Object.entries(pages)) await put(rel, what);
+    for (const ref of ['note:Laid/Open.md', 'note:Laid/Kept.md', 'note:Laid/Twin.md', 'note:Laid/First.md', 'note:Laid/Second.md', 'note:Laid/Written.md', 'note-folder:Laid/Shut']) await shut(ref);
+    await known(...Object.keys(pages));
+    for (const rel of ['Laid/Open.md', 'Laid/Kept.md']) await ask('DELETE', `/api/privacy/exclusions?ref=note:${rel}`);
+    await ask('POST', '/api/privacy/exclusions', { ref: 'note:Laid/Shut/May.md', allow: true });
+    await are({ 'Laid/Open.md': false, 'Laid/Kept.md': false, 'Laid/Shut/May.md': false, 'Laid/First.md': true }, 'Opened');
+    await until(async () => { const { open } = await prints(); for (const rel of ['Laid/Open.md', 'Laid/Kept.md', 'Laid/Shut/May.md']) assert.ok(open[rel], rel); }, 'Written down');
+    await srv.close();
+    const mcp = createMcpDispatcher({ archiveDir: dir, agent: 'claude' });
+    const read = async (rel) => JSON.stringify((await mcp.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_passage', arguments: { ref: `note:${rel}` } } })).result);
+    try {
+      assert.match(await read('Laid/Open.md'), /quince of an old page/);
+      await move('Laid/First.md', 'Laid/Open.md');
+      assert.doesNotMatch(await read('Laid/Open.md'), /quince/, 'Laid over one you opened');
+      await move('Laid/Second.md', 'Laid/Shut/May.md');
+      assert.doesNotMatch(await read('Laid/Shut/May.md'), /quince/, 'Laid over one that agents may read in a private folder');
+      await fs.rm(at('Laid/Twin.md'));
+      const later = new Date(Date.now() + 5000);
+      await fs.utimes(at('Laid/Kept.md'), later, later);
+      assert.match(await read('Laid/Kept.md'), /quince of a page there is twice/, 'What you opened stays open, though a private one with its words is gone');
+      await put('Laid/Written.md', 'other words from another program');
+      assert.doesNotMatch(await read('Laid/Written.md'), /quince/, 'Written in');
+      await move('Laid/Written.md', 'Elsewhere/Another name.md');
+      assert.doesNotMatch(await read('Elsewhere/Another name.md'), /quince/, 'Written in, then moved');
+    } finally {
+      await mcp.close?.();
+      await open();
+    }
+    await are({ 'Laid/Open.md': true, 'Laid/Shut/May.md': true, 'Laid/Kept.md': false, 'Elsewhere/Another name.md': true }, 'With the app again');
+  });
+
   await check('renamed in the middle of a look, and a new name that cannot be read at first', async () => {
     await srv.close();
     const { stat } = fs;
