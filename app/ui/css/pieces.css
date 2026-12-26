@@ -28,6 +28,13 @@
 .menu-list .on:focus-visible { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent) !important; }
 .menu-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-1) 0; }
 .menu-spot + .menu-list button { min-height: calc(30 * var(--u)); } .menu-spot + .menu-list .arrow.on { margin-left: auto; background: none; box-shadow: none; } .menu-spot + .menu-list hr { margin: calc(4 * var(--u)) 0; }
+/* A question the desktop asks (js/ask-box.js): a leaf laid over the page. */
+.qbox { box-sizing: border-box; width: min(calc(540 * var(--u)), calc(100vw - 2 * var(--s-4))); max-height: calc(100vh - 2 * var(--s-4)); overflow: auto; padding: var(--s-5) var(--s-5) var(--s-4); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); -webkit-app-region: no-drag; }
+.qbox::backdrop { background: color-mix(in srgb, var(--ground) 74%, transparent); }
+.qbox-kind { margin: 0 0 var(--s-2); font-family: var(--f-label); font-size: var(--t-2); color: var(--ground-soft); }
+.qbox h2 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
+.qbox-detail { margin: var(--s-3) 0 0; font-family: var(--f-text); white-space: pre-line; overflow-wrap: anywhere; }
+.qbox-do { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-3) var(--s-5); margin-top: var(--s-5); }
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
 
 /* Nothing here yet: its name and the one thing to do, standing in a large drawing of the theme's own (js/nothing.js). --no-x and --no-y: where they stand from the left and from the foot. */
