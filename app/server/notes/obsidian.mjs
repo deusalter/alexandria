@@ -1705,9 +1705,9 @@ export async function importObsidianVault(
     }
 
     // ----- 3. Process `manuscript` groups -----
-    // Parts at the top of the vault are those of one book: the vault is the novel.
+    // Parts at the top of the vault are those of one book: the vault is the novel. Not when one of them came as a book before.
     const topParts = [...manuscriptGroups.values()].filter((grp) => !grp.ownerFolder.includes('/') && isPart(grp.ownerFolder));
-    if (topParts.length >= 2 && !manuscriptGroups.has('')) {
+    if (topParts.length >= 2 && !manuscriptGroups.has('') && !topParts.some((grp) => vaultEntry.manuscriptsByFolder[grp.ownerFolder])) {
       for (const { ownerFolder } of topParts) manuscriptGroups.delete(ownerFolder);
       manuscriptGroups.set('', { ownerFolder: '', config: null, allowAgents: topParts.some((grp) => grp.allowAgents), closed: new Set(topParts.flatMap((grp) => [...grp.closed])), chapters: topParts.flatMap((grp) => grp.chapters), extras: [] });
     }
