@@ -2196,7 +2196,7 @@ window.addEventListener('keydown', (e) => {
       else { uPress = 0; choreo.toggleUntouched(false); toast('the arrangement again'); }
       return;
     case 'z': choreo.revertAll(); toast('reverted — every flock back on the years'); return;
-    case 'k': if (choreo.cursor) choreo.direct([{ agent: 'owner', verb: 'keep', params: { name: `${choreo.agentsInPlay().map((a) => a.short).join(' and ') || 'Owner'}: ${choreo.log[choreo.cursor - 1].text.slice(0, 48)}` }, reason: '' }]); return;
+    case 'k': if (choreo.cursor) choreo.direct([{ agent: 'owner', verb: 'keep', params: { name: `${choreo.agentsInPlay().map((a) => a.short).join(' and ') || 'You'}: ${choreo.log[choreo.cursor - 1].text.slice(0, 48)}` }, reason: '' }]); return;
     case 'j': ui.json = !ui.json; if (ui.json) { scoreCollapsed = false; scoreLastActAt = performance.now(); } scoreDirty = true; chromeDirty = true; return;
     case 'i': ui.brief = !ui.brief; if (ui.brief) { scoreCollapsed = false; scoreLastActAt = performance.now(); } scoreDirty = true; chromeDirty = true; return;
     case 'enter': { const i = ui.sel >= 0 ? ui.sel : ui.hoverN; if (i >= 0) { e.preventDefault(); if (ui.sel !== i) select(i); openPage(i); } return; }
