@@ -528,7 +528,7 @@ function rulesAfter(was, fromRel, toRel, isFolder, left) {
 
   // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing. In other letters it says the same.
   const { allowed, matchedRule } = isFolder || fromRel.toLowerCase() === toRel.toLowerCase() ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
-  if (!allowed && matchedRule.startsWith('note:') && matchedRule.toLowerCase() !== own) {
+  if (!allowed && matchedRule.startsWith('note:') && matchedRule.toLowerCase() !== own && !items.some((x) => x.ref === `note:${toRel}`)) {
     items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
   }
   // The rule goes with the note; copies a sync program made of it that stay behind stay private.
