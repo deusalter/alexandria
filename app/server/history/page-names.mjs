@@ -93,6 +93,34 @@ function readerOf(base, snapshotId) {
 /** What one page is called now, or was on this day when it is gone. */
 export const nameOfPage = (archiveDir, rel, snapshotId = null) => { const base = path.resolve(archiveDir); return namer(reader(base), snapshotId ? readerOf(base, snapshotId) : async () => null, trashOf(base))(rel); };
 
+const longDay = (day) => (/^\d{4}-\d{2}-\d{2}$/.test(day || '') ? new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : null);
+
+/** A day of the daybook goes by its title, or by its date when it has none; a chapter without a title by its number. */
+async function nameWithin(archiveDir, rel) {
+  const file = path.posix.basename(rel).replace(/\.[^.]+$/, '');
+  if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
+  if (rel.startsWith('memory/yours/') || rel.startsWith('memory/her/')) {
+    const [, day, slug] = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(file) || [];
+    const { fm } = parseFrontMatter(await reader(path.resolve(archiveDir))(rel).then((t) => t.replace(/^\uFEFF/, ''), () => '')), title = word(fm.title);
+    if (title) return longDay(title) || title;
+    const date = longDay(day) || longDay(fm.date);
+    return slug && plain(slug).toLowerCase() !== date?.toLowerCase() ? plain(slug) : date || file;
+  }
+  const chapter = /^manuscripts\/[^/]+\/(\d+)(?:-chapter)?\.md$/.exec(rel);
+  return (await nameOfPage(archiveDir, rel).catch(() => null))?.name || (chapter ? `Chapter ${Number(chapter[1])}` : file);
+}
+
+const MOST_LETTERS = 70; // the name of a day is cut at 120, and the date at its end is to stay
+const short = (name) => (name.length > MOST_LETTERS ? `${name.slice(0, MOST_LETTERS).replace(/\s+\S*$/, '')}…` : name);
+
+/** What the copy is called that is kept before you go back to a day, undo that, or bring back one page of it. */
+export async function nameOfCopyBefore(archiveDir, day, rel = null, { undo = false } = {}) {
+  const then = longDay(day);
+  if (undo) return 'Before going back was undone';
+  if (!rel) return then ? `Before going back to ${then}` : 'Before going back';
+  return `Before ${short(await nameWithin(archiveDir, rel))} came back${then ? ` from ${then}` : ''}`;
+}
+
 /** The files of a day (`getHistoryDay`), each that has changed or is gone with its `name`, and with `of`. */
 export async function withNames(archiveDir, snapshotId, files) {
   const base = path.resolve(archiveDir);

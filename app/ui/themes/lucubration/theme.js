@@ -75,6 +75,39 @@ function shadeSpine(baseHex, dx, day) {
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
 
+/* ---------- The lamp of the Library stands before the chosen book ---------- */
+let lampAt = null; // where it stands, in the window
+function standLamp(lamp = document.querySelector('#ornament .luc-lamp')) {
+  if (lamp && lampAt) lamp.style.transform = `translate(${Math.round(clamp(lampAt.x, 0, innerWidth))}px, ${Math.round(clamp(lampAt.y, 0, innerHeight))}px)`;
+}
+
+/* ---------- The morning page: the town before sunrise, and the one window where somebody sat up ---------- */
+// Drawn from the right edge, 2560 units wide, so that every window shows the same houses. By day the lamp is out.
+function town(day) {
+  const W = 2560, H = 150, r = kit.wander(7), pick = (i, k) => clamp(r(i * 37.7 + k * 911) * .5 + .5, 0, 1);
+  const row = (foot, low, high, wide, k) => {
+    let d = `M0 ${H}`;
+    for (let x = 0, i = 0; x < W; i++) {
+      const w = wide * (.6 + pick(i, k)), top = foot - low - (high - low) * pick(i, k + 1), pitch = w * (.16 + .2 * pick(i, k + 2)), c = x + w * (.2 + .12 * pick(i, k + 3));
+      d += `L${x} ${top}`;
+      if (i % 4 === 2) d += `L${x + w} ${top}`; // a flat roof
+      else { const at = y => top - pitch * (y - x) / (w / 2); d += `L${c} ${at(c)}V${at(c) - 11}H${c + 7}V${at(c + 7)}L${x + w / 2} ${top - pitch}L${x + w} ${top}`; }
+      x += w;
+    }
+    return d + `L${W} ${H}Z`;
+  };
+  const svg = svgEl('svg', { class: 'luc-town', viewBox: `0 0 ${W} ${H}`, 'aria-hidden': 'true' }), put = (tag, attrs) => svg.append(svgEl(tag, attrs));
+  put('path', { class: 'far', d: row(H, 34, 62, 74, 1) });
+  put('path', { class: 'far', d: `M${W - 330} ${H}V92H${W - 324}V86C${W - 324} 64 ${W - 288} 64 ${W - 288} 86V92H${W - 282}V${H}ZM${W - 307} 72V58H${W - 305}V72Z` }); // a dome among them
+  put('path', { class: 'near', d: row(H, 12, 34, 118, 5) });
+  // The house nearest to you.
+  const x = W - 236;
+  put('path', { class: 'near', d: `M${x} ${H}V104L${x + 22} 90V72H${x + 32}V83.6L${x + 47} 74L${x + 94} 104V${H}Z` });
+  if (day) put('path', { class: 'smoke', d: `M${x + 27} 70C${x + 24} 64 ${x + 32} 60 ${x + 28} 53S${x + 35} 44 ${x + 31} 38` });
+  put('path', { class: 'pane', d: `M${x + 41} 121h5v6h-5zM${x + 48} 121h5v6h-5zM${x + 41} 129h5v7h-5zM${x + 48} 129h5v7h-5z` });
+  return svg;
+}
+
 kit.registerTheme({
   id: 'lucubration',
   name: 'Lucubration',
@@ -94,32 +127,40 @@ kit.registerTheme({
   outlines: true,
   swatch: { ground: '#10132E', leaf: '#15120E', ink: '#D3CAB7', accent: '#E9A95B', chips: ['#10132E', '#15120E', '#E9A95B'] },
   graph: 'celestial',
-  reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
+  reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under a book you have opened, the hairline’s ember colour marks how long since you last opened it.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. The Lamplit Stacks: the lamp follows your hand, else it stands before the chosen book ---------- */
     shelf(el, ctx) {
       const day = kit.state.light === 'day';
       let books = [], chosen = null, lamp = null, soon = 0;
       function light() {
-        soon = 0;
-        const at = books.map(s => { const r = s.el.getBoundingClientRect(); return { s, x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+        soon = 0; if (!el.isConnected || !el.offsetWidth) return;
+        // Where each will stand: in one row the books glide to their places after this.
+        const glide = el.dataset.mode !== 'case' && !ctx.plate, at = books.map(s => {
+          const r = s.el.getBoundingClientRect(), to = glide && new DOMMatrix(s.el.style.transform), is = glide && new DOMMatrix(getComputedStyle(s.el).transform);
+          return { s, x: r.left + r.width / 2 + (glide ? to.e - is.e : 0), y: r.top + r.height / 2 + (glide ? to.f - is.f : 0) };
+        });
         const on = at.find(o => o.s.w.id === chosen), from = lamp || on || at[0]; if (!from) return;
+        if (on && !ctx.plate) { lampAt = on; standLamp(); }
         for (const { s, x, y } of at) {
           if (s.w.id.startsWith('ms-')) continue; // your own sheets give their own light
           const far = s.w.id === chosen ? 0 : Math.hypot(x - from.x, (y - from.y) * .8) / kit.scale;
           const c = shadeSpine(s.w.spineColor || '#555555', far, day);
-          s.el.style.background = c.bg; s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
+          s.el.style.background = s.w.offered ? `linear-gradient(var(--veil) 0 0), ${c.bg}` : c.bg; if (s.w.offered) s.el.style.setProperty('--own', c.ink); else s.el.style.color = c.ink; s.el.style.setProperty('--lit', (day ? 1 : clamp(1.12 - far / 900, .5, 1.05)).toFixed(2));
         }
       }
       const relight = () => { if (!soon) soon = requestAnimationFrame(light); };
       el.addEventListener('pointermove', e => { lamp = { x: e.clientX, y: e.clientY }; relight(); }, { passive: true });
       el.addEventListener('pointerleave', () => { lamp = null; relight(); });
+      el.addEventListener('scrollend', relight);
       kit.stand(el, ctx, {
         spine: { font: '420 "Literata"', track: .02 }, cover: { font: '400 "Cormorant Garamond"' }, air: 60,
-        dress: (book, w) => { const ember = kit.h('i', { class: 'luc-ember' }); if (!w.id.startsWith('ms-')) ember.style.background = afterglow(w.lastOpened || w.acquired, day); book.append(ember); },
-        row: (at, { floor }) => at.append(kit.h('i', { class: 'luc-rule', style: { top: floor + 'px' } })),
+        dress: (book, w) => { if (w.lastOpened && !ctx.plate && !w.id.startsWith('ms-')) book.append(kit.h('i', { class: 'luc-ember', style: { background: afterglow(w.lastOpened, day) } })); },
+        row: (at, { floor }) => ctx.plate || at.append(kit.h('i', { class: 'luc-rule', style: { top: floor + 'px' } })),
         lit: (list, look, id) => { books = list; chosen = id; light(); },
       });
     },
@@ -132,7 +173,10 @@ kit.registerTheme({
       plate.dataset.surface = ctx.surface || 'library';
       const burr = document.createElement('div');
       burr.className = 'luc-burr';
-      el.append(plate, burr);
+      el.append(plate);
+      if (plate.dataset.surface === 'library' && ctx.light !== 'day') { const lamp = kit.h('div', { class: 'luc-lamp' }); standLamp(lamp); plate.append(lamp); }
+      if (plate.dataset.surface === 'morning') plate.append(town(ctx.light === 'day'));
+      el.append(burr);
     },
 
     /* ---------- 3. Furniture: Flat cast-shadow well + age-coloured vertical flame-wick rail ---------- */
@@ -176,7 +220,7 @@ kit.registerTheme({
       const isDay = ctx.light === 'day';
       const colH = Math.max(1, P.col.offsetHeight * z);
       const colTop = colR.top;
-      // Plot your annotations (Reader) or blocks with marks as blackbody-coloured ember pips along the rail
+      // Your marks are embers on the wick, as warm as they are new. A chapter without marks has a bare one
       const marks = P.col.querySelectorAll('mark.hl[data-a]');
       const seenIds = new Set();
       marks.forEach(m => {
@@ -187,29 +231,12 @@ kit.registerTheme({
         const f = clamp((m.getBoundingClientRect().top - colTop) / colH, 0.02, 0.98);
         const y = Math.round(f * railH);
         svg.append(svgEl('circle', {
-          cx: 5,
+          cx: 12,
           cy: y,
-          r: 2,
+          r: 2.4,
           fill: afterglow(ann && ann.date, isDay),
         }));
       });
-      // In Studio, plot paragraph rhythm pips in flame tone
-      if (!seenIds.size) {
-        const blks = P.col.querySelectorAll('[data-block]');
-        blks.forEach((b, i) => {
-          if (i % 2 !== 0 && blks.length > 14) return;
-          const f = clamp((b.getBoundingClientRect().top - colTop) / colH, 0.04, 0.96);
-          svg.append(svgEl('rect', {
-            x: 10.5,
-            y: Math.round(f * railH),
-            width: 3,
-            height: 1.5,
-            fill: isDay ? '#8A4614' : '#E9A95B',
-            opacity: '0.55',
-          }));
-        });
-      }
-
       // The flame stands at your place, and what you have read of the wick is burnt.
       const here = svgEl('g', { class: 'wk-here' });
       here.append(svgEl('path', { d: 'M12 -19C12.6 -14.4 16.4 -11.6 16.4 -6.2C16.4 -2.6 14.4 0 12 0C9.6 0 7.6 -2.6 7.6 -6.2C7.6 -9.6 10.6 -12.6 12 -19Z' }), svgEl('path', { class: 'wk-core', d: 'M12 -10.5C12.4 -8.2 14 -7 14 -4.4C14 -2.4 13.2 -1 12 -1C10.8 -1 10 -2.4 10 -4.4C10 -6.2 11.4 -7.8 12 -10.5Z' }));
@@ -228,6 +255,10 @@ kit.registerTheme({
   /* Presentation-only pass: blackbody date temperatures */
   decorate(main, ctx) {
     const isDay = ctx.light === 'day';
+    // The lit window stands below the last line. While a page is so long that it scrolls, words pass there: then it is dark.
+    const sheet = ctx.surface === 'morning' && main.querySelector('.mn-sheet');
+    if (sheet) { const watch = new ResizeObserver(() => document.querySelector('.luc-town')?.classList.toggle('dark', sheet.scrollHeight > sheet.clientHeight + 1)); const all = () => { for (const el of [sheet, ...sheet.children]) watch.observe(el); }; new MutationObserver(all).observe(sheet, { childList: true }); all(); }
+    const folder = ctx.surface === 'human-memory' && main.querySelector('.nts'); if (folder && kit.state.route.arg?.startsWith('f/')) import('./house.js').then((m) => folder.isConnected && kit.state.theme === 'lucubration' && m.house(main));
     if (ctx.surface === 'reader') {
       main.querySelectorAll('.note[data-a]').forEach(el => {
         const ann = kit.A.get(el.dataset.a);
@@ -237,5 +268,6 @@ kit.registerTheme({
         }
       });
     }
+    const daybook = ctx.surface === 'human-memory' && main.querySelector('.nts.days'); if (daybook && /^(h-|$)/.test(kit.state.route.arg || '')) import('./moon.js').then((m) => daybook.isConnected && kit.state.theme === 'lucubration' && m.moons(main));
   },
 });
