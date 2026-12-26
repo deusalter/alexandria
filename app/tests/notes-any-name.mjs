@@ -105,9 +105,12 @@ try {
       fs.renameSync(at(top), at(plain)); await getNotesTree(dir, { sync: true }); await shut(`${plain}/sub/x.md`, 'renamed by another program');
       fs.rmSync(at(plain), { recursive: true }); await getNotesTree(dir, { sync: true });
     }
-    // Written down before, without the space.
-    put(at(' old/x.md'), 'Heron on the salt marsh.\n'); const rules = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(fs.readFileSync(rules, 'utf8')); doc.items.push({ ref: 'note-folder:old', kind: 'note-folder' }); fs.writeFileSync(rules, JSON.stringify(doc));
-    await getNotesTree(dir, { sync: true }); await shut(' old/x.md', 'by an older rule'); await moveNoteOrFolder(dir, ' old', 'Newer'); await shut('Newer/x.md', 'renamed, by an older rule');
+    // Written down before, without the space: about the folder, one in it, a note in it, and a note alone.
+    const rules = path.join(dir, 'privacy', 'exclusions.json');
+    for (const [i, [top, ref]] of [[' o', 'note-folder:o'], [' p', 'note-folder:p/sub'], [' q', 'note:q/sub/x.md'], ['s ', 'note-folder:s']].entries()) {
+      put(at(`${top}/sub/x.md`), 'Heron on the salt marsh.\n'); const doc = JSON.parse(fs.readFileSync(rules, 'utf8')); doc.items.push({ ref, kind: 'note-folder' }); fs.writeFileSync(rules, JSON.stringify(doc));
+      await getNotesTree(dir, { sync: true }); await shut(`${top}/sub/x.md`, 'by an older rule'); await moveNoteOrFolder(dir, top, `Newer ${i}`); await shut(`Newer ${i}/sub/x.md`, `renamed, by the older rule ${ref}`);
+    }
   });
   await check('nothing new gets a name that a link or Windows cannot have, inside such a folder neither', async () => {
     for (const bad of ['What?', 'a:b', 'con', 'a|b', 'C#', 'x'.repeat(300)]) {
@@ -123,6 +126,12 @@ try {
     const to = path.join(root, 'moved'); fs.mkdirSync(to); await importObsidianVault(to, { vaultPath: vault, folders: [] });
     const seen = new Set(), walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) walk(path.join(d, e.name)); else seen.add(fs.readFileSync(path.join(d, e.name), 'utf8').trim()); };
     walk(path.join(to, 'memory')); assert.deepEqual(NAMES.filter((n, i) => !seen.has(`Okapi ${i}`) || !seen.has(`Tapir ${i}`)).map(said), []);
+  });
+  await each('what is private in a vault is private when it moves in', async (n, i) => {
+    if (n === n.trim() && i > 8) return; // a few ordinary ones, and all with a space at an end
+    const from = path.join(root, `Vault ${i}`), to = path.join(root, `moved ${i}`); fs.mkdirSync(path.join(from, '.obsidian'), { recursive: true }); fs.mkdirSync(to); put(path.join(from, 'Open/y.md'), 'Open.\n'); put(path.join(from, n, 'sub/x.md'), 'Closed.\n');
+    await importObsidianVault(to, { vaultPath: from, folders: ['', 'Open', n, `${n}/sub`].map((p) => ({ path: p, action: 'notes', allowAgents: !p.startsWith(n) })) });
+    assert.deepEqual([(await getNote(to, `${n}/sub/x.md`)).allowAgents, (await getNote(to, 'Open/y.md')).allowAgents], [false, true]);
   });
 } finally {
   await mcp.close(); closeAllNoteIndexes(); fs.rmSync(root, { recursive: true, force: true });

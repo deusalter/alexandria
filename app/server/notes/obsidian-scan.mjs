@@ -135,8 +135,8 @@ export function naturalCompare(a, b) {
 
 function normalizePosixFolder(raw) {
   if (raw === null || raw === undefined) return '';
-  const s = String(raw).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
-  if (!s || s === '.') return '';
+  const s = String(raw).replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''); // spaces around a name are part of it: what you chose is for that folder
+  if (!s.trim() || s === '.') return '';
   const parts = s.split('/');
   for (const seg of parts) {
     if (!seg || seg === '.' || seg === '..' || seg.includes('\0')) {

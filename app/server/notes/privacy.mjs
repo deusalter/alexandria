@@ -500,13 +500,31 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
 }
 
 /**
+ * Rules that were written down before without the spaces around a name, for `rel` and what is in it, also as they are written
+ * now, so that they go along with it. The older ones stay: they may be about another folder too.
+ */
+function withOlder(doc, rel, isFolder) {
+  const tight = rel.trimStart(), more = [], has = new Set(doc.items.map((x) => x.ref.toLowerCase()));
+  if (rel === rel.trim()) return doc;
+  for (const x of doc.items) {
+    const [, kind, path] = /^(note(?:-folder)?:)(.*)$/s.exec(x.ref) || [], its = path?.toLowerCase();
+    if (!kind) continue;
+    const own = kind === (isFolder ? 'note-folder:' : 'note:') && its === rel.trim().toLowerCase();
+    const inside = isFolder && its.startsWith(`${tight.toLowerCase()}/`);
+    const ref = own ? kind + rel : inside ? `${kind}${rel}${path.slice(tight.length)}` : null;
+    if (ref && !has.has(ref.toLowerCase())) more.push({ ...x, ref, label: ref.slice(kind.length) });
+  }
+  return more.length ? { ...doc, items: [...doc.items, ...more] } : doc;
+}
+
+/**
  * Update explicit privacy rules when a note or folder is renamed/moved so
  * exclusions stay attached to the moved content. A permission goes along with
  * another name, and ends when it is moved into a folder that is private.
  */
 export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
+    const doc = withOlder(await readPrivacyDoc(archiveDir), fromRel, isFolder);
     const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder), fromRel, toRel));
     let changed = moved.items !== doc.items || moved.allow !== doc.allow;
     const items = [...moved.items];
@@ -517,15 +535,6 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     if (!allowed && matchedRule.startsWith('note:') && matchedRule.toLowerCase() !== `note:${fromRel}`.toLowerCase()) {
       items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
       changed = true;
-    }
-
-    // An older rule names a folder without the spaces around its name. It may be about another one as well, so it stays there too.
-    if (isFolder && fromRel !== fromRel.trim()) {
-      const was = evaluateAgentAccess(doc, fromRel, { isFolder });
-      if (!was.allowed && looseRef(was.matchedRule) === looseRef(folderRef(fromRel)) && evaluateAgentAccess({ items, allow }, toRel, { isFolder }).allowed) {
-        items.push({ ref: folderRef(toRel), kind: 'note-folder', label: toRel, added: todayIso() });
-        changed = true;
-      }
     }
 
     if (!changed) return;
