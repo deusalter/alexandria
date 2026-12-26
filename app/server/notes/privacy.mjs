@@ -394,8 +394,9 @@ export async function setEntityAgentAccess(archiveDir, entries) {
         }
         if (allowMap.delete(openedName(ref))) changed = true;
       } else {
-        for (const [key, x] of allowMap) if (sameName(x.ref) === name && allowMap.delete(key)) changed = true;
-        const nextLabel = label || ref, had = prevItem || prevAllow;
+        const opened = [...allowMap].filter(([, x]) => sameName(x.ref) === name);
+        for (const [key] of opened) if (allowMap.delete(key)) changed = true;
+        const nextLabel = label || ref, had = prevItem || opened[0]?.[1];
         if (!prevItem || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
           itemsMap.set(name, {
             ref,
