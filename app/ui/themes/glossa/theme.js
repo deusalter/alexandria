@@ -133,5 +133,6 @@ kit.registerTheme({
     if (/^f\//.test(kit.state.route?.arg || '')) import('./commentary.js').then((m) => m.commentary(main), () => {});
     if (ctx.surface === 'reader') import('./contents.js').then((m) => m.contents(main), () => {});
     if (main.querySelector('.nts.days')) import('./days.js').then((m) => m.days(main), () => {});
+    if (main.querySelector('.nts.days')) import('./verses.js').then((m) => m.verses(main.querySelector('.nts.days')), () => {});
   },
 });

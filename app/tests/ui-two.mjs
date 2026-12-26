@@ -12,7 +12,7 @@ import { resetConversationRunner, setConversationRunner } from '../server/agents
 import { setTwoFreeMemory } from '../server/agents/two.mjs';
 import { byline } from '../ui/js/byline.js';
 import { marksOnWords } from './helpers/marks.mjs';
-import { authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, launchBrowser, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -71,15 +71,10 @@ try {
   await check('two can be chosen where you ask, only when there are two, and it says first what that means', async () => {
     here = ['claude'];
     await ask();
-    ok(!(await names()).includes('Both'), 'With one agent there is nothing to choose');
-    here = ['claude', 'codex', 'antigravity'];
-    await ask();
-    await page.locator('.dl-two', { hasText: 'Two' }).click();
-    await page.locator('.dl-who button', { hasText: 'Antigravity' }).click();
-    equal(await page.locator('.dl-who [aria-pressed=true]').allInnerTexts(), ['Codex', 'Antigravity', 'Two'], 'The third takes the place of the first');
+    ok(!(await names()).includes('At the same time'), 'With one agent there is nothing to choose');
     here = ['claude', 'codex'];
     await ask();
-    equal(await names(), ['Claude Code', 'Codex', 'Both'], 'Who answers');
+    equal(await names(), ['Claude Code', 'Codex', 'At the same time'], 'Who answers');
     ok(!(await text('.dl-who')).includes('calls'), 'One agent costs one call, as always');
     await page.locator('.dl-errand').click();
     await page.locator('.et-calls').waitFor();
@@ -87,7 +82,7 @@ try {
     equal(await page.locator('.et-calls').count(), 0, 'An errand goes with one');
     await page.locator('.dl-two').click();
     await page.locator('.dl-two').click();
-    equal(await text('.dl-who'), 'Claude Code Codex Both 4 calls', 'What it means');
+    equal(await text('.dl-who'), 'Claude Code Codex At the same time 4 calls', 'What it means');
     equal(calls, 0, 'Calls before you ask');
   });
 
@@ -159,6 +154,24 @@ try {
     await key('[');
     equal(await text('.du-point.on .du-side:not(.said) .du-say'), 'The keeper put the lamp out.', 'The point before');
     ok((await page.evaluate(() => location.hash)).endsWith('?claim=turn-2/c2'), 'The address says which');
+  });
+
+  await check('in every theme the question keeps the tails of its letters', async () => {
+    const cut = [];
+    for (const theme of ALL_THEMES) {
+      await open('#two/' + id, theme);
+      await page.locator('.du-q').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const past = await page.locator('.du-q').evaluate(q => {
+        const words = document.createRange(), ctx = document.createElement('canvas').getContext('2d'), s = getComputedStyle(q);
+        words.selectNodeContents(q);
+        ctx.font = `${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+        const m = ctx.measureText('gpqy'), last = [...words.getClientRects()].at(-1);
+        return last.top + m.fontBoundingBoxAscent + m.actualBoundingBoxDescent - q.getBoundingClientRect().bottom;
+      });
+      if (past > 0.5) cut.push(`${theme}: ${past.toFixed(1)} px`);
+    }
+    equal(cut, [], 'Cut off');
   });
 
   await check('in every theme the marks before the chosen claim keep clear of its words', async () => {

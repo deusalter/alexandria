@@ -8,6 +8,9 @@
 .writing-page .ed-hidden { height: 0; line-height: 0; font-size: 0; overflow: hidden; }
 .writing-page .ed-em { font-style: italic; } .writing-page .ed-strong { font-weight: 700; } .writing-page .ed-em .ed-em { font-style: normal; }
 .writing-page .ed-props { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.6; color: var(--ink-soft); }
+.writing-page .ed-fold { cursor: pointer; padding-block-end: .7em; } .writing-page .ed-says { font-family: var(--f-label); font-size: var(--t-1); color: var(--ink-soft); }
+.writing-page .ed-link { cursor: text; } .writing-page .ed-sub { color: var(--ink-soft); }
+.writing-page .ed-callout { border-inline-start: 2px solid color-mix(in srgb, var(--p-you) 60%, transparent); } .writing-page .ed-callout-head { font-weight: 600; }
 .writing-page .ed-sign { color: var(--ink-soft); opacity: .6; font-style: normal; font-weight: 400; }
 .writing-page .ed-under { padding-inline: 6px; } .writing-page .ed-under > .tp-names { margin: 0; padding-top: var(--line); } .writing-page .ed-under.kept { visibility: hidden; }
 .writing-page .ed-h { font-family: var(--f-display); font-size: 1.2em; line-height: calc(var(--line) * 1); padding-top: var(--line); }

@@ -24,6 +24,7 @@ kit.registerTheme({
   // Beside a folder of notes hangs what is in it (wall.js).
   decorate(main) {
     const { surface, arg } = kit.state.route || {}, page = main.querySelector('.nts');
+    if (page?.matches('.days')) import('./cuttings.js').then((m) => m.cuttings(page), (e) => console.error('cuttings', e));
     if (page && surface === 'human-memory' && /^f\//.test(arg || '')) import('./wall.js').then((m) => page.isConnected && m.wall(page, arg.slice(2).split('/').map(decodeURIComponent).join('/')), (e) => console.error('wall', e));
   },
   slots: {

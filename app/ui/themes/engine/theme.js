@@ -90,12 +90,14 @@ kit.registerTheme({
     furniture(container, ctx) {
       const P = ctx.page;
       if (!P || !P.col) return;
-      const s = kit.scale, box = r => r.getBoundingClientRect(), page = box(P.page), main = document.getElementById('main');
+      const s = kit.scale, box = r => r.getBoundingClientRect(), main = document.getElementById('main');
+      // The blank sheet of the Studio is its own leaf: the wheel lies whole under it, across the window.
+      const sheet = P.page.classList.contains('blank-sheet') && box(P.page), page = sheet ? box(main) : box(P.page);
       const edge = parseFloat(getComputedStyle(document.getElementById('head')).paddingLeft) || 0;
       // The leaf ends where the line under the bar does, when it would end near there anyway.
       const near = (x, to) => Math.abs(x - to) < 14 * s ? to : x;
-      const apL = Math.round(near(Math.max(12, box(P.left).left - page.left - 28 * s), edge));
-      const apR = Math.round(near(Math.min(page.width - 12, box(P.right).right - page.left + 28 * s), window.innerWidth - page.left - edge));
+      const apL = sheet ? Math.round(sheet.left - page.left) : Math.round(near(Math.max(12, box(P.left).left - page.left - 28 * s), edge));
+      const apR = sheet ? Math.round(sheet.right - page.left) : Math.round(near(Math.min(page.width - 12, box(P.right).right - page.left + 28 * s), window.innerWidth - page.left - edge));
       const W = page.right > window.innerWidth - 24 ? window.innerWidth - page.left : page.width;
       // It ends above the words at the foot.
       const foot = P.page.closest('.reading-host')?.querySelector('.read-foot'), low = Math.round(foot ? box(foot).top - box(main).top : main.clientHeight);
@@ -136,17 +138,19 @@ kit.registerTheme({
         const turn = p => { turning.style.transform = `rotate(${f(-(p || 0) * SPAN)}deg)`; };
         turn(ctx.progress); P.onProgress = turn;
         const x0 = apR, x1 = cx + scale - 1.5 * u, t = 1.1 * u, head = Math.min(14 * u, (x1 - x0) * .6);
-        svg.append(turning, el('path', { class: 'w-hand', d: `M${f(x0)} ${f(cy - t)}L${f(x1 - head)} ${f(cy - t)}L${f(x1 - head * 1.12)} ${f(cy - 3.6 * u)}L${f(x1)} ${cy}L${f(x1 - head * 1.12)} ${f(cy + 3.6 * u)}L${f(x1 - head)} ${f(cy + t)}L${f(x0)} ${f(cy + t)}Z` }));
+        svg.append(turning);
+        if (!sheet) svg.append(el('path', { class: 'w-hand', d: `M${f(x0)} ${f(cy - t)}L${f(x1 - head)} ${f(cy - t)}L${f(x1 - head * 1.12)} ${f(cy - 3.6 * u)}L${f(x1)} ${cy}L${f(x1 - head * 1.12)} ${f(cy + 3.6 * u)}L${f(x1 - head)} ${f(cy + t)}L${f(x0)} ${f(cy + t)}Z` }));
       }
 
-      svg.append(el('rect', { class: 'w-leaf', x: apL, y: 0, width: apR - apL, height: low }), el('path', { class: 'w-edge', d: `M${apL + .5} 0V${low - .5}H${apR - .5}V0` }));
+      if (!sheet) svg.append(el('rect', { class: 'w-leaf', x: apL, y: 0, width: apR - apL, height: low }), el('path', { class: 'w-edge', d: `M${apL + .5} 0V${low - .5}H${apR - .5}V0` }));
       wrap.append(svg);
       container.append(wrap);
     },
   },
 
-  // A folder of notes is a wheel (folder.js).
+  // Beside your days lie the pipes of an organ (pipes.js), and a folder of notes is a wheel (folder.js).
   decorate(main, ctx) {
+    const days = main.querySelector('.nts.days'); if (days) import('./pipes.js').then((m) => m.pipes(days), () => {});
     if (ctx.surface === 'human-memory' && /^f\//.test(kit.state.route?.arg || '')) import('./folder.js').then((m) => main.isConnected && m.folder(main), () => {});
   },
 });

@@ -22,7 +22,8 @@ async function look(srv, [width, height], more = '') {
     await page.goto(`${srv.baseUrl}/ui/graphs/pixelfield/index.html?embed=1&hosted=1${more}`);
     await page.waitForFunction(() => window.graph?.resting?.() && window.__pf.titles().length > 3);
     const [titles, shapes] = await page.evaluate(() => [window.__pf.titles(), window.__pf.shapes()]);
-    const far = ([x0, y0, x1, y1], [x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1));
+    // tall: how far further up the land is seen where it stands up
+    const far = ([x0, y0, x1, y1], [x, y, tall]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - tall - y1));
     // Its shape is not on the sheet: it stands where the sheet ends, on the way there.
     const beyond = titles.filter(({ of, stepped }) => !stepped && (([x, y]) => x < 0 || y < 0 || x > width || y > height)(shapes[of]));
     const inside = beyond.filter(({ box: [x0, y0, x1, y1] }) => Math.min(x0, y0, width - x1, height - y1) > 8).map(t => t.name);
