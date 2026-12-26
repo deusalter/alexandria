@@ -85,6 +85,34 @@ try {
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 
+  await runner.check('a sentence that leads here reads as on its own page, whatever it stands in', async () => {
+    const said = [
+      ['a task', '- [ ] Ask [[Ines Varga]] about the **bar** in 1851. Or not - perhaps.', 'Ask |Ines Varga| about the bar in 1851. Or not - perhaps.'],
+      ['a quotation', '> 2. *Then* [[Ines Varga|Ines]] left with [[People/Tomas|him]].', 'Then |Ines| left with him.'],
+      ['a table', '| Day | Pilot | Water |\n| --- | --- | --- |\n| 3 | [[Ines Varga\\|Ines]] | low |', '3 · |Ines| · low'],
+      ['bold', 'We waited. *We asked [[Ines Varga]].* She said no.', 'We asked |Ines Varga|. She said no.'],
+      ['a table of notes', 'See [[Harbour.canvas]] and [[Lists/Shelf.base#Cards]] of [[Ines Varga]].', 'See Harbour and Shelf, Cards of |Ines Varga|.'],
+      ['a heading', '## What [[Ines Varga]] said', 'What |Ines Varga| said'],
+      ['only named', '- ~~Ines Varga~~ is ==late==, `again`', '|Ines Varga| is late, again'],
+      ['a footnote', 'The boats^[see [[Ines Varga]]] left.', 'The boats^[see |Ines Varga|] left.'],
+    ];
+    put('Ines Varga.md', 'A pilot.\n');
+    for (const [name, text] of said) put(`${name}.md`, text + '\n');
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Ines%20Varga.md`);
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from, .mg-named').length > 4);
+    if (await page.locator('.mg-more').count()) await page.locator('.mg-more').first().click();
+    await page.waitForFunction(n => document.querySelectorAll('.mg-from, .mg-named').length === n, said.length);
+    const now = Object.fromEntries(await page.evaluate(() => [...document.querySelectorAll('.mg-from, .mg-at')].map(x => {
+      const say = x.querySelector('.mg-say').cloneNode(true);
+      say.querySelector('u')?.replaceWith('|' + say.querySelector('u').textContent + '|');
+      return [x.querySelector('.mg-by').textContent, say.textContent.trim()];
+    })));
+    const other = said.filter(([name, , read]) => now[name] !== read).map(([name, , read]) => `${name}: “${now[name]}”, not “${read}”`);
+    must(!other.length, other.join('; '));
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

@@ -4,7 +4,7 @@ import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { formulas } from '../formula.js';
 import { draftsOf } from './drafts.js';
-import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
+import { asRead, ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
 /** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
@@ -63,7 +63,7 @@ export function margin(P, n, scroll, body, written = () => null) {
         h(
           'span',
           { class: 'mg-say' },
-          l.start == null ? plainLinks(l.text) : quoted(l.text, l.start, l.end),
+          l.start == null ? asRead(l.text) : quoted(l.text, l.start, l.end),
         ),
       ),
     }));
@@ -373,9 +373,13 @@ export function sameName(body, P) {
 const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
-/** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
-const plainLinks = s => formulas(s).replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
+/** A sentence as the page it is from shows it, with the words in it that lead here, or could. */
+const quoted = (text, start, stop) => {
+  const parts = [text.slice(0, start), text.slice(start, stop), text.slice(stop)],
+    said = asRead(parts[0] + '\ue0f1' + parts[1] + '\ue0f2' + parts[2]).split(/[\ue0f1\ue0f2]/),
+    [before, words, after] = said.length === 3 ? said : parts.map(s => formulas(s)); // in a footnote, which is left out there, it stands as it is typed
+  return [before, h('u', null, (said.length === 3 && words.trim()) || formulas(plainLink(parts[1]))), after];
+};
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
   if (m) {
