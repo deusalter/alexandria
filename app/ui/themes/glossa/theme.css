@@ -200,7 +200,7 @@ html[data-theme=glossa] .chap {
   color: var(--ink-soft);
   letter-spacing: .2em;
 }
-html[data-theme=glossa] .text-title {
+html[data-theme=glossa] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-weight: 300;
   font-style: normal;
@@ -560,3 +560,24 @@ html[data-theme=glossa] .db:not(.is-first) .db-date span { display: block; }
 
 /* Pages of yours in Search are read, so they are in ink, as in the Studio; your face says whose they are. */
 html[data-theme=glossa] .fi-text.mk-you:not(.fi-beside) { color: var(--ink); }
+
+/* The days beside your pages are verses (verses.js). */
+.gl-verses { display: none; }
+html[data-theme=glossa] .gl-verses { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; pointer-events: none; }
+html[data-theme=glossa] .gl-verses canvas { position: absolute; top: 0; left: calc(-34 * var(--u)); }
+html[data-theme=glossa] .gl-verses > canvas:not(.gl-leaf) { clip-path: var(--gl-out); }
+html[data-theme=glossa] .gl-seen { position: absolute; inset: 0; }
+html[data-theme=glossa] .fe[data-verses] { gap: var(--gl-gap, 2px); }
+html[data-theme=glossa] .fe[data-verses] .fe-year { margin-bottom: calc(5 * var(--u) - var(--gl-gap, 2px) / 2); } /* a name stands nearer to its own stanza than to the one above it */
+html[data-theme=glossa] .fe[data-verses] i { opacity: 0; }
+html[data-theme=glossa] .fe[data-verses] + .fe-tip { margin-right: calc(34 * var(--u)); }
+@media (forced-colors: active) { html[data-theme=glossa] .gl-verses { display: none; } html[data-theme=glossa] .fe[data-verses] i { opacity: 1; } }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=glossa] { --title-face: .59; --title-most: calc(140 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=glossa] .book :is(.text-title, .book-title), html[data-theme=glossa] .writing-page .cm-content .ed-opening { line-height: 1; text-align: center; }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening { font-style: normal; font-weight: 300; }
+html[data-theme=glossa] .book .text-head { border-bottom: 0; padding-bottom: 0; margin-bottom: calc(var(--line) * 2.4); }
+html[data-theme=glossa] .writing-page .cm-content .ed-opening[data-label]::before { text-align: center; }
+html[data-theme=glossa] .book p.drop { --initial: 5; }
+html[data-theme=glossa] .book p.drop::first-letter { color: var(--accent); font-weight: 300; }
