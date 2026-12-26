@@ -34,7 +34,7 @@ async function eachMark(archiveDir, id, change) {
 
 const SHORT = 60; // a paragraph of so few signs may stand more than once, and its number be given to another
 /** What is read, in its order, and then the printed notes. */
-const parts = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b) })).filter((b) => b.id && b.words)));
+export const partsOf = (texts) => ['blocks', 'footnotes'].flatMap((part) => texts.flatMap((t) => (t[part] || []).map((b) => ({ textId: t.id, id: b.id, words: wordsOf(b), ...(b.kind === 'table' ? { table: true } : {}) })).filter((b) => b.id && b.words)));
 const put = (a, p) => ({ ...a, textId: p.textId, ...(a.target ? { target: p.target } : {}), ...(a.block ? { block: p.target } : {}), start: p.start, end: p.end, quote: p.quote });
 /** The place of a mark, to be kept beside another; its quote only where that is written otherwise. */
 const placeOf = (a, quote) => ({ textId: a.textId, target: a.target || a.block, start: a.start, end: a.end, ...(a.quote !== quote ? { quote: a.quote } : {}) });
@@ -50,7 +50,7 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
   await eachMark(archiveDir, id, (one) => {
     // Where a mark had gone before a step back is of the edition from before.
     const { to: gone, ...kept } = one, a = before && gone ? kept : one, same = a === one ? null : a;
-    book ||= wordsOfBook(parts(texts)); old ||= before && wordsOfBook(parts(before));
+    book ||= wordsOfBook(partsOf(texts)); old ||= before && wordsOfBook(partsOf(before));
     const { waits, was, to, ...mark } = a, at = a.target || a.block, stands = (id, start, quote) => !!book.wordsAt(id)?.startsWith(quote, start);
     const on = again && to && { ...to, quote: to.quote ?? a.quote }; // where it was before the step back
     if (on && stands(on.target, on.start, on.quote)) { told.moved++; return { ...put(mark, on), was: placeOf(a, on.quote) }; }
@@ -75,7 +75,7 @@ export async function placeMarks(archiveDir, id, texts, { again = false, moved =
 export async function marksBack(archiveDir, id) {
   const texts = await chaptersIn(path.join(archiveDir, 'books', id, 'text')); let n = 0, book = null;
   await eachMark(archiveDir, id, (a) => {
-    if (!a.was || a.was.target === (a.target || a.block)) return null; book ||= wordsOfBook(parts(texts)); n++; const { was, waits, ...mark } = a, back = put(mark, { ...was, quote: was.quote ?? a.quote });
+    if (!a.was || a.was.target === (a.target || a.block)) return null; book ||= wordsOfBook(partsOf(texts)); n++; const { was, waits, ...mark } = a, back = put(mark, { ...was, quote: was.quote ?? a.quote });
     return { ...back, ...(book.wordsAt(was.target)?.includes(back.quote) ? {} : { waits: 'back' }), to: placeOf(a, back.quote) };
   });
   return n;

@@ -1,5 +1,5 @@
-import { addGuide, guideFor } from '../guide.mjs';
-import { addStarter, listStarters } from '../starters.mjs';
+import { addGuide, guideFor, guideOpens } from '../guide.mjs';
+import { addStarter, firstPages, listStarters } from '../starters.mjs';
 
 export const routes = [
   {
@@ -7,6 +7,13 @@ export const routes = [
     path: '/api/starters',
     async handler(_req, res, { archiveDir, sendJson }) {
       sendJson(res, 200, { books: await listStarters(archiveDir), guide: await guideFor(archiveDir) });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/starters/first-pages',
+    async handler(_req, res, { sendJson }) {
+      sendJson(res, 200, { ...(await firstPages()), guide: await guideOpens() });
     },
   },
   {

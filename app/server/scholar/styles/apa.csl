@@ -140,6 +140,27 @@
     </choose>
   </macro>
 
+  <macro name="report-number">
+    <choose>
+      <if type="report">
+        <group delimiter=" ">
+          <text variable="genre" text-case="capitalize-first"/>
+          <group delimiter=" ">
+            <text term="issue" form="short" text-case="capitalize-first"/>
+            <choose>
+              <if variable="number">
+                <text variable="number"/>
+              </if>
+              <else>
+                <text variable="issue"/>
+              </else>
+            </choose>
+          </group>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
   <macro name="locator-cite">
     <group delimiter=" ">
       <label variable="locator" form="short"/>
@@ -197,7 +218,11 @@
             <group delimiter=". " suffix=".">
               <text macro="title-bib"/>
               <group delimiter=" ">
-                <text term="in" text-case="capitalize-first"/>
+                <choose>
+                  <if variable="container-title">
+                    <text term="in" text-case="capitalize-first"/>
+                  </if>
+                </choose>
                 <names variable="editor">
                   <name and="symbol" initialize-with=". " delimiter=", "/>
                   <label form="short" text-case="capitalize-first" prefix=" (" suffix="),"/>
@@ -205,6 +230,10 @@
                 <text variable="container-title" font-style="italic"/>
                 <group prefix="(" suffix=")" delimiter=", ">
                   <text macro="edition-bib"/>
+                  <group delimiter=" ">
+                    <text term="volume" form="short" text-case="capitalize-first"/>
+                    <text variable="volume"/>
+                  </group>
                   <group delimiter=" ">
                     <label variable="page" form="short"/>
                     <text variable="page"/>
@@ -224,15 +253,34 @@
             <group delimiter=". " suffix=".">
               <group delimiter=" ">
                 <text macro="title-bib"/>
-                <group prefix="(" suffix=")" delimiter=", ">
-                  <text macro="edition-bib"/>
+                <group prefix="(" suffix=")" delimiter="; ">
                   <names variable="translator">
                     <name and="symbol" initialize-with=". " delimiter=", "/>
                     <label form="short" text-case="capitalize-first" prefix=", "/>
                   </names>
+                  <group delimiter=", ">
+                    <text macro="edition-bib"/>
+                    <group delimiter=" ">
+                      <text term="volume" form="short" text-case="capitalize-first"/>
+                      <text variable="volume"/>
+                    </group>
+                    <text macro="report-number"/>
+                  </group>
                 </group>
+                <choose>
+                  <if type="thesis">
+                    <group prefix="[" suffix="]" delimiter=", ">
+                      <text variable="genre" text-case="capitalize-first"/>
+                      <text variable="publisher"/>
+                    </group>
+                  </if>
+                </choose>
               </group>
-              <text variable="publisher"/>
+              <choose>
+                <if type="thesis" match="none">
+                  <text variable="publisher"/>
+                </if>
+              </choose>
             </group>
           </else>
         </choose>
