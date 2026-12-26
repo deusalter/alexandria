@@ -44,7 +44,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     if (it.el.classList.contains('under')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
-    it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
+    if (r && it.rise) it.el.hidden = false; it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     all[it.kind === 'book' && it._shown && view?.spread && r.left < view.middle ? 'left' : side].push(it);
   }
   for (const side of ['left', 'right']) for (const it of all[side]) if (it.el.parentNode !== P[side]) move(P[side], it.el);
@@ -122,7 +122,7 @@ function drawTethers(P, body, col, view, z) {
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { number(it, it._ar, no, 'a-' + (it.agent || '')); continue; }
-    if (!away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+    if (!it.under && !away(it, 'left')) line(from.get(it).right - body.left + 6, high(it, 'left') + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
 

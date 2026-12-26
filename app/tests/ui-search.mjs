@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { authenticateContext, dressAll, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
-import { fold, marked, termsOf } from '../ui/js/match.js';
+import { fold, holds, marked, termsOf } from '../ui/js/match.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -29,6 +31,11 @@ try {
 
   await runner.check('a book, a person, a chapter, a place and a command are found by name', async () => {
     for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
+  });
+  await runner.check('how far you are in a book is asked when it is shown and opened, also when you came to its end after the list was made', async () => {
+    const id = book.work.id, be = (far) => page.evaluate(async ([w, t, far]) => { const { store } = await import('/ui/js/store.js'); store.set('last.' + w, far === null ? undefined : t); store.set('place.' + w, far === null ? undefined : { textId: t, block: null, at: 0, book: far, ...(far === 1 && { end: true }) }); }, [id, book.texts[0], far]);
+    const says = async () => { await type('fenwick'); await type('northern soundings'); return (await page.locator('.fi-go .primary').innerText()).split(',')[0]; };
+    const out = [await says()]; for (const x of [.4, .98, 1, .5, null]) { await be(x); out.push(await says()); } ok(out.join() === 'Read,Continue,Continue,Read again,Continue,Read', out.join());
   });
   await runner.check('accents, capitals and curly quotes do not matter, and what matched is marked as it stands', async () => {
     ok(/Café Émigré/.test((await type('CAFE emigre'))[0]), 'the title'); ok((await type("don't")).some((r) => r.includes('Don’t')), 'the quote'); ok(/naïve/.test((await type('naive'))[0]), 'the diaeresis');
@@ -94,7 +101,7 @@ try {
     await waitForCondition(() => page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.some((w) => w.title === 'Old Letters')), 'the page does not hear of the new book', 15000);
     const said = async (q) => { await type(q); return (await page.locator('.fi-list .fi-hit mark').allInnerTexts()).join(' '); };
     await waitForCondition(async () => /O’Brien/.test(await said("O'Brien")), 'it is not found when it is whole');
-    for (const [q, want] of [["O'Bri", /O’Brien/], ['O’Brie', /O’Brien/], ["read o'bri", /read O’Brien/], ['whale-sh', /whale-ship/], ['vertebra', /vertebræ/], ['"vertebrae of cae', /vertebræ of Cæsar/]]) ok(want.test(await said(q)), `${q}: ${(await rows()).join(' / ')}`);
+    for (const [q, want] of [["O'Bri", /O’Brien/], ['O’Brie', /O’Brien/], ["read o'bri", /read O’Brien/], ['whale-sh', /whale-ship/], ['whaleship', /whale-ship/], ['vertebra', /vertebræ/], ['"vertebrae of cae', /vertebræ of Cæsar/]]) ok(want.test(await said(q)), `${q}: ${(await rows()).join(' / ')}`);
     await type('caesar'); await waitForCondition(async () => (await rows()).some((r) => /^The Death of Cæsar Old Letters$/.test(r)), 'the chapter is not found by its name');
   });
   await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
@@ -195,6 +202,13 @@ try {
   });
   await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
+  });
+  await runner.check('a day with an hour in its file is found by the date it is called', async () => {
+    const file = path.join(srv.archiveDir, 'memory', 'yours', '2024-06-09.md');
+    await fs.writeFile(file, '---\nid: h-2024-06-09\nkind: journal\ntitle: 9 June 2024\ndate: 2024-06-09T10:30:00\n---\n\nRain on the slates.\n');
+    await waitForCondition(() => page.evaluate(async () => { const { A, refresh } = await import('/ui/js/archive.js'); await refresh(); return !!A.get('h-2024-06-09'); }));
+    const got = await found('9 june 2024'); await page.keyboard.press('Escape'); await fs.rm(file);
+    ok(got.length === 1 && got[0] === '9 Jun 2024', JSON.stringify(got));
   });
   await runner.check('what lies under it is out of reach, Tab stays inside, and Esc gives the focus back', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('soundings');
@@ -317,9 +331,19 @@ try {
     // The note whose name is in pieces is the one you type, and none is made beside it.
     await post('/api/notes/file', { path: `Coast/${pieces('Чайки')}.md`, content: 'Three of them.\n' }); await type('чайки'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Чайки')), 'the note is not found by its name');
     ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one of its name is offered'); await page.keyboard.press('Escape');
+    // So with an accent, in the name and in the heading that says it again.
+    await post('/api/notes/file', { path: `Coast/${pieces('Café Noël')}.md`, content: `---\ntitle: Café Noël\n---\n\n# ${pieces('Café Noël')}\n\nOpen until nine.\n` }); await page.keyboard.press('Control+k');
+    await type('Café Noël'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Café Noël')) && /Open until nine/.test(await page.locator('.fi-see').innerText()), 'the note with an accent is not shown');
+    ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one with its accent is offered'); ok((await page.locator('.fi-see').innerText()).normalize('NFC').split('Café Noël').length === 2, 'its name is said twice'); await page.keyboard.press('Escape');
     // Find in Notes, with the same words kept whole beside those in pieces.
+    await post('/api/memory', { title: 'A shelf', body: 'كِتَاب قديم على الرف.' });
+    await post('/api/memory', { title: 'The pier', body: 'A well-known pier (and lanterns) — [seen] 2024-05.' }); await post('/api/notes/file', { path: 'Coast/The pier.md', content: 'The well-known pier (and lanterns) — [seen] 2024-05.\n' });
     await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
+    await page.fill('.nc-find', 'كتاب'); await waitForCondition(async () => await page.locator('.nc-hit').count() === 1 && await page.locator('.nc-hit mark').textContent() === 'كِتَاب', 'a word is not found through its vowel signs');
+    // Whatever else is typed is looked for as it is, also where something of yours has such signs.
+    for (const c of '-–—.,:;!?\'"()[]{}<>|/\\^$*+=&%#@~`_') ok(holds(fold(`كِتَاب a${c}b`), termsOf(`a${c}b`)), `“a${c}b” is not found beside vowel signs`);
+    for (const [typed, found] of [['well-known', 'well-known'], ['2024-05', '2024-05'], ['(and lan', 'and lanterns'], [') — [seen]', 'seen']]) { await page.fill('.nc-find', ''); await page.fill('.nc-find', typed); await waitForCondition(async () => await page.locator('.nc-hit').count() === 2 && [...new Set(await page.locator('.nc-hit mark').allTextContents())].join(' ') === found, `“${typed}” is not found in the note and the entry`); }
     for (const typed of ['чайка', pieces('чайка')]) {
       await page.fill('.nc-find', ''); await page.waitForSelector('.nc-hit', { state: 'detached' }); await page.fill('.nc-find', typed); let got = [];
       const want = ['Вторая', 'Новая', 'Первая', 'Старая'], found = () => page.locator('.nc-hit').evaluateAll((all) => all.map((r) => [r.innerText.normalize('NFC'), [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')]));

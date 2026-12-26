@@ -47,7 +47,7 @@ export function makePeople(o) {
   let turn = Promise.resolve(); const tell = (says, what, fresh) => { turn = turn.then(() => keep(says(data.said), what, false, fresh)); };
   async function keep(said, what, undoing, fresh) {
     const was = data.said, mine = ++asked; let r; try { r = await o.api('PUT', url, { rev: data.rev, said }); } catch (e) { o.say(e.status === 409 ? 'This was changed somewhere else.' : 'It could not be kept.'); making = null; load(); return; }
-    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
+    data = { ...data, rev: r.rev, said: r.said }; if (!undoing) { before.push({ was, rev: r.rev }); if (what) o.say(what, { word: 'Undo', fn: () => back() }); else o.hush(); /* an Undo that still stood there was for the change before */ } else { const last = before.findLast((s) => !s.back); if (last) last.rev = r.rev; } count(mine, fresh);
   }
   let making = null;   // a thread you have just named: it stays open while its line is looked for
   async function count(mine, fresh) {
@@ -61,7 +61,7 @@ export function makePeople(o) {
   function entire(r) {
     const u = geo.u, e = r.label, may = r.x[0] - 14 * u - geo.edge, big = parseFloat(getComputedStyle(e).fontSize), wide = e.scrollWidth + 2, size = (px) => { e.style.fontSize = px + 'px'; }; e.style.maxWidth = may + 'px';
     if (wide <= may) return; if (big * may / wide >= 26 * u || !/[\s-]/.test(r.l.name)) { size(Math.max(geo.name, big * may / wide)); if (e.scrollWidth <= may + 1) return; }
-    const lines = document.createRange(); lines.selectNodeContents(e); e.classList.add('two'); for (let px = 26 * u; ; px -= u) { size(Math.max(geo.name, px)); if (px <= geo.name) { e.style.overflowWrap = 'anywhere'; return; } if ((e.scrollWidth <= may + 1 && lines.getClientRects().length < 3)) return; }
+    const lines = document.createRange(); lines.selectNodeContents(e); e.classList.add('two'); for (let px = 26 * u; ; px -= u) { size(Math.max(geo.name, px)); if (px <= geo.name) { e.style.overflowWrap = 'anywhere'; if (lines.getClientRects().length > 2) e.style.maxHeight = 50 * u + 'px'; return; } if ((e.scrollWidth <= may + 1 && lines.getClientRects().length < 3)) return; }
   }
 
   // ---- where everything goes ----
@@ -130,7 +130,7 @@ export function makePeople(o) {
   function settle() {
     const u = geo.u, lines = rows.filter((r) => !r.run), opened = lines.find((r) => r.l.name === on); if (opened && (stop === null || !(stop in opened.stops))) stop = first(opened); const runs = opened ? 0 : rows.filter((r) => r.run).reduce((n, r) => n + (r.high * 24 + 6) * u, 0), gaps = 16 * u * Math.max(0, new Set(lines.map((r) => r.kind)).size - 1), room = geo.H - (TOP + FOOT) * u - runs - gaps, pitch = Math.max(PITCH * u, Math.min((lines.length < 9 ? 62 : 40) * u, opened ? (room - roomOf(opened)) / Math.max(1, lines.length - 1) : room / Math.max(1, lines.length))); const air = opened ? Math.max(0, Math.min(20 * u, room - 12 * u - roomOf(opened) - pitch * (lines.length - 1))) : 0; let y = TOP * u, last = null; list.classList.toggle('one', !!opened);   // air: what is open stands clear of the next line where the page has room
     for (const r of rows) { const kind = r.kind || r.run; if (last && kind !== last) y += 16 * u; last = kind; if (r === opened) y += 12 * u; r.y = y; r.el.style.transform = `translateY(${y.toFixed(1)}px)`; if (r.run) { r.el.toggleAttribute('inert', !!opened); if (!opened) y += (r.high * 24 + 6) * u; continue; } r.el.classList.toggle('on', r === opened); r.el.classList.toggle('noted', !!noteOf(r.l)); r.label.style.right = geo.W - r.x[0] + (r === opened ? 14 : 10) * u + 'px'; r.el.setAttribute('aria-selected', String(r === opened)); y += r === opened ? roomOf(r) + air : pitch; }
-    for (const r of lines) { Object.assign(r.label.style, { fontSize: '', overflowWrap: '', maxWidth: r.x[0] - 10 * u - geo.edge * .5 + 'px' }); r.label.classList.remove('two'); if (r === opened) entire(r); }
+    for (const r of lines) { Object.assign(r.label.style, { fontSize: '', overflowWrap: '', maxHeight: '', maxWidth: r.x[0] - 10 * u - geo.edge * .5 + 'px' }); r.label.classList.remove('two'); if (r === opened) entire(r); }
     if (opened) { list.setAttribute('aria-activedescendant', opened.el.id); detail(opened); } else { list.removeAttribute('aria-activedescendant'); more.hidden = true; tie.replaceChildren(); }
   }
 
