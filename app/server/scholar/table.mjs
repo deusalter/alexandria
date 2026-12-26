@@ -25,6 +25,7 @@ import { getWorkTexts } from '../archive.mjs';
 import { chapterOf } from '../../ui/desk/chapter-place.js';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
+import { given } from '../../ui/desk/withheld.js';
 import {
   AGENT_DISPLAY_NAME,
   assertAgentAllowedOnArchive,
@@ -1052,7 +1053,8 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
 
   const table = await getReadingTable(archiveDir, projectId);
   const rowsByKey = new Map(table.rows.map((r) => [r.rowKey, r]));
-  const colsById = new Map(table.columns.map((c) => [c.questionId, c]));
+  // Your questions and claims as they are given: a note to yourself in one of them stays with you.
+  const colsById = new Map(table.columns.map((c) => [c.questionId, { ...c, title: given(c.title), claims: c.claims.map((x) => ({ ...x, title: given(x.title) })) }]));
   const allSources = await listSources(archiveDir);
   const sourcesById = new Map(allSources.map((s) => [s.id, s]));
   const sourcesByWorkId = new Map();
