@@ -100,6 +100,25 @@ try {
     const page = Array.from({ length: 30 }, (_, i) => `Somebody else wrote the sentence with the number ${i + 1} in it a long time ago.`).join(' '); put('memory/notes/Sail.md', `${was} ${page}`); await last(await start('2027-03-10T13:00:00Z', '#library'), 'Sail.md', was, `${was} ${page}`);
     p = await start('2027-03-10T21:20:00Z', '#morning'); await stands(p); assert.equal(await p.locator('.mn-today').count(), 0, 'words that came in at once are shown as written by you: ' + JSON.stringify(state()['notes.today'])); await close(p);
   });
+  await runner.check('what you wrote in a note yesterday, after its copy, is not of today; what you wrote today is, before its copy too', async () => {
+    const first = 'The harbour is shallow at low water.', before = 'The pilot told me that his father had brought the first of the big boats in by the smell of the weed alone, on a night when the lamp was out and nobody on the quay would say why. He did not say whether he believed it, and I did not ask him, because he had stopped rowing and was looking at the lamp.';
+    const now = 'This morning the boat lay on its side in the mud with a rope across the bow that none of us had tied. The pilot walked round it twice, and then he went home without a word and shut the door. In the afternoon somebody had taken the rope away, and nobody on the quay had seen it.';
+    const copy = (day, time) => captureArchiveSnapshot(dir, { auto: true, day, now: Date.parse(`${day}T${time}:00Z`) });
+    const save = async (day, time, path, was, text) => { put('memory/notes/' + path, text); const p = await start(`${day}T${time}:00Z`, '#library'); await p.evaluate(async ([path, was, text]) => { (await import('/ui/js/mind/folders.js')).wroteIn({ path }, was, text); await (await import('/ui/js/store.js')).store.settled(); }, [path, was, text]); await kept((s) => s['last.note']?.path === path && s['last.note'].at === text.length, 'not kept'); await close(p); };
+    const evening = async (day, time) => { const p = await start(`${day}T${time}:00Z`, '#morning'); await stands(p); const got = await read(p); await close(p); return got.pars; };
+    const yesterday = `${first}\n\n${before}`;
+    put('memory/notes/Harbour.md', first); put('memory/notes/Quay.md', first); await copy('2027-03-12', '09:00'); for (const path of ['Harbour.md', 'Quay.md']) await save('2027-03-12', '15:00', path, first, yesterday);
+    // One is written in before the copy of today is made, the other after it.
+    await save('2027-03-13', '08:59', 'Quay.md', yesterday, `${yesterday}\n\n${now}`); await copy('2027-03-13', '09:00'); assert.deepEqual(await evening('2027-03-13', '21:00'), [now], 'written before the copy of today');
+    await save('2027-03-13', '10:00', 'Harbour.md', yesterday, `${yesterday} So be it.`); assert.deepEqual(await evening('2027-03-13', '21:10'), [], 'three words are no evening');
+    await save('2027-03-13', '11:00', 'Harbour.md', `${yesterday} So be it.`, `${yesterday} So be it.\n\n${now}`); assert.deepEqual((await evening('2027-03-13', '21:20')).at(-1), now); assert.ok(!(await evening('2027-03-13', '21:20')).join(' ').includes('The pilot told me'), 'what you wrote yesterday is shown as of today');
+    // A new note that has a template in it: the template is not yours of today, and there is no copy.
+    const form = 'What did the weather do today? Write down whatever the weather did.'; await save('2027-03-13', '12:00', 'Weather.md', form, `${form}\n\n${now}`); assert.deepEqual(await evening('2027-03-13', '21:30'), [now]);
+    // No sentence stood there, only a heading: what you wrote before the copy of today is of today too.
+    put('memory/notes/Weir.md', '# Weir\n'); await copy('2027-03-14', '09:00'); await save('2027-03-15', '08:59', 'Weir.md', '# Weir\n', `# Weir\n\n${now}`); await copy('2027-03-15', '09:00'); await save('2027-03-15', '10:00', 'Weir.md', `# Weir\n\n${now}`, `# Weir\n\n${now}\n\n${before}`);
+    assert.deepEqual(await evening('2027-03-15', '21:00'), [now, before], 'a note with only a heading');
+    assert.ok(!JSON.stringify(state()['notes.today']).includes('pilot'), 'words of a note are kept among the settings');
+  });
   await runner.check('of one sentence without an end there stands as much as there is room for', async () => {
     const said = Array.from({ length: 80 }, (_, i) => `and in the ${i + 2}. hour of it the wind`).join(' '); put('memory/yours/2027-03-11-wind.md', `---\nid: h-2027-03-11\ndate: 2027-03-11\ntitle: The wind\n---\n${said}\n`);
     let p = await start('2027-03-11T18:00:00Z', '#library'); await p.evaluate(async (x) => (await import('/ui/js/store.js')).store.set('last.note', x), { day: 'h-2027-03-11', date: '2027-03-11', at: said.length }); await kept((s) => s['last.note']?.day === 'h-2027-03-11', 'not kept'); await close(p);
