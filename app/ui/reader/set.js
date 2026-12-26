@@ -246,7 +246,7 @@ function lead(el) {
 // stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
   let first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
-  if (first.childElementCount > 5 && first.matches('.stanza')) first.classList.add('long');   // else the name would stand alone on its page
+  if (first.matches('.stanza') && first.querySelectorAll('.line').length > 5) first.classList.add('long');   // else the name would stand alone on its page
   // What stands over it, a motto or a few verses, is not where it begins.
   const at = blocks.indexOf(first), i = blocks.findIndex((el, i) => i >= at && el.matches('p.blk:not(.speech)') && el._text.length > 220), above = i < 0 ? [] : blocks.slice(at, i);
   if (above.length && above.length < 9 && above.some((el) => el.matches('.stanza, .blk-quote')) && above.every((el) => el.matches('.stanza, .blk-quote, .attribution, .break') || (el._text?.length || 0) < 90)) first = blocks[i];
