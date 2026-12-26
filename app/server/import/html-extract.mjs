@@ -1054,6 +1054,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     resolveImage = null,
     pageAnchors = null,
     skipCaptionNodes = false,
+    calls = null,
   } = opts;
 
   const segments = [];
@@ -1196,6 +1197,18 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       // Skip "Full Size" image zoom links
       if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
 
+      // In a table or in another note the sign of a note stays among the words, apart from them: "2,840 [162]", not "2,840162".
+      if (calls && (hasAnyContent || !stripBacklinks)) {
+        const to = resolveHrefTarget(sourcePath, href), mark = inner.replace(/^[[(]\s*(.*?)\s*[\])]$/, '$1');
+        const raised = state.inSup || countElements(n, (el) => tagName(el) === 'sup') > 0;
+        if (to && MARK_RE.test(inner) && (isNoteRef || raised || NOTE_NAME_RE.test(to.frag)) && !/(?:anchor|ref)[-_:]?\w*$/i.test(to.frag)) {
+          calls.push({ frag: to.frag, targetPath: to.targetPath, isNoteRef: true, mark, inWords: true });
+          segments.push({ text: /^[\p{L}\p{N}]/u.test(inner) ? ` [${mark}]` : inner, em: false, strong: false, sc: false, dropcap: false, indent: state.indent });
+          hasAnyContent = true;
+          return;
+        }
+      }
+
       if (href && fnHrefs) {
         const resolved = resolveHrefTarget(sourcePath, href);
         if (resolved) {
@@ -1304,13 +1317,14 @@ export function looksLikeVerseParagraph(pNode, cssHints = null) {
 
 // ---------- Footnote Extractor (multi-paragraph, lists, tables, pre, bare text) ----------
 
-export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '' } = {}) {
+export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [], called = '', marks = [] } = {}) {
   const idSet = collectAnchorIds(fnNode);
   if (called) for (const id of trailingIds(fnNode)) idSet.delete(id);   // the name of what comes after it
   for (const eid of extraIds) if (eid) idSet.add(eid);
   const ids = [...idSet];
   const primaryId = getAttr(fnNode, 'id').trim() || ids[0] || '';
   const rawParas = []; // { text, em, strong, sc }
+  const calls = [];   // the notes this one calls itself
 
   const pushInlineRun = (nodes, preserveBreaks = false) => {
     if (!nodes.length) return;
@@ -1320,6 +1334,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       isPreformatted: preserveBreaks,
       cssHints,
       sourcePath,
+      calls,
     });
     if (r.text) rawParas.push(r);
   };
@@ -1355,6 +1370,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
       } else if (t === 'table') {
         const tbl = extractTableBlock(ch, { stripBacklinks: true, cssHints, sourcePath });
         if (tbl.block && tbl.block.text) {
+          calls.push(...tbl.block.fnHrefs);
           rawParas.push({ text: tbl.block.text, em: [], strong: [], sc: [], ruby: [] });
         } else if (tbl.unwrap) {
           walkFnBlocks(ch);
@@ -1401,6 +1417,11 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
   const first = rawParas[0];
   const calledBy = called ? markAtStart(fnNode, first.text, called) : null;
   let m = first.text.match(/^(\*+|†|‡|§|\[\d+\]|\[\*+\]|\(\d+\)|Footnote\s+\d+:?|\d+[.)])\s+([\s\S]+)$/i);
+  // "§ 7 confines it" and "25. Hen. VIII." begin with their own words where the note is called by another sign.
+  if (m && marks.length && /^(?:§|\d+[.)])$/.test(m[1]) && !marks.includes(m[1].replace(/[.)]$/, ''))) m = null;
+  const byItself = !m && marks.find((x) => x === firstPiece(fnNode).replace(/^[[(]\s*|\s*[\])]$/g, ''));   // "1", in a link or a label of its own, and then the words
+  const said = byItself && markAtStart(fnNode, first.text, byItself);
+  if (said && first.text.length > said.length) m = [first.text, byItself, first.text.slice(said.length)];
   if (fnNode.noteMark) {   // it stood as a term before it
     mark = fnNode.noteMark;
   } else if (calledBy) {
@@ -1467,6 +1488,7 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
     sourcePath,
     mark,
     paragraphs: cleaned.map((p) => p.text),
+    ...(calls.length ? { calls } : {}),
     ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
     ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
     ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
@@ -1478,7 +1500,8 @@ export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null,
 
 function extractTableBlock(tableNode, opts) {
   const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
-  const rowNodes = [];
+  const rowNodes = [], calls = [];
+  opts = { ...opts, calls };
   let caption = '';
 
   function collectRows(n) {
@@ -1549,6 +1572,7 @@ function extractTableBlock(tableNode, opts) {
       headers,
       rows,
       text,
+      fnHrefs: calls,
     },
   };
 }
@@ -1870,7 +1894,8 @@ export function extractHtmlDocument(html, {
   let domCounter = 0;
 
   function registerFootnote(node, extraIds = [], called = '') {
-    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds, called });
+    const marks = [...collectAnchorIds(node), ...extraIds].flatMap((id) => (noteCalls.get(`${sourcePath.toLowerCase()}#${id}`) || []).map((c) => c.mark));
+    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds, called, marks });
     if (entry) {
       const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
       chargeBudget(entry.paragraphs.length, fnChars);
@@ -1948,7 +1973,13 @@ export function extractHtmlDocument(html, {
 
       if (isFootnotesWrapperNode(ch)) {
         footnoteNodeSet.add(ch);
-        const kids = (ch.children || []).filter(isElement);
+        // What only holds several notes together is no note: each of those in it is one.
+        const holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 0;
+        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => (holds(kid) ? apart(kid) : [kid])); };
+        const kids = [];
+        for (const kid of apart(ch)) {   // the second paragraph of a note may say that it goes on
+          if (kids.length && getClasses(kid).includes('cont')) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
+        }
         let wrapperPending = [...pendingAnchorIds];
         pendingAnchorIds = [];
         for (const kid of kids) {
