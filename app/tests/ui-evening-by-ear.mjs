@@ -116,13 +116,15 @@ await check('a sentence marked, remarked on and asked about, and a word looked u
 });
 
 await check('a page written with a quotation, and an agent’s edit heard, taken, stepped back and left', async () => {
-  await press('Alt+3', /Studio/, /Title, textbox/);
+  await press('Alt+3', /Studio/, /Text, textbox/);
+  await press('ArrowUp', /Title, textbox/);
   await type('On forgetting');
+  await press('Tab', /Text, textbox/);
   await press('Tab', /Kind, radiogroup › Novel, radio/);
   await press('ArrowRight', /Essay, radio, chosen/);
-  await tabTo(/Begin, button/, 4);
-  await press('Enter', /The manuscript, textbox/, /Its name/);
-  await rest();
+  await tabTo(/Title, textbox/, 2, 'Shift+Tab');
+  if ((await press('Enter', /The manuscript, textbox/, /The manuscript, textbox/)).concat(await said()).some((l) => /Its name/.test(l))) wrong.push('the name was said, and the caret is in the text');
+  await press('Control+Home', /Its name/);
   await type('Forgetting');
   await press('Enter');
   await type('Writing is said to weaken memory. ');
@@ -148,8 +150,9 @@ await check('a page written with a quotation, and an agent’s edit heard, taken
 });
 
 await check('a note that links to the page, a search, another theme, and the draft as Word', async () => {
-  await press('Alt+4', /Notes/);
+  await press('Alt+4', /Today, textbox/); // you can write in today at once
   await rest();
+  await press('Escape'); // out of it, and the letters are keys again
   if ((await press('n', /Name of the note, textbox/)).includes('¶ Notes')) wrong.push('the place you are in was said again');
   await type('Forgetting and writing');
   await press('Enter', /Your words, textbox/);

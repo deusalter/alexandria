@@ -21,7 +21,7 @@ async function read(archiveDir, id) {
   return { list: [], broken: true };
 }
 const exists = async (archiveDir, id) => { assertManuscriptId(id); try { await fs.access(manuscriptMetaPath(archiveDir, id)); } catch { throw fail(404, `Manuscript "${id}" not found.`); } };
-export async function listSuggestions(archiveDir, id) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => s.state === 'open'); }
+export async function listSuggestions(archiveDir, id, { all = false } = {}) { await exists(archiveDir, id); return (await read(archiveDir, id)).list.filter((s) => all || s.state === 'open'); }
 function change(archiveDir, id, fn) {
   return withManuscriptLock(archiveDir, id, async () => {
     const { list, broken } = await read(archiveDir, id), out = fn(list);
@@ -29,18 +29,25 @@ function change(archiveDir, id, fn) {
     await atomicWriteJson(filePath(archiveDir, id), list); return out;
   });
 }
+const nextNo = (list) => 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), idOf = (n) => 's-' + String(n).padStart(4, '0');
+/** Changes that wait beside your words, from work you asked for (`from`). -> their ids */
+export async function addSuggestions(archiveDir, id, items) {
+  await exists(archiveDir, id); const date = new Date().toISOString(); return change(archiveDir, id, (list) => items.map((s) => { const it = { id: idOf(nextNo(list)), date, kind: '', ...s, state: 'open' }; list.push(it); return it.id; }));
+}
 // states: { "<id>": "taken" | "left" | "open" }
 export async function settleSuggestions(archiveDir, id, states) {
   await exists(archiveDir, id); if (!states || typeof states !== 'object' || Array.isArray(states) || !Object.values(states).every((s) => STATES.has(s))) throw fail(400, 'states must say "taken", "left" or "open" for each suggestion.');
   return change(archiveDir, id, (list) => { const now = new Date().toISOString(); let settled = 0; for (const s of list) if (Object.hasOwn(states, s.id)) { s.state = states[s.id]; if (s.state === 'open') delete s.settled; else s.settled = now; settled++; } return { settled }; });
 }
+/** What stands beside these now, when words near them have changed: Map(id -> { before, after, at }). */
+export async function placeSuggestions(archiveDir, id, by) { if (by.size) await change(archiveDir, id, (list) => { for (const s of list) if (by.has(s.id)) Object.assign(s, by.get(s.id)); }); }
 
 // ---- what is sent ----
 const plain = (t) => t.replace(/\r\n?/g, '\n');
 // Whose words are not the writer's own, or are signs with a meaning: no change may touch these.
 // Words in quotation marks, whichever, right before their source; a stop may stand between the two.
 const QUOTED = /(?:“[^”\n]*”|„[^“”\n]*[“”]|«[^»\n]*»|»[^«\n]*«|"[^"\n]*")[*_]{0,3}[.,;:!?…]{0,3}(?=\s*(?:\[[^[\]\n]*@|<!--\s*ax-quote))/g;
-function guarded(text) {
+export function guarded(text) {
   const out = []; const add = (re, from = () => 0) => { for (const m of text.matchAll(re)) out.push([m.index + from(m), m.index + m[0].length]); };
   out.push(...hiddenIn(text));   // a picture stays; its caption is words
   add(HELD); add(/^[ \t]*>.*$/gm); add(/\[\^[^\]\s]+\]|\[[^[\]\n]*@[^[\]\n]*\]/g); add(QUOTED); add(/[\uE000-\uE0FF]/g); return out;
@@ -73,8 +80,8 @@ export function objectsIn(take) {
     }
   };
 }
-const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
-const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
+export const flat = (s) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-').replace(/\u00A0/g, ' ');   // sign for sign, so that places stay
+export const curled = (s) => s.replace(/(^|[\s([{—–“‘])"/g, '$1“').replace(/"/g, '”').replace(/(^|[\s([{—–“])'/g, '$1‘').replace(/'/g, '’');
 const tidy = (s, most) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, most) : '');
 // One proposal as it will be kept, or null: its words have to stand in the text once, exactly, and the change must keep to them.
 export function proposal(raw, text, from, to) {
@@ -95,6 +102,8 @@ export function proposal(raw, text, from, to) {
 }
 
 // ---- asking ----
+/** What an agent wrote instead of what it was asked for is no answer, and never taken for "there is nothing". */
+export const notReadable = (agent, partly = false) => `${AGENT_DISPLAY_NAME[agent] || agent} gave no answer that can be read${partly ? ' for some of it' : ''}. Try again.`;
 const running = new Map();
 // where: null for the whole draft, or [{ n, part?: { words, before, after, at } }]. tell(event, data) hears of each thing as it comes.
 export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, where = null }, { signal, tell, open, runner = null }) {
@@ -112,24 +121,24 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     if (!jobs.length) throw fail(400, 'There are no words here yet.');
     const items = jobs.map((j) => { const send = (a, b) => closed(j.open.slice(a, b)).trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: j.c.title || manuscript.title, text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.open.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.open.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.open.length : end); } j.item = item; return item; });
     const seen = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), todo = jobs.filter((j) => !held.has(j.item.ref)); if (!todo.length) throw fail(403, seen.excluded[0]?.reason || 'This is marked never to be sent to agents.');
-    open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
+    open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, unread = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
       const { s, gone } = await change(archiveDir, id, (list) => {
         const gone = list.filter((o) => { if (o.state !== 'open' || o.chapter !== j.c.n) return false; const i = locate(j.text, o); return i >= 0 && i < b && i + o.words.length > a; }); for (const o of gone) { o.state = 'replaced'; o.settled = at; }
-        const n = 1 + list.reduce((m, o) => Math.max(m, Number(/^s-(\d+)$/.exec(o.id)?.[1]) || 0), 0), s = { id: 's-' + String(n).padStart(4, '0'), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
+        const s = { id: idOf(nextNo(list)), agent, date: at, asked: ask, chapter: j.c.n, kind: p.kind, before: p.before, words: p.words, after: p.after, instead: p.instead, why: p.why, at: p.at, state: 'open' }; list.push(s); return { s, gone: gone.map((o) => o.id) };
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {
-      const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null;
+      const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null, said = false;
       const sent = await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [{ ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
-      const take = objectsIn((o) => { for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x.none) continue; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
-      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
+      const take = objectsIn((o) => { if (Array.isArray(o.suggestions)) said = true; for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x?.none) { said = true; continue; } if (typeof x?.words !== 'string') continue; said = true; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
+      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong; if (!said) unread++;       // that nothing should change is said, never silence
     };
     try {
       await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) { if (stop.signal.aborted && !signal?.aborted) return; failed ||= e; stop.abort(); } } }));
     } finally { signal?.removeEventListener('abort', off); }
-    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); return { added, dropped };
+    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); if (unread) throw Object.assign(new Error(notReadable(agent, done > unread)), { added }); return { added, dropped };
   } finally { running.delete(key); }
 }

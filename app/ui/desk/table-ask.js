@@ -41,7 +41,7 @@ export function makeAsking(o) {
   }
   async function start(r, q) {
     if (running() || on || !o.rows().some((x) => x.readable)) return; on = true; o.table()?.querySelector('.rt-whole')?.remove(); all = false; chosen = new Set(); if (r || q) press(r, q); paint();
-    try { const x = await o.api('GET', '/api/agents'), list = Array.isArray(x) ? x : x.agents; agents = o.agents.filter((id) => list.find((a) => a.id === id)?.installed); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(last) ? last : agents[0] || null; look(); if (!agent) { trouble = 'No agent is installed on this computer.'; show(); }
+    try { const x = await o.api('GET', '/api/agents'), list = Array.isArray(x) ? x : x.agents; agents = o.agents.filter((id) => list.find((a) => a.id === id)?.installed); } catch { agents = []; } if (dead) return; const last = o.store.get('lastAgent', null); agent = agents.includes(last) ? last : agents[0] || null; look(); if (!agent) { trouble = 'No agent is installed on this computer.'; show(); import('../js/no-agent.js').then((m) => { if (text.textContent === m.NO_AGENT) text.append(' ', m.getOne()); }); }
   }
   function stop() { if (!on) return false; on = false; clearTimeout(timer); turn++; chosen.clear(); paint(); o.closed(); return true; }
 

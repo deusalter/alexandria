@@ -6,8 +6,8 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { loadProposed, nameOf, proposed, takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
-import { keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
-import { toast } from '../pieces.js';
+import { endOf, keepSettled, leaf, readFor, settleLeaf, thread, threads } from '../mind/join.js';
+import { announce, nothing, toast } from '../pieces.js';
 import { replace } from '../router.js';
 import { besideABook, chapterOfNote, placeOf } from '../../desk/proposed-place.js';
 
@@ -43,7 +43,7 @@ export function mount(main, r) {
     for (const p of items) if (waits(p)) seen.add(key(p)); // decided in another window, it stays too, and says so
     items = all.filter(p => waits(p) || shown(p) || (withLeft && isLeft(p)));
     chosen = items.find(p => (chosen ? key(p) === key(chosen) : p.id === r.arg)) || items[0] || null;
-    if (!items.length && !all.some(isLeft)) return page.replaceChildren(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'Proposed notes'), h('a', { class: 'mbt main big', href: '#discovery' }, 'Discoveries')));
+    if (!items.length && !all.some(isLeft)) return page.replaceChildren(nothing('Proposed notes', h('a', { class: 'primary', href: '#discovery' }, 'Discoveries')));
     const first = !spread.isConnected;
     if (first) {
       page.replaceChildren(spread, foot);
@@ -72,6 +72,7 @@ export function mount(main, r) {
     deciding = true;
     try {
       put(p, (await api('PATCH', '/api/proposals/' + encodeURIComponent(p.id), { status, was: { status: p.status, note: p.note } })).proposal);
+      announce({ accepted: 'Taken', dismissed: 'Left' }[status]);
     } catch (e) {
       if (e.data?.gone) gone.add(key(p));
       if (e.data?.proposal) put(p, e.data.proposal); // decided in another window: as it is now
@@ -107,7 +108,7 @@ export function mount(main, r) {
             { class: 'ec-acts' },
             waits(p)
               ? [takeable(p) ? b('Take', () => decide('accepted'), 'main') : null, b('Leave', () => decide('dismissed'))]
-              : [h('span', { class: 'th-verdict', role: 'status' }, p.status === 'accepted' ? 'Taken' : 'Left'), b('Undo', () => decide('pending'))],
+              : [h('span', { class: 'th-verdict' }, p.status === 'accepted' ? 'Taken' : 'Left'), b('Undo', () => decide('pending'))],
           )
         : null,
     );
@@ -193,7 +194,7 @@ export function mount(main, r) {
     if (!lines.length || s.bottom < l.top + 12 || s.top > l.bottom - 12 || book.getBoundingClientRect().left < s.right) return;
     const at = lines[0],
       y = at.top + at.height / 2;
-    thread(canvas, at.left - 9, y, s.right, Math.max(Math.max(s.top, l.top) + 12, Math.min(y, Math.min(s.bottom, l.bottom) - 12)), 'r');
+    thread(canvas, at.left - 9, y, ...endOf(say, y, l.top, l.bottom), 'r');
   }
 
   const leave = [on('proposed', take)];

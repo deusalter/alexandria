@@ -6,6 +6,8 @@ import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 const SOURCE_MIME = {
   '.pdf': 'application/pdf',
   '.epub': 'application/epub+zip',
+  '.mobi': 'application/x-mobipocket-ebook',
+  '.azw3': 'application/vnd.amazon.ebook',
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   '.md': 'text/markdown; charset=utf-8',
   '.markdown': 'text/markdown; charset=utf-8',
@@ -17,6 +19,8 @@ const SOURCE_MIME = {
 const FORMAT_TO_EXT = {
   pdf: '.pdf',
   epub: '.epub',
+  mobi: '.mobi',
+  azw3: '.azw3',
   docx: '.docx',
   md: '.md',
   markdown: '.md',
