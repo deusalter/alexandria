@@ -47,6 +47,8 @@ await murmurationSuite(async ({ check, page }) => {
     const title = await press();
     must(title !== one.name, `${one.name} is opened, and it is no longer there`);
     // And what was pressed is heard of here at all.
+    await page.mouse.move(5, 5); // off the name that is lit, so that the others are not dim
+    await page.rests();
     await page.mouse.move(...at((await page.names()).find(n => n.name === 'Lamplight')));
     await page.rests();
     const last = await press();
