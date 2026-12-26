@@ -57,12 +57,6 @@ export function sayings(text) {
     said = parts.get('text elements');
   return [text.slice(from, data).replace(NOTICE, ''), ...(said ? wordsOnly(text).slice(said.start, said.end).split(/\n\s*\n/) : [])].map(s => s.replace(/^%%[ \t]*$/gm, '').trim()).filter(Boolean);
 }
-/** A note with something done to your own words: of a drawing only to those before it, for the plugin has marks of its own in the rest. */
-export function withOwnWords(text, change) {
-  if (!isDrawing(text)) return change(text);
-  const { from, data } = partsOf(text);
-  return text.slice(0, from) + change(text.slice(from, data)) + text.slice(data);
-}
 /** All of that as one text, with what stands before a note's first word. Any other note is what it is. */
 export const drawnWords = text => (isDrawing(text) ? FRONT.exec(text)[0] + sayings(text).join('\n\n') + '\n' : text);
 

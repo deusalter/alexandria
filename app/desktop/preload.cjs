@@ -36,6 +36,7 @@ const desktopApi = Object.freeze({
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   revealArchive: () => ipcRenderer.invoke('desktop:reveal-archive'),
+  revealLogs: () => ipcRenderer.invoke('desktop:reveal-logs'),
   getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
   setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
   suspendQuickNoteShortcut: (suspend) => ipcRenderer.invoke('desktop:suspend-quick-note-shortcut', Boolean(suspend)),
@@ -63,6 +64,15 @@ const desktopApi = Object.freeze({
       listener({ x: x / zoom, y: y / zoom, items }, (way) => ipcRenderer.send('desktop:right-menu-chosen', { id, way: [...way].map(Number) }));
     });
     ipcRenderer.send('desktop:draws-right-menu');
+  },
+  // What the desktop asks, for the page to draw (desktop/ask.mjs). Until the page says that it does, the system's box comes.
+  onQuestion: (listener) => {
+    if (typeof listener !== 'function' || !OWN_EDGE) return;
+    ipcRenderer.on('desktop:question', (_event, q) => listener(q, {
+      shown: () => ipcRenderer.send('desktop:question-shown', q.id),
+      answer: (response) => ipcRenderer.send('desktop:question-answered', q.id, Number(response)),
+    }));
+    ipcRenderer.send('desktop:draws-questions');
   },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),

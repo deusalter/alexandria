@@ -174,8 +174,10 @@ try {
   });
 
   await runner.check('welcome: the status line says where a chosen folder is copied to, and nothing is blocked', async () => {
+    // The Windows checks at GitHub install no browser: there this is said, and the checks on Linux run it.
+    const browser = await launchBrowser().catch((e) => { if (!/Executable doesn't exist/.test(e.message)) throw e; });
+    if (!browser) return console.log('SKIP welcome status line: no browser on this machine');
     const ws = await startWelcomeServer();
-    const browser = await launchBrowser();
     try {
       const page = await browser.newPage();
       await page.addInitScript(() => {
@@ -494,6 +496,8 @@ try {
         await mainPage.route('**/api/memory', (r) => r.abort());
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 
+        // From here the system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await run1.electronApp.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await run1.electronApp.evaluate(({ dialog }) => {
           globalThis.__composerDialogs = [];
           dialog.showMessageBoxSync = (_win, opts) => {

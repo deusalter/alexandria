@@ -37,11 +37,12 @@ import {
 } from '../memory/linked-notes.mjs';
 import { enteredBy, evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
+import { replacedProgram } from './replaced.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
-import { asGiven } from '../memory/as-given.mjs';
+import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
@@ -72,6 +73,8 @@ function blockPlainText(block) {
   return '';
 }
 
+/** A chapter of a draft as an agent is sent it: your notes to yourself stay with you. */
+const draftForAgents = (text) => closed(struck(text, NOTES));
 const chapterText = (ch) => ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
 
 function escapeMaterialTag(str) {
@@ -691,7 +694,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     // 1. Direct single-work lookup (`w-*`)
     if (ref.startsWith('w-')) {
-      const work = asGiven.work(await getWorkById(resolvedArchiveDir, ref));
+      const work = await getWorkById(resolvedArchiveDir, ref);
       if (work) {
         const workEx = matchExclusion(exclusions, work.id, { workId: work.id, kind: 'work' }, archiveMap);
         if (workEx) {
@@ -780,7 +783,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
 
     // Fast metadata-only archive load (zero chapter JSON blocks loaded!) for passages, manuscripts, annotations, memories.
-    const archive = asGiven(await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }));
+    const archive = await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false });
 
     // 2b. Quoted passages attached to works
     for (const w of archive.works) {
@@ -814,7 +817,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
-        const body = chapterText(ch);
+        const body = draftForAgents(chapterText(ch));
         await went({ items: [{ ref: ch.id, kind: 'chapter', title: `${ms.title} · ${ch.title}`, text: body }] });
         return toolResult(say.wrapped(ch.id, 'human', `${ms.title} · ${ch.title}`, body));
       }
@@ -837,7 +840,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const own = await withArchiveIndex(resolvedArchiveDir, (idx) => memoryEntries(idx.db)
       .map(({ rel_path: rel, m }) => ({ m, now: asked(rel, m.id) })).find(({ now }) => now.id === ref));
     if (own) {
-      const mem = { ...asGiven.day(own.m), id: own.now.id };
+      const mem = { ...own.m, id: own.now.id };
       const ex = own.now.hit;
       if (ex) return await blockAndLog(mem.id, ex, 'This memory is marked private and will not be sent to agents.');
       const body = (Array.isArray(mem.text) ? mem.text : []).join('\n\n');
@@ -856,7 +859,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const limit = Math.max(1, Math.min(100, Number(args?.limit) || 50));
 
     const [archive, { exclusions, archiveMap }] = await Promise.all([
-      loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }).then(asGiven),
+      loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }),
       loadPrivacyContext(),
     ]);
 
@@ -1429,6 +1432,7 @@ if (isDirectEntry()) {
     process.exit(1);
   }
 
+  const replaced = replacedProgram(fileURLToPath(import.meta.url));
   const dispatcher = createMcpDispatcher(parsed);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   let chain = Promise.resolve();
@@ -1448,6 +1452,12 @@ if (isDirectEntry()) {
       } catch {
         writeResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         return;
+      }
+      if (replaced()) { // it ends here, and the next start is the new one
+        const said = msg?.id === undefined ? '' : `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Alexandria was updated while this was running. Connect to it again, or start a new session.' } })}\n`;
+        await new Promise((done) => process.stdout.write(said, done));
+        dispatcher.close();
+        process.exit(0);
       }
       try {
         const reply = await dispatcher.handleMessage(msg);

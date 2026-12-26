@@ -687,6 +687,12 @@ try {
         await page.evaluate(() => { location.hash = '#settings/archive'; });
         await page.waitForSelector('.set-archive .set-line button:text-is("Choose another")');
         assert.equal(await page.locator('.set-archive .set-line button:text-is("Open")').count(), 1, 'the folder is opened from Settings');
+        // The logs have their place beside the version, where no row of menus is left to hold them.
+        await electronApp.evaluate(({ shell }) => { globalThis.__opened = []; shell.openPath = async (p) => { globalThis.__opened.push(p); return ''; }; });
+        await page.evaluate(() => { location.hash = '#settings/about'; });
+        await page.locator('.set-line:has(.set-name:text-is("Logs")) button:text-is("Open")').click();
+        for (let i = 0; i < 50 && !(await electronApp.evaluate(() => globalThis.__opened.length)); i++) await page.waitForTimeout(100);
+        assert.match((await electronApp.evaluate(() => globalThis.__opened))[0], /[\\/]logs$/);
       } finally {
         await electronApp.close().catch(() => {});
       }
@@ -837,6 +843,8 @@ try {
         await run2.page.keyboard.type(' MORE_FAIL');
         await waitForDraftContaining(draftsPath2, 'MORE_FAIL', 15000);
 
+        // The system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await run2.electronApp.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);
