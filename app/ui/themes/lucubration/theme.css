@@ -236,7 +236,7 @@ html[data-theme=lucubration] .luc-tonight canvas { display: block; width: 100%; 
 html[data-theme=lucubration][data-light=day] .luc-tonight canvas { box-shadow: none; }
 /* The days beside it are the light of that moon on water (water.js): every line holds its own gleam. */
 .luc-gleam { display: none; } html[data-theme=lucubration] .luc-gleam { display: block; position: absolute; left: var(--at); margin-top: .5px; width: 1px; height: 1px; overflow: visible; pointer-events: none; fill: currentColor; }
-html[data-theme=lucubration] .fe.luc-water i { background: none; opacity: 1; color: #E9DCBF; } html[data-theme=lucubration] .fe.luc-water i.on { color: var(--accent); } html[data-theme=lucubration] .luc-gleam .under { display: none; }
+html[data-theme=lucubration] .fe.luc-water i { background: none; opacity: 1; color: #E9DCBF; } html[data-theme=lucubration] .fe.luc-water i.on { color: var(--accent); z-index: 1; } html[data-theme=lucubration] .luc-gleam .under { display: none; }
 html[data-theme=lucubration][data-light=day] .fe.luc-water i:not(.on) { color: #FFFDF6; } html[data-theme=lucubration][data-light=day] .luc-gleam .under { display: block; fill: #857B67; transform: translateY(1.1px); } html[data-theme=lucubration][data-light=day] .fe i.on .under { fill: none; }
 @media (forced-colors: active) { html[data-theme=lucubration] .fe.luc-water i:not(.on) { color: CanvasText !important; } }
 html[data-theme=lucubration] .luc-plate[data-surface=discovery] {
