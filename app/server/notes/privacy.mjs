@@ -212,7 +212,7 @@ export async function getNotesPrivacy(archiveDir) {
   const doc = await readPrivacyDoc(archiveDir), read = new Map();
   for (const x of [...doc.items]) {
     const [kind] = /^note(?:-folder)?:/.exec(x.ref) || [];
-    for (const its of kind ? await closedBy(archiveDir, x.ref, doc, read) : []) if (sameName(kind + its) !== sameName(x.ref)) doc.items.push({ ...x, ref: kind + its, label: its });
+    for (const its of kind ? await closedBy(archiveDir, x.ref, doc, read) : []) if (looseRef(kind + its) === looseRef(x.ref) && sameName(kind + its) !== sameName(x.ref)) doc.items.push({ ...x, ref: kind + its, label: its });
   }
   const excludedFolders = doc.items
     .filter((x) => x.ref.startsWith('note-folder:'))

@@ -12,6 +12,8 @@ export const openedName = { darwin: sameName, win32: (path) => path.toLowerCase(
 /** A path without its first folders, as many as `folder` has. Two spellings of one name are not as long as each other. */
 export const restOf = (path, folder) => path.split('/').slice(folder.split('/').length).join('/');
 
+const partsOf = (rel) => rel.split('/').filter((x) => x && x !== '.');
+
 /** Every file or folder under `root` that has this name, as it is spelled there: two can lie side by side. `read` keeps what
     was read of the folders, for the next question. */
 export async function onDisk(root, rel, read = new Map(), nameOf = sameName) {
@@ -21,7 +23,7 @@ export async function onDisk(root, rel, read = new Map(), nameOf = sameName) {
     return names;
   };
   let found = [''];
-  for (const part of rel.split('/').filter((x) => x && x !== '.')) {
+  for (const part of partsOf(rel)) {
     const next = [];
     for (const dir of found) {
       if (!read.has(dir)) read.set(dir, namesIn(dir));
@@ -53,11 +55,12 @@ export function byName(list) {
 }
 
 /** Every file or folder that the rule `ref` of `rules` closes: those of its name, and those that differ from it in the spaces
-    around it (`looseRef`) and have no rule or permission of their own. `read` as in `onDisk`, for this only. */
+    around it (`looseRef`) and have no rule or permission of their own. All your folders are `''`, as in `onDisk`; a rule
+    calls them `.`. `read` as in `onDisk`, for this only. */
 export async function closedBy(archiveDir, ref, rules, read = new Map()) {
-  const [kind, rel] = [ref.slice(0, ref.indexOf(':') + 1), ref.slice(ref.indexOf(':') + 1)], shut = byName(rules.items).same, open = byName(rules.allow || []).opened;
+  const kind = ref.slice(0, ref.indexOf(':') + 1), rel = partsOf(ref.slice(kind.length)).join('/'), shut = byName(rules.items).same, open = byName(rules.allow || []).opened;
   const near = await onDisk(safeResolve(archiveDir, 'memory', 'notes'), rel, read, (name) => sameName(name).trim());
-  return near.filter((x) => sameName(x) === sameName(rel) || (looseRef(kind + x) === looseRef(ref) && !shut.has(sameName(kind + x)) && !open.has(openedName(kind + x))));
+  return near.filter((x) => sameName(x) === sameName(rel) || (looseRef(kind + x) === looseRef(kind + rel) && !shut.has(sameName(kind + x)) && !open.has(openedName(kind + x))));
 }
 /** Whether a rule (`note:…`, `note-folder:…`) is about two that lie side by side. One rule closes both, so neither is
     opened by name while the other is there. */
