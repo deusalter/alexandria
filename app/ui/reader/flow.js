@@ -445,7 +445,7 @@ export function makeFlow(scroller, o) {
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
   // How far below the top the words of a place stand, in pixels, while the text scrolls: a face that arrives later puts them back there.
   let stood = null;
-  const standing = (p) => { const x = !type.turned && p?.block && active.blocks.get(p.block); if (!x) return null; const w = x.el._text && rangeOf(x.el, p.at, p.at + 1), b = w ? headOf(w) : x.el.getClientRects()[0]; return b ? b.top - scroller.getBoundingClientRect().top : null; };
+  const standing = (p) => { const x = !type.turned && p?.block && active.blocks.get(p.block); if (!x) return null; const w = x.el._text && !folded(x.el) && rangeOf(x.el, p.at, p.at + 1), b = w ? headOf(w) : x.el.getClientRects()[0]; return b ? b.top - scroller.getBoundingClientRect().top : null; };
   const know = () => { pin(); known = place(); stood = standing(known); still = scroller.scrollTop; into = still - active.page.offsetTop; };
   // Taken off the page and put on it again, everything the browser had scrolled is back at its beginning: the reader is not.
   function rejoin() { if (!active) return; if (type.turned) active.col.scrollLeft = to(active, sheet); else if (strayed()) scroller.scrollTop = still; }
@@ -500,7 +500,7 @@ export function makeFlow(scroller, o) {
 
   /** A paragraph was opened that had been folded to a line: it is set like the others. */
   function unfold(P) { fill(P); compose(P); settle(P); }
-  // Anything that changes the setting keeps the reader on the same words.
+  // Anything that changes the setting keeps the reader on the same words. Of a paragraph folded to a line no word is drawn: there it is the line.
   function reflow(given) {
     arrive(); const off = !given && active && strayed() ? into + scroller.scrollTop - still : into, at = given || (active && place()), kept = at?.top !== undefined || scroller.parentElement.classList.contains('turning') ? null : !given ? standing(at) : given === known ? stood : null;   // off: how far into the chapter, also when the reader has just moved and the browser has not said so
     scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight;   lie();   // measured as it will stand: turned pages are higher than the scrolled one
@@ -509,7 +509,7 @@ export function makeFlow(scroller, o) {
     const P = active; active = null;
     if (!type.turned && !P.page.isConnected) scroller.append(P.page);
     setActive(P, true); for (const [, Q] of pages) if (Q.page) settle(Q);
-    const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
+    const words = (p) => { const x = p?.block && P.blocks.get(p.block); return x && (x.el._text && !folded(x.el) ? rangeOf(x.el, p.at, p.at + 1) || x.el : x.el); }, x = words(at), mid = type.turned && x && words(at.mid);
     // A line less above, and the first words of the page you turned to stand at the foot of the one before: it stays open all the same.
     if (mid) { const box = (e) => e.startContainer ? headOf(e) : e.getClientRects()[0] || e.getBoundingClientRect(), a = box(x), foot = P.col.getBoundingClientRect().bottom - a.top < geo.line * 3.5; if (foot && sheetOf(P, box(mid)) === sheetOf(P, a) + 1) { held = null; reveal(P, mid); return; } }
     if (x) reveal(P, x, { top: at.top ?? (kept === null ? .02 : kept / geo.H) });   // a passage you came to stays as far down the page as it was

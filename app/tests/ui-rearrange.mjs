@@ -564,6 +564,10 @@ try {
     await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft === 0);
     await page.evaluate(() => { const el = [...document.querySelectorAll('.shut')].at(-1); el.focus(); el.closest('.column').scrollLeft = 0; });
     await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft > 0, null, { timeout: 5000 });
+    // Drawn again, a page with nothing but such lines stays open.
+    const there = await page.evaluate(() => document.activeElement.closest('.column').scrollLeft);
+    await page.evaluate(async () => { (await import('/ui/js/router.js')).redraw(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); });
+    must(await page.evaluate(() => document.activeElement.closest('.column').scrollLeft) === there, 'drawn again, another page is open');
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), lines.at(-1));
     must(
