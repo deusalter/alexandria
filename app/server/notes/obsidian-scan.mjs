@@ -13,6 +13,7 @@ import {
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { ONLY_CHAPTERS } from './chapter-names.mjs';
 import { besideChapters, booksInParts, holdsBooks, isAside } from './novel-folders.mjs';
+import { longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { homesOf, movedFolder, whereTheyWere } from './chapters-moved.mjs';
@@ -885,8 +886,8 @@ export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
   return { ordered, parts: parted.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => parted.indexOf(folderOf(c)) + 1 };
 }
 
-function chaptersOf(folder, files) {
-  const { ordered } = orderWithParts(files.map((f) => ({ relPath: f.relPath, name: f.name, stem: f.stem, title: cleanChapterTitle(f.stem, f.title), order: f.chapterOrder })), folder);
+function chaptersOf(folder, files, order = null) {
+  const { ordered } = orderWithParts(files.map((f) => ({ relPath: f.relPath, name: f.name, stem: f.stem, title: cleanChapterTitle(f.stem, f.title), order: f.chapterOrder })), folder, order);
   return ordered.map((c, i) => ({ n: i + 1, path: c.relPath, name: c.name, title: c.title, order: c.order }));
 }
 
@@ -1273,6 +1274,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
       let hasProperties = false;
+      let longform = null;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1311,6 +1313,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
             opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
+            longform = longformOf(f.relPath, parsed.frontMatter?.data);
           } else {
             notUnderstood.push({
               path: f.relPath,
@@ -1342,6 +1345,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         chapterOrder,
         templater,
         hasProperties,
+        longform,
       };
     } catch (err) {
       skipped.push({
@@ -1431,7 +1435,9 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const books = booksInParts(orderedFolders.filter(Boolean), { notesIn, isReading, isBook: (fp) => MANUSCRIPT_FOLDER_RE.test(path.posix.basename(fp)) });
   const isIn = (fp, folder) => fp === folder || !folder || fp.startsWith(`${folder}/`);
   /** What a folder is in a book kept in folders, when its files by themselves do not say it. */
+  const longforms = inspected.map((f) => f.longform).filter((x) => x?.folder && x.order.some((rel) => there.has(rel)));
   const inBook = (fp, its) => {
+    if (longforms.some((x) => x.folder === fp)) return { suggest: 'manuscript', chapters: null };
     const up = [...suggestionByFolder].filter(([f, x]) => f && f !== fp && isIn(fp, f) && x.suggest === 'manuscript').map(([f]) => f)[0], book = [...books.keys()].find((b) => isIn(fp, b));
     if (its.suggest === 'manuscript' && !fp.split('/').every((name) => !isAside(name)) && (book || up !== undefined)) return { suggest: 'notes', chapters: null };
     if (book !== undefined && fp !== '' && (fp === book || (books.get(book).some((part) => isIn(fp, part)) && !fp.slice(book.length).split('/').some((name) => name && isAside(name))))) return { ...its, suggest: 'manuscript' };
@@ -1460,8 +1466,9 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   for (const [fp, its] of suggestionByFolder) {
     if (!fp || its.suggest !== 'manuscript' || suggestionByFolder.get(path.posix.dirname(fp))?.suggest === 'manuscript') continue;
     const all = notesIn(fp).filter((f) => { for (let at = f.folder; at !== fp; at = path.posix.dirname(at)) if (suggestionByFolder.get(at)?.suggest !== 'manuscript') return false; return true; });
-    for (const f of besideChapters(fp, all)) if (f.chapterOrder === null && recordOf(f)?.action !== 'manuscript') noChapters.add(f);
-    its.chapters = chaptersOf(fp, all.filter((f) => !noChapters.has(f)));
+    const longform = longforms.find((x) => isIn(x.folder, fp));
+    for (const f of longform ? notListed(longform, all) : besideChapters(fp, all)) if ((longform || f.chapterOrder === null) && recordOf(f)?.action !== 'manuscript') noChapters.add(f);
+    its.chapters = chaptersOf(fp, all.filter((f) => !noChapters.has(f)), longform?.order);
   }
 
   // A chapter is known under the name it has by now.

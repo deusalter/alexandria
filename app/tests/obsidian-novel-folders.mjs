@@ -24,9 +24,10 @@ async function vaultOf(files) {
   archives.push(archive);
   await fsp.mkdir(archive, { recursive: true });
   const put = async (list) => {
-    for (const rel of list) {
+    for (const one of list) {
+      const [rel, text] = [one].flat();
       await fsp.mkdir(path.dirname(path.join(vault, rel)), { recursive: true });
-      await fsp.writeFile(path.join(vault, rel), `The words of ${rel}.\n`);
+      await fsp.writeFile(path.join(vault, rel), text ?? `The words of ${rel}.\n`);
     }
   };
   await put(files);
@@ -91,6 +92,19 @@ try {
   await comes('the parts lie at the top: the vault is the novel', ['Ideas.md', 'Part 1/Boat.md', 'Part 2/Fog.md'], { 'My Vault': [[1, 2], '1 Boat', '2 Fog'] }, ['Ideas.md']);
   await comes('what is no novel stays notes', ['10 Projects/Roof.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md'], {},
     ['10 Projects/Roof.md', '20 Areas/Money.md', 'Calculus/Chapter 1/Limits.md', 'Calculus/Chapter 2/Series.md', 'Garden/Beds/Rose.md', 'Garden/Ponds/Carp.md']);
+
+  const index = (scenes, folder = '/') => `---\nlongform:\n  format: scenes\n  title: The Drowned Bell\n  workflow: Default Workflow\n  sceneFolder: ${folder}\n  scenes:\n${scenes.map((x) => `    - ${x}\n`).join('')}  ignoredFiles: []\n---\n`;
+  await comes('the scenes of Longform come in its order, under its title, and what its list does not name is a note',
+    [['Bell/Index.md', index(['Fog', 'Arrival', '- Quay', 'Boat'])], 'Bell/Arrival.md', 'Bell/Boat.md', 'Bell/Fog.md', 'Bell/Quay.md', 'Bell/Cut.md', 'Bell/Characters/Anna.md'],
+    { 'The Drowned Bell': [[], '1 Fog', '1 Arrival', '1 Quay', '1 Boat'] }, ['Bell/Characters/Anna.md', 'Bell/Cut.md', 'Bell/Index.md']);
+  await check('another order in Longform comes with the next move, with the scenes in a folder of their own', async () => {
+    const v = await vaultOf([['Bell/Index.md', index(['Fog', 'Arrival'], 'scenes')], 'Bell/scenes/Arrival.md', 'Bell/scenes/Fog.md']);
+    assert.deepEqual((await v.move()).books, { 'The Drowned Bell': [[], '1 Fog', '1 Arrival'] });
+    await v.put([['Bell/Index.md', index(['Arrival', 'Boat', 'Fog'], 'scenes')], 'Bell/scenes/Boat.md']);
+    const o = await v.offered();
+    assert.deepEqual([o.dry.totals.new, o.dry.totals.changed], [1, 1]);
+    assert.deepEqual((await v.move()).books, { 'The Drowned Bell': [[], '1 Arrival', '1 Boat', '1 Fog'] });
+  });
 
   await check('a second move: a new part is a part, a new idea a note, and nothing comes twice', async () => {
     const v = await vaultOf(['Bell/Ideas.md', ...PARTS]);

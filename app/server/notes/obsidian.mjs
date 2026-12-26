@@ -28,6 +28,7 @@ import { agentAccess, chaptersNumbered, closeNotesToCome, readPrivacyDoc, setFol
 import { placeAmongNotes } from './safe-names.mjs';
 import { onDisk, sameName } from './same-name.mjs';
 import { besideChapters, isPart } from './novel-folders.mjs';
+import { longformFor, notListed } from './longform.mjs';
 import { homesOf, inOrder, inParts, movedFolder, whereTheyWere } from './chapters-moved.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
@@ -1006,11 +1007,17 @@ export async function importObsidianVault(
     const templatesBucket = [];
 
     // An outline in the folder of a novel is a note, not a chapter, unless it came as one before or says which it is.
-    const noChapters = new Set();
+    const noChapters = new Set(), longforms = new Map(); // folder -> what Longform says of the novel in it
     for (const [owner, files] of Map.groupBy(discoveredFiles.filter((f) => f.isNote && resolveChoice(f.folder).action === 'manuscript'), (f) => resolveChoice(f.folder).actionOwner)) {
       if (resolveChoice(owner).actionConfig?.chapterOrder) continue;
-      for (const file of besideChapters(owner, files)) {
+      const longform = await longformFor(owner, discoveredFiles);
+      if (longform) longforms.set(owner, longform);
+      for (const file of longform ? notListed(longform, files) : besideChapters(owner, files)) {
         if (vaultEntry.files[file.relPath]?.action === 'manuscript') continue;
+        if (longform) {
+          noChapters.add(file);
+          continue;
+        }
         const text = file.isMarkdown && file.size <= MAX_TEXT_IMPORT_BYTES ? await fsp.readFile(file.absPath, 'utf8').catch(() => '') : '';
         if (extractChapterOrder(file, parseMarkdown(text, { fallbackTitle: file.stem }).frontMatter?.data) === null) noChapters.add(file);
       }
@@ -1734,6 +1741,7 @@ export async function importObsidianVault(
 
       const msTitle =
         grp.config?.title ||
+        longforms.get(ownerFolder)?.title ||
         titles.get(ownerFolder) ||
         'Untitled Manuscript';
 
@@ -1821,7 +1829,7 @@ export async function importObsidianVault(
         recordMoved(vaultEntry, step);
       }
 
-      const { ordered, parts: folderParts, partOf } = orderWithParts(readChapters, ownerFolder, grp.config?.chapterOrder || null);
+      const { ordered, parts: folderParts, partOf } = orderWithParts(readChapters, ownerFolder, grp.config?.chapterOrder || longforms.get(ownerFolder)?.order || null);
       // The parts the book has are kept; a book that is new takes them from its folders.
       const partsBefore = Array.isArray(existingMeta?.parts) ? existingMeta.parts : [];
       const nowInParts = Boolean(existingMeta) && !partsBefore.length && folderParts.length > 0 && ordered.some(leftFolder); // you made folders for them since
