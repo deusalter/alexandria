@@ -78,25 +78,35 @@ try {
     await page.locator('.db-day[data-id="h-2024-10-26"] .md-block').nth(1).click(); await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Control+End'); await page.keyboard.type(' [[Harb'); await page.locator('[role=option]', { hasText: 'Harbour master' }).waitFor(); await page.keyboard.press('Escape');
   });
-  await runner.check('a today you emptied comes back with Ctrl+Z, on the page and in its file, and a step back too many with Ctrl+Y', async () => {
-    const anew = async () => { for (const f of fs.readdirSync(yours)) if (f.startsWith(away(0))) fs.rmSync(path.join(yours, f)); await at(''); await page.waitForSelector('.today .db-write'); };
-    const empty = () => page.waitForFunction(() => { const b = document.querySelector('.today .db-write'); return b && !b.value && document.activeElement === b; }), reads = words => page.locator('.today .sheet', { hasText: words }).waitFor();
-    await anew(); await page.locator('.db-write').click(); await page.keyboard.type('A long morning with the [[Harb'); await page.locator('[role=option]').first().waitFor(); await page.keyboard.press('Enter');
-    for (const wait of [false, true]) { // before it has been kept, and after
-      if (wait) await waitForCondition(() => written().includes('A long morning with the [[Harbour master]]'), 'kept');
-      await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await empty();
-      if (wait) await waitForCondition(() => !written().includes('A long morning'), 'emptied');
-      await page.keyboard.press('Control+z'); await page.waitForFunction(() => document.activeElement?.value === 'A long morning with the [[Harbour master]]');
-    }
-    await waitForCondition(() => written().includes('A long morning with the [[Harbour master]]'), 'back in the file: ' + written());
+  const anew = async () => { for (const f of fs.readdirSync(yours)) if (f.startsWith(away(0))) fs.rmSync(path.join(yours, f)); await at(''); await page.waitForSelector('.today .db-write'); };
+  const SAID = 'A long morning with the [[Harbour master]]', shows = () => page.evaluate(() => { const box = document.querySelector('.today .db-write'), page = document.querySelector('.today .sheet'); return box ? box.value : page.querySelector('.md-edit')?.value ?? page.innerText.trim(); });
+  const press = async (key, n = 1) => { for (let i = 0; i < n; i++) await page.keyboard.press(key); };
+  /** Steps back until it says so again. */
+  const backTo = async (words, most = 80) => { for (let i = 0; i < most; i++) { await press('Control+z'); if ((await shows()).includes(words)) return; } throw new Error(`it does not come back: ${await shows()}`); };
+  for (const [how, empty] of [['all at once', () => press('Control+a').then(() => press('Delete'))], ['letter by letter', () => press('Backspace', SAID.length + 4)], ['word by word', () => press('Control+Backspace', 16)], ['and written on after that', () => press('Control+a').then(() => press('Delete')).then(() => page.keyboard.type('No'))]])
+    await runner.check(`a today you emptied ${how} comes back with Ctrl+Z, on the page and in its file`, async () => {
+      await anew(); await page.locator('.db-write').click(); await page.keyboard.type('A long morning with the [[Harb'); await page.locator('[role=option]').first().waitFor(); await press('Enter');
+      await waitForCondition(() => written().includes(SAID), 'kept'); await empty();
+      await waitForCondition(() => !written().includes('A long'), 'gone from the file: ' + written()); await backTo(SAID);
+      await waitForCondition(() => written().includes(SAID), 'back in the file: ' + written());
+    });
+  await runner.check('a template taken back leaves the field and the names; Ctrl+Y brings back it, and what you wrote on it', async () => {
     fs.writeFileSync(path.join(dir, 'templates/day/Plain.md'), '## Seen\n\n{{cursor}}\n\n## To do\n\n- [ ] Ropes\n'); await anew();
-    await page.locator('.tp-names button', { hasText: 'Plain' }).click(); await page.waitForFunction(() => document.activeElement?.matches('.today .md-edit'));
-    await page.keyboard.press('Control+z'); await empty(); await page.keyboard.press('Control+z'); await empty(); // no further back than nothing
-    await page.keyboard.press('Control+y'); await reads('Ropes'); must(!written(), 'a template alone was kept: ' + written());
-    await page.locator('.today .sheet h3').first().click(); await page.waitForSelector('.today .md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' today');
-    await waitForCondition(() => written().includes('## Seen today'), 'kept: ' + written());
-    await page.keyboard.press('Escape'); await page.keyboard.press('Control+a'); await page.keyboard.press('Delete'); await empty(); await page.keyboard.press('Control+z'); await reads('Seen today'); await reads('Ropes');
-    await waitForCondition(() => /## Seen today[^]*- \[ \] Ropes/.test(written()), 'back in the file: ' + written());
+    const take = async () => { await page.locator('.tp-names button', { hasText: 'Plain' }).click(); await page.waitForFunction(() => document.activeElement?.matches('.today .md-edit')); }, field = () => page.waitForFunction(() => { const b = document.querySelector('.today .db-write'); return b && !b.value && document.activeElement === b; });
+    await take(); await press('Control+z'); await field(); await press('Control+z'); await field(); // no further back than nothing
+    await press('Control+y'); await page.locator('.today .sheet', { hasText: 'Ropes' }).waitFor(); must(!written(), 'a template alone was kept: ' + written());
+    await press('Control+z'); await field(); await take(); await page.keyboard.type('Two herons'); await waitForCondition(() => written().includes('Two herons'), 'kept');
+    for (let i = 0; i < 12 && !(await page.locator('.today .db-write').count()); i++) { await press('Control+z'); await page.waitForTimeout(30); }
+    await field(); await press('Control+y'); await page.locator('.today .sheet', { hasText: 'Ropes' }).waitFor();
+    for (let i = 0; i < 12 && !(await shows()).includes('Two herons'); i++) { await press('Control+y'); await page.waitForTimeout(30); }
+    await waitForCondition(() => /## Seen[^]*Two herons[^]*- \[ \] Ropes/.test(written()), 'all of it is back: ' + written());
+  });
+  await runner.check('what you wrote in an empty line and took out again comes back first, on a template and in a note', async () => {
+    await anew(); await page.locator('.tp-names button', { hasText: 'Plain' }).click(); await page.waitForFunction(() => document.activeElement?.matches('.today .md-edit'));
+    await page.keyboard.type('Two herons'); await press('Backspace', 10); await backTo('Two herons'); must(await page.locator('.today .sheet', { hasText: 'Ropes' }).count(), 'the template went away');
+    await page.evaluate(() => { location.hash = '#human-memory/n/Harbour%20master.md'; }); await page.locator('.ns .sheet-end').click(); await page.waitForSelector('.ns .md-edit:focus');
+    await page.keyboard.type('And the light'); await press('Backspace', 13); for (let i = 0; i < 40 && (await page.evaluate(() => document.activeElement?.value)) !== 'And the light'; i++) await press('Control+z');
+    await waitForCondition(() => /And the light/.test(fs.readFileSync(path.join(dir, 'memory/notes/Harbour master.md'), 'utf8')), 'the note');
   });
   await runner.check('no errors in the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {

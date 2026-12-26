@@ -677,17 +677,16 @@ function writeToday(P, has) {
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
-  let gone = null; // the page that was emptied: { words, given, by }, by: whether a step back did it, and not you
+  let left = null; // the page whose template you took back: all of its steps are still there
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
-    const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase(), back = key === 'z' && !e.shiftKey, on = key === 'y' || (key === 'z' && e.shiftKey);
-    if (!gone || box.value || !(gone.by ? on : back)) return;
-    // What you took out of it is one step away, as on every page.
+    const key = (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase();
+    if (!left || box.value || !(key === 'y' || (key === 'z' && e.shiftKey))) return;
     e.preventDefault();
-    const { words, given } = gone;
-    gone = null;
-    f.given = given;
-    asPage('').fill(words, words.length);
+    const s = left;
+    toPage(s);
+    s.undo(true);
+    s.start();
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
@@ -696,7 +695,7 @@ function writeToday(P, has) {
     hold();
     fit();
     names.sync();
-    if (box.value) gone = null; // you have begun anew
+    if (box.value) left = null; // you have begun anew
     else (f.cleared = true), (f.given = null);
     wrote(box.value);
     // A link begins: the names of your notes are offered on a page.
@@ -718,38 +717,41 @@ function writeToday(P, has) {
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, patience(f));
   }
-  /** From a template on, and from the first link, today is read as it is written, as every other day is. Emptied, it is the box again. */
+  /** From a template on, and from the first link, today is read as it is written, as every other day is. It stays a page when you
+      empty it, with every step to go back; only a template you take back leaves the box and the names again. */
   function asPage(text) {
-    let words = text, undone = false; // the last there were, and whether a step back is under way
+    let given = null, back = false; // what the template wrote, and whether a step back is under way
     const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
+      given ??= f.given;
+      [f.cleared, f.given] = [!now, now && now === given ? given : null];
       wrote(now);
-      if (now.trim()) return void (words = now);
-      const by = undone;
-      queueMicrotask(() => asBox(by));
+      if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && toBox(s));
     } });
     s.el.addEventListener('keydown', e => {
-      undone = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
+      back = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
     }, true);
-    const asBox = by => {
-      if (!s.el.isConnected || s.text().trim()) return;
-      gone = words.trim() ? { words, given: f.given, by } : null;
-      const here = s.el.contains(document.activeElement) || document.activeElement === document.body;
-      s.close();
-      s.destroy();
-      [f.cleared, f.given, f.page, box.value] = [true, null, false, ''];
-      s.el.replaceWith(box);
-      all.classList.remove('db-text');
-      fit();
-      names.sync();
-      if (here) box.focus({ preventScroll: true });
-    };
-    f.page = true;
     s.el.goOn = () => Promise.resolve(s.start());
     P.stop.push(() => (s.close(), s.destroy()));
+    toPage(s);
+    return s;
+  }
+  function toPage(s) {
+    left = null;
+    f.page = true;
     box.replaceWith(s.el);
     all.classList.add('db-text');
     names.hidden = true;
-    return s;
+  }
+  function toBox(s) {
+    const here = s.el.contains(document.activeElement) || document.activeElement === document.body;
+    s.close();
+    left = s;
+    [f.page, box.value] = [false, ''];
+    s.el.replaceWith(box);
+    all.classList.remove('db-text');
+    fit();
+    names.sync();
+    if (here) box.focus({ preventScroll: true });
   }
   const all = h('div', { class: 'db-new' }, box, names);
   if (f.page && box.value) asPage(box.value);
