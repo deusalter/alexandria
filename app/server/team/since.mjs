@@ -53,7 +53,7 @@ function found(text, { three, short, parts }) {
 
 /** Whether agents may read all of these still. */
 const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
-const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took) )/;       // a line about earlier work, for which that work answers
+const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took|the writer has written over) )/;       // a line about earlier work, for which that work answers
 /**
  * reach: the novel as it is today; texts: Map(reference -> text) of what agents may read of it; list: what they are told of it as a whole; read(id): a piece of work.
  * -> { chapter(e), note(path): whether that is open; textOf(ref); open(b): whether that piece of work may go out again }.
