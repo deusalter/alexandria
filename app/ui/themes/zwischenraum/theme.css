@@ -134,6 +134,7 @@ html[data-theme=zwischenraum] .mk-agent[data-agent=codex] { --on-agent: #d8e7ee;
 html[data-theme=zwischenraum] .mk-agent[data-agent=antigravity] { --on-agent: #efe4c8; --ag: #120f09; border-color: #4a412d; }
 html[data-theme=zwischenraum] .mk-agent .label { color: color-mix(in srgb, var(--on-agent) 82%, #000); opacity: 1; }
 html[data-theme=zwischenraum] .mk-agent .mk-name { color: var(--on-agent); }
+html[data-theme=zwischenraum] .mk-agent .gf.label { text-transform: none; letter-spacing: 0; } /* a question is a sentence, not a heading */
 html[data-theme=zwischenraum] .mk-agent.mk-inferred { border-style: dashed; border-color: #7c786e; }
 html[data-theme=zwischenraum] .mk-name[data-agent] { color: #d8d5cb; }
 html[data-theme=zwischenraum] .summon.composer {
@@ -234,6 +235,26 @@ html[data-theme=zwischenraum] .verdicts .vb { color: var(--ink); border-color: v
 html[data-theme=zwischenraum] .verdicts .vb .k { color: var(--red-light); }
 html[data-theme=zwischenraum][data-light=night] .verdicts .vb .k { color: var(--red-dark); }
 
+/* The cloth behind a page is as grey as its binding on the shelf. Red is yours. */
+html[data-theme=zwischenraum] .leaf:not(.own, :empty)::before, html[data-theme=zwischenraum] .fi-cloth { filter: grayscale(1); }
+
+/* Questions: what speaks for a claim and against it hangs side by side, as prints on the cloth, each from its pin.
+   What an agent would add is on its film, with the dashed edge of an inference, until you take it. */
+html[data-theme=zwischenraum] .page.asking .ask-one { width: fit-content; min-width: calc(180 * var(--u)); max-width: min(100%, 374 * var(--u)); box-sizing: border-box; padding: calc(20 * var(--u)) calc(24 * var(--u)) calc(10 * var(--u)); background: var(--leaf); color: var(--ink); --rule: var(--ink-soft); --ground-soft: var(--ink-soft); --ground-ink: var(--ink); border: calc(7 * var(--u)) solid #d5ccb8; box-shadow: 0 calc(16 * var(--u)) calc(40 * var(--u)) #000; }
+html[data-theme=zwischenraum][data-light=night] .page.asking .ask-one { border-color: #35322c; }
+html[data-theme=zwischenraum] .page.asking .ask-both .ask-one { margin: calc(64 * var(--u)) auto 0; } html[data-theme=zwischenraum] .page.asking .ask-one ~ .ask-one { margin-top: calc(72 * var(--u)); }
+html[data-theme=zwischenraum] .page.asking .ask-one::before { content: ""; position: absolute; left: 50%; top: calc(-9 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); margin-left: calc(-5 * var(--u)); border-radius: 50%; background: radial-gradient(circle at 36% 32%, #fbfcfc, #9aa0a3 38%, #3f4345 88%); box-shadow: calc(1.5 * var(--u)) calc(3 * var(--u)) calc(3 * var(--u)) rgba(0, 0, 0, .5); }
+html[data-theme=zwischenraum] .page.asking .ask-one.waits { background: #0d0e13; color: #e4e0ec; --ground-soft: #b9b5c1; --ground-ink: #e4e0ec; --leaf: #0d0e13; border: 1px dashed #7c786e; box-shadow: none; } html[data-theme=zwischenraum] .page.asking .ask-one.waits::before { top: calc(-5 * var(--u)); }
+html[data-theme=zwischenraum] .page.asking .ask-one.waits[data-agent=codex] { background: #081012; } html[data-theme=zwischenraum] .page.asking .ask-one.waits[data-agent=antigravity] { background: #120f09; }
+html[data-theme=zwischenraum][data-light=day] .page.asking .ask-one:not(.waits) { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; } /* the name of who found it, on paper */
+/* What you can do with one stands under it, on the cloth again, at either side of the cord. */
+html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-one .ask-foot { position: static; justify-content: center; padding: 0; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-one .ask-foot::before { content: none; }
+html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) { position: absolute; top: 100%; left: 0; right: 0; height: calc(40 * var(--u)); display: grid; grid-template-columns: 1fr 1fr; column-gap: calc(20 * var(--u)); align-items: center; }
+html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :first-child { justify-self: end; } html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :last-child { justify-self: start; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-off { margin: 0; }
+html[data-theme=zwischenraum] .page.asking .ask-one :is(.ask-do, .ask-take) { --ground-soft: #98958d; --ground-ink: #d8d5cb; color: var(--ground-ink); }
+html[data-theme=zwischenraum] .page.asking .ask-claim:not(:has(+ .ask-claims)) ~ .ask-undecided .ask-one { margin-inline: auto; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-one { z-index: 1; } /* the cord begins behind it */
+@media (max-width: 859px) { html[data-theme=zwischenraum] .page.asking .ask-one { min-width: 0; padding-inline: calc(12 * var(--u)); box-shadow: 0 calc(16 * var(--u)) calc(20 * var(--u)) calc(-10 * var(--u)) #000; } }
+
 /* library detail strip */
 
 /* large monitors (--ax-scale > 1 at 1920 and 2560): scale Library, Memory and Discoveries cleanly */
@@ -249,7 +270,8 @@ html[data-theme=zwischenraum] .page.library .shelf.stand { padding: 0 calc(var(-
 .z-photo { position: absolute; box-sizing: border-box; border: solid #d5ccb8; background: radial-gradient(ellipse at 50% 30%, #3a3936, #121211 80%); }
 .z-photo::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .25 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); mix-blend-mode: overlay; }
 html[data-theme=zwischenraum][data-light=night] .z-photo { border-color: #3b3832; }
-.z-pin { position: absolute; top: -4px; width: 8px; height: 8px; background: radial-gradient(circle at 35% 35%, #e6e9eb, #7d8285); border-radius: 50%; }
+/* One pin holds everything that hangs here: bright where the lamp meets it, with its shadow on the paper, so that it is seen on pale paper too. */
+:is(.z-pin, .z-tack, .no-pin) { position: absolute; border-radius: 50%; background: radial-gradient(circle at 36% 32%, #fbfcfc, #9aa0a3 38%, #3f4345 88%); box-shadow: calc(1.5 * var(--u, 1px)) calc(3 * var(--u, 1px)) calc(3 * var(--u, 1px)) rgba(0, 0, 0, .5); }
 .z-photo .z-pin { left: 50%; top: calc(-8 * var(--u)); width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: calc(-4.5 * var(--u)); }
 html[data-theme=zwischenraum] .st-book { color: #121211; box-shadow: inset -1px 0 0 rgba(0, 0, 0, .3), inset 1px 0 0 rgba(255, 255, 255, .1); } html[data-theme=zwischenraum] .st-book.dark { color: #ece7db; }
 html[data-theme=zwischenraum][data-light=night] .st-book:not([aria-selected=true]) img { filter: grayscale(1) contrast(1.06) sepia(.12) brightness(.72); }
@@ -258,15 +280,19 @@ html[data-theme=zwischenraum] .st-title { font-family: var(--f-display); } html[
 html[data-theme=zwischenraum] .st-book img { filter: grayscale(1) contrast(1.06) sepia(.12); }
 html[data-theme=zwischenraum] .st-book:hover { box-shadow: 0 0 0 calc(1.5 * var(--u)) #ece7db; z-index: 1; }
 html[data-theme=zwischenraum] .st-book[aria-selected=true] { box-shadow: 0 0 0 calc(3 * var(--u)) #c9432a; z-index: 2; }
-html[data-theme=zwischenraum] .st-book.yours { background: #e4d8b8; } html[data-theme=zwischenraum] .st-book.yours .st-spine { font-family: var(--f-you); }
+html[data-theme=zwischenraum] .st-book.yours { background: #e4d8b8; } html[data-theme=zwischenraum][data-light=night] .st-book.yours { background: #8f8773; } html[data-theme=zwischenraum] .st-book.yours .st-spine { font-family: var(--f-you); }
 /* One you may add is a print that has only begun to come out. */
 html[data-theme=zwischenraum] .st-book.offered:not(.unknown)::before { content: ""; position: absolute; inset: 0; background: rgba(20, 20, 18, .7); transition: opacity var(--m-2); } html[data-theme=zwischenraum] .st-book.offered:is(:hover, [aria-selected=true])::before { opacity: 0; } html[data-theme=zwischenraum] .st-book.offered:not(:hover, [aria-selected=true]) { color: #ece7db; } html[data-theme=zwischenraum] .st-book.offered > * { z-index: 1; }
 html[data-theme=zwischenraum] .st-book.unknown { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.unknown[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
 html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-top: calc(6 * var(--u)); color: var(--ground-ink); }
+/* The one book beside its details is not a choice among others: nothing red goes round it. */
+html[data-theme=zwischenraum] .det-body .st-book[aria-selected=true] { box-shadow: none; }
+/* On the morning page a book is a print by itself, its white edge a part of it. */
+html[data-theme=zwischenraum] .mn-plate .st-book { box-sizing: border-box; border: calc(9 * var(--u)) solid #d5ccb8; box-shadow: none; } html[data-theme=zwischenraum][data-light=night] .mn-plate .st-book { border-color: #3b3832; }
 /* set horizontally and turned, so an apostrophe stays in the line; a long title wraps onto a second line, never cut */
 
 /* furniture: the leaf under the lamp, pinned; edge-lettering down its side */
-.z-tack { position: absolute; width: calc(5 * var(--u, 1px)); height: calc(5 * var(--u, 1px)); border-radius: 50%; background: #6d675b; box-shadow: 0 1px 0 rgba(255, 255, 255, .5); } html[data-light=night] .z-tack { background: #8d8574; box-shadow: 0 1px 1px #000; }
+.z-tack { width: calc(8 * var(--u, 1px)); height: calc(8 * var(--u, 1px)); margin: calc(-1.5 * var(--u, 1px)); }
 .z-leaf { position: absolute; background: var(--leaf); box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 40px 120px rgba(0,0,0,.7); }
 html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #35322c, 0 30px 90px rgba(0, 0, 0, .6); }
 .z-lamp { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 70% at 50% 30%, rgba(255, 238, 200, .07), transparent 70%); }
@@ -304,4 +330,7 @@ html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, v
 /* Nothing here yet (nothing.js): one print on the cloth, and the place that is free. */
 html[data-theme=zwischenraum] .nothing { --no-x: calc(var(--edge) + 44 * var(--u)); --no-y: 36%; } html[data-theme=zwischenraum] .nothing h1 { color: #e8e2d4; }
 .no-print { position: absolute; box-sizing: border-box; border: solid #d8cfbc; background: #111; box-shadow: 0 calc(22 * var(--u)) calc(60 * var(--u)) #000, 0 0 0 1px rgba(255, 255, 255, .05); } .no-art .no-print canvas { width: 100%; height: 100%; }
-html[data-light=night] .no-print { border-color: #3d3a33; } .no-pin { position: absolute; left: 50%; top: calc(-17 * var(--u)); width: calc(13 * var(--u)); height: calc(13 * var(--u)); border-radius: 50%; background: radial-gradient(circle at 35% 32%, #f4f6f7, #7d8285 70%); box-shadow: calc(3 * var(--u)) calc(6 * var(--u)) calc(5 * var(--u)) rgba(0, 0, 0, .55); }
+html[data-light=night] .no-print { border-color: #3d3a33; } .no-pin { left: 50%; top: calc(-17 * var(--u)); width: calc(13 * var(--u)); height: calc(13 * var(--u)); }
+
+/* How another place, or another light, comes: the shutter opens. */
+html[data-theme=zwischenraum] .comes, html[data-theme=zwischenraum][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(transparent calc(49% - var(--laid) * 52%), rgb(0 0 0 / clamp(0, var(--laid) * 12, 1)) calc(51% - var(--laid) * 52%) calc(49% + var(--laid) * 52%), transparent calc(51% + var(--laid) * 52%)); }

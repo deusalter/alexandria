@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Another name that differs only in its capitals. Where capitals make another file (Linux), a second note may have it.
 import assert from 'node:assert/strict';
+import disk from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -45,15 +46,15 @@ try {
   });
 
   await check('when it fails halfway, all of it is where it was', async () => {
-    const rename = fs.rename;
-    fs.rename = (from, to) => (/\.rename-\w+\.tmp$/.test(from) && /(Oil\.md|Ropes)$/.test(to) ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
+    const rename = disk.renameSync;
+    disk.renameSync = (from, to) => { if (/\.rename-\w+\.tmp$/.test(from) && /(Oil\.md|Ropes)$/.test(to)) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); rename(from, to); };
     try {
       await put('oil.md', 'Colza.\n');
       await put('ropes/one.md', 'Sisal.\n');
       await assert.rejects(moveNoteOrFolder(dir, 'oil.md', 'Oil.md'), /busy/);
       await assert.rejects(moveNoteOrFolder(dir, 'ropes', 'Ropes'), /busy/);
     } finally {
-      fs.rename = rename;
+      disk.renameSync = rename;
     }
     assert.deepEqual((await names()).filter((n) => /^(oil|ropes)/i.test(n)), ['oil.md', 'ropes']);
     assert.deepEqual([await read('oil.md'), await read('ropes/one.md')], ['Colza.\n', 'Sisal.\n']);

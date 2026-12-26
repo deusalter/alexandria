@@ -150,6 +150,129 @@ try {
       await page.close({ runBeforeUnload: false });
     }),
   ]);
+  const notes = () => Object.fromEntries(fs.readdirSync(path.join(srv.archiveDir, 'memory/notes')).map(f => [f, (fs.statSync(path.join(srv.archiveDir, 'memory/notes', f)).isFile() ? fs.readFileSync(path.join(srv.archiveDir, 'memory/notes', f), 'utf8') : '')]));
+  const until = async (ok, what) => {
+    for (let i = 0; i < 100; i++) {
+      if (ok(notes())) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    throw new Error(what + ': ' + JSON.stringify(notes()));
+  };
+  await Promise.all([
+    runner.check('the name you are giving a note goes to what you wrote, also when the note changes elsewhere just then', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      const met = page.waitForResponse(r => r.request().method() === 'PUT' && r.status() === 409);
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Cove.md`);
+      await end(page, '.ns-body .sheet p');
+      await page.keyboard.type('And seals.');
+      put('memory/notes/Cove.md', 'From elsewhere.\n');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('Seals');
+      await met;
+      await page.waitForTimeout(400);
+      await page.keyboard.type(' at noon');
+      must((await page.inputValue('.ns-title')) === 'Seals at noon', 'the name you gave it: ' + (await page.inputValue('.ns-title')));
+      await page.keyboard.press('Enter');
+      await until(n => n['Seals at noon.md']?.includes('And seals.') && n['Cove.md'] === 'From elsewhere.\n' && !Object.keys(n).some(x => x.startsWith('Cove (')), 'the names');
+      await page.close();
+    }),
+    runner.check('a note without a name still takes it from its first line when it changed elsewhere', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/new/Weir`);
+      await page.waitForSelector('.ns-title:focus');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.keyboard.type('Herons');
+      await page.waitForFunction(() => location.hash.includes('/n/Weir/'));
+      const at = decodeURIComponent(page.url().split('/n/')[1]);
+      put('memory/notes/' + at, 'From elsewhere.\n');
+      const met = page.waitForResponse(r => r.request().method() === 'PUT' && r.status() === 409);
+      await page.keyboard.type(' at dusk');
+      await met;
+      await page.waitForFunction(() => location.hash.includes('yours'));
+      must((await page.inputValue('.ns-title')) === '', 'it has a name you did not give it: ' + (await page.inputValue('.ns-title')));
+      await page.evaluate(() => (location.hash = '#human-memory/n/Harbour.md'));
+      const weir = () => files('memory/notes/Weir', '')();
+      for (let i = 0; i < 100 && !fs.existsSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md')); i++) await page.waitForTimeout(100);
+      must(weir().length === 2 && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes/Weir/Herons at dusk.md'), 'utf8').includes('Herons at dusk') && fs.readFileSync(path.join(srv.archiveDir, 'memory/notes', at), 'utf8') === 'From elsewhere.\n', JSON.stringify(weir()));
+      await page.close();
+    }),
+  ]);
+  await Promise.all([
+    runner.check('a day pressed twice while its words are on their way is one day: what you write is known until it is saved', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      let asked = 0;
+      await page.route('**/api/memory/h-2025-03-07', async route => {
+        if (route.request().method() === 'GET') asked++, await new Promise(done => setTimeout(done, 300 * asked));
+        return route.continue();
+      });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory`);
+      await page.locator('.db-day[data-id="h-2025-03-07"] .sheet').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(60);
+      await page.keyboard.press('Enter');
+      await page.waitForSelector('.md-edit:focus');
+      await page.waitForTimeout(700); // a second answer would be here by now
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(' lantern words');
+      const field = await page.evaluate(() => [document.activeElement.className, document.activeElement.value, document.querySelector('.db-day[data-id="h-2025-03-07"]')?.innerText].join(' | '));
+      const kept = await page.evaluate(async () => {
+        dispatchEvent(new Event('alexandria:keep'));
+        while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
+        return document.documentElement.dataset.keeping || 'kept';
+      });
+      const now = fs.readFileSync(path.join(srv.archiveDir, 'memory/yours/h-2025-03-07.md'), 'utf8');
+      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now} The field: ${field}`);
+      await page.close();
+    }),
+    runner.check('a name you chose to write over is still chosen when the note changes elsewhere just then', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.route('**/api/notes/file', async route => {
+        if (route.request().method() === 'PUT') await new Promise(done => setTimeout(done, 1500)); // you have chosen the name before it is refused
+        return route.continue();
+      });
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Reed.md`);
+      await end(page, '.ns-body .sheet p');
+      await page.keyboard.type('And geese.');
+      put('memory/notes/Reed.md', 'From elsewhere.\n');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.waitForFunction(() => document.querySelector('.ns-title').value.startsWith('Reed (yours'));
+      await page.keyboard.type('Geese');
+      await page.keyboard.press('Enter');
+      await until(n => n['Geese.md']?.includes('And geese.') && n['Reed.md'] === 'From elsewhere.\n', 'the names');
+      await page.close();
+    }),
+    runner.check('a template that changes elsewhere while you give it a name: your words get the name, and you write on', async () => {
+      const page = await ctx.newPage();
+      page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/templates/note/Dune.md`);
+      await end(page, '.sheet p');
+      put('templates/note/Dune.md', 'From elsewhere.\n');
+      await page.keyboard.type('one');
+      await page.click('.ns-title');
+      await page.keyboard.press('Control+a');
+      await page.keyboard.type('Beach');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Now and further. ', { delay: 60 });
+      const beach = path.join(srv.archiveDir, 'templates/note/Beach.md'),
+        now = () => (fs.existsSync(beach) ? fs.readFileSync(beach, 'utf8') : '');
+      for (let i = 0; i < 100 && !(now().includes('Now and further.') && now().includes('Sand. one')); i++) await page.waitForTimeout(100);
+      const all = fs.readdirSync(path.dirname(beach)).filter(x => /^(Dune|Beach)/.test(x)).sort().join();
+      must(now().includes('Now and further.') && now().includes('Sand. one') && all === 'Beach.md,Dune.md', `${all}: ${now()}`);
+      await page.close();
+    }),
+  ]);
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
