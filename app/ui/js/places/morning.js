@@ -13,10 +13,6 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 
 const of = (name, part) => h('span', { class: 'mn-of' }, h('b', null, name), part ? h('span', null, part) : null);
-/** The day, as a heading. Its number is drawn once what draws it is here. */
-const part = (d, how) => new Intl.DateTimeFormat('en-GB', how).format(d);
-const dayOn = now => h('h1', { class: 'mn-day' }, h('span', { class: 'mn-weekday' }, part(now, { weekday: 'long' })), ' ', h('span', { class: 'mn-num' }, h('b', null, part(now, { day: 'numeric' }))), ' ', h('span', { class: 'mn-month' }, part(now, { month: 'long' })));
-let line, drawDay; // morning-lines.js, fetched with the first of these pages
 const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
 /** Your words, *italics* as italics, with the caret in them where there is one. */
@@ -106,28 +102,20 @@ function fit(lead) {
   lead.style.setProperty('--fit', a);
 }
 
-const inkedAt = x => { const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }; // where the words are, not the room they were given
-/** Where a line takes hold of a book, at the side s of it (1 right, -1 left): by what the theme says (data-hold), a drawing by its outermost point near its head, a plain one a little below its corner. */
-function hold(el, s, u) {
-  const { top, left, right } = el._ink, rod = el.querySelector('[data-hold]')?.getBoundingClientRect(), box = el.getBoundingClientRect(); let at = null;
-  if (rod) return [s > 0 ? Math.min(rod.right, box.right) : Math.max(rod.left, box.left), (rod.top + rod.bottom) / 2];
-  for (const x of el.querySelectorAll('[data-picture] :is(path, line, rect, ellipse, circle)')) {
-    const m = x.getScreenCTM(), long = m && x.getTotalLength(); if (!long) continue;
-    for (let i = 0; i <= 16; i++) { const q = x.getPointAtLength(long * i / 16).matrixTransform(m); if (q.y < top + 46 * u && (!at || s * q.x > s * at.x)) at = q; }
-  }
-  return at ? [at.x + s * 4 * u, at.y] : [(s > 0 ? right : left) + s * 3 * u, top + 30 * u];
-}
-/** The line from one passage to the thought to the other, in the ink of the agent who found it. */
+/** The dotted thread from one passage to the thought to the other, in the ink of the agent who found it. */
 function thread(el, big) {
-  el.querySelectorAll('.mn-thread').forEach(x => x.remove());
+  el.querySelector('.mn-thread')?.remove();
   const box = el.getBoundingClientRect(), u = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1, at = (...n) => n.map((v, i) => (v - (i % 2 ? box.top : box.left)).toFixed(1)).join(' ');
-  const [one, two] = [...el.querySelectorAll('.mn-end')].map(inkedAt), mid = inkedAt(el.querySelector('.mn-thought')), y = mid.top + mid.height * .36, g = 14 * u, held = (x, q) => Math.max(q.left + 10 * u, Math.min(q.right - 10 * u, x));
-  const lay = (d, u, seed, small) => { const t = h('span', { class: 'mn-thread voice', 'data-agent': el.dataset.agent, 'aria-hidden': 'true' }); el.append(t); line(t, d, { kind: 'found', seed, u, small }); };
+  const inked = x => { const r = document.createRange(); r.selectNodeContents(x); return r.getBoundingClientRect(); }; // where the words are, not the room they were given
+  const [one, two] = [...el.querySelectorAll('.mn-end')].map(inked), mid = inked(el.querySelector('.mn-thought')), y = mid.top + mid.height * .36, g = 12 * u;
+  let d;
   if (big) {
     const right = one.left > two.left, near = right ? mid.right : mid.left, far = right ? mid.left : mid.right, s = right ? 1 : -1; // the first passage is at the right: the thread comes down on that side
-    const x1 = held(near + s * 96 * u, one), x2 = held(far - s * 96 * u, two), y1 = one.bottom + g, y2 = two.top - g, n = near + s * 20 * u, f = far - s * 20 * u;
-    lay(`M${at(x1, y1)}C${at(x1, y1 + (y - y1) * .6, n + (x1 - n) * .6, y, n, y)}`, u, 5, true); lay(`M${at(f, y)}C${at(f + (x2 - f) * .6, y, x2, y2 - (y2 - y) * .6, x2, y2)}`, u, 8, true);
-  } else { const x = one.left + 6 * u, y1 = one.bottom + g * .7, y2 = two.top - g * .6; lay(`M${at(x, y1)}C${at(x + g, y1 + (y2 - y1) * .3, x + g, y1 + (y2 - y1) * .7, x, y2)}`, u * .6, 5, true); }
+    const x1 = near + s * 96 * u, x2 = far - s * 96 * u, y1 = one.bottom + g, y2 = two.top - g, n = near + s * g, f = far - s * g;
+    d = `M${at(x1, y1)}C${at(x1, y1 + (y - y1) * .6, n + (x1 - n) * .6, y, n, y)}M${at(f, y)}C${at(f + (x2 - f) * .6, y, x2, y2 - (y2 - y) * .6, x2, y2)}`;
+  } else { const x = one.left + 6 * u, y1 = one.bottom + g * .7, y2 = two.top - g * .6; d = `M${at(x, y1)}C${at(x + g, y1 + (y2 - y1) * .3, x + g, y1 + (y2 - y1) * .7, x, y2)}`; }
+  el.append(h('span', { class: 'mn-thread voice', 'data-agent': el.dataset.agent, 'aria-hidden': 'true' }, svg('svg', {})));
+  el.lastChild.firstChild.append(svg('path', { d }));
 }
 
 const saying = new Set(); // on its way: a page that is drawn again meanwhile does not say it twice
@@ -144,7 +132,7 @@ export function mount(main, route, ctx) {
   tellAll();
   const now = new Date(), sheet = h('div', { class: 'mn-sheet scroller' });
   const page = h('div', { class: 'page morning even' }, sheet);
-  const name = dayOn(now);
+  const name = h('h1', { class: 'mn-day' }, new Intl.DateTimeFormat('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }).format(now).replace(',', ''));
   main.append(page); sheet.append(name);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.

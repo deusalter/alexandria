@@ -1038,6 +1038,20 @@ html[data-theme=tacet] .t-playhead-line::before {
 html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }
+/* A rule that sets `font` whole takes that away again, and a 4 without its hairlines is read as a 1. So whatever is set in the
+   display face says it once more; it is a list, not a star, or every word of an open book would be styled again with it. */
+html[data-theme=tacet] :is(h1, h2, h3, b, .fi-field input, .set-nav a, .no-words > *, .wordmark, .big, .cs-plate, .cv-group-label, .cv-node-head, .dl-crux, .fi-group, .fi-title, .fi-name, .gc-name, .gd-date, .gd-names, .gv-name, .held-head, .held-name, .ix-find, .ix-title, .lib-title, .live-empty-line, .look-name, .mg-title, .db-book, .ga-title, .md-base-name, .ns-title, .pn-h, .sh-title, .n1, .th-title, .mn-day, .any, .rt-add, .rt-book, .rt-q, .rt-ends, .set-name, .set-nav, .one, .set-title, .src-when, .src-who, .src-shelf, .tp-sheet, .md-embed-from, .ask-others, .bring-title) { font-variation-settings: "opsz" 13 !important; }
+
+/* Search: a page of your own words is read in ink, as in the Studio; the face says whose they are. */
+html[data-theme=tacet] #finder :is(.fi-text, .fi-line).mk-you { color: var(--ink); }
+
+/* Who is in it is not a place in the text: there is nothing to follow at the edge. */
+html[data-theme=tacet] .writing-page.names .t-playhead-rail { visibility: hidden; }
 
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
+/* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
+html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
+
+/* How another place, or another light, comes: a bar of four beats. */
+html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }

@@ -4,9 +4,6 @@
 
 /* Unscoped menu swatch (contract requirement) */
 
-/* Bodoni draws + / × and − in hairlines, which vanish at the size of a label: these four come from the face you write in. */
-@font-face { font-family: "Legenda signs"; font-weight: 400 900; font-display: swap; src: url("/ui/fonts/alegreya/Alegreya-VF.woff2") format("woff2"); unicode-range: U+2B, U+2F, U+D7, U+2212; }
-
 /* ------------------------------------------------------------------ tokens: salt pan (day) */
 html[data-theme=legenda] {
   --ground: #F3F3EE;
@@ -931,11 +928,11 @@ html[data-theme=legenda] #toast {
 .lg-gutter-shade {
   position: fixed;
   top: 0;
-  bottom: 0;
+  bottom: calc(48 * var(--u, 1px));   /* it ends softly above the words at the foot, which begin at the very edge when something stands beside the page */
   left: 0;
   width: clamp(20px, 4vw, 78px);
-  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
-  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
+  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
+  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
   pointer-events: none;
   background: linear-gradient(90deg, rgba(36, 35, 43, .03), transparent);
 }
@@ -961,6 +958,8 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look *) { font-variation-settings: "opsz" 13 !important; }
 
 /* People: no columns, so no rules between them */
-html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark) { display: none; }
+html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
 /* An open panel has an edge of its own there. */
 html[data-theme=legenda] .reading-host:has(> .page-panel:not([hidden])) .lg-rule-v.left { display: none; }
+/* How another place, or another light, comes: hatched in with crayon, from the left. */
+html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 260px), transparent 0), repeating-linear-gradient(-56deg, #000 0 7px, transparent 8px 13px), linear-gradient(112deg, #000 calc(var(--laid) * (100% + 260px) - 170px), transparent calc(var(--laid) * (100% + 260px))); --comes-by: add, intersect; }

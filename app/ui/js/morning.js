@@ -116,7 +116,7 @@ const without = (text, at, by, put = () => '') => {
   return [out + text.slice(from), to];
 };
 /** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
-const MARKUP = [[/\r/g], [/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+const MARKUP = [[/\r/g], [/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [FORMULA, read], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
   [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
 export const plainAt = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
 let noted = null; // the note or the day you last wrote in, as it is now: { path or day, at, content }
@@ -190,7 +190,7 @@ export function passageIn(text) {
 function earlier(notes, not) {
   for (const { id, date: d, title, content } of notes) {
     const words = !not.includes(id) && passageIn(content), path = id.startsWith('note:') && id.slice(5); if (!words) continue;
-    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: !title || title === longDate(d) ? '' : title };
+    if (!path) return { kind: 'note', id, words, href: '#human-memory/' + id, name: date(d), part: calledOf({ title, date: d }) };
     return { kind: 'note', id, words, href: toNote(path), name: title === d ? date(d) : title, part: d && !title.includes(d) ? date(d) : '' };
   }
   return null;
@@ -347,7 +347,7 @@ function once(things, by) {
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref), work: [...A.works, ...A.manuscripts].find(w => w.id === own.id) || null }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
 };
 function found(id, shown, here = null) {
   // One that has the same words at both sides, or is about the paragraph you stopped in, stands there on another day.

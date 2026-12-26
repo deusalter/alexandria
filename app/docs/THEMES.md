@@ -10,7 +10,7 @@ A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `
 
 To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; Settings shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
 
-A theme uses the app only through `js/theme-kit.js`. What draws its day may also take `figure`, `inked`, `shaded` and `written` out of `js/figure.js` (how a number stands at a height, and where its ink is), which is fetched with the first morning page:
+A theme uses the app only through `js/theme-kit.js`:
 
 ```js
 import * as kit from '../../js/theme-kit.js';
@@ -48,8 +48,8 @@ kit.registerTheme({
   swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
   reading: 'How to read this theme’s marks.',         // not shown at present
-  slots: { shelf, ornament, furniture, strand, nothing, month },   // optional components
-  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered) in outline
+  slots: { shelf, ornament, furniture, strand, nothing, month, tie },   // optional components
+  outlines: true,                                     // the shelf can draw a book you do not have yet (work.offered): faint, in full while it is chosen (kit.asYours(work) is how it would look were it yours), and in outline when kit.unknown(work)
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
 });
 ```
@@ -128,6 +128,10 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
 - **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
 - **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll. In the Studio the whole manuscript runs under the furniture: what you draw at a note goes into `ctx.page.layer`, which runs with the text, from `ctx.page.onNotes = () => …`, called whenever `ctx.page.notes()` have moved.
+
+### How a page comes
+
+Another place, another light and another theme are laid over what you saw in the theme's own manner: Mordant's runs over the paper like a wash, Habitus opens a lens, Fair Sheet is unrolled. It is one rule at the end of `theme.css`, a mask, `--comes` (and `--comes-by`, its `mask-composite`), for `.comes` and for `[data-moves=light]::view-transition-old(root)`, in which `--laid` runs from 0 to 1. At 0 nothing of the new page may be seen, and at 1 all of it. Between the two one edge, or a narrow band, goes over the page: never stripes or a pattern of light and dark over all of it, which hurts some eyes when day turns into night (Proof's dots stand only in the edge). How long it takes is not the theme's to say. `tests/ui-moves.mjs` holds each theme to this.
 
 ## 5. What a theme may not change
 

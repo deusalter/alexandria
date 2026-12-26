@@ -3405,7 +3405,8 @@ export function extractHtmlDocument(html, {
         }
         return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
       };
-      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
+      let next = at + 1; while (next < container.children.length && isSkipBetween(container.children[next])) next++;
+      const after = container.children[next];
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();

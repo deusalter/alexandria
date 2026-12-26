@@ -683,9 +683,33 @@ function nearby(page) {
 
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
-  page.append(
-    nothing('Nothing new', b('Look now', () => go('#discovery/look'), 'primary'), foot('new', null, true)),
-  );
+  lie(page, 'Nothing new', b('Look now', () => go('#discovery/look'), 'main big'));
+  page.append(foot('new', null, true));
+}
+/** Two pages lie open and wait, with how your books or drafts begin when there are no more than two. */
+function lie(page, title, act, chapters = []) {
+  const side = (ref, k) => {
+      const x = ref && passageOf({ ref });
+      return x?.quote ? leaf(x, k) : blank(k);
+    },
+    [l, r] = [side(chapters[0], 'l'), side(chapters[1], 'r')],
+    h1 = h('h1', { class: 'th-title' }, h('span', null, title)),
+    canvas = threads(),
+    el = h('section', { class: 'join looking lying' }, l, h('div', { class: 'thought mind-empty', 'data-empty': 'true' }, h1, h('div', { class: 'th-acts' }, act)), r, canvas);
+  page.append(el);
+  keepSettled(el, () => {
+    for (const x of [l, r]) if (x.view) settleLeaf(x);
+    const box = el.getBoundingClientRect(),
+      [a, m, z] = [l, h1.firstChild, r].map(x => x.getBoundingClientRect()),
+      y = m.top + m.height / 2;
+    canvas.setAttribute('width', box.width);
+    canvas.setAttribute('height', box.height);
+    canvas.replaceChildren();
+    if (a.right > m.left) return; // one above the other
+    thread(canvas, a.right, y, m.left - 16, y, 'l');
+    thread(canvas, z.left, y, m.right + 16, y, 'r');
+  });
+  if (chapters.length) fetchPages(el, chapters.map(ref => ({ ref })));
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
@@ -848,12 +872,17 @@ const looker = () => {
     A single book lies on the right alone. */
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
-    sources = [...known.folders, ...books];
-  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
-  if (books.length + known.notes + drafts < 2) {
-    page.append(
-      nothing('Discoveries', h('a', { class: 'primary', href: '#library' }, books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books'), foot(null)),
-    );
+    written = m => (m.chapters || []).find(c => (c.rawText || (c.text || []).join('')).trim()),
+    drafts = A.manuscripts.filter(written),
+    days = A.memories.some(m => m.voice !== 'correspondent' && m.kind !== 'letter' && [].concat(m.text || []).join('').trim()),
+    yours = [...known.folders, ...(days ? [{ id: DAYS, title: 'Your days' }] : []), ...drafts],
+    all = [...yours, ...books],
+    one = books.length === 1 && yours.length > 0,
+    begins = w => (drafts.includes(w) ? written(w).id : (w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]);
+  if (all.length < 2 && known.notes < 2) {
+    const say = books.length ? 'Add another book' : all.length ? 'Add a book' : 'Add two books';
+    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), books.map(begins));
+    page.append(foot(null));
     return;
   }
   // Between two there is nothing to choose: both lie open.

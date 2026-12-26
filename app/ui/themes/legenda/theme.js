@@ -171,7 +171,6 @@ function inHand(el) {
 // While you write it too: it begins in the hand, and goes over to italic with the letter that makes it long.
 document.addEventListener('input', e => { if (e.target.matches?.('.note .nt') && kit.state.theme === 'legenda') inHand(e.target); }, true);
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'legenda',
   name: 'Legenda',

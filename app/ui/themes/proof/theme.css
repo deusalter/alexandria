@@ -189,5 +189,11 @@ html[data-theme=proof] .edge { --eg-names: calc(48 * var(--u)); }
 html[data-theme=proof] .nc-foot { margin-inline: calc(-1 * var(--s-2)) calc(-1 * var(--s-4)); }
 html[data-theme=proof] .nc-foot .mbt { padding-inline: var(--s-2); }
 
+/* Three keys for one thing stand in their column in the wide face as well. */
+html[data-theme=proof] .set-sheet { --keys: calc(104 * var(--u)); } html[data-theme=proof] .set-sheet dd { word-spacing: -.22em; }
+
 /* Nothing here yet (nothing.js): printed dot for dot. */
 .no-proof { image-rendering: pixelated; }
+
+/* How another place, or another light, comes: it is printed from the top, and its edge is in dots. */
+html[data-theme=proof] .comes, html[data-theme=proof][data-moves=light]::view-transition-old(root) { --printed: calc(var(--laid) * (100% + 220px) - 220px); --comes: linear-gradient(#000 var(--printed), transparent 0), radial-gradient(circle, #000 42%, transparent 50%) 0 0 / 7px 7px, linear-gradient(#000 var(--printed), transparent calc(var(--printed) + 220px)); --comes-by: add, intersect, add; }

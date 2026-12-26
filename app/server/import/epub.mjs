@@ -1143,8 +1143,10 @@ function chaptersInEastLines(docs, named) {
 function chaptersUnderDrawnTitles(docs) {
   const found = [], headings = docs.reduce((n, { docData }) => n + docData.items.filter((it) => it.kind === 'h').length, 0);
   for (const { docData: { items } } of docs) items.forEach((it, i) => {
-    const next = items.slice(i + 1).find((x) => x.kind !== 'break');
-    if (it.kind === 'image' && next?.dropcap?.image && /\p{L}{3}/u.test(it.alt || '') && !/\d/.test(it.alt) && it.alt.length <= 90) found.push({ items, it });
+    if (it.kind !== 'image') return;
+    let n = i + 1; while (items[n]?.kind === 'break') n++;   // no copy of what follows: a file may have 60,000 lines
+    const next = items[n];
+    if (next?.dropcap?.image && /\p{L}{3}/u.test(it.alt || '') && !/\d/.test(it.alt) && it.alt.length <= 90) found.push({ items, it });
   });
   if (found.length < 5 || found.length <= headings * 2) return false;
   for (const { items, it } of found) { items.splice(items.indexOf(it), 0, { kind: 'h', tag: 'h2', level: 2, text: it.alt, em: [], strong: [], sc: [], ruby: [], ids: it.ids || [], fnHrefs: [], begins: true, plain: true }); it.ids = []; }

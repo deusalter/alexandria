@@ -12,7 +12,6 @@ const grey = (hex, night) => {
 
 // Tafel A ("The wall", 03-atlas): open fitted to the shell's graph stage with no 150 px HUD void and
 // crisp, wrapped board titles. Bounds of the deterministic n=5000 constellation wall: 1470 x 926.4.
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "Instrument Serif"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'zwischenraum', name: 'Zwischenraum', origin: '03-atlas',
   tagline: 'Black panels and pinned photographs; what stands next to what is the thought.',

@@ -198,3 +198,6 @@ html[data-theme=mordant] .writing-page.names .m-vine { display: none; }
 
 /* Nothing here yet (nothing.js): the seed's colour, laid on when it is dry. */
 .no-colour { opacity: 0; transition: opacity .7s ease-out; } .no-colour.is-dry { opacity: 1; } @media (prefers-reduced-motion: reduce) { .no-colour { transition: none; } }
+
+/* How another place, or another light, comes: a wash runs over the paper, wet at its edge. */
+html[data-theme=mordant] .comes, html[data-theme=mordant][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(112deg, #000 calc(var(--laid) * 165% - 65%), transparent calc(var(--laid) * 165%)); }

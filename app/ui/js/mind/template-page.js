@@ -47,31 +47,31 @@ export async function templates(P, path, naming) {
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
-  const drawn = () => [
-    h('h1', { class: 'ns-title' }, 'Templates'),
-    ...KINDS.flatMap(([kind, name, every]) => {
-      const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
-      return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
-    }),
-  ];
-  const list = h('div', { class: 'fp scroller' });
-  let none = null;
+  const make = sheets();
+  const list = h('div');
   const draw = () => {
-    none?.remove();
-    none = all.length ? null : nothing('No templates yet');
-    if (none) return (list.remove(), P.page.append(none));
-    list.replaceChildren(...drawn());
-    if (!list.isConnected) P.leaf.append(list);
+    list.className = all.length ? 'fp scroller' : 'mind-empty';
+    list.replaceChildren(
+      h('h1', { class: all.length ? 'ns-title' : null }, all.length ? 'Templates' : 'No templates yet'),
+      ...KINDS.flatMap(([kind, name, every]) => {
+        const some = all.filter(t => t.kind === kind).sort((a, b) => a.name.localeCompare(b.name));
+        return some.length ? [h('h2', { class: 'tp-kind' }, name), ...some.map(t => row(t, every))] : [];
+      }),
+      make,
+    );
   };
   draw();
+  P.leaf.append(list);
   // One came, went or has another name since.
   const again = async () => {
     const now = await api('GET', '/api/templates').catch(() => null);
-    if (!now || !(none || list).isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
+    if (!now || !list.isConnected || JSON.stringify(now.templates) === JSON.stringify(all)) return;
     all = now.templates;
-    const at = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    const was = list.contains(document.activeElement) && document.activeElement;
     draw();
-    if (at) ([...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a'))?.focus({ preventScroll: true });
+    if (!was) return;
+    const at = was.getAttribute('href');
+    (at ? [...list.querySelectorAll('a')].find(a => a.getAttribute('href') === at) || list.querySelector('a, button') : was).focus({ preventScroll: true });
   };
   P.stop.push(onFiles('template', again));
 }

@@ -129,7 +129,6 @@ function colourBar() {
   return bar;
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
@@ -151,13 +150,14 @@ kit.registerTheme({
         least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: w => (w - beside) * 1.2, good: plate, // the larger pictures, then the wider words
         title: (w, high) => ({ wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 }),
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;
-          const c = h('canvas', { class: 'p-plate', width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
-          if (!w.offered) {
-            print(c, sheet(w.id, c.width, c.height), night);
-            if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height), night) }); }
-          }
-          return [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const own = sheet(w.offered ? w.id + ' pull' : w.id, c.width, c.height);
+          // A book you may add is a first pull, thin and in one ink. The one you choose is printed. Of one nobody knows there is only the plate.
+          if (w.offered && !kit.unknown(w)) { let was = null; c.pull = (full) => { if (full !== was) print(c, (was = full) ? own : (x, y) => [own(x, y)[0] * .42, 0], night); }; }
+          else if (!w.offered) print(c, own, night);
+          if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height, night), night) }); }
+          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
         },
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });

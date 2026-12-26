@@ -1,22 +1,9 @@
 // Nothing here yet: the bare line of the shelf, and one seed on it. It has just opened; its root has gone through the line.
 import { sheet } from '../../js/nothing.js';
 import { Grow as G } from './grow.js';
-import { Wash } from './wash.js';
+import { glaze, Wash } from './wash.js';
 
 const INKS = { day: { earth: '#4a2412' }, night: { earth: '#cdb48e' } };
-
-/** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
-export function glaze(canvas, picture, night) {
-  canvas.width = picture.width; canvas.height = picture.height;
-  const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(picture, 0, 0);
-  const img = pen.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const a = night ? Math.max(d[i], d[i + 1], d[i + 2]) : 255 - Math.min(d[i], d[i + 1], d[i + 2]);
-    if (a) for (let k = 0; k < 3; k++) d[i + k] = night ? d[i + k] * 255 / a : 255 - (255 - d[i + k]) * 255 / a;
-    d[i + 3] = a;
-  }
-  pen.putImageData(img, 0, 0);
-}
 
 export function nothing(el, { w, h, u, night, seed, words, act }) {
   const r = G.rng(seed + 11), strokes = [], floor = act ? act.y + act.h + 1.5 * u : words.w ? words.y + words.h + 22 * u : h > 420 * u ? h * .7 : h - 52 * u, dpr = Math.min(2, devicePixelRatio || 1);

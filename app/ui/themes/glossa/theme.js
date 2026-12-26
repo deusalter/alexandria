@@ -15,7 +15,6 @@ function yearShort(w) {
   return '';
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'glossa',
   name: 'Glossa',
@@ -44,13 +43,14 @@ kit.registerTheme({
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;
+      if (ctx.plate) { const [w] = ctx.all; el.append(h('div', { class: 'gl-alone', role: 'option', 'data-picture': true }, h('span', { class: 'gl-ti' }, w.short || w.title))); return; } // on the morning page, as wide as its column
       kit.grid(el, ctx, {
         spine: { font: 'italic 400 "Newsreader"' },
         least: 260, most: 1184, middle: false, across: 48, down: 2, tall: () => 70, grow: 2.4, good: (w, h) => Math.min(w / 6.4, h - 37), // as large as its titles
         title: (w, h) => ({ wide: w - 4, high: h - 38, sizes: [168, 148, 130, 114, 98, 84, 76, 68, 60, 54, 48, 43, 39, 35, 31, 28, 25, 22, 20, 18, 16, 14], leading: 1.08, lines: 1 }),
         draw(w, b, { size, name: nameOf }) {
           const mine = w.id.startsWith('ms-'), name = nameOf(w), far = Math.max(0, Math.min(1, w.progress || 0));
-          return [h('span', { class: 'gl-ti', style: { fontSize: size(w) + 'px' } }, name),
+          return [h('span', { class: 'gl-ti', 'data-picture': true, style: { fontSize: size(w) + 'px' } }, name),
             h('span', { class: 'gl-au' }, mine ? '' : w.author || '', !mine && yearShort(w) ? h('i', {}, yearShort(w)) : null), h('i', { class: 'gl-far', style: { width: far * 100 + '%' } })];
         },
       });

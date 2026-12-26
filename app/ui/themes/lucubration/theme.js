@@ -75,7 +75,6 @@ function shadeSpine(baseHex, dx, day) {
   return { bg: `linear-gradient(90deg, ${stops.join(', ')})`, ink, titleAlpha };
 }
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('600 100px "Cormorant Garamond"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'lucubration',
   name: 'Lucubration',

@@ -31,7 +31,6 @@ const arcHatch = (cx, cy, r0, r1, a0, a1, step) => {
 };
 const AGENT_VAR = { claude: 'var(--p-claude)', codex: 'var(--p-codex)', antigravity: 'var(--p-antigravity)' };
 
-const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Junicode"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'engine',
   name: 'Paper Engine',

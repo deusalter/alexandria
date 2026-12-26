@@ -17,7 +17,7 @@ import { arrow, openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { all, onChange, pictureOf, wear, worn } from '../mind/compositions.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
-import { nothing, toast } from '../pieces.js';
+import { toast } from '../pieces.js';
 import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -420,14 +420,6 @@ export function mount(main, route, app) {
       return { late: true, destroy() { left = true; } };
     }
     written = null; // asked again when you come back
-    main.append(
-      h(
-        'div',
-        { class: 'page mind' },
-        nothing('Graph', h('a', { class: 'primary', href: '#library' }, 'Add a book')),
-      ),
-    );
-    return {};
   }
   if (state.route.arg === 'pictures' && !bare) {
     G.hide();
