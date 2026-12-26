@@ -595,6 +595,23 @@ async function modelOfAntigravity() {
   }
 }
 
+/** The model the person chose in Codex and how long it may think, as `-c` takes them. Its settings as a whole stay out of a
+ *  question. A model from elsewhere than OpenAI needs more of them than its name, so then it is as if none was chosen. */
+async function chosenInCodex() {
+  try {
+    const file = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml');
+    const top = (await fs.readFile(file, 'utf8')).split(/^\s*\[/m)[0];
+    const from = /^\s*model_provider\s*=\s*(.*)$/m.exec(top)?.[1];
+    if (from && !/^(["'])openai\1\s*(?:#.*)?$/.test(from.trim())) return [];
+    return ['model', 'model_reasoning_effort'].flatMap((key) => {
+      const value = new RegExp(`^\\s*${key}\\s*=\\s*(["'])([\\w.:/-]{1,80})\\1\\s*(?:#.*)?$`, 'm').exec(top)?.[2];
+      return value ? ['-c', `${key}="${value}"`] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export const CODEX_DISABLED_FEATURES = [
   'shell_tool',
   'unified_exec',
@@ -620,7 +637,7 @@ export function buildAgentInvocation(
   bin,
   workDir,
   fullPrompt,
-  { useMcp = true, mcpArgs = [], model = null, picture = null, quick = false } = {}
+  { useMcp = true, mcpArgs = [], model = null, chosen = [], picture = null, quick = false } = {}
 ) {
 
   if (agentId === 'claude') {
@@ -677,6 +694,7 @@ export function buildAgentInvocation(
       '-c', 'tools.experimental_request_user_input.enabled=false',
       // It cannot open them, and their names are the person's own.
       '-c', 'skills.include_instructions=false',
+      ...chosen,
       ...mcpArgs,
       // Before another flag: it takes every word that follows for a picture.
       ...(picture ? ['-i', picture.path] : []),
@@ -956,6 +974,8 @@ async function reply({
     : null;
   const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agent-'));
   const childEnv = sanitizeChildEnv(process.env, resolvedArchiveDir);
+  // What is wanted quickly is left to the model Codex comes with, which answers at once.
+  const theirs = agent === 'codex' && !quick ? await chosenInCodex() : [];
   let mcpSession = null;
   let invocation = null;
   let home = null;
@@ -977,6 +997,7 @@ async function reply({
         useMcp: Boolean(mcpSession?.inlineSupported),
         mcpArgs: mcpSession?.args || [],
         model,
+        chosen: theirs,
         picture,
         quick,
       });
