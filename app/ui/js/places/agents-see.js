@@ -71,6 +71,7 @@ function named(ref, label, vaults) {
   if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
+const DAYS = 'days', MANY = 12; // so many of the days that came together stand on one line
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
 
 /** changed: called when something was made private, or opened. */
@@ -78,7 +79,7 @@ export function mayRead(host, changed = () => {}) {
   const list = h('div', { class: 'see-list' });
   const find = h('input', { type: 'search', class: 'see-find', placeholder: 'Find a book, a folder or a note', 'data-unsent': '', oninput: () => { upTo.found = LIMIT; draw(); } });
   host.append(find, list);
-  let rules = null, vaults = new Set(), files = null;
+  let rules = null, vaults = new Set(), files = null, days = [], daysMay = false; // days: those that came from Obsidian closed, which are opened and closed together
   const upTo = { all: LIMIT, found: LIMIT };
   const turned = new Set(); // what you changed here stays in the list, to be changed back
 
@@ -97,6 +98,10 @@ export function mayRead(host, changed = () => {}) {
     return (line = line.then(() => put(x, may)).catch(e => toast(e.message, 6000)).then(take).catch(e => toast(e.message, 6000)).then(() => { if (wanted.get(ref) === mine) wanted.delete(ref); }).then(draw).then(changed));
   };
   async function put({ ref, name }, may) {
+    if (ref === DAYS) {
+      await api('POST', '/api/privacy/exclusions', { entries: days.map(x => ({ ref: x, label: A.get(x)?.title || '' })), excluded: !may });
+      return take();
+    }
     const send = (method, body) => api(method, '/api/privacy/exclusions' + (method === 'DELETE' ? '?' + new URLSearchParams(body) : ''), method === 'DELETE' ? null : body);
     if (isFolder(ref)) {
       // A folder made private closes all that is in it. One that is opened leaves a private one in it private.
@@ -134,22 +139,31 @@ export function mayRead(host, changed = () => {}) {
       refs.sort((x, y) => starts(x) - starts(y));
     } else {
       // What stands in a private folder is private with it, and is not said again.
-      const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) seen.add(r);
+      const now = reader(rules), seen = new Set(said.keys()); for (const r of turned) if (r !== DAYS) seen.add(r); // the days have a line of their own
+      // Years of days that were closed as they came are one line. While most of them stand alike, the others are lines of their own.
+      const here = brought.filter(r => A.get(r)), shut = here.filter(r => !now.may(r)), most = shut.length * 2 > here.length;
+      days = here.length > MANY ? here : [];
+      if (days.length && most) for (const r of shut) if (!turned.has(low(r))) seen.delete(low(r));
+      daysMay = !most;
       refs = [...seen].filter(r => !isIts({ ref: r })).filter(r => turned.has(r) || now.may(said.get(r).ref) !== now.mayAbove(said.get(r).ref)).map(r => named(said.get(r)?.ref || known.get(r) || r, said.get(r)?.label, vaults));
       const kind = x => (SCOPES[x.ref] ? 0 : isFiled(x.ref) ? 1 : 2);
-      refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : x.name.localeCompare(y.name)));
+      refs.sort((x, y) => kind(x) - kind(y) || (kind(x) === 1 ? pathOf(x.ref).localeCompare(pathOf(y.ref), undefined, { numeric: true }) : (A.get(y.ref)?.date || '').localeCompare(A.get(x.ref)?.date || '') || x.name.localeCompare(y.name)));
+      const num = n => n.toLocaleString('en');
+      if (days.length) refs.unshift({ ref: DAYS, name: 'Days from Obsidian', under: most && shut.length < days.length ? `${num(shut.length)} of ${num(days.length)} days` : `${num(days.length)} days` });
     }
     for (const x of refs) known.set(low(x.ref), x.ref);
     const is = reader(rules), at = document.activeElement, held = list.contains(at) && [at.closest('.see-row')?.dataset.ref, at.matches('.see-row')];
     // A row that takes the keyboard itself: no key changes anything there, arrows scroll, and Tab goes on to its choice.
     const onto = (r, itself, how) => { const to = itself ? r : r?.querySelector('[aria-checked=true]'); if (itself && r) r.tabIndex = -1; to?.focus(how); };
     const which = words.length ? 'found' : 'all', some = refs.slice(0, upTo[which]), left = refs.length - some.length;
-    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? is.may(x.ref))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
+    list.replaceChildren(...some.map(x => row(x, wanted.get(low(x.ref))?.may ?? (x.ref === DAYS ? daysMay : is.may(x.ref)))), ...(words.length && !refs.length ? [h('p', { class: 'see-none' }, 'Nothing found')] : []),
       ...(left ? [word(left > MORE ? `${MORE} more of ${refs.length.toLocaleString()}` : `All ${refs.length.toLocaleString()}`, async () => { upTo[which] += MORE; await draw(); onto(list.querySelectorAll('.see-row')[some.length], true); })] : [])); // the keyboard goes on with the first that came
     if (held) onto([...list.querySelectorAll('.see-row')].find(r => r.dataset.ref === held[0]), held[1], { preventScroll: true });
   }
+  let brought = [];
   const known = new Map(); // a name as it is written, by its name in small letters
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
+    brought = [...new Set(reports.flatMap(r => r.privacy?.excludedRefs || []))].filter(r => r.startsWith('h-'));
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(sameName(f));
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
   // Closed or opened in another window, by the other computer or in Notes: it says so here, after what you chose here meanwhile.
