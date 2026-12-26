@@ -31,9 +31,10 @@ const setupApi = Object.freeze({
 
 contextBridge.exposeInMainWorld('alexandriaSetup', setupApi);
 
-if (process.platform === 'darwin') {
+const OWN_EDGE = { darwin: 'desktop-mac', win32: 'desktop-win' }[process.platform];
+if (OWN_EDGE) {
   const markMac = () => {
-    if (document.documentElement) document.documentElement.classList.add('desktop-mac');
+    if (document.documentElement) document.documentElement.classList.add(OWN_EDGE);
   };
   if (document.readyState === 'loading') {
     window.addEventListener('DOMContentLoaded', markMac, { once: true });
