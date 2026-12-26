@@ -441,7 +441,7 @@ function yours(P, m) {
       return;
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
-    if (!still.isConnected) return;
+    if (!still.isConnected || !wanted()) return;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
     k.open = true;
     P.stop.push(() => {
