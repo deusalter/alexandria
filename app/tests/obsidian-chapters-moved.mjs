@@ -174,6 +174,13 @@ try {
     }
   });
 
+  await check('another novel, when the first is gone from the vault, is another one, though both have a prologue', async () => {
+    const b = await novel({ 'Novel/Prologue.md': words('Prologue'), 'Novel/Chapter 1.md': words('One'), 'Novel/Chapter 2.md': words('Two') });
+    await b.now({ 'Other/Prologue.md': words('Elsewhere'), 'Other/Chapter 1.md': words('Another') });
+    assert.deepEqual(b.counts(await b.move('Other')), [2, 0, 0, 0]);
+    assert.deepEqual([(await b.books()).length, await b.order()], [2, ['One', 'Two', 'Prologue']]);
+  });
+
   await check('choosing the folder round the chapters this time, or one within it, makes no second book of them', async () => {
     const at = (list) => Object.fromEntries(Object.entries(named(list)).map(([rel, text]) => [rel.replace('Novel/', 'Novel/Chapters/'), text]));
     for (const [first, then] of [['Novel/Chapters', 'Novel'], ['Novel', 'Novel/Chapters']]) {
