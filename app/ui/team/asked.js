@@ -12,7 +12,7 @@ import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
 import { arrived, called as calledBy, counted, entries, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
-import { placeOf as near } from './near.js';
+import { isIn, placeOf as near } from './near.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
 
@@ -136,7 +136,7 @@ export function makeAsked(room) {
 
   /** The archive has another text of a chapter you have been writing in. When that is an agent's work you asked for, both are put together. */
   async function meet(n, was, theirs, text) {
-    let all; try { all = (await room.api('GET', url)).asked; } catch { return null; } const from = new Map(), changes = all.flatMap((r) => r.changes.filter((c) => c.n === n && c.state === 'made' && !stretches(was, c)?.length).map((c) => { const id = r.id + '/' + c.id; from.set(id, r.id); return { ...c, id }; })); if (!changes.length) return null;
+    let all; try { all = (await room.api('GET', url)).asked; } catch { return null; } const from = new Map(), changes = all.flatMap((r) => r.changes.filter((c) => c.n === n && isIn(c) && !stretches(was, c)?.length).map((c) => { const id = r.id + '/' + c.id; from.set(id, r.id); return { ...c, id }; })); if (!changes.length) return null;
     const got = together(was, theirs, text, changes) || together(was, theirs, text, changes.filter((c) => theirs.includes(c.instead.trimEnd()))); if (!got) return null; if (got.waits.length) owed.push(...got.waits.map((id) => id.split('/'))); return got.text;
   }
   /** Your words are in the archive: what waits for them goes on, and what an agent saw is gone where you mended it. */

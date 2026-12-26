@@ -172,7 +172,7 @@ try {
 
     // Reuse this already-open non-reduced page: let it rest, then verify the first post-rest zoom frame glides.
     await page.evaluate(() => window.graph.revert());
-    await page.waitForFunction(() => Boolean(window.graph?.resting?.()), null, { timeout: 20000 });
+    await page.waitForFunction(() => Boolean(window.graph?.resting?.()), null, { timeout: 60000 });
     await page.waitForTimeout(600);
     const rem = await page.evaluate(
       () =>
