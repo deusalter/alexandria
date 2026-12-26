@@ -554,8 +554,8 @@ function follow(P, moved) {
 }
 export function linksFollowed(done) {
   if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
-  const n = (done.updatedFiles || []).length;
-  if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
+  const more = (done.updatedBeyond || []).length, n = (done.updatedFiles || []).length + more; // more: chapters and days
+  if (n) toast(n === 1 ? 'One link follows it.' : `${n} ${more ? 'pages' : 'notes'} link to it. Their links follow.`);
 }
 async function putHere(P) {
   const from = moving,
