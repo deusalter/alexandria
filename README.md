@@ -13,7 +13,7 @@ cd app
 npm.cmd install      (first time only)
 npm.cmd run seed     ten public-domain books to start with
 npm.cmd start        then open the address it prints after "Open"
-npm.cmd run desktop  in a window of its own, with the archive in your Documents
+npm.cmd run desktop  in a window of its own, with the archive in a folder you choose the first time
 ```
 
 Point it at your own folder with `npm.cmd start -- --archive <folder>`. An archive is plain files: books, notes, manuscripts and memory you can read without the app.
