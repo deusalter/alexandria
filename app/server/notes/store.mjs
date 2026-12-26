@@ -65,7 +65,7 @@ import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
-import { movedInApp } from './moved-outside.mjs';
+import { movedInApp, wroteHere } from './moved-outside.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
@@ -1224,6 +1224,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     taken();
 
+    await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1344,6 +1345,7 @@ export async function saveNote(
     };
 
     // Write the person's words verbatim, atomically.
+    await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
