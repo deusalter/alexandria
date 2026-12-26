@@ -192,6 +192,7 @@ async function story(seed) {
       return [...told, `then: ${String(err.stack || err).slice(0, 1500)}`].join('\n    ');
     }
   }
+  await closeAllNoteIndexes(); // Windows deletes no open file
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
   return null;
 }
