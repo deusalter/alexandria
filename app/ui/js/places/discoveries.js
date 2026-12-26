@@ -17,6 +17,7 @@ import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { pile } from '../mind/pile.js';
 import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
+import { comingBack, getOne, NO_AGENT, whoIs } from '../no-agent.js';
 import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
@@ -31,8 +32,9 @@ const PAGE = 200;
 
 // ---------- what the server knows ----------
 let asking = null; // { at, mode, then }: the question before anything of yours is sent
+let lacks = '', looked = 0; // what is said when the agent that would look is not on this computer
 let askedOf = null; // the agent you were asked about by itself, once in a sitting
-const known = { near: null, nearOld: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
+const known = { near: null, nearOld: false, nearMore: false, nearFrom: null, nearSaid: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -52,16 +54,29 @@ function readNear() {
   if (nearing?.from === changes) return nearing.done;
   const mine = (nearing = { from: changes });
   known.nearOld = false;
-  return (mine.done = api('GET', '/api/discoveries/near').then(x => x.pairs, () => known.near || []).then(pairs => {
+  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs = [], more, late, byThought, open: now }) => {
     if (nearing !== mine) return nearing ? nearing.done : false;
     nearing = null;
-    const shown = l => JSON.stringify(l?.map(p => ({ ...p, shares: 0 }))), // their words too, and whether an agent may read them
-      other = shown(pairs) !== shown(known.near);
-    known.near = pairs;
-    return other;
+    if (now?.closed && asking && !asking.at && asking.mode !== 'daily') asking = null; // what was asked about is private now
+    const was = known.near,
+      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
+    known.nearFrom = late ? null : mine.from;
+    known.nearMore = Boolean(more);
+    known.nearSaid = Boolean(byThought);
+    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [{ ...open, closed: now ? now.closed : open.closed }, ...pairs];
+    return shown(known.near) !== shown(was);
   }));
 }
+/** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
+function keepNear(page) {
+  readNear().then(other => {
+    if (other && here() && !asking) redraw({ waits: true }); // this page may have been drawn again meanwhile
+    else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  });
+}
 let nearAt = null; // the one that lies open
+let shownNow = null; // the last one the server was told of: on another day it comes after what never lay open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
 async function readNow() {
@@ -152,7 +167,14 @@ function nearChanged() {
 on('archive:changed', () => {
   nearChanged();
   // What lies open is read again first, so that no words stand there that you have just taken out.
-  if (known.items) load().then(() => here() && known.near && !known.items.length && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+  if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+});
+
+// A note written elsewhere, or made private or open there: what lies open here is so at once.
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
+  nearChanged();
+  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -340,14 +362,29 @@ function openAt(arg) {
   return first ? first.id : was.to === arg ? was.from : arg;
 }
 
+/** Whether anybody is here to be asked for a yes; the page says it otherwise when that has changed. */
+async function whoIsHere(anew) {
+  if (!known.settings) return;
+  if (!anew && Date.now() - looked < 15000) return;
+  looked = Date.now();
+  const was = lacks,
+    got = await whoIs(),
+    agent = known.settings.agent;
+  lacks = !got || got.includes(agent) ? '' : got.length ? agentName(agent) + ' is not installed on this computer.' : NO_AGENT;
+  if (lacks !== was && here() && !writingHere()) redraw();
+}
+
 export function mount(main, r) {
   comeBack();
   show(main, r);
+  const back = comingBack(whoIsHere);
+  if (here()) (known.items ? Promise.resolve() : load()).then(() => whoIsHere());
   return {
     key: slashTo(() => main.querySelector('.ix-find')),
     destroy: () => {
       closeMenu(false);
       leaveIndex();
+      back();
     },
   };
 }
@@ -390,10 +427,10 @@ function draw(page, r) {
     }
     return one(page, d);
   } // it stays when it is answered
-  if (known.items.length) return none(page);
-  if (!known.near || known.nearOld) {
-    readNear().then(other => other && here() && !asking && redraw({ waits: true })); // this page may have been drawn again meanwhile
-  }
+  if (!known.near || known.nearOld) keepNear(page);
+  else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  // When you have answered all of them, what was found here by what it says goes on.
+  if (known.items.length) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
   if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
   return known.near.length ? nearby(page) : choose(page);
 }
@@ -614,20 +651,21 @@ function keepLevel(el, nodes) {
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
 const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
-/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share. */
+/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
 function nearby(page) {
   const all = known.near,
     i = Math.max(0, all.findIndex(p => p.key === nearAt)),
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
+  if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
     redraw();
     if (document.activeElement === document.body) document.querySelector(`.fd-step [aria-label=${k < 0 ? 'Previous' : 'Next'}]`)?.focus({ preventScroll: true });
   };
   const nodes = [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })),
-    el = join({ title: pair.words.join('\u00a0· '), nodes }, {
+    el = join({ title: pair.words.slice(0, 4).join('\u00a0· ') || null, nodes }, {
       below: [
         h(
           'div',
@@ -640,7 +678,7 @@ function nearby(page) {
   page.append(
     el,
     foot(
-      null,
+      known.items.length ? 'new' : null,
       all.length > 1
         ? h(
             'div',
@@ -973,7 +1011,8 @@ function choose(page) {
     tie();
   };
   settle();
-  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  left.show();
+  right.show();
   keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], leaveBy);
 }
@@ -986,7 +1025,7 @@ async function startLook(agent, pair = null) {
     toast(between[0].startsWith('note-folder:') ? 'Choose two different folders.' : between[0].startsWith('w-') ? 'Choose two different books.' : 'Choose two different things.');
     return;
   }
-  if (mustAsk()) return ask('ask', () => startLook(agent, pair)); // a look you press turns on no others
+  if (mustAsk() || lacks) return ask('ask', () => startLook(agent, pair)); // a look you press turns on no others
   await lookWhenAsked();
   looking = { ctrl: new AbortController(), agent, left: pair?.left || null, right: pair?.right || null, say: '' };
   const S = looking,
@@ -1054,7 +1093,7 @@ const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothO
 /** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
     It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
 const NO = 'discoveries.no';
-const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
+const stands = () => !lacks && mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
 function question(page) {
   const s = known.settings,
     pressed = asking;
@@ -1074,7 +1113,7 @@ function question(page) {
     unask();
     if (say) Q.then?.();
   };
-  const line = h(
+  const line = lacks ? h('div', { class: 'fd-ask', role: 'group', 'aria-labelledby': 'may-look' }, h('p', { id: 'may-look', tabindex: -1 }, lacks + ' ', getOne(lookers()))) : h(
     'div',
     { class: 'fd-ask', 'data-agent': s.agent, role: 'group', 'aria-labelledby': 'may-look' },
     h('p', { id: 'may-look', tabindex: -1 }, inShort(s)),

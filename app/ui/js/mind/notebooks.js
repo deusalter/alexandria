@@ -117,7 +117,6 @@ function leftBehind(skipped) {
     ['Programs', /program|application/i],
     ['Packed files', /archive file/i],
     ['Cannot be read', /unreadable/i],
-    ['Names no computer takes', /unsupported/i],
     ['Links', /symbolic/i],
     ['Hidden', /./],
   ];

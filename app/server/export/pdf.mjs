@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -2375,6 +2375,7 @@ ul.flow-block, ol.flow-block {
   margin-inline-start: 1.5em;
   padding: 0;
 }
+li > ul.flow-block, li > ol.flow-block { margin-block: 0.25em; }
 ul.flow-block li, ol.flow-block li {
   margin: 0 0 ${(fontSizePt * 0.25).toFixed(1)}pt 0;
 }
@@ -3289,7 +3290,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       stats = null;
     }
 
-    const slug = slugify(ms.title, ms.id);
+    const slug = fileNameFor(ms.title, ms.id);
     return {
       filename: `${slug}.pdf`,
       contentType: 'application/pdf',
