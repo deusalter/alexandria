@@ -48,6 +48,8 @@ try {
     await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.map((c) => c.n).join() === '3,2', m.id); await search();
     assert.match((await find('marten')).join(' | '), /Chapter 1, Weir/); assert.match((await find('otter')).join(' | '), /Chapter 2, Weir/);
     assert.deepEqual((await find('chapter 1')).filter((x) => /Weir/.test(x)).map((x) => x.replace(/^[^:]*: /, '')), ['Chapter 1, Weir']);
+    const { manuscript: e } = await send('POST', '/api/manuscripts', { title: 'Ferry', kind: 'essay' }); await send('PUT', `/api/manuscripts/${e.id}/draft`, { base: {}, order: [{ n: 1, title: '' }], texts: { '01': 'The ferry left.' } });
+    await page.keyboard.press('Escape'); await page.waitForFunction((id) => ALEXANDRIA.get(id)?.chapters.length === 1, e.id); await search(); assert.match((await find('chapter 1')).join(' | '), /Untitled, Chapter 1, Ferry/);
   });
   await runner.check('no script error', async () => { assert.deepEqual(errors, []); });
 } finally { await browser?.close(); await srv?.stop(); }
