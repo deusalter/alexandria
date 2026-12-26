@@ -538,7 +538,7 @@ try {
     let turned = 0;
     for (let i = 1; i < lines.length; i++) {
       await page.keyboard.press('Tab');
-      const now = await page.evaluate(() => {
+      const stands = () => page.evaluate(() => {
         const el = document.activeElement,
           col = el.closest('.column'),
           c = col?.getBoundingClientRect(),
@@ -549,6 +549,9 @@ try {
           seen: !!c && r.left >= c.left - 2 && r.left < c.right && r.top >= c.top - 2 && r.bottom <= c.bottom + 2,
         };
       });
+      // The page goes after the keyboard a moment later.
+      let now = await stands();
+      for (const until = Date.now() + 5000; !now.seen && Date.now() < until; ) now = await stands();
       must(now.id === lines[i] && now.seen, `line ${i}: ${JSON.stringify(now)}`);
       turned = now.x;
     }
