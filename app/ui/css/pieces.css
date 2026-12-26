@@ -47,3 +47,5 @@
 .nothing.bare { min-height: 0; pointer-events: none; } .nothing[hidden] { display: none; }
 .nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
 @media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
+/* The name of what the pointer rests on, or the keys have come to (js/names.js). */
+.name-said { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(calc(380 * var(--u)), calc(100vw - 8px)); padding: calc(4 * var(--u)) var(--s-2); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); font: normal 400 var(--t-1)/var(--l-1) var(--f-label); letter-spacing: 0; text-transform: none; white-space: pre-line; overflow: hidden; pointer-events: none; }

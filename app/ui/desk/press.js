@@ -83,7 +83,7 @@ export function makePress(o) {
   const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { from: wrote?.n, place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
-    const mine = ++coming; await o.written?.(); if (dead || mine !== coming) return; const next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
+    const mine = ++coming, slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180); await o.written?.(); if (dead || mine !== coming) return clearTimeout(slow); const next = h('iframe', { class: 'press-frame', 'aria-label': 'Pages', tabindex: '-1', 'aria-hidden': 'true' });
     const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(only && { chapterNumbers: only }), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
