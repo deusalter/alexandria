@@ -427,7 +427,7 @@ What was written on each day, for each manuscript. A line of `days/<year>.jsonl`
 - Imported book markup is reduced to text blocks; no script or style from an EPUB ever reaches the page.
 - Paths from requests are checked so nothing outside the archive is read or written.
 - Nothing invented is shown as yours: a collection with nothing in it is empty, not filled with sample content.
-- In manuscripts, `n` in `ms-<slug>/<nn>` is a chapter's permanent name, never reused even after the chapter moves to trash; the place is the order of `chapters` in `manuscript.json`. A chapter missing from `order` moves to `.trash/` with its words; putting it back in `order` brings it back under the same name. An automatic version is kept before the first change of a sitting (30 minutes idle or since server start) and before any single save that removes more than 200 words from a chapter.
+- In manuscripts, `n` in `ms-<slug>/<nn>` is a chapter's permanent name, never reused even after the chapter moves to trash; the place is the order of `chapters` in `manuscript.json`. A chapter missing from `order` moves to `.trash/` with its words; putting it back in `order` brings it back under the same name. An automatic version is kept before the first change of a sitting (30 minutes idle or since server start) and before any single save that takes more than about 200 words of a chapter away (1,000 letters; a sign that is a word by itself counts as three), or a few lines that were more than half of it, whatever is written in their place. Words count as still there where they stand together as before. Not when one of the last twenty versions says the same already.
 
 ## The archive checks itself
 
