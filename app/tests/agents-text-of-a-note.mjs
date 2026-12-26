@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // What an agent is given of a note, a chapter or a day is its text: comments, <!-- … --> and %%…%%, stay in the file. A made-up
 // archive; every comment in it holds a word of its own (zq…), and none of them may come back from a tool.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -14,7 +15,7 @@ import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../server/memory/linked-notes.mjs';
 import { closeAllNoteIndexes, ensureNoteIndexReady } from '../server/notes/index-db.mjs';
 import { changeIn } from '../server/team/hand.mjs';
-import { asGiven, pointedAt, withoutNotes } from '../server/memory/as-given.mjs';
+import { asGiven, pointedAt, pointedAtNow, withoutNotes } from '../server/memory/as-given.mjs';
 import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { createAnnotation, createManuscript, createMemoryEntry, saveManuscriptChapter } from '../server/writes.mjs';
 import { apart, blank, closed, given, HELD, NOTES, placeOfWords, placesOf, struck } from '../ui/desk/withheld.js';
@@ -171,6 +172,11 @@ try {
     const note = both('note'), typed = `What of ${note}?`; assert.equal(await withoutNotes(dir, `One ${note} two`), 'One   two'); assert.equal(await withoutNotes(dir, JSON.stringify({ a: `One %%\nzqtwo` })), JSON.stringify({ a: 'One %%\nzqtwo' }));
     const book = 'The lantern stood %% in the window <!-- as printed -->.'; assert.equal(await withoutNotes(dir, book), book); assert.equal(await withoutNotes(dir, `${note} ${typed}`, { typed }), `  ${typed}`);
   });
+  await check('words chosen across a link are known again, also when they stand in a comment since', async () => {
+    const lines = ['The lamp by [the old pier](https://example.org/a_(b)) burns late.', 'The lamp by [[Shore|the old pier]] burns late.', 'The lamp by [the old pier][p] burns[^1] late.', 'The *lamp* by ![the old pier](pier.png "The pier") burns late.'], quote = 'The lamp by the old pier burns late.', anchor = { ref: 'note:Pier.md', quote };
+    for (const line of lines) for (const [file, want] of [[line, quote], [`%%${line}%%`, ''], [`<!-- ${line} -->`, ''], ['Other words.', quote]]) { put(`${N}Pier.md`, `Before it.\n\n${file}\n`); assert.equal((await pointedAtNow(dir, anchor)).quote, want, file); }
+    const at = Date.now(); put(`${N}Pier.md`, `${'[a]('.repeat(20_000)}\n${'[['.repeat(20_000)}\n${'[a(b)](('.repeat(10_000)}`); await pointedAtNow(dir, anchor); assert.ok(Date.now() - at < 3000, `${Date.now() - at} ms`); fs.rmSync(path.join(dir, N, 'Pier.md'));
+  });
   await check('what is new is named by its title as it is given; what is there keeps its name', async () => {
     const { manuscript: m } = await createManuscript(dir, { title: 'New <!-- zqid --> draft %%zqid%%', kind: 'essay' }); assert.equal(m.id, 'ms-new-draft'); assert.ok(m.title.includes('zqid'), 'your title is kept as you wrote it');
     assert.equal((await createManuscript(dir, { title: '%%zqid%%', kind: 'essay' })).manuscript.id, 'ms-manuscript');
@@ -178,9 +184,9 @@ try {
   });
   await check('a note that many others lead to is read at once', async () => {
     for (let i = 0; i < 1200; i += 1) put(`${N}Many/N${i}.md`, `Of day ${i}. <!-- a -->\n\n${i % 2 ? 'See [[Hub]].' : '%% [[Hub]] %%'}\n`); put(`${N}Hub.md`, 'The hub.\n');
-    await ensureNoteIndexReady(dir, { force: true });
-    const { readFile } = fs.promises; let read = 0; fs.promises.readFile = (...a) => { read += 1; return readFile.apply(fs.promises, a); };
-    try { const { note } = await readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null); assert.equal(note.backlinks.length, 600); } finally { fs.promises.readFile = readFile; } assert.ok(read < 50, `${read} files read`);
+    await ensureNoteIndexReady(dir, { force: true }); const look = new AsyncLocalStorage(); // the index, which goes on beside it, reads for itself
+    const { readFile } = fs.promises, read = []; fs.promises.readFile = (...a) => { if (look.getStore()) read.push(path.relative(dir, String(a[0]))); return readFile.apply(fs.promises, a); };
+    try { const { note } = await look.run(true, () => readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null)); assert.equal(note.backlinks.length, 600); assert.ok(read.length, 'nothing was counted'); } finally { fs.promises.readFile = readFile; } assert.ok(read.length < 50, `${read.length} files read: ${read.slice(0, 5).join(', ')}; ${new Set(read).size} different`);
     fs.rmSync(path.join(dir, N, 'Many'), { recursive: true, force: true }); fs.rmSync(path.join(dir, N, 'Hub.md'));
   });
   await check('the files are as they were', () => { const now = files(); for (const [f, text] of Object.entries(before)) assert.equal(now[f], text, f); assert.ok(Object.values(before).some((t) => t.includes('zqseveral'))); });
