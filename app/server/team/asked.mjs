@@ -31,6 +31,7 @@ import { closed, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { watchReading } from './eye.mjs';
 import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
+import { closedNow } from './last-look.mjs';
 import { gathered, mostCalls, together } from './several.mjs';
 import { planReading, readAgainst } from './reading.mjs';
 import { forAgents, gateOf, heldIn, saysToo, standsOpen } from './since.mjs';
@@ -116,15 +117,15 @@ function material(r, reach, novel, was, room) {
   return { text: out.join('\n\n'), items, given: [...given] };
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)];
-/** What was asked and done before, each piece of work as it was, or not at all: the gate says which. What it saw goes along where its words stand today, for it is to be found there. */
-async function before(chain, reach, most, { chapter, note, open, textOf }) {
+/** What was asked and done before, each piece of work as it was, or not at all: the gate says which, and hits(text) what of it is closed now. What it saw goes along where its words stand today, for it is to be found there. */
+async function before(chain, reach, most, { chapter, note, open, textOf }, hits) {
   const out = [];
   for (const b of chain) {
     if (!await open(b)) continue; const said = [], items = [];
     for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0); said.push(`- ${c.where}: ${stands ? 'your change stands' : c.state === 'made' ? 'the writer has written over your change' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
-    const top = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : 'You answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n'); out.push({ text: [top, ...said].join('\n'), items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
+    const top = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : 'You answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n'), text = [top, ...said].join('\n'); if (!hits(text).size) out.push({ text, items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
   }
   while (out.length > 1 && out.reduce((n, x) => n + x.text.length + 2, 0) > most) out.shift(); return { text: out.map((x) => x.text).join('\n\n').slice(-most), items: out.flatMap((x) => x.items) };       // the oldest goes first
 }
@@ -158,12 +159,15 @@ const ours = (archiveDir, ms, id) => theirs(archiveDir).at.get(`${ms}/${id}`);
 
 /** What agents may read of this novel now, and the gate for all that was said before. */
 async function gateNow(archiveDir, ms, novel, reach) {
-  const texts = await textsOf(archiveDir, reach); return { texts, ...gateOf(archiveDir, ms, { reach, texts, list: [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary || ''] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path] : []))].join('\n'), read: (id) => read(archiveDir, ms, id) }) };
+  const texts = await textsOf(archiveDir, reach), known = {}, list = [novel.title, ...reach.chapters.flatMap((c) => (c.open ? [c.title, c.summary || ''] : [])), ...reach.notes.flatMap((n) => (n.open ? [n.path, n.title] : []))].join('\n'), its = reach.notes.filter((n) => n.open).map((n) => n.path);
+  return { texts, list, closed: () => closedNow(archiveDir, ms, its), ...gateOf(archiveDir, ms, { reach, texts, list, read: async (id) => shown(archiveDir, ms, await read(archiveDir, ms, id), known) }) };
 }
+const RESTS = 'What this rests on is not for agents any more. Say it in your own words.', SHUT = 'Something that was read for this is no longer open to agents.';
 /** What was asked, before it goes out once more, or with the reason that "Mend it" began your line with: only while what it rests on is open. */
 async function reasonOpen(archiveDir, ms, { ask, mends, ...r }) {
-  const b = mends && await read(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b?.found?.some((f) => saysToo(ask, f.why)) && b].filter(Boolean); if (!l.length) return;
-  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0].about)); for (const x of l) if (!await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : 'What this rests on is not for agents any more. Say it in your own words.');
+  const b = mends && await getAsked(archiveDir, ms, mends).catch(() => null), l = [r.calls && { ask, mends, ...r }, b].filter(Boolean); if (!l.length) return;
+  const novel = await novelOf(archiveDir, ms), gate = await gateNow(archiveDir, ms, novel, await reachOf(archiveDir, novel, l[0].about)); for (const x of l) if ((x !== b || b.found?.some((f) => saysToo(ask, f.why))) && !await gate.open(x)) throw httpError(409, x.against ? 'Something in it is not for agents any more. Ask anew: what has been read is kept.' : RESTS);
+  if ((await gate.closed())(ask, [gate.list], r.within?.said).size) throw httpError(409, RESTS);
 }
 export async function askFor(archiveDir, ms, body) {
   const ask = typeof body?.ask === 'string' ? body.ask.trim() : ''; if (!ask) throw httpError(400, 'Say what you want.'); if (ask.length > MOST_ASKED) throw httpError(413, `At most ${MOST_ASKED} characters.`);
@@ -191,7 +195,7 @@ async function begin(archiveDir, ms, id) {
 const foundIn = (l) => l.flatMap((x) => (x.found || []).filter((f) => f.state === 'meant' || (f.state === 'open' && !x.seen))), others = async (archiveDir, ms, id) => (await listAsked(archiveDir, ms)).filter((x) => x.id !== id);
 async function run(archiveDir, ms, id, controller, begun) {
   let r = await change(archiveDir, ms, id, (x) => { x.state = 'running'; delete x.problem; for (const [from, to] of x.moved || []) sharesNow(x, from, to); delete x.moved; delete x.eye; delete x.eyes; }); begun();
-  const { agent, agents, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await read(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
+  const { agent, agents, novel, reach } = await prepared(archiveDir, ms, r), nonce = crypto.randomBytes(6).toString('hex'), chain = []; for (let a = r.after; a && chain.length < 6;) { const b = await getAsked(archiveDir, ms, a).catch(() => null); if (!b) break; chain.unshift(b); a = b.after; }
   const all = (old = [], now) => [...new Set([...old, ...now])], prior = await others(archiveDir, ms, id);
   await change(archiveDir, ms, id, (x) => { x.within = { chapters: all(x.within?.chapters, reach.chapters.filter((c) => c.open).map((c) => c.n)), notes: all(x.within?.notes, reach.notes.filter((n) => n.open).map((n) => n.path)), closed: [...reach.chapters, ...reach.notes].filter((c) => !c.open).map((c) => c.ref || `note:${c.path}`), read: x.within?.read || [], held: x.within?.held }; });       // what it may read, so that one knows later whether that is still so
   /** The novel as it stands now, and what may go along of it. What was a note to yourself all the time is written down: what is one later was open here. */
@@ -202,16 +206,18 @@ async function run(archiveDir, ms, id, controller, begun) {
     return { reach, was, may: new Set(was.keys()), gate, pairs, meant: pairs.flatMap((f) => [f.first, f.second].filter(Boolean)) };
   };
   // Several take their time, and you write on. What goes to one of them is the novel as it stands when that call begins; and what the others made of it goes along by the same gate as what was said before.
-  const first = await look(reach); let last = first;
+  const first = await look(reach); let last = first; const mine = r.within ? r.within.said || [] : r.mends ? [] : [...(await first.gate.closed())([r.ask, r.name].join('\n'), [first.gate.list])]; await change(archiveDir, ms, id, (x) => { x.within.said = mine; });       // closed words that you said yourself when you asked are yours to say
   const again = async (own, alone) => {
-    const here = await reachOf(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error('Something that was read for this is no longer open to agents.');
+    const here = await reachOf(archiveDir, await novelOf(archiveDir, ms), own.about), at = last = await look(here); if (!alone && !await at.gate.open(own)) throw new Error(SHUT);
     const about = { ...own.about }; pointsAt(about, at.was.get(about.path ? `note:${about.path}` : formatChapterId(ms, about.n || 0)) || '', true); const { reads } = own, now = (p) => (own.moved || []).reduce((x, [from, to]) => renamed(x, from, to), p);
     return { at, it: { ...r, about, reads: { chapters: reads.chapters.filter((n) => here.chapters.some((c) => c.n === n && c.open)), notes: reads.notes.map(now).filter((p) => at.may.has(`note:${p}`)) } } };
   };
   /** One call. step(room) says what it is for when several share the work; room is how much may go along. alone: nothing goes along that one of them made. */
   const call = async (who, step = null, alone = false) => {
-    const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against ? await again(own, alone) : { at: first, it: r }, { may } = at;
-    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), at.gate); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
+    const own = step && (await read(archiveDir, ms, id)), { at, it: asks } = own?.parts?.length || own?.against ? await again(own, alone) : { at: first, it: r }, { may, gate } = at, closed = await gate.closed(), hits = (s) => closed(s, [gate.list]);
+    let text, items, given, meant, prompt, now_; for (let room = ROOM[who]; ; room = Math.floor(room * .7)) { now_ = step?.(room, (s) => hits(s).size > 0) || null; meant = now_?.given ? [] : at.meant; ({ text, items, given } = now_?.given ? { text: '', items: [...now_.items], given: [] } : material(asks, at.reach, novel, at.was, room)); items.push(...meant.map((s) => ({ ref: s.ref, kind: s.ref.startsWith('note:') ? 'note' : 'chapter', ...(!s.ref.startsWith('note:') && { manuscriptId: ms }), title: 'What you said is meant', text: s.words }))); const earlier = await before(chain, { ...at.reach, id: ms }, Math.min(6000, room), gate, hits); items.push(...earlier.items); prompt = promptFor({ ...asks, agent: who }, at.reach, novel, { text, nonce, earlier: earlier.text, given, meant }, now_); if (who !== 'antigravity' || roomOf(prompt) < LONGEST_LINE || room < 1000) break; }
+    // The one place where a prompt leaves, for every agent and at every step: all of it is looked at once more, but for the novel of today and what every request says.
+    if ((await gate.closed())(text ? prompt.split(text).join('\n') : prompt, [gate.list, promptFor({ ...asks, agent: who, ask: '', name: '' }, at.reach, novel, { text: '', nonce, given }, now_ && { ...now_, more: [], form: now_.bare || now_.form })], mine).size) throw own?.parts?.length || own?.against ? new Error(SHUT) : httpError(409, RESTS);
     for (const w of now_?.work || []) items.push({ ref: w.ref || `${id}:work`, kind: 'work', ...(w.ref?.startsWith(ms + '/') && { manuscriptId: ms }), title: now_.title ? now_.title : now_.working ? 'How the work is shared' : 'What another agent did', text: w.text });       // with the place each is about, so that it is held back with it
     const seen = await previewOutbound(archiveDir, { agent: who, prompt: r.ask, place: 'novel', contextItems: items }); if (seen.excluded?.length) throw httpError(403, seen.excluded[0].reason || 'This is marked never to be sent to agents.');
     await change(archiveDir, ms, id, (x) => { x.calls += 1; }); if (controller.signal.aborted) throw new Error('Stopped.');        // counted before it is made

@@ -6,6 +6,7 @@ import { equal, ok } from './helpers/bare.mjs';
 import { check, end, MS, ONE, open, PAGE, TWO } from './helpers/novel.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
+import { saveNote } from '../server/notes/store.mjs';
 
 const seen = [], ALL = ['claude', 'codex', 'antigravity'], INES = 'note:The Salt Assize/People/Ines Quarrie.md';
 const kindOf = (p) => (p.includes(' share <') ? 'divides' : p.includes(' doubt <') ? 'questions' : p.includes(' keep <') ? 'answers' : 'works');
@@ -77,6 +78,37 @@ await check('what one of them did goes to another only while all that was read f
   // What is only taken out was open: the work goes on as it was, and with it the novel as it stands when each begins.
   const d = await open(); says({ divides: ONE_SHARE, works: async () => { await d.save(2, TWO.replace('The horse ate a hat.', 'The horse slept.')); return [...WHY, ...change(`${MS}/02`, 'The horse ate a hat.', 'The horse ate a hat with a ribbon.')]; }, questions: [] }); await together(d); const q = seen.find((z) => z.kind === 'questions').prompt; ok(q.includes(NEW) && q.includes('The horse slept.') && q.includes('ate a hat with a ribbon'), 'as it stands');
   const sent = (await listOutbound(d.dir, {})).filter((z) => z.purpose === 'asked')[0].items.filter((i) => i.kind === 'work'); equal(sent.map((i) => i.ref), [`${MS}/02`, `${MS}/02`], 'and each piece is written down with its place'); ok(sent.every((i) => q.includes(i.text)), 'as it went out');
+});
+const kept = (s) => '<!-- ' + s + ' -->', renames = async (a, from, to) => equal((await fetch(`http://${a.srv.host}:${a.srv.port}/api/notes/move`, { method: 'POST', headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token }, body: JSON.stringify({ from, to }) })).status, 200, 'renamed');
+/** Stopped as soon as one of this kind is called; and gone on with, until it stands still again. */
+const stopsAt = async (a, kind, what, more) => { let there; const asked = new Promise((ok) => { there = ok; }); says({ ...what, [kind]: (c) => new Promise((_, no) => { there(); c.signal.addEventListener('abort', () => no(new Error('ended'))); }) }); const { id } = await together(a, more, 'running'); await asked; await a.call('POST', `/asked/${id}/stop`); return id; };
+const goesOn = async (a, id, what = {}) => { says(what); const r = await a.call('POST', `/asked/${id}/go-on`); if (r.status !== 200 && r.status !== 202) return r; for (;;) { const { asked } = await a.call('GET', '/asked/' + id); if (asked?.state !== 'running') return asked; await new Promise((ok) => setTimeout(ok, 10)); } };
+await check('right before each of them is asked, what the others said is laid beside the words that are closed now, whatever way they came in', async () => {
+  const REST = 'and nobody had closed the boat shed that night', PUT = `Tobit slept, ${REST}.`, SHARE = ['@share Claude Code', 'Chapter 2: her reason to go.'], unasked = (r) => /no longer open/.test(r.parts[0].unasked || '');
+  // A change that waited, taken in the Studio, and those words then kept for yourself.
+  const a = await open(); says({ divides: SHARE, works: [`@propose ${MS}/03`, '@words', 'Tobit slept.', '@instead', PUT, '@why', 'More of it.', ...WHY], questions: [] }); const one = await together(a), next = async () => { says({ divides: SHARE, works: WHY, questions: [], answers: [] }); await a.ask({ agent: undefined, about: undefined, after: one.id, ask: 'And now?' }); return [seen.length, seen.filter((c) => c.prompt.includes(REST)).length]; };
+  const [s] = (await a.call('GET', '/suggestions')).suggestions; await a.save(3, PUT + '\n'); await a.call('PATCH', '/suggestions', { states: { [s.id]: 'taken' } }); const [all, told] = await next(); ok(all > 1 && told === all, 'open, each of them is told'); await a.save(3, 'Tobit slept. ' + kept(REST) + '\n'); equal((await next())[1], 0, 'closed, none of them');
+  // A note outside the novel that one of them fetched; it gets another name, and a sentence in it is closed, all between two of them.
+  const FAR = 'Every name in this book is a good name.', QUOTES = change(`${MS}/02`, 'Ines could not have said why.', 'Ines knew: every name in this book is a good name.'); for (const closes of [true, false]) {
+    const b = await open({ notes: { 'Diary/Names.md': FAR + '\n' } }); says({ divides: SHARE, works: async () => { await recordOutbound(b.dir, { agent: 'claude', purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: 'note:Diary/Names.md', kind: 'note', title: 'x', text: FAR }] }); await renames(b, 'Diary/Names.md', 'Diary/Good names.md'); await saveNote(b.dir, 'Diary/Good names.md', closes ? kept(FAR) + '\n' : FAR + ' Yes.\n'); return QUOTES; }, questions: [] });
+    const r = await together(b); equal([seen.map((c) => c.kind), unasked(r)], [closes ? ['divides', 'works'] : ['divides', 'works', 'questions'], closes], 'a note with another name, ' + (closes ? 'closed' : 'open')); }
+  // Words that stand only in your question.
+  const HAT = 'The horse ate a hat that was not its own.', ask = 'You know “' + HAT + '”. Does chapter 1 say so?', c = await open({ texts: [ONE, TWO, HAT + '\n'] }), about = { n: 1 }, reads = { chapters: [1], notes: [] }; says({ divides: SHARE, works: async () => { await c.save(3, kept(HAT) + '\n'); return WHY; }, questions: [] }); const r = await together(c, { ask, about, reads }); equal([seen.map((x) => x.kind), unasked(r)], [['divides', 'works'], true], 'your question, once what it quotes is closed');
+  says({ divides: SHARE, works: WHY, questions: [] }); await together(c, { ask, about, reads }); equal(seen.filter((x) => x.prompt.includes(HAT)).length, 3, 'and what you say yourself, now, goes to all of them');
+  const d = await open({ texts: [ONE, TWO, HAT + '\n'] }), id = await stopsAt(d, 'questions', { divides: SHARE, works: WHY }, { ask, about, reads }); await d.save(3, kept(HAT) + '\n'); await goesOn(d, id); equal(seen.length, 0, 'nor when it was stopped between them');
+});
+await check('a closed sentence in anything that one of them hands to another never goes out, and an open one shows what is handed on', async () => {
+  const MARK = 'Nobody may ever know who rowed her home.', OPEN = 'Everybody in the village knew who rowed her home.', LAW = 'The Salt Assize/World/The salt law.md', a = await open({ texts: [ONE, TWO, 'Tobit slept. ' + kept(MARK) + '\n'] }), went = {}; let many = 0; equal((await a.call('PUT', '/belongs', { showFirst: true })).showFirst, true, 'nothing is written meanwhile');
+  const work = { divides: DIVIDED, works: { claude: [...WHY, `@propose ${MS}/03`, '@words', 'Tobit slept.', '@instead', 'Tobit lay awake.', '@why', 'He knew.', '@story', 'Tobit: awake.', '@page What Ines knows', 'At nineteen.', '@why', 'It was missing.', '@gone note:' + LAW, '@why', 'Nobody reads it.', '@saw ' + MS + '/01', '@words', 'Ines counted the baskets.', '@why', 'She only writes.', '@say', 'Done.'], codex: [] }, questions: ['s1c1', 's1c2', 's1p1', 's1g1'].flatMap((x) => doubt(x, `${MS}/01`, 'Ines counted the baskets.', 'She counted.')) };
+  const leaves = (o, at = []) => (typeof o === 'string' ? [at] : o && typeof o === 'object' ? Object.entries(o).flatMap(([k, v]) => leaves(v, [...at, k])) : []);
+  for (const kind of ['works', 'questions', 'answers']) {
+    const id = await stopsAt(a, kind, work), file = path.join(a.at, 'asked', id + '.json'), was = fs.readFileSync(file, 'utf8'), shape = (at) => at.filter((k) => !/^\d+$/.test(k)).join('.'), all = leaves(JSON.parse(was)).filter((at, i, l) => at.join() !== 'id' && at[0] !== 'within' && at[0] !== 'reads' && l.findIndex((x) => shape(x) === shape(at)) === i); many += all.length; went[kind] = [];
+    const goes = async (at, words) => { const r = JSON.parse(was), last = at.at(-1); at.slice(0, -1).reduce((o, k) => o[k], r)[last] = 'So. ' + words + ' So.'; fs.writeFileSync(file, JSON.stringify(r)); await goesOn(a, id); return seen.some((c) => c.prompt.includes(words)); };
+    for (const at of all) if (await goes(at, OPEN)) { went[kind].push(shape(at)); ok(!await goes(at, MARK), kind + ': ' + at.join('.')); }
+    fs.writeFileSync(file, was);
+  }
+  const GOT = ['changes.id', 'changes.instead', 'changes.ref', 'changes.story', 'changes.why', 'changes.words', 'gone.id', 'gone.ref', 'pages.id', 'pages.text', 'pages.title'].map((x) => 'parts.got.' + x), DOUBTS = ['of', 'ref', 'why', 'words'].map((x) => 'parts.doubts.' + x);
+  ok(many > 60, 'every field: ' + many); equal(Object.fromEntries(Object.entries(went).map(([k, l]) => [k, l.sort()])), { works: ['ask', 'name', 'parts.what'], questions: ['ask', 'name', ...GOT], answers: ['ask', 'name', ...DOUBTS, ...GOT] }, 'what is handed on when it is open');
 });
 await check('two who change the same words: one is in, the other waits over it with both sides', async () => {
   const LATER = change(`${MS}/02`, 'Ines could not have said why.', 'Ines knew why, and kept it.', 'She has read the page.'), before = await open().then((a) => a.all()); for (const wider of [false, true]) {

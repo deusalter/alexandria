@@ -100,6 +100,8 @@ function laidOut(notes, count, most) {
   const rules = count > 1 ? left.filter((f) => f.kind === 'rule') : [], groups = [...Map.groupBy(left.filter((f) => !rules.includes(f)), (f) => even(f.who).toLowerCase()).values()].sort((a, b) => long(b) - long(a)), out = Array.from({ length: count }, () => [...rules]);
   for (const g of groups) out.reduce((a, b) => (long(b) < long(a) ? b : a)).push(...g); return out.filter((l) => l.length).map((l) => { let room = most * 1.2; return l.sort((a, b) => a.i - b.i).filter((f) => (room -= line(f).length + 1) > 0); });
 }
+/** The rows without those in which words stand that are closed now. They are looked at together first. */
+const clear = (rows, shut) => (!rows.length || !shut(rows.map(line).join('\n')) ? rows : rows.length === 1 ? [] : [rows.slice(0, rows.length >> 1), rows.slice(rows.length >> 1)].flatMap((l) => clear(l, shut)));
 const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at < a.at + a.words.length;
 export const alike = (x, y) => (!x.second || !y.second ? !x.second && !y.second && over(x.first, y.first) : (over(x.first, y.first) && over(x.second, y.second)) || (over(x.first, y.second) && over(x.second, y.first)));
 export function readFound(raw, notes, textOf, order) {
@@ -112,7 +114,7 @@ export function readFound(raw, notes, textOf, order) {
 // ---- how it goes ----
 /**
  * t: { archiveDir, ms, r, agents, sources, meant(): what you said is meant, textOf(ref): as it stands when the last call began,
- * nonce, fence, call(agent, () => step, alone), save(fn), signal }. What is found is in the record as it comes: `reading:
+ * nonce, fence, call(agent, (room, shut) => step, alone), where shut(text) says whether closed words stand in it, save(fn), signal }. What is found is in the record as it comes: `reading:
  * { done, of }` while it reads, then `found`, each with the words it rests on.
  */
 export async function readAgainst({ archiveDir, ms, r, agents, sources, meant, textOf, nonce, fence, call, save, signal }) {
@@ -126,7 +128,7 @@ export async function readAgainst({ archiveDir, ms, r, agents, sources, meant, t
       await save((x) => { x.reading = { done, of: pieces.length, ...(missed && { missed }) }; });
     }));
     const all = pieces.flatMap((p) => { const t = textOf(p.ref); return (was[p.key]?.notes || []).flatMap((f) => { const at = stands(t, f); return at < 0 ? [] : [{ ...f, at, ref: p.ref }]; }); }).map((f, i) => ({ ...f, i: i + 1 })); if (!all.length) { if (wrong) throw wrong; await save((x) => { x.found = []; }); return []; }
-    const seat = new Map(sources.map((s, i) => [s.ref, i])), order = (s) => (seat.get(s.ref) ?? 1e6) * 1e8 + s.at, lists = await Promise.all(laidOut(all, tables(sources, one), TABLE[one]).map(async (rows) => readFound(await inTurn(one, () => toCompare(rows.filter((f) => stands(textOf(f.ref), f) >= 0), nonce, fence)), all, textOf, order)));
+    const seat = new Map(sources.map((s, i) => [s.ref, i])), order = (s) => (seat.get(s.ref) ?? 1e6) * 1e8 + s.at, lists = await Promise.all(laidOut(all, tables(sources, one), TABLE[one]).map(async (rows) => readFound(await inTurn(one, (_, shut) => toCompare(clear(rows.filter((f) => stands(textOf(f.ref), f) >= 0), shut), nonce, fence)), all, textOf, order)));
     found = []; for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) if (l[i] && !found.some((f) => alike(f, l[i])) && !meant().some((m) => alike(m, l[i]))) found.push({ id: 'f' + (found.length + 1), by: one, ...l[i], state: 'asked' }); await save((x) => { x.found = found; });
   }
   const asked = found.filter((f) => f.state === 'asked'), count = Math.max(1, Math.min(tables(sources, one), Math.ceil(asked.length / 8))), size = Math.ceil(asked.length / count); let unasked = '';

@@ -24,7 +24,7 @@ export const standsOpen = (text, kept) => { const i = typeof text === 'string' ?
 const SIGN = String.raw`[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]`, LETTERS = String.raw`[[\p{L}\p{N}\p{M}]--${SIGN}]+`, WORD = new RegExp(String.raw`(${LETTERS}(?:'${LETTERS})*|${SIGN})|[.!?…。！？؟।\n]`, 'gv');
 const folded = (s) => s.normalize('NFC').replace(/[\u00ad\u200b-\u200f\u2060\ufeff]/g, '').replace(/[’‘ʼ´`＇]/g, "'").toLowerCase();
 /** { words, short: its sentences of one word or two }. */
-function wordsOf(text) {
+export function wordsOf(text) {
   const words = [], short = new Set(); let n = 0; const end = () => { if (n === 1 || n === 2) short.add(words.slice(-n).join(' ')); n = 0; };
   for (const m of folded(text).matchAll(WORD)) if (m[1]) { words.push(m[1]); n++; } else end(); end(); return { words, short };
 }
