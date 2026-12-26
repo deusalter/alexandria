@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The first book you bring yourself, in an archive that has none: it stands on your shelf and in your hand, whichever hears of it
 // first, what adds it or the page of the ten classics. Each check holds answers back, so that the order is certain.
+import { closing, openedContext, openedServer } from './helpers/opened.mjs';
 import { authenticateContext, createRunner, createSampleEpub, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 
-const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const runner = closing(createRunner()), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const browser = await launchBrowser(), servers = [], pageErrors = [];
 const epub = (title) => ({ name: title + '.epub', mimeType: 'application/epub+zip', buffer: Buffer.from(createSampleEpub({ title, author: 'Henry Aldridge', year: '1902', chapters: [{ title: 'Chapter I', body: [title + ' lay under fog until the bells of the evening boat.'] }] })) });
 /** Holds back the answers of an address: seen, once one is asked for; free(), to let them go. */
@@ -14,8 +15,8 @@ async function held(page, glob) {
 }
 /** An empty archive with the ten in sight. ready: what the page waits for. */
 async function empty({ before = null, ready = '.lib-start .lib-title' } = {}) {
-  const srv = await startRealServer(); servers.push(srv);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
+  const srv = await startRealServer(); openedServer(servers, srv);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); openedContext(page.context()); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(15000); page.on('pageerror', (e) => pageErrors.push(e.message));
   const kept = before && await before(page);
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector(ready, { state: 'attached' });

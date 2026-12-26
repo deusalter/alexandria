@@ -196,6 +196,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
     // each is coloured in any case: it says the kind. One that faces you shows the whole beast.
     shelf(el, ctx) {
@@ -293,6 +294,8 @@ kit.registerTheme({
   },
 
   decorate(main) {
+    if (/^f\/./.test(kit.state.route.arg || '') && main.querySelector('.nts')) { const page = main.querySelector('.nts'); import('./folder.js').then((m) => m.folder(page), () => {}); }
     main.querySelectorAll('.note .nt, .ld-note p.mk-you, .your-verdict p, .hn p.mk-you').forEach(inHand);
+    const days = main.querySelector('.nts.days'); if (days) import('./wing.js').then((m) => m.wing(days), () => {});
   },
 });
