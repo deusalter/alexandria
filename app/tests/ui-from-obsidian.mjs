@@ -65,6 +65,7 @@ try {
     await at('human-memory/n/Home.md');
     const shown = page.locator('.ns .sheet .md-embed');
     await shown.nth(1).waitFor();
+    await waitForCondition(async () => (await shown.evaluateAll((all) => all.map((e) => e.innerText.trim()))).every(Boolean), 'one of them stays empty');
     must(/^20 November 2026/.test(await shown.first().innerText()) && (await shown.first().innerText()).includes('Peas went in.'), await shown.first().innerText());
     const part = await shown.locator('visible=true').filter({ hasText: 'Evening' }).last().innerText();
     must(part.includes('Stars over the wall.') && !part.includes('Frost'), part);
