@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { standsIn } from '../import/own-queue.mjs';
 import {
   safeResolve,
   todayIso,
@@ -1905,6 +1906,13 @@ function trashManifestPath(archiveDir) {
   return safeResolve(archiveDir, 'trash', 'notes', 'manifest.jsonl');
 }
 
+/** Whether what a line of the list names lies in the folder of its own number. A line that does not say so stays in the list's file. */
+async function isInTrash(archiveDir, entry) {
+  if (typeof entry?.id !== 'string' || !/^tr-[a-z0-9-]+$/i.test(entry.id) || typeof entry.trashRelPath !== 'string') return false;
+  const root = path.resolve(archiveDir, 'trash', 'notes'), at = path.resolve(root, entry.trashRelPath);
+  return at.startsWith(path.join(root, entry.id) + path.sep) && (await standsIn(root, path.dirname(at))) && !(await pathStat(at))?.isSymbolicLink();
+}
+
 async function readTrashEntries(archiveDir) {
   const mPath = trashManifestPath(archiveDir);
   let raw;
@@ -1991,10 +1999,11 @@ export async function trashPath(archiveDir, relPath) {
 
 /** What is in the trash, the last thrown away first: a note with its first words, a folder with the first of the notes in it. */
 export async function listTrash(archiveDir) {
-  const note = /\.(?:md|markdown|txt)$/i, at = (e) => safeResolve(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
+  const note = /\.(?:md|markdown|txt)$/i;
+  const at = (e) => path.join(archiveDir, 'trash', 'notes', ...String(e.trashRelPath).split('/'));
   const entries = await readTrashEntries(archiveDir);
-  // One that has not gone yet, or has come back already, is not in the trash.
-  const there = await Promise.all(entries.map((e) => pathStat(at(e))));
+  // One that has not gone yet, or has come back already, is not in the trash; nor is what lies elsewhere.
+  const there = await Promise.all(entries.map(async (e) => (await isInTrash(archiveDir, e)) && (await pathStat(at(e)))));
   const items = entries.filter((_, i) => there[i]).reverse();
   for (let i = 0; i < items.length; i += 24) {
     await Promise.all(items.slice(i, i + 24).map(async (e) => {
@@ -2016,7 +2025,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
   return enqueueWrite(archiveDir, async () => {
     const entries = await readTrashEntries(archiveDir);
     const idx = entries.findIndex((e) => e.id === trashId);
-    if (idx === -1) {
+    if (idx === -1 || !(await isInTrash(archiveDir, entries[idx]))) {
       throw httpError(404, 'Trash item not found.');
     }
 
