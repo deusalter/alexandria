@@ -848,9 +848,14 @@ const onEdgeLine = (box, at, dir) => {
     r.setEnd(m.firstChild, i + 1);
     here = r.getBoundingClientRect();
   }
-  const all = m.getBoundingClientRect();
+  // By the middle of the letters: in a large heading they are higher than their line.
+  const all = m.getBoundingClientRect(),
+    c = getComputedStyle(m),
+    line = parseFloat(c.lineHeight) || here.height,
+    mid = here.top + here.height / 2,
+    off = dir < 0 ? mid - all.top - parseFloat(c.paddingTop) : all.bottom - parseFloat(c.paddingBottom) - mid;
   m.remove();
-  return dir < 0 ? here.top - all.top < here.height : here.top - all.top + here.height * 1.6 > all.height;
+  return off < line;
 };
 function seeCaret(box) {
   const s = box.closest('.scroller');

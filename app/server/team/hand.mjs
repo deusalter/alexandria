@@ -171,5 +171,13 @@ export function layIn(text, list) {
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
 const A_PASSAGE = 25;
 /** More than a sentence goes, and little or nothing comes in its place. */
-export const takesOut = (words, instead) => runs(words, instead).some((r) => { const gone = wordsIn(words.slice(r.from, r.to)); return gone - wordsIn(r.insert) >= A_PASSAGE && wordsIn(r.insert) * 3 < gone; });
+const ENDS = /(?<!(?:^|[^\p{L}])(?:[A-HJ-Z]|Mrs?|Ms|Dr|St|Prof|Sr|Jr))[.!?…]+["'”’»)\]*_]*(?=\s+[^\p{Ll}\s]|\s*$)/gu, one = (s) => flat(s).replace(/\s+/g, ' ').trim();
+/** What goes out of a text with a change, and is neither said in other words nor only moved: { words, sentences }. */
+export function cutBy(words, instead) {
+  const cut = { words: 0, sentences: 0 }, now = one(instead);
+  for (const r of runs(words, instead)) { const out = words.slice(r.from, r.to), gone = wordsIn(out), put = wordsIn(r.insert), ends = (out.match(ENDS) || []).length; if (put * 3 >= gone || (gone < 6 && !ends) || now.includes(one(out))) continue; cut.words += gone - put; cut.sentences += ends; }
+  return cut;
+}
+/** More than a sentence, all of these together. */
+export const takesOut = (cuts) => cuts.reduce((n, c) => n + c.words, 0) >= A_PASSAGE || cuts.reduce((n, c) => n + c.sentences, 0) > 1;
 export function tooMuch(before, after) { const a = wordsIn(before), b = wordsIn(after); return (a > 0 && !b) || a - b > LARGE_DELETE_WORDS || (a > 40 && b < a / 2); }

@@ -385,7 +385,7 @@ canvas.addEventListener('wheel', (e) => {
   state.targetLogZ = Math.log(clampZ(Math.exp(state.targetLogZ - dy * 0.00145)));
   state.anchor = { sx: e.clientX, sy: e.clientY, w: toWorld(e.clientX, e.clientY) };
 }, { passive: false });
-canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => { if (!ready || e.button) return; /* the first button takes hold, and no other */ userInput(); state.hoverMoved = false; state.hoverDim = false; if (state.hover >= 0) setHover(-1); state.dragging = true; state.moved = 0; state.vx = state.vy = 0; if (aside && state.fly) aside.held = { cx: state.cx, cy: state.cy, zoom: state.zoom }; state.fly = null; state.anchor = null; canvas.setPointerCapture(e.pointerId); });
 canvas.addEventListener('pointermove', (e) => {
   state.mouse = [e.clientX, e.clientY];
   if (state.dragging && !(e.buttons & 1)) letGo();   // it was let go of where nobody could tell us
@@ -742,6 +742,21 @@ function kindStyle(kind) {
 }
 const metalOf = (p) => (p === 0 ? 0 : p === 1 ? 1 : 2);
 // seams: [{ path:[v…], from, to, style, metal, width, conf, alpha, studFrom, studTo, reveal }]
+/** The middle of the lead between two panes that lie side by side, or null. */
+function between(a, b) {
+  if (!W.sides) {
+    W.sides = new Map();
+    for (let e = 0; e < W.NE; e++) {
+      const p = W.LE_c0[e], q = W.LE_c1[e]; if (p < 0 || q < 0 || p >= W.N || q >= W.N) continue;
+      const key = Math.min(p, q) * 65536 + Math.max(p, q), had = W.sides.get(key);
+      if (had === undefined || W.LElen[e] > W.LElen[had]) W.sides.set(key, e);
+    }
+  }
+  const e = W.sides.get(Math.min(a, b) * 65536 + Math.max(a, b));
+  if (e === undefined || W.LElen[e] < W.meanR * 0.3) return null;
+  const v = W.LE_a[e], u = W.LE_b[e];
+  return [(W.LX[v] + W.LX[u]) / 2, (W.LY[v] + W.LY[u]) / 2];
+}
 function seamGeometry(seams, base) {
   const usage = new Map();
   seams.forEach((s, si) => {
@@ -766,10 +781,12 @@ function seamGeometry(seams, base) {
   const pd = R.seamData, most = ((base === SEAM_BASE.bloom ? W.bloomAgg : W.lotAgg)[0] || { n: 1 }).n;
   seams.forEach((s, si) => {
     const id = base + si;
-    const pts = Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
+    // two panes side by side are stitched together across the lead between them; others are joined along the leading
+    const stitch = s.e !== undefined && between(s.from, s.to);
+    const pts = stitch ? [stitch] : Array.from(s.path, (v) => [W.LX[v], W.LY[v]]);
     // offsets at the lead edges, in this seam's direction of travel
     const eo = [];
-    for (let k = 0; k + 1 < s.path.length; k++) {
+    for (let k = 0; k + 1 < pts.length; k++) {
       const a = s.path[k], b = s.path[k + 1]; const key = a < b ? a * 4194304 + b : b * 4194304 + a;
       const lo = laneOff.get(key); let o = 0;
       if (lo && lo.length && Array.isArray(lo[0])) { const f = lo.find((x) => x[0] === si); o = f ? f[1] : 0; }
@@ -777,10 +794,11 @@ function seamGeometry(seams, base) {
     }
     const vo = pts.map((_, k) => (k === 0 ? eo[0] || 0 : k === pts.length - 1 ? eo[k - 1] || 0 : ((eo[k - 1] || 0) + (eo[k] || 0)) / 2));
     // spurs into the end cells, ending in studs seated cleanly near the bevel rim (never crossing central inscriptions)
-    const spur = (cell, v) => { const ix = W.incX[cell], iy = W.incY[cell]; const dx = ix - W.LX[v], dy = iy - W.LY[v]; const d = Math.hypot(dx, dy) || 1; const L = Math.min(d * 0.24, W.meanR * 0.65); return [W.LX[v] + dx / d * L, W.LY[v] + dy / d * L]; };
+    const spur = (cell, [x, y]) => { const ix = W.incX[cell], iy = W.incY[cell]; const dx = ix - x, dy = iy - y; const d = Math.hypot(dx, dy) || 1; const L = Math.min(d * (stitch ? 0.4 : 0.24), W.meanR * 0.65); return [x + dx / d * L, y + dy / d * L]; };
+    const [first, last] = [pts[0], pts[pts.length - 1]];
     if (s.smooth) { for (let it = 0; it < 2; it++) { const np = [pts[0]], nv = [vo[0]]; for (let k = 0; k + 1 < pts.length; k++) { const p = pts[k], q = pts[k + 1]; np.push([p[0] * 0.75 + q[0] * 0.25, p[1] * 0.75 + q[1] * 0.25], [p[0] * 0.25 + q[0] * 0.75, p[1] * 0.25 + q[1] * 0.75]); nv.push(vo[k] * 0.75 + vo[k + 1] * 0.25, vo[k] * 0.25 + vo[k + 1] * 0.75); } np.push(pts[pts.length - 1]); nv.push(vo[vo.length - 1]); pts.length = 0; pts.push(...np); vo.length = 0; vo.push(...nv); } }
-    if (s.studFrom) { pts.unshift(spur(s.from, s.path[0])); vo.unshift(0); }
-    if (s.studTo) { pts.push(spur(s.to, s.path[s.path.length - 1])); vo.push(0); }
+    if (s.studFrom) { pts.unshift(spur(s.from, first)); vo.unshift(0); }
+    if (s.studTo) { pts.push(spur(s.to, last)); vo.push(0); }
     let cum = 0;
     for (let k = 0; k + 1 < pts.length; k++) {
       const L = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
@@ -949,16 +967,18 @@ function textW(s, font) {
 // A title inside the glass is measured in the letters it is set in (.ins .tt in index.html), or its last letter falls to a line of its own.
 function titleW(i, s, px) {
   const weight = W.real[i] ? 500 : 400;
-  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond"`) + s.length * px * 0.92 * 0.03;
-  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond"`);
+  if (W.prov[i] >= 2) return textW(s, `${weight} ${px * 0.92}px Junicode, "EB Garamond", serif`) + s.length * px * 0.92 * 0.03;
+  return textW(s, `${W.prov[i] === 1 ? '' : 'italic '}${weight} ${px}px "EB Garamond", serif`);
 }
+// A line ends after a space, though not after one that holds two words together, and between two signs of Chinese or Japanese.
+const HAN = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uf900-\\ufaff]', PARTS = new RegExp(`(?<=[ \\t\\n\\r\\f])|(?<=${HAN})(?=${HAN})`, 'u');
 /** The lines a title takes with every word whole; Infinity when one of them is wider than the room. */
 function titleLines(i, title, px, room) {
   let lines = 1, line = '';
-  for (const word of title.split(/\s+/)) {
-    if (titleW(i, word, px) > room) return Infinity;
-    const longer = line ? line + ' ' + word : word;
-    if (titleW(i, longer, px) <= room) line = longer; else { lines++; line = word; }
+  for (const part of title.trim().replace(/[ \t\n\r\f]+/g, ' ').split(PARTS)) {
+    const fits = s => titleW(i, s.replace(/ $/, ''), px) <= room;
+    if (!fits(part)) return Infinity;
+    if (fits(line + part)) line += part; else { lines++; line = part; }
   }
   return lines;
 }
@@ -3168,6 +3188,15 @@ const sched = createRest({
 });
 // ------------------------------------------------------------------------------ inside the app (../../hosted.js)
 let app = null, hostFree = null, linkSeam = null;
+/** What you pressed lay under the card that then opened: the window moved aside for it, and moves back when you let go. */
+let aside = null, wasAside = null;
+const isAt = (v) => Math.abs(state.cx - v.cx) * state.zoom < 2 && Math.abs(state.cy - v.cy) * state.zoom < 2 && Math.abs(state.zoom / v.zoom - 1) < 0.01;
+/** It is still where it moved to, or on the way there, or where a press held it on that way: you have not gone elsewhere since. */
+const isAside = () => !!aside && (!!state.fly || isAt(aside.to) || (!!aside.held && isAt(aside.held)));
+function comeBack() {
+  if (isAside() && !state.dragging) { hostFree = null; flyTo(aside.from.cx, aside.from.cy, aside.from.zoom, 0.7); }
+  aside = null;
+}
 function buildLinkSeam(e) {
   if (e < 0 || e >= W.E) { linkSeam = null; R.setSeams('lay', new Float32Array(0), new Float32Array(0)); return; }
   const a = W.src[e], b = W.dst[e], route = routeFrom(W, a, [b]).get(b);
@@ -3187,11 +3216,21 @@ function pickLink(x, y) {
 }
 const joinApp = () => hosted({
   graph: W.g, sched, pickLink,
-  choose: (i) => (i >= 0 ? select(i, false) : deselect()),
+  choose: (i) => { if (i >= 0) select(i, false); else { deselect(); comeBack(); } },
+  freed(free) {
+    const i = state.selected;
+    if (i < 0 || state.fly || state.dragging) return;
+    const [x, y] = toScreen(W.incX[i], W.incY[i]), rim = Math.min(W.incR[i] * state.zoom + 24, free.w / 2, free.h / 2);
+    const by = [x - Math.max(free.x + rim, Math.min(free.x + free.w - rim, x)), y - Math.max(free.y + rim, Math.min(free.y + free.h - rim, y))];
+    if (Math.hypot(...by) < 1) return;
+    const from = isAside() ? aside.from : { cx: state.cx, cy: state.cy, zoom: state.zoom }, to = { cx: state.cx + by[0] / state.zoom, cy: state.cy - by[1] / state.zoom, zoom: state.zoom };
+    hostFree = free; aside = { from, to };
+    flyTo(to.cx, to.cy, to.zoom, 0.7);
+  },
   chooseLink: (e) => { state.link = e; buildLinkSeam(e); applyFocus(); updateTip(); },
   light: (set) => { state.lit = set; applyFocus(); updateTip(); },
   bring(list, free) {
-    hostFree = free;
+    hostFree = free; wasAside = aside || wasAside; aside = null;
     const pad = Math.min(60, 0.12 * Math.min(free.w, free.h)), iw = Math.max(20, free.w - 2 * pad), ih = Math.max(20, free.h - 2 * pad);
     const ox = free.x + free.w / 2 - state.W / 2, oy = free.y + free.h / 2 - state.H / 2;
     let mx, my, z;
@@ -3205,7 +3244,11 @@ const joinApp = () => hosted({
   },
   at(i) { if (i < 0 || i >= W.N || !isThere(i)) return null; const [x, y] = toScreen(W.incX[i], W.incY[i]); return x >= 0 && x <= state.W && y >= 0 && y <= state.H ? [x, y] : null; },
   view: () => (state.fly && state.fly.dest ? { cx: state.fly.dest[0], cy: state.fly.dest[1], zoom: state.fly.dest[2] } : { cx: state.cx, cy: state.cy, zoom: state.zoom }),
-  giveBack: (v) => { hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9); },
+  giveBack: (v) => {
+    const { to, from } = wasAside || {};
+    if (to && Math.hypot(to.cx - v.cx, to.cy - v.cy) * v.zoom < 2 && Math.abs(to.zoom / v.zoom - 1) < 0.01) v = from;
+    aside = wasAside = null; hostFree = null; flyTo(v.cx, v.cy, v.zoom, 0.9);
+  },
   move(dx, dy) { state.fly = null; state.anchor = null; state.vx = state.vy = 0; state.cx += dx * state.W / state.zoom; state.cy -= dy * state.H / state.zoom; clampPan(); },
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { hostFree = null; restoreYearIfSweeping(true); flyTo(...farView()); },

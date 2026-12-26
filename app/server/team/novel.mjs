@@ -10,7 +10,7 @@ import { filterOutboundItems } from '../memory/privacy.mjs';
 import { listNotes, validateRelPath } from '../notes/store.mjs';
 import { castFor } from '../people/index.mjs';
 import { keyOf } from '../people/cast.mjs';
-import { takesOut } from './hand.mjs';
+import { cutBy, takesOut } from './hand.mjs';
 
 const filePath = (archiveDir, id) => safeResolve(manuscriptDir(archiveDir, id), 'belongs.json');
 const under = (path, folder) => path.toLowerCase().startsWith(folder.toLowerCase() + '/');
@@ -87,14 +87,15 @@ const partsOf = (n) => n.split(/\s+/).filter((w) => w.length > 2 && w !== 'The' 
 /**
  * Marks the changes (with their n or path) that go further than what you asked, so that they stand by themselves: 'more' is one the
  * agent only proposes, or one after which the story is otherwise for somebody whom you neither pointed at nor named. 'out' takes more
- * than a sentence out of your text, whatever the agent says of it; not in the words you pointed at yourself. When you pointed at a
+ * than a sentence out of your text, whatever the agent says of it, in one change or in several in that text; not in the words you pointed at yourself. When you pointed at a
  * chapter, words in it or a page, one that stands elsewhere has the name of that: 'chapter', 'words', 'page'.
  */
 export function markBeyond({ ask, about }, reach, changes, besideWords) {
   const all = (reach.cast.lines || []).map((l) => [l.name, ...l.also]), asked = [...reach.names, ...all.flatMap((l) => (spoken(l, ask) ? l : []))], far = [];
   const shared = new Set(all.filter((l) => !l.some((n) => asked.includes(n))).flatMap((l) => l.flatMap(partsOf))), whom = (s) => /^([^:.!?]{1,80}):\s/.exec(s)?.[1] || s;       // a surname two have is neither's alone
   const from = reach.name ? null : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'page' : null, there = (c) => (about.n ? c.n === about.n && (!about.part || besideWords(c)) : c.path === about.path);
-  for (const c of changes) if (c.proposed) c.beyond = 'more'; else if (takesOut(c.asked.words, c.asked.instead) && !(from === 'words' && there(c))) c.beyond = 'out'; else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
+  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) c.beyond = 'out'; }
+  for (const c of changes) if (c.beyond) continue; else if (c.proposed) c.beyond = 'more'; else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
   if (from && changes.some(there)) for (const c of far) c.beyond = from;       // when all of it stands elsewhere, that is what you asked for
 }
 

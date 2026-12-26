@@ -51,7 +51,7 @@ export function mountWaiting(page, app) {
   page.append(h('div', { class: 'lib-lead' }, title, h('div', { class: 'lib-do' }, line.el, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close'))),
     h('div', { class: 'wait-body' }, shelf, words));
 
-  const inHand = () => books.find(b => b.id === ctx.selected), here = b => { const w = b.matchedWorkId && A.get(b.matchedWorkId); return w && like(w, b) ? w : null; };
+  const inHand = () => books.find(b => b.id === ctx.selected), here = b => { const w = b.matchedWorkId && A.get(b.matchedWorkId); return w && (b.source === 'yours' || like(w, b)) ? w : null; };
 
   /** The one in hand is one of yours after all. */
   async function match(b, w) {
@@ -77,7 +77,7 @@ export function mountWaiting(page, app) {
 
   function drawWords() {
     const b = inHand(), w = here(b), busy = looking === b.key, held = head.contains(document.activeElement) && document.activeElement.className;
-    const yours = b.source === 'yours', which = !yours && A.works.some(x => !x.guide) ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-disabled': busy ? 'true' : null, onclick: () => looking || openMenu(which, likely(b).map(x => x && { label: called(x), act: () => match(b, x) }), { within: words, label: 'Match a book' }) }, busy ? 'Looking…' : w ? 'Match another book' : 'Match a book') : null;
+    const yours = b.source === 'yours', which = !yours && A.works.some(x => !x.guide) ? h('button', { type: 'button', class: 'word', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-disabled': busy ? 'true' : null, onclick: () => looking || openMenu(which, likely(b).map(x => x && { label: called(x), act: () => match(b, x) }), { within: words, label: 'Match a book' }) }, busy ? 'Looking…' : w ? 'Match another book' : 'Match a book') : null;
     head.replaceChildren(
       h('div', null, h('p', { class: 'lib-by' }, b.author || ''), h('h2', { class: 'lib-title' + (b.title.length > 44 ? ' long' : '') }, b.title),
         h('p', { class: 'lib-of' }, yours ? `${count(b.items.length, 'mark')} without ${b.items.length === 1 ? 'its' : 'their'} place` : `${count(b.items.length, 'highlight')} from ${FROM[b.source] || b.source}` + (w ? ', not found in your edition' : ''))),

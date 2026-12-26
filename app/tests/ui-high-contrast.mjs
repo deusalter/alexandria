@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // With the high contrast of the computer on, what is shown elsewhere by a colour alone is still to be seen: what is done,
 // which one is chosen, which cloth a book has.
-import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, dressAll, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}`), srv = await startRealServer(), errors = [];
 const { work, texts: [ch1] } = await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick' }), 'soundings.epub');
@@ -12,6 +12,7 @@ try {
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage(); page.setDefaultTimeout(process.env.CI ? 30000 : 8000); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+  await dressAll(page); // a theme is worn once its sheet is here, and these read it at once
   const go = async (hash, sel) => { await page.evaluate((h) => window.AX.go(h), hash); await page.waitForSelector(sel); };
   const looks = (sel, ...what) => page.$$eval(sel, (all, what) => all.map((e) => { const s = getComputedStyle(e); return what.map((w) => s[w]).join(' / '); }), what);
   const outlined = async (sel) => { const all = await looks(sel, 'outlineStyle', 'outlineWidth'); return all.length > 0 && all.every((x) => x === 'solid / 2px'); };

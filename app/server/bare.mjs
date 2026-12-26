@@ -2,9 +2,12 @@
  * Words without the signs a person leaves out when they type them to find something: Greek accents and breathings,
  * Arabic vowel signs and lengthening strokes, Hebrew points, the dots of the Russian ё. The closing sigma is a sigma.
  * SQLite's own tokenizer takes accents only from Latin letters, so both the text it is given and what is asked of it go
- * through here first. Other scripts are left as they are: there a sign makes another letter (й, が, क़).
+ * through here first. Other scripts are left as they are: there a sign makes another letter (й, が, क़). Such a letter can
+ * come in pieces from a Mac or out of a PDF, й as и and its bow, 한 as three signs: here it is one again.
+ * The dotted letters of India (ड़) are written as one sign or as two: here always as two.
  */
 const MARKED = /[\u0370-\u03ff\u1f00-\u1fff\u0401\u0451\u0591-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+const PIECES = /[\u0400-\u052f][\u0300-\u036f]|[\u1100-\u11ff\u3099\u309a\u0958-\u095f\u09dc-\u09df\u0a33-\u0a5e\u0b5c\u0b5d]/;
 const LETTERS = '[\\p{Script=Greek}\\p{Script=Arabic}\\p{Script=Hebrew}\\u0640\\u0401\\u0451]';
 const PIECE = new RegExp(`${LETTERS}\\p{M}*`, 'gu');
 
@@ -12,7 +15,7 @@ const strip = (piece) => piece.normalize('NFD').replace(/[\p{M}\u0640]/gu, '').r
 
 export function bare(text) {
   const s = String(text || '');
-  if (!MARKED.test(s) && !/\u0435\u0308/i.test(s)) return s;
+  if (!MARKED.test(s) && !PIECES.test(s)) return s;
   return s.normalize('NFC').replace(PIECE, strip);
 }
 
@@ -31,3 +34,26 @@ export function bareWithPlaces(text) {
   }
   return { text: out, at, end };
 }
+
+/** Letters that are printed as one, as the two that people type: Caesar, of Cæsar. */
+const TWO = { æ: 'ae', œ: 'oe', ß: 'ss' }, ONE = { ae: 'æ', oe: 'œ', ss: 'ß' }, GROWN = { a: 'æ', o: 'œ', s: 'ß' };
+export const apart = (text) => String(text || '').replace(/[æœß]/gi, (c) => TWO[c.toLowerCase()]);
+
+/**
+ * The words of a phrase as FTS5 is asked for them. An index keeps æ, œ and ß as they are printed: each of them may stand
+ * for the two letters, wherever these are (the first five times; a phrase that has more is asked for as it was typed
+ * too). `grows`: the last word may go on.
+ */
+export function forIndex(words, grows) {
+  let said = [''];
+  for (const part of apart(words).split(/(ae|oe|ss)/i)) {
+    const one = said.length < 32 && ONE[part.toLowerCase()];
+    said = said.flatMap((s) => (one ? [s + part, s + one] : [s + part]));
+  }
+  said.push(words);
+  if (grows) said.push(...said.filter((s) => /[aos]$/i.test(s)).map((s) => s.slice(0, -1) + GROWN[s.at(-1).toLowerCase()])); // half typed: vertebra, of vertebræ
+  const all = [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
+  return all.length > 1 ? `(${all.join(' OR ')})` : all[0];
+}
+/** Any one of these words, [{ s, whole }], for FTS5. */
+export const anyForm = (forms) => `(${forms.map((f) => forIndex(f.s, !f.whole)).join(' OR ')})`;

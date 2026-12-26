@@ -87,9 +87,10 @@ async function nextProposalId(archiveDir, rows) {
  * Propose a note on a passage. Stored under <archive>/proposals/notes.jsonl;
  * NEVER modifies <archive>/notes/*.jsonl (the person's own notes).
  * disputed: { agent, note } when another agent did not agree. What it said goes along, so the note never stands there as
- * if it were settled. It is not part of the input: no agent can say it for another.
+ * if it were settled. against: { agent, note } when it is an objection itself, with what it was said against. Neither is
+ * part of the input: no agent can say it for another.
  */
-export async function proposeNote(archiveDir, rawAgent, input, { disputed = null } = {}) {
+export async function proposeNote(archiveDir, rawAgent, input, { disputed = null, against = null } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -134,6 +135,7 @@ export async function proposeNote(archiveDir, rawAgent, input, { disputed = null
       ...(typeof input.source === 'string' && input.source.trim() ? { source: input.source.trim() } : {}),
       ...(input.untrustedData ? { untrustedData: true } : {}),
       ...(disputed ? { disputed: { agent: disputed.agent, note: disputed.note } } : {}),
+      ...(against ? { against: { agent: against.agent, note: against.note } } : {}),
     };
 
     rows.push({ raw: JSON.stringify(proposal), obj: proposal });
