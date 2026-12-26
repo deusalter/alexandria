@@ -1746,6 +1746,8 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
   }
 
+  // Nothing in the size of the text comes after it: a list in small print within the page is no note.
+  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
   const calledAbove = (mark, line) => pg.lines.some((l) => l !== line && l.height > line.height * 1.08 && (l.supers || []).some((s) => s.mark === mark && !s.atStart));
 
   const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
@@ -1754,7 +1756,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     // Case 0: a number the text above calls for, right before the words of a smaller line ("1See the first letter"), as
     // LibreOffice writes them. A long note begins well above the foot of the page.
     const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
-    if (close && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+    if (close && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) && smallToTheFoot(pg.lines.indexOf(line)) && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
 
     if (line.y < lowerY) return null;
 
@@ -1799,8 +1801,6 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
     return null;
   };
-
-  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
 
   // Scan within each column group in pg.lines; once a footnote starts in the lower band of a column,
   // capture it and any immediately following smaller-font footnote/continuation lines in that column.
@@ -1926,6 +1926,109 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
 
   pg.lines = bodyLines;
   pg.footnotes = builtFootnotes;
+}
+
+const NOTES_HEADING_RE = /^(?:end ?|foot ?)?notes(?: and references)?\.?$/i;
+
+/**
+ * Notes gathered at the end of a chapter or of the book: a row of lines that begin with 1, 2, 3 and so on, for which the
+ * text before them has the raised numbers. They are taken out of the text and stand at the word that calls for them. A
+ * numbered list has no such numbers, and is neither in small print nor under "Notes": it stays. So does any row of which it
+ * is not sure whose notes it has. Where the numbers begin anew in each chapter, each row goes with its own.
+ */
+function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
+  const lines = pages.flatMap((pg) => pg.lines.map((line) => ({ line, page: pg })));
+  const calls = [];
+  lines.forEach(({ line, page }, at) => {
+    for (const s of line.supers || []) if (!s.atStart && /^\d+$/.test(s.mark) && !page.footnotes.some((f) => f.mark === s.mark)) calls.push({ n: Number(s.mark), at, page: page.page });
+  });
+  if (calls.length < 2) return [];
+  const chapters = [];
+  for (const c of calls) {
+    const own = chapters.at(-1);
+    if (own && c.n > own.at(-1).n && c.n - own.at(-1).n < 10) own.push(c);
+    else chapters.push([c]);
+  }
+
+  const beginsAs = (line, n) => {
+    const s = line.supers?.[0];
+    if (s?.atStart && s.mark === String(n)) return s.end + /^\s*/.exec(line.text.slice(s.end))[0].length;
+    // Within a row a note may begin with a small letter right after its number; the first may not.
+    const m = (n > 1 ? /^(\d{1,3})[.)]?\s*(?=["“”‘«(\p{L}])/u : /^(\d{1,3})(?:[.)]\s*|\s+|(?=["“‘«(\p{Lu}]))(?=["“”‘«(\p{L}])/u).exec(line.text);
+    return m && Number(m[1]) === n && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) ? m[0].length : 0;
+  };
+  const goesOn = (from, n, same) => {
+    for (let k = from; k < lines.length && same(lines[k].line) && !beginsAs(lines[k].line, 1); k++) if (beginsAs(lines[k].line, n)) return true;
+    return false;
+  };
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (i <= calls[0].at || !beginsAs(lines[i].line, 1)) continue;
+    const size = lines[i].line.height;
+    // "Notes" stands over the first row; the next ones may have a chapter's name between them and the row before.
+    const headed = lines.slice(Math.max(0, i - 3), i).some(({ line }) => NOTES_HEADING_RE.test(line.text)) || (rows.length > 0 && rows.at(-1).headed && i - rows.at(-1).end <= 3);
+    if (size > bodyFontSize * 0.93 && !headed) continue;
+    const small = size < bodyFontSize * 0.96;
+    const same = (l) => Math.abs(l.height - size) <= size * 0.12 && !(small && Math.abs(l.height - bodyFontSize) <= Math.abs(l.height - size));
+    const row = [{ n: 1, from: i, own: [i] }];
+    let k = i + 1;
+    let step = size * 1.3;
+    for (; k < lines.length; k++) {
+      const { line } = lines[k];
+      const last = lines[k - 1].line;
+      if (!same(line)) break;
+      const ended = /[.!?…]["'”’)\]»]*$/.test(last.text);
+      // After a full stop at the foot of a page the text may begin again, unless the next note is still to come.
+      if (line.page !== last.page && ended && !goesOn(k, row.length + 1, same)) break;
+      const close = line.page !== last.page || line.col !== last.col || line.y - last.y < Math.max(step, size * 1.3) * 1.7;
+      if (beginsAs(line, row.length + 1)) row.push({ n: row.length + 1, from: k, own: [k] });
+      else if (close && !beginsAs(line, 1)) row.at(-1).own.push(k);
+      else break;
+      if (line.page === last.page && line.y > last.y) step = Math.min(step, line.y - last.y);
+    }
+    // The name of the next chapter, right over its row, is not the end of the last note.
+    const own = row.at(-1).own;
+    if (k < lines.length && beginsAs(lines[k].line, 1) && own.length > 1 && /[.!?…]["'”’)\]»]*$/.test(lines[own.at(-2)].line.text) && !/[.!?…]["'”’)\]»]*$/.test(lines[own.at(-1)].line.text)) own.pop();
+    if (row.length > 1) {
+      rows.push(Object.assign(row, { headed, end: k }));
+      i = k - 1;
+    }
+  }
+
+  // A row and a chapter belong together when the text calls for nearly all of the row, and it stands before it.
+  const fits = (row, own) => own && own[0].at < row[0].from && row.filter(({ n }) => own.some((c) => c.n === n && c.at < row[0].from)).length >= row.length * 0.8 && own.at(-1).n <= row.length + 1;
+  const inTurn = rows.length === chapters.length;
+  const taken = [];
+  const gone = new Set();
+  const owners = rows.map((row, i) => {
+    // Else a row goes with the one chapter it can belong to, or with the one it stands right after.
+    const could = chapters.filter((c) => fits(row, c));
+    const next = chapters[chapters.indexOf(could.at(-1)) + 1];
+    const alone = could.length === 1 || (next && next[0].at > row[0].from && !rows.some((o) => o !== row && o[0].from > could.at(-1)[0].at && o[0].from < next[0].at));
+    const own = inTurn ? chapters[i] : alone ? could.at(-1) : null;
+    return fits(row, own) ? own : null;
+  });
+  rows.forEach((row, i) => {
+    const own = owners[i];
+    // Of two rows for one chapter the one under "Notes" has them, or else the later.
+    const rivals = rows.filter((_, j) => owners[j] === own);
+    if (!own || row !== (rivals.findLast((o) => o.headed) || rivals.at(-1))) return;
+    for (const { n, from, own: at } of row) {
+      const call = own.find((c) => c.n === n) || own.findLast((c) => c.n < n) || own[0];
+      const { line, page } = lines[from];
+      const cut = beginsAs(line, n);
+      const shift = (ranges, length) => normalizeRanges(ranges.map(([s, e]) => [s - cut, e - cut]), length);
+      const text = line.text.slice(cut);
+      const first = { ...line, text, em: shift(line.em, text.length), strong: shift(line.strong, text.length), supers: [] };
+      const joined = joinLinesIntoParagraph([first, ...at.slice(1).map((k) => lines[k].line)], documentHyphenWords, false);
+      taken.push({ calledOn: call.page, mark: String(n), page: page.page, pageLabel: page.pageLabel, paragraphs: [joined.text], ...(joined.em.length ? { em: joined.em } : {}), ...(joined.strong.length ? { strong: joined.strong } : {}) });
+      for (const k of at) gone.add(lines[k].line);
+    }
+    const head = lines[row[0].from - 1]?.line;
+    if (head && NOTES_HEADING_RE.test(head.text)) gone.add(head);
+  });
+  if (gone.size) for (const pg of pages) pg.lines = pg.lines.filter((l) => !gone.has(l));
+  return taken;
 }
 
 // Collect mid-line hyphenated compounds appearing across the document (e.g. "pre-training", "self-attention")
@@ -2837,7 +2940,7 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage, cal
 }
 
 // The name of a part, not of the document that begins with it.
-const PART_NAME_RE = /^(?:(?:table of )?contents|abstract|summary|foreword|preface|introduction|prologue|(?:chapter|part|section|lecture|unit)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.{0,3}|[\d.]+|[ivxlcdm]+\.?)$/i;
+const PART_NAME_RE = /^(?:(?:table of )?contents|abstract|summary|foreword|preface|introduction|prologue|(?:chapter|part|section|lecture|unit)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.{0,3}|\d{1,3}(?:\.\d*)*|[ivx]+\.?)$/i;
 
 function inferPageOneTitle(pages, bodyFontSize) {
   if (!pages.length) return '';
@@ -3142,6 +3245,10 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         } else {
           prevPageLastFn = null;
         }
+      }
+      for (const { calledOn, ...note } of takeEndnotes(pages, bodyFontSize, documentHyphenWords)) {
+        if (!footnotesByPage.has(calledOn)) footnotesByPage.set(calledOn, []);
+        footnotesByPage.get(calledOn).push(note);
       }
       for (const fns of footnotesByPage.values()) {
         for (const fn of fns) delete fn._rawLines;

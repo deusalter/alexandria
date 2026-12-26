@@ -55,7 +55,7 @@ function formatOcrError(msg) {
 export function mount(host, route, ctx) {
   const { store } = ctx, last = store.get('last.reader', null);
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
-  if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
+  if (!book) { const left = ctx.empty(host); return { destroy() { left?.(); host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id };
   let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, rested = null, named = null, asked = null, late = false;
   const visit = makeVisit({ store, work: book.work.id, place: KEY.place, last: KEY.last, all: () => all, upTo: (id) => upTo(id) });
@@ -337,7 +337,7 @@ export function mount(host, route, ctx) {
   function key(e) { if (plate.open && !e.ctrlKey && !e.metaKey && !e.altKey && !ctx.over?.(e)) { if (!plate.key(e)) return false; e.preventDefault(); return true; } let mine = false, from = null; keys(e, () => { mine = true; from = plate.close(true); e.preventDefault(); }); if (from && document.activeElement === document.body) refocus(from); /* what you asked for did not take the keyboard */ return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented || macsPress(e)) return;
-    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow();
+    const alt = altKey(e), k = alt || e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow(k === 'ArrowUp' && !e.altKey && !e.ctrlKey && !e.metaKey);
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !alt) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;

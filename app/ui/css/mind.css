@@ -472,6 +472,12 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv-node.is-picture .cv-body { overflow: hidden; } .cv-node.is-picture:not(.is-read) .cv-body { cursor: move; }
 .cv-node.is-picture .cv-body img { width: 100%; height: 100%; object-fit: contain; }
 .cv-node.is-picture .cv-node-head { font-size: var(--t-2); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cv-node.is-picture .cv-node-head :focus-visible { outline-offset: -2px; }
+/* Where more words follow, the last line fades instead of being cut, until you are at their end or read in them. */
+@property --cv-more { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes cv-more { 0%, 92% { --cv-more: 1.6em; } 100% { --cv-more: 0px; } }
+/* Nothing moves by itself here, it only follows where you are: so it also stands where a theme takes all motion away. */
+:is(.cv, .cv-still) .cv-node .cv-body { animation: cv-more linear both !important; animation-timeline: scroll(self block) !important; mask-image: linear-gradient(to top, transparent, #000 var(--cv-more)); }
+:is(.cv, .cv-still) :is(.cv-node:is(.is-picture, .is-read) .cv-body, .cv-node .cv-body:focus-within) { mask-image: none; }
 /* The bar beside long words shows when you are there; its place is kept. */
 .cv .cv-body { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .cv .cv-node:is(:hover, :focus-within) .cv-body { scrollbar-color: color-mix(in srgb, var(--ink) 34%, transparent) transparent; }
@@ -1029,6 +1035,16 @@ html .dk-pile .leaf p { text-decoration: none; }
 /* a rearrangement is watched: what stays travels, what is new comes in */
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-2); }
+/* Another place, another light, another theme: the new one is laid over the old in the theme's own manner. --laid runs from 0 to 1, and the theme says
+   with a mask, --comes, what of the new is seen meanwhile (docs/THEMES.md). The ground of two places is the same, so only what stands on it is seen to come. */
+@property --laid { syntax: '<number>'; inherits: false; initial-value: 1; } @keyframes ax-come { from { --laid: 0; } to { --laid: 1; } }
+.comes, html[data-moves=light]::view-transition-old(root) { --comes: linear-gradient(rgb(0 0 0 / var(--laid)) 0 0); } .comes { mask: var(--comes); mask-composite: var(--comes-by, add); }
+/* The new page is no picture: it stands there and can be used, and a picture of the old one is taken away from over it, where the new one has come. */
+::view-transition { pointer-events: none; } html[data-moves]::view-transition-old(root) { mix-blend-mode: normal; }
+html[data-moves=light]::view-transition-old(root) { mask: linear-gradient(#000 0 0), var(--comes); mask-composite: exclude, var(--comes-by, add); animation: ax-come calc(1.25 * var(--m-3)) cubic-bezier(.4, .1, .5, 1) both; } html[data-moves=light]::view-transition-group(root) { animation-duration: calc(1.25 * var(--m-3)); }
+/* A book that is opened: its page grows out of the place where it stands (--book-…, from the script), over the shelf. */
+html[data-moves=book]::view-transition-old(root) { mask: linear-gradient(#000 0 0), linear-gradient(#000 0 0) no-repeat; mask-composite: exclude; animation: ax-open calc(.9 * var(--m-3)) cubic-bezier(.35, .1, .15, 1) both; } html[data-moves=book]::view-transition-group(root) { animation-duration: calc(.9 * var(--m-3)); }
+@keyframes ax-open { from { mask-size: 100% 100%, 0 0; mask-position: 0 0, var(--book-mid); } 16% { mask-size: 100% 100%, var(--book-size); mask-position: 0 0, var(--book-at); } to { mask-size: 100% 100%, 100% 100%; mask-position: 0 0, 0 0; } }
 
 /* An agent's words alone on the page: its own face and ink on the bare ground, never on a leaf. */
 .voice[data-agent=claude] { font-family: var(--f-claude); color: var(--v-claude, var(--p-claude)); }

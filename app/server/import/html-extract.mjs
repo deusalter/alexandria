@@ -8,6 +8,7 @@ import {
   normalizeRanges,
   normalizeReadings,
   stripSoftHyphens,
+  countTextWords,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
 
@@ -64,6 +65,8 @@ export const BLOCK_DESCENDANT_TAGS = new Set([
 export const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
 const DROPCAP_CLASS_RE = /^(dropcap|drop-cap|drop_cap|initial|first-letter|firstletter|lettrine|bigcap|cap|dropinitial|drop-letter|letra|illus-cap)$/;
+
+const NO_ALT_RE = /^(?:(?:alternat(?:iv)?e? )?(?:text|description) (?:is )?(?:not|un)[ -]?available|no (?:alt(?:ernative)?|description)\b.*|math(?:ml)?|equation|formula|image)\.?$/i;   // what a program writes when nobody said what a formula is
 
 // ---------- Safe DOM Helpers ----------
 
@@ -1112,7 +1115,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
     // MathML: preserve readable text via alttext or math content
     if (tag === 'math') {
       const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
-      if (alt) {
+      if (alt && !(NO_ALT_RE.test(alt) && extractPlainTextSimple(n).trim())) {
         hasAnyContent = true;
         segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: state.indent });
         return;
@@ -1201,7 +1204,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
       if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
 
       // In a table or in another note the sign of a note stays among the words, apart from them: "2,840 [162]", not "2,840162".
-      if (calls && (hasAnyContent || !stripBacklinks)) {
+      if (calls && (!stripBacklinks || segments.some((x) => /[\p{L}\p{N}]/u.test(x.text || '')))) {   // what stands before the first word of a note leads back
         const to = resolveHrefTarget(sourcePath, href), mark = inner.replace(/^[[(]\s*(.*?)\s*[\])]$/, '$1');
         const raised = state.inSup || countElements(n, (el) => tagName(el) === 'sup') > 0;
         if (to && MARK_RE.test(inner) && (isNoteRef || raised || NOTE_NAME_RE.test(to.frag)) && !/(?:anchor|ref)[-_:]?\w*$/i.test(to.frag)) {
@@ -1512,7 +1515,9 @@ function rowsOfPlay(table) {
 }
 
 function extractTableBlock(tableNode, opts) {
-  const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
+  const leads = (el) => tagName(el) === 'a' && /^(?!https?:|mailto:)./i.test(getAttr(el, 'href')) && !/\b(?:noteref|fnanchor)\b/.test(`${getAttr(el, 'epub:type')} ${getAttr(el, 'role')} ${getAttr(el, 'class')}`)
+    && !(MARK_RE.test(collapseProseWhitespace(extractPlainTextSimple(el))) && (tagName(el.parent) === 'sup' || countElements(el, (x) => tagName(x) === 'sup') > 0 || NOTE_NAME_RE.test(getAttr(el, 'href').split('#')[1] || '')));   // the mark of a note leads to no chapter
+  const linkCount = countElements(tableNode, leads);
   const rowNodes = [], calls = [];
   opts = { ...opts, calls };
   let caption = '';
@@ -1535,8 +1540,9 @@ function extractTableBlock(tableNode, opts) {
 
   if (rowNodes.length === 0) return { skip: true };
 
-  // Skip TOC / List-of-Illustrations link grids
-  if (linkCount >= 5 && linkCount >= rowNodes.length) {
+  // Skip TOC / List-of-Illustrations link grids: line for line something leads into the book. Words to read that have links in them are none.
+  const lines = rowNodes.filter(({ node }) => countElements(node, leads) > 0).length, words = rowNodes.reduce((n, { node }) => n + countTextWords(extractPlainTextSimple(node)), 0);
+  if (linkCount >= 5 && linkCount >= rowNodes.length && (isInternalLinkOnlyNode(tableNode, Infinity, 0.5) || (lines >= 5 && words <= rowNodes.length * 30))) {
     return { skip: true, links: linkCount };
   }
 
@@ -1987,11 +1993,12 @@ export function extractHtmlDocument(html, {
       if (isFootnotesWrapperNode(ch)) {
         footnoteNodeSet.add(ch);
         // What only holds several notes together is no note: each of those in it is one.
-        const holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 0;
-        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => (holds(kid) ? apart(kid) : [kid])); };
+        const within = new Set(), holds = (el) => !isFootnoteContainerNode(el) && /^(?:div|section|aside)$/.test(tagName(el)) && countElements(el, isFootnoteContainerNode) > 1;
+        const apart = (el) => { footnoteNodeSet.add(el); return (el.children || []).filter(isElement).flatMap((kid) => { if (el !== ch && !isFootnoteContainerNode(kid)) within.add(kid); return holds(kid) ? apart(kid) : [kid]; }); };
         const kids = [];
         for (const kid of apart(ch)) {   // the second paragraph of a note may say that it goes on
-          if (kids.length && getClasses(kid).includes('cont')) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
+          const on = getClasses(kid).includes('cont') || (within.has(kid) && tagName(kid) === 'p' && !collectAnchorIds(kid).size);
+          if (on && kids.length && /^(?:p|div|aside)$/.test(tagName(kids.at(-1)))) { footnoteNodeSet.add(kid); footnoteNodeSet.add(kids.at(-1)); kids.push({ ...ch, name: 'div', attribs: { class: 'footnote' }, children: [kids.pop(), kid] }); } else kids.push(kid);
         }
         let wrapperPending = [...pendingAnchorIds];
         pendingAnchorIds = [];
@@ -3405,7 +3412,8 @@ export function extractHtmlDocument(html, {
         }
         return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
       };
-      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
+      let next = at + 1; while (next < container.children.length && isSkipBetween(container.children[next])) next++;
+      const after = container.children[next];
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();

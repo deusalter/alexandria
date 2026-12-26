@@ -42,6 +42,8 @@ export function ruler({ font, caps = false, track = 0 }, el) {
 const titleOf = w => w.short || w.title || 'Untitled';
 /** A book you do not have, of which nothing is known but what it is called. The theme draws its place, and not the book. */
 export const unknown = w => !!w.offered && !w.pages;
+/** One you may add, as it would look were it yours: that is drawn, and is faint until it is chosen. */
+export const asYours = w => (w.offered && !unknown(w) ? { ...w, offered: false } : w);
 export const hasPicture = w => !!w.cover && !w.coverLost && w.binding !== 'cloth' && !w.offered;
 
 /** Sizes for a title in a cell this many units wide: near one another, so that a page of them is even. */

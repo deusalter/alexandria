@@ -741,6 +741,7 @@ export async function listNotes(
     offset = 0,
     sync = false,
     among = [],
+    near = false,
   } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
@@ -758,6 +759,7 @@ export async function listNotes(
       kind,
       limit: cap,
       offset: off,
+      nearlyToo: near,
     });
     return {
       total,
@@ -783,6 +785,7 @@ export async function listNotes(
         allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
         ...(r.match ? { match: r.match } : {}),
         ...(r.shared ? { shared: true } : {}),
+        ...(r.near ? { near: true } : {}),
       })),
     };
   }

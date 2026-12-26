@@ -46,6 +46,8 @@ try {
     assert.equal(chapters[1].blocks.length, 1);
     const short = await chaptersOf('Few', [['a.xhtml', `<body><h1>One</h1>${words(3000)}</body>`], ['b.xhtml', `<body>${note}<p>These were mended:</p>${words(300)}</body>`]], [['a.xhtml', 'One'], ...nav]);
     assert.deepEqual(short.map((c) => c.matter), ['body', 'back'], 'a long note behind a book stays one note');
+    const mended = await chaptersOf('Mended', [['b.xhtml', `<body>${note}<p>These were mended:</p>${words(400)}<h2 id="c1">CHAPTER I</h2>${words(300)}</body>`]], [...nav, ['b.xhtml#c1', 'CHAPTER I']]);
+    assert.deepEqual(mended.map((c) => c.matter), ['body', 'back'], 'and so does one before the first chapter');
   });
 
   const said = '<p>話說天下大勢，分久必合，合久必分。</p><p>眾人都道：「正是如此。」</p>', NUMBERS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];

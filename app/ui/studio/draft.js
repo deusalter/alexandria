@@ -72,8 +72,10 @@ async function load(id, o, KEY, free, both) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
     if (o.record || (leaving && ![copy, null].includes(there()))) return;
-    const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) }, u = withUndo && packUndo(st);
-    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    const it = { at: new Date(wrote || Date.now()).toISOString(), base: revs(), ...(!clean && { was: JSON.parse(order) }), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(came.length && !clean && { came }), ...(clean && { clean }) };
+    const keep = (x) => { try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return true; } catch { return false; } };   // no room
+    // The words first: a long undo history takes a moment to pack, and a window that closes may not have it.
+    const safe = !clean && keep(it), u = withUndo && packUndo(st); if ((u && keep({ ...it, undo: { print: print(st.doc), ...u } })) || safe || (clean && keep(it))) return;
     nowhere = !clean;
   }
 
@@ -150,6 +152,11 @@ async function load(id, o, KEY, free, both) {
       const body = plain(v.text), here = s && bodyOf(st, s);
       if (!s && !was) fresh.push(key); else if (!s || (here !== was?.body && here !== body)) both.push(key); else if (here !== body) apply(rewrite(st, s.i, body));
       if (!both.includes(key)) took(key, v.text, v.rev);
+    }
+    // What an agent did because you asked, while you were writing here: both are put together, where they do not cross.
+    for (const key of o.meet && !fresh.length ? [...both] : []) for (let i = 0; i < 5; i++) {
+      const at = () => sectionOf(st, 'chapter', Number(key)), here = at() && had.get(key) && bodyOf(st, at()); if (typeof here !== 'string') break; const text = await o.meet(Number(key), had.get(key).body, plain(changed[key].text), here); if (text === null) break;
+      if (!at() || bodyOf(st, at()) !== here) continue; apply(rewrite(st, at().i, text)); took(key, changed[key].text, changed[key].rev); both.splice(both.indexOf(key), 1); break;
     }
     // Only when their text is kept is it known here, and may yours take its place.
     if (both.length) { await keepOther(both, (key) => changed[key].rev); for (const key of both) took(key, changed[key].text, changed[key].rev); }

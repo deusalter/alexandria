@@ -67,9 +67,9 @@ try {
     const own = '01-LOW.md', { chapters: [{ file }] } = JSON.parse(await fs.readFile(list, 'utf8'));
     await rename(path.join(folder, file), path.join(folder, own));
     await fs.writeFile(list, (await fs.readFile(list, 'utf8')).replace(file, own));
-    fs.rename = (from, to) => (path.basename(from).startsWith('.case-') && path.basename(to) !== own ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
+    fs.rename = (from, to) => (/^01-.*\.md$/.test(path.basename(to)) && path.basename(to) !== own ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : rename(from, to));
     try {
-      await save('Low!').catch((err) => assert.match(err.message, /busy/)); // elsewhere it is another file, and nothing fails
+      await assert.rejects(save('Low!'), /another program/);
     } finally {
       fs.rename = rename;
     }
