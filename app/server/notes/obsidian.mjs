@@ -1952,8 +1952,8 @@ export async function importObsidianVault(
           chapterMetaEntries.push(entryObj);
           if (prevChMeta?.id) numberBefore.set(entryObj, prevChMeta.id);
           else if (cls.prev) beside.add(entryObj);
-          if (grp.allowAgents && (grp.closed.has(ch.file) || (!prevChMeta && !cls.prev && isKeptOne(ch)))) toClose.add(entryObj);
-          if (grp.allowAgents && grp.closed.has(ch.file) && cls.status !== 'same') shutNow.push(ch);
+          if ((grp.allowAgents || knownBefore) && (grp.closed.has(ch.file) || (!prevChMeta && !cls.prev && isKeptOne(ch)))) toClose.add(entryObj);
+          if ((grp.allowAgents || knownBefore) && grp.closed.has(ch.file) && cls.status !== 'same') shutNow.push(ch);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
@@ -2141,7 +2141,7 @@ export async function importObsidianVault(
         const closed = toClose.has(c) || (was ? wasClosed(was) : beside.has(c) && Boolean(knownBefore) && !knownBefore([c.own]));
         return { ref: c.id, own: c.own, label: c.title, closed, again: Boolean(renumbered && was && sharedBefore?.has(was)) };
       });
-      await chaptersCame(archiveDir, msId, [...chapters, ...shutBeside.filter((x) => !chapters.some((c) => c.own === x.own))]);
+      await chaptersCame(archiveDir, msId, [...chapters, ...shutBeside.filter((x) => !chapters.some((c) => c.own === x.own))], { renumbered });
       entityPrivacyEntries.push(...[...toClose].map((c) => ({ ref: c.id, kind: 'chapter', label: c.title, allowAgents: false })));
 
       const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');

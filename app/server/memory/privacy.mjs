@@ -22,7 +22,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { beside as closedBeside, closedToo, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { beside as closedBeside, closedThen, closedToo, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -611,6 +611,7 @@ export async function getExclusions(archiveDir) {
     items: normalizeExclusionList(raw?.items),
     allow: normalizeExclusionList(raw?.allow),
     ...(raw?.open && { open: raw.open }),
+    ...(raw?.numbered && { numbered: raw.numbered }),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
   }, raw || {});
 }
@@ -653,6 +654,7 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
       updated: new Date().toISOString(),
       ...withoutHidden({ items, allow }),
       ...(beside.open ? beside.open(items) : openWith(items, current.open)),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -700,6 +702,7 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       updated: new Date().toISOString(),
       ...withoutHidden({ items, allow }),
       ...(beside.open ? beside.open(items) : openWith(items, current.open)),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -733,6 +736,7 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
       items: current.items,
       allow: current.allow,
       ...(current.open && { open: current.open }),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: [...set].sort(),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -1079,7 +1083,8 @@ function readEntry(dir, entry) {
  * that a private one had then.
  */
 export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
-  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap) || matchFormer(normalizeRef(ref), archiveMap, { kept: true, at: meta.at });
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap) || matchFormer(normalizeRef(ref), archiveMap, { kept: true, at: meta.at })
+    || closedThen(exclusionsData, normalizeRef(ref), meta.at, meta.sent ? meta.sent.text : meta.quote, isAfter);
   const id = normalizeRef(ref).split(/[:#]/)[0];
   const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
   const { carried, given, dir } = archiveMap?.entries || {};

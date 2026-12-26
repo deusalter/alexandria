@@ -6,7 +6,7 @@ import {
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
-import { beside, isGuarded, isOfDraft, nameInRule, onlyHere, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { beside, isGuarded, isOfDraft, nameInRule, onlyHere, openWith, plain, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { trashedTexts } from '../manuscripts/trash.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
@@ -448,10 +448,10 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   });
 }
 
-async function writeRules(archiveDir, { open: _, ...doc }, items, allow, open) {
+async function writeRules(archiveDir, { open: _, ...doc }, items, allow, open, always = false) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
   const next = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef), ...open };
-  if (JSON.stringify([next.items, next.allow, next.open]) === JSON.stringify([doc.items, doc.allow, _])) return;
+  if (!always && JSON.stringify([next.items, next.allow, next.open]) === JSON.stringify([doc.items, doc.allow, _])) return;
   if (!allow.length) delete next.allow;
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
   rulesChanged.emit('change', archiveDir);
@@ -460,16 +460,16 @@ async function writeRules(archiveDir, { open: _, ...doc }, items, allow, open) {
 /**
  * After a move from Obsidian: `chapters` are those of the draft, `[{ ref, own, label, closed, again }]`, `own` being the name of
  * each. One that is `closed` gets a rule, and once there is any, the others are known to be open, and nothing else is. What was allowed
- * of one that had shared its number has to be said `again`.
+ * of one that had shared its number has to be said `again`. `renumbered`: chapters have other numbers than before.
  */
-export async function chaptersCame(archiveDir, msId, chapters) {
+export async function chaptersCame(archiveDir, msId, chapters, { renumbered = false } = {}) {
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir), its = isOfDraft(msId), about = (c) => (x) => its(x) && nameInRule(x) === c.own;
+    const doc = withNumbersNow(await readPrivacyDoc(archiveDir), renumbered ? [msId] : []), its = isOfDraft(msId), about = (c) => (x) => its(x) && nameInRule(x) === c.own;
     const shut = chapters.filter((c) => c.closed), items = [...doc.items];
     for (const c of shut) if (!items.some(about(c))) items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), own: c.own });
     const before = doc.open?.[msId] || [], rows = doc.shown?.get(msId.toLowerCase())?.rows || [];
     const names = [...(items.length > doc.items.length ? onlyHere(before, rows) : before), ...chapters.map((c) => c.own)].filter((x) => !shut.some((c) => c.own === x));
-    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !chapters.some((c) => (c.closed || c.again) && about(c)(x))), openWith(items, doc.open, msId, names));
+    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !chapters.some((c) => (c.closed || c.again) && about(c)(x))), openWith(items, doc.open, msId, names), renumbered);
   });
 }
 
@@ -510,7 +510,6 @@ export function sharesWith(kept) {
     return linesOf(text || '').some((l) => !there.includes(l) && whole.some((x) => x.includes(l))) || [...lines].some((l) => all.includes(l) && !there.includes(l));
   };
 }
-const plain = (text) => text.replace(/\s+/g, ' ').trim();
 
 /**
  * Of chapters that are saved at once, `[{ n, before, after }]`: the numbers of those that get words, few or many, which a closed one
@@ -548,6 +547,23 @@ export async function closeAsThen(archiveDir, msId, words) {
     const shut = items.slice(doc.items.length).map((x) => x.own);
     await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !(isOfDraft(msId)(x) && shut.includes(nameInRule(x)))), openWith(items, doc.open, msId, doc.open?.[msId]?.filter((x) => !shut.includes(x))));
   });
+}
+
+/** The rules with this moment as the one from which the chapters of these drafts have the numbers they have now. */
+const withNumbersNow = (doc, ids) => (ids.length ? withShown({ ...doc, numbered: { ...doc.numbered, ...Object.fromEntries(ids.map((id) => [id, new Date().toISOString()])) } }, doc) : doc);
+export async function numbersChanged(archiveDir, ids) {
+  if (!ids.length) return;
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    await writeRules(archiveDir, withNumbersNow(doc, ids), doc.items, doc.allow, openWith(doc.items, doc.open), true);
+  });
+}
+
+/** Before a draft is saved: a chapter whose own file is not there gets the words of another one that has its number, and is closed. */
+export async function closeUnsure(archiveDir, msId) {
+  const doc = await readPrivacyDoc(archiveDir), draft = doc.shown?.get(msId.toLowerCase());
+  const its = (draft?.rows || []).filter((r) => !r.sure && draft.known(r.names));
+  if (its.length) await chaptersCame(archiveDir, msId, its.map((r) => ({ ref: r.ref, own: r.names[0], label: r.title, closed: true })));
 }
 
 /** Closes whole drafts while their chapters change places. Resolves to those that were not closed, for `openDrafts` afterwards. */

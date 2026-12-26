@@ -107,6 +107,7 @@ export function joinRules(one, other) {
     items: joined.items.sort(byRef),
     allow: joined.allow.sort(byRef),
     ...known,
+    ...(docs.some((doc) => isObject(doc.numbered)) && { numbered: [...docs.flatMap((doc) => Object.entries(isObject(doc.numbered) ? doc.numbered : {}))].sort(([, a], [, b]) => (a < b ? -1 : 1)).reduce((all, [id, at]) => ({ ...all, [id]: at }), {}) }),
     allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
   };
 }

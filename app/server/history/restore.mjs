@@ -28,8 +28,8 @@ import {
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
-import { chaptersLeftOver, closeChaptersBack, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
-import { closeDrafts, openDrafts } from '../notes/privacy.mjs';
+import { chaptersLeftOver, draftsRenumbered, closeChaptersBack, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { closeDrafts, numbersChanged, openDrafts } from '../notes/privacy.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { nameOfCopyBefore } from './page-names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
@@ -657,6 +657,7 @@ export async function restoreArchiveToDay(
           await keepChaptersOpen(base, msId, (file) => !goes.has(`manuscripts/${msId}/${file}`));
         }
         journal.closedMeanwhile = await closeDrafts(base, drafts);
+        await numbersChanged(base, await draftsRenumbered(base, toRestore));
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);

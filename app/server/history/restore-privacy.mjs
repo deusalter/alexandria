@@ -195,6 +195,18 @@ export async function closeChaptersBack(base, msId, list, comingBack) {
   await closeAsThen(base, msId, await Promise.all(chaptersOf(then).filter((c) => typeof c.file === 'string').map(async (c) => ({ names: namesOf(then, c), label: c.title, text: texts.get(low(c.file)) || (await here(c)) }))));
 }
 
+/** The drafts in which a number is another chapter's when these files come back. */
+export async function draftsRenumbered(base, comingBack) {
+  const out = [], numbers = (meta) => new Map(chaptersOf(meta).map((c) => [Number(c.n), namesOf(meta, c)[0]]));
+  for (const x of comingBack) {
+    const msId = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(x.path)?.[1];
+    if (!msId) continue;
+    const [now, then] = await Promise.all([fs.readFile(safeResolve(base, ...x.path.split('/'))).catch(() => '{}'), x.buf].map(async (b) => { try { return numbers(JSON.parse(String(await b))); } catch { return null; } }));
+    if (!now || !then || [...then].some(([n, own]) => now.get(n) !== own)) out.push(msId);
+  }
+  return out;
+}
+
 /** Before a draft goes back to a day: a chapter that agents may read now, and whose file `stays`, can still be read when no list names it any more. */
 export async function keepChaptersOpen(base, msId, stays) {
   await openChapters(base, msId, await namesOfOpenFiles(base, msId, await readPrivacyDoc(base), stays));

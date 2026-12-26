@@ -10,7 +10,7 @@ import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { getDraft, keepNumbersFor, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
-import { getExclusions, loadArchiveExclusionMap, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
+import { getExclusions, isMemoryEntryExcluded, loadArchiveExclusionMap, matchExclusion, previewOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { importObsidianVault } from '../server/notes/obsidian.mjs';
 import { joinRules } from '../server/sync/rules.mjs';
@@ -338,6 +338,36 @@ try {
     const a = await begin('joined', TWO);
     await save(a, (d) => ({ order: d.manuscript.chapters.filter((c) => c.title !== 'Old'), texts: { '01': `${d.texts['01'].text}\n${d.texts['02'].text}` } }));
     assert.deepEqual([await a.read(), await a.may()], [[], { Public: 'closed' }]);
+  });
+
+  await check('what was written down of a chapter before the numbers changed means that chapter', async () => {
+    const a = await begin('written down', TWO), at = '2026-01-02T03:04:05.000Z', says = (f) => `The words of ${f}, and no others.`;
+    const asks = async (ref, quote, when = at) => {
+      const { allowed } = await previewOutbound(a.own, { agent: 'claude', prompt: 'And then?', keptAnchor: when, anchor: { ref, kind: 'chapter', manuscriptId: ID, quote } });
+      const kept = isMemoryEntryExcluded(await getExclusions(a.own), { id: 'cl-i-1', target: ref, claim: 'x', created: when, evidence: [{ ref, quote }] }, await loadArchiveExclusionMap(a.own));
+      assert.equal(allowed, !kept, 'a question and what is remembered');
+      return allowed;
+    };
+    assert.deepEqual([await asks(`${ID}/01`, says(TWO[0])), await asks(`${ID}/02`, says(TWO[1]))], [true, false]);
+    const day = await a.day();
+    await a.add('Novel/01 New.md');
+    await a.move();
+    assert.equal(await asks(`${ID}/02`, says(TWO[1])), false, 'the number is another chapter\'s now');
+    assert.equal(await asks(`${ID}/02`, 'something'), false);
+    assert.equal(await asks(`${ID}/02`, says(TWO[0]), new Date(Date.now() + 1000).toISOString()), true, 'written down since');
+    await a.back(day.id);
+    assert.deepEqual([await asks(`${ID}/01`, says(TWO[0])), await asks(`${ID}/01`, says('Novel/01 New.md'))], [true, false], 'and on a day before');
+  });
+
+  await check('a chapter whose own file is not there, saved with the words of another one', async () => {
+    const a = await begin('no file', [...TWO, 'Novel/04 Third.md']), dir = path.dirname(a.file);
+    await fsp.rename(path.join(dir, '02-old.md'), path.join(dir, '01-else.md'));
+    await fsp.rm(path.join(dir, '01-public.md'));
+    await none(a, 'before');
+    const d = await getDraft(a.own, ID);
+    await saveDraft(a.own, ID, { base: Object.fromEntries(Object.entries(d.texts).map(([n, t]) => [n, t.rev])), order: d.manuscript.chapters.map(({ n, title }) => ({ n, title: n === 1 ? 'Other' : title })), texts: {} });
+    await none(a, 'and after');
+    assert.equal((await a.may()).Third, 'open');
   });
 
   await check('two chapters with one name have one rule each, however often the rules are written', async () => {

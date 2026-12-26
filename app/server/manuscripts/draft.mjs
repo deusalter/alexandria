@@ -48,7 +48,7 @@ import {
 } from './trash.mjs';
 import { isDay, noteWriting, readCame } from './days.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
-import { chaptersCame, openChapters, wordsGoTo, wordsKept } from '../notes/privacy.mjs';
+import { chaptersCame, closeUnsure, openChapters, wordsGoTo, wordsKept } from '../notes/privacy.mjs';
 import { copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
 import { goesBy, leaving, nameOf, nameOfFile, nameOfGone, namesOf, newName } from './chapter-names.mjs';
 import {
@@ -872,6 +872,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const goTo = await wordsGoTo(archiveDir, msId, written);
     const getting = goTo.filter((n) => existingByN.has(n)).map((n) => ({ ref: formatChapterId(msId, n), own: namesOf(meta, existingByN.get(n))[0], label: existingByN.get(n).title, closed: true }));
     if (getting.length) await chaptersCame(archiveDir, msId, getting);
+    await closeUnsure(archiveDir, msId);
     const nextFree = await computeNextN(archiveDir, msId, meta, [], dirEntries);
     const isPrivate = chapterItems.some(({ n }) => !existingByN.has(n) && textsByN.get(n)) ? await wordsKept(archiveDir, msId) : null;
     const revs = {};

@@ -150,14 +150,14 @@ async function aboutOf(archiveDir, raw) {
   if (!words) return null;
   const quote = words.length > MAX_ABOUT_CHARS ? words.slice(0, words.lastIndexOf(' ', MAX_ABOUT_CHARS) + 1 || MAX_ABOUT_CHARS).trimEnd() + ' …' : words;
   const text = anchor.textId ? await getTextById(archiveDir, anchor.textId).catch(() => null) : null;
-  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote };
+  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote, at: new Date().toISOString() };
   await mayGo(archiveDir, about);
   return about;
 }
 /** They may have become private since: asked before every call. */
 async function mayGo(archiveDir, about) {
   if (!about) return;
-  const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
+  const { allowed, blockedReason } = await previewOutbound(archiveDir, { place: 'errand', keptAnchor: about.at || null, anchor: { ...about, workId: about.workId || undefined, title: about.title || undefined } });
   if (!allowed) throw httpError(403, blockedReason || 'The words you chose are marked never to be sent to agents.');
 }
 // They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.

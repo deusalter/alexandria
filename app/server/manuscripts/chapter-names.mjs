@@ -7,12 +7,14 @@
 // to be open, `open` in `privacy/exclusions.json`: `{ "<draft>": ["<own>"] }`. Whatever else lies there, or comes back from
 // anywhere, is closed until you open it.
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { safeResolve, todayIso } from '../fs-atomic.mjs';
 import { hashOf } from '../given-ids.mjs';
 import { discoverUnlistedChapters, fileNameKey, formatChapterKey, hashBytes, numberInName } from './paths.mjs';
 import { isChapterRef, listsOf } from './shared-numbers.mjs';
 
+export const plain = (text) => text.replace(/\s+/g, ' ').trim();
 const isNumber = (name) => /^\d{2,}$/.test(name);
 const partsOf = (ref) => /^([^/]+)\/([^@#:]+)(@[^#:]*)?(.*)$/s.exec(ref) || [];
 export const isOfDraft = (msId) => (rule) => isChapterRef(rule.ref) && rule.ref.toLowerCase().startsWith(`${msId}/`.toLowerCase());
@@ -116,7 +118,9 @@ export async function underNumbersNow(archiveDir, raw) {
     if (isGuarded(rules, msId)) {
       const isOpen = (r) => r.sure && known(r.names), shut = new Set(draft.rows.filter((r) => !isOpen(r)).map((r) => r.ref));
       const open = new Set(draft.rows.map((r) => r.ref).filter((ref) => !shut.has(ref)));
-      shown.set(msId.toLowerCase(), { rows: draft.rows, known, open });
+      // Of what was written down before the numbers changed, `raw.numbered`, only the words say which chapter it means.
+      const has = (ref, words) => draft.rows.filter((r) => r.ref === ref && r.file).some((r) => { try { return plain(readFileSync(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8')).includes(words); } catch { return false; } });
+      shown.set(msId.toLowerCase(), { rows: draft.rows, known, open, has, since: Date.parse(raw.numbered?.[msId] || '') || 0 });
     }
     // One rule for each: two chapters with one name would each get those of both, and more with every time they are written.
     const once = (all) => { const said = new Set(); return all.filter((x) => { const key = `${x.ref} ${nameInRule(x)}`; return !isOfDraft(msId)(x) || (!said.has(key) && said.add(key)); }); };
@@ -134,6 +138,16 @@ const draftIn = (rules, ref) => rules.shown?.get(String(partsOf(ref)[1]).toLower
 export function closedToo(rules, ref) {
   const draft = rules.shown && isChapterRef(ref) && draftIn(rules, ref), at = draft && ref.split(/[:#]/)[0];
   return !draft || draft.open.has(at) ? null : { ref: at, kind: 'chapter', label: draft.rows.find((r) => r.ref === at)?.title || at };
+}
+/**
+ * The same for a `ref` that was written down `when` with `words` from the chapter: before the numbers of its draft changed it may have
+ * meant another one. `isAfter` compares the times.
+ */
+export function closedThen(rules, ref, when, words, isAfter) {
+  const draft = rules.shown && isChapterRef(ref) && draftIn(rules, ref), at = draft && ref.split(/[:#]/)[0];
+  if (!draft?.since || isAfter(when, draft.since)) return null;
+  const said = plain(String(words || '')).replace(/…$/, '').trim();
+  return said && draft.has(at, said) ? null : { ref: at, kind: 'chapter', label: at, reason: 'The chapters of this manuscript have other numbers since, and nobody can say which one was meant.' };
 }
 /** All of these that are shown, for you to see and to open. */
 export const allClosedToo = (rules) => {
