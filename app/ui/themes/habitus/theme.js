@@ -44,6 +44,7 @@ function cutOf(agent, key) {
 /* ==========================================================================
    THEME MANIFEST & SLOTS
    ========================================================================== */
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'habitus',
   name: 'Habitus',
@@ -67,6 +68,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     /* ---------- 1. SHELF: THE CABINET ---------- */
     shelf(el, ctx) {
@@ -112,7 +114,9 @@ kit.registerTheme({
       const chainReserve = innerWidth <= 1260 ? 8 : (innerWidth <= 1400 ? 40 : 56);
       // Two pages are one sheet, with a margin for the book's notes on both sides.
       const L = Math.max(8, leftR && P.body.closest('.spread') ? leftR.left - pageR.left - rightPad : colR.left - pageR.left - realGutter - straddle);
-      const R = Math.min(pageR.width - chainReserve, rightR.right - pageR.left + rightPad);
+      // Where the leaf would end a few pixels beside the line under the bar, it ends with it.
+      const line = pageR.width - parseFloat(getComputedStyle(document.getElementById('head')).paddingRight), far = Math.min(pageR.width - chainReserve, rightR.right - pageR.left + rightPad);
+      const R = Math.abs(far - line) < 24 ? line : far;
       const T = Math.max(8, bodyR.top - pageR.top + 10 * z);
       Object.assign(leaf.style, {
         left: Math.round(L) + 'px',
@@ -120,54 +124,56 @@ kit.registerTheme({
         top: Math.round(T) + 'px',
         height: Math.round(bodyR.height + 48 * z) + 'px',
       });
+      // The chapter as a chain of cells down the outside right edge, a cell for a paragraph or, in a long chapter, for a few:
+      // as long as their words, carmine hairs for your marks, a bud for an agent's slip, and red where you are.
+      const blocks = [...P.col.querySelectorAll('[data-block]')];
+      if (!blocks.length) { el.append(leaf); return; }
+      const cw = 9, gap = 2.5, minH = 5, long = b => Math.max(40, b.textContent.length), all = blocks.reduce((sum, b) => sum + long(b), 0), count = Math.min(blocks.length, 36);
+      const cells = []; let read = 0;
+      blocks.forEach((b, i) => {
+        const cell = cells.at(-1), own = long(b);
+        // On to the next when this one has its share, or when only as many paragraphs are left as there are cells to fill.
+        if (!cell || read >= all * cells.length / count || blocks.length - i <= count - cells.length) cells.push({ blocks: [b], long: own }); else { cell.blocks.push(b); cell.long += own; }
+        read += own;
+      });
+      const Hh = Math.max(24, Math.min(innerHeight - 146, 680 * kit.scale, all / 7 + (minH + gap) * cells.length)), avail = Math.max(0, Hh - (gap + minH) * cells.length);
+
+      // A cell is red when one of its paragraphs stands in the window, or on the open page. Asked before anything is drawn, so that the page is laid out once.
+      const foot = document.querySelector('.read-foot'), inSight = () => {
+        const top = document.getElementById('head').getBoundingClientRect().bottom + 10, bottom = (foot?.offsetHeight ? foot.getBoundingClientRect().top : innerHeight) - 10;
+        return cells.map(({ blocks }) => { if (P.page.classList.contains('turned')) return blocks.some(b => P.seen(b)); const a = P.seen(blocks[0]), z = P.seen(blocks.at(-1)); return !!a && !!z && z.bottom > top && a.top < bottom; });
+      };
+      const first = inSight();
       el.append(leaf);
 
-      // Vertical Chaetoceros polyp chain down the outside right edge, tracking scroll progress
-      const blocks = [...P.col.querySelectorAll('[data-block]')];
-      if (!blocks.length) return;
-      const count = Math.min(blocks.length, 36);
-      const sample = blocks.slice(0, count);
-      const Hh = Math.max(220, Math.min(innerHeight - 110, 680));
-      const cw = 9, gap = 2.5, minH = 5;
-      const lens = sample.map(b => Math.max(40, (b.textContent || '').length));
-      const totalLen = lens.reduce((s, v) => s + v, 0) || 1;
-      const avail = Math.max(20, Hh - gap * (count - 1) - minH * count);
-
-      // Which blocks carry agent glosses (left) or your marks (right)?
+      // Which blocks carry agent glosses (left)?
       const agentBlocks = new Set();
       (P.items && P.items.left || []).forEach(it => {
         const b = it.anchor && it.anchor.closest ? it.anchor.closest('[data-block]') : null;
-        if (b) agentBlocks.add(b.dataset.block);
+        if (b) agentBlocks.add(b);
       });
 
       const chain = svgEl('svg', { class: 'hb-chain', width: 38, height: Hh + 8, viewBox: `-20 0 38 ${Hh + 8}` });
       const cellEls = [];
       let y = 2;
-      sample.forEach((b, i) => {
-        const h = minH + (avail * lens[i]) / totalLen;
-        const g = svgEl('g', { class: 'cell' });
-        const rect = svgEl('rect', { class: 'cb', x: -cw / 2, y: r1(y), width: cw, height: r1(h) });
+      cells.forEach(cell => {
+        const h = minH + avail * cell.long / all;
+        const g = svgEl('g', { class: 'cell', 'data-from': cell.blocks[0].dataset.block });
+        const rect = svgEl('rect', { class: 'cb', x: -cw / 2, y: r1(y), width: cw, height: r1(h), rx: 2 });
         g.append(rect);
 
         // Carmine setae on cells with your highlights/notes
-        const marks = b.querySelectorAll('mark.hl').length;
+        const marks = cell.blocks.reduce((sum, b) => sum + b.querySelectorAll('mark.hl').length, 0);
         for (let k = 0; k < Math.min(marks, 3); k++) {
           const sy = y + h * (0.28 + k * 0.24);
-          g.append(svgEl('path', { class: 'seta', d: `M${cw / 2},${r1(sy)} Q${cw / 2 + 5},${r1(sy + 1)} ${cw / 2 + 11},${r1(sy + 5)}` }));
+          g.append(svgEl('path', { class: 'seta', d: `M${cw / 2},${r1(sy)} Q${cw / 2 + 4},${r1(sy + 1)} ${cw / 2 + 8},${r1(sy + 5)}` }));
         }
 
         // Dotted blue bud on cells with agent slips
-        if (agentBlocks.has(b.dataset.block)) {
+        if (cell.blocks.some(b => agentBlocks.has(b))) {
           const by = y + h * 0.5;
           g.append(svgEl('line', { class: 'stalk', x1: -cw / 2, y1: r1(by), x2: -cw / 2 - 5, y2: r1(by) }));
           g.append(svgEl('circle', { class: 'bud', cx: -cw / 2 - 7.5, cy: r1(by), r: 2.3 }));
-        }
-
-        // Paragraph numeral every 5 cells (hidden below 1360px to keep narrow stone edge clean)
-        if (innerWidth > 1360 && (i === 0 || (i + 1) % 5 === 0)) {
-          const tx = svgEl('text', { x: -cw / 2 - 4, y: r1(y + Math.min(h, 9)) });
-          tx.textContent = String(i + 1);
-          g.append(tx);
         }
 
         chain.append(g);
@@ -176,14 +182,9 @@ kit.registerTheme({
       });
       el.append(chain);
 
-      const markActive = p => {
-        const prog = clamp(p || 0, 0, 1);
-        const idx = Math.min(cellEls.length - 1, Math.floor(prog * cellEls.length));
-        const span = Math.max(1, Math.round(cellEls.length * 0.08));
-        cellEls.forEach((g, i) => g.classList.toggle('on', i >= idx && i <= idx + span));
-      };
-      markActive(P.progress || 0);
-      P.onProgress = p => markActive(p);
+      const show = on => cellEls.forEach((g, i) => g.classList.toggle('on', on[i]));
+      show(first);
+      P.onProgress = () => show(inSight());
     },
   },
 
