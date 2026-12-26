@@ -9,6 +9,7 @@ import { generateSyntheticArchive } from '../scripts/seed-generator.mjs';
 import { authenticateContext, createRunner, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner();
+const patiently = async (is, every) => { const end = Date.now() + patient(20000); while (!(await is())) { assert.ok(Date.now() < end, 'it goes on moving'); await new Promise((ok) => setTimeout(ok, every)); } };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-first-start-'));
 let srv, browser;
 try {
@@ -53,6 +54,33 @@ try {
   });
   await runner.check('the book you chose is still chosen, where it was, and the keyboard is still on the shelf', async () => {
     assert.deepEqual(await place(), before);
+  });
+  // You move the shelf on with the wheel and choose nothing; then a book changes in its folder and all is read again.
+  const books = fs.readdirSync(path.join(dir, 'books')).map((d) => path.join(dir, 'books', d, 'meta.json')).filter((f) => fs.existsSync(f)), book = books[0];
+  for (const theme of ['mordant', 'proof', 'zwischenraum']) await runner.check('a shelf you moved on stands still when the archive is read again: ' + theme, async () => {
+    await page.evaluate(async (id) => (await import('/ui/js/themes.js')).setTheme(id), theme);
+    const lies = () => page.evaluate(() => { const s = document.querySelector('.shelf'), r = s?.getBoundingClientRect(), chosen = document.getElementById(s?.getAttribute('aria-activedescendant'))?.getBoundingClientRect(); return { scroll: Math.round(s?.scrollTop ?? -1), under: r ? document.elementFromPoint(r.x + r.width / 3, r.y + r.height / 2)?.closest('[role=option], .m-row, .shelf')?.id : null, seen: Boolean(chosen && chosen.height && chosen.bottom > r.top && chosen.top < r.bottom) }; });
+    const rests = async () => { let was; await patiently(async () => { const now = JSON.stringify(await lies()), same = now === was; was = now; return same && !now.includes(':-1'); }, 400); return JSON.parse(was); };
+    await page.waitForFunction((id) => document.documentElement.dataset.theme === id && document.querySelector('.shelf.live, .shelf[data-mode]'), theme, { timeout: patient(20000) });
+    await page.keyboard.press('Home'); await rests();
+    const box = await page.locator('.shelf').boundingBox(); await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+    for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 150);
+    const was = await rests(); assert.ok(was.scroll > 300 && !was.seen, 'the chosen book is out of sight: ' + JSON.stringify(was));
+    const drawn = await page.evaluate(() => window.__drawn), words = JSON.parse(fs.readFileSync(book, 'utf8'));
+    fs.writeFileSync(book, JSON.stringify({ ...words, translator: `${words.translator || 'A Reader'} II` }, null, 2));
+    await page.waitForFunction((n) => window.__drawn > n, drawn, { timeout: patient(20000) });
+    assert.deepEqual(await rests(), was);
+  });
+  // Each reading takes a while, as on a computer that is busy.
+  await runner.check('what comes while all is being read waits for one more reading, and does not ask for one each', async () => {
+    let going = 0; const from = readings.length;
+    await page.route('**/api/corpus.js*', async (r) => { going++; await new Promise((ok) => setTimeout(ok, 2000)); await r.continue().catch(() => {}); going--; });
+    for (const file of books.slice(1, 9)) { fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), translator: 'Another Reader' }, null, 2)); await page.waitForTimeout(350); }
+    const all = books.slice(1, 9).map((f) => path.basename(path.dirname(f)));
+    await page.waitForFunction((ids) => ids.every((id) => window.ALEXANDRIA.get(id)?.translator === 'Another Reader'), all, { timeout: patient(40000), polling: 200 });
+    let quiet = 0; await patiently(async () => (quiet = going ? 0 : quiet + 1) > 8, 100);
+    assert.ok(readings.length - from <= 3, `${readings.length - from} readings for eight books that came within three seconds`);
+    await page.unroute('**/api/corpus.js*');
   });
   await runner.check('no errors in the page', async () => assert.deepEqual(errors, []));
   await ctx.close();

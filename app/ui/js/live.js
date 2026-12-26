@@ -18,9 +18,9 @@ const GATHER = 250; // one saving often touches several files
 // between only now and then, further apart each time: each reading draws the shelf anew under your eyes.
 const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
 let readAt = Date.now(), apart = 4000;
-/** Whether what came can wait for the indexing to end. */
+/** Whether what came can wait for the indexing to end: news of books can, what you wrote somewhere else cannot. */
 async function early() {
-  if (!indexing() || Date.now() - readAt >= apart) return false;
+  if (!indexing() || Date.now() - readAt >= apart || news.some(c => c.kind !== 'work' && c.kind !== 'text')) return false;
   return api('GET', '/api/health').then(h => Boolean(h.indexing), () => true);
 }
 
@@ -66,9 +66,8 @@ function show() {
 export function drawn() { if (busy()) setTimeout(drawn, 1000); else show(); }
 
 async function read() {
-  timer = true; // nothing else sets one while the server is asked
+  timer = true; // nothing else sets one while the server is asked, nor while all is read: what comes meanwhile waits for the next reading
   if (await early()) { timer = setTimeout(read, 1000); return; }
-  timer = null;
   if (!busy()) {
     const changes = news, everything = all;
     news = [];
@@ -77,25 +76,23 @@ async function read() {
       const still = indexing();
       if (await refresh(everything ? [] : changes, { unless: busy })) {
         readAt = Date.now();
-        if (still) apart = Math.min(apart * 2, 16000);
+        apart = still && indexing() ? Math.min(apart * 2, 16000) : 4000;
+        timer = null;
         show();
-        if (indexing()) soon(); // the end of it may be told of by nothing
+        if (news.length || all || indexing()) soon(); // the end of the indexing may be told of by nothing
         return;
       }
     } catch (e) {
       console.error(e);
       all = true;
-      if (reached) timer = setTimeout(read, 3000); // else the stream says when it is back
+      timer = reached ? setTimeout(read, 3000) : null; // else the stream says when it is back
       return;
     }
     news = [...changes, ...news]; // you began something while it was being read
     all = all || everything;
   }
   // What is in your hands leaves them only when you do something, so until then nothing is looked at again.
-  if (timer === true) return; // it waits for you already
-  clearTimeout(timer);
-  timer = true; // set, so that soon() leaves it to this
-  afterYou(1000, read);
+  afterYou(1000, read); // timer is set, so soon() leaves it to this
 }
 const soon = () => { if (!timer) timer = setTimeout(read, GATHER); };
 

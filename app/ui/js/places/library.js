@@ -10,7 +10,7 @@ import { tellAll } from '../read.js';
 import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
-import { leaveShelf } from '../shelf-plan.js';
+import { leaveShelf, movedOn } from '../shelf-plan.js';
 import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
@@ -179,6 +179,7 @@ function later(page, load) {
 }
 
 let closed = null; // the book whose details you are just leaving
+let unseen = null; // drawn again where you are: the chosen book, when you had moved the shelf on from it
 export function mount(main, r, app) {
   tellAll();
   const page = h('div', { class: 'page library even' });
@@ -227,9 +228,9 @@ export function mount(main, r, app) {
   page.append(lead, web.el, shelf, strip);
 
   // ----- the shelf -----
-  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; }
+  const as = [show[0], sort, shelves?.title, pulled && libraryPull.label].join('|'); if (as !== laid) { leaveShelf(); laid = as; unseen = null; }
   const ctx = {
-    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
+    all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, unseen, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
     open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
   };
@@ -247,7 +248,7 @@ export function mount(main, r, app) {
   // ----- keys -----
   app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
-    destroy: () => { adding.leave(); leave(); unhear(); },
+    destroy: () => { unseen = !shelf.dataset.mode ? ctx.unseen : movedOn(shelf, ctx.selected) ? ctx.selected : null; setTimeout(() => { unseen = null; }); adding.leave(); leave(); unhear(); },
     focus: () => strip.querySelector('.primary'),
   };
 }
