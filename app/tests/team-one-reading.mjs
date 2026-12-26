@@ -9,6 +9,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { readAnswer } from '../server/team/hand.mjs';
+import { asksForLess } from '../server/team/novel.mjs';
 
 const MS = 'ms-the-salt-assize', REF = (n) => `${MS}/${String(n).padStart(2, '0')}`, root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-team-one-')), servers = []; let failed = 0;
 const check = async (name, fn) => { if (process.argv[2] && !name.includes(process.argv[2])) return; try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.stack || e.message).replace(/\s+/g, ' ').slice(0, 700)); } };
@@ -39,6 +40,10 @@ await check('what does not fit is named to be read, those first in which they ar
   const long = (n, much) => `Ines came. ${'The rain went on over the pans. '.repeat(260)}${'Ines waited. '.repeat(much)}\n\nThe end of ${n}.\n`, a = await open({ texts: [long(1, 2), long(2, 9), long(3, 5), 'Ines hid.\n'] }); await setExclusion(a.dir, REF(4), true); says(); await a.ask({ agent: 'antigravity' }); const [{ prompt }] = seen;
   equal(whole(prompt), ['note:' + HER, 'note:The Salt Assize/Threads.md', REF(2), REF(3)], 'as much as there is room for'); ok(prompt.includes(`Read these before you change anything: ${REF(1)}. Ask for all`), 'the rest in one turn'); ok(!prompt.includes('Ines hid') && !prompt.includes(REF(4)), 'private'); ok(prompt.length + prompt.match(/"/g).length < 32_000, 'it fits on a command line: ' + prompt.length);
   says(); await a.ask({}); equal(whole(seen[0].prompt).slice(2), [REF(1), REF(2), REF(3)], 'where there is more room, all of it');
+});
+await check('only when you ask for less is something cut at once: the word alone does not say so', () => {
+  const yes = ['Cut the neighbour.', 'Can you cut this down?', 'Make this half as long.', 'Get rid of the neighbour.', 'Drop the neighbour’s story.', 'Take the neighbour’s story out.', 'Shorten it, but do not touch the end.', 'Do not add anything, cut the rest.', 'Kürze das Kapitel.', 'Raccourcis ce chapitre.'], no = ['Do not cut anything, make it stronger.', 'The cut on her hand must matter.', 'Have him cut the rope.', 'Let him take the boat out.', 'Make it stronger without cutting.', 'Cut nothing, only mend.', 'Kürze nichts.', 'Don’t shorten it.', 'Why does Tobit cut his hand?'];
+  equal([yes.filter((s) => !asksForLess(s)), no.filter(asksForLess)], [[], []], 'what is taken for it');
 });
 await check('what it saw and was not asked about comes back with its places, and is gone when you mend one', async () => {
   equal(readAnswer('@@ab saw x/01\n@@ab words\na b c\n@@ab against x/02\n@@ab words\nd e f\n@@ab why\nNo.\n@@ab saw x/03\n@@ab words\ng h i\n@@ab end', 'ab').saw, [{ ref: 'x/01', why: 'No.', words: 'a b c', against: { ref: 'x/02', words: 'd e f' } }], 'one without a reason is none');
