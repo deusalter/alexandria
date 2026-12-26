@@ -100,7 +100,7 @@ html[data-theme=engine][data-light=night] {
   --pe-wght: 455;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] {
     --margin-w: 242px;
     --gutter: 32px;
@@ -232,10 +232,10 @@ html[data-theme=engine] .place-title .ep {
 html[data-theme=engine] .shelf {
   margin-top: 4px;
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=engine] .where { padding: 14px 40px 0; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .shelf { margin-top: 2px; }
 }
 
@@ -445,7 +445,7 @@ html[data-theme=engine] .studio .chl.st-unwritten {
 html[data-theme=engine] .studio .chl.st-unwritten {
   border-bottom-style: dashed;
 }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=engine] .studio .chl {
     font-size: 13.8px;
     line-height: 1.32;
@@ -931,7 +931,7 @@ html[data-theme=engine] .your-verdict .label {
   font-style: normal;
   color: var(--ink-you);
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=engine] .yr,
   html[data-theme=engine] .dl-h { padding-left: 24px; padding-right: 14px; }
   html[data-theme=engine] .mi,
@@ -944,6 +944,14 @@ html[data-theme=engine] .your-verdict .label {
 }
 
 /* ---------- Graph — The Planisphere ---------- */
+
+/* A month of your days lies under its table of the moon (moons.js), as wide as the leaf. The heading keeps its room from the first. */
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month { position: relative; margin-bottom: calc(18 * var(--u)); padding-bottom: calc(76 * var(--u)); }
+html[data-theme=engine] .nts.days .db:not(.is-first) > .db-month[data-moons=no] { padding-bottom: 0; }
+.pe-moons { position: absolute; bottom: 0; left: calc(-116 * var(--u)); fill: none; overflow: visible; pointer-events: none; --lit: var(--leaf); --dark: var(--ink); } html[data-light=night] .pe-moons { --lit: var(--ink); --dark: var(--leaf); }
+.pe-moons .m-round { fill: var(--lit); stroke: var(--ink); stroke-width: .7; } .pe-moons .m-dark { fill: var(--dark); } .pe-moons .m-ln { stroke: var(--ink); stroke-width: .9; stroke-opacity: .7; }
+.pe-moons .m-ticks { stroke: var(--ink); stroke-width: .6; stroke-opacity: .55; } .pe-moons .m-long { stroke: var(--ink); stroke-width: .9; stroke-opacity: .8; } .pe-moons .m-cut { stroke: var(--p-you); stroke-width: calc(3 * var(--u)); } .pe-moons .m-now { fill: var(--p-you); } .pe-moons .m-go { pointer-events: fill; cursor: pointer; }
+@media (max-width: 859px) { .pe-moons { left: calc(-1 * var(--s-4)); } }
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {
@@ -964,7 +972,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
     repeating-linear-gradient(var(--ink) 0 1px, transparent 1px calc(8 * var(--u))) 0 0 / 50% 100% no-repeat;
 }
 .pe-stave.far { left: auto; right: calc(10 * var(--u)); transform: scaleX(-1); }
-@media (max-width: 900px) { .pe-stave { display: none; } }
+@media (max-width: 56.25em) { .pe-stave { display: none; } }
 
 /* ---------- The wheel under the leaf ---------- */
 .pe-wheel-wrap { position: fixed; top: var(--bar-h); bottom: 0; pointer-events: none; overflow: hidden; --w-ink: var(--ink); }
@@ -982,7 +990,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 
 /* The wheel needs its room at the window's edge; a book beside your page takes that room. */
 html[data-theme=engine] { --rail-l: 14; --rail-r: 10; }
-@media (min-width: 1260px) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
+@media (min-width: 78.75em) { html[data-theme=engine] .reader-place:not(:has(> .desk-beside:not([hidden]))) :is(.page-run, .writing-page) { --rail-l: 58; --rail-r: 58; } }
 
 /* The blank sheet lies on the wheel, whole, and what stands beside it can be read */
 html[data-theme=engine] .blank-table { isolation: isolate; } html[data-theme=engine] .blank-sheet .furniture { z-index: -1; } html[data-theme=engine] .blank-sheet .pe-wheel :is(.w-leaf, .w-ground, .w-ap-rule, .w-ap-hair, .w-ap-hx) { display: none; } html[data-theme=engine] .blank-beside { background: var(--ground); box-shadow: 0 0 calc(10 * var(--u)) calc(14 * var(--u)) var(--ground); }

@@ -900,7 +900,7 @@ async function run() {
       });
       assert.equal(init.status, 200);
 
-      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 rename file written & chapter 2 copied to trash).
+      // Crash A: fail right BEFORE writing manuscript.json (after chapter 1 has its new name and words).
       await assert.rejects(
         () =>
           saveDraft(
@@ -920,11 +920,12 @@ async function run() {
         /Simulated power loss/
       );
 
-      // Manuscript MUST still open with BOTH original chapters and ALL original words!
+      // Manuscript MUST still open with BOTH chapters, once each: what was written last, and what stood there in the trash!
       const afterCrashA = await api(srv.baseUrl, 'GET', `/api/manuscripts/${cMsId}/draft`);
       assert.equal(afterCrashA.status, 200);
       assert.deepEqual(afterCrashA.json.manuscript.chapters.map((c) => c.n), [1, 2]);
-      assert.equal(afterCrashA.json.texts['01'].text, 'Original alpha words.');
+      assert.equal(afterCrashA.json.texts['01'].text, 'New alpha words.');
+      assert.ok((await Promise.all((await fs.readdir(path.join(tmpArchive, '.trash'))).map((f) => fs.readFile(path.join(tmpArchive, '.trash', f), 'utf8')))).includes('Original alpha words.'));
       assert.equal(afterCrashA.json.texts['02'].text, 'Original beta words.');
       const archA = await readArchive();
       const msA = archA.manuscripts.find((m) => m.id === cMsId);

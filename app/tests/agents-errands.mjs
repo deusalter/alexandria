@@ -578,6 +578,22 @@ try {
     }
   });
 
+  await check('an agent that never answers in its form has not said that the books do not answer, and it can go on', async () => {
+    const a = await open('chatter', { harbour: NIGHTS.slice(0, 2) }), seen = [], good = goodAgent(seen);
+    let chats = true;
+    setConversationRunner(async (o) => (chats ? 'I would rather talk about it.' : good(o)));
+    try {
+      const id = await a.send({ works: ['w-harbour'] }), e = await a.until(id, 'stopped');
+      assert.equal(e.problem, 'Claude Code gave no answer that can be read.');
+      assert.deepEqual([e.answer, e.unread.map((u) => [u.from, u.to, u.why])], [null, [[1, 2, 'failed']]]);
+      chats = false;
+      await a.call('POST', `/api/errands/${id}/go-on`, {});
+      assert.equal((await a.until(id, 'done')).answer.answered, 'yes');
+    } finally {
+      await a.srv.close();
+    }
+  });
+
   await check('your draft is read as a book is, chapter by chapter; notes to yourself and private chapters stay with you', async () => {
     const a = await open('draft', { harbour: NIGHTS.slice(0, 1) });
     const at = path.join(a.dir, 'manuscripts', 'ms-room'), chapter = (n, title) => ({ n, title, file: `0${n}.md` });

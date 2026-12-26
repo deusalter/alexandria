@@ -36,6 +36,18 @@ export function standCard(el, { P, anchor, agent, label, role = 'dialog', dockCl
   document.body.append(dock);
   return { P: null, item: null, dock };
 }
+/** What the card leaves in the margin folds like the rest when there is much, and opens again by hand and by keyboard. */
+export function unfolds({ P, item }) {
+  const { el } = item;
+  item.open = false;
+  const unfold = e => {
+    if (item.el !== el || !el.classList.contains('folded') || (e.key && (e.target !== el || !['Enter', ' '].includes(e.key)))) return;
+    item.open = true;
+    e.stopPropagation(); if (e.key) e.preventDefault();
+    layoutMargins(P);
+  };
+  el.addEventListener('click', unfold); el.addEventListener('keydown', unfold);
+}
 export function takeCardAway({ P, item, dock }) {
   if (dock) dock.remove();
   if (!item) return;

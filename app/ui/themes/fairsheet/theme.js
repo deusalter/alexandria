@@ -139,6 +139,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.
     shelf(el, ctx) {
@@ -154,6 +155,9 @@ kit.registerTheme({
         lit: (books, look, chosen) => { books.find(s => s.w.id === chosen)?.el.querySelector('.fs-isle')?._chosen(); if (!ctx.plate && !ctx.alone) rose(el, books, look); },
       });
     },
+
+    // ── Reader and Studio: every chapter in the list of contents has its coastal view (views.js), once there is a page to open it from.
+    furniture(el) { import('./views.js').then(m => m.watch(el.closest('#main') || document), () => {}); },
 
     // ── Ornament: Admiralty double neat line & outer-flank coastal washes ──
     ornament(el, ctx) {

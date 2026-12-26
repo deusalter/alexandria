@@ -15,7 +15,7 @@ try {
   await runner.check('a book added from the empty Reader opens in the Reader', async () => {
     await at('#reader');
     await page.locator('.lib-picker').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
-    await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
+    await page.waitForSelector('.page.reader .column .blk:has-text("Every coast begins with a mark")', { timeout: 10000 }); // the page of another book lies open here until yours is there
   });
 
   await runner.check('a book opens, also when the archive is read again each time before its chapters or their words come', async () => {
