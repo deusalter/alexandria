@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: on Cloisonné a name stands inside its pane with its words whole, however close you are. A name too wide for its
 // pane waits until you are closer; its last letter never falls to a line of its own, nor its last line under the edge.
+// Whether it can be read there is looked at in ui-cloisonne-enamel.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
@@ -11,7 +12,7 @@ const FIRST = ['Narrative', 'Estuary', 'Print', 'Shorebird', 'Ocean', 'Whaling',
   LONG = ['Harbour lanterns counting shorebirds', 'Distant lanterns between harbours', 'Winter currents against driftwood', 'Evening whalers without instruments', 'Morning soundings before breakfast', 'Northern stations without keepers', 'Written letters between stations', 'Does injustice correct itself'];
 // Two words held together by the space between them, and names that have no spaces at all.
 const HELD = ['Lanterns of\u00a0Harbourmaster', 'Soundings\u00a0XIV off Ostend', 'Letters from Mrs\u00a0Winterbourne'],
-  HAN = ['港の灯台と渡り鳥の観察記録', '冬の海流について書いた手紙', '北方灯塔守望者的航海日志'];
+  HAN = ['港の灯台と渡り鳥の観察記録', '冬の海流について書いた手紙', '北方灯塔守望者的航海日志', '港のコーヒーとチョコレート', 'ロッキー・ショアのノート'];
 const runner = createRunner();
 const must = (ok, what) => {
   if (!ok) throw new Error(what);
