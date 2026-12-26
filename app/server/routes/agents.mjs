@@ -1,3 +1,4 @@
+import { stopAnswer } from '../agents/going-on.mjs';
 import {
   listAgents,
   handleSummon,
@@ -8,6 +9,7 @@ import {
   deleteConversation,
   restoreConversation,
   previewConversationOutbound,
+  withMemory,
 } from '../agents.mjs';
 import {
   handleArrange,
@@ -194,7 +196,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
       const conversation = await getConversation(archiveDir, params.id);
       if (!conversation) throw httpError(404, `Conversation "${params.id}" not found.`);
-      sendJson(res, 200, { conversation });
+      sendJson(res, 200, { conversation: await withMemory(archiveDir, conversation) });
     },
   },
   {
@@ -244,6 +246,7 @@ export const routes = [
     method: 'POST',
     path: '/api/conversations/:id/stop',
     async handler(_req, res, { archiveDir, params, sendJson }) {
+      stopAnswer(archiveDir, params.id); // so that it is not brought to you as one that went on
       const result = stopConversation(archiveDir, params.id);
       sendJson(res, 200, result);
     },

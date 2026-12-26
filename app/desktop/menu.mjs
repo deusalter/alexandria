@@ -263,10 +263,29 @@ export function buildApplicationMenuTemplate({
   return [...appMenu, fileMenu, editMenu, viewMenu, goMenu, windowMenu, helpMenu];
 }
 
+const SAYS = { undo: 'Undo', redo: 'Redo', cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all' };
+/** The same menu for the page to draw: only what can be done now, in the page's own way of writing. At a misspelt word it is about the word,
+    and going back has its keys. at: the row's place in items; null is a line. */
+export function contextMenuForPage(items, { editFlags = {}, misspelledWord = '' } = {}) {
+  const can = { cut: editFlags.canCut, copy: editFlags.canCopy, paste: editFlags.canPaste, selectAll: editFlags.canSelectAll }, rows = [];
+  items.forEach((i, at) => {
+    if (i.type === 'separator') { if (rows.at(-1)) rows.push(null); return; }
+    if (i.enabled === false || can[i.role] === false || (misspelledWord && ['undo', 'redo'].includes(i.role))) return;
+    rows.push({
+      at,
+      label: SAYS[i.role] || i.label.replace('Check Spelling While Typing', 'Check spelling as you type').replace(/ to Dictionary$/, ' to the dictionary').replace(/ \([a-z]{2,3}(-\w+)?\)$/, ''),
+      ...(i.type === 'checkbox' ? { on: Boolean(i.checked) } : {}),
+      ...(i.submenu ? { items: contextMenuForPage(i.submenu) } : {}),
+    });
+  });
+  if (rows.at(-1) === null) rows.pop();
+  return rows;
+}
+
 /**
  * Build a context menu for spelling suggestions and standard text editing.
  */
-export function buildContextMenuTemplate(params, { replaceMisspelling, addToDictionary } = {}) {
+export function buildContextMenuTemplate(params, { replaceMisspelling, addToDictionary, spelling = null } = {}) {
   const items = [];
 
   if (params && params.misspelledWord) {
@@ -297,7 +316,8 @@ export function buildContextMenuTemplate(params, { replaceMisspelling, addToDict
       { role: 'cut' },
       { role: 'copy' },
       { role: 'paste' },
-      { role: 'selectAll' }
+      { role: 'selectAll' },
+      ...(spelling ? [{ type: 'separator' }, spelling] : [])
     );
   } else if (params && params.selectionText && params.selectionText.trim()) {
     items.push({ role: 'copy' }, { role: 'selectAll' });

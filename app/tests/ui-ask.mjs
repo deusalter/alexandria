@@ -5,9 +5,10 @@
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { getConversation, handleSummon } from '../server/agents.mjs';
-import { addMemoryEntry } from '../server/memory/index.mjs';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
+import { hearAnswer, stopAnswer } from '../server/agents/going-on.mjs';
+import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -38,9 +39,12 @@ const start = () =>
     agents = createServer((req, res) => {
       res.setHeader('Access-Control-Allow-Origin', '*').setHeader('Access-Control-Allow-Headers', '*');
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
+      const [, name, stops] = /\/api\/answers\/([\w-]+)(\/stop)?$/.exec(req.url) || [];
+      if (stops) return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(stopAnswer(srv.archiveDir, name)));
+      if (name) return hearAnswer(srv.archiveDir, name, res) || res.writeHead(404, { 'Content-Type': 'application/json' }).end('{"error":"That answer is not being given now."}');
       // Only who writes an answer knows that it is still coming.
       if (req.method === 'GET')
-        return getConversation(srv.archiveDir, path.basename(req.url)).then(conversation =>
+        return getConversation(srv.archiveDir, path.basename(req.url)).then(c => withMemory(srv.archiveDir, c)).then(conversation =>
           res.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ conversation })),
         );
       let raw = '';
@@ -79,10 +83,10 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(port => {
+  await ctx.addInitScript(port => {
     const real = window.fetch;
     window.fetch = (url, o) => {
-      const [, kept] = (!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url) || [];
+      const [, kept] = ((!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url)) || /(\/api\/answers\/(?!left$).+)$/.exec(url) || [];
       return real(kept ? `http://127.0.0.1:${port}${kept}` : String(url).endsWith('/api/summon') ? `http://127.0.0.1:${port}/` : url, o);
     };
   }, port);
@@ -650,6 +654,27 @@ try {
     await slip.waitFor({ state: 'detached' });
   });
 
+  await runner.check('an answer that broke off says so in the margin after a reload, with the words that had come', async () => {
+    const id = asked.at(-1).threadId, was = kept(id), file = path.join(srv.archiveDir, 'summons', id + '.json'), gloss = page.locator('.margin.left .gloss');
+    const turn = more => ({ ...was.turns.at(-1), ...more });
+    for (const [turns, words, who] of [
+      [[was.turns[0], turn({ id: 'turn-2', text: 'The lamp was out before', status: 'stopped' })], 'The lamp was out before', 'stopped'],
+      [[was.turns[0], turn({ id: 'turn-2', text: '', status: 'failed', error: 'No.' })], '', 'no answer'],
+      [[...was.turns.slice(0, 2), { ...was.turns[0], id: 'turn-3', text: 'And then?' }, turn({ id: 'turn-4', text: 'Then the boat', status: 'failed', error: 'No.' })], 'Then the boat', 'broke off'],
+    ]) {
+      fs.writeFileSync(file, JSON.stringify({ ...was, turns, response: turns.length > 2 ? [was.turns[1].text] : [], followups: [] }));
+      await page.waitForTimeout(50);
+      await page.reload();
+      await gloss.locator('.who', { hasText: who }).waitFor();
+      must((await gloss.locator('.gx').innerText()).trim() === words, `the words: ${await gloss.innerText()}`);
+      must((await gloss.locator('.mk-asked').innerText()) === turns.at(-2).text, 'what was asked');
+    }
+    fs.writeFileSync(file, JSON.stringify(was));
+    await page.reload();
+    await gloss.first().waitFor();
+    must(!/broke off|stopped|no answer/.test(await gloss.locator('.who').innerText()), 'a whole answer is said to have broken off');
+  });
+
   await runner.check('an answer that says it forgot something, when nothing was, has it said beneath', async () => {
     await card();
     const forgets = id => `It is forgotten.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory: [{ action: 'withdraw', id }] })}\n\`\`\``;
@@ -662,12 +687,57 @@ try {
     await card();
     await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
     const { by } = kept(asked.at(-1).threadId).turns.at(-1);
-    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' }, { stands: true });
     next = { text: forgets(id) };
     await ask('Forget the harbour in winter.');
     await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));
     await rests();
     must(!(await page.locator('.dl-unforgotten').count()), 'what was forgotten is said not to be');
+    // One step back brings it back, and there is none after it.
+    const is = status => waitForCondition(async () => (await getMemoryEntry(srv.archiveDir, id)).status === status, `it is not ${status}`);
+    const goes = () => page.evaluate(async () => (await import('/ui/js/hand.js')).hand.log.filter(e => e.d.verb === 'memory.forget').map(e => e.status).join());
+    await is('withdrawn');
+    must((await goes()) === 'applied', 'it is no step');
+    await page.locator('.dl-kept', { hasText: 'Forgotten' }).getByRole('button', { name: 'Step back' }).click();
+    await is('held');
+    await page.locator('.dl-kept').waitFor({ state: 'detached' });
+    must((await goes()) === 'stepped-back', 'it can be stepped back twice');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('what an answer kept of you stands under it, in your words, after a reload and in a second window too, and Step back takes back just that', async () => {
+    const line = (on, words) => on.locator('.dl-kept', { hasText: words }), only = (...all) => page.waitForFunction(all => [...document.querySelectorAll('.dl-kept q')].map(q => q.textContent).join('|') === all.join('|'), all);
+    await card();
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'I like long chapters.', about: 'you' });
+    const memory = [{ action: 'withdraw', id }, { action: 'add', about: 'you', quote: 'I write at noon.' }, { action: 'add', about: 'you', quote: 'Remember that I like maps.' }];
+    next = { text: `Good.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory })}\n\`\`\`` };
+    await ask('Forget the long chapters. I write at noon. Remember that I like maps.');
+    await line(page, 'I like maps.').waitFor();
+    await rests();
+    await only('I write at noon.', 'I like maps.');
+    await page.reload();
+    await card();
+    await only('I write at noon.', 'I like maps.');
+    await line(page, 'Forgotten').waitFor();
+    // The same conversation in a second window.
+    const other = await ctx.newPage();
+    await other.goto(page.url());
+    await other.locator('.margin.left .gloss button').first().click();
+    await line(other, 'I like maps.').waitFor();
+    await line(page, 'Forgotten').getByRole('button', { name: 'Step back' }).click();
+    const is = (what, status) => waitForCondition(async () => (await getMemoryEntry(srv.archiveDir, what)).status === status, `${what} is not ${status}`);
+    await is(id, 'held');
+    await only('I write at noon.', 'I like maps.');
+    await line(other, 'Forgotten').waitFor({ state: 'detached' });
+    await line(other, 'I like maps.').getByRole('button', { name: 'Step back' }).click();
+    await only('I write at noon.');
+    const [, noon, maps] = kept(asked.at(-1).threadId).turns.at(-1).memoryUpdates.map(m => m.id);
+    await is(maps, 'withdrawn');
+    await is(noon, 'held');
+    await is(id, 'held');
+    await other.close();
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
   });

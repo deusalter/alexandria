@@ -60,6 +60,16 @@ export function rangeOf(block, start, end) {
   return range;
 }
 
+// The words a question was asked about, as they were kept: spaces and soft hyphens may be others here. Of several paragraphs
+// it is the end of the first. Null when they begin the paragraph, or are not in it.
+const BLANK = /[\s\u00ad]+/g;
+export function wordsIn(block, quote) {
+  const text = block._text, [words, ...more] = String(quote || '').split(/\n\s*\n/), bare = words.replace(BLANK, ''); if (!text || !bare) return null;
+  const said = text.replace(BLANK, ''), from = more.length ? said.lastIndexOf(bare) : said.indexOf(bare); if (from <= 0) return null;
+  let at = 0; for (let n = 0; ; at++) if (text[at].search(BLANK) < 0 && n++ === from) break;
+  return rangeOf(block, at, at + 1);
+}
+
 // Where a range begins on the page. The hyphen drawn where a word is broken counts, for the browser, as part of the letter
 // after it, and stands on the line before, or on the page before.
 export function headOf(range) {
