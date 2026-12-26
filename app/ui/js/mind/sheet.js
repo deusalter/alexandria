@@ -32,6 +32,8 @@ function stepsOf(first) {
         at = said.length - 1;
       }
     },
+    /** What it said last, when all of that was taken back. */
+    last: () => (at === 0 && said.at(-1) !== first ? said.at(-1) : null),
     left() {
       if (at === 0 || asked) return false;
       return (asked = true);
@@ -454,6 +456,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       if (!back || open.steps.left()) return; // you wrote in it and took it out again: that comes back first
       e.preventDefault();
       e.stopPropagation(); // the page would hear it too, and take back one more
+      const last = open.cell ? null : open.steps.last(), on = last === null ? null : src.slice(0, open.start) + last + src.slice(open.end);
+      if (on !== null) after.push({ src: on, ends: carry(ends, src, on) }); // the field goes, and Ctrl+Y still leads to it
       close();
       el.focus({ preventScroll: true });
       undo(before, after);
@@ -793,6 +797,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       undo(...(on ? [after, before] : [before, after]));
     },
     text: words,
+    /** Whether nothing you could go back to stands behind what is there. */
+    atFirst: () => !open && !before.some(x => x.src !== src),
     /** The words you have chosen, as places in the source, or null. */
     picked() {
       if (open) return open.cell || open.box.selectionStart === open.box.selectionEnd ? null : { from: open.start + open.box.selectionStart, to: open.start + open.box.selectionEnd };

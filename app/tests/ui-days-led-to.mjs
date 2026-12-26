@@ -78,7 +78,12 @@ try {
     await page.locator('.db-day[data-id="h-2024-10-26"] .md-block').nth(1).click(); await page.waitForSelector('.md-edit:focus');
     await page.keyboard.press('Control+End'); await page.keyboard.type(' [[Harb'); await page.locator('[role=option]', { hasText: 'Harbour master' }).waitFor(); await page.keyboard.press('Escape');
   });
-  const anew = async () => { for (const f of fs.readdirSync(yours)) if (f.startsWith(away(0))) fs.rmSync(path.join(yours, f)); await at(''); await page.waitForSelector('.today .db-write'); };
+  /** A today with nothing on it: what the page you leave was still keeping has come first. */
+  const anew = async () => {
+    await page.goto('about:blank');
+    for (let calm = 0; calm < 6; await new Promise(r => setTimeout(r, 60))) { const own = fs.readdirSync(yours).filter(f => f.startsWith(away(0))); calm = own.length ? 0 : calm + 1; for (const f of own) fs.rmSync(path.join(yours, f)); }
+    await at(''); await page.waitForSelector('.today .db-write');
+  };
   const SAID = 'A long morning with the [[Harbour master]]', shows = () => page.evaluate(() => { const box = document.querySelector('.today .db-write'), page = document.querySelector('.today .sheet'); return box ? box.value : page.querySelector('.md-edit')?.value ?? page.innerText.trim(); });
   const press = async (key, n = 1) => { for (let i = 0; i < n; i++) await page.keyboard.press(key); };
   /** Steps back until it says so again. */
@@ -97,7 +102,7 @@ try {
     await press('Control+y'); await page.locator('.today .sheet', { hasText: 'Ropes' }).waitFor(); must(!written(), 'a template alone was kept: ' + written());
     await press('Control+z'); await field(); await take(); await page.keyboard.type('Two herons'); await waitForCondition(() => written().includes('Two herons'), 'kept');
     for (let i = 0; i < 12 && !(await page.locator('.today .db-write').count()); i++) { await press('Control+z'); await page.waitForTimeout(30); }
-    await field(); await press('Control+y'); await page.locator('.today .sheet', { hasText: 'Ropes' }).waitFor();
+    await field(); await waitForCondition(() => !written().includes('Two herons'), 'taken back in the file'); await press('Control+y'); await page.locator('.today .sheet', { hasText: 'Ropes' }).waitFor();
     for (let i = 0; i < 12 && !(await shows()).includes('Two herons'); i++) { await press('Control+y'); await page.waitForTimeout(30); }
     await waitForCondition(() => /## Seen[^]*Two herons[^]*- \[ \] Ropes/.test(written()), 'all of it is back: ' + written());
   });

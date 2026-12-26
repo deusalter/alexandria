@@ -686,7 +686,7 @@ function writeToday(P, has) {
     const s = left;
     toPage(s);
     s.undo(true);
-    s.start();
+    s.back(null); // the page has the keyboard, and no line is open: the next step is still to come
   });
   /* The days below do not move up when the names go. */
   const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
@@ -718,14 +718,14 @@ function writeToday(P, has) {
     f.timer = setTimeout(begin, patience(f));
   }
   /** From a template on, and from the first link, today is read as it is written, as every other day is. It stays a page when you
-      empty it, with every step to go back; only a template you take back leaves the box and the names again. */
+      empty it, with every step to go back; only a template you take back, when nothing is before it, leaves the box and the names again. */
   function asPage(text) {
     let given = null, back = false; // what the template wrote, and whether a step back is under way
     const s = sheet({ text, ctx: onDay(P, today), complete: noteNames, label: 'Today', onChange: now => {
       given ??= f.given;
       [f.cleared, f.given] = [!now, now && now === given ? given : null];
       wrote(now);
-      if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && toBox(s));
+      if (!now && back) queueMicrotask(() => s.el.isConnected && !s.text() && s.atFirst() && toBox(s));
     } });
     s.el.addEventListener('keydown', e => {
       back = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z';
