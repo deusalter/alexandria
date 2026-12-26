@@ -8,7 +8,7 @@ import path from 'node:path';
 import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
-import { getDraft, restoreVersion } from '../server/manuscripts/draft.mjs';
+import { getDraft, keepNumbersFor, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
 import { createNamedVersion } from '../server/manuscripts/versions.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -46,6 +46,7 @@ async function begin(name, files, folders = SECRET) {
         await fsp.writeFile(at(f), `The words of ${f}, and no others.\n`);
       }
     },
+    write: (f, text) => fsp.writeFile(at(f), text),
     async move() {
       const report = await importObsidianVault(own, { vaultPath: vault, folders: [{ path: '', action: 'notes' }, ...folders] });
       assert.deepEqual(report.errors, []);
@@ -58,6 +59,17 @@ async function begin(name, files, folders = SECRET) {
       return out;
     },
     may: () => a.byId('title'),
+    /** The words of private files that agents may read in any chapter the draft shows, listed or not: `<title> <number>`. */
+    async read() {
+      const rules = await getExclusions(own), map = await loadArchiveExclusionMap(own), { manuscript, texts } = await getDraft(own, ID);
+      const may = manuscript.chapters.filter((c) => !matchExclusion(rules, c.id, { kind: 'chapter', manuscriptId: ID }, map));
+      return may.filter((c) => /Secret|Kept/.test(texts[String(c.n).padStart(2, '0')].text)).map((c) => `${c.title} ${c.n}`);
+    },
+    async throwAway(title) {
+      const { manuscript, texts } = await getDraft(own, ID), order = manuscript.chapters.filter((c) => c.title !== title).map(({ n, title: t }) => ({ n, title: t }));
+      await saveDraft(own, ID, { base: Object.fromEntries(Object.entries(texts).map(([n, t]) => [n, t.rev])), order, texts: {} });
+    },
+    rename: (from, to) => fsp.rename(at(from), at(to)),
     /** The chapters with words of the private folder that agents may read, whatever they are called. */
     async leaks() {
       const may = await a.byId(), { chapters } = await a.meta();
@@ -220,6 +232,94 @@ try {
     assert.deepEqual(await a.may(), { Public: 'closed', Yours: 'closed' });
     await setExclusion(a.own, `${ID}/01`, false);
     assert.deepEqual(await a.may(), { Public: 'open', Yours: 'closed' });
+  });
+
+  const none = async (a, when) => assert.deepEqual(await a.read(), [], when);
+  await check('days there and back, with chapters that came before, between and after', async () => {
+    const a = await begin('there and back', ['Novel/02 Public.md', 'Novel/Secret/03 Old.md']), first = await a.day();
+    await a.add('Novel/Secret/01 First.md', 'Novel/Secret/05 Last.md');
+    await a.move();
+    const second = await a.day();
+    await a.add('Novel/00 Another.md');
+    await a.move();
+    for (const [i, day] of [first, second, first, second].entries()) { await a.back(day.id); await none(a, `${i}`); }
+    assert.equal((await a.may()).Public, 'open');
+    await a.move();
+    await none(a, 'moved in once more');
+  });
+
+  await check('a chapter with another name in the vault, between two visits to one day', async () => {
+    const a = await begin('another name', ['Novel/Secret/03 C0.md', 'Novel/08 C3.md']);
+    await a.throwAway('C0');
+    const day = await a.day();
+    await a.add('Novel/Secret/01 C4.md');
+    await a.move();
+    await a.back(day.id);
+    await none(a, 'once');
+    await a.rename('Novel/Secret/01 C4.md', 'Novel/Secret/02 C4.md');
+    await a.move();
+    await a.back(day.id);
+    await none(a, 'twice');
+    assert.equal((await a.may()).C3, 'open');
+  });
+
+  await check('a file that stays when an earlier day comes back, and then a still earlier one', async () => {
+    const a = await begin('stays', TWO), first = await a.day();
+    await a.add('Novel/01 New.md');
+    await a.move();
+    const second = await a.day();
+    await a.add('Novel/Secret/09 Late.md');
+    await a.move();
+    await a.back(second.id);
+    await none(a, 'the second');
+    await a.back(first.id);
+    await none(a, 'the first');
+    // You open it by its number, and it is open until its words are others.
+    const late = (await getDraft(a.own, ID)).manuscript.chapters.find((c) => c.title === 'Late');
+    await keepNumbersFor(a.own, late.id);
+    await setExclusion(a.own, late.id, false);
+    assert.deepEqual(await a.read(), [`Late ${late.n}`]);
+  });
+
+  await check('a chapter changed here and in the vault, and thrown away: what was kept beside it stays as it was', async () => {
+    const a = await begin('beside', TWO), { chapters } = await a.meta(), old = chapters.find((c) => c.title === 'Old');
+    await fsp.writeFile(path.join(path.dirname(a.file), old.file), 'Kept words of mine.\n');
+    await a.write('Novel/Secret/03 Old.md', 'Kept words from there.\n');
+    await a.move();
+    await a.throwAway('Old');
+    const { manuscript } = await getDraft(a.own, ID);
+    assert.equal(manuscript.chapters.length, 2, 'it is shown as a chapter of its own');
+    await none(a, 'and closed');
+  });
+
+  await check('what you write here in a draft with a closed chapter is open, unless its words are of that one', async () => {
+    const a = await begin('new here', TWO);
+    const add = async (title, text) => { const d = await getDraft(a.own, ID); await saveDraft(a.own, ID, { base: {}, order: [...d.manuscript.chapters, { n: d.nextN, title }].map(({ n, title: t }) => ({ n, title: t })), texts: { [String(d.nextN).padStart(2, '0')]: text } }); };
+    await add('Mine', 'A new one.\n');
+    await add('Half', 'The words of Novel/Secret/03 Old.md, and no others.\n');
+    assert.deepEqual(await a.may(), { ...THEN, Mine: 'open', Half: 'closed' });
+    // Thrown away and brought back by Undo, each is what it was.
+    for (const title of ['Mine', 'Old']) {
+      const d = await getDraft(a.own, ID), c = d.manuscript.chapters.find((x) => x.title === title);
+      await a.throwAway(title);
+      const now = await getDraft(a.own, ID);
+      await saveDraft(a.own, ID, { base: {}, order: [...now.manuscript.chapters, c].map(({ n, title: t }) => ({ n, title: t })), texts: { [String(c.n).padStart(2, '0')]: d.texts[String(c.n).padStart(2, '0')].text } });
+    }
+    assert.deepEqual(await a.may(), { Public: 'open', Half: 'closed', Mine: 'open', Old: 'closed' });
+  });
+
+  await check('an archive from before chapters had names of their own', async () => {
+    const a = await begin('before', TWO), { ownNames: _, ...meta } = await a.meta(), rules = path.join(a.own, 'privacy', 'exclusions.json');
+    await fsp.writeFile(a.file, JSON.stringify({ ...meta, chapters: meta.chapters.map(({ own: __, ...c }) => c) }));
+    await fsp.writeFile(rules, JSON.stringify({ version: 1, items: [{ ref: `${ID}/02`, kind: 'chapter', label: 'Old', added: '2026-12-01' }] }));
+    const record = path.join(a.own, 'imports', 'obsidian.json'), before = await fsp.readFile(record, 'utf8');
+    await fsp.writeFile(record, before.replace(/,\s*"own": "[^"]*"/g, ''));
+    assert.deepEqual(await a.may(), THEN);
+    const day = await a.day();
+    await a.add('Novel/Secret/01 New.md');
+    assert.deepEqual(await a.move(), { New: 'closed', ...THEN });
+    await a.back(day.id);
+    assert.deepEqual([await a.may(), await a.read()], [THEN, []]);
   });
 
   await check('two computers that closed two chapters under one number, or one chapter under two', async () => {

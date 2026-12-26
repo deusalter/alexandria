@@ -22,7 +22,7 @@ import { parseMarkdown } from './markdown.mjs';
 import { notesRootDir, syncNoteIndex } from './index-db.mjs';
 import { filesOf } from './moved-outside.mjs';
 import { withTemplateLock } from './templates.mjs';
-import { agentAccess, chaptersCame, closeDrafts, closeNotesToCome, openDrafts, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
+import { agentAccess, chaptersCame, closeDrafts, closeNotesToCome, openDrafts, wordsKept, readPrivacyDoc, setFoldersAgentAccess, setEntityAgentAccess } from './privacy.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
@@ -1728,6 +1728,10 @@ export async function importObsidianVault(
       const numberBefore = new Map(); // chapterEntry -> the ref it had until now
       const beside = new Set(); // the chapterEntries of files that came before, and that the draft does not name now: you went back to a day before they came
       const knownBefore = rulesBefore.shown?.get(msId.toLowerCase())?.known;
+      // One that has another name in the vault comes as a new one. With the words of a chapter that you closed here it is that one.
+      const hasKept = knownBefore && (await wordsKept(archiveDir, msId));
+      const shutBefore = new Set(knownBefore ? Object.values(vaultEntry.files).filter((r) => r?.own && r.manuscriptId === msId && !knownBefore([r.own])).map((r) => r.sourceSha256) : []);
+      const isKeptOne = (ch) => Boolean(knownBefore) && (shutBefore.has(ch.srcHash) || hasKept(ch.buf.toString('utf8')));
       const toClose = new Set(); // the chapterEntries that agents may not read
 
       // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
@@ -1946,7 +1950,7 @@ export async function importObsidianVault(
           chapterMetaEntries.push(entryObj);
           if (prevChMeta?.id) numberBefore.set(entryObj, prevChMeta.id);
           else if (cls.prev) beside.add(entryObj);
-          if (grp.allowAgents && grp.closed.has(ch.file)) toClose.add(entryObj);
+          if (grp.allowAgents && (grp.closed.has(ch.file) || (!prevChMeta && !cls.prev && isKeptOne(ch)))) toClose.add(entryObj);
           vaultChapterRelByEntry.set(entryObj, { relPath: ch.relPath, manifestRecord: nextManifestRec });
           if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
         } catch (err) {
