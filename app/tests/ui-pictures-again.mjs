@@ -50,7 +50,8 @@ try {
     };
   });
   const open = async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`).then(() => page.reload());
+    await page.goto('about:blank'); // opened once: a second loading can wait a minute for the drawings of the first
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph/pictures`);
     await page.waitForSelector('.pictures[data-ready]');
   };
   /** Waits for something, and says what the pictures say if it does not come. */

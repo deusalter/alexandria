@@ -422,6 +422,17 @@ async function run() {
       assert.equal(await fileExists(path.join(tmpArchive, 'memory', 'notes', 'Other', 'lamp.md')), true);
     });
 
+    await check('the trash says what a note begins with, what a folder holds, and nothing of a file it cannot read', async () => {
+      const put = async (rel, words) => { const abs = path.join(tmpArchive, 'memory', 'notes', ...rel.split('/')); await fsp.mkdir(path.dirname(abs), { recursive: true }); await fsp.writeFile(abs, words); };
+      await put('Gone/Untitled.md', '---\ntags: [errand]\n---\nMilk, and a pump.\n'); await put('Gone/Quay.md', '# The long quay\n\nIt ends in fog.\n'); await put('Gone/Long.md', 'é'.repeat(30000)); await put('Gone/Bare.md', ''); await put('Gone/Map.png', 'x'); await put('Gone/List.txt', 'Rope and pegs.\n'); await put('Holds/Two.markdown', '2'); await put('Holds/One.md', '1');
+      const ids = {}; for (const rel of ['Gone/Untitled.md', 'Gone/Quay.md', 'Gone/Long.md', 'Gone/Bare.md', 'Gone/Map.png', 'Gone/List.txt', 'Holds']) ids[rel] = (await trashPath(tmpArchive, rel)).trashed.id;
+      await fsp.rm(path.join(tmpArchive, 'trash', 'notes', ids['Gone/Bare.md']), { recursive: true });
+      const { items } = await listTrash(tmpArchive), of = (rel) => items.find((x) => x.id === ids[rel]);
+      assert.deepEqual([of('Gone/Untitled.md').title, of('Gone/Untitled.md').opening], ['Untitled', 'Milk, and a pump.']); assert.deepEqual([of('Gone/Quay.md').title, of('Gone/Quay.md').opening], ['Quay', 'It ends in fog.'], 'named as in its folder');
+      assert.match(of('Gone/Long.md').opening, /^é+$/); assert.deepEqual(of('Holds').holds, ['One', 'Two']); assert.equal(of('Gone/List.txt').opening, 'Rope and pegs.'); assert.equal(of('Gone/Map.png').opening, undefined); assert.equal(of('Gone/Bare.md').opening, undefined);
+      assert.ok(!/opening|holds|Milk/.test(await fsp.readFile(path.join(tmpArchive, 'trash', 'notes', 'manifest.jsonl'), 'utf8')), 'it is only said, not written down'); await restoreTrash(tmpArchive, ids['Gone/Quay.md']); assert.ok(!/opening/.test(await fsp.readFile(path.join(tmpArchive, 'trash', 'notes', 'manifest.jsonl'), 'utf8')));
+    });
+
     // 8. Disposable SQLite cache rebuilds seamlessly after deletion
     await check('deleting .alexandria/notes.db transparently rebuilds index, backlinks, tags, and search', async () => {
       const dbFile = noteIndexDbPath(tmpArchive);
@@ -1366,7 +1377,7 @@ async function run() {
       assert.equal(p1.opening, 'The quiet harbour at dawn.');
 
       const p2 = parseMarkdown('# Title\n\n^orphan-1\n\nFirst line of opening\ncontinues here. ^para-2\n');
-      assert.equal(p2.opening, 'First line of opening continues here.');
+      assert.equal(p2.opening, 'First line of opening\ncontinues here.');
 
       const p3 = parseMarkdown('Compute x^2 and note ^mid inside text. ^end-3\n');
       assert.equal(p3.opening, 'Compute x^2 and note ^mid inside text.');
@@ -1386,11 +1397,24 @@ async function run() {
     await check('a note begins with its first words: no row of a table, no picture, no comment, no text of a footnote', async () => {
       const opening = (text) => parseMarkdown(text).opening;
       assert.equal(opening('| Book | Done |\n| --- | --- |\n| Walden | no |\n\n![[a plan.png|300]]\n\n![a plan](plan.jpg)\n\n%% later %%\n\n%%\nnot this\n\nnor this\n%%\n\n[^1]: Page 4.\n\nThree beds. ![[b.png]]\n| x |\n'), 'Three beds. ![[b.png]]');
-      assert.equal(opening('%% aside %% Said.'), '%% aside %% Said.');
+      assert.equal(opening('%% aside %% Said.'), 'Said.');
+      assert.equal(opening('%% aside %% %% and more %%\nSaid.'), 'Said.');
+      assert.equal(opening('%% aside %% # Beds\nSaid.'), 'Said.');
+      assert.equal(opening(`%% ${'aside '.repeat(40)}%% Said.`), 'Said.');
+      assert.equal(opening(`Said %% ${'aside '.repeat(40)}%% twice.`), 'Said twice.');
+      assert.equal(opening('In `a %% b %% c` it stays.'), 'In `a %% b %% c` it stays.');
+      assert.equal(opening('>\n\nSaid.'), 'Said.');
+      assert.equal(opening('> [!note]-\n\nSaid.'), 'Said.');
+      assert.equal(opening('> [!note]\n> Said.'), '> Said.');
+      assert.equal(opening('> [!note] Beds\n> Said.'), '> [!note] Beds\n> Said.');
       assert.equal(opening('%% never closed\n\nSaid.'), '%% never closed');
       assert.equal(opening('![[Beds]]\n'), '![[Beds]]');
       assert.equal(opening('- [ ]\n- [ ] ^t1\n-\n- [ ] Dig\n'), '- [ ] Dig');
       assert.equal(opening('| only | a table |\n| --- | --- |\n'), '');
+      assert.equal(opening('[^1]: Page 4,\nand page 5.\n\n    And a word about it.\n\nSaid.'), 'Said.');
+      assert.equal(opening('[^1]: Page 4.\n# Beds\nSaid.'), 'Said.');
+      assert.equal(opening('[^1]: Page 4,\nand page 5.\n---\nSaid.'), 'Said.');
+      assert.equal(opening('%%\nnot this\n%% Said.\nAnd this.'), 'Said.\nAnd this.');
     });
 
     await check('a note is called by its file; only a name nobody gave stands back behind its heading', async () => {
