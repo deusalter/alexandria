@@ -26,6 +26,9 @@ const RETRY_MS = 1000; // then twice as long each time, up to a minute
 const NOTE = 'note:';
 const FOLDER = 'note-folder:';
 
+const WINDOWS = process.platform === 'win32';
+const EXACT = { bigint: true }; // the number of a file on Windows is longer than what a number holds here
+
 const low = sameName;
 /** Of a path in `folder`, what comes after that folder: by its parts, as two spellings of one name are not as long as each other. */
 const after = (rel, folder) => rel.split('/').slice(folder.split('/').length);
@@ -34,10 +37,14 @@ const foldersIn = (rules) => rules.items.filter((x) => x.ref.startsWith(FOLDER))
 const lowSet = (list) => new Set(list.map(low));
 const hash = (what) => crypto.createHash('sha256').update(what).digest('hex');
 const same = (a, b) => a.size === b.size && a.hash === b.hash;
-/** A file as it lies there: whoever writes in it, or puts another in its place, changes this. */
-const stampOf = (st) => [st.size, st.mtimeMs, st.ino, st.birthtimeMs, st.ctimeMs].join(' ');
-/** Which file it is, whatever it is called and holds. '' when the disk does not say. */
-const fileOf = (stamp) => { const [, , ino, born] = String(stamp || '').split(' '); return Number(ino) && Number(born) ? `${ino} ${born}` : ''; };
+/** A file as it lies there, by its `EXACT` stat: whoever writes in it, or puts another in its place, changes this. */
+const stampOf = (st) => [st.size, st.mtimeNs, st.ino, st.birthtimeNs, st.ctimeNs].join(' ');
+/**
+ * Which file it is, whatever it is called and holds. '' when the disk does not say. Linux gives the number of a deleted
+ * file to the next one, so its birth belongs to it. Windows never does, but there a file that is called like one that went
+ * a moment ago has the birth of that one.
+ */
+const fileOf = (stamp) => { const [, , ino, born] = String(stamp || '').split(' '); return Number(ino) && (WINDOWS || Number(born)) ? (WINDOWS ? ino : `${ino} ${born}`) : ''; };
 const sizeOf = (stamp) => Number(stamp.split(' ')[0]);
 const wordsOf = (print) => print.hash.slice(0, 32);
 /** What is written down of an open note, 'stamp hash' or only its stamp, as a print. */
@@ -75,7 +82,7 @@ function stampsOf(archiveDir, names) {
   const top = safeResolve(archiveDir, 'memory', 'notes'), out = new Map();
   for (const rel of names) {
     let st = null;
-    try { st = statSync(path.join(top, rel), { throwIfNoEntry: false }); } catch { /* held by another program: not as it was */ }
+    try { st = statSync(path.join(top, rel), { throwIfNoEntry: false, ...EXACT }); } catch { /* held by another program: not as it was */ }
     if (st) out.set(rel, stampOf(st));
   }
   return out;
@@ -189,10 +196,10 @@ export async function formerRefs(archiveDir) {
 async function printOf(archiveDir, rel, known = null) {
   try {
     const file = safeResolve(archiveDir, 'memory', 'notes', rel);
-    const st = await fs.stat(file);
+    const st = await fs.stat(file, EXACT);
     const stamp = stampOf(st);
     if (known?.hash && known.stamp === stamp) return known;
-    const its = { size: st.size, time: st.mtimeMs, stamp };
+    const its = { size: Number(st.size), time: Number(st.mtimeMs), stamp };
     if (st.size <= LONG) return { ...its, hash: hash(await fs.readFile(file)) };
     const handle = await fs.open(file);
     try {
@@ -511,7 +518,7 @@ export async function learnNoteRules(archiveDir) {
     if (prints) {
       const seen = new Set(prints.seen);
       // An older version wrote nothing down of the open ones: then only a private one that is not where it was can be told to lie there.
-      const isWhereItWas = ([rel, print]) => stamps.get(rel)?.startsWith(`${print.size} ${print.time} `);
+      const isWhereItWas = ([rel, print]) => { const [size, when] = (stamps.get(rel) || '0 0').split(' '); return Number(size) === print.size && Number(BigInt(when) / 1_000_000n) === Math.floor(print.time); };
       const sizes = new Set(prints.rest ? words.values() : Object.entries(prints.files).filter((x) => !isWhereItWas(x)).map(([, print]) => print.size));
       const files = new Set(Object.entries(prints.files).filter(([rel]) => isShut(rel)).map(([, print]) => fileOf(print.stamp)).filter(Boolean));
       const others = all.names.filter((rel) => !isShut(rel) || !seen.has(rel));
