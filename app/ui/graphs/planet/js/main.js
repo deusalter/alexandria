@@ -4,7 +4,7 @@
 // and the sea is where nothing has been written. Three agents survey it; they may arrange, never move or raise.
 import { FIRST_YEAR, LAST_YEAR } from '../../years.js';
 import { buildWorld, KIND, KIND_NAMES, PROV_NAMES, TYPE_NAMES } from './layout.js';
-import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, Y0 as SY0 } from './sphere.js';
+import { placeOnSphere, setField, analyse, buildRoutes, findSeas, eFast, dot, cross, norm, add, scl, rot, angle, basis, toward, reachOf, Y0 as SY0 } from './sphere.js';
 import { createRenderer, RES } from './gl.js';
 import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
@@ -60,7 +60,7 @@ const S = {
   tau: { light: 0.4, morph: 0.5, exag: 0.4, fold: 0.3, grat: 0.3, mood: 0.45 },
   vl: 0, vt: 0, vr: 1, vb: 1, vcx: 0, vcy: 0, vw: 1, vh: 1, uiScale: 1, ownerProjection: null,
   strataCols: new Float32Array(STRATA_HEX.flatMap((h, k) => hexRGB(h).map((v) => v * (k % 2 ? 1.035 : 0.975)))),
-  mc: new Float32Array(48 * 4), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
+  mc: new Float32Array(48 * 4), mr: new Float32Array(48), mf: new Float32Array(48), neigh: new Set(), lit: null, link: -1, mode: 'orbit', free: null,
 };
 let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
@@ -163,7 +163,7 @@ async function boot() {
   buildRoutes(W);
   t0 = performance.now(); findSeas(W); W.timings.seas = +(performance.now() - t0).toFixed(1);
   prepareYears();
-  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); }
+  for (let c = 0; c < W.C && c < 48; c++) { const d = W.M[c]; S.mc.set([d[0], d[1], d[2], W.rho[c] * 1.15], c * 4); S.mr[c] = reachOf(W.rho[c] * 1.15); }
   { const { ndir, NN } = W.cgrid; let land = 0; for (let q = 0; q < NN; q++) if (eFast(W, [ndir[3 * q], ndir[3 * q + 1], ndir[3 * q + 2]]) >= W.seaLevel) land++; W.landShare = land / NN; }
   C = createCamera(S, W);
   resize();
@@ -475,7 +475,7 @@ canvas.addEventListener('pointerup', (e) => {
 const letGo = () => { S.drag = S.spin = null; downAt = null; S.keys.clear(); canvas.classList.remove('grab'); };
 canvas.addEventListener('pointercancel', letGo);
 addEventListener('blur', letGo);
-canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); if (app && p.node !== undefined) app.opened(p.node); });
+canvas.addEventListener('dblclick', (e) => { if (mine.opened(e.clientX, e.clientY)) return; const p = pickAt(e.clientX, e.clientY); const i = p.node ?? p.book; if (app && i !== undefined) app.opened(i); });
 canvas.addEventListener('pointerleave', () => { S.mx = S.my = undefined; S.hoverDirty = true; });
 
 // ------------------------------------------------------------------ zoom bands
@@ -953,6 +953,9 @@ function gatherPorts(f, list) {
 // ------------------------------------------------------------------ picking and hover
 function pickAt(sx, sy) {
   if (!inInner(sx, sy)) return {};
+  const name = HOSTED && L.at(sx, sy);
+  if (name?.node !== undefined) return { node: name.node, named: true };
+  if (name?.c !== undefined) return { massif: name.c, book: W.massifs[name.c].book ? W.massifs[name.c].top.node : undefined };
   if (S.pick && S.pick.length && S.wRegion + S.wGround > 0.3) {
     const rpx = S.wGround > 0.3 ? 13 : 9; let best = -1, bd = rpx * rpx;
     for (let k = 0; k < S.pick.length; k += 3) { const d = (S.pick[k + 1] - sx) ** 2 + (S.pick[k + 2] - sy) ** 2; if (d < bd) { bd = d; best = S.pick[k]; } }
@@ -973,10 +976,13 @@ function pickAt(sx, sy) {
 }
 function segDistXY(px, py, ax, ay, bx, by) { const dx = bx - ax, dy = by - ay; const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(px - ax - t * dx, py - ay - t * dy); }
 function updateHover() {
-  if (S.drag || S.spin || S.fly || Math.abs(S.tLogD - S.logD) > 0.008) { S.hoverDirty = false; setHover({}); return; }
+  if (S.drag || S.spin || S.fly || Math.abs(S.tLogD - S.logD) > 0.008) { S.hoverDirty = false; S.nameUnder = null; setHover({}); return; }
   if (!S.hoverDirty) return; S.hoverDirty = false;
-  if (S.mx === undefined || S.ambient) { setHover({}); return; }
-  setHover(pickAt(S.mx, S.my));
+  if (S.mx === undefined || S.ambient) { S.nameUnder = null; setHover({}); return; }
+  const p = pickAt(S.mx, S.my);
+  S.nameUnder = HOSTED ? L.at(S.mx, S.my)?.id : null;
+  setHover(p.named ? {} : p);   // a name does not turn into another one under the pointer
+  if (p.named) canvas.style.cursor = 'pointer'; else if (S.hover < 0 && S.hoverMassif < 0 && S.hoverRoute < 0) canvas.style.cursor = '';
 }
 function setHover(p) {
   const n = p.node ?? -1, m = p.massif ?? -1, r = p.route ?? -1;
@@ -984,10 +990,19 @@ function setHover(p) {
   S.hover = n; S.hoverMassif = m; S.hoverRoute = r; dirty = true; computeNeigh();
   canvas.style.cursor = n >= 0 || m >= 0 || r >= 0 ? 'pointer' : '';
   const tip = $('#tip');
-  if (r >= 0) { tip.innerHTML = routeTip(W.routes[r]); tip.classList.add('on'); }
+  if (HOSTED) hostedTip(tip, n, m, r);
+  else if (r >= 0) { tip.innerHTML = routeTip(W.routes[r]); tip.classList.add('on'); }
   else if (m >= 0) { tip.innerHTML = massifTip(m); tip.classList.add('on'); }
   else if (n >= 0 && S.selected < 0 && !alone()) { tip.innerHTML = nodeTip(n); tip.classList.add('on'); }
   else tip.classList.remove('on');
+}
+/** Inside the app: only the name of what has none on the land just now, and what a road joins. The card says the rest. */
+function hostedTip(tip, n, m, r) {
+  const named = L.shown.has('m' + m) || L.shown.has('a' + m);
+  const text = r >= 0 ? `<b>${esc(W.massifs[W.routes[r].a].name)}</b><b>${esc(W.massifs[W.routes[r].b].name)}</b>`
+    : m >= 0 && !named ? `<b>${esc(W.massifs[m].name)}</b>` : '';
+  if (text) tip.innerHTML = text;
+  tip.classList.toggle('on', !!text);
 }
 // what stands out by itself: both ends of a chosen link, or what the app lit
 const alone = () => (S.link >= 0 ? new Set([W.src[S.link], W.dst[S.link]]) : S.selected < 0 ? S.lit : null);
@@ -999,6 +1014,7 @@ function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return
 function clickAt(sx, sy) {
   if (mine.pressed(sx, sy)) return;
   const p = pickAt(sx, sy);
+  if (p.book !== undefined) { app.pressed(p.book, sx, sy); return; }
   if (p.node !== undefined) { if (app) app.pressed(p.node, sx, sy); else select(p.node, false); return; }
   if (app && (mine.held || S.selected >= 0 || S.link >= 0 || pickLink(sx, sy) >= 0)) { app.pressed(-1, sx, sy); return; }
   if (p.massif !== undefined && (S.mode === 'orbit' || C.D > 0.65)) { const fr = frameMassif(p.massif, null); flyTo(fr.T, fr.D, fr.N); return; }
@@ -1105,6 +1121,13 @@ const joinApp = () => mine.join({
   zoom: (times) => zoomBy(Math.log(times)),
   whole: () => { S.free = null; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); home(false); },
 });
+/** The line at the foot of the app, which stands over this page: no name goes under it. */
+function appFoot() {
+  if (!HOSTED || window.parent === window) return null;
+  const el = window.parent.document.querySelector('.gfoot'); if (!el) return null;
+  const b = el.getBoundingClientRect(), f = window.frameElement.getBoundingClientRect();
+  return b.width ? { left: b.left - f.left, top: b.top - f.top, right: b.right - f.left, bottom: b.bottom - f.top } : null;
+}
 function openInArchive(i) {
   const nd = W && W.g && W.g.nodes[i];
   if (!nd) return;
@@ -1126,19 +1149,28 @@ function closeBook() { const el = $('#book'); el.classList.remove('on'); L && L.
 
 // ------------------------------------------------------------------ lettering for this pass
 const toScreen = (d, _y, e) => { const p = proj(lp(d, e ?? eFast(W, d))); return p[2] > C.near ? p : [-9999, -9999, p[2], 1]; };
+/** The name of the book on whose slopes record i lies, while that summit is in sight. */
+function bookInSight(i) {
+  const h = W.heads[W.headIndex[W.head[i]]]; if (W.type[h.node] !== 0 || h.node === i) return '';
+  const p = toScreen(h.top, 0, h.e); return inInner(p[0], p[1], -10) ? W.g.nodes[h.node].label : '';
+}
 function labelSet() {
   const out = []; const a = arr();
   const focus = S.selected >= 0 ? S.selected : alone() ? -1 : S.hover;
   const seen = (d, e) => { const P = lp(d, e ?? eFast(W, d)); if (C.lift > 0.3 && proj(P)[2] / C.dist > 2.8) return false; return C.visible(P, d); };
   const showAllCounts = scrubbing || !!S.yearAnim;
   // orbit: the continents named; record counts appear only on hover, selection or year scrub
-  if (S.mode === 'orbit') for (const m of W.massifs) {
+  // the same name goes on nearer the land when its summit is a book of that name; from the ground on it is a record as any other
+  const kept = new Set();
+  for (const m of W.massifs) {
     const cnt = manyOf(m); if (!cnt || a.fold[m.c]) continue;
+    if (S.mode !== 'orbit' && (!m.book || S.wGround > 0.35 || focus === m.top.node || alone())) continue;
     if (!seen(m.top.top, m.top.e)) continue;
-    const showCnt = showAllCounts || S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c);
+    if (S.mode !== 'orbit') { const p = toScreen(m.top.top, 0, m.top.e); if (!inInner(p[0], p[1], -10)) continue; kept.add(m.c); }
+    const showCnt = showAllCounts || (!HOSTED && (S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c)));   // there a name stays where it is under the pointer
     const fsMax = 19;
     const fs = Math.round(Math.max(12, Math.min(fsMax, 10 + 1.5 * Math.sqrt(m.count / 10))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
-    out.push({ id: 'm' + m.c, kind: 'massif', x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
+    out.push({ id: 'm' + m.c, kind: 'massif', c: m.c, x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
   }
   // region: the range named across its ground, the summits (counts on hover/selection), the passes on the main roads
   // when a summit is itself a record at ground level (or focused), merge its summit & record labels into one
@@ -1152,7 +1184,7 @@ function labelSet() {
     const curM = nearestMassifTo(C.T);
     const curC = curM ? curM.c : -1;
     for (const m of W.massifs) {
-      if (!manyOf(m) || a.fold[m.c]) continue;
+      if (!manyOf(m) || a.fold[m.c] || kept.has(m.c) || (m.book && m.several)) continue;   // land with several books is not one of them
       const isCur = m.c === curC;
       const alpha = isCur ? Math.max(arA, 0.58) : arA;
       if (alpha <= 0.03) continue;
@@ -1168,12 +1200,12 @@ function labelSet() {
         }
       }
       if (!okPt) continue;
-      out.push({ id: 'a' + m.c, kind: 'area', x: d, html: [esc(m.name)], pri: 1.6e6 + m.count + (a.promote === m.c ? 2e6 : 0) + (isCur ? 5e5 : 0), alpha });
+      out.push({ id: 'a' + m.c, kind: 'area', c: m.c, x: d, html: [esc(m.name)], pri: 1.6e6 + m.count + (a.promote === m.c ? 2e6 : 0) + (isCur ? 5e5 : 0), alpha });
     }
     const majorOnly = C.D > 1.05;
     for (const h of W.heads) {
       const cnt = manyOf(h); if (!cnt || a.fold[h.cluster]) continue;
-      if (mergedHeads.has(h.node)) continue;
+      if (mergedHeads.has(h.node) || (W.massifs[h.cluster].book && W.massifs[h.cluster].top === h)) continue;
       const i = h.node;
       if (majorOnly && i !== focus && W.massifs[h.cluster].top !== h && cnt < 10) continue;
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
@@ -1183,19 +1215,22 @@ function labelSet() {
     }
     if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || manyOf(r) < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(manyOf(r)) : ''], pri: 3e5 + manyOf(r), alpha: 1 }); }
   }
+  // on the way down, the best tied of what lies in sight: the nearer, the more of them
+  const coming = S.mode !== 'orbit' && S.wGround <= 0.05 && S.selected < 0 && !alone() ? Math.round(64 * ss(1.0, 2.8, S.rel)) : 0;
   // ground: records along the contours they live on, each with its own sentence if it has one
-  if (S.wGround > 0.05 || focus >= 0 || alone()) {
+  if (S.wGround > 0.05 || focus >= 0 || alone() || coming) {
     const rec = (i, pri, alpha, isFocus) => {
       const p = recP(i); if (!inInner(p[0], p[1], -4) || p[2] < C.near) return;
       const depth = p[2] / C.dist; if (!isFocus && C.lift > 0.3 && depth > 2.2) return;
       if (!seen(W.dir(i), W.er[i])) return;
-      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(n.label, W.massifs[W.cl[i]].name), isFocus ? 60 : 46))];
+      const n = W.g.nodes[i]; const html = [esc(fitName(alone() ? n.label : ownName(ownName(n.label, W.massifs[W.cl[i]].name), bookInSight(i)), isFocus ? 60 : 46))];
       if (S.wGround > 0.5 && W.real[i] && (isFocus || depth < 1.6)) { const s = sentenceOf(i); if (s && !quotesAlready(n.label, s)) html.push(esc(s)); }
       const h = W.head[i] === i ? W.heads[W.headIndex[i]] : null;
-      const countHtml = h && manyOf(h) && (isFocus || showAllCounts) ? fmt(manyOf(h)) : '';
+      const countHtml = h && manyOf(h) && ((isFocus && !HOSTED) || showAllCounts) ? fmt(manyOf(h)) : '';
       out.push({ id: 'n' + i, kind: 'record', x: W.dir(i), e: W.er[i], node: i, html, countHtml, isSummit: !!h, prov: W.prov[i], real: W.real[i], pri: h ? Math.max(pri, 5e5 + manyOf(h)) : pri, alpha, focus: isFocus, rot: S.wGround > 0.5 ? contourAngle(i) : 0 });
     };
     if (S.wGround > 0.05) for (const i of S.visRecs || []) { if (W.head[i] === i && !mergedHeads.has(i)) continue; if (i === focus) continue; rec(i, (W.real[i] ? 2e4 : 0) + W.deg[i] * 10 + (S.neigh.has(i) ? 1e5 : 0), S.wGround, false); }
+    if (coming) for (const i of (S.visRecs || []).filter((i) => W.head[i] !== i && i !== focus && !S.neigh.has(i)).sort((i, j) => W.deg[j] - W.deg[i] || i - j).slice(0, coming)) rec(i, 1e4 + W.deg[i], 1, false);
     if (alone()) { let left = 24; for (const j of S.neigh) if (left-- > 0) rec(j, 9e6, 1, true); }
     if (focus >= 0) { for (const j of S.neigh) if ((W.head[j] !== j || S.wRegion + S.wGround < 0.3) && !mergedHeads.has(j)) rec(j, 1.5e5 + W.deg[j], 1, false); rec(focus, 9e6, 1, true); }
   }
@@ -1267,7 +1302,7 @@ function labelSet() {
     const ag = agentOf(x.agent);
     out.push({ id: 'ik' + k, kind: 'aname', sub: 'ink', x: d, rn, html: [esc(x.title), ag.sig], agent: ag.key, pri: 1.95e6, alpha: 1 });
   }
-  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'record' ? 0 : 0.3; }
+  if (S.selected >= 0 || alone()) for (const it of out) { if (it.kind === 'massif' || it.kind === 'aname' || it.kind === 'anote' || it.node === S.selected) continue; if (S.neigh.has(it.node)) { it.pri *= 4; continue; } it.alpha *= it.kind === 'summit' ? 0.7 : it.kind === 'pass' ? 0.3 : 0; }   // what recedes can still be read, or is not there
   for (const g of S.ports || []) out.push({ id: 'port' + g.c, kind: 'port', sx: g.x, sy: g.y, html: [esc(W.massifs[g.c].name), fmt(g.n)], pri: 8e6 + g.n, alpha: 1, side: g.x > S.vr - 30 ? 'r' : g.x < S.vl + 30 ? 'l' : g.y < S.vt + 30 ? 't' : 'b' });
   return out;
 }
@@ -1868,7 +1903,7 @@ function frame(now, dt, wind, real = dt) {
   if (forceL || (!camMoving && !labelSettled && probeInFlight) || labelT > (camMoving ? 0.05 : 0.12)) {
     labelT = 0;
     const pr = R.probe(S, C);
-    L.place(labelSet(), toScreen, notesInFront(routeScreenPoints()), pr, 28, camMoving || forceL);
+    L.reserve('foot', appFoot()); L.place(labelSet(), toScreen, notesInFront(routeScreenPoints()), pr, 28, camMoving || forceL);
     if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
   }
   L.position(toScreen, !camMoving);
