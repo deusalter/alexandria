@@ -1,6 +1,7 @@
 /* Themes: the registry, the choice of theme and light, and the slots a theme may fill.
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
+import { dress } from './loader.js';
 import { faces } from './faces.js';
 import { announce, toast } from './pieces.js';
 import { state } from './state.js';
@@ -69,12 +70,13 @@ export function watched(name, change) {
   return it.updateCallbackDone;
 }
 
-/** Puts a theme and a light on the page. Remembers nothing and draws nothing. */
+/** Puts a theme and a light on the page. Remembers nothing and draws nothing. The page changes only once the
+    theme's sheet is here, so that it never stands bare. */
 export function wear(id, light) {
-  const t = themes[id], html = document.documentElement;
-  state.theme = id; html.dataset.theme = id;
-  state.light = light; html.dataset.light = light;
-  faces();
+  state.theme = id; state.light = light;
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); };
+  const wait = dress(id);
+  if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
 
 // A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
@@ -111,7 +113,8 @@ export function toggleLight() {
 /** The person chooses a theme: it is kept at once, and it stands above any an agent chose. show: how the page comes to it (turn). */
 export function userSetTheme(id, { quiet = false, show = now } = {}) {
   if (!themes[id]) return;
-  keepTheme(id); show(() => { setTheme(id, { transient: true, chosen: true }); if (!quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); } });
+  keepTheme(id); if (dress(id)) show = now; // its sheet is still on its way: it is put on when it comes, without movement
+  show(() => { setTheme(id, { transient: true, chosen: true }); if (!quiet) { toast(themes[id].name); announce('Theme: ' + themes[id].name); } });
 }
 export const nextTheme = () => { waits?.(); userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length], { show: turn }); };
 

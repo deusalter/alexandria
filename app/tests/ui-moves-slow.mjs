@@ -14,7 +14,7 @@ const srv = await startRealServer({ archiveDir: dir, keepArchive: true }), brows
 const rests = (p) => p.waitForFunction(() => !document.documentElement.dataset.moves && !document.querySelector('.comes') && !document.getAnimations().some((a) => /view-transition/.test(a.effect?.pseudoElement || '')));
 async function open(hash = '#library') {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' }); await authenticateContext(c, srv); const p = await c.newPage(); p.setDefaultTimeout(patient(20000)); p.on('pageerror', (e) => errors.push(e.message));
-  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint${hash}`); await p.waitForSelector('#main .page'); await rests(p); return p;
+  await p.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint${hash}`); await p.waitForSelector('#main .page'); await p.evaluate(async () => { const { dress, fetchScreen } = await import('/ui/js/loader.js'), { places } = await import('/ui/js/places/index.js'), { themeOrder } = await import('/ui/js/themes.js'); await Promise.all([...Object.keys(places).map((n) => fetchScreen(n).catch(() => {})), ...themeOrder.map((id) => dress(id))]); }); await rests(p); return p;
 }
 
 try {
