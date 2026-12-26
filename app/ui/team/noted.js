@@ -4,6 +4,7 @@ import { altKey } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
+import { isIn } from './near.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
 import { arrived, called, counted, entries, goesWith, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
@@ -21,7 +22,7 @@ const novelOf = (api, path) => api('GET', '/api/novel-of?path=' + encodeURICompo
     the page. → { text, waits: [{ ms, id, only }] } with its changes in it that stand clear of yours, or null when more than that happened. */
 export async function meetNote(api, { path, was, now, mine }) {
   const { novel } = await novelOf(api, path); if (!novel) return null; const { asked } = await api('GET', urlOf(novel.id)), from = plain(was), theirs = plain(now);
-  const changes = asked.flatMap((r) => r.changes.filter((c) => c.path === path && c.state === 'made' && theirs.includes(c.instead) && !stretches(from, c)?.length).map((c) => ({ ...c, id: r.id + '/' + c.id }))); if (!changes.length) return null;
+  const changes = asked.flatMap((r) => r.changes.filter((c) => c.path === path && isIn(c) && theirs.includes(c.instead) && !stretches(from, c)?.length).map((c) => ({ ...c, id: r.id + '/' + c.id }))); if (!changes.length) return null;
   const got = together(from, theirs, plain(mine()), changes); if (!got) return null; const by = Map.groupBy(got.waits.map((id) => id.split('/')), ([a]) => a);
   return { text: now.includes('\r\n') ? got.text.replace(/\n/g, '\r\n') : got.text, waits: [...by].map(([id, l]) => ({ ms: novel.id, id, only: l.map((x) => x[1]) })) };
 }
