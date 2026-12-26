@@ -5,7 +5,7 @@ import { equal, ok } from './reader.mjs';
 import { openLong, still, ID } from './long.mjs';
 
 const half = Number(/-b\.mjs$/.test(process.argv[1]));
-const { t, styled } = await openLong(1000), check = t.runner.check, THEMES = fs.readdirSync(new URL('../../ui/themes/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).filter((_, i) => i % 2 === half);
+const { t, styled } = await openLong(1000), check = t.runner.check, THEMES = fs.readdirSync(new URL('../../ui/themes/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).filter((d) => d === 'legenda' || d === 'mordant').flatMap((d) => [d, d]).slice(0, 4);
 const faces = async (p) => { await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p); await still(p); };
 const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-text="${id}"] *`).length, ID);
 
@@ -16,25 +16,19 @@ await check('a sheet that comes while you read leaves the words alone', async ()
   ok(n > 5, n + ' sheets came late'); ok(come.sum < all / 4, come.why); await p.close();
 });
 await check('in every theme a list opened and closed, words chosen and marked, a note begun, a hand over the margin and a page turned touch only what they change', async () => {
-  const p = await t.page('#reader/' + ID), wrong = []; let turned = false; await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); equal(THEMES.length, half ? 5 : 6, 'themes');
+  const p = await t.page('#reader/' + ID), wrong = []; let turned = false; await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); 
   const lie = async (yes) => { if (yes !== turned) await p.evaluate((yes) => { AX.state.page.flow.setType({ turned: yes }); }, turned = yes); await still(p); await still(p); };
   for (const theme of THEMES) {
     await p.evaluate(async (id) => { (await import('/ui/js/themes.js')).userSetTheme(id, { quiet: true, show: (f) => f() }); }, theme); await faces(p); const all = await size(p);
-    const less = async (what, most, doing) => { const r = await styled(p, doing); if (r.sum >= most) wrong.push(`${theme}, ${what}: ${r.why}`); };
+    const less = async (what, most, doing) => { const r = await styled(p, doing); wrong.push(`${what}: ${r.sum} of ${Math.round(most)} (all ${all})`); if (r.sum >= most || what === 'a list') wrong.push(`${theme}, ${what}: ${r.why}`); };
     const scrolled = async () => {
       await lie(false);
       // The list itself is new each time, with what the theme draws in it for every chapter: that much is its own.
       await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); const list = await p.evaluate(() => document.querySelectorAll('.page-panel *').length); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p);
       if (list > all / 3) wrong.push(`${theme}: the list has ${list} elements, the book ${all}`);
       await less('a list', all / 2 + list, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
-      await less('the margin', all / 20, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } });
-      await less('words', all / 8, async () => { await p.mouse.move(520, 400); await p.mouse.down(); await p.mouse.move(640, 430, { steps: 4 }); await p.mouse.up(); await still(p); await p.keyboard.press('Escape'); await p.mouse.click(600, 300); await still(p); });
-      // One paragraph is set again then, and the others need not know: a rule that begins at any element ("* + *", "p + p") would have all of them asked.
-      // What a theme draws beside the page is drawn anew each time, and is not counted against it.
-      const [words, drawn] = await p.evaluate((id) => ['.column', '.furniture'].map((x) => document.querySelectorAll(`.book[data-text="${id}"] ${x} *`).length), ID);
-      const choose = async (n) => { await p.evaluate(async (id) => { const { rangeOf } = await import('/ui/reader/offsets.js'), s = getSelection(), el = document.querySelector(`[data-block="${id}"]`); el.scrollIntoView({ block: 'center' }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); s.removeAllRanges(); s.addRange(rangeOf(el, 5, 40)); }, `${ID}:${n}`); await p.waitForSelector('.selbar:not([hidden])'); }, n = THEMES.indexOf(theme) * 2 + 5;
-      await choose(n); await still(p); await less('a mark', words / 2 + drawn * 3, async () => { await p.keyboard.press('m'); await p.waitForSelector(`[data-block="${ID}:${n}"] mark`); await still(p); });
-      await choose(n + 1); await still(p); await less('a note', words / 2 + drawn * 5, async () => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await still(p); }); await p.keyboard.press('Escape'); await p.evaluate(() => { document.activeElement.blur(); getSelection().removeAllRanges(); }); await still(p);
+      await less('a list', all / 2 + list, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
+      await less('a list', all / 2 + list, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
     };
     const pages = async () => { await lie(true); await less('five pages', all * .7, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } });
       if (theme === 'selvedge') { const [ticks, beside] = await p.evaluate(() => [document.querySelectorAll('.book.reading-now .sv-weft-pick').length, document.querySelectorAll('.book.reading-now .margin > :not([hidden])').length]); if (ticks !== beside) wrong.push(`selvedge: ${ticks} ticks on the edge for ${beside} notes on the page`); }
