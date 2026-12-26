@@ -1431,7 +1431,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ];
 
   const buffer = buildZip(entries);
-  const slug = fileNameFor(ms.title, ms.id);
+  const slug = fileNameFor(ms.fileTitle, ms.id);
 
   return {
     filename: `${slug}.docx`,

@@ -3087,7 +3087,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   // An essay is not a book of chapters: it opens with its title and author, its parts follow each other, and its notes are
   // numbered through. One as long as a book is set as a book, and a choice made otherwise holds.
   const runsOn = isShortEssay(ms) && options.rectoChapters !== true;
-  const includeHalfTitle = runsOn ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
+  const includeHalfTitle = runsOn || ms.only ? options.includeHalfTitle === true : options.includeHalfTitle !== false;
   const includeBibliography = options.includeBibliography !== false;
   const citePlan = await prepareManuscriptCitations(archiveDir, ms, { ...options, notesThrough: runsOn });
   const citationStyle = citePlan.styleId;
@@ -3142,7 +3142,7 @@ export async function buildBook(archiveDir, msId, options = {}) {
   ms.chapters.forEach((ch, idx) => {
     const chOrder = ch.order || idx + 1;
     const partKey = ch.part != null ? String(ch.part) : null;
-    if (!partKey || !partTitles.has(partKey)) {
+    if (ms.only || !partKey || !partTitles.has(partKey)) {
       currentPartKey = null;
     } else if (partKey !== currentPartKey) {
       currentPartKey = partKey;
@@ -3382,7 +3382,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       stats = null;
     }
 
-    const slug = fileNameFor(ms.title, ms.id);
+    const slug = fileNameFor(ms.fileTitle, ms.id);
     return {
       filename: `${slug}.pdf`,
       contentType: 'application/pdf',

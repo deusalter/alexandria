@@ -37,9 +37,11 @@ const left = new Map();
 
 // table: the reading table, or null, as a promise of { url, data }; first: the format to open with, when it is not the last one
 // cites: how the piece cites, when it does, as a promise of { style, styles: [[id, name]] }; the choice is the piece's own, the one you see as you write
-// o: { host, ms: { id, title, kind, byline }, store, light(), still(), sign(name), restyle(id) }
+// only: the number of the one chapter it opens with; last: of the one you were writing in, where the pages open
+// o: { host, ms: { id, title, kind, byline, chapters: [{ n, title, file }] }, store, light(), still(), sign(name), restyle(id) }
 export function makePress(o) {
   const { ms, store } = o, kept = { format: 'pdf', ...store.get('press', {}) }; let forms = FORMATS, sheet = null, frame = null, stage = null, info = null, at = 1, close = false, coming = 0, making = null, dead = false, drawn = null;   // drawn: the format whose pages are seen, while others are on their way
+  const many = (ms.chapters || []).length > 1, wrote = many ? ms.chapters.find((c) => c.n === o.last) : null; let only = many && ms.chapters.some((c) => c.n === o.only) ? o.only : null;   // never kept: the next time it is the whole again
   const form = () => forms.find((f) => f.id === kept.format) || forms[0], chosen = () => kept[form().id] || {};
   const say = h('p', { class: 'press-say', role: 'status' });
   const hold = h('div', { class: 'press-hold', tabindex: '0', role: 'group', 'aria-label': 'Pages' }), wait = h('div', { class: 'press-wait', hidden: true });
@@ -54,9 +56,9 @@ export function makePress(o) {
   // ---- the choices ----
   function draw() {
     kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === form().id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; if (is) o.line(b, b.dataset.id); else b.querySelector('svg')?.remove(); });
-    const list = asked(); asks.replaceChildren(...list.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label, key === 'font' ? id : null]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now && !(key === 'style' && v !== held)) return; if (key === 'style') { restyle(v); return again(key); } kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); again(key); })); }));
+    const list = asked(); asks.replaceChildren(...list.map(([key, name, all]) => { const usual = key === 'font' && all[0][0] === 'auto' ? wanted('docx', chosen(), ms.kind).preset === 'essay' ? 'Georgia' : 'Times New Roman' : null, options = usual ? all.slice(1) : all, is = wantedNow(key, all), now = is === 'auto' ? usual : is; return h('div', { class: 'press-ask' + (key === 'only' ? ' one' : '') }, h('span', null, name), pick(name, options.map(([id, label]) => [String(id), label, key === 'font' ? id : null]), String(now), (id) => { const v = options.find((x) => String(x[0]) === id)[0]; if (v === now && !(key === 'style' && v !== held)) return; if (key === 'style') { restyle(v); return again(key); } if (key === 'only') { leave(); only = v; draw(); stage = info = null; say.textContent = ''; load(); return again(key); } kept[form().id] = { ...chosen(), [key]: v === usual ? 'auto' : v }; store.set('press', kept); draw(); load(); again(key); })); }));
   }
-  const asked = () => cites && form().id !== 'table' ? [...form().asks, ['style', 'Citations', cites.styles]] : form().asks, again = (key) => asks.querySelectorAll('.menu-word > button')[asked().findIndex((a) => a[0] === key)]?.focus();
+  const asked = () => form().id === 'table' ? form().asks : [...(many ? [['only', 'Chapters', [[null, 'All'], ...ms.chapters.map((c) => [c.n, c.title])]]] : []), ...form().asks, ...(cites ? [['style', 'Citations', cites.styles]] : [])], again = (key) => asks.querySelectorAll('.menu-word > button')[asked().findIndex((a) => a[0] === key)]?.focus();
   // Save waits for the style, as it does for your name.
   let cites = null, held = null, styled = Promise.resolve(true);   // held: the style the piece has on disk, or null where that one cannot be used
   function restyle(id) {
@@ -64,7 +66,7 @@ export function makePress(o) {
     // What is shown in the end is what the piece has: only the last one you chose says so.
     const mine = styled = styled.then(() => o.restyle(id)).then(() => { held = id; if (/^The style/.test(say.textContent)) say.textContent = ''; if (dead) return true; if (styled === mine && cites.style !== id) { cites.style = id; shown(); } load(); return true; }, (e) => { if (styled === mine) { cites.style = held || cites.first; styled = Promise.resolve(true); } if (!dead) { shown(); say.textContent = 'The style could not be kept. ' + e.message; } return false; });
   }
-  const wantedNow = (key, options) => key === 'style' ? cites.style : key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
+  const wantedNow = (key, options) => key === 'style' ? cites.style : key === 'only' ? only : key === 'preset' ? wanted('docx', chosen(), ms.kind).preset : options.some(([id]) => id === chosen()[key]) ? chosen()[key] : options[0][0];
   function become(id) { if (id === form().id) return; leave(); kept.format = id; store.set('press', kept); draw(); stage = info = null; say.textContent = ''; load(); }
   kinds.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const i = (forms.indexOf(form()) + d + forms.length) % forms.length; become(forms[i].id); kinds.children[i].focus(); });
   let signing = null; // true once the name is kept; Save waits for it, and does not go on without it
@@ -76,18 +78,18 @@ export function makePress(o) {
   const place = () => { if (!info?.starts.length) return { part: at / (info?.count || 1) }; let i = info.starts.findLastIndex((s) => s.page <= at); if (i < 0) return { page: at }; const to = info.starts[i + 1]?.page ?? info.count + 1; return { i, title: info.starts[i].title, file: info.starts[i].files?.at(-1), part: (at - info.starts[i].page) / (to - info.starts[i].page) }; };
   const back = (p) => { if (p.page) return p.page; const known = p.file ? info.starts.findIndex((s) => s.files?.includes(p.file)) : -1, called = info.starts.flatMap((s, k) => s.title === p.title ? [k] : []), i = known >= 0 ? known : called.length ? called.reduce((a, b) => Math.abs(b - p.i) <= Math.abs(a - p.i) ? b : a) : p.i;   // a chapter may have come before it since
     if (i != null && info.starts[i]) { const from = info.starts[i].page, to = info.starts[i + 1]?.page ?? info.count + 1; return Math.min(to - 1, from + Math.floor(p.part * (to - from) + 1e-6)); } return Math.max(1, Math.round((p.part || 0) * info.count)); };
-  const leave = () => { if (info) left.set(ms.id + ' ' + form().id, { place: place(), close, side, spot: stage?.spot }); };
+  const spot = () => [ms.id, form().id, only || 'all'].join(' '), leave = () => { if (info) left.set(spot(), { from: wrote?.n, place: place(), close, side, spot: stage?.spot }); };
   async function load() {
     sheet?.remove(); sheet = null; if (form().id === 'table') { coming++; wait.hidden = true; hold.querySelectorAll('iframe').forEach((f) => f.remove()); frame = stage = info = null; under.hidden = true; root.classList.remove('failed'); sheet = laid(o.table.data, !!chosen().waiting, chosen().file === 'csv'); hold.after(sheet); return; }
     const mine = ++coming, next = h('iframe', { class: 'press-frame', title: 'Pages', tabindex: '-1', 'aria-hidden': 'true' }), slow = setTimeout(() => { if (mine === coming) wait.hidden = false; }, 180);
-    const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(o.light() === 'night' ? { night: 1 } : {}) });
+    const q = new URLSearchParams({ format: form().id, ...wanted(form().id, chosen(), ms.kind), ...(only && { chapterNumbers: only }), ...(o.light() === 'night' ? { night: 1 } : {}) });
     hold.querySelectorAll('.coming').forEach((f) => f.remove()); next.classList.add('coming'); hold.append(next);
     try {
       const lost = 'Alexandria did not answer.', let_in = await fetch('/api/session/ticket?target=preview', { method: 'POST' }).then((r) => r.json(), () => { throw new Error(lost); }); if (dead || mine !== coming) return; q.set('ticket', let_in.ticket);
       await new Promise((done) => { next.onload = done; next.src = `/api/export/preview/${encodeURIComponent(ms.id)}?${q}`; }); if (dead || mine !== coming) return;
       let s; try { s = next.contentWindow.stage; } catch { throw new Error(lost); } if (!s) { let why = ''; try { why = JSON.parse(next.contentDocument.body.textContent).error; } catch { /* no reason given */ } throw new Error(why || lost); }
-      const got = await s.ready; if (dead || mine !== coming) return; const here = info ? null : left.get(ms.id + ' ' + form().id), was = info ? place() : here?.place, spot = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
-      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && spot) { const same = spot.side == null || (spot.side === side && Math.abs(spot.seen - s.spot.seen) < .01); s.near(true, { side: spot.side == null ? null : side, x: same ? spot.x : undefined, y: spot.y }); } under.hidden = false; ruler(); tell();
+      const got = await s.ready; if (dead || mine !== coming) return; const before = info ? null : left.get(spot()), here = before?.from === wrote?.n ? before : null, was = info ? place() : here?.place || (!only && wrote?.file && got.starts.some((s) => s.files?.includes(wrote.file)) ? { file: wrote.file, part: 0 } : null), seen = info ? stage.spot : here?.spot; frame?.remove(); frame = next; stage = s; info = got; drawn = form().id; next.classList.remove('coming'); root.classList.remove('failed');
+      at = Math.max(1, Math.min(info.count, was ? back(was) : form().id === 'pdf' ? info.starts[0]?.page ?? 1 : 1)); s.show(at); if (here) ({ close, side } = here); look(close, side); if (close && seen) { const same = seen.side == null || (seen.side === side && Math.abs(seen.seen - s.spot.seen) < .01); s.near(true, { side: seen.side == null ? null : side, x: same ? seen.x : undefined, y: seen.y }); } under.hidden = false; ruler(); tell();
       if (/^The pages/.test(say.textContent)) say.textContent = '';
     } catch (e) { if (dead || mine !== coming) return; leave(); next.remove(); frame?.remove(); frame = stage = info = null; under.hidden = true; root.classList.add('failed'); say.textContent = 'The pages could not be drawn. ' + e.message; } finally { clearTimeout(slow); if (mine === coming) wait.hidden = true; }
   }
@@ -100,7 +102,7 @@ export function makePress(o) {
   function look(yes, k = 1) { if (!stage) return; close = yes; side = lies(k) ? k : 1 - k; stage.near(yes, { side }); mark(); }
   const mark = () => { nearer.setAttribute('aria-pressed', String(close)); nearer.textContent = close ? 'Whole' : 'Enlarge'; hold.classList.toggle('near', close); };
   // Back from the page. While others are on their way, those open whole too, and so do these when you go back to them.
-  function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get(ms.id + ' ' + id); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
+  function whole() { if (stage) return look(false); close = false; for (const id of [drawn, form().id]) { const l = left.get([ms.id, id, only || 'all'].join(' ')); if (l) l.close = false; } frame?.contentWindow.stage?.near(false); mark(); }
   const pan = (dx, dy) => { stage.pan(dx, dy); side = stage.spot?.side ?? side; };   // the arrows go on from the page you moved to
   const part = (page) => (page - 1) / Math.max(1, info.count - 1), scale = () => parseFloat(getComputedStyle(track).getPropertyValue('--ax-scale')) || 1, begun = (s) => s.files?.some((f) => o.parts?.has(f)); let wide = 0;
   // A chapter's colour begins a little before it does, so that what stands there is all its own, and not before the middle of a short one.
@@ -145,7 +147,7 @@ export function makePress(o) {
   async function keep() {
     if (making || !await signed() || !await styled || making) return; const id = form().id; making = new AbortController(); const ctl = making; save.disabled = true; stop.hidden = false; say.textContent = ''; root.classList.add('making'); const long = setTimeout(() => { say.textContent = info ? `Setting ${info.count} pages` : 'Setting the pages'; }, 10000);
     try {
-      const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind) }), signal: ctl.signal });
+      const r = id === 'table' ? await fetch(`${o.table.url}/table/export?format=${chosen().file || 'docx'}&includeProposed=${chosen().waiting ? 1 : 0}`, { signal: ctl.signal }) : await fetch('/api/export/manuscript/' + encodeURIComponent(ms.id), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ format: id, ...wanted(id, chosen(), ms.kind), ...(only && { chapterNumbers: [only] }) }), signal: ctl.signal });
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'The server did not answer.'); const file = await r.blob(), name = nameIn(r), url = URL.createObjectURL(file), a = h('a', { href: url, download: name, hidden: true }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000); say.replaceChildren(h('span', { class: 'sr-only' }, 'Saved '), name);
     } catch (e) { say.textContent = ctl.signal.aborted ? 'Stopped.' : 'It could not be saved. ' + e.message; } finally { clearTimeout(long); making = null; if (!dead) { save.disabled = false; stop.hidden = true; root.classList.remove('making'); if (document.activeElement === document.body) save.focus(); } }
   }

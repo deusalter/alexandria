@@ -21,6 +21,8 @@
 .press .menu-word { display: inline-block; padding: 0; overflow: visible; } .press .menu-word > button { font: inherit; font-size: var(--t-3); color: inherit; padding: 0; min-height: calc(28 * var(--u)); } .press-ask .menu-word { min-width: 0; padding-block: var(--s-1); } .press-ask .menu-word > button { display: inline-flex; align-items: center; justify-content: flex-end; white-space: normal; overflow-wrap: anywhere; text-align: end; text-wrap: balance; } .press-ask .menu-word svg { flex: none; }
 .press-do { position: relative; display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-4); flex: none; } .press-do .primary { min-width: calc(120 * var(--u)); justify-content: center; } .making .press-do::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(var(--s-2) * -1); height: 1px; }
 .press-say { margin: var(--s-3) 0 0; min-height: calc(40 * var(--u)); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); overflow-wrap: anywhere; flex: none; } .failed .press-say { color: var(--ground-ink); }
+/* The name of a chapter keeps to one line. */
+.press-ask.one .menu-word > button { display: block; position: relative; max-width: 100%; padding-inline-end: calc(18 * var(--u)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .press-ask.one .menu-word > button > svg { position: absolute; inset-inline-end: 0; top: 50%; translate: 0 -50%; }
 @media (max-height: 46.25em) { .press-side { padding-top: var(--s-4); } .press-kinds, .press-asks { margin-top: var(--s-3); } }
 @media (prefers-reduced-motion: reduce) { .press-wait, .making .press-do::after { animation: none; background-size: 100% 1px; } }
 

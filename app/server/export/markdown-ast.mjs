@@ -1421,12 +1421,14 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
   }
 
   // Book order is the order of the chapters array in manuscript.json (never re-sorted by permanent id `n`).
-  let selectedChapters = chapters;
+  // One chapter on its own keeps the number that it has in the whole.
+  let selectedChapters = chapters.map((ch, idx) => ({ ...ch, order: idx + 1 }));
   if (Array.isArray(options.chapterNumbers) && options.chapterNumbers.length > 0) {
     const wanted = new Set(options.chapterNumbers.map(Number));
-    selectedChapters = chapters.filter((c) => wanted.has(c.n));
+    selectedChapters = selectedChapters.filter((c) => wanted.has(c.n));
+    if (!selectedChapters.length) throw Object.assign(new Error('That chapter is not in this manuscript.'), { statusCode: 404 });
   }
-  selectedChapters = selectedChapters.map((ch, idx) => ({ ...ch, order: idx + 1 }));
+  const only = chapters.length > 1 && selectedChapters.length === 1 ? selectedChapters[0] : null;
 
   const totalWords = selectedChapters.reduce((sum, c) => sum + c.words, 0);
   const parts = Array.isArray(meta.parts) ? meta.parts : [];
@@ -1452,6 +1454,8 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     started: meta.started || todayIso(),
     parts,
     chapters: selectedChapters,
+    only,
+    fileTitle: only ? `${meta.title || msId}, ${only.title || `Chapter ${only.order}`}` : meta.title || msId,
     pictures: await picturesOf(msDir, selectedChapters.map((c) => c.rawText)),
     words: totalWords,
   };

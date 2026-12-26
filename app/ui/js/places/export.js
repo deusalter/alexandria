@@ -9,13 +9,16 @@ import { store } from '../store.js';
 import { on } from '../bus.js';
 import { handLine, handMark } from '../whole.js';
 
+/** The number of the chapter that you were in last in the Studio. */
+const writing = (id) => { const [of, n] = String(store.get('last.studio', '') || '').split('/'); return of === id ? Number(n) || null : null; };
+
 export function mount(main, route, ctx) {
   const ms = route.arg && A.get(route.arg);
   if (!ms || !route.arg.startsWith('ms-')) { main.append(nothing('That piece is not here', h('a', { class: 'primary', href: '#studio' }, 'Studio'))); return {}; }
   const table = (async () => { const p = (await api('GET', '/api/scholar/projects')).projects.find((x) => x.manuscriptId === ms.id); if (!p) return null; const url = '/api/scholar/projects/' + encodeURIComponent(p.id), data = await api('GET', url + '/table'); return data.rows.length && data.columns.length ? { url, data } : null; })();
   // Where the style's file is gone or cannot be read, notes stand in for it until you choose.
   const url = '/api/manuscripts/' + encodeURIComponent(ms.id), cites = (async () => { const [c, styles] = await Promise.all([api('POST', url + '/citations', {}).catch(async (e) => { if (![400, 404].includes(e.status)) throw e; return { ...await api('POST', url + '/citations', { style: 'chicago-note-bibliography' }), gone: true }; }), api('GET', '/api/styles')]); return c.works.length ? { style: c.style, gone: c.gone, styles: styles.map((s) => [s.id, nameOfCitationStyle(s)]) } : null; })();
-  const press = makePress({ host: main, table, cites, line: handLine, mark: handMark, parts: new Set((ms.chapters || []).filter((c, i, all) => c.file && c.part != null && c.part !== all[i - 1]?.part && all.some((x) => x.part !== c.part)).map((c) => c.file)), first: route.query.get('as'), ms: { id: ms.id, title: ms.title, kind: ms.kind || '', byline: ms.byline || '' }, store, light: () => state.light, still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
+  const press = makePress({ host: main, table, cites, line: handLine, mark: handMark, parts: new Set((ms.chapters || []).filter((c, i, all) => c.file && c.part != null && c.part !== all[i - 1]?.part && all.some((x) => x.part !== c.part)).map((c) => c.file)), first: route.query.get('as'), only: Number(route.query.get('chapter')) || null, last: writing(ms.id), ms: { id: ms.id, title: ms.title, kind: ms.kind || '', byline: ms.byline || '', chapters: (ms.chapters || []).map((c, i) => ({ n: c.n, file: c.file, title: c.title || (ms.kind === 'essay' ? 'Untitled' : 'Chapter ' + (i + 1)) })) }, store, light: () => state.light, still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     sign: async (byline) => { await api('PATCH', url, { byline }); ms.byline = byline; },
     restyle: async (style) => { await api('PATCH', url, { style }); ms.style = style; store.set('citation.style', style); } });
   ctx.onKey(['Escape'], () => ctx.back()); const off = on('theme', () => press.redraw()); // each theme has its own hand

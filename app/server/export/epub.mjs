@@ -1212,7 +1212,7 @@ ${spineXml}
   ];
 
   const buffer = buildZip(zipEntries);
-  const slug = fileNameFor(ms.title, ms.id);
+  const slug = fileNameFor(ms.fileTitle, ms.id);
 
   return {
     filename: `${slug}.epub`,
