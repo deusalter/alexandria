@@ -12,7 +12,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
-const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
+export const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 
 /** One at a time with everything else that writes the rules (`memory/privacy.mjs`), so that none is lost. */
 
@@ -478,8 +478,8 @@ export function rulesIn(doc, rel, isFolder) {
 }
 
 /** Before something comes out of the trash: what was private when it went there is private where it comes back, whatever
-    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when all of it
-    was open or nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
+    has been allowed since to another of its name, or to the folder it was in. was: rulesIn() of then, or null when
+    nobody knows. Under its own name it keeps what was allowed to it then; under another one nothing is allowed yet. */
 export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
   const known = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []), back = fromRel.toLowerCase() === toRel.toLowerCase();
   if (back && !was) return;

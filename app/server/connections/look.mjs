@@ -16,7 +16,7 @@ import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-
 import { withArchiveLock } from '../memory/lock.mjs';
 import { recordOutbound } from '../memory/privacy.mjs';
 import { findShortlist, readSearchAnswer, safeTag, sentText } from './bearing.mjs';
-import { checkRefsPrivacy, extractJsonObjectWithPredicate, runIsolatedAgentPrompt, validateJudgementOutput } from './judge.mjs';
+import { UNREADABLE, checkRefsPrivacy, extractJsonObjectWithPredicate, isAgentsTrouble, runIsolatedAgentPrompt, validateJudgementOutput } from './judge.mjs';
 import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
 import { getIndexCache, isBookDoc, loadPassages, privacyEntryFor } from './passages.mjs';
 import { releaseUsageSlot, reserveUsageSlot } from './store.mjs';
@@ -34,14 +34,13 @@ const AGAIN_AFTER_DAYS = 30; // by then the archive holds other things, and the 
 const KEPT_STARTS = 2_000;
 const AGENT_TIMEOUT_MS = 90_000;
 const TENSE = new Set(['tension', 'argument']);
-const UNREADABLE = 'The agent’s answer could not be read.';
 
 const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 export const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
 const pairKeyOf = (a, b) => canonicalPairKey(startKey(a), startKey(b));
 
 /** The same words twice, as when a note copies a paragraph out: not two passages that meet. */
-function sameWords(a, b) {
+export function sameWords(a, b) {
   const [few, many] = [a, b].map((t) => new Set(extractContentTokens(t).stems)).sort((x, y) => x.size - y.size);
   return few.size > 0 && [...few].filter((w) => many.has(w)).length / few.size >= 0.8;
 }
@@ -74,7 +73,7 @@ const untilQuoted = (p) => {
 };
 
 /** What you wrote, newest first, a hundred notes at a time. `only`: of these alone. */
-async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
   const when = new Map();
   const bare = new Set();
   for (const r of idx.db.prepare('SELECT id, date, note FROM annotations').all()) { when.set(r.id, r.date); if (!String(r.note || '').trim()) bare.add(r.id); }
@@ -91,7 +90,7 @@ async function* yourWords(archiveDir, idx, cache, maybeYield, only = null) {
 }
 
 /** What you wrote in your drafts, as it was last saved, the chapter you were at last first. */
-async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
   const when = new Map(idx.db.prepare('SELECT id, last_edited FROM manuscript_chapters').all().map((r) => [r.id, r.last_edited]));
   const docs = [...cache.drafts.values()].filter((d) => !only || only.has(d.entity_id))
     .sort((a, b) => String(when.get(b.entity_id) || '').localeCompare(String(when.get(a.entity_id) || '')) || b.doc_id - a.doc_id);
@@ -99,7 +98,7 @@ async function* yourDrafts(archiveDir, idx, cache, maybeYield, only = null) {
 }
 
 /** The paragraphs you marked in books, newest first. */
-async function* yourMarks(archiveDir, idx, cache, maybeYield, only = null) {
+export async function* yourMarks(archiveDir, idx, cache, maybeYield, only = null) {
   const rows = idx.db.prepare("SELECT target, text_id, MAX(date) AS date FROM annotations WHERE target <> '' GROUP BY target ORDER BY date DESC, target").all().filter((r) => !only || only.has(r.target));
   for (let i = 0; i < rows.length; i += AT_ONCE) {
     const some = rows.slice(i, i + AT_ONCE);
@@ -251,11 +250,11 @@ Otherwise:
 /** The choice as a discovery not yet saved: { discovery, relation, fit }, or { reason } when there is none. */
 function readPick(raw, { start, startText, shortlist, archive, archiveDir, agent, date }) {
   const got = extractJsonObjectWithPredicate(raw, (o) => 'choice' in o);
-  if (!got.ok) return { malformed: true, reason: got.error };
+  if (!got.ok) return { malformed: true, reason: UNREADABLE };
   const v = got.value;
   if (v.choice === null || v.choice === 0) return { reason: 'Nothing in the archive truly bears on it.' };
   const picked = Number.isInteger(v.choice) ? shortlist[v.choice - 1] : null;
-  if (!picked || !Number.isFinite(v.fit) || !(v.relation in LEAST_FIT)) return { malformed: true, reason: 'The agent named no passage it was given.' };
+  if (!picked || !Number.isFinite(v.fit) || !(v.relation in LEAST_FIT)) return { malformed: true, reason: UNREADABLE };
   if (v.fit < LEAST_FIT[v.relation]) return { reason: 'The agent was not sure enough of it.', relation: v.relation, fit: v.fit, ref: picked.p.ref };
   const said = String(v.kind || '').toLowerCase().trim();
   const kind = v.relation === 'contradicts' ? (TENSE.has(said) ? said : 'tension') : TENSE.has(said) ? 'echo' : said;
@@ -265,7 +264,7 @@ function readPick(raw, { start, startText, shortlist, archive, archiveDir, agent
     archive,
     { agent, date, archiveDir, sentLeftSlice: startText, sentRightSlice: sentText(picked) }
   );
-  if (!checked.accepted) return { malformed: checked.malformed, reason: checked.reason };
+  if (!checked.accepted) return { malformed: checked.malformed, reason: checked.malformed ? UNREADABLE : checked.reason };
   return { discovery: checked.discovery, relation: v.relation, fit: v.fit };
 }
 
@@ -294,7 +293,7 @@ function asker(archiveDir, { agent, runner, signal, date, timeoutMs, gate, key, 
         : runIsolatedAgentPrompt({ agent, prompt, archiveDir, outboundId: rec.id, signal, timeoutMs }));
     } catch (err) {
       if (!sent || err?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-      else if (!signal?.aborted) await onFailed();
+      else if (!signal?.aborted && !isAgentsTrouble(err)) await onFailed();
       throw err;
     }
   };

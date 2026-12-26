@@ -7,6 +7,8 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import AdmZip from 'adm-zip';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
 import { previewExport } from '../server/export/preview.mjs';
 import { buildBook, exportManuscriptPdf } from '../server/export/pdf.mjs';
 
@@ -37,6 +39,14 @@ try {
     assert.equal(more.overflowSheets, 0); assert.ok(more.pageCount >= 5 && more.pageCount <= 9, more.pageCount + ' pages'); assert.deepEqual(more.chapterStarts.map((s) => s.title).slice(0, 3), ['The Slow Reader', 'Two', 'Three']); assert.ok(more.chapterStarts.every((s, i, all) => !i || s.physicalPage > all[i - 1].physicalPage));
   });
   await check('the pages of its Word file name the part they show', async () => { assert.equal((await previewExport(dir, id, 'docx')).html.match(/section-title/g).length, 4 + 1); });
+  await check('a paper to hand in: your name, the title as you wrote it, double, the page at the top right, and what the style asks for', async () => {
+    const paper = await write('essay', [['', 'It was so [@walden, 1].\n\n> A long one, set apart from the rest.']], { byline: 'Olive Reader' }), made = async (citationStyle, author = 'Olive Reader') => { const r = await exportManuscriptDocx(dir, paper, { preset: 'paper', citationStyle, author }), zip = new AdmZip(r.buffer), read = (n) => zip.readAsText('word/' + n), style = (id) => read('styles.xml').split('w:styleId="' + id + '"')[1].split('</w:style>')[0]; return { font: r.font, doc: read('document.xml'), head: plain(read('header1.xml')).trim(), style }; };
+    const mla = await made('mla'), chicago = await made('chicago-note-bibliography'), line = (x, id) => /w:line="(\d+)"/.exec(x.style(id))[1];
+    assert.equal(mla.font, 'Times New Roman'); assert.deepEqual([...mla.doc.matchAll(/<w:p>.*?<\/w:p>/gs)].slice(0, 2).map((m) => plain(m[0]).trim()), ['Olive Reader', 'The Slow Reader']); assert.ok(!/<w:caps\/>/.test(mla.style('Title')) && !/THE END|w:titlePg/.test(mla.doc)); assert.match(mla.doc, /w:right="1440"/);
+    assert.equal(mla.head, 'Reader PAGE 1'); assert.equal(chicago.head, 'PAGE 1'); assert.match(plain(mla.doc), /\(Thoreau 1\)[\s\S]*Works Cited/); assert.match(plain(chicago.doc), /Bibliography/);
+    assert.deepEqual(['Normal', 'Quote', 'Bibliography'].map((id) => line(mla, id)), ['480', '480', '480']); assert.deepEqual(['Normal', 'Quote', 'Bibliography'].map((id) => line(chicago, id)), ['480', '240', '240']);
+    assert.match(plain((await made('apa')).doc), /References/);
+  });
   await check('a novel, an essay as long as a book, and one asked for so, are books', async () => {
     const book = (h) => /data-kind="title-page"/.test(h) && h.match(/data-kind="chapter"/g).length === 3;
     assert.ok(book((await buildBook(dir, await write('novel', parts))).html), 'novel');

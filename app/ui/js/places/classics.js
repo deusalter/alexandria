@@ -1,6 +1,6 @@
 /* The guide and the ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
-import { addFrom, addingLine, bring, chooseFiles, howMany, urlLine } from '../adding.js';
+import { addFrom, addingLine, addingTen, bring, chooseFiles, howMany, urlLine } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
@@ -12,33 +12,65 @@ import { shelfSaid } from '../shelf-said.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
+import { textZoom } from '../scale.js';
 
 const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
-const adding = new Set(); // their names; what is being added goes on when you leave
+const adding = new Map(); // name → the press that asked for it; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
+const COMING = 'ten.coming'; // remembered: the names of those you asked for that have not come yet
+const inLine = new Map(); // name → title, of those the line above the shelf counts
+const count = () => addingTen([...inLine.values()], stop);
+/** The one that is being read still comes; the others are not asked for, now or at the next start. */
+function stop() {
+  const names = [...inLine.keys()];
+  names.slice(1).forEach(name => adding.delete(name)); inLine.clear(); store.change(COMING, old => old.filter(name => !names.includes(name)));
+  count(); if (changed) changed();
+}
 let last = null;          // the one you chose last: still chosen when the page is drawn again
 let changed = null;       // draws the ten, while they are shown
 
 /** Said, unless the button you pressed says it: its name is what is happening to the book. */
 const tell = (books, words) => { const at = document.activeElement; if (books.length > 1 || !at?.matches('.lib-act') || !at.ariaLabel.endsWith(books[0].title)) announce(words); };
 
-async function add(books) {
+/** counted: whether the line above the shelf counts them. One that you add says so itself, on its button. */
+async function add(books, counted = books.length > 1) {
+  const press = {}, its = b => adding.get(b.name) === press; // one that was stopped and asked for again is the later one's
   const wanted = books.filter(b => !b.workId && !adding.has(b.name)), what = wanted.length > 1 ? `${wanted.length} books` : wanted[0]?.title;
   if (!wanted.length) return;
-  wanted.forEach(b => adding.add(b.name));
-  if (changed) changed();
+  wanted.forEach(b => { adding.set(b.name, press); if (counted) inLine.set(b.name, b.title); });
+  store.change(COMING, old => [...new Set([...old, ...wanted.map(b => b.name)])]);
+  count(); if (changed) changed();
   tell(wanted, `Adding ${what}.`);
-  let failed = 0, why = '';
+  const came = [], missed = [], some = list => (list.length === 1 ? list[0].title : list.length); let why = '';
   for (const b of wanted) {
-    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) { failed++; why = e.message; adding.delete(b.name); }
-    if (changed) changed();
+    if (!its(b) || !store.get(COMING, []).includes(b.name)) continue; // stopped, here or in another window
+    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); came.push(b); } catch (e) {
+      why = e.message;
+      if (!e.status) { missed.push(...wanted.slice(wanted.indexOf(b)).filter(its)); break; } // nobody answered: the archive is closing, and the rest comes when it is open again
+      missed.push(b); adding.delete(b.name);
+    }
+    inLine.delete(b.name); const told = store.change(COMING, old => old.filter(name => name !== b.name));
+    count(); if (changed) changed();
+    await told; // it brings what was stopped in another window
   }
-  if (failed < wanted.length) try { await refresh(); } catch (e) { toast(e.message); }
-  wanted.forEach(b => adding.delete(b.name));
-  if (failed) toast((wanted.length > 1 ? `${failed} not added. ` : '') + why, 6000);
-  if (changed) { changed(); if (!failed) tell(wanted, `${what} added to your books.`); }
-  else if (state.route.surface === 'library') redraw();
-  else if (!failed) toast(`${wanted.length} added to your books.`);
+  if (came.length) try { await refresh(); } catch (e) { toast(e.message); }
+  wanted.filter(its).forEach(b => { adding.delete(b.name); inLine.delete(b.name); }); count();
+  if (missed.length) toast((counted ? `${some(missed)} not added. ` : '') + why, 6000);
+  if (changed) { changed(); if (came.length && !missed.length) tell(wanted, `${came.length === wanted.length ? what : came.length === 1 ? '1 book' : came.length + ' books'} added to your books.`); }
+  else if (state.route.surface === 'library') drawShelf();
+  else if (came.length && !missed.length) toast(`${some(came)} added to your books.`);
+}
+/** The shelf with those that came, when no menu hangs over it. You may be writing there, too. */
+const drawShelf = () => { if (menuOpen()) setTimeout(drawShelf, 300); else if (!changed && state.route.surface === 'library') redraw({ waits: true }); };
+/** Those that had not come when the window closed come now. */
+export async function goOnWithTheTen() {
+  const names = store.get(COMING, []);
+  if (!names.length) return;
+  try {
+    const { books } = await api('GET', '/api/starters'), left = books.filter(b => names.includes(b.name) && !b.workId);
+    store.change(COMING, old => old.filter(name => left.some(b => b.name === name)));
+    await add(left, true);
+  } catch { /* they are asked for again at the next start */ }
 }
 
 /** For a theme that cannot draw a book in outline: ten covers standing on a line. */
@@ -58,7 +90,7 @@ export function mountClassics(page, app, fitTitle) {
   const strip = h('section', { class: 'lib-hand lib-start' });
   const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
   const wait = h('button', { type: 'button', class: 'word', hidden: true, onclick: () => app.go('#library/waiting') }, 'Waiting for their book'); howMany(n => { wait.hidden = !n; });
-  const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open));
+  const web = urlLine(() => queueMicrotask(() => draw())), line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el, addFrom(web.open, { ten: true }));
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, wait, lead), web.el, shelf, strip);
   page.dataset.empty = '';
 
@@ -108,8 +140,8 @@ export function mountClassics(page, app, fitTitle) {
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: !got.guide.workId }] : []; // it is added when you first read it
     const list = shown();
-    ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
-      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
+    ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === 'classic-' + state.route.query?.get('book')) || list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
+      select(id) { const other = id !== ctx.selected; ctx.selected = last = id; draw(); if (other) said.told(chosen().title, chosen().author); }, open: act, room: () => { if (page.clientHeight - shelf.offsetTop < 400 * textZoom()) page.dataset.shelf = 'case'; else delete page.dataset.shelf; const row = Math.max(page.clientHeight - shelf.offsetTop - strip.offsetHeight, innerWidth < 560 * textZoom() ? 140 * textZoom() : 0); return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });

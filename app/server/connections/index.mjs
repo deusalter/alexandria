@@ -5,19 +5,21 @@ import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
+import { DAYS, buildCandidateBetween, buildCandidatesBetween, generateCandidates, isStrongLocalCandidate } from './candidates.mjs';
 import {
   areTwoNotesDirectlyLinkedSync,
   isLinkedNoteFolderRef,
   isLinkedNoteRef,
 } from './linked-notes.mjs';
 import {
+  UNREADABLE,
   answerContestedDiscovery,
   assertIsolatedContestAgent,
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
   checkRefsPrivacy,
   discoveryPrivacyCheckItems,
+  isAgentsTrouble,
   judgeCandidate,
   normalizeAgentId,
   verifyDiscoveryNodesInArchive,
@@ -115,7 +117,7 @@ export function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;
-  if (r.startsWith('note-folder:')) return true;
+  if (r === DAYS || r.startsWith('note-folder:')) return true;
   if (r.startsWith('ms-') && !r.includes('/')) return true;
   if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
   return false;
@@ -420,7 +422,7 @@ export async function lookForDiscovery(
   if (candidates.length === 0) {
     return {
       status: 'none',
-      reason: 'No eligible unjudged passage pairs were found in the archive.',
+      reason: 'There is nothing new to compare here.',
       attempts: 0,
       ...(localOnly.length > 0 ? { localOnly } : {}),
     };
@@ -563,7 +565,7 @@ export async function lookForDiscovery(
           // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
           if (err?.dispatched === false) {
             await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-          } else {
+          } else if (!isAgentsTrouble(err)) {
             markPairError(archiveDir, cand.key);
           }
           if (lookEntry.reason && err?.aborted) {
@@ -604,7 +606,7 @@ export async function lookForDiscovery(
           return { status: 'found', discovery: saved, attempts };
         }
 
-        lastReason = res.reason || lastReason;
+        lastReason = (res.malformed ? UNREADABLE : res.reason) || lastReason;
         // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
         // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
         if (!res.malformed) {

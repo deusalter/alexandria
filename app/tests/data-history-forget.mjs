@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { captureArchiveSnapshot, findSoundVersions, forgetHistoryPaths, getHistoryDay, getHistoryDayFile, getPageVersionDetail, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, findSoundVersions, finishForgettingNow, forgetHistoryPaths, getHistoryDay, getHistoryDayFile, getPageVersionDetail, listPageHistory, pruneHistory } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -328,7 +328,7 @@ try {
   });
 
   await check('a kept copy that was locked goes the next time, also while a day cannot be read', async () => {
-    for (const again of ['forget', 'the next day']) {
+    for (const again of ['forget', 'the next day', 'the next hour']) {
       const a = await archive('locked-' + again.replaceAll(' ', '-'));
       await a.write(NOTE, 'Words to forget.\n');
       const first = await a.day(1);
@@ -340,7 +340,7 @@ try {
       await fs.rm(path.join(a.dir, '.alexandria'), { recursive: true, force: true }); // a cache, which may be deleted
       if (again === 'forget') assert.deepEqual([(await a.forget(NOTE)).stuck, (await a.held()).length], [0, 0]);
       else {
-        await a.day(3);
+        await (again === 'the next day' ? a.day(3) : finishForgettingNow(a.dir));
         assert.deepEqual(await a.held(), [], 'gone with ' + again);
       }
     }
@@ -356,6 +356,8 @@ try {
     await cutAfter(a.record(first.id), NOTE);
     const res = await locked('.trash', () => a.forget(NOTE));
     assert.deepEqual([res.stuck, res.removedCopies, res.removedObjects], [1, 0, 1]);
+    await finishForgettingNow(a.dir);
+    assert.deepEqual(await fs.readdir(path.join(a.dir, '.trash')), [], 'within the hour');
     assert.equal((await a.forget(NOTE)).stuck, 0);
     assert.deepEqual(await a.held(), []);
   });
@@ -375,6 +377,59 @@ try {
     await a.remove(NOTE);
     await a.day(2);
     assert.deepEqual([await a.held(), await waiting(a)], [[], []]);
+  });
+
+  /** What was put aside when you went back to a day: the pages, by their words. */
+  const aside = async (a) => {
+    const trash = path.join(a.dir, '.trash'), out = [];
+    for (const e of await fs.readdir(trash, { recursive: true, withFileTypes: true })) if (e.isFile() && e.parentPath.includes('pre-history-restore-')) out.push(await fs.readFile(path.join(e.parentPath, e.name), 'utf8'));
+    return out.sort();
+  };
+  const wentBack = async (name) => {
+    const a = await archive(name);
+    await a.write(NOTE, 'Words to forget.\n');
+    await a.write(OTHER, 'Other words.\n');
+    const first = await a.day(1);
+    await a.write(NOTE, 'More words to forget.\n');
+    await a.write(OTHER, 'More of the other words.\n');
+    await restoreArchiveToDaySafe(a.dir, first.id);
+    assert.deepEqual(await aside(a), ['More of the other words.\n', 'More words to forget.\n']);
+    return a;
+  };
+  await check('what was put aside when you went back to a day goes too, and only of this page', async () => {
+    const a = await wentBack('aside');
+    const res = await a.forget(NOTE);
+    assert.deepEqual([res.removedCopies, res.stuck], [1, 0]);
+    assert.deepEqual(await aside(a), ['More of the other words.\n']);
+    assert.equal((await a.forget(OTHER)).removedCopies, 1);
+    assert.ok(!(await fs.readdir(path.join(a.dir, '.trash'))).some((n) => n.startsWith('pre-history-restore-')), 'an empty folder goes too');
+    // It is written anew, and put aside again: that is of later than the forgetting.
+    await a.write(NOTE, 'New words.\n');
+    const now = await captureArchiveSnapshot(a.dir, { name: 'Now' });
+    await a.write(NOTE, 'Newer words.\n');
+    await restoreArchiveToDaySafe(a.dir, now.id);
+    await finishForgettingNow(a.dir);
+    assert.deepEqual(await aside(a), ['Newer words.\n']);
+  });
+  await check('one that is locked, or was forgotten by an earlier version of the app, goes within the hour', async () => {
+    const a = await wentBack('aside-locked');
+    const dir = (await fs.readdir(path.join(a.dir, '.trash'))).find((n) => n.startsWith('pre-history-restore-'));
+    const res = await locked(path.join('.trash', dir), () => a.forget(NOTE));
+    assert.deepEqual([res.removedCopies, res.stuck], [0, 1]);
+    assert.equal((await aside(a)).length, 2);
+    await finishForgettingNow(a.dir);
+    assert.deepEqual(await aside(a), ['More of the other words.\n']);
+  });
+  await check('what a going back that was cut off may still need stays until it has ended', async () => {
+    const a = await wentBack('aside-needed');
+    const trash = path.join(a.dir, '.trash'), dir = (await fs.readdir(trash)).find((n) => n.startsWith('pre-history-restore-'));
+    const journal = path.join(trash, '.history-restore-in-progress-0123456789ab.json');
+    await fs.writeFile(journal, JSON.stringify({ phase: 'swapping', preservedRel: `.trash/${dir}` }));
+    const res = await a.forget(NOTE);
+    assert.deepEqual([res.removedCopies, res.stuck, (await aside(a)).length], [0, 1, 2]);
+    await fs.rm(journal);
+    await finishForgettingNow(a.dir);
+    assert.deepEqual(await aside(a), ['More of the other words.\n']);
   });
 
   await check('words that were to go and are written again since stay', async () => {
