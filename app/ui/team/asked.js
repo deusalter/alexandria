@@ -71,7 +71,7 @@ export function makeAsked(room) {
   /** To a place it saw, whose words are marked there. What it saw comes along, so that the other place is one press away. */
   function there(r, s) {
     if (!s.n) return room.go('#human-memory/n/' + s.path.split('/').map(encodeURIComponent).join('/')); const at = spot(s); if (at === null) return; const is = room.view().state.sliceDoc(at, at + s.words.length) === s.words; mine.add(r.id); top = r.id; const it = out.get(r.id); if (it) it.show = true;
-    lay((l) => [...l.filter((x) => x.place !== r.id && !x.seen), { place: r.id, from: at, to: at }, ...(!is ? [] : [{ seen: r.id, by: r.agent, from: at, to: at + s.words.length }])]); room.to(at); whole = r.id; soon();
+    lay((l) => [...l.filter((x) => x.place !== r.id && !x.seen), { place: r.id, from: at, to: at }, ...(!is ? [] : [{ seen: r.id, by: r.agent, from: at, to: at + s.words.length }])]); room.to(at); whole = r.id; soon(); room.view().requestMeasure({ read() {}, write: soon });       // and once more when the page stands there
   }
   function go(r, c) { const at = marks().find((x) => x.id === r.id + '/' + c.id), s = sectionOf(room.view().state, 'chapter', c.n); if (at) room.to(at.from); else if (s) { const i = near(room.view().state.doc.sliceString(s.body, s.end), c, c.state === 'made' ? c.instead : c.words); room.to(i < 0 ? s.name : s.body + i); } }
   function make(r) {
@@ -89,10 +89,10 @@ export function makeAsked(room) {
   const under = (id) => { const { left } = room.sides().P.items, from = (id === 'asking' ? asking : out.get(id))?.item?.from; return [...[...out.values()].filter((it) => it.under === id).map((it) => it.el), ...left.filter((i) => i._shown && !i.rise && Math.abs(i.from - from) < NEAR).map((i) => i.el)]; };
   /** What came back is as long as there is room for it and for what stands under it; the rest of it scrolls, and what you can do with all of it stays in sight below. */
   function fit(it) {
-    if (!it.body.offsetHeight) { it.fits = ''; return; }       // not on the page yet: it is measured when it is
-    const room_ = Math.round(room.view().scrollDOM.getBoundingClientRect().height - 64 - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) return shows(it); it.fits = key; const { body, foot } = it, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > .thr-further'));
+    if (!it.body.offsetHeight) { it.fits = ''; return false; }       // not on the page yet: it is measured when it is
+    const room_ = Math.round(room.view().scrollDOM.getBoundingClientRect().height - 64 - under(it.id).reduce((n, e) => n + 14 + e.getBoundingClientRect().height, 0)), key = room_ + it.key; if (it.fits === key) { shows(it); return false; } it.fits = key; const { body, foot } = it, tall = it.el.offsetHeight, down = body.scrollTop, acts = foot.firstChild; body.classList.remove('more', 'down'); if (acts) move(body, acts, body.querySelector(':scope > .thr-further'));
     let high = Math.max(160, room_ / (room.scale?.() || 1) - body.offsetTop), last = body.querySelector(':scope > .thr-acts'); if (body.offsetHeight > high) { if (last) { move(foot, last); high -= foot.offsetHeight; } body.style.setProperty('--high', high + 'px'); body.classList.add('more'); body.scrollTop = down; body.classList.toggle('down', down > 2); }
-    shows(it);
+    shows(it); return it.el.offsetHeight !== tall;
   }
   /** The place you followed stays before you in the list. */
   function shows(it) { const l = it.show && it.body.querySelector('.thr-found.here'); if (!l) return; it.show = false; it.body.scrollTop += l.getBoundingClientRect().top - it.body.getBoundingClientRect().top - 30; }
@@ -106,7 +106,7 @@ export function makeAsked(room) {
         it.thread.draw(r.thread, { name: called(r), wide: w, working: r.state === 'running', eye: eyeOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, state: c.state, further: !!c.beyond, here: c.id === at, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) }); changed = true; }
       const stand = from ?? standsAt(r); if (it.item.from !== stand) { it.item.from = stand; changed = true; }
     }
-    if (!room.narrow()) for (const it of out.values()) if (!it.under) fit(it);
+    if (!room.narrow()) for (const it of out.values()) if (!it.under && fit(it)) changed = true;
     room.worked(list.filter((r) => shown(r) && unseen(r)).length); if (changed) sides.soon(); clearTimeout(timer); if (marks().length) timer = setTimeout(been, LOOKED);
   }
   const soon = () => { if (!due) { due = true; requestAnimationFrame(draw); } };
