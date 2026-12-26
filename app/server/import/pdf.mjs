@@ -1708,10 +1708,51 @@ function looksLikeNonFootnoteContent(fullText, restText) {
   return false;
 }
 
+const RAISED = /^\d{1,3}$/;
+/** The raised numbers within a line, which may call for notes. */
+const callsIn = (line) => line.supers.filter((s) => !s.atStart && RAISED.test(s.mark)).map((s) => s.mark);
+
+/**
+ * The notes of a document that are set as large as its text: line -> how it begins. A paper has a note for nearly every raised
+ * number and begins no other line with one. A Bible or a psalter has hundreds of them and here and there a line at the foot of
+ * a page that looks like a note: there, and wherever it is not clear, everything stays in the text.
+ */
+function largeNotes(pages, bodyFontSize) {
+  const found = new Map(); let owed = new Set(), calls = 0, begun = 0;
+  for (const pg of pages) {
+    const here = notesAsLarge(pg, bodyFontSize, owed), said = pg.lines.flatMap(callsIn), noted = [...here.values()].map((n) => n.mark);
+    for (const [line, how] of here) found.set(line, how);
+    calls += said.length;
+    begun += pg.lines.filter((l) => l.height > bodyFontSize * 0.92 && l.supers[0]?.atStart && RAISED.test(l.supers[0].mark)).length;
+    owed = new Set(said.filter((mark) => !noted.includes(mark)));
+  }
+  return found.size >= Math.max(calls, begun) * 0.8 ? found : new Map();
+}
+
+/**
+ * Notes set as large as the text, at the foot of a column: line -> how it begins. Only the raised number tells them from the
+ * text, so all has to agree: they stand apart from what is above them, follow one another without a gap in their numbers down
+ * to the foot, and each is called. Otherwise everything stays in the text, where it can be read.
+ */
+function notesAsLarge(pg, bodyFontSize, owed) {
+  const found = new Map(), calls = new Set([...owed, ...pg.lines.flatMap(callsIn)].map(Number));
+  for (const col of new Set(pg.lines.map((l) => l.col))) {
+    const lines = pg.lines.filter((l) => l.col === col);
+    const starts = lines.filter((l) => l.supers[0]?.atStart && /^\d{1,3}$/.test(l.supers[0].mark) && l.text.slice(l.supers[0].end).trim().length > 1);
+    const first = starts[0], i = lines.indexOf(first), marks = starts.map((l) => Number(l.supers[0].mark));
+    if (!first || first.y <= pg.height * 0.45 || marks.some((n, k) => !calls.has(n) || (k && n !== marks[k - 1] + 1)) ) continue;
+    if (lines.slice(i).some((l) => l.height > bodyFontSize * 1.05 || l.height <= bodyFontSize * 0.92)) continue;
+    const steps = lines.slice(1, i).map((l, k) => l.y - lines[k].y).filter((d) => d > 0).sort((a, b) => a - b), usual = steps[steps.length >> 1] || bodyFontSize * 1.25;
+    if (i > 0 && first.y - lines[i - 1].y < usual * 1.25) continue;
+    for (const l of starts) { const [sup] = l.supers, rest = l.text.slice(sup.end).trim(); found.set(l, { mark: sup.mark, bodyStartOffset: l.text.indexOf(rest, sup.end), hasLeadingSuper: true }); }
+  }
+  return found;
+}
+
 // Extract bottom-of-page smaller-font footnotes from each page.
 // Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
 // or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
-function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null) {
+function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn = null, asLarge = new Map()) { // asLarge: from largeNotes
   const lowerY = pg.height * 0.72;
   const maxFnSize = bodyFontSize * 0.88;
   const maxSupFnSize = bodyFontSize * 0.92;
@@ -1757,6 +1798,9 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     // LibreOffice writes them. A long note begins well above the foot of the page.
     const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
     if (close && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) && smallToTheFoot(pg.lines.indexOf(line)) && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+
+    // Case 0b: notes as large as the text, as pandoc and some Word files have them.
+    if (asLarge.has(line)) return asLarge.get(line);
 
     if (line.y < lowerY) return null;
 
@@ -2526,6 +2570,26 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     line.x1 - line.x0 < margin.width * 0.75 && !/[.!?,;:]["'”’)\]»]*$/.test(line.text) && /^["'“‘«(\[]*[\p{Lu}\p{Lo}]/u.test(next.text) &&
     (next.y - line.y > normalLeading * 1.2 || next.x0 - margin.left >= bodyFontSize * 0.7);
 
+  // Works cited, an index, the parts of a play: each entry begins at the edge, and what has no room in its line goes on
+  // further in. There the lines that stand in go on, and those at the edge begin, the other way about than in prose.
+  const hangs = new Map(); // line -> whether an entry begins with it
+  for (let from = 0, to; from < allLines.length; from = to) {
+    const first = allLines[from];
+    to = from + 1;
+    if (first.headingLevel > 0) continue;
+    while (to < allLines.length && !(allLines[to].headingLevel > 0) && allLines[to].page === first.page && allLines[to].col === first.col
+      && Math.abs(allLines[to].height - first.height) <= bodyFontSize * 0.14 && allLines[to].y - allLines[to - 1].y < normalLeading * 2.6) to++;
+    const run = allLines.slice(from, to), edge = Math.min(...run.map((l) => l.x0)), step = bodyFontSize * 0.7;
+    const inner = run.map((l) => l.x0 - edge).filter((x) => x > 1.5), further = inner.length ? Math.min(...inner) : 0;
+    if (run.length < 3 || further < step || inner.some((x) => x - further > 1.5) || run.length - inner.length < 2 || run.some((l) => l.verse)) continue;
+    const end = Math.max(...run.map((l) => l.x1)), full = (i) => run[i - 1].x0 + roomNeeded(run[i - 1], run[i], 1) > end - bodyFontSize * 0.2;
+    const at = run.map((l, i) => i).slice(1), goOn = at.filter((i) => run[i].x0 - edge > 1.5), begin = at.filter((i) => run[i].x0 - edge <= 1.5);
+    if (goOn.filter(full).length < goOn.length * 0.85 || begin.filter((i) => !full(i)).length < begin.length * 0.5) continue;
+    const entries = run.filter((l) => l.x0 - edge <= 1.5);
+    if (entries.filter((l) => /^[\p{Lu}\p{N}\p{Pd}["'“‘«(*_]/u.test(l.text)).length < entries.length * 0.6) continue; // "de Vries" begins small
+    for (const l of run) hangs.set(l, l.x0 - edge <= 1.5);
+  }
+
   for (let i = 0; i < allLines.length; i++) {
     const line = allLines[i];
     const margin = colMargins.get(`${line.page}:${line.col}`) || {
@@ -2581,6 +2645,8 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
 
     if (line.standsAlone || prev.standsAlone) {
       startNewParagraph = !(line.standsAlone && prev.boldHeading === 'runs on');
+    } else if (samePageAndCol && hangs.has(line) && hangs.has(prev)) {
+      startNewParagraph = hangs.get(line);
     } else if (isBullet || isCaption) {
       startNewParagraph = true;
     } else if (samePageAndCol) {
@@ -3276,11 +3342,17 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     } else {
       const documentHyphenWords = collectDocumentHyphenWords(pages);
       const footnotesByPage = new Map();
-      let prevPageLastFn = null;
+      let prevPageLastFn = null, owed = new Set(), before = null;
+      const asLarge = largeNotes(pages, bodyFontSize);
       for (const pg of pages) {
-        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn);
+        const called = pg.lines.flatMap((l) => l.supers.filter((s) => !s.atStart).map((s) => s.mark));
+        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPageLastFn, asLarge);
+        const late = pg.footnotes.filter((f) => owed.has(f.mark) && !called.includes(f.mark)), here = pg.footnotes.filter((f) => !late.includes(f)); // these belong to the page before
+        if (late.length) footnotesByPage.set(before, [...(footnotesByPage.get(before) || []), ...late]);
+        owed = new Set(called.filter((mark) => !here.some((f) => f.mark === mark)));
+        before = pg.page;
         if (pg.footnotes.length) {
-          footnotesByPage.set(pg.page, pg.footnotes);
+          if (here.length) footnotesByPage.set(pg.page, here);
           prevPageLastFn = pg.footnotes[pg.footnotes.length - 1];
         } else {
           prevPageLastFn = null;
