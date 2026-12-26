@@ -351,6 +351,17 @@ export function askOnRedraw(stays) {
 const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
+// A note you ask about takes another name: the question is about it as it was, and is asked by that name.
+on('notes:renamed', ({ by }) => {
+  const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
+  for (const o of new Set([...coming, ...(open ? [open] : [])])) {
+    const { about } = o, ref = now(about.ref);
+    for (const t of o.turns) if (t.shut) t.shut = now(t.shut);
+    if (ref === about.ref) continue;
+    Object.assign(about, { ref, title: shutName(ref) });
+    if (o === open) draw(o);
+  }
+});
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
 function begin(about, { id = null, turns = [], crux = null } = {}) {

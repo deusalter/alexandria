@@ -916,6 +916,15 @@ try {
     must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
     const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
     must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // It takes another name while you ask: the question goes on about it.
+    await page.locator('textarea.ns-title').fill('Waiting');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/Waiting.md') && document.querySelector('.dlg .dl-title')?.textContent === 'Waiting');
+    next = { text: 'It is still about waiting.' };
+    await page.locator('.dl-line').fill('And now?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('still about waiting')));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Waiting.md', JSON.stringify(asked.at(-1).anchor));
     // The note you go to next is what a question is about there, not the one you came from.
     await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
     await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
