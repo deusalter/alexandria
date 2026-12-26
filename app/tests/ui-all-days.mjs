@@ -117,6 +117,8 @@ try {
     await page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
     await button('Bring this day back').press('Enter'); await said(' is back.'); await ready();
     // The one before is still to be tidied: that brings nothing back to what it was.
+    await answer('**/api/history/days/*/restore', 500, { error: 'It could not be tidied.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: { ...lastReport(), snapshotId: 'another' } });
+    await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.'); await ready();
     await answer('**/api/history/days/*/restore', 409, { error: 'An earlier restore has not finished.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
     await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.'); await ready(); must(!(await button('Put everything back').count()), 'nothing is put back by this');
     await answer('**/api/history/recover', 200, { interrupted: false, recovered: false, endedIn: 'new', lastReport: lastReport() }); // another window was first
@@ -170,6 +172,15 @@ try {
     await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); await api('POST', '/api/notes/trash', { path: 'Bar/Two.md' }); location.hash = '#human-memory/trash'; });
     await page.locator('.tr-row').getByRole('link', { name: 'Earlier days' }).press('Enter');
     await page.waitForFunction(() => /First\./.test(document.querySelector('.tw-text')?.textContent));
+  });
+  await runner.check('a question, a source and a chapter are called what you call them, in the place where you have them', async () => {
+    const at = (rel, words) => { const f = path.join(srv.archiveDir, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, words); };
+    const all = (q, s, c) => { at('scholar/projects/proj-light/notes/rn-2612240358260732.md', `---\nid: rn-2612240358260732\nkind: question\ntitle: ${q}\n---\n`); at('scholar/sources/marsh-1901.json', JSON.stringify({ id: 'marsh-1901', title: s, author: [{ family: 'Marsh' }] })); at('manuscripts/ms-salt/01-the-keeper-s-lamp.md', c); at('memory/agents/claude/m-1.jsonl', c); };
+    at('scholar/projects/proj-light/project.json', JSON.stringify({ id: 'proj-light', title: 'The light' })); at('manuscripts/ms-salt/manuscript.json', JSON.stringify({ id: 'ms-salt', title: 'Salt', kind: 'novel', chapters: [{ id: 'ms-salt/01', n: 1, title: 'The keeper’s lamp', file: '01-the-keeper-s-lamp.md' }] }));
+    all('Who lit it?', 'Lights', 'One.'); const { id } = await captureArchiveSnapshot(srv.archiveDir, { checkpoint: true, name: 'Before' }); all('Who lit it in winter?', 'Lights of the Coast', 'One, two.');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant&r=2#days?v=${encodeURIComponent(id)}`); await page.waitForSelector('.ad-text:not(.old) .ad-row');
+    const got = await page.locator('.ad-text section').evaluateAll(x => x.map(s => [s.querySelector('h2').textContent, ...[...s.querySelectorAll('.ad-row')].map(r => r.querySelector('b').textContent + ' / ' + r.querySelector('span').textContent)].join(': ')));
+    must(got.join(' | ') === 'Studio: The keeper’s lamp / Salt | Questions: Who lit it in winter? / The light | Sources: Lights of the Coast / Marsh', got.join(' | '));
   });
   await runner.check('no errors on the page', async () => must(!errors.length, errors.join('; ')));
 } catch (e) {

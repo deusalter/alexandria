@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -29,10 +29,19 @@ try {
   };
   const card = page.locator('.gc');
 
-  await runner.check('with nothing in the archive: its name, and a way to add a book', async () => {
+  await runner.check('with nothing in the archive: each drawing waits without a book, and there is a way to add one', async () => {
     await at('graph');
     must((await page.textContent('#main h1')) === 'Graph', 'wrong words');
-    must((await page.locator('.gfoot, .gc').count()) === 0, 'there is a line for a graph that is not there');
+    for (const name of [null, 'Uranographia', 'Pixelfield', 'Murmuration', 'Planet', 'Cloisonné']) {
+      if (name) {
+        await page.click('.gfoot-which');
+        await page.locator('.mind-menu').getByText(name, { exact: true }).click();
+        await page.waitForFunction(x => document.querySelector('.gfoot-which .gn')?.textContent === x, name);
+      }
+      await ready();
+      must(!(await page.evaluate(() => document.querySelector('#graph-host iframe:not([hidden])').contentDocument.querySelector('#fail')?.offsetHeight > 0)), `${name} cannot be drawn`);
+    }
+    must((await page.locator('.gfoot-find, .gc:not([hidden])').count()) === 0 && !(await page.getByText('Pictures').count()), 'there is something to find in nothing');
     await page.click('#main a');
     await page.waitForFunction(() => location.hash.startsWith('#library'));
   });
@@ -125,6 +134,9 @@ try {
     await card.locator('.gc-ties button').first().click();
     await page.waitForFunction(title => document.querySelector('.gc h2')?.textContent !== title, book.title);
     must((await card.locator('.gc-head .gc-kind').textContent()).startsWith(book.title), 'the chapter does not say its book');
+    const ground = () => card.locator('.gc-head .main').evaluate(e => getComputedStyle(e).backgroundColor), rest = await (await page.mouse.move(2, 2), ground());
+    await card.locator('.gc-head .main').hover();
+    await waitForCondition(async () => (await ground()) !== rest, 'Open does not answer the pointer');
     await card.locator('text=Open').click();
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
     await page.goBack();
