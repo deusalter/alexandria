@@ -20,6 +20,7 @@ import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
+import { capitals } from '../script.js';
 
 export const HOME = '#human-memory';
 export { enc };
@@ -761,7 +762,7 @@ export async function contents(P) {
           if (row) opened.set(P.folder, spot(e.currentTarget, row));
         },
       },
-      h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
+      h('h1', { class: 'ns-title', ...capitals(P.folder.split('/').pop()) }, P.folder.split('/').pop()),
       shown?.el,
       some,
       late,
@@ -810,7 +811,7 @@ export async function trash(P) {
           h(
             'span',
             null,
-            h('b', null, t.title || t.name),
+            h('b', capitals(t.title || t.name), t.title || t.name),
             words ? h('span', { class: 'fp-opening' }, words) : null,
             t.from || days ? h('span', { class: 'fp-in' }, t.from ? h('span', null, t.from.split('/').join(' › ')) : null, days || null) : null,
           ),
