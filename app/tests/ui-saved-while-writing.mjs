@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UI test: who writes on without a pause is saved all the same: a note, a new note, today, an older day and a template.
-// When the file changes elsewhere meanwhile, the page stays under your hands until you pause.
+// When the file changes elsewhere meanwhile, the page stays under your hands and is yours from then on, beside the other.
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
@@ -20,9 +20,13 @@ try {
   put('memory/yours/h-2025-03-05.md', '---\nid: h-2025-03-05\ndate: 2025-03-05\n---\n\nThe ferry was late.\n');
   put('templates/note/Walk.md', 'Seen today.\n');
   put('memory/notes/Quay.md', 'The quay was empty.\n');
+  put('memory/notes/Cove.md', 'The seals were there.\n');
   put('memory/notes/Slow.md', 'The tide was out.\n');
   put('memory/yours/h-2025-03-06.md', '---\nid: h-2025-03-06\ndate: 2025-03-06\n---\n\nNo wind.\n');
+  put('memory/yours/h-2025-03-07.md', '---\nid: h-2025-03-07\ndate: 2025-03-07\n---\n\nFog all day.\n');
+  put('memory/notes/Reed.md', 'The reeds were high.\n');
   put('templates/note/Shore.md', 'Shells.\n');
+  put('templates/note/Dune.md', 'Sand.\n');
   must((await fetch(`${srv.baseUrl}/api/notes/tree`, { headers: srv.headers })).ok, 'the folders cannot be read');
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -85,9 +89,9 @@ try {
     writesOn('an older day', '', page => end(page, '.db-day[data-id="h-2025-03-05"] .sheet p')),
   ]);
 
-  /** Another program writes the file two seconds after you began. You write on for eight, and then pause. */
-  const meets = (what, place, box, file, theirs, versions) =>
-    runner.check(`${what} that changes elsewhere stays under your hands while you write on, and your words come whole beside it`, async () => {
+  /** Another program writes the file two seconds after you began. You write on for eight, pause, and go on. */
+  const meets = (what, place, box, file, theirs, versions, then = () => {}) =>
+    runner.check(`${what} that changes elsewhere stays under your hands, and all you write is beside it`, async () => {
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
       page.on('pageerror', e => errors.push(e.message));
@@ -95,41 +99,55 @@ try {
       page.on('response', r => r.request().method() === 'PUT' && [404, 409].includes(r.status()) && refused++);
       await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`);
       await end(page, box);
-      const address = page.url(),
+      await page.evaluate(() => (document.activeElement.same = true));
+      const same = () => page.evaluate(() => !!document.activeElement.same),
         from = Date.now();
       let wrote = '',
-        last = from,
-        gap = 0;
+        last = from;
       for (let k = 0; k < 40 || Date.now() - from < 8000; k++) {
         if (theirs && k >= 14) put(file, theirs), (theirs = '');
         const letter = 'lantern '[k % 8];
         await page.keyboard.press(letter.replace(' ', 'Space'));
         wrote += letter;
         await page.waitForTimeout(Math.max(0, last + 150 - Date.now()));
-        gap = Math.max(gap, Date.now() - last);
         last = Date.now();
-        if (gap < 600) must(page.url() === address && (await page.evaluate(() => !!document.activeElement.closest('.sheet'))), `after ${last - from} ms the page went away, ${wrote.length} letters in`);
+        must(await same(), `after ${last - from} ms the page went away, ${wrote.length} letters in`);
       }
-      must(gap >= 600 || refused, 'no save met the other text while you wrote');
+      await page.waitForTimeout(1500);
+      must(refused, 'no save met the other text');
+      must(await same(), 'the page went away when you paused');
+      await page.keyboard.type(' and on');
       const all = wrote.trim();
       let now = [];
       for (let i = 0; i < 100; i++) {
         now = await versions();
-        if (now.some(x => x.includes(all))) break;
+        if (now.some(x => x.includes(all) && / and on\s*$/.test(x))) break;
         await page.waitForTimeout(100);
       }
       await page.waitForTimeout(1000); // nothing more comes after it
       now = await versions();
-      must(now.length === 2 && now.filter(x => x.includes('From elsewhere.')).length === 1 && now.filter(x => x.includes(all)).length === 1, `${all} in ${JSON.stringify(now)}`);
+      must(now.length === 2 && now.filter(x => x.includes('From elsewhere.')).length === 1 && now.filter(x => x.includes(all) && / and on\s*$/.test(x)).length === 1, `${all} in ${JSON.stringify(now)}`);
+      must(refused === 1, `${refused} saves were refused`);
+      await then(page);
       await page.close();
     });
   const files = (folder, name) => () =>
     fs.readdirSync(path.join(srv.archiveDir, folder)).filter(f => f.startsWith(name)).map(f => fs.readFileSync(path.join(srv.archiveDir, folder, f), 'utf8'));
+  const says = (page, ...words) => page.waitForFunction(all => all.every(w => decodeURIComponent(location.hash).includes(w) || document.getElementById('main').innerText.includes(w)), words);
   await Promise.all([
-    meets('a note', '/n/Quay.md', '.ns-body .sheet p', 'memory/notes/Quay.md', 'From elsewhere.\n', files('memory/notes', 'Quay')),
-    meets('a template', '/templates/note/Shore.md', '.sheet p', 'templates/note/Shore.md', 'From elsewhere.\n', files('templates/note', 'Shore')),
+    meets('a note', '/n/Quay.md', '.ns-body .sheet p', 'memory/notes/Quay.md', 'From elsewhere.\n', files('memory/notes', 'Quay'), async page => {
+      await says(page, 'n/Quay (yours, ');
+      must((await page.inputValue('.ns-title')).startsWith('Quay (yours, '), 'the page has the name of the other one');
+    }),
+    meets('a template', '/templates/note/Shore.md', '.sheet p', 'templates/note/Shore.md', 'From elsewhere.\n', files('templates/note', 'Shore'), async page => {
+      await says(page, 'note/Shore (yours).md');
+      must((await page.inputValue('.ns-title')) === 'Shore (yours)', 'the page has the name of the other one');
+    }),
     meets('an older day', '', '.db-day[data-id="h-2025-03-06"] .sheet p', 'memory/yours/h-2025-03-06.md', '---\nid: h-2025-03-06\ndate: 2025-03-06\n---\n\nFrom elsewhere.\n', async () =>
-      files('memory/yours', '')().filter(x => /^date: "?2025-03-06/m.test(x))),
+      files('memory/yours', '')().filter(x => /^date: "?2025-03-06/m.test(x)), async page => {
+      await page.keyboard.press('Escape');
+      await says(page, 'From elsewhere.', 'and on'); // once you leave the box, the day has both
+    }),
     runner.check('while a save takes long, not every letter asks for another', async () => {
       const page = await ctx.newPage();
       page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
@@ -222,14 +240,13 @@ try {
       await page.waitForTimeout(700); // a second answer would be here by now
       await page.keyboard.press('Control+End');
       await page.keyboard.type(' lantern words');
-      const field = await page.evaluate(() => [document.activeElement.className, document.activeElement.value, document.querySelector('.db-day[data-id="h-2025-03-07"]')?.innerText].join(' | '));
       const kept = await page.evaluate(async () => {
         dispatchEvent(new Event('alexandria:keep'));
         while (document.documentElement.dataset.keeping === 'yes') await new Promise(r => setTimeout(r, 20));
         return document.documentElement.dataset.keeping || 'kept';
       });
       const now = fs.readFileSync(path.join(srv.archiveDir, 'memory/yours/h-2025-03-07.md'), 'utf8');
-      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now} The field: ${field}`);
+      must(kept === 'kept' && /Fog all day\.\s+lantern words/.test(now), `${kept}: ${now}`);
       await page.close();
     }),
     runner.check('a name you chose to write over is still chosen when the note changes elsewhere just then', async () => {
