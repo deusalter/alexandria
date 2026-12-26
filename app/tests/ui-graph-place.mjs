@@ -324,16 +324,15 @@ try {
     for (const size of [{ width: 1920, height: 1080 }, was]) {
       await page.setViewportSize(size);
       await page.waitForFunction(w => innerWidth === w, size.width);
-      await page.waitForTimeout(400); // the graph is told
-      const [ends, foot] = await page.evaluate(() => {
+      const below = () => {
         const frame = document.querySelector('#graph-host iframe'),
           l = frame.contentDocument.getElementById('legend');
-        return [
-          frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom,
-          document.querySelector('.gfoot').getBoundingClientRect().top,
-        ];
+        return frame.getBoundingClientRect().top + l.getBoundingClientRect().bottom - document.querySelector('.gfoot').getBoundingClientRect().top;
+      };
+      await page.waitForTimeout(400); // the graph is told
+      await page.waitForFunction(`(${below})() <= 0`).catch(async () => {
+        throw new Error(`at ${size.width} it ends ${Math.round(await page.evaluate(below))} px below the top of the line at the foot`);
       });
-      must(ends <= foot, `at ${size.width} it ends ${Math.round(ends - foot)} px below the top of the line at the foot`);
     }
     await key('Escape');
     await opens(false);
@@ -369,6 +368,25 @@ try {
     await key('Escape');
     await opens(false);
     await page.waitForFunction(() => document.activeElement.classList.contains('gfoot-which'));
+    // Asked for in Search, it gives the keyboard to the Graph; and what agents changed lies before it, and closes first.
+    const sees = (what, it) =>
+      page.waitForFunction(it).catch(async () => {
+        throw new Error(`${what}; the keyboard is on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120))}`);
+      });
+    await page.keyboard.press('Control+k');
+    await sees('Search did not open', () => document.activeElement?.closest('#finder'));
+    await page.keyboard.type('graph’s legend');
+    await sees('Search does not offer it', () => /legend/.test(document.querySelector('#finder [role=option][aria-selected=true]')?.textContent || ''));
+    await page.keyboard.press('Enter');
+    await opens(true);
+    await key('h');
+    await sees('the changes did not open', () => !document.getElementById('hand').hidden);
+    await key('Escape');
+    await sees('the changes did not close', () => document.getElementById('hand').hidden);
+    await opens(true);
+    await key('Escape');
+    await opens(false);
+    await sees('the keyboard did not come back', () => document.activeElement.classList.contains('gfoot-which'));
     // Left open, it is closed when you come back.
     await key('l');
     await opens(true);

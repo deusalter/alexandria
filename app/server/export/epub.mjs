@@ -12,6 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -995,15 +996,16 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
       const partId = `part-${String(partCounter).padStart(2, '0')}`;
       const partHref = `${partId}.xhtml`;
+      const numbered = isPartHeading(partName, { asHeading: true }), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
       const partXhtml = wrapXhtml({
-        title: `Part ${partKey}: ${partName}`,
+        title: said,
         lang, dir,
-        bodyHtml: `<section class="part-page" epub:type="part" role="doc-part">\n  <p class="part-num">Part ${escapeXml(partKey)}</p>\n  <h1${line(partName)}>${escapeXml(partName)}</h1>\n</section>`,
+        bodyHtml: `<section class="part-page" epub:type="part" role="doc-part">\n${numbered ? '' : `  <p class="part-num">Part ${escapeXml(partKey)}</p>\n`}  <h1${line(partName)}>${escapeXml(partName)}</h1>\n</section>`,
       });
       manifest.push({ id: partId, href: partHref, mediaType: 'application/xhtml+xml' });
       spine.push({ idref: partId });
       oebpsFiles.push({ relPath: partHref, data: partXhtml });
-      currentPartToc = { type: 'part', of: partName, title: `Part ${partKey}: ${partName}`, href: partHref, children: [] };
+      currentPartToc = { type: 'part', of: partName, title: said, href: partHref, children: [] };
       tocEntries.push(currentPartToc);
     }
 
