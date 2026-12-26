@@ -177,6 +177,11 @@ html[data-theme=habitus] .place-title .ep {
 /* ==========================================================================
    LIBRARY — THE CABINET
    ========================================================================== */
+/* The ground beside the trash: rock on a sheet, and what lies in it over that. What you point at in the list is red. */
+.hb-ground { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; } .hb-ground > * { position: absolute; left: 0; top: 0; }
+/* what is drawn once and used again knows nothing of the drawing it stands in: its parts are told by themselves */
+.hb-k { fill: currentColor; } .hb-p { fill: var(--leaf); } .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); } .hb-s { fill: none; stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); stroke-linecap: round; }
+.hb-ground .hb-sp { width: auto; height: auto; } .hb-ground use.is-at { color: var(--accent); }
 html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
 html[data-theme=habitus] .hb-title { display: block; padding: 0 calc(8 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.18; text-wrap: balance; }
 html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }

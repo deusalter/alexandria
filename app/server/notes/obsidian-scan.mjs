@@ -11,6 +11,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { placeAmongNotes } from './safe-names.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -29,9 +30,6 @@ export const MAX_TEXT_IMPORT_BYTES = 128 * 1024 * 1024;
 export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
 
 const BLOCKED_EXTS = new Set([
   '.exe', '.dll', '.so', '.dylib', '.app', '.msi', '.dmg',
@@ -373,10 +371,6 @@ function classifySkippedEntry(name, isDir, isSymlink) {
     if (lower.startsWith('.~lock.')) return 'Editor lock file';
     if (lower === '.ds_store' || lower === '.stfolder') return 'System or sync metadata';
     return isDir ? 'Hidden folder' : 'Hidden file';
-  }
-
-  if (ILLEGAL_OS_SEGMENT_RE.test(name) || WINDOWS_RESERVED_RE.test(name)) {
-    return 'Unsupported file or folder name';
   }
 
   if (isDir) {
@@ -1062,7 +1056,7 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
         if (targetAction === 'notes') {
-          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
           if (blockingAncestor) {
             return {
               status: 'conflict',
@@ -1091,11 +1085,11 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
 
   // Never imported before (or action changed): check pre-existing file for a target that keeps the file's name
   if (targetAction === 'notes' || targetAction === 'templates') {
-    const destRel = targetAction === 'notes' ? `memory/notes/${file.relPath}` : templateDest;
+    const destRel = targetAction === 'notes' ? `memory/notes/${file.at}` : templateDest;
     const destAbs = safeResolve(archiveDir, ...destRel.split('/'));
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
-      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
       if (blockingAncestor) {
         return { status: 'conflict', prev: null, conflictReason: 'destination-parent-is-file', blockingAncestor };
       }
@@ -1196,6 +1190,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const { files, folders: walkedFolders, skipped } = await walkVaultReadOnly(resolvedVault);
   await nameDays(resolvedVault, files);
   const notUnderstood = [];
+  placeAmongNotes(files, vaultManifest);
 
   // Read & inspect every discovered file read-only with bounded concurrency.
   // Large files and binary attachments are hashed as streams so files over 2 GiB

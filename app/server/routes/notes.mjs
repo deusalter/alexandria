@@ -23,6 +23,7 @@ import {
   listTasks,
   searchNotes,
 } from '../notes/store.mjs';
+import { safePath } from '../notes/safe-names.mjs';
 import {
   getNotesPrivacy,
   setFolderAgentAccess,
@@ -78,6 +79,9 @@ async function notHere(archiveDir, relPath, err, res, sendJson) {
   sendJson(res, 404, { error: err.message, now });
 }
 
+/** A card of a canvas names a note as it is called in the vault it came from: What is time?.md is What is time.md here. */
+const asKept = (relPath) => (/^[A-Za-z]:[\\/]/.test(relPath) ? relPath : safePath(relPath.replace(/\\/g, '/')));
+
 export const routes = [
   // One-level folder tree + trail + counts
   {
@@ -122,7 +126,7 @@ export const routes = [
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
       try {
-        sendJson(res, 200, { note: await getNote(archiveDir, relPath) });
+        sendJson(res, 200, { note: await getNote(archiveDir, asKept(relPath)) });
       } catch (err) {
         await notHere(archiveDir, relPath, err, res, sendJson);
       }
@@ -397,7 +401,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, query, httpError }) {
       const relPath = query.get('path');
       if (!relPath) throw httpError(400, 'Query parameter "path" is required.');
-      const file = await readAttachment(archiveDir, relPath);
+      const file = await readAttachment(archiveDir, asKept(relPath));
       const headers = {
         'Content-Type': file.mimeType,
         'Content-Length': String(file.data.length),

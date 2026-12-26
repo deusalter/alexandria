@@ -38,6 +38,7 @@ import {
   markInAppPath,
   getCachedLookup,
   resolveLinkTarget,
+  asKey,
   queryBacklinks,
   queryOutgoingLinks,
   queryUnresolvedLinks,
@@ -1475,15 +1476,15 @@ function buildPostMoveLookup(preLookup, movedMap) {
     const nextInfo = { ...info, path: p, folder, name, ext };
 
     byPath.set(p, nextInfo);
-    byPathLower.set(p.toLowerCase(), p);
+    byPathLower.set(asKey(p), p);
     if (nextInfo.kind === 'markdown') {
       const noExt = ext ? p.slice(0, -ext.length) : p;
-      if (ext === '.md' || !byPathNoExtLower.has(noExt.toLowerCase())) byPathNoExtLower.set(noExt.toLowerCase(), p);
-      const sl = stem.toLowerCase();
+      if (ext === '.md' || !byPathNoExtLower.has(asKey(noExt))) byPathNoExtLower.set(asKey(noExt), p);
+      const sl = asKey(stem);
       if (!byStemLower.has(sl)) byStemLower.set(sl, []);
       byStemLower.get(sl).push(p);
     }
-    const nl = name.toLowerCase();
+    const nl = asKey(name);
     if (!byNameLower.has(nl)) byNameLower.set(nl, []);
     byNameLower.get(nl).push(p);
   }
