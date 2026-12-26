@@ -117,6 +117,7 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col) return;
+      const list = ctx.surface === 'reader' && el.closest('.reading-host')?.querySelector('.page-panel .pp-list'); if (list) import('./values.js').then((m) => m.values(list)); // the contents of the book
       const pageR = P.page.getBoundingClientRect();
       const colR = P.col.getBoundingClientRect();
       const leftR = P.left.getBoundingClientRect();
