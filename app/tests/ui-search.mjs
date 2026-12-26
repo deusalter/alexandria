@@ -318,13 +318,13 @@ try {
     ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one with its accent is offered'); ok((await page.locator('.fi-see').innerText()).normalize('NFC').split('Café Noël').length === 2, 'its name is said twice'); await page.keyboard.press('Escape');
     // Find in Notes, with the same words kept whole beside those in pieces.
     await post('/api/memory', { title: 'A shelf', body: 'كِتَاب قديم على الرف.' });
+    await post('/api/memory', { title: 'The pier', body: 'A well-known pier (and lanterns) — [seen] 2024-05.' }); await post('/api/notes/file', { path: 'Coast/The pier.md', content: 'The well-known pier (and lanterns) — [seen] 2024-05.\n' });
     await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
     await page.fill('.nc-find', 'كتاب'); await waitForCondition(async () => await page.locator('.nc-hit').count() === 1 && await page.locator('.nc-hit mark').textContent() === 'كِتَاب', 'a word is not found through its vowel signs');
     // Whatever else is typed is looked for as it is, also where something of yours has such signs.
     for (const c of '-–—.,:;!?\'"()[]{}<>|/\\^$*+=&%#@~`_') ok(within(fold(`كِتَاب a${c}b`), letters(`a${c}b`))?.[0] === 7, `“a${c}b” is not found beside vowel signs`);
     ok(within(fold('كِتَاب'), letters('ِ')), 'a vowel sign by itself is not found');
-    await post('/api/memory', { title: 'The pier', body: 'A well-known pier (and lanterns) — [seen] 2024-05.' }); await post('/api/notes/file', { path: 'Coast/The pier.md', content: 'The well-known pier (and lanterns) — [seen] 2024-05.\n' });
     for (const typed of ['well-known', '2024-05', '(and lan', ') — [seen]']) { await page.fill('.nc-find', ''); await page.fill('.nc-find', typed); await waitForCondition(async () => await page.locator('.nc-hit').count() === 2 && (await page.locator('.nc-hit mark').allTextContents()).join('|') === `${typed}|${typed}`, `“${typed}” is not found in the note and the entry`); }
     for (const typed of ['чайка', pieces('чайка')]) {
       await page.fill('.nc-find', ''); await page.waitForSelector('.nc-hit', { state: 'detached' }); await page.fill('.nc-find', typed); let got = [];
