@@ -86,7 +86,7 @@ export function makeQuoting(room) {
     create: scan,
     update(value, tr) {
       for (const e of tr.effects) if (e.is(told)) return e.value; if (!tr.docChanged) return value;
-      let fresh = false; tr.changes.iterChanges((a, b, c, d, text) => { if (!fresh && text.length > 20 && text.toString().includes('ax-quote')) fresh = true; }); if (fresh) { const was = new Map(value.map((m) => [m.raw, m])); return scan(tr.state).map((m) => ({ ...m, state: was.get(m.raw)?.state, book: was.get(m.raw)?.book })); }
+      let fresh = false; tr.changes.iterChanges((a, b, c, d, text) => { if (!fresh && text.length > 20 && text.toString().includes('ax-quote')) fresh = true; }); if (fresh) { const was = new Map(value.map((m) => [m.raw, m])); return scan(tr.state).map((m) => ({ ...m, state: was.get(m.raw)?.state, book: was.get(m.raw)?.book, now: was.get(m.raw)?.now })); }
       return value.flatMap((m) => { const from = tr.changes.mapPos(m.from, 1), to = tr.changes.mapPos(m.to, -1); return to - from !== m.raw.length ? [] : from === m.from ? [m] : [{ ...m, from, to }]; });
     },
   });
@@ -106,8 +106,8 @@ export function makeQuoting(room) {
     const by = new Map(); for (const m of list) { const s = section(state, indexAt(state, m.from)); by.set(s.n, s); }
     for (const [n, s] of by) { const text = bodyOf(state, s); if (known.get(n)?.text === text) continue; try { known.set(n, { text, results: (await room.api('POST', '/api/scholar/quotations/verify', { markdown: text, includeRecords: false })).results }); } catch { return; } if (dead || now !== turn) return; }
     if (view.state.doc !== state.doc) return ask(200); const next = [];   // told in the order they stand in the chapter
-    for (const [n, s] of by) { const mine = list.filter((m) => m.from >= s.body && m.to <= s.end), said = known.get(n).results; if (mine.length === said.length) mine.forEach((m, i) => { const r = said[i], own = () => { const w = wordsBefore(state, { ...m, book: r.expected }); return !!w?.block && fair(state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), r.expected || ''); }; next.push({ ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') && !own() ? 'changed' : 'same' }); }); }
-    next.sort((a, b) => a.from - b.from); if (next.length === list.length && next.some((m, k) => m.state !== list[k].state || m.book !== list[k].book)) { view.dispatch({ effects: told.of(next) }); look(); }
+    for (const [n, s] of by) { const mine = list.filter((m) => m.from >= s.body && m.to <= s.end), said = known.get(n).results; if (mine.length === said.length) mine.forEach((m, i) => { const r = said[i], own = () => { const w = wordsBefore(state, { ...m, book: r.expected }); return !!w?.block && fair(state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), r.expected || ''); }; next.push({ ...m, book: r.expected, now: r.foundEnd ? { text: r.textId, block: r.blockId, start: r.foundStart, end: r.foundEnd } : null, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') && !own() ? 'changed' : 'same' }); }); }
+    next.sort((a, b) => a.from - b.from); if (next.length === list.length && next.some((m, k) => m.state !== list[k].state || m.book !== list[k].book || m.now?.block !== list[k].now?.block || m.now?.start !== list[k].now?.start)) { view.dispatch({ effects: told.of(next) }); look(); }
   }
 
   // ---- the book's own words, below yours ----
@@ -123,7 +123,7 @@ export function makeQuoting(room) {
   }
   function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
   function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.from === m.from && x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const yours = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), stop = w.block && !/[.,]$/.test(yours) && STOPPED.test(view.state.sliceDoc(w.to, view.state.doc.lineAt(w.to).to)), book = fitted(yours, m.book).replace(stop ? /[.,]$/ : /$^/, ''), insert = w.block ? book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
-  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m); }
+  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, { ...m, ...m.now }); }   // where they stand now: the book may have been read in again
 
   // ---- taking one in ----
   // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.

@@ -22,7 +22,7 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { two (whether a first question can go to two at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
+/* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
    { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
@@ -34,12 +34,14 @@ export function dialogue(act) {
   const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
-    notice = h('p', { class: 'dl-notice', hidden: true });
-  /** Two of them at once: both names are pressed, and what it costs stands beside them. Choosing a third lets go of the first. */
+    notice = h('p', { class: 'dl-notice', hidden: true }),
+    get = h('p', { class: 'dl-get', hidden: true });
+  /** Several of them together: their names are pressed, and what it costs stands beside them. Each can be let go of; the last one is asked alone. */
   const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
   const pick = id => {
     if (!now.two) return { agent: id };
-    return now.two.includes(id) ? {} : { two: [now.two[1], id] };
+    const its = AGENTS.filter(x => now.two.includes(x) !== (x === id));
+    return its.length > 1 ? { two: its } : { two: null, agent: its[0] };
   };
   const sendOff = h('button', { type: 'button', class: 'mbt dl-errand', hidden: true, onclick: () => act.errand() }, 'Errand');
   const form = h('form', { class: 'dl-form' }, line, send),
@@ -60,13 +62,18 @@ export function dialogue(act) {
     beside,
     foot,
     notice,
+    get,
   );
 
   const running = () => now.turns.some(t => t.status === 'streaming');
-  const grow = () => {
+  const fit = () => {
     line.style.height = 'auto';
     line.style.height = line.scrollHeight + 'px';
     if (act.grown) act.grown();
+  };
+  const grow = () => {
+    fit();
+    if (document.fonts.status !== 'loaded') document.fonts.ready.then(fit); // in its own letters it may be longer
   };
   const submit = e => {
     if (e) e.preventDefault();
@@ -205,21 +212,24 @@ export function dialogue(act) {
                 onmousedown: e => e.preventDefault(),
                 onclick: () => {
                   if (now.slip) act.errand(false); // an errand goes with one
-                  draw({ two: now.two ? null : [now.agent, choice.find(id => id !== now.agent)] });
+                  draw({ two: now.two ? null : choice });
                   line.focus();
                 },
               },
-              choice.length > 2 ? 'Two' : 'Both',
+              'At the same time',
             ),
-            now.two ? h('span', { class: 'du-calls', role: 'status' }, '4 calls') : null,
+            now.two ? h('span', { class: 'du-calls', role: 'status' }, `${2 * now.two.length} calls`) : null,
           ].filter(Boolean)
         : []),
     );
-    form.hidden = busy;
+    const none = !!now.agents && !have.length; // nobody to ask: where to get one stands in place of an empty line
+    form.hidden = busy || (none && !line.value.trim());
+    get.hidden = !none;
+    if (none && !get.firstChild) import('../no-agent.js').then(m => { if (!get.firstChild) { get.append(m.getOne()); act.grown?.(); } });
     beside.hidden = !now.slip;
     const turned = now.slip ? beside.firstChild !== now.slip.el : !!beside.firstChild;
     if (turned) beside.replaceChildren(...(now.slip ? [now.slip.el] : []));
-    line.disabled = !!now.agents && !have.length;
+    line.disabled = none;
     send.disabled = line.disabled;
     if (writing && (busy || line.disabled)) hold();
     line.placeholder = now.turns.length ? 'Reply' : 'Ask';
@@ -256,7 +266,7 @@ export function dialogue(act) {
     get agent() {
       return now.agent;
     },
-    /** The two that were chosen, or null. */
+    /** The two or three that were chosen to answer together, or null. */
     get two() {
       return now.two || null;
     },

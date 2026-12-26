@@ -2,6 +2,7 @@
 // Verifies the bundled asset footprint: every font file is WOFF2, every font file on disk
 // is declared in fonts.css and actually used, no declared font is missing, and ui/fonts stays lean.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,19 +60,52 @@ check('bundled ui/fonts stays under 14 MB', () => {
   assert.ok(mb < 14, `ui/fonts is ${mb.toFixed(2)} MB (budget: < 14 MB)`);
 });
 
+function isFontFamilyUsed(corpus, fam) {
+  const esc = fam.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Exact quoted family ("Fam" or 'Fam'), or an unquoted CSS font-family token bounded by CSS delimiters.
+  if (new RegExp(`["']${esc}["']`).test(corpus)) return true;
+  if (new RegExp(`[:,][ \\t]*${esc}[ \\t]*(?=[,;}\\r\\n])`).test(corpus)) return true;
+  return false;
+}
+
 check('every declared font family is used and installer excludes tests, dev-archive, docs, scripts, and duplicate starter-library', () => {
+  // Prefix-similar family names must not satisfy a shorter family name.
+  assert.equal(isFontFamilyUsed('body { font-family: "Redaction 10", serif; }', 'Redaction'), false);
+  assert.equal(isFontFamilyUsed('body { font-family: "IM Fell English SC", serif; }', 'IM Fell English'), false);
+  assert.equal(isFontFamilyUsed('body { font-family: Redaction 10, serif; }', 'Redaction'), false);
+  assert.equal(isFontFamilyUsed('body { font-family: Redaction, serif; }', 'Redaction'), true);
+  assert.equal(isFontFamilyUsed('document.fonts.load(\'600 20px "Cormorant Garamond"\')', 'Cormorant Garamond'), true);
+
   const families = [...new Set(declared.map((d) => d.family))].sort();
   const codeFiles = [...walk(path.join(APP, 'ui')), ...walk(path.join(APP, 'server'))].filter(
     (f) => /\.(css|js|mjs|html|json)$/i.test(f) && !f.endsWith('fonts.css')
   );
   const corpus = codeFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
-  const unused = families.filter((fam) => !corpus.includes(fam));
+  const unused = families.filter((fam) => !isFontFamilyUsed(corpus, fam));
   assert.deepEqual(unused, [], `unused font families in fonts.css: ${unused.join(', ')}`);
 
   const yml = fs.readFileSync(path.join(APP, 'electron-builder.yml'), 'utf8');
   for (const pat of ['!tests/**', '!dev-archive/**', '!docs/**', '!scripts/**', '!starter-library/**', '!node_modules/@napi-rs/**']) {
     assert.ok(yml.includes(pat), `electron-builder.yml must exclude ${pat} from app.asar`);
   }
+});
+
+check('tests/import-pdf.mjs passes when @napi-rs/canvas is blocked (matching packaged app.asar)', () => {
+  const blockHook = [
+    "import { registerHooks } from 'node:module';",
+    "registerHooks({ resolve(specifier, context, nextResolve) {",
+    "  if (specifier === '@napi-rs/canvas' || specifier.startsWith('@napi-rs/canvas/')) {",
+    "    const err = new Error('Blocked @napi-rs/canvas in test'); err.code = 'ERR_MODULE_NOT_FOUND'; throw err;",
+    "  }",
+    "  return nextResolve(specifier, context);",
+    "}});",
+  ].join('\n');
+  const hookUrl = `data:text/javascript;base64,${Buffer.from(blockHook, 'utf8').toString('base64')}`;
+  execFileSync(process.execPath, ['--import', hookUrl, path.join(APP, 'tests', 'import-pdf.mjs')], {
+    cwd: APP,
+    stdio: 'pipe',
+    timeout: 120000,
+  });
 });
 
 console.log(`failed: ${failed}`);

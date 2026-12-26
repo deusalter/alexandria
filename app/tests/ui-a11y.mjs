@@ -22,13 +22,11 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['graph']),
+  NO_H1: new Set(),
   MULTI_H1: new Set(),
-  TRAPS: new Set(['graph']),
+  TRAPS: new Set(),
   SAID: new Set(),
-  INVISIBLE_FOCUS: {
-    graph: ['.graph-frame'],
-  },
+  INVISIBLE_FOCUS: {},
 };
 
 const INTERACTIVE_ROLES = new Set([
