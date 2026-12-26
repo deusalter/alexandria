@@ -4,6 +4,7 @@ import { enc } from '../address.js';
 import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
@@ -487,14 +488,14 @@ function yours(P, m) {
       if (el.parentNode === s.el) Object.assign(had[i], { reads: el.reads }).dataset.i = el.dataset.i;
       el.replaceWith(had[i]);
     });
-    const keyboard = boxes(still).indexOf(document.activeElement), days = still.closest('.scroller'), stoodAt = days?.scrollTop;
+    const keyboard = boxes(still).indexOf(document.activeElement), days = still.closest('.scroller'), stoodAt = days && inSight(days);
     inRow.set(still.closest('.db-day'), k);
     still.replaceWith((now = s.el));
     boxes(now)[keyboard]?.focus({ preventScroll: true });
     if (box >= 0) return boxes(now)[box]?.click();
     if (!at) {
       s.el.lastChild.click();
-      if (stays && days) days.scrollTop = stoodAt; // the page was drawn again: you may be reading further down
+      if (stays && days) putBack(days, stoodAt); // the page was drawn again: you may be reading further down
       return;
     }
     const it = s.el.children[pressed];
