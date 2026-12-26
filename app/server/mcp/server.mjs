@@ -1145,8 +1145,9 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     return toolResult({ agent: canonicalAgent, entries: visible });
   }
 
+  const ABOUT_THE_PERSON = 'Your memory is for the work: nothing about the reader is kept.';
   async function runAddOwnMemory(args) {
-    if (isAboutThePerson(args)) return toolResult('Your memory is for the work: nothing about the reader is kept.', { isError: true });
+    if (isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
@@ -1163,6 +1164,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (!id) {
       return toolResult('id is required.', { isError: true });
     }
+    if (args.action !== 'withdraw' && isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const existing = await getMemoryEntry(resolvedArchiveDir, id);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) });
     if (existing && exclusions.items.length > 0) {
@@ -1184,9 +1186,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       }
     }
     if (args?.action === 'withdraw') {
-      const withdrawn = sanitizeMemoryForAgent(
-        await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '')
-      );
+      const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
+      const withdrawn = goesToAgents(taken) ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
@@ -1197,7 +1198,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       return toolResult({ withdrawn });
     }
     const { id: _id, action: _action, ...patch } = args || {};
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch));
+    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch, { byAgent: true }));
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',

@@ -29,7 +29,7 @@ float hash11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return
 export const STAR_VS = HEAD + PROJ + `
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
-uniform float uTime, uDeco, uEpoch, uZoomF, uGain, uTheme, uGlyph, uDpr, uFocusOn, uStarThin;
+uniform float uTime, uDeco, uEpoch, uZoomF, uGain, uTheme, uGlyph, uDpr, uFocusOn, uCrowd[48];
 uniform float uBack;   // above 0: somebody looks back (../../came.js), and this many of uEpoch make a day
 uniform vec3 uProv[5]; uniform float uCG[48];
 out vec2 vUv; out vec3 vCol; out float vR, vQ, vType, vSpike, vLight, vSeed, vReal;
@@ -60,6 +60,9 @@ void main(){
   // a star that comes is a nova for part of a day, and what came last shines a little longer
   float nova = 0.0, old = uEpoch - P.w;
   if (uBack > 0.0){ nova = smoothstep(0.0, 0.5, old) * (1.0 - smoothstep(0.6, uBack, old)); r *= 1.0 + 1.5 * nova + 0.18 * (1.0 - smoothstep(uBack, 1.7 * uBack, old)); }
+  // in a crowded constellation the faint stars step back, and its figure is seen
+  float faintThin = mix(1.0, mix(uCrowd[int((At.y + 0.25) / 8.0)], 1.0, lit), smoothstep(1.8, 4.2, mag));
+  r *= mix(0.7, 1.0, faintThin);
   float energy = min(1.0, r * r / (0.85 * uDpr * uDpr));
   r = max(r, 0.85 * uDpr);
   float vis = visTheta(pr.z) * clamp(uEpoch - P.w + 0.05, 0.0, 1.0);
@@ -73,7 +76,6 @@ void main(){
   vR = r; vQ = Q; vUv = aCorner; vType = mod(At.z, 16.0); vReal = At.z > 15.5 ? 1.0 : 0.0; vSeed = s;
   vLight = uTheme;
   float inten = uTheme > 0.5 ? 1.0 : (0.55 + 0.75 * pow((6.0 - mag) / 5.0, 2.0));
-  float faintThin = mix(1.0, uStarThin, smoothstep(3.2, 5.2, mag));
   float provI = mod(At.y + 0.25, 8.0); int clI = int((At.y + 0.25) / 8.0);
   vCol = uProv[int(provI)] * uCG[clI] * inten * faintThin * energy * vis * dim * (uTheme > 0.5 ? 1.0 : tw) * (1.0 + 0.8 * lit + (uTheme > 0.5 ? 0.0 : 1.1 * nova)) * uGain;
 #ifdef MADE
@@ -183,7 +185,7 @@ layout(location=1) in uvec2 aEnds;
 layout(location=2) in vec4 aInfo;        // kind, provenance, confidence, flags (1 constellation, 2 bridge, 4 between constellations)
 layout(location=3) in float aCame;       // while somebody looks back, when it came itself
 uniform sampler2D uPos, uAttr, uFocus; uniform int uTexW;
-uniform float uZoomF, uDpr, uEpoch, uTheme, uFocusOn, uCon, uAster, uInfer, uBridge, uTime, uDeco, uZoomL, uSeg, uHotGain, uKindOn, uMetT, uThin;
+uniform float uZoomF, uDpr, uEpoch, uTheme, uFocusOn, uCon, uAster, uInfer, uBridge, uTime, uDeco, uZoomL, uSeg, uHotGain, uKindOn, uMetT, uThin, uWeb;
 uniform ivec2 uMet; uniform float uCG[48]; uniform float uKG[12];
 uniform vec3 uProvE[5]; uniform vec3 uConCol, uBridgeCol;
 out float vAcross, vHalf, vT, vLen, vStyle, vConf, vGlint, vTh, vMet; out vec3 vColor; flat out int vKind;
@@ -225,6 +227,7 @@ void main(){
   else if (!con && !bridge) cls *= 1.0 - smoothstep(0.35, 0.9, chord / uVP.y);
   // in a crowded constellation the relations between two faint stars wait for the telescope: no haze at the opera glass
   if (!con && !bridge) cls *= uThin * mix(1.0, smoothstep(2.8, 4.0, uZoomL), step(3.5, min(ma, mb)));
+  if (bridge) cls *= clamp((uWeb - float(gl_InstanceID)) / (0.25 * uWeb), 0.0, 1.0);   // the strongest come first in the list
   float recede = mix(1.0, mix(0.08, 1.0, smoothstep(0.12, 0.5, focusBoth)), uFocusOn);
   float alpha = max(cls * recede, hot * 0.95);
   alpha *= mix(cg * (con ? 1.0 : uKG[kind]), 1.0, step(0.05, hot));
