@@ -27,9 +27,19 @@
 .menu-list .on, .menu-list .on:hover, .menu-list .on:focus { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
 .menu-list .on:focus-visible { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent) !important; }
 .menu-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-1) 0; }
+.menu-spot + .menu-list button { min-height: calc(30 * var(--u)); } .menu-spot + .menu-list .arrow.on { margin-left: auto; background: none; box-shadow: none; } .menu-spot + .menu-list hr { margin: calc(4 * var(--u)) 0; }
+/* A question the desktop asks (js/ask-box.js): a leaf laid over the page. */
+.qbox { box-sizing: border-box; width: min(calc(540 * var(--u)), calc(100vw - 2 * var(--s-4))); max-height: calc(100vh - 2 * var(--s-4)); overflow: auto; padding: var(--s-5) var(--s-5) var(--s-4); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); -webkit-app-region: no-drag; }
+.qbox::backdrop { background: color-mix(in srgb, var(--ground) 74%, transparent); }
+.qbox-kind { margin: 0 0 var(--s-2); font-family: var(--f-label); font-size: var(--t-2); color: var(--ground-soft); }
+.qbox h2 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
+.qbox-detail { margin: var(--s-3) 0 0; font-family: var(--f-text); white-space: pre-line; overflow-wrap: anywhere; }
+.qbox-do { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--s-3) var(--s-5); margin-top: var(--s-5); }
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
 
 /* Nothing here yet: its name and the one thing to do, standing in a large drawing of the theme's own (js/nothing.js). --no-x and --no-y: where they stand from the left and from the foot. */
+.pic-lost { color: var(--ink-soft); font: italic 1em/1.5 var(--f-text); } img[hidden] { display: none !important; }
+.carried-slip { position: fixed; left: 0; top: -999px; max-width: 22em; padding: var(--s-2) var(--s-3); background: var(--leaf); color: var(--ink); border: 1px solid var(--rule); border-left: calc(3 * var(--u)) solid var(--accent); font: var(--t-3)/1.35 var(--f-label); overflow-wrap: anywhere; }
 .nothing { position: absolute; inset: 0; min-height: calc(360 * var(--u)); overflow: hidden; container-type: inline-size; color: var(--ground-ink); font-family: var(--f-label); }
 .no-words { position: absolute; left: var(--no-x, var(--edge)); bottom: var(--no-y, 34%); max-width: calc(100% - var(--no-x, var(--edge)) - var(--edge)); }
 .nothing .no-words > :first-child { margin: 0; padding: 0; max-width: 9.6em; font: var(--title-style, normal) var(--title-weight, 400) clamp(calc(44 * var(--u)), 7.6cqw, calc(84 * var(--u)))/1.02 var(--f-display); color: inherit; letter-spacing: -.012em; text-wrap: balance; }
@@ -39,3 +49,5 @@
 .nothing.bare { min-height: 0; pointer-events: none; } .nothing[hidden] { display: none; }
 .nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
 @media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */
+/* The name of what the pointer rests on, or the keys have come to (js/names.js). */
+.name-said { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: max-content; max-width: min(calc(380 * var(--u)), calc(100vw - 8px)); padding: calc(4 * var(--u)) var(--s-2); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: var(--ground) var(--paper, none); color: var(--ground-ink); font: normal 400 var(--t-1)/var(--l-1) var(--f-label); letter-spacing: 0; text-transform: none; white-space: pre-line; overflow: hidden; pointer-events: none; }

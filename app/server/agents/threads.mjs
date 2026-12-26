@@ -10,15 +10,24 @@ import {
 import { newId } from '../given-ids.mjs';
 import { stateForAgents } from '../graph-private.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk, numberInName } from '../manuscripts/paths.mjs';
+import { closedBy, onDisk, wholeRef } from '../notes/same-name.mjs';
 import { originalNameOf } from '../sync/names.mjs';
-import { besideWhichKept, copyOfChapter, isKeptFromObsidian } from '../sync/pages.mjs';
+import { besideWhichKept, copyOfChapter, isKeptFromObsidian, originalsOfNote } from '../sync/pages.mjs';
+import { pointedAtNow, saidByPage } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import {
   addMemoryEntry,
   reviseMemoryEntry,
   retractMemoryEntry,
   listAgentMemory,
-  isAboutThePerson,
+  keptAboutYou,
+  getMemoryEntry,
+  noteForTheWork,
+  saidOfTheDraft,
+  listAboutYou,
+  sameAboutYou,
+  saidAgain,
+  sameWords,
   selectRelevantMemory,
   previewOutbound,
   recordOutbound,
@@ -27,6 +36,7 @@ import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
+  isMemoryEntryExcluded,
   matchKept,
   noteIdsBefore,
 } from '../memory/index.mjs';
@@ -39,11 +49,12 @@ import {
   AGENT_IDS,
   normalizeAgentId,
   assertAgentAllowedOnArchive,
+  getAgentIsolation,
   streamAgentReply,
 } from './cli.mjs';
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { wrote } from '../writers.mjs';
-import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
+import { buildConversationPrompt, buildCruxPrompt, givenAs, givenIn } from './prompt.mjs';
 
 const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources', 'morning']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set', 'morning.compose', 'draft.aim']);
@@ -569,8 +580,8 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
       if (some.some((x, n) => texts[n] && look(x, texts[n]))) return;
     }
   };
-  const notesRoot = safeResolve(archiveDir, 'memory', 'notes');
-  const scannedNoteFolders = new Set();
+  const notesRoot = safeResolve(archiveDir, 'memory', 'notes'), notesRead = new Map();
+  const scannedNoteFolders = new Set(), copiesIn = new Set(), foldersRead = new Map();
   let scannedAllNotes = false;
   let scannedAllAnnotations = false;
   let scannedAllMemories = false;
@@ -787,7 +798,7 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
   const allItems = Array.isArray(exclusions?.items) ? exclusions.items : [];
   for (const ex of allItems) {
     if (remaining.size === 0) return;
-    const ref = typeof ex?.ref === 'string' ? ex.ref.trim() : '';
+    const ref = typeof ex?.ref === 'string' ? wholeRef(ex.ref) : '';
     if (!ref) continue;
 
     try {
@@ -846,16 +857,27 @@ async function scanTurnsAgainstExcludedSources(archiveDir, exclusions, archiveMa
           if (await scanBookAnnotations(ex, { targetWorkId: workId, targetTextId: textId })) return;
         }
       } else if (ref.startsWith('note:')) {
-        const rel = ref.slice('note:'.length);
         const hit = matchExclusion(exclusions, ref, { kind: 'linked-note' }, archiveMap);
         if (hit) {
-          const filePath = safeResolve(archiveDir, 'memory', 'notes', rel);
-          const content = stripFrontMatter(await fs.readFile(filePath, 'utf8').catch(() => ''));
-          if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
+          for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) {
+            const content = stripFrontMatter(await fs.readFile(safeResolve(notesRoot, its), 'utf8').catch(() => ''));
+            if (content && testRawChunks(ref, hit, content.split(/\n+/))) return;
+          }
+        }
+        // The copies a sync program makes of a note are as private as it is, and may hold other words.
+        for (const folder of await onDisk(notesRoot, path.posix.dirname(ref.slice('note:'.length)), foldersRead)) {
+          if (copiesIn.has(folder)) continue;
+          copiesIn.add(folder);
+          const copies = [];
+          for (const name of await fs.readdir(safeResolve(notesRoot, folder || '.')).catch(() => [])) {
+            const its = folder ? `${folder}/${name}` : name, shut = originalsOfNote(its).length && matchExclusion(exclusions, `note:${its}`, { kind: 'linked-note' }, archiveMap);
+            if (shut) copies.push({ full: safeResolve(notesRoot, its), noteRef: `note:${its}`, hit: shut });
+          }
+          await inTurn(copies, (x, text) => testRawChunks(x.noteRef, x.hit, stripFrontMatter(text).split(/\n+/)));
+          if (remaining.size === 0) return;
         }
       } else if (ref.startsWith('note-folder:')) {
-        const folderRel = ref.slice('note-folder:'.length);
-        if (await scanLinkedNotesDir(folderRel, ex)) return;
+        for (const its of await closedBy(archiveDir, ref, exclusions, notesRead)) if (await scanLinkedNotesDir(its, ex)) return;
       } else if (ref.startsWith('h-')) {
         if (await scanHumanMemories(ex, ref)) return;
       } else if (ref.startsWith('ms-')) {
@@ -1204,7 +1226,7 @@ export async function previewConversationOutbound(
   const memoryEntries = await memoryForQuestion(archiveDir, canonicalAgent, { prompt, anchor: resolvedAnchor, ctx, thread: existing });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...await pointedAtNow(archiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(archiveDir, {
@@ -1244,9 +1266,12 @@ export async function previewConversationOutbound(
 
 const plainWords = (text) => String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+/** What an agent may be told to forget: what it keeps itself, and what any of them keeps about you. */
+const canForget = async (archiveDir, agent) => (await listAgentMemory(archiveDir)).filter((e) => e.agent === agent || e.about === 'you');
+
 /** The entry an agent withdraws: by its id, or by its very words when it had no id for them. */
 async function entryToWithdraw(archiveDir, agent, { id, claim }) {
-  const own = await listAgentMemory(archiveDir, { agent });
+  const own = await canForget(archiveDir, agent);
   const known = own.find((e) => e.id === id);
   if (known) return known;
   const words = plainWords(claim);
@@ -1254,16 +1279,32 @@ async function entryToWithdraw(archiveDir, agent, { id, claim }) {
   return said.length === 1 ? said[0] : null;
 }
 
+/** What the archive tools sent an agent while it answered, the first first, or null when that is not known. */
+async function sentByTools(archiveDir, agent, outboundId) {
+  const records = await listOutbound(archiveDir, { agent, limit: 1000 }), from = records.findIndex((r) => r.id === outboundId);
+  return from < 0 ? null : records.slice(0, from).reverse().filter((r) => r.source === 'in-app-mcp');
+}
+
+const OF_A_BOOK = new Set(['book', 'text', 'block', 'footnote', 'passage']);
+/** What it read with them, as `givenIn` has it, or null when that is not known. */
+async function readWithTools(archiveDir, agent, outboundId) {
+  const sent = await sentByTools(archiveDir, agent, outboundId), read = [];
+  const entries = sent?.some((r) => /_own_memory$/.test(r.tool)) ? new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e])) : null;
+  for (const x of (sent || []).flatMap((r) => r.items || [])) {
+    if (x.kind === 'agent-memory' && !entries?.has(x.ref)) return null;
+    read.push({ ...givenAs([x.ref, x.title, x.text, entries?.get(x.ref)]), work: OF_A_BOOK.has(x.kind) ? x.workId : null });
+  }
+  return sent && read;
+}
+
 /** What the agent changed in its memory with the archive tools while it answered: the record of what it was sent has it. */
 async function memoryChangedByTools(archiveDir, agent, outboundId) {
-  const records = await listOutbound(archiveDir, { agent, limit: 1000 });
-  const during = records.slice(0, Math.max(0, records.findIndex((r) => r.id === outboundId))).reverse()
-    .filter((r) => r.source === 'in-app-mcp' && (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
+  const during = (await sentByTools(archiveDir, agent, outboundId) || []).filter((r) => (r.tool === 'add_own_memory' || r.tool === 'revise_own_memory') && r.items?.[0]?.ref);
   if (during.length === 0) return [];
-  const own = new Map((await listAgentMemory(archiveDir, { agent })).map((e) => [e.id, e]));
+  const own = new Map((await canForget(archiveDir, agent)).map((e) => [e.id, e]));
   const changes = new Map();
-  for (const r of during) {
-    const entry = own.get(r.items[0].ref);
+  for (const [r, { ref }] of during.flatMap((r) => r.items.map((item) => [r, item]))) {
+    const entry = own.get(ref);
     if (!entry) continue;
     const action = r.tool === 'add_own_memory' ? 'add' : entry.status === 'withdrawn' ? 'withdraw' : 'revise';
     changes.set(`${action} ${entry.id}`, { action, entry });
@@ -1271,7 +1312,50 @@ async function memoryChangedByTools(archiveDir, agent, outboundId) {
   return [...changes.values()];
 }
 
-async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap) {
+/**
+ * The conversation as the page shows it: under an answer stands what it kept of you, `kept: [{ id, words }]`, and what it
+ * forgot, `forgot: [id]`, as long as that is so. Read from the memory each time: the file of the conversation has only ids.
+ */
+export async function withMemory(archiveDir, thread) {
+  if (!thread?.turns?.some((t) => t.memoryUpdates?.length)) return thread;
+  const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
+  return { ...thread, turns: thread.turns.map((t) => {
+    const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
+    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
+    const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
+    return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
+  }) };
+}
+
+/** Your words that may stand behind what is kept of you: the question that is answered, and yours before it. Not when they are private by now. */
+async function yourWords(archiveDir, thread, agentTurn) {
+  const until = thread.turns.slice(0, thread.turns.findIndex((t) => t.id === agentTurn.id));
+  const { allowed } = await filterPriorTurnsForPrivacy(archiveDir, thread, until);
+  const said = [];
+  for (const t of until.filter((x) => x.by === 'you').slice(-2).reverse()) {
+    if (!allowed.includes(t)) break;
+    said.push({ ref: `${thread.id}:${t.id}`, text: t.text || '', at: t.at });
+  }
+  return said;
+}
+
+/** Keeps what you said about yourself: `{ entry }`, `{ no: why }`, or nothing when it stands there already and goes along. */
+async function keepAboutYou(archiveDir, agent, act, { said, where, exclusions, archiveMap }) {
+  const { entry: asked, no } = keptAboutYou(act, { said, where }), entry = asked || await saidOfTheDraft(archiveDir, act, { exclusions, archiveMap, said, where });
+  if (!entry) return { no };
+  if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) return { no: 'It was said about something that is private.' };
+  const same = (e) => e.about === 'you' && sameWords(e.claim, entry.claim);
+  const there = (await listAboutYou(archiveDir)).goes.find((e) => same(e) && !isMemoryEntryExcluded(exclusions, e, archiveMap));
+  if (there) {
+    await saidAgain(archiveDir, there.id, entry.at);
+    return {};
+  }
+  // Said again it is kept again, but not learnt a second time from the same question.
+  const taken = (await listAgentMemory(archiveDir)).some((e) => same(e) && e.status !== 'held' && e.evidence.some((ev) => ev.ref === entry.evidence[0].ref));
+  return taken ? { no: 'The reader took this back.' } : { entry: await addMemoryEntry(archiveDir, agent, entry) };
+}
+
+async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap, { said = [], where = [], told = [] } = {}) {
   const applied = [];
   const refused = [];
   if (!Array.isArray(memoryActions) || memoryActions.length === 0) {
@@ -1280,11 +1364,13 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
 
   // Few notes at once, but all that you want forgotten.
   let changes = 0;
+  let ofYou = 0;
   for (const act of memoryActions.slice(0, 100)) {
     if (!act || typeof act !== 'object') continue;
     const action = typeof act.action === 'string' ? act.action.trim().toLowerCase() : 'add';
     const withdraws = action === 'withdraw' || action === 'retract';
-    if (!withdraws && (changes += 1) > 5) {
+    const ofTheReader = /^(?:you|person|reader)$/i.test(String(act.about ?? '').trim());
+    if (!withdraws && (ofTheReader ? (ofYou += 1) > 12 : (changes += 1) > 5)) {
       refused.push({ action, reason: 'Too many notes at once.' });
       continue;
     }
@@ -1301,19 +1387,27 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     }
 
     try {
-      if ((action === 'add' || action === 'revise') && isAboutThePerson(act)) {
-        refused.push({ action, reason: 'About the reader, not the work.' });
-      } else if (action === 'add') {
-        const entry = await addMemoryEntry(archiveDir, agent, act);
-        applied.push({ action: 'add', entry });
-      } else if (action === 'revise' && act.id) {
-        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act, { byAgent: true });
-        applied.push({ action: 'revise', entry });
+      if (action === 'add' && ofTheReader) {
+        const kept = await keepAboutYou(archiveDir, agent, act, { said, where, exclusions, archiveMap });
+        if (kept.no) refused.push({ action, reason: kept.no });
+        if (kept.entry) applied.push({ action: 'add', entry: kept.entry });
+      } else if (action === 'revise' && ofTheReader) {
+        refused.push({ action, reason: 'What is about the reader is not revised. When they say something else, it is a new entry.' });
+      } else if (action === 'add' || (action === 'revise' && act.id)) {
+        const before = action === 'add' ? null : await getMemoryEntry(archiveDir, act.id);
+        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before, told });
+        // What they said themselves is theirs, whatever the agent says it is about.
+        const kept = note.no && action === 'add' ? await keepAboutYou(archiveDir, agent, act, { said, where, exclusions, archiveMap }) : null;
+        if (kept?.entry) applied.push({ action, entry: kept.entry });
+        if (kept && !kept.no) continue;
+        if (note.no) refused.push({ action, reason: note.no });
+        else applied.push({ action, entry: await (action === 'add' ? addMemoryEntry(archiveDir, agent, note.entry, { stands: true }) : reviseMemoryEntry(archiveDir, agent, act.id, note.entry, { byAgent: true, stands: true })) });
       } else if (withdraws && (act.id || act.claim)) {
         const meant = await entryToWithdraw(archiveDir, agent, act);
         if (meant?.status === 'withdrawn') continue; // it was done with a tool, or before
-        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id, act.reason || act.note || '');
+        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id);
         applied.push({ action: 'withdraw', entry });
+        for (const { id } of await sameAboutYou(archiveDir, entry)) applied.push({ action: 'withdraw', entry: await retractMemoryEntry(archiveDir, agent, id) });
       } else {
         refused.push({ action, reason: 'Unknown or incomplete memory action.' });
       }
@@ -1464,7 +1558,7 @@ export async function runConversationTurn(
   const relevantMemory = await memoryForQuestion(resolvedArchiveDir, agent, { prompt: effectivePrompt, anchor: resolvedAnchor, ctx, thread: existingThread });
 
   const anchorForPreview = resolvedAnchor
-    ? { ...resolvedAnchor, workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
+    ? { ...await pointedAtNow(resolvedArchiveDir, resolvedAnchor), workId: resolvedAnchor.workId || ctx.workId || undefined, title: ctx.title || resolvedAnchor.ref || undefined }
     : null;
 
   const preview = await previewOutbound(resolvedArchiveDir, {
@@ -1485,9 +1579,11 @@ export async function runConversationTurn(
   const allowedRefs = new Set(preview.willSend.map((x) => x.ref).filter(Boolean));
   const safeContextBlocks = ctx.blocks.filter((b) => allowedRefs.has(b.ref));
   const safeMemory = relevantMemory.filter((m) => allowedRefs.has(m.id));
+  const about = await listAboutYou(resolvedArchiveDir); // it is told when this is not the whole list
+  const keptBack = about.stays.length + about.goes.filter((e) => !safeMemory.some((m) => m.id === e.id)).length;
 
   // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
-  let safeState = state;
+  let safeState = saidByPage(state);
   let keptOfPage = [];
   if (state && typeof state === 'object') {
     const exclusionsForState = await getExclusions(resolvedArchiveDir);
@@ -1516,6 +1612,7 @@ export async function runConversationTurn(
 
   // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
+  const archiveLines = [];
   const clientAdvertisesArchiveVerbs = allowRearrange &&
     Array.isArray(safeState?.supportedVerbs) &&
     safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
@@ -1524,6 +1621,7 @@ export async function runConversationTurn(
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
       state: safeState,
+      given: archiveLines,
     });
     if (clientAdvertisesArchiveVerbs && safeState.supportedVerbs.includes('draft.aim')) archiveContext = `${archiveContext}\nToday is ${dayOf(Date.now())}.`.trim();
   }
@@ -1731,7 +1829,7 @@ export async function runConversationTurn(
       });
     }
 
-    const fullPrompt = buildConversationPrompt({
+    const question = {
       agent,
       prompt: effectivePrompt,
       place: resolvedPlace,
@@ -1739,6 +1837,7 @@ export async function runConversationTurn(
       anchor: anchorForPreview,
       contextBlocks: safeContextBlocks,
       relevantMemory: safeMemory,
+      keptBack,
       priorTurns: priorTurnsForPrompt,
       replyToTurn,
       askForCrux,
@@ -1746,7 +1845,8 @@ export async function runConversationTurn(
       state: safeState,
       archiveContext,
       useMcp,
-    });
+    };
+    const fullPrompt = buildConversationPrompt(question);
 
     await streamAgentReply({
       agent,
@@ -1845,7 +1945,14 @@ export async function runConversationTurn(
     if (parsed.memory.length > 0) {
       const exclusions = await getExclusions(resolvedArchiveDir);
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
-      memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap);
+      const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
+      const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);
+      // All that the agent was given and has read, and all you said here: of that nothing goes into a note about a book.
+      const read = useMcp ? await readWithTools(resolvedArchiveDir, agent, outboundRecord.id) : [];
+      const told = !read || getAgentIsolation(agent).canReadLocalFiles ? null : [
+        ...givenIn({ ...question, archiveLines }), ...read, givenAs([thread.turns.filter((t) => t.by === 'you').map((t) => t.text), (await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim)]),
+      ];
+      memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where, told });
     } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {
       memoryResult.refused.push({ action: /"action"\s*:\s*"(?:withdraw|retract)"/i.test(parsed.raw) ? 'withdraw' : null, reason: 'What the agent wrote could not be read.' });
     }

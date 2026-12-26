@@ -46,7 +46,7 @@ button {
   display: none;
 }
 
-html.desktop-mac .drag-strip {
+html.desktop-mac .drag-strip, html.desktop-win .drag-strip {
   display: block;
   position: fixed;
   inset: 0 0 auto;
@@ -55,7 +55,7 @@ html.desktop-mac .drag-strip {
   -webkit-app-region: drag;
 }
 
-html.desktop-mac .sheet {
+html.desktop-mac .sheet, html.desktop-win .sheet {
   padding-top: max(var(--s-6), 48px);
 }
 
@@ -209,8 +209,19 @@ html.desktop-mac .sheet {
   height: 18px;
   margin: 3px 0 0;
   flex-shrink: 0;
-  accent-color: var(--accent);
+  appearance: none;
+  border: 1px solid var(--ground-ink, var(--ink));
+  background: none;
   cursor: pointer;
+}
+
+.starter-check:checked {
+  border-color: var(--accent);
+  background: linear-gradient(var(--accent) 0 0) center / 10px 10px no-repeat;
+}
+
+@media (forced-colors: active) {
+  .starter-check { appearance: auto; }
 }
 
 .starter-copy {
