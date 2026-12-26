@@ -270,6 +270,15 @@ async function edge(main) {
   const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) for (const light of ['day', 'night']) leaf.style.setProperty('--sv-' + light, band(tintRgb, weave(arg), light === 'night')); // both: the light can change while the sheet stays
 }
 
+// The contents of a book or a draft hang beside their cloth (cloth.js), fetched when they are first opened.
+let cloths = null, looked = null;
+const LISTED = '.page-panel[aria-label=Contents]:not([hidden])';
+function contents(main) {
+  const open = async () => { const panel = kit.state.theme === 'selvedge' && main.querySelector(LISTED); if (!panel) return; const { hang } = await (cloths ||= import('./cloth.js').catch(() => (cloths = null, {}))); if (panel.isConnected && !panel.hidden) hang?.(panel, tintRgb, kindDye); };
+  if (looked !== main) { looked = main; new MutationObserver(open).observe(main, { subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
+  open();
+}
+
 kit.registerTheme({
   id: 'selvedge',
   name: 'Selvedge',
@@ -399,6 +408,7 @@ kit.registerTheme({
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
     if (ctx.surface === 'human-memory') edge(main);
+    if (ctx.surface === 'reader' || ctx.surface === 'studio') contents(main);
 
     // 1. Replace flat confidence bars with multi-filament SVG catenary curves (number stays intact)
     main.querySelectorAll('.conf').forEach(conf => {
