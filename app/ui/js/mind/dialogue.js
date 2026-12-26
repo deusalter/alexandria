@@ -35,7 +35,7 @@ export function dialogue(act) {
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
-    way = h('div', { class: 'dl-again', hidden: true }, h('button', { type: 'button', class: 'mbt', onclick: () => act.openForAll(now.shut) }, 'Agents may read it')),
+    way = h('div', { hidden: true }),
     get = h('p', { class: 'dl-get', hidden: true });
   /** Several of them together: their names are pressed, and what it costs stands beside them. Each can be let go of; the last one is asked alone. */
   const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
@@ -254,6 +254,7 @@ export function dialogue(act) {
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
     way.hidden = !now.shut || !now.notice;
+    way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();
   }
   return {
