@@ -10,7 +10,7 @@ A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `
 
 To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; Settings shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
 
-A theme uses the app only through `js/theme-kit.js`:
+A theme uses the app only through `js/theme-kit.js`. What draws its day may also take `figure`, `inked`, `shaded` and `written` out of `js/figure.js` (how a number stands at a height, and where its ink is), which is fetched with the first morning page:
 
 ```js
 import * as kit from '../../js/theme-kit.js';
@@ -62,7 +62,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 |---|---|---|
 | Ground | `--ground`, `--ground-2`, `--ground-ink`, `--ground-soft` | The window behind everything, and the inks for text that sits directly on it. |
 | Leaf | `--leaf`, `--ink`, `--ink-soft` | The page that text is read from. `--ink` on `--leaf` is body text. |
-| Rule and accent | `--rule`, `--accent` | `--accent` marks the current place, the Open action and focus. |
+| Rule and accent | `--rule`, `--accent`, `--accent-ink` | `--accent` marks the current place, the Open action and focus. `--accent-ink` is for words in that colour: `--accent` unless a theme sets it, at least 4.5:1 on `--leaf` and on `--ground`. |
 | Provenance | `--p-book`, `--p-you`, `--ink-you`, `--p-correspondent`, `--p-claude`, `--p-codex`, `--p-antigravity` | One colour per voice. A theme may give the three agents one hue if it tells them apart by something else (Proof does: one vermilion, three screens). |
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
 | Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
@@ -131,7 +131,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 
 ## 5. What a theme may not change
 
-- **Where navigation sits.** The bar is at the top: the seven places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
+- **Where navigation sits.** The bar is at the top: the six places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
 - **The keys.** One list (`js/everywhere.js`), the same in every theme. A theme adds no keys.
 - **Position is identity.** Your notes on the right of the text (or under their paragraph); agents on the left. No agent word on your side, no word of yours on theirs.
 - **Reading limits.** Body text 17–24 px; leading 1.45–1.8; measure 56–72 characters; body text against its page between 7:1 and 16:1. Nothing behind body text but flat leaf.
@@ -148,7 +148,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version. O
 | `tokens.tune` | `params:` any of `size` 17–24, `leading` 1.45–1.8, `measure` 56–72, `warmth` −1…1, `contrast` 0.85–1 | And the result must keep body text at 7:1 or above; the check is computed on the live colours. |
 | `layout.arrange` | `target: { region }`: `notes` `{place: margin \| inline}`, `glosses` `{state: margin \| folded}`, `chrome` `{state: normal \| quiet}`, `chapters` `{state: open \| folded}`, `graph` `{graph: id}` | Your notes never to the left; glosses and chapters folded, never hidden; regions `marks`/`provenance` always refused. |
 | `library.order`, `library.pull` | `{ by: acquired \| author \| title \| year \| marked }`; `{ query }`, `{ ids, label? }`, or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
-| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`), `agent-memory` or `discovery`; which list or group is open, and in what order | |
+| `list.arrange` | `target: { surface }`: `human-memory` (or `notes`) or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
 | `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, in a chapter the person wrote or on a page of their daybook (not yet a note in a folder). The leaves are the books'; the title and the signature are the agent's. |
 | `thread.follow` | `params: { title, stops: [{ ref, why }] }`: three to twenty-four pages in order, along the foot of the page you are on, with why you are on each | Every `ref` as for `passages.gather`. `]` and `[` go along it, and the arrows do where they do not turn pages. The page is the book's; the reasons are the agent's, in its hand. |

@@ -1,7 +1,7 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce, below } from '../pieces.js';
@@ -62,6 +62,7 @@ on('archive:changed', () => { if (left) put(left); syncLive(true); });
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -74,7 +75,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, voice, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  reader: { A, store, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, slot, coming, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
   scale: () => scale * textZoom(), slot, coming,
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
@@ -86,10 +87,13 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
+  everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
+  /** The blank sheet became a manuscript under your hand. */
+  became: studio => { if (now) now.studio = studio; },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
@@ -110,7 +114,7 @@ export function mount(main, route, shell) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, studio: null, page: null, leaving: 0 };
     main.append(it.host);
-    const from = document.activeElement;
+    const from = shell.from || document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
     if (it.studio.beginning && !A.manuscripts.length) below(it.host.querySelector('.begin-in'), 'Studio', true);
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
@@ -130,7 +134,7 @@ export function mount(main, route, shell) {
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.blank-text') || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },

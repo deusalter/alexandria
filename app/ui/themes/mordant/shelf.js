@@ -5,7 +5,7 @@ import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
 
-const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
+const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } }, PALE = '#f3eddd', DRY = { day: { ...INK.day, [PALE]: INK.day.type }, night: INK.night }; // on a board without its colour yet, pale lettering is dark too
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
 const LIGHT = '#F6F0E2', DARK = '#1D1814';
 const LIFT = 12;            // the chosen book is drawn up from the shelf
@@ -101,11 +101,12 @@ function highest({ strokes, blobs }) {
   for (const b of blobs) y = Math.min(y, b[1] - b[3] - b[4]); return -y;
 }
 
-/** A manuscript is not bound yet: loose leaves, tied with a red cord. */
+/** A manuscript is not bound yet: loose leaves, tied with a red cord above the foot and once more below its name. A name that takes up the spine leaves it the foot alone. */
 function bundle(w, b, u) {
   const r = G.rng(w.id), out = [];
   for (let x = 3 * u; x < b.w - 2 * u; x += (2.6 + r() * 1.6) * u) out.push({ ...G.line(x, -2 * u, x + (r() - .5) * u, 2 * u - b.h, .7 * u, .5 * u, 'type'), a: .28 + r() * .2 });
-  for (const at of [.16, .84]) out.push(G.line(-1.5 * u, -b.h * at, b.w + 1.5 * u, -b.h * at + (r() - .5) * 3 * u, 2.4 * u, 2.2 * u, '#A3262F'));
+  const name = Math.min(1, (widthOf(spineTitle(titleOf(w)), b.px) / Math.max(1, b.lines || 1) + 32 * u) / b.h), high = 1 - Math.max(.16, name);
+  for (const at of high > .28 ? [.16, high] : [.05, .08]) out.push(G.line(-1.5 * u, -b.h * at, b.w + 1.5 * u, -b.h * at + (r() - .5) * 3 * u, 2.4 * u, 2.2 * u, '#A3262F'));
   return out;
 }
 
@@ -114,10 +115,10 @@ function drawing(w, b, p, { u, night, small }) {
   let over = 0; const strokes = [], blobs = [], j = () => (r() - .5) * 1.2 * u, r = G.rng('edge' + w.id), H = b.h, W = b.w;
   const mine = w.id.startsWith('ms-'), offered = !!w.offered, full = offered ? 0 : w.filled ?? 1, cloth = mine ? { c: night ? [.36, .32, .26] : [.93, .88, .76], dark: !night } : clothOf(w.spineColor, night);
   const line = offered && night ? 'earth' : 'type', edge = (...a) => strokes.push({ ...G.line(...a, night ? 'earth' : 'type'), a: offered ? .5 : night ? .62 : 1 });
-  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? v * .3 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
+  if (full > 0 || offered) { const f = full || 1; blobs.push([W / 2, -H * f / 2, W / 2 - 2.2 * u, H * f / 2 - 2.4 * u, 5 * u, 0, 1, offered ? cloth.c.map((v) => (night ? .085 + v * .42 : 1 - (1 - v) * .24)) : cloth.c]); } // one you may add has a breath of its colour
   edge(j(), 0, j(), -H, 1.1 * u, .9 * u); edge(W + j(), 0, W + j(), -H + j(), 1.1 * u, .9 * u);
   edge(-u, -H + j(), W + u, -H + j(), u, .8 * u); edge(-u, 0, W + u, 0, u, .8 * u);
-  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : '#f3eddd';
+  const bare = full < 1, dark = bare ? null : cloth.dark, lettering = bare ? line : dark ? DARK : PALE;
   if (mine && !b.face) strokes.push(...bundle(w, b, u));
   const cover = b.face ? coverType(titleOf(w), W - 62 * u, H - 100 * u, u) : null;
   if (cover && !hasPicture(w)) strokes.push(...stamp(b, cover, lettering, u).map((s) => (offered ? { ...s, a: s.a * .6 } : s)));
@@ -135,23 +136,29 @@ function layersOf(blobs, { u, night, small }) {
     ? { color: PIGMENT[pig[0]], night: PIGMENT[pig[0]].map((v) => v * .88 + .06), blobs: list, dens: pig[1] ? .95 : .72, edge: .5, gran: .55, bloom: .25, wob: small ? 4 : 8, soft: .035, seed: pig.charCodeAt(0) }
     : { color: pig.map((v) => Math.min(.97, v)), night: pig, blobs: list, dens: 1, edge: .3, gran: .5, bloom: .12, wob: 1.6 * u, soft: .03, seed: 3 }));
 }
-/** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat. */
-function paint(canvas, { x, y, w, h: height, strokes, blobs, look, seed }) {
-  const dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
+/** Paints on a canvas whose top left corner is at x, y of the drawing. Without WebGL2 the shapes are filled flat.
+    While the colours are still being made, the first time, the drawing stands there in ink alone and they come to it. */
+function paint(canvas, what) {
+  const { x, y, w, h: height, strokes, blobs, look, seed } = what, dpr = Math.min(2, devicePixelRatio || 1), { night } = look;
   canvas.width = Math.max(1, Math.round(w * dpr)); canvas.height = Math.max(1, Math.round(height * dpr));
   Object.assign(canvas.style, { width: w + 'px', height: height + 'px' });
-  const g = canvas.getContext('2d'), painted = Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) });
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (!painted) {
-    g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); g.translate(-x, -y);
+  const g = canvas.getContext('2d'), plain = () => { g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = night ? '#000' : '#fff'; g.fillRect(0, 0, w, height); }, ink = (inks = INK) => { g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: inks[night ? 'night' : 'day'], ox: x, oy: y, h: height }); };
+  const mine = canvas._paint = {}; canvas.toggleAttribute('data-dry', !Wash.ready()); if (canvas.dataset.dry === '') { mine.from = performance.now(); plain(); ink(DRY); Wash.soon(() => { if (canvas._paint === mine) soak(canvas, what); }); return; }
+  if (!Wash.paint(g, { x, y, w, h: height, dpr, night, seed, sheet: night ? [0, 0, 0] : [1, 1, 1], layers: layersOf(blobs, look) })) {
+    plain(); g.translate(-x, -y);
     for (const b of blobs) {
       const c = typeof b[7] === 'string' ? PIGMENT[b[7][0]] : b[7]; g.fillStyle = `rgb(${c.map((v) => Math.round(v * 255))})`;
       if (typeof b[7] !== 'string') g.fillRect(b[0] - b[2] - 2 * look.u, b[1] - b[3] - 2 * look.u, 2 * b[2] + 4 * look.u, 2 * b[3] + 4 * look.u);
       else { g.save(); g.translate(b[0], b[1]); g.rotate(b[5]); g.beginPath(); g.ellipse(0, 0, b[2] + b[4] * .6, b[3] + b[4] * .5, 0, 0, 7); g.fill(); g.restore(); }
     }
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: x, oy: y, h: height });
+  ink();
+}
+/** The colour spreads in the drawing that already stands there: softly when it was long in coming, quickly when it was all but there. */
+function soak(canvas, what) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { paint(canvas, what); return; }
+  const wet = h('canvas'), dry = h('canvas', { width: canvas.width, height: canvas.height }), g = canvas.getContext('2d'), from = performance.now(), mine = canvas._paint, long = from - mine.from > 400 ? 700 : 240; canvas.dataset.dry = long > 400 ? 'wet' : 'damp'; paint(wet, what); dry.getContext('2d').drawImage(canvas, 0, 0);
+  const step = (now) => { if (canvas._paint !== mine) return; const t = Math.max(0, Math.min(1, (now - from) / long)); g.setTransform(1, 0, 0, 1, 0, 0); if (t < 1) g.drawImage(dry, 0, 0); g.globalAlpha = t * (2 - t); g.drawImage(wet, 0, 0); g.globalAlpha = 1; if (t < 1) requestAnimationFrame(step); else canvas.removeAttribute('data-dry'); }; requestAnimationFrame(step);
 }
 
 // ---------- the shelf ----------
@@ -168,6 +175,8 @@ export function shelf(el, ctx) {
   const unit = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
+  let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
+  el.addEventListener('scroll', () => { if (sizeNow() === size) stood = el.scrollTop; }, { passive: true });
   const name = h('span', { class: 'm-name', 'aria-hidden': 'true', style: { visibility: 'hidden', top: '0' } }), known = new Map(); // how wide a group's name is as it is drawn, asked once for each layout
   const nameWide = (t) => { if (!known.has(t)) { el.append(name); name.textContent = t; known.set(t, name.offsetWidth); name.remove(); } return known.get(t); };
   function layout() {
@@ -217,7 +226,7 @@ export function shelf(el, ctx) {
         paint(cv, { x: -side, y: -head, w: b.w + 2 * side, h: head + 4 * u, strokes: d.strokes, blobs: d.blobs, look, seed: G.hashStr(b.id) % 97 });
         cv.className = 'm-paint'; // beside its book, not inside it: what is moved by itself cannot be laid on the paper
         if (s) { for (const [now, was] of [[it, s.it], [cv, s.cv]]) { now.classList.add('turned'); now.style.transform = was.style.transform; was.replaceWith(now); } it.getBoundingClientRect(); } else stage.append(cv, it);
-        s = { key, it, cv, side, head };
+        if (s) s.cv._paint = null; s = { key, it, cv, side, head }; /* what was taken away gets no colour any more */
       }
       const at = floor - (b.id === now.selected ? LIFT * u : 0);
       s.cv.style.transform = `translate(${b.x - s.side}px, ${at - s.head}px)`;
@@ -225,7 +234,7 @@ export function shelf(el, ctx) {
       s.it.setAttribute('aria-selected', String(b.id === now.selected));
       keep.set(b.id, s);
     }
-    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); }
+    for (const [id, s] of shown) if (!keep.has(id)) { s.it.remove(); s.cv.remove(); s.cv._paint = null; }
     shown = keep;
     const c = row.books.find((b) => b.id === now.selected);
     under.hidden = !c;
@@ -246,30 +255,34 @@ export function shelf(el, ctx) {
     const g = ground(null, W, row.i, u, true, edge).stroke; for (let i = 1; i < g.p.length; i += 3) g.p[i] += floor - 6.5 * u; strokes.push(g);
     const cv = h('canvas', { 'aria-hidden': 'true', style: { left: -edge + 'px', top: -HEAD * u + 'px' } });
     paint(cv, { x: 0, y: -HEAD * u, w: W, h: p.rowH + HEAD * u, strokes, blobs, look, seed: row.i * 3 });
-    row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
+    if (row.cv) row.cv._paint = null; row.cv = cv; row.el.replaceChildren(cv, ...items, ...names(row.plan, floor + 7 * u)); row.done = true;
   }
   function drawCase(was, s) {
     if (watch) watch.disconnect();
-    stage.style.height = ''; shown.clear();
+    stage.style.height = ''; for (const o of [...shown.values(), ...rows]) if (o.cv) o.cv._paint = null; shown.clear();
     rows = p.rows.map((r, i) => ({ i, plan: r, done: false, el: h('div', { class: 'm-row', style: { height: p.rowH + 'px' } }) }));
     stage.replaceChildren(h('div', { style: { height: (p.over || 0) + 'px' } }), ...rows.map((r) => r.el));
     el.scrollTop = standAgain(p, was, s); holdStill();
     watch = new IntersectionObserver((seen) => { for (const s of seen) { const r = rows.find((x) => x.el === s.target); if (s.isIntersecting && r && !r.done) paintCase(r); } }, { root: el, rootMargin: '600px 0px' });
     rows.forEach((r) => watch.observe(r.el));
-    const from = el.scrollTop, seen = rows.filter((r) => r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100); seen.forEach(paintCase);
+    paintNear();
   }
+  const paintNear = () => { const from = el.scrollTop; rows.filter((r) => !r.done && r.i * p.rowH < from + el.clientHeight + 100 && (r.i + 1) * p.rowH > from - 100).forEach(paintCase); };
   const rowOf = (id) => rows.find((r) => r.plan.books.some((b) => b.id === id));
   const holdStill = restOnRows(el, () => p);
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
     const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
-    if (to != null && Math.abs(to - s) > 1) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }), holdStill(); // a long way is a jump: nobody can read what flies past, and it would all be painted
+    if (to == null || Math.abs(to - s) <= 1) return;
+    const glide = smooth && !calm && Math.abs(to - s) < H * 1.5; // a long way is a jump: nobody can read what flies past, and it would all be painted
+    stood = Math.min(to, el.scrollHeight - el.clientHeight); el.scrollTo({ top: to, behavior: glide ? 'smooth' : 'auto' }); holdStill(); if (!glide) paintNear(); // no empty shelf for a moment after a jump
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
     layout();
     if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
+    stood = el.scrollTop;
     if (p.mode !== mode && now.onMode) now.onMode(p.mode);
   }
   // A cover whose file has gone: the book is drawn again without one.

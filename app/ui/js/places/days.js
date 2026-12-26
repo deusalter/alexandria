@@ -6,6 +6,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
+import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
@@ -36,10 +37,10 @@ export function mount(main, route, ctx) {
   const home = () => (away() ? '#days' : ((all?.currentExists || ofBook()) && all.openRoute) || '#human-memory');
   const there = () => (away() ? '#days' : open.openRoute || home());
   function name() {
-    if (all.domain === 'manuscript' || ofBook()) return named({ domain: all.domain, path: path || all.path })[0];
+    if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
-    return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
+    return calledOf(m) || (day ? longDate(day) : all.title);
   }
   const fresh = () => refresh([{ kind: 'notes' }]).catch(e => console.error(e));
 
@@ -117,15 +118,27 @@ export function mount(main, route, ctx) {
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...ofBook() ? marksOf(!here || !apart) : parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
     scroll.scrollTop = 0;
-    if (here && apart) toWhatDiffers();
+    if (sought.length && toWhatDiffers([...text.querySelectorAll('.tw-fork'), ...text.querySelectorAll('.tw-mark, p, li, blockquote, h1, h2, h3')].find(x => holds(fold(x.textContent), sought)), whereSought)) sought = []; // what Search found, the first time
+    else if (here && apart) toWhatDiffers();
   }
-  /** The first words that differ are in sight, and where their passage begins too when both fit. */
-  function toWhatDiffers() {
-    const f = text.querySelector('.tw-fork'); if (!f) return;
+  let sought = termsOf(route.query.get('q') || '');
+  /** Where the words that Search found stand in this: many passages can be one that differs. */
+  function whereSought(el) {
+    for (const part of [...el.querySelectorAll('.tw-side'), el]) for (const m of part.textContent.matchAll(/[^\n]+/g)) {
+      if (!holds(fold(m[0]), sought)) continue;
+      let at = m.index + seek(fold(m[0]), sought[0]); const walk = document.createTreeWalker(part, NodeFilter.SHOW_TEXT), r = document.createRange();
+      while (walk.nextNode()) { if (at < walk.currentNode.length) { r.setStart(walk.currentNode, at); r.setEnd(walk.currentNode, at + 1); return r.getClientRects()[0]; } at -= walk.currentNode.length; }
+    }
+    return null;
+  }
+  /** The first words that differ are in sight, and where their passage begins too when both fit. Or this passage. */
+  function toWhatDiffers(f = text.querySelector('.tw-fork'), where = null) {
+    if (!f) return false;
     const top = scroll.getBoundingClientRect().top, tall = scroll.clientHeight, y = r => r.top - top;
     const its = y(f.getBoundingClientRect()), words = Math.min(...[...f.querySelectorAll('mark')].map(m => y(m.getClientRects()[0] || f.getBoundingClientRect())), Infinity);
-    const at = words === Infinity ? its : words;
+    const spot = f && where?.(f), at = spot ? y(spot) : words === Infinity ? its : words;
     if (at > tall * .7) scroll.scrollTop = Math.max(its - tall * .3, at - tall * .6);
+    return true;
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {

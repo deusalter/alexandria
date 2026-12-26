@@ -3,9 +3,10 @@
 import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
+import { FORMULA, read } from './formula.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
-import { longDate } from './mind/daybook.js';
+import { calledOf } from './mind/dates.js';
 import { stem, toNote } from './mind/folders.js';
 import { allKept } from './mind/keeping.js';
 import { workOf } from './mind/things.js';
@@ -129,7 +130,7 @@ async function lastNote() {
 }
 function inNote() {
   const found = noted && brokenAt(...plainAt(noted.content, noted.at)), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
-  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: !day.title || day.title === longDate(day.date) ? '' : partOf(day.title, ''), keys: ['last.note'], mark: `${day.id} ${hash(found.words)}`, ...found };
+  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], mark: `${day.id} ${hash(found.words)}`, ...found };
   const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
   return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], mark: `${noted.path} ${hash(found.words)}`, ...found };
 }
@@ -346,7 +347,7 @@ function once(things, by) {
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref), work: [...A.works, ...A.manuscripts].find(w => w.id === own.id) || null }; }) };
 };
 function found(id, shown, here = null) {
   // One that has the same words at both sides, or is about the paragraph you stopped in, stands there on another day.

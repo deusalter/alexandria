@@ -318,6 +318,7 @@ try {
         return cut;
       });
       must(!cut.length, `${width}: ${cut.join(', ')} cut`);
+      await page.waitForFunction(() => document.querySelector('.is-canvas .cv-tools') && document.querySelector('.is-canvas .nc-more')); // a theme draws the page again
       const alone = await page.evaluate(() => { const at = sel => document.querySelector('.is-canvas ' + sel).getBoundingClientRect(), a = at('.cv-tools'), b = at('.nc-more'); return b.top > a.bottom || b.bottom < a.top; });
       must(!alone, `${width}: its menu stands alone in a row`);
     }
@@ -506,6 +507,59 @@ try {
     must((await page.evaluate(() => document.activeElement.textContent)) === 'Fit', 'the keyboard left its button');
     await name.click();
     await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/n/Coast/Log.md');
+  });
+
+  await runner.check('the words of an arrow lie on no card, and a picture is whole in its card with its name under it', async () => {
+    const card = (id, x, more) => ({ id, x, y: 0, width: 260, height: 160, ...more });
+    fs.writeFileSync(path.join(root, 'Row.canvas'), JSON.stringify({ nodes: [card('a', 0, { type: 'text', text: 'One' }), card('b', 300, { type: 'file', file: 'sketch.png' }), card('c', 860, { type: 'text', text: 'Three' })], edges: [{ id: 'e', fromNode: 'a', fromSide: 'right', toNode: 'c', toSide: 'left', label: 'goes a long way round' }] }) + '\n');
+    await fetch(srv.baseUrl + '/api/notes/tree?sync=1', { headers: srv.headers });
+    for (const where of ['Row.canvas', 'Still.md']) {
+      if (where === 'Still.md') fs.writeFileSync(path.join(root, where), '![[Row.canvas]]\n');
+      await page.evaluate((w) => { location.hash = '#human-memory/n/' + w; }, where);
+      const words = page.locator(where === 'Still.md' ? '.cv-still .cv-said' : '.cv .cv-edge-label');
+      await words.waitFor();
+      const at = () => words.evaluate((el) => { const a = el.getBoundingClientRect(); return [...el.closest('.cv, .cv-still').querySelectorAll('.cv-node')].filter((x) => { const b = x.getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }).length; });
+      await waitForCondition(async () => (await at()) === 0, where + ': its words lie on a card'); // their typeface may still be on its way
+      const img = page.locator('.cv-node.is-picture img');
+      await img.waitFor();
+      must(await img.evaluate((el) => { const a = el.getBoundingClientRect(), b = el.closest('.cv-node').getBoundingClientRect(), body = el.closest('.cv-body'); return a.bottom <= b.bottom && a.right <= b.right && a.width > b.width * 0.8 && body.scrollHeight <= body.clientHeight + 1; }), where + ': the picture is not whole in its card');
+      if (where === 'Row.canvas') {
+        must((await page.locator('.cv-node.is-picture').innerText()).trim() === 'sketch', 'its name');
+        const size = page.viewportSize(), within = () => page.evaluate(() => document.querySelector('.cv-edge-label').getComputedTextLength() + 10 < +document.querySelector('.cv-edge-label-bg').getAttribute('width'));
+        for (const next of [{ width: 2300, height: 1300 }, size]) {
+          await page.setViewportSize(next);
+          await page.waitForTimeout(150);
+          await waitForCondition(within, next.width + ': the words are wider than what is under them');
+        }
+      }
+    }
+  });
+
+  await runner.check('where the words of an arrow have no room of their own, they lie on as little of a card as can be', async () => {
+    const x = await page.evaluate(async () => {
+      const { edgeGeometry } = await import('/ui/js/mind/canvas.js'),
+        card = (x) => ({ x, y: 0, width: 260, height: 160 }),
+        all = [card(0), card(300), card(660)]; // a hundred between the last two, and the words are 130 wide
+      return edgeGeometry(all[0], all[2], {}, all, 130, 26).midX;
+    });
+    must(Math.abs(x - 610) <= 16, 'at ' + x);
+  });
+
+  await runner.check('the last line of a full card fades until you come to its end; one with room has all its words', async () => {
+    const card = (id, x, text) => ({ id, type: 'text', x, y: 0, width: 260, height: 160, text });
+    fs.writeFileSync(path.join(root, 'Full.canvas'), JSON.stringify({ nodes: [card('long', 0, 'The harbour lay under grey rain. '.repeat(30)), card('short', 320, 'Rain.')], edges: [] }));
+    fs.writeFileSync(path.join(root, 'Shows.md'), '![[Full.canvas]]\n');
+    const soft = (sel) => page.evaluate((s) => parseFloat(getComputedStyle(document.querySelector(s)).getPropertyValue('--cv-more')), sel);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    for (const [name, all, theme] of [['Full.canvas', '.cv', 'mordant'], ['Shows.md', '.cv-still', 'mordant'], ['Full.canvas', '.cv', 'tacet']]) {
+      await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}#human-memory/n/${name}`);
+      await page.waitForSelector(all + ' .cv-node:nth-of-type(2) .cv-body, ' + all + ' [data-node-id=short] .cv-body', { state: 'attached' });
+      const [long, short] = await page.evaluate((s) => { const b = [...document.querySelectorAll(s + ' .cv-body')], at = b.findIndex((x) => x.textContent.length > 100); b[at].id = 'long-one'; b[1 - at].id = 'short-one'; return ['#long-one', '#short-one']; }, all);
+      await waitForCondition(async () => (await soft(long)) > 8, name + ': its last line is cut');
+      must((await soft(short)) === 0, name + ': the short one fades');
+      await page.evaluate((s) => { const b = document.querySelector(s); b.scrollTop = b.scrollHeight; }, long);
+      await waitForCondition(async () => (await soft(long)) < 1, name + ': its end fades too');
+    }
   });
 
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));

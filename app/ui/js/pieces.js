@@ -21,6 +21,8 @@ export function announce(msg) {
     el.textContent = text;
   }
 }
+/** Whether what is said now is being gathered, to be heard together (inOneBreath). */
+export const breathing = () => Boolean(breath);
 /** Says first, and everything that is said until work is done, together and once it is: an answer, the page it opened,
     and what was arranged there. One after the other, only the last would be heard. Work that takes long is not waited for. */
 export async function inOneBreath(first, work) {
@@ -144,7 +146,6 @@ export function pick(name, options, chosen, choose) {
   const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => { picked = name; pickedOf = id; clearTimeout(pickedFor); pickedFor = setTimeout(() => { picked = null; }, 5000); choose(id); } })), { within: root, label: name });
   if (again) requestAnimationFrame(() => { if (!button.isConnected || picked !== name) return; if (nowhere()) button.focus({ preventScroll: true }); if (chosen === pickedOf) picked = null; }); // once it shows what you chose, that is done
   button.addEventListener('click', open);
-  button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;
 }
 

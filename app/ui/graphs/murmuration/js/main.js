@@ -16,7 +16,7 @@ import { fitName, ownName } from '../../title.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
 import { createCame, EVER, ALWAYS } from '../../came.js';
-import { composeFor, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, ON_LIGHT, STILL } from '../../composed.js';
+import { wornAs, wardrobe, dress, facts, lettering, moments, shade, spots, strength, tiesOf, STILL } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -440,16 +440,15 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-let { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
+let { sim: pSim, flight: pFlight, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
 /* What an agent composed (../../composed.js), worn instead of the dusk: the same birds, drawn by its formulas. */
 let made = null, worn = null;
-const plain = { pBird, pEdge, pBun, pComp };
-const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
+const plain = { pFlight, pBird, pEdge, pBun, pComp };
+const change = wardrobe(gl, programs, { flight: [SH.TRI_VS, SH.FLIGHT_FS], bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
-  let c = composition && composeFor('murmuration', composition), look = c ? letter(c) : null;
-  if (look && !look.letters.dark) look = letter((c = composeFor('murmuration', composition, ON_LIGHT.murmuration)));
+  const c = composition && wornAs('murmuration', composition), look = c ? letter(c) : null;
   const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
-  made = look; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
+  made = look; worn = next; ({ pFlight, pBird, pEdge, pBun, pComp } = worn ? { pFlight: worn.flight, pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain);
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
   style.textContent = made ? made.css : ''; return true;
 }
@@ -476,9 +475,17 @@ function letter({ parts }) {
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
 gl.bindVertexArray(birdVAO);
-gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, F, false, 0, 0);
+// Two triangles for every bird, and not one square drawn so many times: some graphics cards are slow at many small copies.
+{
+  const corners = new Uint32Array(P * 6);
+  for (let i = 0, k = 0; i < P; i++) for (const c of [0, 1, 2, 2, 1, 3]) corners[k++] = i * 4 + c;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, corners, gl.STATIC_DRAW);
+}
+// What is worked out of every bird for a picture: FLIGHT_FS in shaders.js.
+const workedOut = [0, 1, 2, 3].map(() => texture(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F, null)), working = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, working);
+workedOut.forEach((t, k) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t, 0));
+gl.drawBuffers(workedOut.map((_, k) => gl.COLOR_ATTACHMENT0 + k)); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 // Every tie is a curve of so many pieces. A slow computer takes fewer while the camera travels, as it takes fewer pixels.
 // All of them lie in one buffer, one after the other.
 const strips = [48, 16, 8].map((pieces, i, all) => ({ pieces, first: all.slice(0, i).reduce((sum, n) => sum + (n + 1) * 2, 0), points: (pieces + 1) * 2 }));
@@ -589,6 +596,7 @@ const FIRST = MOODS[moodNow()];
 const WX = { ...WX0, sunAdj: 0, ember: 0, ...FIRST, top: FIRST.top.slice(), low: FIRST.low.slice(), warm: FIRST.warm.slice(), deep: FIRST.deep.slice(), glintCol: FIRST.glintCol.slice() };
 let sunEl = mix(SUN0, LATE, hour), night = 0;
 const dark = () => Math.min(1, night / smooth(-5.0, -9.0, LATE));   // how much of that evening is in the sky, whoever set the sun
+const glow = () => (ui.deco ? dark() : 0);   // how far the lights on the water carry: there is no evening on plain paper
 
 const relZ = () => cam.zoom / fitZoom;
 const toWorld = (px, py) => [cam.x + (px - W / 2) / cam.zoom, cam.y - (py - H / 2) / cam.zoom];
@@ -878,20 +886,31 @@ function render() {
   gl.bindVertexArray(edgeVAO);
   if (E > 0 && standing) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, tie.first, tie.points, E);
   // birds
-  gl.useProgram(pBird.p);
-  bindCommon(pBird, st[0].tex);
-  gl.uniform2f(pBird.u.uCenter, cam.x, cam.y); gl.uniform2f(pBird.u.uViewport, absT.w, absT.h);
-  gl.uniform1f(pBird.u.uZoom, zoomD); gl.uniform1f(pBird.u.uZ0, z0D); gl.uniform1f(pBird.u.uDpr, DPR);
-  gl.uniform1f(pBird.u.uTime, simTime); gl.uniform1f(pBird.u.uDeco, ui.deco ? 1 : 0); gl.uniform1f(pBird.u.uFocusOn, focusOn);
-  gl.uniform1f(pBird.u.uNight, ui.deco ? night : 0); gl.uniform1f(pBird.u.uGlint, ui.deco ? WX.glint : 0);
-  gl.uniform1f(pBird.u.uWind, ui.deco ? WX.wind : 0); gl.uniform1f(pBird.u.uVpScale, vpScale);
-  gl.uniform1f(pBird.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pBird.u.uAurora, ui.deco ? WX.aurora : 0);
-  gl.uniform1i(pBird.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
-  gl.uniform1i(pBird.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
-  gl.uniform1i(pBird.u.uHov, hasAlone() ? -1 : ui.hoverN);
-  if (made) dress(gl, worn, pBird, decoTime, REDUCED, 9);
-  gl.bindVertexArray(birdVAO);
-  if (P > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, P);
+  gl.useProgram(pFlight.p);
+  bindCommon(pFlight, st[0].tex);
+  gl.uniform2f(pFlight.u.uCenter, cam.x, cam.y); gl.uniform2f(pFlight.u.uViewport, absT.w, absT.h);
+  gl.uniform1f(pFlight.u.uZoom, zoomD); gl.uniform1f(pFlight.u.uZ0, z0D); gl.uniform1f(pFlight.u.uDpr, DPR);
+  gl.uniform1f(pFlight.u.uTime, simTime); gl.uniform1f(pFlight.u.uDeco, ui.deco ? 1 : 0); gl.uniform1f(pFlight.u.uFocusOn, focusOn);
+  gl.uniform1f(pFlight.u.uNight, ui.deco ? night : 0); gl.uniform1f(pFlight.u.uGlint, ui.deco ? WX.glint : 0);
+  gl.uniform1f(pFlight.u.uWind, ui.deco ? WX.wind : 0); gl.uniform1f(pFlight.u.uVpScale, vpScale);
+  gl.uniform1f(pFlight.u.uMist, ui.deco ? WX.mist : 0); gl.uniform1f(pFlight.u.uAurora, ui.deco ? WX.aurora : 0);
+  gl.uniform1i(pFlight.u.uSel, linkEdge >= 0 ? T.edges[linkEdge * 2] : ui.sel);
+  gl.uniform1i(pFlight.u.uSel2, linkEdge >= 0 ? T.edges[linkEdge * 2 + 1] : -1);
+  gl.uniform1i(pFlight.u.uHov, hasAlone() ? -1 : ui.hoverN);
+  if (made) dress(gl, worn, pFlight, decoTime, REDUCED, 9);
+  // The birds that only give a flock its body are nine in ten. A slow computer draws every second of them while the camera
+  // travels, and each weighs twice as much: the body stays as dark as it is. Not from near, where you see each of them.
+  const each = grain < 0.7 && rz < 3 ? 2 : 1, body = Math.ceil(totalFollowers / each);
+  gl.uniform4i(pFlight.u.uBody, N, body, each, totalFollowers - body);
+  const birds = N + body + SB;
+  if (P > 0) {
+    gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, working); gl.viewport(0, 0, TEXW, Math.ceil(birds / TEXW));
+    gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, absT.fbo); gl.viewport(0, 0, absT.w, absT.h);
+    gl.useProgram(pBird.p); gl.uniform1i(pBird.u.uTexW, TEXW); gl.uniform2f(pBird.u.uViewport, absT.w, absT.h); gl.uniform1f(pBird.u.uDpr, DPR);
+    ['wAt', 'wSize', 'wInk', 'wLook'].forEach((name, k) => bindTex(gl, k, workedOut[k], pBird.u[name]));
+    gl.bindVertexArray(birdVAO); gl.drawElements(gl.TRIANGLES, birds * 6, gl.UNSIGNED_INT, 0);
+  }
   gl.disable(gl.BLEND);
   // composite
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -2770,7 +2789,7 @@ sched = createRest({
   travels: () => !!(cam.fly || cam.dragging || cam.keys.size > 0 || Math.abs(cam.targetLogZ - cam.logZ) > 0.004 || (Math.abs(cam.vx) + Math.abs(cam.vy)) * cam.zoom > FAST),
   onGrain: (k) => { grain = k; pixels(); },
 });
-mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: () => hour * dark(), reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), there: () => lookUp(farX, farY, 1), night: glow, reduced: REDUCED, corner: HOSTEDQ ? [370, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour
@@ -2862,7 +2881,7 @@ window.addEventListener('message', (ev) => {
     try { ev.source.postMessage({ type: 'graph.directed', ok, applied, refused }, origin); } catch (_) {}
   });
 });
-window.MURM = { ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
+window.MURM = { glow, ambCheck: () => (ambCap.classList.contains('on') && getComputedStyle(ambCap).opacity > 0.5 ? ambInk : -1), motionOver, light: (id) => fTargetR[G.nodes.findIndex((n) => (n.ref || n.id) === id)], N, E, P, C, K, SB, NP, R_N, tGen, tLay, cl, cam, ui, roosts, select, setDeco, startAmbient, stopAmbient, flyTo, flyToFlock, openPage, closePage, homeX, homeY,
   find: (ref) => G.nodes.findIndex((n) => n.ref === ref), findNode, screenOf: (i) => toScreen(homeX[i], homeY[i]), relZ, simTime: () => simTime,
   focusInfo: () => focusInfo && { drawn: focusInfo.drawn.size, total: focusInfo.total }, sun: () => sunEl, isReal, capAudit, capFading: () => caps.filter((el) => { const o = parseFloat(el.firstChild.style.opacity || 0); return o > 0.06 && o < 0.8; }).length, fit: () => [FIT_X, FIT_Y, fitZoom], label: (i) => (G.nodes[i] ? G.nodes[i].label : '') };
 

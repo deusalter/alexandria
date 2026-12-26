@@ -6,13 +6,30 @@ import { arrow, openMenu } from '../menu.js';
 import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { amidst, comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
-import { KINDS, TEMPLATES, toTemplate } from './templates.js';
+import { KINDS, TEMPLATES, toTemplate, useAsTemplate } from './templates.js';
 import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
+
+/** An empty sheet of each kind: one you press becomes a template, its name ready to be typed. */
+function sheets() {
+  const marks = { day: String(new Date().getDate()), chapter: '1' };
+  const el = h('div', { class: 'tp-sheets', role: 'group', 'aria-label': 'New template' },
+    KINDS.map(([kind, name]) => h('button', {
+      type: 'button',
+      'data-kind': kind,
+      onclick: async () => {
+        if (el.ariaBusy) return;
+        el.ariaBusy = 'true';
+        await useAsTemplate(kind, { name: '', content: '' });
+        el.ariaBusy = null;
+      },
+    }, h('span', { class: 'tp-sheet', 'aria-hidden': 'true' }, marks[kind] || null), name)));
+  return el;
+}
 
 export async function templates(P, path, naming) {
   if (path) return one(P, path, naming);
@@ -73,6 +90,7 @@ async function one(P, path, naming) {
   if (mine) t.rev = mine.rev;
   let saved = mine ? mine.saved : t.page,
     timer = null,
+    pace = { since: 0, last: 0 }, // see patience
     left = false, // you went to another page
     back = null,
     sent = null, // the words that are on their way to the file
@@ -84,11 +102,13 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience(pace), true))) });
   const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
-  const save = () => (clearTimeout(timer), inTurn(write));
+  /** going: you may be in the middle of writing. */
+  const save = going => (clearTimeout(timer), (pace.since = 0), inTurn(() => write(going)));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
-  async function write() {
+  async function write(going) {
+    pace.since = 0;
     const page = body.text();
     if (page === saved) return;
     try {
@@ -99,17 +119,27 @@ async function one(P, path, naming) {
     } catch (e) {
       if (e.status !== 409 && e.status !== 404 && e.status !== 422) {
         toast('Not saved yet. Trying again.');
-        timer = setTimeout(save, 4000);
+        clearTimeout(timer);
+        timer = setTimeout(save, 4000, true);
+        return;
+      }
+      if (going && amidst(pace)) {
+        clearTimeout(timer);
+        timer = setTimeout(save, 700, true);
         return;
       }
       // Changed or gone somewhere else, or not a file that can be written over: what you wrote becomes a template beside it.
+      let made;
       for (let k = 1; ; k++)
         try {
-          await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page });
+          made = (await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page })).template;
           break;
         } catch (x) {
           if (x.status !== 409 || k > 20) throw x;
         }
+      t = made; // what you wrote meanwhile goes there too
+      title.value = t.name;
+      fit();
       saved = page;
       toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
       if (nowOpen() === P) go(TEMPLATES, { replace: true });
@@ -189,6 +219,8 @@ async function one(P, path, naming) {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This template',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e =>
         openMenu(
           e.currentTarget,

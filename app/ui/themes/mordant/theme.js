@@ -1,12 +1,8 @@
 /* Mordant — theme manifest and slots. Ported from design/directions/04-illuminated. */
 import * as kit from '../../js/theme-kit.js';
 import { shelf } from './shelf.js';
+import { vine } from './vine.js';
 import { Wash } from './wash.js';
-
-const PIG = ['#E0A92E', '#B8324A', '#2D5FA8', '#2F7F62', '#C2491F'];
-const rnd = s => () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
-const NS = 'http://www.w3.org/2000/svg';
-const svg = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 
 // Pools of colour that ran to the edges of the sheet: [pigment, side, y as a part of the sheet, size, seed, reach], in units.
 // Each is painted around its own middle on a strip laid along the line where words begin, so it has one shape in every window and
@@ -26,14 +22,15 @@ function washes(host) {
   pools = { key, el, stop }; host.prepend(el);
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "IM Fell Double Pica"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'mordant', name: 'Mordant', origin: '04-illuminated',
   tagline: 'Damp paper and a living plant; whose words they are is told by how they were printed.',
   conditions: ['day', 'night'], conditionNames: { day: 'the impression', night: 'the plate' },
-  epithets: { library: 'the bed', 'human-memory': 'the roots', 'agent-memory': 'the baths', discovery: 'the grafts', graph: 'the plant' },
+  epithets: { library: 'the bed', 'human-memory': 'the roots', discovery: 'the grafts', graph: 'the plant' },
   swatch: { ground: '#F3EDDD', leaf: '#F3EDDD', ink: '#24201C', accent: '#A93E19', chips: ['#F3EDDD', '#274764', '#A93E19'] },
   graph: 'cloisonne', outlines: true,
-  reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it.',
+  reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it. In a chapter, every passage you mark opens a blossom, and a note puts out leaves.',
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
