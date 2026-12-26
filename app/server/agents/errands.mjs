@@ -150,7 +150,8 @@ async function aboutOf(archiveDir, raw) {
   if (!words) return null;
   const quote = words.length > MAX_ABOUT_CHARS ? words.slice(0, words.lastIndexOf(' ', MAX_ABOUT_CHARS) + 1 || MAX_ABOUT_CHARS).trimEnd() + ' …' : words;
   const text = anchor.textId ? await getTextById(archiveDir, anchor.textId).catch(() => null) : null;
-  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote, at: new Date().toISOString() };
+  const about = { ref: anchor.ref || anchor.textId || anchor.refs?.[0] || null, ...(anchor.refs ? { refs: anchor.refs } : {}), ...(anchor.textId ? { textId: anchor.textId } : {}), workId: anchor.workId || text?.workId || null, title: text?.title || null, quote };
+  if (/^ms-/.test(about.ref || about.refs?.[0] || '')) about.at = new Date().toISOString(); // its number may be another chapter's later
   await mayGo(archiveDir, about);
   return about;
 }
