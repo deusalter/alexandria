@@ -56,7 +56,7 @@ const settle = () => new Promise((done) => {
   watch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   const look = () => {
     const now = performance.now(), moves = document.getAnimations().some((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime < 1e7);
-    const there = document.getElementById('main')?.childElementCount && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete || i.loading === 'lazy') && !moves;
+    const there = document.getElementById('main')?.childElementCount && document.fonts.status === 'loaded' && [...document.images].every((i) => i.complete || i.loading === 'lazy') && !document.querySelector('[data-dry]') && !moves;
     if (there && now - changed > 350) { watch.disconnect(); done(true); } else if (now - from > 9000) { watch.disconnect(); done(false); } else setTimeout(look, 60);
   };
   look();
