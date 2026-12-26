@@ -6,7 +6,8 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, ended, headOf, linksByName, sourceOffset } from './markdown.js';
+import { carry, endsOf, plain, withEnds } from './line-ends.js';
+import { blocksOf, draw, ended, headOf, linksByName, sourceOffset, starred } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
@@ -17,27 +18,28 @@ const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.cl
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
 export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
-  // One kind of line end is put back as it was. A file that mixes them is left alone, but for the block you write in.
-  const ends = t => t.includes('\r\n') && !/(^|[^\r])\n/.test(t),
-    plain = t => (ends(t) ? t.replaceAll('\r\n', '\n') : t);
   let src = plain(text),
-    crlf = ends(text),
+    ends = endsOf(text), // what its lines end in in the file, also when that is not the same for all of them
     blocks = [],
     open = null;
-  const before = [],
+  const before = [], // the page as it was: { src, ends }
     after = [];
+  /** Other words on the page. Every line that stays keeps its end. */
+  const say = next => {
+    ends = carry(ends, src, next);
+    src = next;
+  };
   const el = h('div', { class: 'sheet', role: 'group', 'aria-label': label });
   let told = src; // what onChange last heard
   const words = () => {
-    const s = bare() ? open.was : src;
-    return crlf ? s.replaceAll('\n', '\r\n') : s;
+    return bare() ? withEnds(open.was, carry(ends, src, open.was)) : withEnds(src, ends);
   };
   const change = () => {
     told = src;
     onChange(words());
   };
   const remember = () => {
-    if (before.at(-1) !== src) before.push(src);
+    if (before.at(-1)?.src !== src) before.push({ src, ends });
     if (before.length > 200) before.shift();
     after.length = 0;
   };
@@ -46,7 +48,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     const at = moved(blocks[+d.dataset.i].start) + inBlock;
     close();
     remember();
-    src = src.slice(0, at) + (on ? 'x' : ' ') + src.slice(at + 1);
+    say(src.slice(0, at) + (on ? 'x' : ' ') + src.slice(at + 1));
     const box = [...el.querySelectorAll('.md-box')].indexOf(document.activeElement);
     paint();
     if (box >= 0) el.querySelectorAll('.md-box')[box]?.focus({ preventScroll: true }); // drawn again under your hand
@@ -147,7 +149,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   function atEnd() {
     close();
     const was = src;
-    src += gap(src);
+    say(src + gap(src));
     edit({ start: src.length, end: src.length, kind: 'text' }, 0, el.lastChild);
     open.was = was; // nothing written there: nothing changed
     open.gap = src.slice(was.length);
@@ -175,14 +177,20 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       put(box, s.slice(from, to), from - n, to + n);
       return box.setSelectionRange(from - n, to - n);
     }
+    const [f, l] = starred(s, from, to, n) || [];
+    if (l) {
+      const [i, j] = [at, box.selectionEnd]; // it goes from all the words that have it, and you stay where you are
+      put(box, s.slice(f + n, l), f, l + n);
+      return box.setSelectionRange(i - n, j - n);
+    }
     put(box, m + s.slice(from, to) + m, from, to);
     box.setSelectionRange(from + n, to + n);
   }
   const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
     if (bare()) {
-      if (before.at(-1) === src) before.pop();
-      src = open.was;
+      if (before.at(-1)?.src === src) before.pop();
+      say(open.was);
       if (told !== src) change(); // written there and taken out again
     }
     open = null;
@@ -232,11 +240,11 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   const blockAt = at => { const i = blocks.findIndex(b => b.end >= at); return i < 0 ? blocks.length - 1 : i; };
   /** The change is in the block under your hands, and all you wrote is saved: it is opened again as it is now, with your
       caret at the word it was at. When that word is gone it is let go: what you type must not land in another. */
-  function reopen(now, crlfNow, moves) {
+  function reopen(now, endsNow, moves) {
     const { box, start, end, cell, kind } = open, at = x => (cell ? placeInTable(src.slice(start, end), cell.r, cell.c, x) : x);
     const [a, z] = [box.selectionStart, box.selectionEnd].map(x => moves(at(x) + start)), back = steady(moves);
     src = told = now;
-    crlf = crlfNow;
+    ends = endsNow;
     before.length = after.length = 0;
     open = null;
     hide();
@@ -273,6 +281,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     });
     box.value = cell ? cell.words : src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell, block: src.slice(b.start, b.end) };
+    open.had = new Map([[open.block, ends]]);
     if (!cell) box.folds = foldsOf(at);
     editedAt = b.start;
     remember();
@@ -299,7 +308,12 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     box.addEventListener('input', () => {
       if (!open || open.box !== box) return;
       const now = cell ? cell.write(box.value) : box.value;
-      src = src.slice(0, open.start) + now + src.slice(open.end);
+      say(src.slice(0, open.start) + now + src.slice(open.end));
+      if (typeof ends !== 'string') {
+        // Words that were in the field before have the ends they had, also when Ctrl+Z brought them back.
+        ends = open.had.get(now) || ends;
+        if (open.had.size < 2000) open.had.set(now, ends);
+      }
       open.end = open.start + now.length;
       runs();
       fit();
@@ -369,7 +383,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
         to = open.start;
       close();
       remember();
-      src = src.slice(0, from) + src.slice(to);
+      say(src.slice(0, from) + src.slice(to));
       change();
       paint();
       const k = blocks.findIndex(b => b.start <= from && b.end >= from);
@@ -422,10 +436,10 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   function undo(from, to) {
     if (!from.length) return;
     let was = from.pop();
-    while (was === src && from.length) was = from.pop();
-    if (was === src) return;
-    to.push(src);
-    src = was;
+    while (was.src === src && from.length) was = from.pop();
+    if (was.src === src) return;
+    to.push({ src, ends });
+    ({ src, ends } = was);
     paint();
     change();
   }
@@ -464,7 +478,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   function replace(from, to, words, caret, left) {
     close();
     remember();
-    src = src.slice(0, from) + words + src.slice(to);
+    say(src.slice(0, from) + words + src.slice(to));
     paint();
     write(caret);
     if (left != null && open) open.was = left;
@@ -473,7 +487,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
   /** Other words in place of a stretch, as one step to undo. */
   function swap(from, to, words) {
     remember();
-    src = src.slice(0, from) + words + src.slice(to);
+    say(src.slice(0, from) + words + src.slice(to));
     paint();
     change();
   }
@@ -671,7 +685,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       close();
       if (!again) remember();
       src = plain(t);
-      crlf = ends(t);
+      ends = endsOf(t);
       paint();
       if (!again) change();
       if (at == null) return;
@@ -715,6 +729,22 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       undo(...(on ? [after, before] : [before, after]));
     },
     text: words,
+    /** The words you have chosen, as places in the source, or null. */
+    picked() {
+      if (open) return open.cell || open.box.selectionStart === open.box.selectionEnd ? null : { from: open.start + open.box.selectionStart, to: open.start + open.box.selectionEnd };
+      const c = chosen.now();
+      return c && { from: c.words, to: c.to };
+    },
+    /** Where you are writing, or null; and back to it. */
+    get at() {
+      return open && !open.cell && !bare() ? open.start + open.box.selectionStart : null;
+    },
+    back(at) {
+      if (at == null || at > src.length) el.focus({ preventScroll: true });
+      else write(at);
+    },
+    /** Where a stretch of the source stands on the page: ranges, none in the block you write in. */
+    shown: chosen.shown,
     start() {
       const begin = next?.src === src ? next.to : null;
       next = null;
@@ -725,7 +755,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     },
     set(t) {
       src = plain(t);
-      crlf = ends(t);
+      ends = endsOf(t);
       told = src;
       before.length = after.length = 0;
       open = null;
@@ -746,7 +776,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
         open.start = open.end = next.length;
       } else if (open) {
         const mine = placeIn(now);
-        if (!mine) return !composing && (reopen(now, ends(t), moves), true);
+        if (!mine) return !composing && (reopen(now, endsOf(t), moves), true);
         if (open.was != null) {
           // begun at the end: this is the page again when you take your words out
           const above = now.slice(0, mine.start),
@@ -757,13 +787,15 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
         open.end = mine.end;
       }
       const back = steady(moves);
-      src = next;
-      told = now;
-      crlf = ends(t);
+      src = told = now;
+      ends = endsOf(t);
+      say(next);
       before.length = after.length = 0; // going back would take away what the other wrote
       if (open) {
+        open.had = new Map([[src.slice(open.start, open.end), ends]]);
         editedAt = open.start;
-        before.push(bare() ? src : src.slice(0, open.start) + open.block + src.slice(open.end));
+        const was = bare() ? src : src.slice(0, open.start) + open.block + src.slice(open.end);
+        before.push({ src: was, ends: carry(ends, src, was) });
       }
       paint();
       back();

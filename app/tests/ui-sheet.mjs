@@ -163,6 +163,7 @@ try {
       [['One ', b, 'two ', i, 'three', i, ' four', b, '.'], 'One **two *three* four**.'],
       [['One ', b, b, 'two.'], 'One two.'],
       [['One two', b, b], 'One two'],
+      [['One ', b, ' ', b, 'two.'], 'One  two.'],
       [['One ', b, 'two', b, b, ' and three', b, '.'], 'One **two and three**.'],
       [['One ', b, 'two ', i, 'three', i, ' four', b, b, ' five', b, '.'], 'One **two *three* four five**.'],
       [['One ', b, 'two ', i, 'three', b, ' four'], 'One **two *three*** four'],
@@ -174,6 +175,49 @@ try {
     must((await said()) === 'One **two**', 'the word at the caret: ' + JSON.stringify(await said()));
     await page.keyboard.press('Control+z');
     must((await said()) === 'One two', 'not taken back in one step: ' + JSON.stringify(await said()));
+  });
+
+  await runner.check('Ctrl B in one of several bold words takes the bold off all of them, and you stay where you are', async () => {
+    // | is where you are, or both ends of what is chosen.
+    for (const [was, key, is] of [
+      ['One **two th|ree four** five', 'b', 'One two th|ree four five'],
+      ['One **two |three| four** five', 'b', 'One two |three| four five'],
+      ['One *two th|ree four* five', 'i', 'One two th|ree four five'],
+      ['One ***two th|ree*** four', 'b', 'One *two th|ree* four'],
+      ['One ***two th|ree*** four', 'i', 'One **two th|ree** four'],
+      ['One **two *th|ree x* four** five', 'b', 'One two *th|ree x* four five'],
+      ['One **two *th|ree x* four** five', 'i', 'One **two th|ree x four** five'],
+      ['One **two *three* fo|ur five** six', 'b', 'One two *three* fo|ur five six'],
+      ['One **two** th|ree **four** five', 'b', 'One **two** **|three|** **four** five'],
+      ['One **two th|ree** four', 'i', 'One **two *|three|*** four'],
+      ['One **two `a ** b` th|ree** four', 'b', 'One two `a ** b` th|ree four'],
+      ['One `a **b` th|ree `c** d` four', 'b', 'One `a **b` **|three|** `c** d` four'],
+      ['**the area is 5*3 me|tres** now', 'b', 'the area is 5*3 me|tres now'],
+      ['One __two th|ree four__ and _five_', 'b', 'One two th|ree four and _five_'],
+      ['One ==two **th|ree four** five== six', 'b', 'One ==two th|ree four five== six'],
+      // Stars that are not drawn as such are none of its business.
+      ['The optimum $x^*$ and its du|al $y^*$ agree.', 'i', 'The optimum $x^*$ and its *|dual|* $y^*$ agree.'],
+      ['- 2*4 screws\n- wood gl|ue\n- 3*6 boards', 'i', '- 2*4 screws\n- wood *|glue|*\n- 3*6 boards'],
+      ['- 2**3 is 8\n- then th|is\n- 3**2 is 9', 'b', '- 2**3 is 8\n- then **|this|**\n- 3**2 is 9'],
+      ['**the area is 5*3 me|tres** now', 'i', '**the area is 5*3 *|metres|*** now'],
+      ['See [[a*b]] and th|en [[c*d]].', 'i', 'See [[a*b]] and *|then|* [[c*d]].'],
+      ['From https://a.org/*/b to|day https://a.org/*/c', 'i', 'From https://a.org/*/b *|today|* https://a.org/*/c'],
+      ['> [!note] 2*4 screws\n> and th|en 3*6 boards', 'i', '> [!note] 2*4 screws\n> and *|then|* 3*6 boards'],
+      ['* one\n* |*Dune* by Herbert', 'i', '* one\n* *|**Dune* by Herbert'],
+    ]) {
+      await lay(was.replaceAll('|', ''));
+      await page.locator('#desk .md-block').first().click();
+      const box = page.locator('#desk textarea').first();
+      await box.waitFor();
+      const ends = [was.indexOf('|'), was.lastIndexOf('|')].map((x, i) => (i && x !== was.indexOf('|') ? x - 1 : x));
+      await box.evaluate((e, [a, z]) => e.setSelectionRange(a, z), ends);
+      await page.keyboard.press('Control+' + key);
+      const got = await box.evaluate(e => (e.selectionStart === e.selectionEnd ? e.value.slice(0, e.selectionStart) + '|' + e.value.slice(e.selectionStart) : e.value.slice(0, e.selectionStart) + '|' + e.value.slice(e.selectionStart, e.selectionEnd) + '|' + e.value.slice(e.selectionEnd)));
+      must(got === is, `${key} in ${was}: ${got} instead of ${is}`);
+      await page.keyboard.press('Control+z');
+      must((await box.inputValue()) === was.replaceAll('|', ''), 'not taken back in one step: ' + (await box.inputValue()));
+      await page.keyboard.press('Escape');
+    }
   });
 
   await runner.check('names are offered after [[', async () => {
