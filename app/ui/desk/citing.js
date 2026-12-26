@@ -72,7 +72,7 @@ export function makeCiting(room) {
     constructor() { super(); this.works = printed.works; this.style = room.style(); this.styles = styles; this.missing = printed.missing.join(); }
     eq(o) { return o.style === this.style && o.styles === this.styles && o.missing === this.missing && o.works.length === this.works.length && this.works.every((w, i) => w.html === o.works[i].html); }
     toDOM() {
-      const list = h('div', { class: 'works-list' + (/note|mla|chicago|apa|author-date/.test(this.style) ? '' : ' plain') }, this.works.map((w) => h('p', { class: 'work', 'data-id': w.id, html: w.html })));
+      const list = h('div', { class: 'works-list' + (/note|mla|chicago|apa|author-date/.test(this.style) ? '' : ' plain') }, this.works.map((w) => h('p', { class: 'work', 'data-id': w.id, html: whole(w.html) })));
       const name = styles.length ? pick('Style', styles.map((s) => [s.id, nameOfStyle(s)]), this.style, restyle) : null;
       return h('section', { class: 'works even', 'aria-label': headingFor(this.style) }, h('div', { class: 'works-head' }, h('h2', null, headingFor(this.style)), name), list,
         printed.missing.length ? h('p', { class: 'works-missing' }, 'Not among your sources: ', printed.missing.map((k) => '@' + k).join(', ')) : null);
@@ -97,10 +97,12 @@ export function makeCiting(room) {
     if (dead || turn !== asked) return; if (view.state.doc !== state.doc) return ask(60);
     const out = []; for (const [key, list] of Object.entries(r.chapters || {})) for (const c of list) {
       const from = begins[key] + c.from, to = begins[key] + c.to, note = c.note != null, alone = note && c.noteNumber == null;
-      out.push({ from, to, raw: state.sliceDoc(from, to), html: note ? c.noteHtml : c.html || esc(c.text), plain: c.note || c.text, note: note && !alone, alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
+      out.push({ from, to, raw: state.sliceDoc(from, to), html: whole(note ? c.noteHtml : c.html || esc(c.text)), plain: c.note || c.text, note: note && !alone, alone, no: note && !alone ? c.noteNumber : 0, name: note && /^\D/.test(c.text) ? c.text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '', missing: !!c.missing });
     }
     last = now; finish(view, out.sort((a, b) => a.from - b.from), r);
   }
+  // A year before Christ is one thing: its two letters never go to the next line alone.
+  const whole = (html) => String(html).replace(/\b\d+ BC\b(?![^<]*>)/g, '<span class="cite-year">$&</span>');
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   function finish(view, list, r) { printed = { works: r.works || [], missing: r.missing || [] }; view.dispatch({ effects: [set.of(list), shown.of(null)] }); room.onPrinted?.(); }
   function restyle(id) { room.setStyle(id); ask(0); }

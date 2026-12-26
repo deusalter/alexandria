@@ -51,7 +51,7 @@ export function openBook(ctx, id) {
     chars: t.chars || (t.blocks || []).reduce((n, b) => n + linesOf(b).length, 0) || (t.words || 1) * 6 }));
 
   // The chapters whose name has these words. "Chapter 4" finds the one that is printed "CHAPTER IV", though only that is shown.
-  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ').toLowerCase()])), named = (q) => chapters.filter((c) => names.get(c.id).includes(q.toLowerCase()));
+  const names = new Map(texts.map((t) => [t.id, [t.label, t.title || t.short].filter(Boolean).join(' ')])), named = (q) => { const re = pattern(q); return chapters.filter((c) => !re || names.get(c.id).search(re) >= 0); };
 
   function shapeChapter(textId, t) {
     const blocks = t.blocks || [], notes = t.footnotes || [];

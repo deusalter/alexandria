@@ -7,7 +7,7 @@
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, backOutOfAsk, openAsk } from '../ask.js';
 import { A, agentName, api } from '../archive.js';
-import { on as heed } from '../bus.js';
+import { emit, on as heed } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -97,15 +97,19 @@ function load(gid) {
   G.gid = gid;
   const g = GRAPHS[gid];
   host.dataset.graph = gid;
-  veiled(gid);
+  const seen = veiled(gid);
   let rec = G.frames[gid];
   if (!rec) {
     const kept = Object.keys(G.frames).sort((a, b) => G.frames[a].at - G.frames[b].at);
     while (kept.length >= KEEP) { const id = kept.shift(); G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
-    const f = h('iframe', { class: 'graph-frame', src: g.url(), title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
+    const f = h('iframe', { class: 'graph-frame', title: g.name, tabindex: '-1', 'aria-hidden': 'true' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now(), index: [] };
     host.append(f);
     f.addEventListener('load', () => wire(f));
+    // The graph keeps this window busy while it begins, so what you see until then comes first.
+    const begin = () => (f.src = rec.url = g.url());
+    if (seen) seen.then(begin);
+    else begin();
   }
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
@@ -115,6 +119,7 @@ function load(gid) {
 }
 function wire(f) {
   forwardKeys(f.contentWindow);
+  for (const what of ['pointermove', 'pointerdown', 'keydown', 'wheel']) f.contentWindow.addEventListener(what, e => emit('here', e), { capture: true, passive: true }); // that you are here is not seen from outside the frame
   // It says when it is ready. If it cannot draw on this computer it says that on its own page, which is then shown.
   const cannot = () => [...f.contentDocument.querySelectorAll('#fail, #nogl')].some(e => e.getClientRects().length);
   const look = () => {
@@ -129,7 +134,10 @@ function wire(f) {
 let card = null,
   days = null, // on #graph/days
   find = null; // while the place is open
-const tell = message => G.post({ type: 'graph.control', ...message });
+const tell = message => {
+  if (G.frames[G.gid]) G.frames[G.gid].asked = true; // it no longer looks as it opens
+  return G.post({ type: 'graph.control', ...message });
+};
 const legendOpen = () => {
   try { return !!G.win()?.graph?.legend?.(); } catch { return false; } // the graph's page is not there yet
 };
@@ -202,6 +210,23 @@ window.addEventListener('message', ev => {
     if (hash) go(hash);
   }
 });
+// ---------- until it is drawn ----------
+/** The last picture of a plain graph, or your books in pencil the first time (mind/first-sight.js, fetched when the graph is opened). */
+const firstSight = () => import('../mind/first-sight.js');
+const SOON = 2000; // however slow that is, the graph waits no longer
+const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+/** Settles once that can be seen. */
+const soon = there => Promise.race([there.then(painted, () => {}), new Promise(done => setTimeout(done, SOON))]);
+function atFirst(gid) {
+  const waits = () => G.gid === gid && !G.frames[gid]?.ready && !shown;
+  const byName = () => waits() && (veil.querySelector('.gv-name').textContent = GRAPHS[gid].name);
+  return firstSight().then(m => m.show(veil, gid, waits, src => shows({ plain: true, id: `last-${gid}` }, src))).then(there => there || byName(), byName);
+}
+/** Keeps what it looks like now that it is drawn, if it is as it always opens. */
+function keepLook(gid, rec) {
+  const plain = () => G.frames[gid] === rec && G.gid === gid && G.shown && !rec.wears && !rec.asked && !hand.graphHeld(gid) && !state.about && !days;
+  firstSight().then(m => m.keep(gid, rec.frame.contentWindow, plain)).catch(() => {}); // the next first sight is the one before, or the pencil
+}
 // ---------- the picture it wears ----------
 /** The one that is on, if it is of this graph. */
 const due = gid => (dressed()?.graph === gid ? dressed() : null);
@@ -224,12 +249,16 @@ async function putOn(rec, c) {
     takesOff();
   }
 }
-/** Until the graph stands there, its picture does, or its name if it wears none. */
+/** Until the graph stands there, a picture of it does: the one it wears, the last there was, or a sketch in pencil.
+    What there is to wait for until that can be seen, or null. */
 let shown = null; // the one the veil has
 function veiled(gid) {
   const flown = !due(gid) && shown === `plain-${gid}`; // you chose it from its picture, and that is there still
-  veil.querySelector('.gv-name').textContent = due(gid) || flown ? '' : GRAPHS[gid].name;
-  if (!flown) shows(due(gid));
+  veil.querySelector('.gv-name').textContent = '';
+  veil.querySelector('.gv-sketch')?.remove();
+  if (flown) return null;
+  const pic = shows(due(gid));
+  return G.frames[gid]?.ready ? null : soon(pic ? pic.decode() : atFirst(gid));
 }
 function shows(c, src) {
   const old = veil.querySelector('.gv-pic'), id = c && (c.plain ? c.id : pictureOf(c));
@@ -279,6 +308,7 @@ async function markReady(gid) {
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
   days?.ready();
+  keepLook(gid, rec);
 }
 
 // Keys inside the graph: the shell's own keys still work there (Back, places, help, hold U).
