@@ -54,8 +54,8 @@ export function mount(host, route, ctx) {
     geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
     for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); page.classList.toggle('lone', !!type.lone); roomy(); brief(); if (view) beside?.dress();
   }
-  /** How wide the one number is that is left when the others have given way. */
-  function least() { const n = place.querySelector('.read-n'), first = yields.slice(0, numbers.length - 1), last = numbers.find((x) => !first.includes(x)); if (!n || !last) return 0; const was = n.textContent; n.textContent = last; const w = n.offsetWidth; n.textContent = was; return w; }
+  /** How wide the one number is that is left when the others have given way, with the room between it and the name. */
+  function least() { const n = place.querySelector('.read-n'), first = yields.slice(0, numbers.length - 1), last = numbers.find((x) => !first.includes(x)); if (!n || !last) return 0; const was = n.textContent; n.textContent = last; const w = n.offsetWidth; n.textContent = was; return w + (parseFloat(getComputedStyle(n).marginInlineStart) || 0); }
   // The words of the foot have the room they need: in a small window, or with a book beside it, they stand closer, and then
   // one after another steps aside, no more than must, until there is more of it (they have their keys).
   function roomy() {
