@@ -142,9 +142,17 @@ try {
     }
     const where = { platform: 'win32', env: { OneDrive: cloud.toUpperCase() }, home };
     assert.equal(cloudOf(inCloud, where), 'OneDrive', 'whatever the capitals');
-    assert.equal(cloudOf(`${cloud}Old`, where), null, 'a name that only begins the same');
-    assert.equal(cloudOf(inCloud, { platform: 'win32', env: {}, home }), null);
-    assert.equal(cloudOf(inCloud, { platform: 'win32', env: { OneDrive: '' }, home }), null);
+    const sync = path.join(home, 'Sync');
+    assert.equal(cloudOf(`${sync}Old`, { platform: 'win32', env: { OneDrive: sync }, home }), null, 'a name that only begins the same');
+    const second = path.join(home, 'OneDrive - Second', 'Documents');
+    assert.equal(cloudOf(second, where), 'OneDrive', 'a second work account, which no variable names');
+    assert.equal(suggestedArchiveDir(second, where), path.join(home, 'Alexandria'));
+    for (const [folder, service] of [['Dropbox', 'Dropbox'], ['iCloudDrive', 'iCloud'], ['Google Drive', 'Google Drive'], ['My Drive', 'Google Drive']]) {
+      assert.equal(cloudOf(path.join(home, folder, 'Notes'), where), service, folder);
+    }
+    assert.equal(cloudOf(path.join(home, 'Drive'), where), null);
+    assert.equal(cloudOf(plain, { platform: 'win32', env: {}, home }), null);
+    assert.equal(cloudOf(plain, { platform: 'win32', env: { OneDrive: '' }, home }), null);
 
     // An archive that already stands in Documents is not left behind.
     await fsp.mkdir(path.join(inCloud, 'Alexandria', 'books'), { recursive: true });
@@ -176,7 +184,7 @@ try {
           canOfferStarterBooks: true, cloud: p.includes('OneDrive') ? 'OneDrive' : p.includes('Mobile Documents') ? 'iCloud' : null,
         });
         window.alexandriaSetup = {
-          getInitialState: async () => ({ suggestedPath: '/home/someone/Alexandria', recentArchives: [] }),
+          getInitialState: async () => ({ suggestedPath: '/home/someone/Alexandria', recentArchives: [], missingPreviousArchive: '/home/someone/OneDrive/Gone' }),
           inspectFolder: async (p) => look(p),
           setLight() {},
           onSeedProgress() {},
@@ -194,6 +202,8 @@ try {
       await page.fill('#path-input', '/home/someone/Alexandria');
       await says('A new archive folder will be created here.');
       assert.equal(await status.evaluate((el) => el.classList.contains('is-error')), false);
+      await page.fill('#path-input', '/home/someone/OneDrive/Gone');
+      await says('Your previous archive folder is no longer here. Choose its new location, or create a new archive.');
     } finally {
       await browser.close();
       await ws.close();

@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
+import { syncedPart } from '../server/check/files.mjs';
 import { importEpubFile } from '../server/epub.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { normalizeDesktopConfig } from './config.mjs';
@@ -22,6 +23,8 @@ export function defaultArchiveDir(documentsDir) {
 
 const ARCHIVE_MARKS = ['books', 'manuscripts', 'state.json', 'notes', 'memory'];
 const ONEDRIVE = ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'];
+/** Whose a synced folder is, by the beginning of its name. */
+const SERVICES = [[/^onedrive/i, 'OneDrive'], [/^dropbox/i, 'Dropbox'], [/^(icloud|mobile documents)/i, 'iCloud'], [/^(google drive|my drive)/i, 'Google Drive']];
 
 let finderSays;
 /** Whether this Mac keeps Desktop and Documents in iCloud Drive, as Finder notes it. */
@@ -51,8 +54,8 @@ function followed(target) {
 }
 
 /**
- * The cloud this computer's own sync copies a folder to, as far as that can be told: 'OneDrive', 'iCloud' or null.
- * It only looks.
+ * The cloud this computer's own sync copies a folder to, as far as that can be told: 'OneDrive', 'iCloud', 'Dropbox',
+ * 'Google Drive' or null. It only looks.
  */
 export function cloudOf(dir, { platform = process.platform, env = process.env, home = os.homedir(), syncsDocuments = finderSyncsDocuments } = {}) {
   if (platform !== 'win32' && platform !== 'darwin') return null;
@@ -64,10 +67,11 @@ export function cloudOf(dir, { platform = process.platform, env = process.env, h
     return rel !== '..' && !rel.startsWith('..' + p.sep) && !p.isAbsolute(rel);
   }));
 
-  if (platform === 'win32') {
-    return ONEDRIVE.some((name) => env[name] && p.isAbsolute(env[name]) && within(env[name])) ? 'OneDrive' : null;
-  }
-  if (within(p.join(home, 'Library', 'Mobile Documents'))) return 'iCloud';
+  // Windows names only one work account among its variables, so a second one is known by its folder's name.
+  if (platform === 'win32' && ONEDRIVE.some((name) => env[name] && p.isAbsolute(env[name]) && within(env[name]))) return 'OneDrive';
+  const part = at.map(syncedPart).find(Boolean);
+  if (part) return SERVICES.find(([name]) => name.test(part))?.[1] ?? null;
+  if (platform === 'win32') return null;
   return ['Documents', 'Desktop'].some((name) => within(p.join(home, name))) && syncsDocuments() ? 'iCloud' : null;
 }
 

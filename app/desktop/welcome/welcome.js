@@ -61,17 +61,16 @@
   function describeFolder(info) {
     if (!info) return '';
     if (!info.valid) return info.error || 'Choose a valid folder.';
+    // Of an archive that is gone, "Copied to" would read as if it had been copied there.
+    if (!info.exists && missingPreviousArchive && info.path && info.path.toLowerCase() === missingPreviousArchive.toLowerCase()) {
+      return 'Your previous archive folder is no longer here. Choose its new location, or create a new archive.';
+    }
     const said = describeContents(info);
     return info.cloud ? `${said} Copied to ${info.cloud}.` : said;
   }
 
   function describeContents(info) {
-    if (!info.exists) {
-      if (missingPreviousArchive && info.path && info.path.toLowerCase() === missingPreviousArchive.toLowerCase()) {
-        return 'Your previous archive folder is no longer here. Choose its new location, or create a new archive.';
-      }
-      return 'A new archive folder will be created here.';
-    }
+    if (!info.exists) return 'A new archive folder will be created here.';
     if (info.isArchive && (info.bookCount > 0 || info.manuscriptCount > 0)) {
       const parts = [];
       if (info.bookCount > 0) parts.push(`${info.bookCount} ${info.bookCount === 1 ? 'book' : 'books'}`);
