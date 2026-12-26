@@ -9,6 +9,8 @@
 //
 // A line that starts with '¶' came from a live region; '(unheard)' marks words put into a region that was not on the
 // screen before them, which most screen readers miss.
+import { drawn, hasOwnTime, pass } from './helpers/time.mjs';
+
 export const EAR = ['--enable-blink-features=ComputedAccessibilityInfo'];
 
 const inPage = () => {
@@ -110,12 +112,14 @@ const inPage = () => {
 
 const line = w => (w.kind === 'live' ? '¶ ' + (w.lost ? '(unheard) ' : '') + w.text : w.text);
 
-export async function listen(page) {
+/** held: the suite keeps answers back now and then, and they are not waited for (helpers/time.mjs). */
+export async function listen(page, { held = false } = {}) {
   await page.addInitScript(inPage);
   const ear = {
     kept: [],
-    /** What was said since the last time, once nothing more has come for `quiet` ms; `some`: the first of it is waited for. */
-    async said({ quiet = 160, most = 4000, some = false } = {}) {
+    /** What was said since the last time, once nothing more has come for `quiet` ms; `some`: the first of it is waited for;
+        `real`: where something moves, which keeps to the time on the wall and not to the page's own (helpers/time.mjs). */
+    async said({ quiet = 160, most = 4000, some = false, real = false } = {}) {
       const until = Date.now() + most;
       while (some && !(await page.evaluate(() => window.__ear.size())) && Date.now() < until) await page.waitForTimeout(20);
       let n = -1;
@@ -123,7 +127,7 @@ export async function listen(page) {
         const now = await page.evaluate(() => window.__ear.size());
         if (now === n || Date.now() > until) break;
         n = now;
-        await page.waitForTimeout(quiet);
+        if (hasOwnTime(page) && !real) { await pass(page, quiet, { held }); await drawn(page); } else await page.waitForTimeout(quiet);
       }
       return (await page.evaluate(() => window.__ear.take())).map(line);
     },
@@ -139,7 +143,7 @@ export async function listen(page) {
 
 const bare = s => s.replace(/^¶ (\(unheard\) )?/, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
 /** Said where reading takes more than a moment. Whether it does depends on the machine, so it belongs to no list of what is said. */
-export const stillReading = line => /^¶ Reading (your notes|the agents’ memory)$/.test(line);
+export const stillReading = line => /^¶ Reading your notes$/.test(line);
 /** The lines of one step that say again, whole, what another line of it said. */
 export function twice(lines) {
   const said = lines.map(bare), out = [];

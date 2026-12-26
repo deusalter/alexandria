@@ -316,10 +316,10 @@ try {
     await put('turn-3', 'c1', { said: true });
     await put('turn-2', 'c3');
     const notes = await listProposedNotes(at.dir, {});
-    assert.deepEqual(notes.map((n) => [n.agent, n.note, n.disputed || null]).sort(), [
-      ['claude', 'Nobody was told.', null],
-      ['claude', 'The keeper put the lamp out.', { agent: 'codex', note: 'codex reads it the other way.' }],
-      ['claude', 'claude reads it the other way.', { agent: 'codex', note: 'The wind put the lamp out.' }],
+    assert.deepEqual(notes.map((n) => [n.agent, n.note, n.disputed || null, n.against || null]).sort(), [
+      ['claude', 'Nobody was told.', null, null],
+      ['claude', 'The keeper put the lamp out.', { agent: 'codex', note: 'codex reads it the other way.' }, null],
+      ['claude', 'claude reads it the other way.', null, { agent: 'codex', note: 'The wind put the lamp out.' }],
     ].sort());
     await at.srv.close();
   });
@@ -335,8 +335,8 @@ try {
     letGo();
     await at.until(id);
     assert.deepEqual((await listProposedNotes(at.dir, {}))[0].disputed, { agent: 'codex', note: 'codex reads it the other way.' });
-    const forged = await proposeNote(at.dir, 'claude', { target: 't-harbour-1:1', note: 'So it was.', disputed: { agent: 'codex', note: 'Never said.' } });
-    assert.equal(forged.disputed, undefined);
+    const forged = await proposeNote(at.dir, 'claude', { target: 't-harbour-1:1', note: 'So it was.', disputed: { agent: 'codex', note: 'Never said.' }, against: { agent: 'codex', note: 'Never said.' } });
+    assert.deepEqual([forged.disputed, forged.against], [undefined, undefined]);
     await at.srv.close();
   });
 
@@ -432,6 +432,103 @@ try {
     await at.srv.close();
   });
 
+  /** Three: Claude and Antigravity blame the keeper, Codex the wind, and each weighs a claim by who it blames. */
+  const THREE = ['claude', 'codex', 'antigravity'], blames = (agent) => (agent === 'codex' ? 'wind' : 'keeper');
+  const three = (seen = [], also = async () => {}) => async ({ agent, prompt, signal }) => {
+    const one = { agent, read: isRead(prompt), prompt };
+    seen.push(one);
+    await also(one, signal);
+    if (signal?.aborted) return '';
+    const quote = { keeper: { ref: 't-harbour-1:1', quote: 'by the keeper\'s own hand' }, wind: { ref: 't-letters-1:0', quote: 'The wind put the lamp out that night' } }, evidence = [quote[blames(agent)]];
+    if (!one.read) return JSON.stringify({ claims: [{ text: `The ${blames(agent)} put the lamp out, says ${agent}.`, evidence }, { text: `Nobody told ${agent}.`, evidence: [] }] });
+    return JSON.stringify({ claims: [...prompt.matchAll(/^\[(c\d+)\] The (keeper|wind) put/gm)].map(([, id, who]) => ({ id, say: who === blames(agent) ? 'agree' : 'disagree', why: `${agent} finds the ${blames(agent)}.`, evidence })) });
+  };
+  const wordsOn = (claim) => [claim.said, ...(claim.also || [])].filter(Boolean).map((w) => `${w.by} ${w.stance}`);
+
+  await check('all three: each answers alone, then reads both others in one call, and a claim holds a word of each', async () => {
+    const at = await open('three'), seen = [];
+    setConversationRunner(three(seen));
+    const plan = (await at.call('POST', '/api/two/plan', { agents: THREE, prompt: 'Who put the lamp out?' })).body;
+    assert.deepEqual([plan.calls, plan.blockedReason, seen.length], [6, null, 0]);
+    assert.equal((await at.call('POST', '/api/two', { agents: [...THREE, 'claude'], prompt: 'Who put the lamp out?' })).status, 400);
+    const c = await at.until((await at.ask({ agents: THREE })).id);
+    assert.deepEqual(seen.map((s) => s.read), [false, false, false, true, true, true]);
+    assert.equal(new Set(seen.map((s) => material(s.prompt))).size, 1, 'They were given different passages');
+    for (const s of seen) for (const other of THREE) {
+      const there = s.prompt.includes(`put the lamp out, says ${other}.`);
+      assert.equal(there, s.read && other !== s.agent, `${s.agent} ${s.read ? 'reads' : 'answers'}, ${other}`);
+    }
+    assert.ok(seen[0].prompt.includes('asks three agents') && seen[3].prompt.includes('two other agents answered it'));
+    assert.deepEqual(c.turns.slice(1).map((t) => [t.by, wordsOn(t.claims[0]), wordsOn(t.claims[1])]), [
+      ['claude', ['codex disagree', 'antigravity agree'], []],
+      ['codex', ['claude disagree', 'antigravity disagree'], []],
+      ['antigravity', ['claude agree', 'codex disagree'], []],
+    ]);
+    assert.deepEqual([c.callsLeft, c.turns.slice(1).map((t) => t.read.status).join()], [0, 'done,done,done']);
+    const ledger = (await listOutbound(at.dir, {})).filter((r) => r.threadId === c.id);
+    assert.deepEqual([ledger.length, ledger.filter((r) => r.items.filter((i) => i.kind === 'conversation-turn').length === 2).length], [6, 3], 'What was sent is not in the record');
+    // Yours goes to all three, with what each of them held against what.
+    seen.length = 0;
+    assert.equal((await at.call('POST', `/api/two/${c.id}/go-on`, { prompt: 'And who saw the lamp?' })).status, 202);
+    assert.deepEqual((await at.until(c.id)).turns.map((t) => t.by), ['you', ...THREE, 'you', ...THREE]);
+    assert.equal(seen.length, 6);
+    for (const s of seen.slice(0, 3)) for (const words of ['Codex disagreed with "The keeper put the lamp out, says claude."', 'Claude Code disagreed with "The wind put', 'Antigravity disagreed with "The wind put']) assert.ok(s.prompt.includes(words), words);
+    await at.srv.close();
+  });
+
+  await check('all three: of a claim each word can be taken by itself, in the name of who said it', async () => {
+    const at = await open('three-taken');
+    setConversationRunner(three());
+    const c = await at.until((await at.ask({ agents: THREE })).id);
+    const put = (body) => at.call('PUT', `/api/two/${c.id}/claims/turn-2/c1`, body);
+    assert.equal((await put({ state: 'taken' })).status, 200);
+    const got = (await put({ state: 'taken', said: 'antigravity' })).body.conversation.turns[1].claims[0];
+    assert.deepEqual([got.state, got.said.by, got.said.state, got.also[0].by, got.also[0].state], ['taken', 'codex', 'open', 'antigravity', 'taken']);
+    assert.equal((await put({ state: 'taken', said: 'claude' })).status, 404, 'It said nothing of its own claim');
+    assert.deepEqual((await listProposedNotes(at.dir, {})).map((n) => [n.agent, n.note, n.disputed || null]).sort(), [
+      ['antigravity', 'antigravity finds the keeper.', null],
+      ['claude', 'The keeper put the lamp out, says claude.', { agent: 'codex', note: 'codex finds the wind.' }],
+    ]);
+    await put({ state: 'open', said: 'antigravity' });
+    await put({ state: 'open' });
+    assert.deepEqual(await listProposedNotes(at.dir, {}), []);
+    await at.srv.close();
+  });
+
+  await check('all three: where one gives no answer the two others read each other, and asked again only what is missing is called for', async () => {
+    const at = await open('three-fails'), seen = [];
+    let broken = true;
+    setConversationRunner(three(seen, async (one) => { if (broken && one.agent === 'codex') throw Object.assign(new Error('out of quota'), { stderr: 'quota' }); }));
+    const c = await at.until((await at.ask({ agents: THREE })).id);
+    assert.deepEqual(c.turns.slice(1).map((t) => [t.status, t.read?.status, t.read?.of]), [['done', 'done', ['antigravity']], ['failed', undefined, undefined], ['done', 'done', ['claude']]]);
+    assert.deepEqual([seen.length, wordsOn(c.turns[1].claims[0]), c.callsLeft], [5, ['antigravity agree'], 4]);
+    broken = false;
+    seen.length = 0;
+    await at.call('POST', `/api/two/${c.id}/go-on`);
+    const whole = await at.until(c.id);
+    assert.deepEqual([seen[0], ...seen.slice(1).sort((a, b) => a.agent.localeCompare(b.agent))].map((s) => [s.agent, s.read]), [['codex', false], ['antigravity', true], ['claude', true], ['codex', true]]);
+    const again = seen.find((s) => s.agent === 'claude').prompt;
+    assert.ok(again.includes('another agent answered it') && !again.includes('says antigravity.'), 'It read again what it had read');
+    assert.deepEqual(whole.turns.slice(1).map((t) => wordsOn(t.claims[0])), [['codex disagree', 'antigravity agree'], ['claude disagree', 'antigravity disagree'], ['claude agree', 'codex disagree']]);
+    assert.deepEqual([whole.callsLeft, whole.turns[1].text], [0, c.turns[1].text]);
+    await at.srv.close();
+  });
+
+  await check('all three: with the longest answers each call still fits on a command line', async () => {
+    const at = await open('three-room', { harbour: Array.from({ length: 30 }, (_, i) => `The lamp, entry ${i}: ${'oil and rope and tide "as before", '.repeat(18)}`), letters: [WIND] }), seen = [];
+    setConversationRunner(async ({ agent, prompt }) => {
+      seen.push(prompt);
+      const ids = [...prompt.matchAll(/^\[(c\d+)\] /gm)].map((m) => m[1]), long = `${agent} of the lamp: ${'the oil, the "rope" and the tide are counted here once more; '.repeat(9)}`;
+      return JSON.stringify({ claims: ids.length ? ids.map((id) => ({ id, say: 'disagree', why: long })) : Array.from({ length: 8 }, () => ({ text: long, evidence: [] })) });
+    });
+    const { id } = await at.until((await at.ask({ agents: THREE, prompt: `Who put the lamp out? ${'And why, and how, and when? '.repeat(60)}` })).id);
+    await at.call('POST', `/api/two/${id}/go-on`, { prompt: 'What of the lamp then?' });
+    const c = await at.until(id);
+    assert.deepEqual([seen.length, c.callsLeft, c.turns[5].claims[0].also.length], [12, 0, 1]);
+    assert.ok(seen.every((p) => p.length + (p.match(/"/g) || []).length < 32_000), `${Math.max(...seen.map((p) => p.length + (p.match(/"/g) || []).length))} characters`);
+    await at.srv.close();
+  });
+
   await check('closed in the middle, it stands as stopped, and nothing goes on by itself', async () => {
     const at = await open('closes');
     const seen = [];
@@ -493,6 +590,90 @@ try {
       const rest = s.prompt.replace(line, '');
       assert.ok(rest.includes('beside [[…]] that') && !rest.includes('Letters'), rest);
     }
+    await at.srv.close();
+  });
+
+  // A draft of forty paragraphs in its first chapter; one is a note to yourself that runs over three of them.
+  async function draft(dir, id = 'ms-room') {
+    const at = path.join(dir, 'manuscripts', id), scene = Array.from({ length: 40 }, (_, i) => `Scene line ${i + 1}: Mara counts the oil again, and the stairs, and says nothing of either.`);
+    scene[18] = '<!-- ask Tobias whether\n\nthe harbour bell\n\nwas ever rung -->';
+    scene[20] = 'She **turned** the lamp down <!-- too soon? --> before the boat came in.';
+    await fs.mkdir(at, { recursive: true });
+    await atomicWriteJson(path.join(at, 'manuscript.json'), { id, title: 'The Lamp Room', chapters: [{ n: 1, title: 'Dusk', file: '01-dusk.md' }, { n: 2, title: 'Low Water', file: '02-low-water.md' }] });
+    await fs.writeFile(path.join(at, '01-dusk.md'), scene.join('\n\n') + '\n');
+    await fs.writeFile(path.join(at, '02-low-water.md'), 'Of the second chapter nothing is asked.\n');
+    return scene;
+  }
+  const onDraft = (said) => async ({ prompt }) => JSON.stringify({ claims: isRead(prompt) ? [{ id: 'c1', say: 'agree', why: 'So it stands there.', evidence: said }] : [{ text: 'The lamp goes down before the boat is in.', evidence: said }, { text: 'Nobody says why.', evidence: [] }] });
+
+  await check('asked about words of your draft, both have what stands around them, and never your notes to yourself', async () => {
+    const at = await open('draft'), scene = await draft(at.dir), seen = [];
+    const answers = onDraft([{ ref: 'ms-room/01:23', quote: 'the lamp down before the boat came in' }]);
+    setConversationRunner(async (o) => (seen.push(o.prompt), answers(o)));
+    const anchor = { textId: 'ms-room/01', quote: 'She turned the lamp down  before the boat came in.' };
+    const { id } = await at.ask({ prompt: 'Does the lamp go out too soon?', anchor, place: 'studio' }), c = await at.until(id);
+    assert.equal(seen.length, 4);
+    assert.equal(new Set(seen.map(material)).size, 1, 'They were given different passages');
+    const given = material(seen[0]);
+    // The note took three paragraphs of the file, so the words stand in the 23rd, as in the Studio.
+    assert.ok(given.includes('== Their draft: The Lamp Room, Dusk ==') && given.includes('[ms-room/01:23] She **turned** the lamp down  before the boat came in.'), given);
+    assert.ok(given.includes(`[ms-room/01:18] ${scene[17]}`) && given.includes(`[ms-room/01:24] ${scene[21]}`) && !given.includes('second chapter'), given);
+    assert.ok(given.includes(LAMP) && given.includes(WIND), 'What the books say of it goes along as before');
+    for (const p of seen) assert.ok(!/Tobias|harbour bell|too soon\? -->|ever rung|<!--|\0/.test(p), p);
+    assert.ok(seen.every((p) => p.includes('"Their draft" is what this person is writing now')) && seen.every((p) => p.length < 32_000));
+    assert.deepEqual(c.turns[1].claims[0].evidence.map((e) => [e.ref, e.title, e.textId]), [['ms-room/01:23', 'The Lamp Room, Dusk', null]]);
+    const sent = (await listOutbound(at.dir, {})).filter((r) => r.threadId === id);
+    assert.ok(sent.length === 4 && sent.every((r) => r.items.some((i) => i.ref === 'ms-room/01:23' && i.kind === 'chapter')), JSON.stringify(sent[0].items.map((i) => [i.ref, i.kind])));
+    // A note stands in the margin of a book, so there is none to keep here, and none is made.
+    assert.equal((await at.call('PUT', `/api/two/${id}/claims/${c.turns[1].id}/c1`, { state: 'taken' })).status, 409);
+    assert.equal(await fs.readFile(path.join(at.dir, 'manuscripts', 'ms-room', '01-dusk.md'), 'utf8'), scene.join('\n\n') + '\n');
+    await at.srv.close();
+  });
+
+  await check('a draft alone is enough to ask about; words not saved yet go as they are, and over several paragraphs', async () => {
+    const at = await open('draft-alone', {}), scene = await draft(at.dir), seen = [];
+    const answers = onDraft([{ ref: 'ms-room/01', quote: 'the lamp down before the boat came in' }]);
+    setConversationRunner(async (o) => (seen.push(o.prompt), answers(o)));
+    const asked = async (anchor) => { seen.length = 0; const { id } = await at.ask({ prompt: 'Is it too slow?', anchor, place: 'studio' }); await at.until(id); return material(seen[0]); };
+    assert.ok((await asked({ textId: 'ms-room/01', quote: `${scene[1].slice(30)}\n\n${scene[2]}\n\n${scene[3].slice(0, 40)}` })).startsWith(`== Their draft: The Lamp Room, Dusk ==\n[ms-room/01:1] ${scene[0]}\n[ms-room/01:2] ${scene[1]}`));
+    assert.equal(await asked({ textId: 'ms-room/01', quote: 'Words you typed this very second.' }), '== Their draft: The Lamp Room, Dusk ==\n[ms-room/01] Words you typed this very second.');
+    const second = path.join(at.dir, 'manuscripts', 'ms-room', '02-low-water.md');
+    await fs.writeFile(second, Array.from({ length: 120 }, (_, i) => `Line ${i + 1}: the tide went out by inches, and nobody spoke of the boat that was late.\n`).join('\n'));
+    const end = await asked({ textId: 'ms-room/02', quote: '' }); // on the empty line you were about to write
+    assert.ok(/\[ms-room\/02:119\] Line 119: [^\n]*\n\[ms-room\/02:120\] Line 120: [^\n]*late\.$/.test(end) && !end.includes('[ms-room/02:1]'), end.slice(0, 200) + end.slice(-300));
+    await fs.writeFile(second, `${'The tide went out by inches. '.repeat(300)}Then the **bell** was heard. ${'The tide went out by inches. '.repeat(300)}\n`);
+    const long = await asked({ textId: 'ms-room/02', quote: 'Then the bell was heard.' });
+    assert.ok(/^== Their draft: The Lamp Room, Low Water ==\n\[ms-room\/02:1\] … \w/.test(long) && long.includes('Then the **bell** was heard.') && long.endsWith(' …') && long.length < 3_200, long.slice(0, 200) + long.length);
+    const last = await asked({ textId: 'ms-room/02', quote: '' }); // at the end of a very long paragraph you write on after its end
+    assert.ok(/\] … \w/.test(last) && last.endsWith('The tide went out by inches.') && !last.includes('the **bell**') && last.length < 3_200, last.slice(0, 200) + last.length);
+    await fs.writeFile(second, 'The first line.\n\nClara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung.\n\nThe last line.\n\n[^1]: A wick.\n');
+    const marked = await asked({ textId: 'ms-room/02', quote: 'Clara lowered the wick while the ferry hung.' });
+    assert.ok(marked.includes('[ms-room/02:1] The first line.') && marked.includes('[ms-room/02:3] The last line.') && !marked.includes('abrupt'), marked);
+    await at.srv.close();
+  });
+
+  await check('of a draft or a chapter that is private nothing goes, also when you close it while they answer', async () => {
+    const at = await open('draft-shut'), seen = [], anchor = { textId: 'ms-room/01', quote: 'before the boat came in' };
+    await draft(at.dir);
+    setConversationRunner(async (o) => (seen.push(o.prompt), onDraft([])(o)));
+    for (const rule of ['ms-room', 'ms-room/01', 'all:manuscripts']) {
+      await setExclusion(at.dir, rule, true, { label: rule });
+      const r = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor, place: 'studio' });
+      assert.deepEqual([r.status, seen.length], [403, 0], `${rule}: ${JSON.stringify(r.body)}`);
+      const one = await at.call('POST', '/api/two', { agents: ['claude', 'codex'], prompt: 'Is it too slow?', anchor: { ref: 'ms-room/01:3', quote: 'before the boat' }, place: 'studio' });
+      assert.deepEqual([one.status, seen.length], [403, 0], `${rule}, one paragraph: ${JSON.stringify(one.body)}`);
+      await setExclusion(at.dir, rule, false);
+    }
+    // Another chapter of it is private: that one is not named or sent.
+    await setExclusion(at.dir, 'ms-room/02', true, { label: 'Low Water' });
+    const { id } = await at.ask({ prompt: 'Is it too slow?', anchor, place: 'studio' });
+    await at.until(id);
+    assert.ok(seen.length === 4 && seen.every((p) => p.includes('Mara counts the oil') && !/second chapter|Low Water/.test(p)));
+    seen.length = 0;
+    setConversationRunner(async (o) => { seen.push(o.prompt); if (seen.length === 2) await setExclusion(at.dir, 'ms-room', true, { label: 'The Lamp Room' }); return onDraft([])(o); });
+    const next = await at.ask({ prompt: 'And the ending?', anchor, place: 'studio' }), c = await at.until(next.id);
+    assert.equal(seen.length, 2, 'It was closed before either read the other');
+    assert.ok(c.turns.slice(1).every((t) => t.read?.status === 'failed'), JSON.stringify(c.turns.map((t) => t.read)));
     await at.srv.close();
   });
 } finally {

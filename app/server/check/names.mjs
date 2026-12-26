@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+import { canonicalPathKey as keyOf, numberInName } from '../sync/names.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -55,7 +56,7 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
   };
 
   if (rel === 'state.json') return 'Your places and settings';
-  if (top === 'history' && parts[1] === 'days') return { name: 'Earlier versions', ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
+  if (top === 'history') return { name: 'Earlier versions', ...(item.target ? { href: '#settings/backup' } : {}), ...(/^\d{4}-\d{2}-\d{2}/.test(stem) ? { day: stem.slice(0, 10) } : {}) };
   if (rel === 'memory/yours/words.jsonl') return 'Words you looked up';
   if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return `Marks in ${(await titleOf(stem)) || plain(stem)}`;
   if (top === 'books' && parts.length > 1) {
@@ -74,13 +75,20 @@ export async function nameFor(base, item, inCloud, was = new Map()) {
     const day = /"(?:createdAt|date|at)"\s*:\s*"(\d{4}-\d{2}-\d{2})/.exec(text)?.[1] || (stat && localDay(stat.mtime));
     return { name: 'A conversation', ...(day ? { day } : {}) };
   }
+  if (top === '.alexandria' && parts[1] === 'undo' && parts.length === 3) {
+    const meta = json((await read(path.join(base, 'manuscripts', stem, 'manuscript.json'), inCloud)).text);
+    const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(stem);
+    return { name: `The steps back of ${title}`, href: `#studio/${stem}` };
+  }
   if (top === 'manuscripts' && parts.length === 3) {
     const meta = json((await read(path.join(base, 'manuscripts', id, 'manuscript.json'), inCloud)).text);
     const title = (typeof meta?.title === 'string' && meta.title.trim()) || plain(id);
     if (parts[2] === 'manuscript.json') return `The chapters of ${title}`;
     const chapters = Array.isArray(meta?.chapters) ? meta.chapters : [];
-    const n = chapters.find((c) => c?.file === parts[2])?.n || Number(/^\d{1,3}(?!\d)/.exec(stem)?.[0]);   // more digits are a year or a date
-    if (!n) return null;
+    const own = chapters.find((c) => typeof c?.file === 'string' && keyOf(c.file) === keyOf(parts[2]));
+    const n = own?.n || numberInName(parts[2]);
+    // One with the number of a chapter that has another file is a file of yours, not that chapter.
+    if (!n || (!own && chapters.some((c) => c?.n === n && c.file && !(Array.isArray(c.formerFiles) && c.formerFiles.some((f) => typeof f === 'string' && keyOf(f) === keyOf(parts[2])))))) return null;
     const chapter = chapters.find((c) => c?.n === n)?.title;
     return chapter ? `${chapter}, in ${title}` : `Chapter ${n} of ${title}`;
   }

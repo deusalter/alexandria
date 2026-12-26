@@ -19,6 +19,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
+import { dress } from './loader.js';
 import { followsComputer, lightFor, themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
@@ -52,11 +53,6 @@ const LIST_RULES = {
   'human-memory': {
     list: ['entries', 'notes'],
     order: ['chronological', 'reverse', 'kind', 'count', 'title'],
-  },
-  'agent-memory': {
-    agent: ['claude', 'codex', 'antigravity'],
-    group: ['all', 'understanding', 'hypotheses', 'interpretations', 'research'],
-    order: ['default', 'confidence', 'recent'],
   },
   discovery: {
     group: ['all', 'new', 'kept', 'contested', 'dismissed'],
@@ -119,7 +115,7 @@ function untouchedState(theme, light) {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null,
     libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
+    lists: { 'human-memory': null, discovery: null },
     laid: {}, // what an agent laid out for you, by its name in mind/laid.js
     by: {},
   };
@@ -130,7 +126,7 @@ export const hand = {
   layout: {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
+    lists: { 'human-memory': null, discovery: null },
     laid: {}, tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
@@ -253,8 +249,7 @@ function check(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, agent-memory, discovery.`);
-      if (surf === 'agent-memory' && p.agent === 'claude-code') p.agent = 'claude';
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, discovery.`);
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
       for (const k of keys) {
@@ -372,7 +367,7 @@ function derive(upto) {
 function apply(st, opts = {}) {
   const root = document.documentElement.style;
   ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
-  const lists = Object.assign({ 'human-memory': null, 'agent-memory': null, discovery: null }, st.lists || {});
+  const lists = Object.assign({ 'human-memory': null, discovery: null }, st.lists || {});
   hand.layout = {
     notes: st.notes || null,
     glosses: st.glosses || null,
@@ -391,7 +386,15 @@ function apply(st, opts = {}) {
   if (t.size) root.setProperty('--text-size', t.size + 'px');
   if (t.leading) root.setProperty('--leading', t.leading);
   if (t.measure) root.setProperty('--measure', t.measure + 'ch');
-  if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you); }
+  if (t.warmth != null || t.contrast != null) {
+    // Tuned colours start from the theme's own, so they are worked out once its sheet is on the page.
+    const laid = hand.layout, colours = () => {
+      if (laid !== hand.layout || !getComputedStyle(document.documentElement).getPropertyValue('--leaf') && coming) return; // overtaken, or the sheet never came
+      const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you);
+    };
+    const coming = dress(state.theme);
+    if (coming) coming.then(colours); else colours();
+  }
   if (!opts.noRender) redraw({ waits: true });
   drawStamp(); if (!opts.keepHand && !document.getElementById('hand').hidden) draw();
 }
@@ -452,12 +455,6 @@ function sentence(d) {
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
         return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
       }
-      if (surf === 'agent-memory') {
-        const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
-        const ord = { default: 'default order', confidence: 'by confidence', recent: 'by recent' }[p.order] || p.order;
-        const parts = [p.agent ? agentName(AGENT_ALIAS[p.agent] || p.agent) : null, grp || null, ord || null].filter(Boolean);
-        return `${a} arranged Agents’ memory` + (parts.length ? `: ${parts.join(', ')}` : '');
-      }
       if (surf === 'discovery') {
         const grp = { all: 'All', new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' }[p.group] || p.group;
         const ord = { status: 'by status', strength: 'by strength', recent: 'by recent', agent: 'by agent' }[p.order] || p.order;
@@ -470,7 +467,7 @@ function sentence(d) {
     case 'graph.direct': {
       const g = GRAPHS[t.graph] || graphHost.spec();
       const gName = g ? g.name : 'the graph';
-      if (p.lookName) return p.improvised ? `${a} improvised ${gName}: “${p.lookName}”` : `${a} set ${gName} to “${p.lookName}”`;
+      if (p.lookName) return `${a} set ${gName} to “${p.lookName}”`;
       const vs = [...new Set((p.list || []).map(x => x.verb))];
       return `${a} arranged ${gName}: ${vs.join(', ')}`;
     }
@@ -742,7 +739,9 @@ hand.untouched = function (on) {
   document.body.classList.toggle('holding', on);
   if (on && graphActive().length) { graphControl({ op: 'untouched', on: true }); graphHeld = true; }
   else if (!on && graphHeld) { graphControl({ op: 'untouched', on: false }); graphHeld = false; }
-  apply(on ? untouchedState(hand.base.theme, hand.base.light) : derive(), { keepHand: true });
+  const was = on && untouchedState(hand.base.theme, hand.base.light);
+  if (was && state.route.surface === 'gathered') was.laid.gathered = hand.layout.laid.gathered; // that page is an agent's altogether: there is nothing it was before
+  apply(was || derive(), { keepHand: true });
   announce(on ? 'As it was.' : 'Agent changes back.');
 };
 const release = () => { if (hand.holding) hand.untouched(false); };

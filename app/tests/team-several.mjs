@@ -5,7 +5,7 @@ import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
 import { check, end, MS, ONE, open, PAGE, TWO } from './helpers/novel.mjs';
 import { setConversationRunner } from '../server/agents/cli.mjs';
-import { listOutbound } from '../server/memory/index.mjs';
+import { listOutbound, recordOutbound } from '../server/memory/index.mjs';
 
 const seen = [], ALL = ['claude', 'codex', 'antigravity'], INES = 'note:The Salt Assize/People/Ines Quarrie.md';
 const kindOf = (p) => (p.includes(' share <') ? 'divides' : p.includes(' doubt <') ? 'questions' : p.includes(' keep <') ? 'answers' : 'works');
@@ -24,6 +24,14 @@ await check('it is divided, each does a share, and another one questions it befo
   equal(seen.map((c) => c.kind).sort(), ['divides', 'questions', 'questions', 'works', 'works'], 'calls'); ok(seen.every((c) => c.useMcp), 'each reads for itself'); const q = seen.find((c) => c.kind === 'questions' && c.agent === 'codex'); ok(q.prompt.includes('thought of the scale') && !q.prompt.includes('You cannot write files'), 'it is asked for doubts, not for work');
   equal((await a.call('GET', '/versions')).list.find((x) => x.id === r.version)?.name.startsWith('Before Claude Code, Codex: '), true, 'the version from before'); ok((await listOutbound(a.dir, {})).filter((x) => x.purpose === 'asked').length === 5, 'every call is recorded');
   equal((await a.call('POST', `/asked/${r.id}/back`, {})).asked.state, 'back', 'one step back'); equal(a.all(), before, 'takes back the work of both'); ok(!Object.values(JSON.parse(fs.readFileSync(path.join(a.at, 'asked', r.id + '.json'), 'utf8')).parts).some((x) => x.got || x.read), 'nothing is kept twice');
+});
+await check('while they are at it each says what it reads and where it writes, and what one of them saw stands in its name', async () => {
+  const a = await open(); let go; const gate = new Promise((ok) => { go = ok; }), saw = ['@saw ' + MS + '/01', '@words', 'Ines counted the baskets.', '@against ' + INES, '@words', 'Keeper of the tally.', '@why', 'She only writes them down.'];
+  says({ divides: DIVIDED, works: { claude: async (c) => { await gate; c.onDelta(/@@[0-9a-f]+/.exec(c.prompt)[0] + ` change ${MS}/02\n`); await new Promise((ok) => setTimeout(ok, 300)); return WHY; }, codex: async () => { await gate; return [...KNEW, ...saw]; } }, questions: [] });
+  const { id } = await together(a, {}, 'running'), eyes = async (is) => { for (const end = Date.now() + 20_000; ;) { const { asked } = await a.call('GET', '/asked/' + id); if (asked.eyes && is(asked.eyes)) return asked.eyes; if (Date.now() > end) throw new Error('never: ' + JSON.stringify(asked.eyes)); await new Promise((ok) => setTimeout(ok, 20)); } };
+  await eyes((e) => e.claude && e.codex); for (const [agent, n] of [['claude', 3], ['codex', 1]]) await recordOutbound(a.dir, { agent, purpose: 'mcp:read_passage', place: 'mcp', items: [{ ref: `${MS}/0${n}`, kind: 'chapter', title: 'x', text: 'x' }] });
+  const e = await eyes((x) => x.claude?.now && x.codex?.now); equal([e.claude.now.title, e.codex.now.title], ['C3', 'C1'], 'each its own'); go(); equal((await eyes((x) => x.claude?.hand)).claude.hand.title, 'C2', 'and where it writes');
+  const r = await a.until(id, 'done'); equal([r.eyes, r.found.map((f) => [f.by, f.first.n, f.second.title, f.why])], [undefined, [['codex', 1, 'Ines Quarrie', 'She only writes them down.']]], 'who saw it');
 });
 await check('a doubt counts only with words that stand there; what is let go or done anew is so, and what stays disputed waits with both sides', async () => {
   const a = await open(), LAW = 'note:The Salt Assize/World/The salt law.md'; says({ divides: ['@share Claude Code', 'All of it.'], works: [...WHY, ...KNEW, ...HERS, '@page People/Hale', 'He did it.'], questions: (c) => [...doubt('s1c1', `${MS}/02`, 'She said it aloud to Tobit.', 'Never written.'), ...doubt('s1c9', LAW, 'A short measure is a hanging matter.', 'There is no such change.'), ...doubt('(s1c1)', `[${LAW}]`, 'A short  measure is a “hanging” matter.', 'Not these words.'), ...doubt('s1c1', LAW, 'A short measure is a hanging matter.', 'She would fear for her life.'), ...doubt('s1c2', 's1c2', 'She knew the number.', 'Too early.'), ...doubt('s1c3', 'request', 'reasons for leaving', 'It is no reason.'), ...doubt('s1p1', `${MS}/01`, 'Nobody spoke of the assessor', 'Hale is not in it.')],

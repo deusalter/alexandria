@@ -4,8 +4,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { importBuffer } from '../server/import/index.mjs';
-import { authenticateContext, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { runCheck } from '../server/check/index.mjs';
+import { startServer } from '../server/index.mjs';
+import { authenticateContext, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 import { packStaticVectorTable } from '../server/vectors.mjs';
+import { ownTime, pass } from './helpers/time.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-check-list-'));
@@ -20,10 +23,13 @@ await fs.mkdir(path.dirname(vectors), { recursive: true }); await fs.writeFile(v
 const back = path.join(dir, 'memory/notes/Harbour.md');
 const there = (file) => fs.access(file).then(() => true, () => false);
 
-const srv = await startRealServer({ archiveDir: dir, keepArchive: true }), browser = await launchBrowser(), pageErrors = [];
-const check = () => fetch(`${srv.baseUrl}/api/archive/check`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: '{}' });
+// The server is in this process, so that a check need not wait the four seconds in which a file half written might become
+// whole: that is what tests/self-check.mjs is for. The first one is asked for as the app does it, and waits.
+const raw = await startServer({ archiveDir: dir, port: 0 }), srv = { baseUrl: `http://${raw.host}:${raw.port}`, token: raw.token }, browser = await launchBrowser(), pageErrors = [];
+const check = () => runCheck(dir, { retryMs: 0 });
+const checkAsked = () => fetch(`${srv.baseUrl}/api/archive/check`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: '{}' });
 const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
-await authenticateContext(context, srv);
+await authenticateContext(context, srv); await ownTime(context);
 const page = await context.newPage(); page.setDefaultTimeout(15000); page.on('pageerror', (e) => pageErrors.push(e.message));
 const open = async (hash) => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#${hash}`); };
 const rows = () => page.locator('.set-wrong .set-line').count();
@@ -35,7 +41,7 @@ try {
   const taken = await fetch(`${srv.baseUrl}/api/history/snapshot`, { method: 'POST', headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ auto: true, day: yesterday }) });
   ok(taken.ok, 'no snapshot');
   for (let i = 1; i <= 5; i++) await put(`summons/s-${i}.json`, `{"id":"s-${i}","turns":[{"by":"you","text":"Question ${i} about the sea"`);
-  await check();
+  ok((await checkAsked()).ok, 'no check');
   await runner.check('many of one kind stand as one line until you open it', async () => {
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok(await rows() === 2, 'one line for the lost page, one for the five');
@@ -72,7 +78,7 @@ try {
     await open('library');
     await page.waitForSelector('#toast:not([hidden]) >> text=files need a look');
     await page.click('#toast button'); await page.waitForSelector('.set-wrong .set-line');
-    await open('library'); await page.waitForTimeout(7500);
+    await open('library'); await page.waitForSelector('#main .page'); const asked = page.waitForResponse((r) => r.url().endsWith('/api/archive/check')); await pass(page, 7500); await asked;
     ok(await page.locator('#toast:not([hidden]) >> text=need a look').count() === 0, 'said again');
   });
   await runner.check('when nothing is wrong there is nothing', async () => {
@@ -86,7 +92,7 @@ try {
   await runner.check('an empty file that holds no words is listed but not announced', async () => {
     await put('books/w-gone/meta.json', '');
     await check();
-    await open('library'); await page.waitForTimeout(7500);
+    await open('library'); await page.waitForSelector('#main .page'); const asked = page.waitForResponse((r) => r.url().endsWith('/api/archive/check')); await pass(page, 7500); await asked;
     ok(await page.locator('#toast:not([hidden]) >> text=a look').count() === 0, 'announced');
     await open('settings/archive'); await page.waitForSelector('.set-wrong .set-line');
     ok((await page.locator('.set-wrong').textContent()).includes('books/w-gone/meta.json'), 'not listed');
@@ -191,6 +197,6 @@ try {
   });
   await runner.check('the page raised no errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally {
-  await browser.close(); await srv.stop(false); await fs.rm(dir, { recursive: true, force: true });
+  await browser.close(); await raw.close(); await fs.rm(dir, { recursive: true, force: true });
 }
 process.exit(runner.finish() ? 1 : 0);

@@ -5,7 +5,7 @@ import { blockAt, offsetAt, rangeOf, sentences } from './offsets.js';
 
 // o: { root, scroller, foot, flow(), notes(), go(place), announce(words) }
 export function makePassage(o) {
-  let last = null, busy = false, on = false, dead = false, growing = false;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone
+  let last = null, busy = false, on = false, dead = false, growing = false, anew = false, clear = true;   // last: what was chosen, paragraph by paragraph: the next is counted from it when its selection has gone; anew: the page has been set again, and nobody has moved since; clear: it could be read where it stood
   const drawn = [], flow = () => o.flow(), notes = () => o.notes();
   const pageAt = (el) => flow().pageOf(el.closest('.book').dataset.text), worded = (P) => [...P.blocks.values()].map((x) => x.el).filter((el) => el._text?.trim() && !el.matches('.shut'));   // not what an agent folded to a line
 
@@ -25,11 +25,12 @@ export function makePassage(o) {
     const sel = here(); if (sel) return d < 0 ? sel.parts[0] : sel.parts.at(-1);
     const p = last && (d < 0 ? last[0] : last.at(-1)), el = p && elOf(p); return el && inView(rangeOf(el, p.start, p.end)) ? { ...p, el } : null;
   }
-  // d: 1 the next, -1 the one before. With nothing chosen, the first that begins on the page.
-  async function choose(d) {
+  // d: 1 the next, -1 the one before. With nothing chosen, the first that begins on the page. more: with what is chosen.
+  async function choose(d, more) {
     if (busy || !flow().active) return; busy = true;
     try {
       const from = was(d), step = from ? d : 1; let P = from ? pageAt(from.el) : flow().active, all = worded(P), el, hit;
+      const kept = more && from ? (here()?.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })) || last.map((p) => ({ ...p }))) : null;
       if (from) { el = from.el; hit = d > 0 ? sentences(el._text).find((s) => s.start >= from.end) : sentences(el._text).findLast((s) => s.end <= from.start); }
       else {
         const p = flow().place(), ids = [...P.blocks.keys()], n = ids.indexOf(p.block); el = all.find((x) => ids.indexOf(x.dataset.block) >= n) || all.at(-1);
@@ -41,13 +42,16 @@ export function makePassage(o) {
       for (let i = all.indexOf(el); !hit;) {
         el = all[i += step];
         if (!el) {                                     // on into the next chapter, or back into the one before
+          if (kept) return;                            // what is chosen stays within its chapter
           const id = flow().near(P.id, step); if (!id || !await o.go({ textId: id }) || dead) return;
           P = flow().active; if (P.id !== id) return; all = worded(P); i = step > 0 ? 0 : all.length - 1; el = all[i]; if (!el) return;
         }
         hit = sentences(el._text).at(step > 0 ? 0 : -1);
       }
       if (!inView(rangeOf(el, hit.start, hit.end)) && (!await o.go({ textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }) || dead)) return;
-      take([{ textId: P.id, block: el.dataset.block, ...hit }]); const m = notes().marked(notes().current());
+      const added = { textId: P.id, block: el.dataset.block, start: hit.start, end: hit.end }, edge = kept?.at(d > 0 ? -1 : 0);
+      if (edge?.block === added.block) edge[d > 0 ? 'end' : 'start'] = added[d > 0 ? 'end' : 'start']; else kept?.[d > 0 ? 'push' : 'unshift'](added);
+      take(kept || [added]); const m = notes().marked(notes().current());
       const words = [...el.querySelectorAll('[data-as]')].reduce((t, k) => t.replace(k.textContent.replaceAll('\u00ad', ''), () => k.dataset.as), el._text.slice(hit.start, hit.end));   // a key in the guide is said as it is drawn
       o.announce?.(words + (m ? (m.note ? ' (your note)' : ' (marked)') : ''));
     } finally { busy = false; }
@@ -98,13 +102,28 @@ export function makePassage(o) {
     const at = offsetAt(el, s.focusNode, s.focusOffset), first = s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset, a = first ? at : at - 1; if (a < 0 || a >= el._text.length) return;   // the last letter that is chosen, or the first when it grows upwards
     const r = rangeOf(el, a, a + 1), q = r && [...r.getClientRects()].at(-1), P = pageAt(el), c = P.col.getBoundingClientRect(); if (q && (q.left < c.left - 9 || q.left >= c.right)) o.go({ textId: P.id, block: el.dataset.block, start: a, end: a + 1 });   // held there, whatever is set anew
   }
-  // Read on, or turned the page: what is out of sight is let go, and no key acts on it.
-  function moved() { if (!on) return; if (!busy && notes().current() && !here()) letGo(); else draw(); }
+  // Up from the first line of a column into the one before it, inside a paragraph, the browser does not go: the words end one line higher then, as far along it.
+  function higher(node, offset) {
+    const s = getSelection(); if (dead || !flow().type.turned || !s.rangeCount || s.focusNode !== node || s.focusOffset !== offset) return;
+    const el = blockAt(node); if (!el?._text) return; const at = offsetAt(el, node, offset), box = (i) => [...rangeOf(el, i, i + 1)?.getClientRects() || []].find((q) => q.width), was = at > 0 && at < el._text.length && box(at); if (!was) return;
+    const side = (q) => q.left - [...el.getClientRects()].findLast((b) => b.left <= q.left + 1)?.left, along = side(was), other = (q, p) => Math.abs(q.top - p.top) > q.height / 2; let line = null, to = -1;
+    for (let i = at - 1; i >= 0; i--) { const q = box(i); if (!q || (!line && !other(q, was))) continue; if (!line) line = q; else if (other(q, line)) break; to = i; if (side(q) <= along) break; }
+    if (to < 0) return; const r = rangeOf(el, to, to + 1); growing = true; s.extend(r.startContainer, r.startOffset);
+  }
+  // Read on, or turned the page: what is out of sight is let go, and no key acts on it. Where it is the page that was set
+  // otherwise, as in another theme or a smaller window, the words come back into sight.
+  function moved(went) {
+    const still = anew && !went, was = clear, sel = notes().current(), p = sel?.parts[0]; anew = false; if (!on) return; if (busy || !sel) return draw();
+    clear = inView(rangeOf(p.el, p.start, p.end)); if (here() && (clear || !still || !was)) return draw();
+    if (still) back(); else letGo();
+  }
+  async function back() { busy = clear = true; try { await o.go(last[0]); } finally { busy = false; } if (!dead) draw(); }
+  function set(gone) { anew = !gone; draw(); }
   function letGo() { if (!on) return false; getSelection().removeAllRanges(); end(); return true; }
 
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
-  function again() { if (on && last.every(elOf)) take(last); else end(); }
+  function again() { if (on && last.every(elOf)) { take(last); anew = true; } else end(); }
 
-  return { choose, mark, draw, again, shows, moved, letGo, grow() { growing = true; }, get on() { return on; },
+  return { choose, mark, set, again, shows, moved, letGo, grow(up) { growing = true; const { focusNode, focusOffset } = getSelection(); if (up && focusNode) setTimeout(() => higher(focusNode, focusOffset)); }, get on() { return on; },
     destroy() { dead = true; end(); document.removeEventListener('selectionchange', changed); o.root.removeEventListener('pointerdown', pointed, true); } };
 }

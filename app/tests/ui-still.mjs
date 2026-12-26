@@ -21,7 +21,7 @@ try {
   const lanes = [
     [['Library', '#library'], ['A book’s details', `#library/${ids.work}/details`], ['The classics', '#library/classics'], ['Reader', `#reader/${ids.work}`], ['Settings', '#settings'], ['Settings, archive', '#settings/archive'], ['Settings, keys', '#settings/keys']],
     [['Studio', `#studio/${ids.ms}`], ['Export', `#export/${ids.ms}`], ['Questions', `#questions/${ids.ms}`], ['Sources', '#sources'], ['Your draft', '#bring-in'], ['Earlier days', '#days']],
-    [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['Agents’ memory', '#agent-memory'], ['Discoveries', '#discovery'], ['The morning page', '#morning']],
+    [['Notes', '#human-memory'], ['A folder', '#human-memory/f/Harbours'], ['A note', '#human-memory/n/Harbours/Tides.md'], ['Templates', '#human-memory/templates'], ['Discoveries', '#discovery'], ['The morning page', '#morning']],
   ];
   await Promise.all(lanes.map(async (places) => {
     const app = await openWatched(browser, srv);
@@ -60,6 +60,7 @@ try {
     const app = await openWatched(browser, srv, { address: '#human-memory' });
     await app.page.route('**/api/agents', (r) => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // one to ask, on any computer; nothing is asked
     await app.quiet('Notes');
+    await app.page.keyboard.press('Escape'); // out of today, where the caret is
     await app.page.keyboard.press('@');
     await app.page.locator('.dl-line').fill('What was the tide'); // Ask is open over your days
     await elsewhere(app, 'The harbour at low water');
@@ -90,6 +91,7 @@ try {
     const asked = app.page.waitForRequest('**/api/corpus.js*');
     await elsewhere(app, 'The first of two');
     await asked; // it is being read, and you begin a question
+    await app.page.keyboard.press('Escape'); // out of today, where the caret is
     await app.page.keyboard.press('@');
     await app.page.locator('.dl-line').fill('What was the tide');
     await elsewhere(app, 'The second of two');

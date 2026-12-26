@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer, within } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-calibre-')), library = path.join(dir, 'Calibre Library'), errors = [];
 const must = (ok, said) => { if (!ok) throw new Error(said); };
@@ -23,7 +23,7 @@ const BOOKS = [ // title, author, year, series, its place, format
   ['Tide Bell', 'Clara Fenwick', 1896, 'Tide Tables', 2, 'EPUB'],
   ['Salt Notes', 'Owen Marsh', 1901, '', 1, 'EPUB'],
   ['The Northern Soundings', 'Clara Fenwick', 1894, '', 1, 'EPUB'],
-  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'MOBI'],
+  ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'LIT'],
   ['Lost Pages', 'Nora Hale', 1911, '', 1, 'GONE'],
 ];
 const MANY = Array.from({ length: 24 }, (_, i) => [`Logbook ${i + 1}`, 'Ruth Lind', 1920 + i, 'Logbooks', i + 1, 'EPUB']);
@@ -63,7 +63,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: ms });
   const comes = async fn => { for (const end = Date.now() + ms; !await fn(); await page.waitForTimeout(40)) if (Date.now() > end) throw new Error('It never came: ' + fn); }; // waitForFunction takes a promise for yes
-  const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said), word = name => page.locator('.lib-hand .word', { hasText: name });
+  const main = said => until(t => document.querySelector('.lib-go .primary')?.textContent === t, said).catch(async e => { throw new Error(`${said}: it says ${await page.evaluate(() => [document.querySelector('.lib-go .primary')?.textContent, 'the keyboard is at', document.activeElement?.className || document.activeElement?.tagName, 'the one in hand is', document.querySelector('.shelf [aria-selected=true]')?.getAttribute('aria-label'), location.search].join(' '))} (${e.message.split('\n')[0]})`); }), word = name => page.locator('.lib-hand .word', { hasText: name });
   const choose = async (which, item) => { await page.getByRole('button', { name: new RegExp('^' + which) }).first().click(); await page.locator('.menu-list button', { hasText: item }).click(); };
   const shelf = () => page.locator('.shelf [role=option]').evaluateAll(all => all.map(b => [b.getAttribute('aria-label').split(',')[0], b.classList.contains('offered')]));
   const open = async (theme = 'mordant') => { await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint#library`); };
@@ -90,6 +90,8 @@ try {
     must(String(there.map(b => b[0]).sort()) === 'Harbour Light,Salt Notes,Tide Bell', 'To bring in: ' + there);
     must(there.every(b => !b[1]), 'One is left out already');
     must(String(here()) === String(before), 'Something was copied');
+    const at = () => page.evaluate(() => Boolean(document.activeElement?.closest('.shelf'))); must(await at(), 'The shelf has not the keyboard');
+    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); must(await at(), 'Drawn again, the shelf has lost the keyboard');
   });
 
   await runner.check('what is here, and what cannot be read and why, are seen too', async () => {
@@ -97,7 +99,7 @@ try {
     must(await word('Read').count() === 1, 'The one that is here cannot be opened');
     await choose('Which books', 'Cannot be read'); await until(() => document.querySelectorAll('.shelf [role=option]').length === 2);
     const why = {}; for (let i = 0; i < 2; i++) { why[await page.locator('.lib-title').textContent()] = await page.locator('.lib-of').textContent(); await page.keyboard.press('ArrowRight'); }
-    must(why['Old Reader Book'] === 'Only in MOBI, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
+    must(why['Old Reader Book'] === 'Only in LIT, which cannot be read here' && why['Lost Pages'] === 'Its file is not in the Calibre library', JSON.stringify(why));
     must((await shelf()).every(b => b[1]), 'They look like books that will come');
   });
 
@@ -136,7 +138,7 @@ try {
   await runner.check('a book that comes from elsewhere meanwhile does not take you away from it', async () => {
     await page.locator('.lib-picker').first().setInputFiles({ name: 'other.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub({ title: 'Another Shore', author: 'Ida Voss', year: '1900', chapters: [{ title: 'Chapter I', body: ['Nothing of this was in Calibre.'] }] }) });
     await comes(() => page.evaluate(async () => /another-shore/.test((await import('/ui/js/store.js')).store.get('libSel')))); // it has come, and is the one in hand in the Library
-    const left = await page.waitForFunction(() => location.hash !== '#library/calibre', null, { timeout: 1000 }).then(() => true, () => false);
+    const left = await within(page, 1000, () => location.hash !== '#library/calibre');
     must(!left && await page.locator('.lib-go .primary').textContent() === 'Bring in 1 book', 'The choice is gone');
   });
 

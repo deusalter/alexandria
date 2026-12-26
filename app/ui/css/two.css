@@ -5,7 +5,8 @@
 .du-head { display: contents; }
 .du-ask { grid-column: 1 / -1; display: grid; justify-items: center; padding: calc(28 * var(--u)) 0 var(--s-2); }
 .mind .du-q { font: 400 var(--t-6)/1.14 var(--f-you); color: var(--ground-ink); text-align: center; text-wrap: balance; overflow-wrap: anywhere; margin: 0; max-width: 30em; }
-.mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+/* Room below the last line for the tails of its letters, which in some faces reach past the line. */
+.mind .du-q { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; padding-bottom: .16em; margin-bottom: -.16em; }
 .mind .du-q.all { display: block; max-height: 36vh; overflow: hidden auto; padding-bottom: 1em; mask-image: linear-gradient(#000 calc(100% - 1.2em), transparent); }
 .mind .du-q:focus { outline: none; }
 .mind .du-q.all:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 4px; }
@@ -15,7 +16,7 @@
 .mind .du-q.long { font-size: var(--t-5); line-height: 1.24; }
 .du-earlier, .mind .du-about { max-width: min(100%, 44em); padding: var(--s-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ground-soft); text-decoration: none; font-size: var(--t-3); line-height: 1.4; }
 .du-earlier { font-family: var(--f-you); }
-.mind .du-about { font-family: var(--f-text); }
+.mind .du-about { font-family: var(--f-text); } .mind .du-about.mk-you { font-family: var(--f-you); }
 .du-earlier:hover, .mind .du-about:hover { color: var(--ground-ink); text-decoration: underline; text-underline-offset: 4px; }
 .mind .du-who { position: relative; grid-area: 2 / 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-1) var(--s-3); font: 600 var(--t-3)/1.3 var(--f-label); padding: var(--s-3) 0; min-width: 0; }
 .mind .du-who.r { grid-column: 3; }
@@ -44,12 +45,29 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 .du-say.voice:hover { background: var(--wash-1); }
 .mind .du-stance { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); padding: 0 var(--s-4) var(--s-2); }
 .mind .du-point[data-stance=disagree] .du-stance { font-weight: 600; color: var(--ground-ink); }
+/* Three on a question. A side is not one agent's: who agrees with a claim stands at the left with it, who does not at the right, and each has its name at its words. */
+.du-whos { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; justify-content: center; gap: 0 var(--s-6); }
+.du-whos[hidden] { display: none; }
+.mind .du-whos > .du-who { max-width: 24em; align-items: center; }
+.three .du-none { position: static; }
+.three .du-point > .du-side { padding-top: 0; }
+.du-voice + .du-voice { margin-top: var(--s-5); }
+.mind .three .du-point .du-stance { line-height: 1.35; font-weight: 400; color: var(--ground-soft); }
+.mind .three .du-point .du-stance[data-is=disagree] > span:last-child { font-weight: 600; color: var(--ground-ink); }
+.three .du-stance .mk-name { font-weight: 600; }
+.three .du-rows { row-gap: var(--s-6); }
+.du-all { grid-area: 2 / 2; align-self: baseline; text-align: center; font: 400 var(--t-3)/1.3 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; }
+.whole > .du-head > .du-all, .du-all[hidden] { display: none; }
+.leaf.rest .lf-words { display: inline; margin: 0; font-size: inherit; line-height: inherit; }
+.duo .leaf.own .lf-p { color: var(--ink-soft); } /* around the words a draft is quieter than they are, in every hand */
+.duo .leaf.own .lf-words { color: var(--ink-you); }
 .du-by { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .duo .ec-acts { padding: var(--s-2) 0 0; }
-.duo .ec-none { padding-top: var(--s-2); }
 /* Both answers as they were given. */
 .whole > .du-rows { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(96 * var(--u)); }
 .whole > .du-rows > .du-whole { max-width: 38em; }
+.three.whole > .du-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: calc(64 * var(--u)); }
+.three.whole .du-who { grid-area: auto; padding-top: 0; }
 .whole { grid-template-columns: minmax(0, 1fr) 0 minmax(0, 1fr); column-gap: calc(48 * var(--u)); }
 .du-whole > p { margin: 0 0 var(--s-4); font-size: var(--t-4); line-height: 1.5; text-wrap: pretty; }
 .duo .fd-foot > .mbt { justify-self: start; margin-left: calc(-1 * var(--s-3)); color: var(--ground-soft); }
@@ -62,8 +80,15 @@ html .duo .du-point .du-say.mk-agent[data-agent] { font-size: var(--t-3); line-h
 html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !important; box-shadow: none !important; }
 .du-reply .dl-line { flex: 1; min-width: 0; max-height: 9em; color: var(--ground-ink); }
 
+/* Two who agree in everything: it stands once between their names. In a narrow window the book lies there, and it stands beside every point as always. */
+@media (min-width: 53.75em) {
+  .agreed:not(.three) > .du-rows .du-stance, .agreed.three > .du-rows .du-stance[data-is] > span:last-child { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .agreed > .du-rows .du-side { padding-top: 0; }
+  .agreed:not(.whole) > .du-rows { padding-top: var(--s-3); }
+}
+@media (max-width: 53.6875em) { .du-head > .du-all { display: none; } }
 /* In a narrow window the book lies above, and the two stay side by side under it; in a very narrow one they follow each other, point by point. */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   /* Here too the book and the answers keep some room. What then does not fit is reached by scrolling the whole. */
   .duo-spread { grid-template: auto minmax(calc(190 * var(--u)), 5fr) auto minmax(calc(170 * var(--u)), 7fr) / minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(24 * var(--u)); overflow: hidden auto; }
   .mind .du-q, .mind .du-q.long { font-size: var(--t-4); line-height: 1.3; }
@@ -71,6 +96,7 @@ html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !importa
   .du-ask { padding-top: var(--s-4); }
   .du-book { grid-area: 2 / 1 / 3 / -1; }
   .mind .du-who { grid-row: 3; padding: var(--s-3) var(--s-4) var(--s-2); }
+  .du-whos { grid-area: 3 / 1 / 4 / -1; gap: 0 var(--s-4); }
   .du-none.empty { inset-inline: var(--s-4); }
   .mind .du-who.r { grid-column: 2; }
   .du-rows { grid-area: 4 / 1 / 5 / -1; }
@@ -80,8 +106,9 @@ html .duo .du-reply .dl-line:is(:focus, :focus-visible) { outline: none !importa
   .whole { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); }
   .mind .whole .du-who { grid-row: 2; padding-inline: 0; }
   .whole > .du-rows { grid-area: 3 / 1 / 4 / -1; column-gap: calc(24 * var(--u)); }
+  .three.whole > .du-rows { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 619px) {
+@media (max-width: 38.6875em) {
   .duo-spread:not(.whole) > .du-who:not(:has(.du-none, .ans-pulse)) { display: none; }
   .du-none.empty { position: static; }
   .duo-spread:not(.whole) .du-who.r { grid-area: auto / 1 / auto / -1; }

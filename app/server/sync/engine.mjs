@@ -16,14 +16,14 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { computeLineDiff } from '../line-diff.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
-import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import { manuscriptMetaPath, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import {
   canonicalPathKey,
   checkPortableFilename,
   classifyArchiveFile,
-  computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
   isSyncTempFile,
@@ -1149,8 +1149,7 @@ async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null
   // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
   // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
   if (domain === 'manuscript') {
-    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
-    stem = stripped || 'chapter';
+    stem = stemBesideChapter(stem, 'chapter');
   }
   for (let n = 1; n <= 999; n++) {
     const suffix = n === 1 ? '-other' : `-other-${n}`;
@@ -1174,7 +1173,7 @@ async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
       const meta = JSON.parse(raw);
       await createVersionSnapshot(archiveDir, msId, {
         meta,
-        name: 'Before conflict resolution',
+        name: 'Before two versions became one',
         auto: true,
       });
     });

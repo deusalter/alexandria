@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EAR, listen, stillReading, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, equal = (a, b, what) => ok(JSON.stringify(a) === JSON.stringify(b), `${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`);
@@ -20,9 +21,9 @@ const made = await fetch(srv.baseUrl + '/api/memory', { method: 'POST', headers:
 
 const browser = await launchBrowser({ args: EAR });
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx);
   await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true });
   page.setDefaultTimeout(process.env.CI ? 30000 : 8000);
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/agents', (r) => r.fulfill({ json: MOCK_AGENTS }));
@@ -41,7 +42,7 @@ try {
   });
 
   await runner.check('Every other page of Notes, a part of Settings and the details of a book are said by their names', async () => {
-    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.det-fields', 'Library · The Northern Soundings']]) {
+    for (const [hash, sel, name] of [['#human-memory', '.db', 'Notes'], ['#human-memory/f/Harbours', '.fp-row', 'Notes · Harbours'], ['#human-memory/templates', '.nt-leaf > *:visible, .nothing h1', 'Notes · Templates'], ['#human-memory/trash', '.nt-leaf > *:visible, .nothing h1', 'Notes · Trash'], ['#settings', '.set-look, .look', 'Settings'], ['#settings/archive', '.page.settings', 'Settings · Archive'], [`#library/${work.id}/details`, '.det-fields', 'Library · The Northern Soundings']]) {
       const lines = await go(hash, sel); ok(lines.includes('¶ ' + name) && !twice(lines).length, `${hash} says ${JSON.stringify(lines)}`);
     }
   });

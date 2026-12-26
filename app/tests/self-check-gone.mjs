@@ -10,7 +10,7 @@ import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDay } from '../server/history/restore.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -152,6 +152,18 @@ await check('a chapter named by its day is gone, though another of that year cam
   const { items } = await getCheck(dir);
   assert.deepEqual(items.filter((i) => i.file?.includes('2025-')).map((i) => i.file), ['manuscripts/ms-door/2025-03-02-first.md']);
   assert.doesNotMatch(JSON.stringify(items), /Chapter 2025/);
+});
+
+await check('nor is one whose name begins with a word or with noughts taken for a chapter by its number', async () => {
+  const files = { 'manuscripts/ms-door/1st-march.md': 'What I saw on the first of March.\n', 'manuscripts/ms-door/00-intro.md': 'Before you begin.\n', 'manuscripts/ms-door/02-another.md': 'It has a number that is taken.\n' };
+  const dir = await archive('fronts', files);
+  for (const rel of Object.keys(files)) await lose(dir, rel);
+  await put(dir, 'manuscripts/ms-door/1-start.md', 'Something else.\n');
+  await put(dir, 'manuscripts/ms-door/00-outro.md', 'Something else again.\n');
+  const { items } = await look(dir);
+  const called = Object.fromEntries(items.map((i) => [path.posix.basename(i.file), i.name]));
+  assert.deepEqual(Object.keys(called).sort(), ['00-intro.md', '02-another.md', '1st-march.md']);
+  assert.doesNotMatch(JSON.stringify(Object.values(called)), /One|Two|Chapter/);
 });
 
 await check('something else in the trash, or something from before, does not hide that a file is gone', async () => {
@@ -360,6 +372,20 @@ await check('a loss is noticed though a day without it has been kept since, and 
   const [item] = (await look(dir, { now: Date.now() + 9 * 24 * HOUR })).items;
   assert.equal(item?.file, 'summons/s-1.json');
   assert.equal(item.fix.kind, 'restore');
+});
+
+await check('a note that comes back has its earlier days still when you name it anew, also beside a second one with its words', async () => {
+  const dir = await archive('named');
+  await lose(dir, 'memory/notes/deep/idea.md');
+  const { items } = await runCheck(dir, { retryMs: 0, synced: false });
+  assert.deepEqual(listed(items), ['gone memory/notes/deep/idea.md']);
+  await put(dir, 'memory/notes/second.md', FILES['memory/notes/deep/idea.md']);
+  await keepDay(dir);
+  await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  await put(dir, 'memory/notes/deep/idea.md', 'Written anew.\n');
+  await moveNoteOrFolder(dir, 'deep/idea.md', 'deep/plan.md');
+  assert.equal((await listPageHistory(dir, { relPath: 'memory/notes/deep/plan.md' })).versions.length, 1);
+  await close(dir);
 });
 
 await check('what you leave as it is is not spoken of again, until it is lost once more', async () => {

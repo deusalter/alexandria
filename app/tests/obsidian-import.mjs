@@ -928,6 +928,24 @@ async function run() {
       closeArchiveIndex(b3Archive);
     });
 
+    await check('a text file brought in as a book has the moment it came, and one from before that has only its day', async () => {
+      const dir = path.join(tmpRoot, 'moment-archive'), from = path.join(tmpRoot, 'moment-vault'), folders = [{ path: 'Sources', action: 'sources' }];
+      await fsp.mkdir(dir, { recursive: true });
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nFirst words.\n');
+      const bring = () => importObsidianVault(dir, { vaultPath: from, folders });
+      const file = path.join(dir, 'books', (await bring()).sources[0].id, 'meta.json'), read = async () => JSON.parse(await fsp.readFile(file, 'utf8'));
+      const first = (await read()).addedAt;
+      assert.ok(Math.abs(Date.now() - Date.parse(first)) < 60000, `The moment it came is not kept: ${first}`);
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nOther words.\n');
+      assert.equal((await bring()).updated, 1);
+      assert.equal((await read()).addedAt, first, 'a file that changed has a new place in the order they came');
+      const { addedAt, ...older } = await read();
+      await fsp.writeFile(file, JSON.stringify(older), 'utf8');
+      await writeFixture(from, 'Sources/paper.md', '# Field Paper\n\nWords once more.\n');
+      assert.equal((await bring()).updated, 1);
+      assert.equal((await read()).addedAt, undefined, 'a book from before is given a moment that nobody knows');
+    });
+
     await check('regression B5-B6 + Later #2: crash mid-import stays private & avoids duplicates, manual subfolder exclusion survives re-import, root notes keep pre-existing privacy', async () => {
       // B6 + Later #2: manual subfolder exclusion preserved, pre-existing root note unaffected
       const pArchive = path.join(tmpRoot, 'b6-archive');
@@ -2179,6 +2197,49 @@ async function run() {
         closeArchiveIndex(d);
       }
     });
+
+    await check('a book in part folders: its own name, its parts in order, and links to its chapters are not broken', async () => {
+      const vault = path.join(tmpRoot, 'parts-vault'), archive = path.join(tmpRoot, 'parts-archive');
+      const put = async (rel, words) => { const file = path.join(vault, ...rel.split('/')); await fsp.mkdir(path.dirname(file), { recursive: true }); await fsp.writeFile(file, words); };
+      // Numbers that begin again in each part, and parts named in words, which the alphabet would put One, Three, Two.
+      for (const [part, names] of [['Part One - Frost', ['Lamps', 'Salt']], ['Part Two - Flood', ['Water', 'Boats']], ['Part Three - Thaw', ['Mud', 'Home']]])
+        for (const [i, name] of names.entries()) await put(`The Glass Year/Draft 2/${part}/0${i + 1} ${name}.md`, `${name} came.\n`);
+      await put('Plans/Arc.md', 'She leaves in [[01 Water]] and returns in [[02 Home#^end|the end]]. [[Nobody]]\n');
+
+      const report = await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'The Glass Year/Draft 2', action: 'manuscript' }] });
+      const meta = JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8'));
+      assert.equal(meta.title, 'The Glass Year');
+      assert.deepEqual(meta.parts, [{ n: 1, title: 'Frost' }, { n: 2, title: 'Flood' }, { n: 3, title: 'Thaw' }]);
+      assert.deepEqual(meta.chapters.map((c) => `${c.part} ${c.title}`), ['1 Lamps', '1 Salt', '2 Water', '2 Boats', '3 Mud', '3 Home']);
+      assert.deepEqual(report.unresolved.map((u) => u.link), ['[[Nobody]]'], 'only the link to nothing is broken');
+
+      // A chapter written later stands in the part its folder is, and the parts stay as you left them.
+      meta.parts[1].title = 'Flood';
+      await put('The Glass Year/Draft 2/Part Two - Flood/03 Silt.md', 'Silt.\n');
+      await importObsidianVault(archive, { vaultPath: vault, folders: [{ path: 'The Glass Year/Draft 2', action: 'manuscript' }] });
+      const again = JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(again.chapters.map((c) => `${c.part} ${c.title}`), ['1 Lamps', '1 Salt', '2 Water', '2 Boats', '2 Silt', '3 Mud', '3 Home']);
+      closeNoteIndex(archive);
+      closeArchiveIndex(archive);
+    });
+
+    for (const [name, folders, titles] of [['numbers alone', ['Part I', 'Part II', 'Part III'], ['', '', '']], ['one name for two', ['Part 1 - Frost', 'Part 2 - Frost', 'Part 3'], ['Frost', 'Frost', '']]])
+      await check('parts with ' + name + ': every chapter stands in the part of its folder, and a prologue and an epilogue round them', async () => {
+        const vault = path.join(tmpRoot, folders[1] + '-vault'), archive = path.join(tmpRoot, folders[1] + '-archive'), folder = [{ path: 'Novel', action: 'manuscript' }];
+        const put = async (rel, words) => { const file = path.join(vault, ...rel.split('/')); await fsp.mkdir(path.dirname(file), { recursive: true }); await fsp.writeFile(file, words); };
+        for (const [part, names] of [[0, ['Lamps', 'Salt']], [1, ['Water']], [2, ['Mud']]]) for (const [i, name] of names.entries()) await put(`Novel/${folders[part]}/0${i + 1} ${name}.md`, `${name} came.\n`);
+        await put('Novel/Epilogue.md', 'After.\n'); await put('Novel/Prologue.md', 'Before.\n');
+        const report = await importObsidianVault(archive, { vaultPath: vault, folders: folder });
+        const read = async () => JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8')), called = (m) => m.chapters.map((c) => `${c.part} ${c.title}`);
+        const meta = await read();
+        assert.deepEqual(meta.parts, titles.map((title, i) => ({ n: i + 1, title })));
+        assert.deepEqual(called(meta), ['null Prologue', '1 Lamps', '1 Salt', '2 Water', '3 Mud', '3 Epilogue']);
+        await put(`Novel/${folders[1]}/02 Boats.md`, 'Boats came.\n');
+        await importObsidianVault(archive, { vaultPath: vault, folders: folder });
+        assert.deepEqual(called(await read()), ['null Prologue', '1 Lamps', '1 Salt', '2 Water', '2 Boats', '3 Mud', '3 Epilogue']);
+        closeNoteIndex(archive);
+        closeArchiveIndex(archive);
+      });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

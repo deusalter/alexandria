@@ -488,7 +488,7 @@ async function run() {
     });
 
     await check('what no table holds is told of also when it comes while something else is being read, or was missed', async () => {
-      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas'];
+      const index = getActiveArchiveIndex(tmpArchive), rels = ['scholar/sources/s-702.json', 'templates/Meanwhile.md', 'memory/notes/Meanwhile.canvas', 'memory/notes/Meanwhile.png'];
       const file = (rel) => path.join(tmpArchive, ...rel.split('/')), its = (rel, action) => (e) => e.event === 'change' && e.data.changes.some((c) => c.action === action && (c.kind === 'note-file' ? `memory/notes/${c.relPath}` : c.relPath) === rel);
       const meanwhile = {
         'a window saves while a program that gives no name is writing': async () => { index.beginMutation(null); await flushArchiveWatchChanges(tmpArchive); await index.finishMutation(null); }, // every request that writes flushes first
@@ -823,6 +823,31 @@ async function run() {
         nodeFs.watch = origWatch;
         await flushAndCloseNoteIndex(gapArchive);
         await fs.rm(gapArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    });
+
+    await check('a notes folder that is deleted whole is told of a few times, not without end, and one that comes in its place is read', async () => {
+      const its = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-whole-')), notes = path.join(its, 'memory', 'notes'), origWatch = nodeFs.watch;
+      nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Before.md'), '# Before\n');
+      let told = 0;
+      nodeFs.watch = (dir, o, on) => origWatch.call(nodeFs, dir, o, (...a) => { told += 1; return on(...a); });
+      try {
+        const { db } = await syncNoteIndex(its), has = (rel) => Boolean(db.prepare('SELECT path FROM files WHERE path = ?').get(rel));
+        const until = async (ok, what) => { for (const end = Date.now() + 10_000; !ok(); ) { assert.ok(Date.now() < end, what); await new Promise((r) => setTimeout(r, 50)); } };
+        assert.ok(has('Before.md')); nodeFs.rmSync(notes, { recursive: true });
+        await until(() => !has('Before.md'), 'the deleted note is still listed');
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'After.md'), '# After\n');
+        await until(() => has('After.md'), 'the new note is not listed');
+        assert.ok(told < 200, `told of ${told} times`);
+        nodeFs.rmSync(notes, { recursive: true }); await until(() => !has('After.md'), 'it is still listed'); await new Promise((r) => setTimeout(r, 700)); // now the folder above is watched
+        nodeFs.rmSync(path.dirname(notes), { recursive: true }); await new Promise((r) => setTimeout(r, 700));
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Again.md'), '# Again\n');
+        await until(() => has('Again.md'), 'after the folder above went too, the new note is not listed');
+        assert.ok(told < 400, `told of ${told} times`);
+      } finally {
+        nodeFs.watch = origWatch;
+        await flushAndCloseNoteIndex(its);
+        await fs.rm(its, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
       }
     });
 

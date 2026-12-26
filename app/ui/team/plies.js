@@ -16,10 +16,10 @@ function drawn(p, i, of, wide) {
 }
 /** Two hands that do not agree: their threads cross once and part. */
 export function crossing(by, other) { const g = shape('svg', { class: 'ply-cross', width: 26, height: 44, 'aria-hidden': 'true' }); g.append(line('ply-own', by, 'M6 0C6 17 20 21 20 44'), line('ply-gap', other, 'M20 0C20 21 6 17 6 44'), line('ply-over', other, 'M20 0C20 21 6 17 6 44')); return g; }
-/** asked: your words, past which the plies run down. agentName(id), wide: how wide it may be. */
-export function plies(r, asked, agentName, wide) {
+/** asked: your words, past which the plies run down. agentName(id), wide: how wide it may be, now(agent): what it reads or where it writes. */
+export function plies(r, asked, agentName, wide, now) {
   const { parts } = r, of = parts.length, pass = (from) => parts.slice(from).map((p, k) => h('i', { class: 'ply-past', 'data-agent': p.by, style: { left: first(from + k) + 'px' } })), named = (a) => h('b', { class: 'mk-name', 'data-agent': a }, agentName(a));
-  const how = (p) => (p.state === 'worked' ? [named(p.asks), ' questions it'] : p.state === 'questioned' ? ['answers ', named(p.asks)] : p.state === 'failed' ? [p.problem || 'Stopped.'] : null);
+  const how = (p) => (p.state === 'worked' ? [named(p.asks), ' questions it'] : p.state === 'questioned' ? ['answers ', named(p.asks)] : p.state === 'failed' ? [p.problem || 'Stopped.'] : p.state === 'todo' && now(p.by).length ? now(p.by) : null);
   return h('div', { class: 'thr-plies', style: { '--past': first(of) + 6 + 'px' } }, h('div', { class: 'ply is-asked' }, pass(0), asked),
     parts.map((p, i) => { const says = how(p); return h('div', { class: 'ply is-' + p.state, title: p.what }, pass(i + 1), drawn(p, i, of, wide), ['todo', 'questioned'].includes(p.state) ? h('span', { class: 'thr-shuttle', 'data-agent': p.by, style: { '--from': first(of) + 4 + 'px', '--to': wide - 8 + 'px' } }) : '', h('p', { class: 'ply-what' }, named(p.by), ' ', p.what), says ? h('p', { class: 'ply-how' }, says) : ''); }));
 }

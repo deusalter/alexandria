@@ -3,7 +3,7 @@
 
 :root {
   /* colour roles (fallbacks; every theme sets all of these) */
-  --ground: #efece4; --ground-2: #e6e2d8; --leaf: #f6f3ec; --ink: #232220; --ink-soft: #66625a; --rule: #c9c3b6; --accent: #9b3b22;
+  --ground: #efece4; --ground-2: #e6e2d8; --leaf: #f6f3ec; --ink: #232220; --ink-soft: #66625a; --rule: #c9c3b6; --accent: #9b3b22; --accent-ink: var(--accent);
   --ink-you: #3a2a1c; --p-you: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
   --p-claude: #2b4a6b; --p-codex: #2c5a45; --p-antigravity: #7e2a40;
   --g-claude: #2b4a6b; --g-codex: #2c5a45; --g-antigravity: #7e2a40; --on-agent: #f2ece0;
@@ -42,7 +42,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .entry,
 .margin.right,
 .disc { color: var(--ink); --soft: var(--ink-soft); }
-.k { font-family: var(--f-mono); font-size: .86em; color: var(--accent); }
+.k { font-family: var(--f-mono); font-size: .86em; color: var(--accent-ink); }
 
 #ornament { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 
@@ -56,7 +56,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
 .scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
-.scroller-y { overflow-y: auto; min-height: 0; }
 .where { padding: 30px 56px 0; display: flex; align-items: baseline; gap: 28px; flex-wrap: wrap; }
 .place-title { margin: 0; font-family: var(--f-display); font-size: var(--title-size); font-weight: var(--title-weight); font-style: var(--title-style); line-height: 1; letter-spacing: -.01em; }
 .place-title .ep { font-family: var(--f-label); font-size: 13px; font-style: normal; letter-spacing: var(--label-track); text-transform: var(--label-case); color: var(--ink-soft); margin-left: 16px; vertical-align: middle; }
@@ -76,7 +75,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .text-head { margin-bottom: 40px; }
 .running { margin-bottom: 26px; }
 .chap { margin-bottom: 8px; }
-.text-title { font-family: var(--f-display); font-weight: var(--title-weight); font-style: var(--title-style); font-size: calc(var(--title-size) * .92); line-height: 1.04; margin: 0 0 18px; }
+:is(.text-title, .book-title) { font-family: var(--f-display); font-weight: var(--title-weight); font-style: var(--title-style); font-size: calc(var(--title-size) * .92); line-height: 1.04; margin: 0 0 18px; }
 .text-meta { margin-bottom: 6px; }
 .desk { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .desk a { text-decoration: none; border-bottom: 1px solid var(--rule); }
@@ -91,7 +90,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .loc { margin: 1.6em 0 .4em; }
 .fn-head { margin: 3em 0 .8em; padding-top: 1em; border-top: 1px solid var(--rule); }
 .blk.footnote { font-size: .9em; }
-.fnref, .fnmark { color: var(--accent); }
+.fnref, .fnmark { color: var(--accent-ink); }
 .end { margin-top: 3em; }
 mark.hl { background: var(--hl); color: inherit; padding: .05em 0; }
 mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
@@ -153,7 +152,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .selbar button:hover { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
 
 /* An agent arranged this page: the mark says which. */
-.reading-body[data-arranged-by]::before { content: "arranged by " attr(data-arranged-by); position: absolute; top: 14px; left: calc(50% - var(--measure) / 2); font: 11px var(--f-label); letter-spacing: .06em; text-transform: uppercase; color: var(--accent); border: 1px dashed var(--accent); padding: 2px 7px; }
+.reading-body[data-arranged-by]::before { content: "arranged by " attr(data-arranged-by); position: absolute; top: 14px; left: calc(50% - var(--measure) / 2); font: 11px var(--f-label); letter-spacing: .06em; text-transform: uppercase; color: var(--accent-ink); border: 1px dashed var(--accent); padding: 2px 7px; }
 
 /* confidence meter */
 .conf { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; }
@@ -168,7 +167,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .modes a { color: var(--ground-soft); }
 .modes a.on, .modes a:hover { color: var(--ground-ink); }
 .modes a.on { border-bottom-color: currentColor; }
-.yr { font: 600 13px var(--f-label); padding: 16px 28px 4px 56px; color: var(--accent); }
+.yr { font: 600 13px var(--f-label); padding: 16px 28px 4px 56px; color: var(--accent-ink); }
 /* Group headings in the long lists stay in view while their rows scroll under them (eighth pass).
    --list-ground and --stick-top are set by AX.restList from the list's own ground and padding. */
 .disc-list .dl-h { position: sticky; top: var(--stick-top, 0); z-index: 2; margin-top: 0; background-color: var(--list-ground, var(--ground)); }
@@ -198,10 +197,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .hn blockquote { margin: 6px 0; font-size: 17px; line-height: 1.5; }
 .hn p { margin: 4px 0; font-style: italic; font-size: 17px; }
 .go { font: 12.5px var(--f-label); }
-/* agents' memory: a different place, a different material */
-.agents .scroller { flex: 1; min-height: 0; height: auto; padding: 22px 56px 80px; }
-.not-yours { margin-top: 6px; }
-.ai-t { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
 .your-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-size: 14px; }
 
 /* ---------- discoveries ---------- */
@@ -246,6 +241,7 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 .gv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 #graph-host[data-state=ready] .graph-veil:has(.gv-pic) { transition-delay: .4s; }
 .easel { position: fixed; left: 0; top: 0; border: 0; opacity: 0; pointer-events: none; z-index: -1; }
+.gv-sketch { position: absolute; inset: 0; width: 100%; height: 100%; color: color-mix(in srgb, var(--ground-ink, var(--ink)) 62%, transparent); font-family: var(--f-display); }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; }
 #graph-host.on[data-state=loading] .gv-name { animation: gv-breathe 3.2s ease-in-out infinite; } /* only while you wait: behind the drawing it would keep the window busy */
 @keyframes gv-breathe { 50% { opacity: .14; } }
@@ -254,9 +250,9 @@ html[data-surface=graph] body.hand-open .graph-stage { margin-right: var(--hand-
 /* ---------- the hand, the stamp, help, toast ---------- */
 /* A place ends where the hand begins, so nothing in it lies under the hand. Words you read or write keep their lines instead:
    there it stands over the margin, and so it does in a window too narrow for both. */
-@media (min-width: 1200px) { html:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open #main { right: var(--hand-w); } }
+@media (min-width: 75em) { html:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open #main { right: var(--hand-w); } }
 /* What stands on the window itself makes room as well. */
-@media (min-width: 1200px) { body.hand-open .rt-strip { left: calc((100vw - var(--hand-w)) / 2); max-width: calc(100vw - var(--hand-w) - 2 * var(--s-3)); } }
+@media (min-width: 75em) { body.hand-open .rt-strip { left: calc((100vw - var(--hand-w)) / 2); max-width: calc(100vw - var(--hand-w) - 2 * var(--s-3)); } }
 body.hand-open #two { right: calc(var(--hand-w) + var(--s-3)); }
 body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 #hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; box-sizing: border-box; width: var(--hand-w); z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: var(--s-4) var(--s-4) var(--s-6); font-family: var(--f-label); overflow-wrap: break-word; }
@@ -271,7 +267,7 @@ body { --hand-w: min(calc(340 * var(--u)), 60vw); }
 .he .mk-name { font-weight: inherit; } .he .mk-name[data-agent=claude] { font-family: var(--f-claude); } .he .mk-name[data-agent=codex] { font-family: var(--f-codex); } .he .mk-name[data-agent=antigravity] { font-family: var(--f-antigravity); }
 .he-at { font-size: var(--t-1); line-height: calc(var(--t-3) * var(--l-3)); color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .he :is(.hr, .hw, .ho) { grid-column: 1 / -1; margin-top: var(--s-1); font-size: var(--t-2); line-height: var(--l-3); color: var(--ink-soft); }
-.he .hw { color: var(--accent); }
+.he .hw { color: var(--accent-ink); }
 .he:not(.st-applied) .hs { color: var(--ink-soft); } .he.st-refused .hs { text-decoration: line-through; text-decoration-color: var(--accent); }
 .hand-part { padding-top: var(--s-5); font-size: var(--t-2); font-weight: 400; line-height: var(--l-2); color: var(--ink-soft); }
 .views { display: flex; flex-direction: column; align-items: flex-start; padding-top: var(--s-1); } .views .word { height: auto; min-height: var(--control-h); max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
@@ -279,11 +275,11 @@ body.holding .hand-was { background: var(--wash-2); }
 /* A short message stands clear of the row at the foot of a place, and of a path you are on. */
 #toast { --clear: var(--s-6); position: fixed; left: 50%; bottom: calc(var(--path-h, 0px) + var(--clear)); transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font-family: var(--f-label); font-size: var(--t-3); line-height: var(--l-3); font-size-adjust: .47; padding: var(--s-2) var(--s-4); width: max-content; max-width: min(760 * var(--u), 100vw - 2 * var(--edge)); text-align: center; text-wrap: balance; }
 html[data-surface=graph] #toast { --clear: calc(var(--s-6) + var(--s-4)); }
-@media (max-width: 1199px) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
+@media (max-width: 87.4375em) { html[data-surface=human-memory] #toast { --clear: calc(var(--s-7) + var(--s-4)); } }
 #toast button { margin-left: var(--s-4); color: inherit; font: inherit; font-size-adjust: inherit; text-decoration: underline; text-underline-offset: .22em; }
-.err { padding: 40px; color: var(--accent); }
+.err { padding: 40px; color: var(--accent-ink); }
 
-@media (max-width: 1500px) { :root { --margin-w: 250px; --gutter: 40px; } }
+@media (max-width: 93.75em) { :root { --margin-w: 250px; --gutter: 40px; } }
 .mk-agent .xref, .mk-agent a { color: inherit; border-bottom-color: color-mix(in srgb, currentColor 40%, transparent); }
 .summon.answer .asked-q { color: inherit; }
 button { text-transform: inherit; letter-spacing: inherit; }
@@ -292,7 +288,6 @@ button { text-transform: inherit; letter-spacing: inherit; }
 
 html[data-surface=graph] #main { pointer-events: none; }
 
-/* agents' memory: an index and one item at a time, as calm as the reader */
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
@@ -336,7 +331,7 @@ html[data-theme] .page.memory .modes a { opacity: 1; }
 .column .near li { margin: 0 0 8px; line-height: 1.35; font-size: 17px; }
 .column .near a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
 .column .near li.mk-you a { color: var(--ink-you, var(--ink)); }
-@media (max-width: 1100px) { .column .near { grid-template-columns: 1fr; } }
+@media (max-width: 68.75em) { .column .near { grid-template-columns: 1fr; } }
 
 /* while "as it was" is held, the graph frame lets the pointer through, so the release is heard by the shell */
 body.holding iframe, body.holding .graph-frame { pointer-events: none !important; }
@@ -379,7 +374,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 .summon.changed[data-agent=antigravity] { border-left-color: var(--p-antigravity); }
 .summon.changed .ch-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .summon.changed .ch-line { font-size: 13.5px; line-height: 1.35; flex: 1; min-width: 180px; }
-.summon.changed .ch-ref { font-size: 12.5px; color: var(--accent); margin-top: 6px; }
+.summon.changed .ch-ref { font-size: 12.5px; color: var(--accent-ink); margin-top: 6px; }
 .summon.changed .ch-act { display: flex; align-items: center; gap: 6px; flex: none; }
 .summon.changed .ask-undo { min-height: 28px; padding: 4px 10px; border: 1px solid var(--ink); font: 12.5px var(--f-label); color: var(--ink); }
 .summon.changed .ask-undo:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
@@ -391,10 +386,10 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 @media (forced-colors: active) {
   #ornament { display: none; }
   :focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; box-shadow: none !important; }
-  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before, .press-at { background: Highlight !important; forced-color-adjust: none; }
+  .place.here::after, .tool.here::after, .choice [aria-checked="true"]::after, .nc-list a.on::before, .pp-row.here::before, .ea-row.new::before { background: Highlight !important; forced-color-adjust: none; }
   .nc-list a.on::before { width: calc(4 * var(--u)) !important; }
   html[data-theme] mark.hl, mark.hl { background: Mark !important; color: MarkText !important; forced-color-adjust: none; }
-  .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came) { background-color: Mark; color: MarkText; }
+  .book::highlight(page-find), .book::highlight(page-line), .came::highlight(page-came), .db::highlight(marks-found) { background-color: Mark; color: MarkText; }
   .primary { border: 2px solid ButtonText; }
   .menu, .menu-list, #hand, #toast, .dlg, .page-panel, .desk-panel, .gc, .summon.composer, .summon.changed { border: 2px solid CanvasText; }
   .mi.on, .dl.on, .menu-list .on, .pp-row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
@@ -409,8 +404,11 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   /* And what is nothing but its colour: a box that is ticked, the cloth of a book, the chapters that are read, the days you wrote. */
   .md-box { forced-color-adjust: none; --ink: CanvasText; --ink-soft: CanvasText; --leaf: Canvas; --ground-ink: CanvasText; --ground-soft: CanvasText; --ground: Canvas; }
   .det-cloth button, .fi-cloth { forced-color-adjust: none; border: 1px solid CanvasText; }
-  :is(.eg, .lvs, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
-  .press-tick { background: CanvasText !important; forced-color-adjust: none; }
+  :is(.eg, .lvs, .wh, .fe, .eg-line) :is(i, u) { forced-color-adjust: none; --thread: CanvasText; --ground-ink: CanvasText; --ground-soft: CanvasText; --accent: Highlight; --eg-tone: CanvasText; }
   .pa-bead::before { forced-color-adjust: none; --bead: CanvasText; --ground: Canvas; }
 }
 
+/* The first page is seen whole: the bar, the words and their faces at once (shell.js, whole). If it never says so, all is seen after some seconds. */
+html[data-first] :is(#head, #main, #ornament) { opacity: 0; transition: none; animation: first-seen 1ms 5s forwards; }
+@keyframes first-seen { to { opacity: 1; } }
+.unseen { opacity: 0; }

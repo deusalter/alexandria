@@ -466,6 +466,12 @@ export function checkPortableFilename(name) {
   return issues;
 }
 
+/** The number at the front of a chapter's file, as the app writes it there, or null. More than three digits are a year or a date. */
+export function numberInName(fileName) {
+  const m = /^(\d{1,3})(?:-.*)?\.md$/i.exec(fileName);
+  return m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+}
+
 /**
  * Classify an archive-relative POSIX path into a semantic domain and UI route hint.
  */
@@ -490,12 +496,11 @@ export function classifyArchiveFile(relPath) {
     if (file.toLowerCase() === 'manuscript.json') {
       return { domain: 'manuscript-meta', isAppendOnlyJsonl: false, openRoute: `#studio/${msId}` };
     }
-    const chMatch = /^(\d+)/.exec(file);
-    const chKey = chMatch ? String(parseInt(chMatch[1], 10)).padStart(2, '0') : null;
+    const n = numberInName(file);
     return {
       domain: 'manuscript',
       isAppendOnlyJsonl: false,
-      openRoute: chKey ? `#studio/${msId}/${chKey}` : `#studio/${msId}`,
+      openRoute: n === null ? `#studio/${msId}` : `#studio/${msId}/${String(n).padStart(2, '0')}`,
     };
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
@@ -511,8 +516,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    const agent = parts[2] || '';
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: null };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#proposed' };
@@ -547,79 +551,4 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };
   }
   return { domain: 'other', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: null };
-}
-
-/**
- * Compute a concise, bounded line-by-line diff between two text versions for side-by-side display.
- * Returns `[{ type: 'same'|'removed'|'added', text }]`.
- */
-export function computeLineDiff(currentText, otherText, { maxLcsLines = 400 } = {}) {
-  const a = String(currentText ?? '').replace(/\r\n/g, '\n').split('\n');
-  const b = String(otherText ?? '').replace(/\r\n/g, '\n').split('\n');
-
-  if (a.length === b.length && a.every((l, i) => l === b[i])) {
-    return a.map((text) => ({ type: 'same', text }));
-  }
-
-  // Strip matching prefix and suffix so even large chapters with small edits stay tiny for LCS.
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) {
-    endA--;
-    endB--;
-  }
-
-  const out = [];
-  for (let i = 0; i < start; i++) out.push({ type: 'same', text: a[i] });
-
-  const midA = a.slice(start, endA + 1);
-  const midB = b.slice(start, endB + 1);
-
-  if (midA.length === 0) {
-    for (const text of midB) out.push({ type: 'added', text });
-  } else if (midB.length === 0) {
-    for (const text of midA) out.push({ type: 'removed', text });
-  } else if (midA.length <= maxLcsLines && midB.length <= maxLcsLines) {
-    const m = midA.length;
-    const n = midB.length;
-    const dp = new Uint32Array((m + 1) * (n + 1));
-    const stride = n + 1;
-    for (let i = m - 1; i >= 0; i--) {
-      for (let j = n - 1; j >= 0; j--) {
-        if (midA[i] === midB[j]) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-        } else {
-          const down = dp[(i + 1) * stride + j];
-          const right = dp[i * stride + (j + 1)];
-          dp[i * stride + j] = down >= right ? down : right;
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < m && j < n) {
-      if (midA[i] === midB[j]) {
-        out.push({ type: 'same', text: midA[i] });
-        i++;
-        j++;
-      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-        out.push({ type: 'removed', text: midA[i] });
-        i++;
-      } else {
-        out.push({ type: 'added', text: midB[j] });
-        j++;
-      }
-    }
-    while (i < m) out.push({ type: 'removed', text: midA[i++] });
-    while (j < n) out.push({ type: 'added', text: midB[j++] });
-  } else {
-    // Bounded fallback for very large files with massive changes: show removed then added.
-    for (const text of midA) out.push({ type: 'removed', text });
-    for (const text of midB) out.push({ type: 'added', text });
-  }
-
-  for (let i = endA + 1; i < a.length; i++) out.push({ type: 'same', text: a[i] });
-  return out;
 }

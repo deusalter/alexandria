@@ -1,14 +1,14 @@
 // Your own draft, as the voice reads it: line after line as they stand on the page, without the signs you write with,
 // your notes to yourself, or citations. A place is { pos }, the beginning of a line, and moves along as you write.
 import { indexAt, section, sections } from '../studio/text.js';
-import { LEAD, lines, pieces } from '../studio/setting.js';
+import { CALL, LEAD, lines, pieces } from '../studio/setting.js';
 import { sentences } from './words.js';
 
 const PICTURE = /^!\[.*\]\([^)]*\)\s*$/, MENTION = /(?<![\p{L}\p{N}@])-?@(?:\{[^}\n]+\}|[\p{L}\p{N}_][\p{L}\p{N}_:.#$%&+?~/-]*)/gu, OPEN = /<!--(?:(?!-->)[\s\S])*$/, CLOSED = /^(?:(?!<!--)[\s\S])*?-->/;
 
 /** What of a line is not said: [{ start, end }]. */
 export function unsaid(text) {
-  const out = [], add = (start, end) => out.push({ start, end }), lead = (LEAD.h.exec(text) || LEAD.q.exec(text))?.[0]; if (lead) add(0, lead.length);
+  const out = [], add = (start, end) => out.push({ start, end }), lead = (LEAD.h.exec(text) || CALL.exec(text) || LEAD.q.exec(text))?.[0]; if (lead) add(0, lead.length);
   for (const p of pieces(text)) { if (['note', 'ref', 'cite'].includes(p.kind)) add(p.from, p.to); else if (p.kind === 'esc') add(p.from, p.from + 1); else { add(p.from, p.from + p.a); add(p.to - p.b, p.to); } }
   for (const m of text.matchAll(/\[\[(?:[^\[\]|]*\|)?([^\[\]|]+)\]\]/g)) { add(m.index, m.index + m[0].length - 2 - m[1].length); add(m.index + m[0].length - 2, m.index + m[0].length); }
   for (const m of text.matchAll(MENTION)) add(m.index, m.index + m[0].length); return out;
@@ -19,7 +19,7 @@ function spoken(st, i) {
   let all = read.get(st.doc); if (!all) read.set(st.doc, all = new Map()); if (all.has(i)) return all.get(i); const s = section(st, i), out = []; if (s.title.trim()) out.push({ pos: s.pos, title: true, name: s.name - s.pos, text: st.doc.lineAt(s.pos).text });
   let inNote = false; if (s.kind === 'chapter' && s.end > s.body) for (const { line, kind, hidden, e } of lines(st, s.body, s.end)) {
     if (e || line.from < s.body || line.from > s.end) continue; let from = 0; if (inNote) { const m = CLOSED.exec(line.text); if (!m) continue; from = m[0].length; inNote = false; } const open = OPEN.exec(line.text); if (open) inNote = true;
-    if (!hidden && !['break', 'blank', 'gap', 'def'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
+    if (!hidden && !['break', 'blank', 'gap', 'def', 'props'].includes(kind) && !PICTURE.test(line.text)) out.push({ pos: line.from, title: kind === 'h', name: from, text: line.text, to: open?.index });
   }
   all.set(i, out); return out;
 }

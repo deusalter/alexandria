@@ -6,7 +6,7 @@ import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
 
-const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000;
+const MOST_CHANGES = 60, MOST_PAGES = 12, LONGEST_PAGE = 60_000, LONGEST_CHANGE = 30_000, MOST_SEEN = 12;
 
 export const plain = (raw) => raw.replace(/\r\n?/g, '\n');
 export const asItWas = (raw, text) => (/\r\n/.test(raw) ? text.replace(/\n/g, '\r\n') : text);
@@ -29,8 +29,16 @@ export const formFor = (nonce) => [
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
+@@${nonce} saw <the reference of a chapter or note where you came upon a mistake that the request does not ask about, one for each, at most ${MOST_SEEN}, the gravest first>
+@@${nonce} words
+<the words there that are wrong, character for character, a sentence at most>
+@@${nonce} against <the reference of the place that says otherwise, when there is one>
+@@${nonce} words
+<its words, in the same way>
+@@${nonce} why
+<what is wrong, in at most twenty words>
 @@${nonce} say
-<at most three sentences to the writer: what you did, and what you noticed but did not change>
+<to the writer: what you did, in at most three short sentences. When they asked a question, the answer instead: first what it comes to, then the places that decide it, each with its chapter, in short sentences, at most 120 words. That you changed nothing goes without saying>
 @@${nonce} end`,
 ].join('\n\n');
 
@@ -47,12 +55,15 @@ export function pieces(raw, nonce, kinds) {
 }
 /** What it hands in. Half a change is never made. */
 export function readAnswer(raw, nonce) {
-  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'words', 'instead', 'why', 'story', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], whole };
+  const { before, whole, parts } = pieces(raw, nonce, ['change', 'propose', 'saw', 'against', 'words', 'instead', 'why', 'story', 'page', 'gone', 'say', 'end']), out = { say: '', changes: [], pages: [], gone: [], saw: [], whole };
   if (!parts.length && whole) return { ...out, say: before.trim().slice(0, 1200) };       // plain words, and nothing to put anywhere
-  let now = null;
+  let now = null, to = null;       // to: which of two places the words are of
   for (const { kind, name, text } of parts) {
+    if (!['words', 'against'].includes(kind)) to = null;
     if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
-    else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
+    else if (kind === 'saw') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '' }; out.saw.push(now); }
+    else if (kind === 'against') { if (now) to = now.against = { ref: name.replace(/^[[<]|[\]>]$/g, '') }; }
+    else if (kind === 'words' || kind === 'instead') { if (now) (to || now)[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
     else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
     if (['page', 'gone', 'say'].includes(kind)) now = null;
@@ -61,10 +72,16 @@ export function readAnswer(raw, nonce) {
     else if (kind === 'say') out.say = text.trim().slice(0, 1200);
   }
   out.changes = out.changes.filter((c) => c.ref && typeof c.words === 'string' && typeof c.instead === 'string' && c.words.length <= LONGEST_CHANGE && c.instead.length <= LONGEST_CHANGE).slice(0, MOST_CHANGES);
-  out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
+  out.saw = out.saw.filter((s) => s.ref && s.words?.trim() && s.why).slice(0, MOST_SEEN); out.gone = out.gone.slice(0, MOST_PAGES); out.pages = out.pages.filter((p) => p.title && p.text && p.text.length <= LONGEST_PAGE).slice(0, MOST_PAGES); return out;
 }
 
 // ---- where it stands ----
+/** Where words stand in a text, sign for sign or with other white space: { ...anchor }, or null when they are not there. */
+export function find(text, words, near = 0) {
+  words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
+  const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
+  return best && anchor(text, best.index, best.index + best[0].length);
+}
 const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|[\uE000-\uF8FF]/g) || []).join();
 /** What a change may not touch in a note: its properties, and what is hidden in it. */
 export const guardedNote = (text) => { const out = []; const top = /^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text); if (top) out.push([0, top[0].length]); for (const m of text.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) out.push([m.index, m.index + m[0].length]); return out; };
@@ -173,5 +190,13 @@ export function layIn(text, list) {
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
 const A_PASSAGE = 25;
 /** More than a sentence goes, and little or nothing comes in its place. */
-export const takesOut = (words, instead) => runs(words, instead).some((r) => { const gone = wordsIn(words.slice(r.from, r.to)); return gone - wordsIn(r.insert) >= A_PASSAGE && wordsIn(r.insert) * 3 < gone; });
+const ENDS = /(?<!(?:^|[^\p{L}])(?:[A-HJ-Z]|Mrs?|Ms|Dr|St|Prof|Sr|Jr))[.!?…]+["'”’»)\]*_]*(?=\s+[^\p{Ll}\s]|\s*$)/gu, one = (s) => flat(s).replace(/\s+/g, ' ').trim();
+/** What goes out of a text with a change, and is neither said in other words nor only moved: { words, sentences }. */
+export function cutBy(words, instead) {
+  const cut = { words: 0, sentences: 0 }, now = one(instead);
+  for (const r of runs(words, instead)) { const out = words.slice(r.from, r.to), gone = wordsIn(out), put = wordsIn(r.insert), ends = (out.match(ENDS) || []).length; if (put * 3 >= gone || (gone < 6 && !ends) || now.includes(one(out))) continue; cut.words += gone - put; cut.sentences += ends; }
+  return cut;
+}
+/** More than a sentence, all of these together. */
+export const takesOut = (cuts) => cuts.reduce((n, c) => n + c.words, 0) >= A_PASSAGE || cuts.reduce((n, c) => n + c.sentences, 0) > 1;
 export function tooMuch(before, after) { const a = wordsIn(before), b = wordsIn(after); return (a > 0 && !b) || a - b > LARGE_DELETE_WORDS || (a > 40 && b < a / 2); }

@@ -1,0 +1,967 @@
+{
+ "phaedrus": [
+  {
+   "text": "2",
+   "title": "PHAEDRUS",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "PERSONS OF THE DIALOGUE: Socrates, Phaedrus.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SCENE: Under a plane-tree, by the banks of the Ilissus.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: My dear Phaedrus, whence come you, and whither are you going?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: I come from Lysias the son of Cephalus, and I am going to take a walk outside the wall, for I have been sitting with him the whole morning; and our common friend Acumenus tells me that it is much more refreshing to walk in the open air than to be shut up in a cloister.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: There he is right. Lysias then, I suppose, was in the town?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: Yes, he was staying with Epicrates, here at the house of Morychus; that house which is near the temple of Olympian Zeus.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: And how did he entertain you? Can I be wrong in supposing that Lysias gave you a feast of discourse?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: You shall hear, if you can spare time to accompany me.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: And should I not deem the conversation of you and Lysias 'a thing of higher import,' as I may say in the words of Pindar, 'than any business'?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: Will you go on?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: And will you go on with the narration?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: My tale, Socrates, is one of your sort, for love was the theme which occupied us—love after a fashion: Lysias has been writing about a fair youth who was being tempted, but not by a lover; and this was the point: he ingeniously proved that the non-lover should be accepted rather than the lover.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: O that is noble of him! I wish that he would say the poor man rather than the rich, and the old man rather than the young one;—then he would meet the case of me and of many a man; his words would be quite refreshing, and he would be a public benefactor. For my part, I do so long to hear his speech, that if you walk all the way to Megara, and when you have reached the wall come back, as Herodicus recommends, without going in, I will keep you company.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "PHAEDRUS: What do you mean, my good Socrates? How can you imagine that my unpractised memory can do justice to an elaborate work, which the greatest rhetorician of the age spent a long time in composing. Indeed, I cannot; I would give a great deal if I could.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "SOCRATES: I believe that I know Phaedrus about as well as I know myself, and I am very sure that the speech of Lysias was repeated to him, not once only, but again and again;—he insisted on hearing it many times over and Lysias was very willing to gratify him; at last, when nothing else would do, he got hold of the book, and looked at what he most wanted to see,—this occupied him during the whole morning;—and then when he was tired with sitting, he went out to take a walk, not until, by the dog, as I believe, he had simply learned by heart the entire discourse, unless it was unusually long, and he went to a place outside the wall that he might practise his lesson. There he saw a certain lover of discourse who had a similar weakness;—he saw and rejoiced; now thought he, 'I shall have a partner in my revels.' And he invited him to come and walk with him. But when the lover of discourse begged that he would repeat the tale, he gave himself airs and said, 'No I cannot,' as if he were indisposed; although, if the hearer had refused, he would sooner or later have been compelled by him to listen whether he would or no. Therefore, Phaedrus, bid him do at once what he will soon do whether bidden or not.",
+     "type": "para"
+    }
+   ]
+  }
+ ],
+ "divine-comedy": [
+  {
+   "text": "1",
+   "title": "Inferno: Canto I",
+   "blocks": [
+    {
+     "kind": "verse",
+     "text": "Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 1,
+       "text": "Midway upon the journey of our life"
+      },
+      {
+       "n": 2,
+       "text": "I found myself within a forest dark,",
+       "indent": 1
+      },
+      {
+       "n": 3,
+       "text": "For the straightforward pathway had been lost.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Ah me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 4,
+       "text": "Ah me! how hard a thing it is to say"
+      },
+      {
+       "n": 5,
+       "text": "What was this forest savage, rough, and stern,",
+       "indent": 1
+      },
+      {
+       "n": 6,
+       "text": "Which in the very thought renews the fear.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "So bitter is it, death is little more;\nBut of the good to treat, which there I found,\nSpeak will I of the other things I saw there.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 7,
+       "text": "So bitter is it, death is little more;"
+      },
+      {
+       "n": 8,
+       "text": "But of the good to treat, which there I found,",
+       "indent": 1
+      },
+      {
+       "n": 9,
+       "text": "Speak will I of the other things I saw there.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "I cannot well repeat how there I entered,\nSo full was I of slumber at the moment\nIn which I had abandoned the true way.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 10,
+       "text": "I cannot well repeat how there I entered,"
+      },
+      {
+       "n": 11,
+       "text": "So full was I of slumber at the moment",
+       "indent": 1
+      },
+      {
+       "n": 12,
+       "text": "In which I had abandoned the true way.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "But after I had reached a mountain’s foot,\nAt that point where the valley terminated,\nWhich had with consternation pierced my heart,",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 13,
+       "text": "But after I had reached a mountain’s foot,"
+      },
+      {
+       "n": 14,
+       "text": "At that point where the valley terminated,",
+       "indent": 1
+      },
+      {
+       "n": 15,
+       "text": "Which had with consternation pierced my heart,",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Upward I looked, and I beheld its shoulders,\nVested already with that planet’s rays\nWhich leadeth others right by every road.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 16,
+       "text": "Upward I looked, and I beheld its shoulders,"
+      },
+      {
+       "n": 17,
+       "text": "Vested already with that planet’s rays",
+       "indent": 1
+      },
+      {
+       "n": 18,
+       "text": "Which leadeth others right by every road.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Then was the fear a little quieted\nThat in my heart’s lake had endured throughout\nThe night, which I had passed so piteously.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 19,
+       "text": "Then was the fear a little quieted"
+      },
+      {
+       "n": 20,
+       "text": "That in my heart’s lake had endured throughout",
+       "indent": 1
+      },
+      {
+       "n": 21,
+       "text": "The night, which I had passed so piteously.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "And even as he, who, with distressful breath,\nForth issued from the sea upon the shore,\nTurns to the water perilous and gazes;",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 22,
+       "text": "And even as he, who, with distressful breath,"
+      },
+      {
+       "n": 23,
+       "text": "Forth issued from the sea upon the shore,",
+       "indent": 1
+      },
+      {
+       "n": 24,
+       "text": "Turns to the water perilous and gazes;",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "So did my soul, that still was fleeing onward,\nTurn itself back to re-behold the pass\nWhich never yet a living person left.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 25,
+       "text": "So did my soul, that still was fleeing onward,"
+      },
+      {
+       "n": 26,
+       "text": "Turn itself back to re-behold the pass",
+       "indent": 1
+      },
+      {
+       "n": 27,
+       "text": "Which never yet a living person left.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "After my weary body I had rested,\nThe way resumed I on the desert slope,\nSo that the firm foot ever was the lower.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 28,
+       "text": "After my weary body I had rested,"
+      },
+      {
+       "n": 29,
+       "text": "The way resumed I on the desert slope,",
+       "indent": 1
+      },
+      {
+       "n": 30,
+       "text": "So that the firm foot ever was the lower.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "And lo! almost where the ascent began,\nA panther light and swift exceedingly,\nWhich with a spotted skin was covered o’er!",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 31,
+       "text": "And lo! almost where the ascent began,"
+      },
+      {
+       "n": 32,
+       "text": "A panther light and swift exceedingly,",
+       "indent": 1
+      },
+      {
+       "n": 33,
+       "text": "Which with a spotted skin was covered o’er!",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "And never moved she from before my face,\nNay, rather did impede so much my way,\nThat many times I to return had turned.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 34,
+       "text": "And never moved she from before my face,"
+      },
+      {
+       "n": 35,
+       "text": "Nay, rather did impede so much my way,",
+       "indent": 1
+      },
+      {
+       "n": 36,
+       "text": "That many times I to return had turned.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "The time was the beginning of the morning,\nAnd up the sun was mounting with those stars\nThat with him were, what time the Love Divine",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 37,
+       "text": "The time was the beginning of the morning,"
+      },
+      {
+       "n": 38,
+       "text": "And up the sun was mounting with those stars",
+       "indent": 1
+      },
+      {
+       "n": 39,
+       "text": "That with him were, what time the Love Divine",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "At first in motion set those beauteous things;\nSo were to me occasion of good hope,\nThe variegated skin of that wild beast,",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 40,
+       "text": "At first in motion set those beauteous things;"
+      },
+      {
+       "n": 41,
+       "text": "So were to me occasion of good hope,",
+       "indent": 1
+      },
+      {
+       "n": 42,
+       "text": "The variegated skin of that wild beast,",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "The hour of time, and the delicious season;\nBut not so much, that did not give me fear\nA lion’s aspect which appeared to me.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 43,
+       "text": "The hour of time, and the delicious season;"
+      },
+      {
+       "n": 44,
+       "text": "But not so much, that did not give me fear",
+       "indent": 1
+      },
+      {
+       "n": 45,
+       "text": "A lion’s aspect which appeared to me.",
+       "indent": 1
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "He seemed as if against me he were coming\nWith head uplifted, and with ravenous hunger,\nSo that it seemed the air was afraid of him;",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 46,
+       "text": "He seemed as if against me he were coming"
+      },
+      {
+       "n": 47,
+       "text": "With head uplifted, and with ravenous hunger,",
+       "indent": 1
+      },
+      {
+       "n": 48,
+       "text": "So that it seemed the air was afraid of him;",
+       "indent": 1
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "urn-burial": [
+  {
+   "text": "3",
+   "title": "RELIGIO MEDICI",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "SECT. 1.—For my religion, though there be several circumstances that might persuade the world I have none at all,—as the general scandal of my profession,—the natural course of my studies,—the indifferency of my behaviour and discourse in matters of religion (neither violently defending one, nor with that common ardour and contention opposing another),—yet, in despite hereof, I dare without usurpation assume the honourable style of a Christian. Not that I merely owe this title to the font, my education, or the clime wherein I was born, as being bred up either to confirm those principles my parents instilled into my understanding, or by a general consent proceed in the religion of my country; but having, in my riper years and confirmed judgment, seen and examined all, I find myself obliged, by the principles of grace, and the law of mine own reason, to embrace no other name but this. Neither doth herein my zeal so far make me forget the general charity I owe unto humanity, as rather to hate than pity Turks, Infidels, and (what is worse) Jews; rather contenting myself to enjoy that happy style, than maligning those who refuse so glorious a title.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Sect. 2.—But, because the name of a Christian is become too general to express our faith,—there being a geography of religion as well as lands, and every clime distinguished not only by their laws and limits, but circumscribed by their doctrines and rules of faith,—to be particular, I am of that reformed new-cast religion, wherein I dislike nothing but the name; of the same belief our Saviour taught, the apostles disseminated, the fathers authorized, and the martyrs confirmed; but, by the sinister ends of princes, the ambition and avarice of prelates, and the fatal corruption of times, so decayed, impaired, and fallen from its native beauty, that it required the careful and charitable hands of these times to restore it to its primitive integrity. Now, the accidental occasion whereupon, the slender means whereby, the low and abject condition of the person by whom, so good a work was set on foot, which in our adversaries beget contempt and scorn, fills me with wonder, and is the very same objection the insolent pagans first cast at Christ and his disciples.",
+     "type": "para",
+     "em": [
+      [
+       0,
+       5
+      ]
+     ]
+    },
+    {
+     "kind": "p",
+     "text": "Sect. 3.—Yet have I not so shaken hands with those desperate resolutions who had rather venture at large their decayed bottom, than bring her in to be new-trimmed in the dock,—who had rather promiscuously retain all, than abridge any, and obstinately be what they are, than what they have been,—as to stand in diameter and sword’s point with them. We have reformed from them, not against them: for, omitting those improperations and terms of scurrility betwixt us, which only difference our affections, and not our cause, there is between us one common name and appellation, one faith and necessary body of principles common to us both; and therefore I am not scrupulous to converse and live with them, to enter their churches in defect of ours, and either pray with them or for them. I could never perceive any rational consequences from those many texts which prohibit the children of Israel to pollute themselves with the temples of the heathens; we being all Christians, and not divided by such detested impieties as might profane our prayers, or the place wherein we make them; or that a resolved conscience may not adore her Creator anywhere, especially in places devoted to his service; if their devotions offend him, mine may please him: if theirs profane it, mine may hallow it. Holy water and crucifix (dangerous to the common people) deceive not my judgment, nor abuse my devotion at all. I am, I confess, naturally inclined to that which misguided zeal terms superstition: my common conversation I do acknowledge austere, my behaviour full of rigour, sometimes not without morosity; yet, at my devotion I love to use the civility of my knee, my hat, and hand, with all those outward and sensible motions which may express or promote my invisible devotion. I should violate my own arm rather than a church; nor willingly deface the name of saint or martyr. At the sight of a cross, or crucifix, I can dispense with my hat, but scarce with the thought or memory of my Saviour. I cannot laugh at, but rather pity, the fruitless journeys of pilgrims, or contemn the miserable condition of friars; for, though misplaced in circumstances, there is something in it of devotion. I could never hear the Ave-Mary bell without an elevation, or think it a sufficient warrant, because they erred in one circumstance, for me to err in all,—that is, in silence and dumb contempt. Whilst, therefore, they direct their devotions to her, I offered mine to God; and rectify the errors of their prayers by rightly ordering mine own. At a solemn procession I have wept abundantly, while my consorts, blind with opposition and prejudice, have fallen into an excess of scorn and laughter. There are, questionless, both in Greek, Roman, and African churches, solemnities and ceremonies, whereof the wiser zeals do make a Christian use; and stand condemned by us, not as evil in themselves, but as allurements and baits of superstition to those vulgar heads that look asquint on the face of truth, and those unstable judgments that cannot resist in the narrow point and centre of virtue without a reel or stagger to the circumference.",
+     "type": "para",
+     "em": [
+      [
+       0,
+       5
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "frankenstein": [
+  {
+   "text": "1",
+   "title": "Letter 1",
+   "label": "Letter 1",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "To Mrs. Saville, England.",
+     "type": "para",
+     "em": [
+      [
+       0,
+       25
+      ]
+     ]
+    },
+    {
+     "kind": "p",
+     "text": "St. Petersburgh, Dec. 11th, 17—.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "You will rejoice to hear that no disaster has accompanied the commencement of an enterprise which you have regarded with such evil forebodings. I arrived here yesterday, and my first task is to assure my dear sister of my welfare and increasing confidence in the success of my undertaking.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "I am already far north of London, and as I walk in the streets of Petersburgh, I feel a cold northern breeze play upon my cheeks, which braces my nerves and fills me with delight. Do you understand this feeling? This breeze, which has travelled from the regions towards which I am advancing, gives me a foretaste of those icy climes. Inspirited by this wind of promise, my daydreams become more fervent and vivid. I try in vain to be persuaded that the pole is the seat of frost and desolation; it ever presents itself to my imagination as the region of beauty and delight. There, Margaret, the sun is for ever visible, its broad disk just skirting the horizon and diffusing a perpetual splendour. There—for with your leave, my sister, I will put some trust in preceding navigators—there snow and frost are banished; and, sailing over a calm sea, we may be wafted to a land surpassing in wonders and in beauty every region hitherto discovered on the habitable globe. Its productions and features may be without example, as the phenomena of the heavenly bodies undoubtedly are in those undiscovered solitudes. What may not be expected in a country of eternal light? I may there discover the wondrous power which attracts the needle and may regulate a thousand celestial observations that require only this voyage to render their seeming eccentricities consistent for ever. I shall satiate my ardent curiosity with the sight of a part of the world never before visited, and may tread a land never before imprinted by the foot of man. These are my enticements, and they are sufficient to conquer all fear of danger or death and to induce me to commence this laborious voyage with the joy a child feels when he embarks in a little boat, with his holiday mates, on an expedition of discovery up his native river. But supposing all these conjectures to be false, you cannot contest the inestimable benefit which I shall confer on all mankind, to the last generation, by discovering a passage near the pole to those countries, to reach which at present so many months are requisite; or by ascertaining the secret of the magnet, which, if at all possible, can only be effected by an undertaking such as mine.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "These reflections have dispelled the agitation with which I began my letter, and I feel my heart glow with an enthusiasm which elevates me to heaven, for nothing contributes so much to tranquillise the mind as a steady purpose—a point on which the soul may fix its intellectual eye. This expedition has been the favourite dream of my early years. I have read with ardour the accounts of the various voyages which have been made in the prospect of arriving at the North Pacific Ocean through the seas which surround the pole. You may remember that a history of all the voyages made for purposes of discovery composed the whole of our good Uncle Thomas’ library. My education was neglected, yet I was passionately fond of reading. These volumes were my study day and night, and my familiarity with them increased that regret which I had felt, as a child, on learning that my father’s dying injunction had forbidden my uncle to allow me to embark in a seafaring life.",
+     "type": "para"
+    }
+   ]
+  }
+ ],
+ "emerson-essays": [
+  {
+   "text": "5",
+   "title": "THE AMERICAN SCHOLAR",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "This address was delivered at Cambridge in 1837, before the Harvard Chapter of the Phi Beta Kappa Society, a college fraternity composed of the first twenty-five men in each graduating class. The society has annual meetings, which have been the occasion for addresses from the most distinguished scholars and thinkers of the day.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Mr. President and Gentlemen,",
+     "type": "para",
+     "sc": [
+      [
+       0,
+       28
+      ]
+     ]
+    },
+    {
+     "kind": "p",
+     "text": "I greet you on the recommencement of our literary year. Our anniversary is one of hope, and, perhaps, not enough of labor. We do not meet for games of strength or skill, for the recitation of histories, tragedies, and odes, like the ancient Greeks; for parliaments of love and poesy, like the Troubadours; nor for the advancement of science, like our co-temporaries in the British and European capitals. Thus far, our holiday has been simply a friendly sign of the survival of the love of letters amongst a people too busy to give to letters any more. As such it is precious as the sign of an indestructible instinct. Perhaps the time is already come when it ought to be, and will be, something else; when the sluggard intellect of this continent will look from under its iron lids and fill the postponed expectation of the world with something better than the exertions of mechanical skill. Our day of dependence, our long apprenticeship to the learning of other lands, draws to a close. The millions that around us are rushing into life cannot always be fed on the sere remains of foreign harvests. Events, actions arise that must be sung, that will sing themselves. Who can doubt that poetry will revive and lead in a new age, as the star in the constellation Harp, which now flames in our zenith, astronomers announce, shall one day be the pole-star for a thousand years?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "In the light of this hope I accept the topic which not only usage but the nature of our association seem to prescribe to this day,—the American Scholar. Year by year we come up hither to read one more chapter of his biography. Let us inquire what new lights, new events, and more days have thrown on his character, his duties, and his hopes.",
+     "type": "para",
+     "sc": [
+      [
+       135,
+       151
+      ]
+     ]
+    },
+    {
+     "kind": "p",
+     "text": "It is one of those fables which out of an unknown antiquity convey an unlooked-for wisdom, that the gods, in the beginning, divided Man into men, that he might be more helpful to himself; just as the hand was divided into fingers, the better to answer its end.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "The old fable covers a doctrine ever new and sublime; that there is One Man,—present to all particular men only partially, or through one faculty; and that you must take the whole society to find the whole man. Man is not a farmer, or a professor, or an engineer, but he is all. Man is priest, and scholar, and statesman, and producer, and soldier. In the divided or social state these functions are parceled out to individuals, each of whom aims to do his stint of the joint work, whilst each other performs his. The fable implies that the individual, to possess himself, must sometimes return from his own labor to embrace all the other laborers. But, unfortunately, this original unit, this fountain of power, has been so distributed to multitudes, has been so minutely subdivided and peddled out, that it is spilled into drops, and cannot be gathered. The state of society is one in which the members have suffered amputation from the trunk and strut about so many walking monsters,—a good finger, a neck, a stomach, an elbow, but never a man.",
+     "type": "para",
+     "em": [
+      [
+       356,
+       363
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "moby-dick": [
+  {
+   "text": "1",
+   "title": "Loomings",
+   "label": "Chapter 1",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "Call me Ishmael. Some years ago—never mind how long precisely—having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth; whenever it is a damp, drizzly November in my soul; whenever I find myself involuntarily pausing before coffin warehouses, and bringing up the rear of every funeral I meet; and especially whenever my hypos get such an upper hand of me, that it requires a strong moral principle to prevent me from deliberately stepping into the street, and methodically knocking people’s hats off—then, I account it high time to get to sea as soon as I can. This is my substitute for pistol and ball. With a philosophical flourish Cato throws himself upon his sword; I quietly take to the ship. There is nothing surprising in this. If they but knew it, almost all men in their degree, some time or other, cherish very nearly the same feelings towards the ocean with me.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "There now is your insular city of the Manhattoes, belted round by wharves as Indian isles by coral reefs—commerce surrounds it with her surf. Right and left, the streets take you waterward. Its extreme downtown is the battery, where that noble mole is washed by waves, and cooled by breezes, which a few hours previous were out of sight of land. Look at the crowds of water-gazers there.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Circumambulate the city of a dreamy Sabbath afternoon. Go from Corlears Hook to Coenties Slip, and from thence, by Whitehall, northward. What do you see?—Posted like silent sentinels all around the town, stand thousands upon thousands of mortal men fixed in ocean reveries. Some leaning against the spiles; some seated upon the pier-heads; some looking over the bulwarks of ships from China; some high aloft in the rigging, as if striving to get a still better seaward peep. But these are all landsmen; of week days pent up in lath and plaster—tied to counters, nailed to benches, clinched to desks. How then is this? Are the green fields gone? What do they here?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "But look! here come more crowds, pacing straight for the water, and seemingly bound for a dive. Strange! Nothing will content them but the extremest limit of the land; loitering under the shady lee of yonder warehouses will not suffice. No. They must get just as nigh the water as they possibly can without falling in. And there they stand—miles of them—leagues. Inlanders all, they come from lanes and alleys, streets and avenues—north, east, south, and west. Yet here they all unite. Tell me, does the magnetic virtue of the needles of the compasses of all those ships attract them thither?",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Once more. Say you are in the country; in some high land of lakes. Take almost any path you please, and ten to one it carries you down in a dale, and leaves you there by a pool in the stream. There is magic in it. Let the most absent-minded of men be plunged in his deepest reveries—stand that man on his legs, set his feet a-going, and he will infallibly lead you to water, if water there be in all that region. Should you ever be athirst in the great American desert, try this experiment, if your caravan happen to be supplied with a metaphysical professor. Yes, as every one knows, meditation and water are wedded for ever.",
+     "type": "para"
+    }
+   ]
+  }
+ ],
+ "walden": [
+  {
+   "text": "2",
+   "title": "Economy",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "When I wrote the following pages, or rather the bulk of them, I lived alone, in the woods, a mile from any neighbor, in a house which I had built myself, on the shore of Walden Pond, in Concord, Massachusetts, and earned my living by the labor of my hands only. I lived there two years and two months. At present I am a sojourner in civilized life again.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "I should not obtrude my affairs so much on the notice of my readers if very particular inquiries had not been made by my townsmen concerning my mode of life, which some would call impertinent, though they do not appear to me at all impertinent, but, considering the circumstances, very natural and pertinent. Some have asked what I got to eat; if I did not feel lonesome; if I was not afraid; and the like. Others have been curious to learn what portion of my income I devoted to charitable purposes; and some, who have large families, how many poor children I maintained. I will therefore ask those of my readers who feel no particular interest in me to pardon me if I undertake to answer some of these questions in this book. In most books, the I, or first person, is omitted; in this it will be retained; that, in respect to egotism, is the main difference. We commonly do not remember that it is, after all, always the first person that is speaking. I should not talk so much about myself if there were anybody else whom I knew as well. Unfortunately, I am confined to this theme by the narrowness of my experience. Moreover, I, on my side, require of every writer, first or last, a simple and sincere account of his own life, and not merely what he has heard of other men’s lives; some such account as he would send to his kindred from a distant land; for if he has lived sincerely, it must have been in a distant land to me. Perhaps these pages are more particularly addressed to poor students. As for the rest of my readers, they will accept such portions as apply to them. I trust that none will stretch the seams in putting on the coat, for it may do good service to him whom it fits.",
+     "type": "para",
+     "em": [
+      [
+       747,
+       748
+      ]
+     ]
+    },
+    {
+     "kind": "p",
+     "text": "I would fain say something, not so much concerning the Chinese and Sandwich Islanders as you who read these pages, who are said to live in New England; something about your condition, especially your outward condition or circumstances in this world, in this town, what it is, whether it is necessary that it be as bad as it is, whether it cannot be improved as well as not. I have travelled a good deal in Concord; and everywhere, in shops, and offices, and fields, the inhabitants have appeared to me to be doing penance in a thousand remarkable ways. What I have heard of Brahmins sitting exposed to four fires and looking in the face of the sun; or hanging suspended, with their heads downward, over flames; or looking at the heavens over their shoulders “until it becomes impossible for them to resume their natural position, while from the twist of the neck nothing but liquids can pass into the stomach;” or dwelling, chained for life, at the foot of a tree; or measuring with their bodies, like caterpillars, the breadth of vast empires; or standing on one leg on the tops of pillars,—even these forms of conscious penance are hardly more incredible and astonishing than the scenes which I daily witness. The twelve labors of Hercules were trifling in comparison with those which my neighbors have undertaken; for they were only twelve, and had an end; but I could never see that these men slew or captured any monster or finished any labor. They have no friend Iolas to burn with a hot iron the root of the hydra’s head, but as soon as one head is crushed, two spring up.",
+     "type": "para"
+    }
+   ]
+  }
+ ],
+ "leaves-of-grass": [
+  {
+   "text": "2",
+   "title": "INSCRIPTIONS — One’s-Self I Sing",
+   "label": "Book 1",
+   "blocks": [
+    {
+     "kind": "verse",
+     "text": "One’s-self I sing, a simple separate person,\nYet utter the word Democratic, the word En-Masse.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 1,
+       "text": "One’s-self I sing, a simple separate person,"
+      },
+      {
+       "n": 2,
+       "text": "Yet utter the word Democratic, the word En-Masse."
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Of physiology from top to toe I sing,\nNot physiognomy alone nor brain alone is worthy for the Muse, I say\nthe Form complete is worthier far,\nThe Female equally with the Male I sing.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 3,
+       "text": "Of physiology from top to toe I sing,"
+      },
+      {
+       "n": 4,
+       "text": "Not physiognomy alone nor brain alone is worthy for the Muse, I say"
+      },
+      {
+       "n": 5,
+       "text": "the Form complete is worthier far,",
+       "indent": 1
+      },
+      {
+       "n": 6,
+       "text": "The Female equally with the Male I sing."
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Of Life immense in passion, pulse, and power,\nCheerful, for freest action form’d under the laws divine,\nThe Modern Man I sing.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 7,
+       "text": "Of Life immense in passion, pulse, and power,"
+      },
+      {
+       "n": 8,
+       "text": "Cheerful, for freest action form’d under the laws divine,"
+      },
+      {
+       "n": 9,
+       "text": "The Modern Man I sing."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "text": "3",
+   "title": "As I Ponder’d in Silence",
+   "blocks": [
+    {
+     "kind": "verse",
+     "text": "As I ponder’d in silence,\nReturning upon my poems, considering, lingering long,\nA Phantom arose before me with distrustful aspect,\nTerrible in beauty, age, and power,\nThe genius of poets of old lands,\nAs to me directing like flame its eyes,\nWith finger pointing to many immortal songs,\nAnd menacing voice, What singest thou? it said,\nKnow’st thou not there is but one theme for ever-enduring bards?\nAnd that is the theme of War, the fortune of battles,\nThe making of perfect soldiers.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 1,
+       "text": "As I ponder’d in silence,"
+      },
+      {
+       "n": 2,
+       "text": "Returning upon my poems, considering, lingering long,"
+      },
+      {
+       "n": 3,
+       "text": "A Phantom arose before me with distrustful aspect,"
+      },
+      {
+       "n": 4,
+       "text": "Terrible in beauty, age, and power,"
+      },
+      {
+       "n": 5,
+       "text": "The genius of poets of old lands,"
+      },
+      {
+       "n": 6,
+       "text": "As to me directing like flame its eyes,"
+      },
+      {
+       "n": 7,
+       "text": "With finger pointing to many immortal songs,"
+      },
+      {
+       "n": 8,
+       "text": "And menacing voice, What singest thou? it said,"
+      },
+      {
+       "n": 9,
+       "text": "Know’st thou not there is but one theme for ever-enduring bards?"
+      },
+      {
+       "n": 10,
+       "text": "And that is the theme of War, the fortune of battles,"
+      },
+      {
+       "n": 11,
+       "text": "The making of perfect soldiers."
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Be it so, then I answer’d,\nI too haughty Shade also sing war, and a longer and greater one than any,\nWaged in my book with varying fortune, with flight, advance\nand retreat, victory deferr’d and wavering,\n(Yet methinks certain, or as good as certain, at the last,) the\nfield the world,\nFor life and death, for the Body and for the eternal Soul,\nLo, I too am come, chanting the chant of battles,\nI above all promote brave soldiers.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 12,
+       "text": "Be it so, then I answer’d,"
+      },
+      {
+       "n": 13,
+       "text": "I too haughty Shade also sing war, and a longer and greater one than any,"
+      },
+      {
+       "n": 14,
+       "text": "Waged in my book with varying fortune, with flight, advance"
+      },
+      {
+       "n": 15,
+       "text": "and retreat, victory deferr’d and wavering,",
+       "indent": 1
+      },
+      {
+       "n": 16,
+       "text": "(Yet methinks certain, or as good as certain, at the last,) the"
+      },
+      {
+       "n": 17,
+       "text": "field the world,",
+       "indent": 1
+      },
+      {
+       "n": 18,
+       "text": "For life and death, for the Body and for the eternal Soul,"
+      },
+      {
+       "n": 19,
+       "text": "Lo, I too am come, chanting the chant of battles,"
+      },
+      {
+       "n": 20,
+       "text": "I above all promote brave soldiers."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "text": "4",
+   "title": "In Cabin’d Ships at Sea",
+   "blocks": [
+    {
+     "kind": "verse",
+     "text": "In cabin’d ships at sea,\nThe boundless blue on every side expanding,\nWith whistling winds and music of the waves, the large imperious waves,\nOr some lone bark buoy’d on the dense marine,\nWhere joyous full of faith, spreading white sails,\nShe cleaves the ether mid the sparkle and the foam of day, or under\nmany a star at night,\nBy sailors young and old haply will I, a reminiscence of the land, be read,\nIn full rapport at last.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 1,
+       "text": "In cabin’d ships at sea,"
+      },
+      {
+       "n": 2,
+       "text": "The boundless blue on every side expanding,"
+      },
+      {
+       "n": 3,
+       "text": "With whistling winds and music of the waves, the large imperious waves,"
+      },
+      {
+       "n": 4,
+       "text": "Or some lone bark buoy’d on the dense marine,"
+      },
+      {
+       "n": 5,
+       "text": "Where joyous full of faith, spreading white sails,"
+      },
+      {
+       "n": 6,
+       "text": "She cleaves the ether mid the sparkle and the foam of day, or under"
+      },
+      {
+       "n": 7,
+       "text": "many a star at night,",
+       "indent": 1
+      },
+      {
+       "n": 8,
+       "text": "By sailors young and old haply will I, a reminiscence of the land, be read,"
+      },
+      {
+       "n": 9,
+       "text": "In full rapport at last."
+      }
+     ]
+    },
+    {
+     "kind": "verse",
+     "text": "Here are our thoughts, voyagers’ thoughts,\nHere not the land, firm land, alone appears, may then by them be said,\nThe sky o’erarches here, we feel the undulating deck beneath our feet,\nWe feel the long pulsation, ebb and flow of endless motion,\nThe tones of unseen mystery, the vague and vast suggestions of the\nbriny world, the liquid-flowing syllables,\nThe perfume, the faint creaking of the cordage, the melancholy rhythm,\nThe boundless vista and the horizon far and dim are all here,\nAnd this is ocean’s poem.",
+     "type": "stanza",
+     "lines": [
+      {
+       "n": 10,
+       "text": "Here are our thoughts, voyagers’ thoughts,"
+      },
+      {
+       "n": 11,
+       "text": "Here not the land, firm land, alone appears, may then by them be said,"
+      },
+      {
+       "n": 12,
+       "text": "The sky o’erarches here, we feel the undulating deck beneath our feet,"
+      },
+      {
+       "n": 13,
+       "text": "We feel the long pulsation, ebb and flow of endless motion,"
+      },
+      {
+       "n": 14,
+       "text": "The tones of unseen mystery, the vague and vast suggestions of the"
+      },
+      {
+       "n": 15,
+       "text": "briny world, the liquid-flowing syllables,",
+       "indent": 1
+      },
+      {
+       "n": 16,
+       "text": "The perfume, the faint creaking of the cordage, the melancholy rhythm,"
+      },
+      {
+       "n": 17,
+       "text": "The boundless vista and the horizon far and dim are all here,"
+      },
+      {
+       "n": 18,
+       "text": "And this is ocean’s poem."
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "origin-of-species": [
+  {
+   "text": "pre-2",
+   "title": "INTRODUCTION",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "When on board H.M.S. ‘Beagle,’ as naturalist, I was much struck with certain facts in the distribution of the inhabitants of South America, and in the geological relations of the present to the past inhabitants of that continent. These facts seemed to me to throw some light on the origin of species—that mystery of mysteries, as it has been called by one of our greatest philosophers. On my return home, it occurred to me, in 1837, that something might perhaps be made out on this question by patiently accumulating and reflecting on all sorts of facts which could possibly have any bearing on it. After five years’ work I allowed myself to speculate on the subject, and drew up some short notes; these I enlarged in 1844 into a sketch of the conclusions, which then seemed to me probable: from that period to the present day I have steadily pursued the same object. I hope that I may be excused for entering on these personal details, as I give them to show that I have not been hasty in coming to a decision.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "My work is now nearly finished; but as it will take me two or three more years to complete it, and as my health is far from strong, I have been urged to publish this Abstract. I have more especially been induced to do this, as Mr. Wallace, who is now studying the natural history of the Malay archipelago, has arrived at almost exactly the same general conclusions that I have on the origin of species. Last year he sent to me a memoir on this subject, with a request that I would forward it to Sir Charles Lyell, who sent it to the Linnean Society, and it is published in the third volume of the Journal of that Society. Sir C. Lyell and Dr. Hooker, who both knew of my work—the latter having read my sketch of 1844—honoured me by thinking it advisable to publish, with Mr. Wallace’s excellent memoir, some brief extracts from my manuscripts.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "This Abstract, which I now publish, must necessarily be imperfect. I cannot here give references and authorities for my several statements; and I must trust to the reader reposing some confidence in my accuracy. No doubt errors will have crept in, though I hope I have always been cautious in trusting to good authorities alone. I can here give only the general conclusions at which I have arrived, with a few facts in illustration, but which, I hope, in most cases will suffice. No one can feel more sensible than I do of the necessity of hereafter publishing in detail all the facts, with references, on which my conclusions have been grounded; and I hope in a future work to do this. For I am well aware that scarcely a single point is discussed in this volume on which facts cannot be adduced, often apparently leading to conclusions directly opposite to those at which I have arrived. A fair result can be obtained only by fully stating and balancing the facts and arguments on both sides of each question; and this cannot possibly be here done.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "I much regret that want of space prevents my having the satisfaction of acknowledging the generous assistance which I have received from very many naturalists, some of them personally unknown to me. I cannot, however, let this opportunity pass without expressing my deep obligations to Dr. Hooker, who for the last fifteen years has aided me in every possible way by his large stores of knowledge and his excellent judgment.",
+     "type": "para"
+    }
+   ]
+  }
+ ],
+ "heart-of-darkness": [
+  {
+   "text": "1",
+   "title": "I",
+   "label": "Section 1",
+   "blocks": [
+    {
+     "kind": "p",
+     "text": "The Nellie, a cruising yawl, swung to her anchor without a flutter of the sails, and was at rest. The flood had made, the wind was nearly calm, and being bound down the river, the only thing for it was to come to and wait for the turn of the tide.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "The sea-reach of the Thames stretched before us like the beginning of an interminable waterway. In the offing the sea and the sky were welded together without a joint, and in the luminous space the tanned sails of the barges drifting up with the tide seemed to stand still in red clusters of canvas sharply peaked, with gleams of varnished sprits. A haze rested on the low shores that ran out to sea in vanishing flatness. The air was dark above Gravesend, and farther back still seemed condensed into a mournful gloom, brooding motionless over the biggest, and the greatest, town on earth.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "The Director of Companies was our captain and our host. We four affectionately watched his back as he stood in the bows looking to seaward. On the whole river there was nothing that looked half so nautical. He resembled a pilot, which to a seaman is trustworthiness personified. It was difficult to realize his work was not out there in the luminous estuary, but behind him, within the brooding gloom.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Between us there was, as I have already said somewhere, the bond of the sea. Besides holding our hearts together through long periods of separation, it had the effect of making us tolerant of each other’s yarns—and even convictions. The Lawyer—the best of old fellows—had, because of his many years and many virtues, the only cushion on deck, and was lying on the only rug. The Accountant had brought out already a box of dominoes, and was toying architecturally with the bones. Marlow sat cross-legged right aft, leaning against the mizzen-mast. He had sunken cheeks, a yellow complexion, a straight back, an ascetic aspect, and, with his arms dropped, the palms of hands outwards, resembled an idol. The director, satisfied the anchor had good hold, made his way aft and sat down amongst us. We exchanged a few words lazily. Afterwards there was silence on board the yacht. For some reason or other we did not begin that game of dominoes. We felt meditative, and fit for nothing but placid staring. The day was ending in a serenity of still and exquisite brilliance. The water shone pacifically; the sky, without a speck, was a benign immensity of unstained light; the very mist on the Essex marsh was like a gauzy and radiant fabric, hung from the wooded rises inland, and draping the low shores in diaphanous folds. Only the gloom to the west, brooding over the upper reaches, became more sombre every minute, as if angered by the approach of the sun.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "And at last, in its curved and imperceptible fall, the sun sank low, and from glowing white changed to a dull red without rays and without heat, as if about to go out suddenly, stricken to death by the touch of that gloom brooding over a crowd of men.",
+     "type": "para"
+    },
+    {
+     "kind": "p",
+     "text": "Forthwith a change came over the waters, and the serenity became less brilliant but more profound. The old river in its broad reach rested unruffled at the decline of day, after ages of good service done to the race that peopled its banks, spread out in the tranquil dignity of a waterway leading to the uttermost ends of the earth. We looked at the venerable stream not in the vivid flush of a short day that comes and departs for ever, but in the august light of abiding memories. And indeed nothing is easier for a man who has, as the phrase goes, “followed the sea” with reverence and affection, than to evoke the great spirit of the past upon the lower reaches of the Thames. The tidal current runs to and fro in its unceasing service, crowded with memories of men and ships it had borne to the rest of home or to the battles of the sea. It had known and served all the men of whom the nation is proud, from Sir Francis Drake to Sir John Franklin, knights all, titled and untitled—the great knights-errant of the sea. It had borne all the ships whose names are like jewels flashing in the night of time, from the Golden Hind returning with her rotund flanks full of treasure, to be visited by the Queen’s Highness and thus pass out of the gigantic tale, to the Erebus and Terror, bound on other conquests—and that never returned. It had known the ships and the men. They had sailed from Deptford, from Greenwich, from Erith—the adventurers and the settlers; kings’ ships and the ships of men on ’Change; captains, admirals, the dark “interlopers” of the Eastern trade, and the commissioned “generals” of East India fleets. Hunters for gold or pursuers of fame, they all had gone out on that stream, bearing the sword, and often the torch, messengers of the might within the land, bearers of a spark from the sacred fire. What greatness had not floated on the ebb of that river into the mystery of an unknown earth!... The dreams of men, the seed of commonwealths, the germs of empires.",
+     "type": "para",
+     "em": [
+      [
+       1118,
+       1129
+      ],
+      [
+       1266,
+       1272
+      ],
+      [
+       1277,
+       1283
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

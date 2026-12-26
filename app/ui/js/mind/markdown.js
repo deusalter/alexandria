@@ -1,7 +1,8 @@
 /* Markdown as a page. The source is never rewritten here: it is cut into blocks that remember where they came
    from, and each block is drawn. sheet.js puts a block's own source under your hands when you press it. */
 import { h } from '../dom.js';
-import { address as webAddress, detailsEnd, entity, HTML } from './html.js';
+import { address as webAddress, detailsEnd, entity, HTML, itemsOf, wholeLists } from './html.js';
+import { inPlace } from './line-ends.js';
 import { bothWays, direct, directionOf, languageOf, runs, speak } from '../script.js';
 
 const FENCE = /^ {0,3}(`{3,}(?!.*`)|~{3,})/,
@@ -19,7 +20,7 @@ const UNDER = /^ {0,3}(?:={3,}|-{3,})\s*$/, // a line under words makes them a h
 
 /** A heading, with signs before it or a line under it: { level, words, at: where its words begin in the block }. */
 export function headOf(b, src) {
-  const text = src.slice(b.start, b.end).replaceAll('\r', ''),
+  const text = inPlace(src.slice(b.start, b.end)).replaceAll('\r', ''),
     m = /^(#{1,6}\s*)(.*?)(?:(?:^|\s+)#+)?\s*$/s.exec(text);
   if (m) return { level: m[1].trim().length, words: m[2], at: m[1].length };
   const [line, under] = text.split('\n');
@@ -116,6 +117,7 @@ const INDENTED = /^(?: {4}|\t)\s*\S/;
 /** Cuts source into blocks: [{ kind, start, end }]. Blank lines between them belong to none.
     part: it is what stands in an item, a quotation or a footnote, and has no properties of its own. */
 export function blocksOf(src, part) {
+  src = inPlace(src);
   const lines = [];
   // Some programs begin a file with a sign nobody sees. It belongs to no block, and stays.
   for (let i = src[0] === '\uFEFF' ? 1 : 0; i <= src.length;) {
@@ -531,90 +533,7 @@ function unquoteYaml(raw) {
   return s;
 }
 
-function splitYamlInlineList(raw) {
-  const inner = raw.slice(1, -1).trim();
-  if (!inner) return [];
-  const out = [];
-  let cur = '',
-    quote = null;
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (quote) {
-      if (quote === "'" && ch === "'" && inner[i + 1] === "'") {
-        cur += "''";
-        i++;
-      } else if (quote === '"' && ch === '\\' && i + 1 < inner.length) {
-        cur += ch + inner[i + 1];
-        i++;
-      } else {
-        if (ch === quote) quote = null;
-        cur += ch;
-      }
-    } else if ((ch === "'" || ch === '"') && /(^|[{:,])\s*$/.test(cur)) {
-      quote = ch; // one inside an item is an apostrophe
-      cur += ch;
-    } else if (ch === ',') {
-      const val = unquoteYaml(cur);
-      if (val) out.push(val);
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  const last = unquoteYaml(cur);
-  if (last) out.push(last);
-  return out;
-}
-
-/** Front matter in which a list in brackets that goes on over several lines is on one. (The server reads it the same way.) */
-function wholeLists(lines) {
-  // How many brackets are open, which quote, and whether an item starts, after a piece of the list.
-  const read = (s, [depth, quote, starts]) => {
-    for (let i = 0; i < s.length; i++) {
-      const c = s[i];
-      if (quote) {
-        if (quote === '"' && c === '\\') i++;
-        else if (c === quote) quote = null;
-        continue;
-      }
-      if (/\s/.test(c)) continue;
-      if (starts && (c === '"' || c === "'")) quote = c; // one inside an item is an apostrophe
-      else if (c === '[') depth++;
-      else if (c === ']') depth--;
-      starts = '[,{:'.includes(c);
-    }
-    return [depth, quote, starts];
-  };
-  const bare = s => s.replace(/\s#\s[^'"]*$/, ''); // without a remark at its end
-  const deep = s => s.length - s.trimStart().length;
-  const out = [];
-  let prose = -1; // how far in the property stands whose lines are prose
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i];
-    if (prose >= 0 && (!line.trim() || deep(line) > prose)) {
-      out.push(line);
-      continue;
-    }
-    prose = /:[ \t]*[|>][+-]?\d*[ \t]*$/.test(line) ? deep(line) : -1;
-    if (/^\s*[^\s:#-][^:]*:[ \t]*\[/.test(line)) {
-      const first = bare(line);
-      let z = i,
-        at = read(first.slice(first.indexOf('[', first.indexOf(':'))), [0, null, false]);
-      const pieces = [first],
-        next = s => deep(s) <= deep(line) && /^\s*[^\s#[\]'",:][^[\]",:]*:([ \t]|$)/.test(s);
-      // As far as the next property, and never so far that a list that has no end costs time.
-      while (at[0] > 0 && z - i < 1000 && z + 1 < lines.length && (at[1] || !next(lines[z + 1]))) {
-        const more = lines[++z].trim();
-        if (!more || more.startsWith('# ')) continue;
-        pieces.push(bare(more));
-        at = read(pieces.at(-1), at);
-      }
-      if (at[0] <= 0 && z > i) (line = pieces.join(' ')), (i = z); // one that never ends is read as it stands
-    }
-    out.push(line);
-  }
-  return out;
-}
+const splitYamlInlineList = raw => itemsOf(raw.slice(1, -1)).map(unquoteYaml).filter(Boolean);
 
 function propTypeOf(key, item) {
   if (/^tags?$/i.test(key)) return 'tags';
@@ -635,6 +554,7 @@ function front(src, ctx) {
   const props = [];
   let cur = null;
   let blockMode = null;
+  let hangs = null; // how far in an item stands that has a list of its own
 
   for (const line of lines) {
     if (blockMode && cur) {
@@ -653,17 +573,24 @@ function front(src, ctx) {
 
     // Sequence items (`- val`, indented or zero-indented under the current key) MUST be tested
     // before top-level keys so unindented `- garden` and `- name: Ada` attach to `cur`.
-    const seq = cur ? /^[ \t]*-[ \t]+(.*)$/.exec(line) : null;
+    const seq = cur ? /^([ \t]*)-[ \t]+(.*)$/.exec(line) : null;
     if (seq) {
-      const val = unquoteYaml(seq[1]),
-        under = cur.nested.at(-1); // a list inside a property inside this one
-      if (val) (under && !under.value ? under.list : cur.list).push(val);
+      const val = unquoteYaml(seq[2]),
+        deep = seq[1].length,
+        under = cur.nested.at(-1), // a list inside a property inside this one
+        list = under && !under.value ? under.list : cur.list;
+      if (hangs !== null && deep > hangs) list.push(list.pop().replace(/:\s*$|$/, m => (m ? ': ' : ', ')) + val);
+      else {
+        if (val) list.push(val);
+        hangs = val && /:$/.test(seq[2].trim()) ? deep : null;
+      }
       continue;
     }
 
     // Top-level key (no leading indentation)
     const top = /^([^\s:#][^:]*?):[ \t]*(.*)$/.exec(line);
     if (top) {
+      hangs = null;
       const key = unquoteYaml(top[1]);
       const rest = top[2].trim();
       cur = { key, value: '', list: [], nested: [], blockLines: [] };
@@ -691,6 +618,7 @@ function front(src, ctx) {
         under.list[under.list.length - 1] += more;
       } else {
         const inline = /^\[(?!\[).*\]$/.test(rest.trim());
+        hangs = null;
         cur.nested.push({ key: unquoteYaml(key), deep, value: inline ? '' : unquoteYaml(rest), list: inline ? splitYamlInlineList(rest.trim()) : [] });
       }
     }
@@ -811,7 +739,7 @@ function drawn(b, src, ctx) {
       return front(text, ctx);
     case 'head': {
       const { level, words } = headOf(b, src);
-      return h('h' + Math.min(6, level + 1), { id: 'h-' + words.toLowerCase() }, inline(words, ctx));
+      return h('h' + Math.min(6, level + 1), { class: 'md-h', id: 'h-' + words.toLowerCase() }, inline(words, ctx));
     }
     case 'code': {
       const lines = text.split('\n'),
@@ -819,7 +747,7 @@ function drawn(b, src, ctx) {
         closed = lines.length > 1 && shuts(lines.at(-1), fenceMatch[1]),
         lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
       const words = lines.slice(1, closed ? -1 : undefined).join('\n');
-      if (lang === 'base' && ctx.base) return ctx.base(words);
+      if ((lang === 'base' || lang === 'dataview') && ctx.base) return ctx.base(words, lang);
       return h('pre', { 'data-lang': lang || null }, h('code', null, words));
     }
     case 'indented':
@@ -965,10 +893,37 @@ export function sourceOffset(source, drawn) {
   return j;
 }
 
+const FENCED = /^[ \t>]*(`{3,}|~{3,})[\s\S]*?(?:\n[ \t>]*\1[^\n]*|(?![\s\S]))/gm;
+/** Where a piece of a block ends that is drawn by itself: an item of a list, a paragraph, a heading, the name of a callout, a cell. */
+function apart(s) {
+  const cuts = [0, s.length];
+  for (const m of s.matchAll(/^[ \t>]*(?:$|(?:[-*+]|\d{1,9}[.)])(?=[ \t])|(?:#{1,6}[ \t]|\[!).*$)/gm)) cuts.push(m.index, .../[-*+.)]$/.test(m[0]) && !/[#[]/.test(m[0]) ? [] : [m.index + m[0].length]);
+  for (const m of s.matchAll(/^[ \t>]*\|.*$/gm)) for (const x of m[0].matchAll(/\||$/g)) cuts.push(m.index + x.index);
+  return cuts;
+}
+/** Where the words in a sign begin in it, for those that hold words with signs of their own. */
+const inner = g => (g.b1 || g.b2 || g.gone || g.mark || g.ifoot ? 2 : g.i1 || g.i2 || g.text || g.named ? 1 : 0);
+/** The signs round these words, or round more than these, that the page draws bold for (n: 2) or in italics (1): [where the first ones begin, where the last ones do]. */
+export function starred(s, from, to, n) {
+  s = s.replace(FENCED, code => 'x'.repeat(code.length));
+  const cuts = apart(s);
+  if (cuts.some(c => c > from && c < to)) return null;
+  const look = (a, z) => {
+    for (const m of s.slice(a, z).matchAll(INLINE)) {
+      const g = m.groups, first = a + m.index, words = first + (g.html ? 2 + g.html.length + g.attrs.length : inner(g)), last = words + (g.b1 || g.b2 || g.i1 || g.i2 || g.gone || g.mark || g.ifoot || g.text || g.named || g.within || '').length;
+      if (first + m[0].length <= from) continue;
+      if (words === first || from < words || to > last) return null;
+      return (n === 2 ? g.b1 || g.b2 : g.i1 || g.i2) ? [first, last] : look(words, last);
+    }
+    return null;
+  };
+  return look(Math.max(...cuts.filter(c => c <= from)), Math.min(...cuts.filter(c => c >= to)));
+}
 // Ctrl B and Ctrl I as you type: once for bold, your words, once more and you go on plain. The Studio and the notes ask here.
 // n: how many stars, 1 or 2. before, after: the line on both sides of the caret.
 // -> what goes in for so many letters back and ahead, and how far the caret moves; or null: there is nothing to end here.
 export function ended(before, after, n) {
+  if (!/^\*+\s*$/.test(after)) before = before.replace(/^[ \t>]*\*(?=[ \t])/, sign => ' '.repeat(sign.length)); // the sign of an item
   const close = /^\*+/.exec(after)?.[0].length || 0, open = []; // what is open at the caret: { n: its stars, to: where its words begin }
   let shut = []; // what ended just before the caret, the innermost first
   for (const m of before.matchAll(/(?<!\\)\*+/g)) {
@@ -983,7 +938,8 @@ export function ended(before, after, n) {
       }
       if (last && !k) shut = done;
     }
-    if (k && next && !/\s/.test(next)) open.push({ n: k, to });
+    // Begun and only a space written since: open too, when its other signs stand behind the caret.
+    if (k && next && (!/\s/.test(next) || (close >= k && !before.slice(to).trim()))) open.push({ n: k, to });
   }
   const fits = k => k === n || k === 3, top = open.at(-1), sum = l => l.reduce((a, k) => a + k, 0), air = s => /\s*$/.exec(s)[0]; // the space after the last word is plain
   if (top && fits(top.n) && close >= n && (n === 2 || close !== 2)) {

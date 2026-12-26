@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -14,6 +15,7 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { ensureArchiveLayout } from '../archive.mjs';
+import { processIsGone } from '../check/files.mjs';
 import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '../index-db.mjs';
 import { flushAndCloseNoteIndex } from '../notes/index-db.mjs';
 import { attachArchiveEvents } from '../events.mjs';
@@ -32,11 +34,12 @@ const STREAM_CHUNK_BYTES = 256 * 1024;
 const MAX_RETENTION_LIMIT = 10_000;
 
 export const BACKUP_SETTINGS_FILE = 'backup-settings.json';
+const NETWORK_SHARE = /^\s*[\\/]{2}/;
 const CACHE_DIR_NAME = '.alexandria';
 const RESTORE_MARKER_FILE = '.restore-in-progress.json';
 
 const PRECOMPRESSED_EXTS = new Set([
-  '.epub', '.zip', '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.epub', '.mobi', '.azw3', '.zip', '.jpg', '.jpeg', '.png', '.webp', '.gif',
   '.pdf', '.mp3', '.mp4', '.m4a', '.ogg', '.woff', '.woff2',
   '.gz', '.bz2', '.xz', '.7z', '.zst',
 ]);
@@ -445,9 +448,10 @@ function assertSafeRelativePosixPath(relPath, label = 'Backup path', { allowTrai
 }
 
 /**
- * Validate archive file paths for safety, duplicates, case-insensitive collisions,
- * and file-vs-directory conflicts. Used identically by createArchiveBackup and inspectBackup.
+ * Validate archive file paths for safety, duplicates, file-vs-directory conflicts, and, where the disk
+ * takes them for one, names that differ only in their capitals. Used identically by createArchiveBackup and inspectBackup.
  */
+const CAPITALS_COUNT = process.platform !== 'win32' && process.platform !== 'darwin';
 function assertNoPathCollisions(paths, label = 'Backup path') {
   const seenExact = new Set();
   const seenLower = new Set();
@@ -458,7 +462,7 @@ function assertNoPathCollisions(paths, label = 'Backup path') {
     if (seenExact.has(p)) {
       throw httpError(400, `${label} contains a duplicate path: ${p}`);
     }
-    const lower = p.toLowerCase();
+    const lower = CAPITALS_COUNT ? p : p.toLowerCase();
     if (seenLower.has(lower)) {
       throw httpError(400, `${label} contains colliding case-insensitive paths: ${p}`);
     }
@@ -1436,13 +1440,13 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
-  const listed = new Map(); // by its name in small letters
+  const listed = new Map(); // by the name in small letters: the files that are called so
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
-    const named = listed.get(relPosix.toLowerCase());
-    if (named) {
-      if (named.path === relPosix) return;
+    const alike = listed.get(relPosix.toLowerCase()) || [];
+    if (alike.some((x) => x.path === relPosix)) return;
+    for (const named of alike) {
       // Renamed only in its capitals since it was listed: one file, not two.
       const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
       if (was.ino === is.ino && was.dev === is.dev) return;
@@ -1460,7 +1464,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
-    listed.set(relPosix.toLowerCase(), { path: relPosix, fullPath });
+    listed.set(relPosix.toLowerCase(), [...alike, { path: relPosix, fullPath }]);
   }
 
   async function walk(currentDir, relPrefix) {
@@ -1674,7 +1678,7 @@ async function pickUniqueBackupPath(resolvedDir, prefix, timeStr, { timestamped 
  */
 function assertLocalBackupPath(rawPath, label = 'Backup path') {
   const s = String(rawPath || '').trim();
-  if (/^[\\/]{2}/.test(s)) {
+  if (NETWORK_SHARE.test(s)) {
     throw httpError(400, `${label} must be a local folder, not a network share.`);
   }
 }
@@ -2190,6 +2194,22 @@ async function withClosedArchiveIndexes(base, fn) {
   });
 }
 
+/** `.trash/` may travel to your other computers, and says there who is at work. */
+const thisComputer = () => crypto.createHash('sha256').update(os.hostname()).digest('hex').slice(0, 12);
+
+/**
+ * When the app starts: a restore that it did not live to end is taken back, or you would find an empty archive. One that
+ * another computer has begun, or a process that is still there, is left to them.
+ */
+export async function recoverOwnRestore(archiveDir) {
+  const marker = await readJsonIfExists(safeResolve(archiveDir, '.trash', RESTORE_MARKER_FILE), null).catch(() => null);
+  if (marker?.by?.computer !== thisComputer()) return { recovered: false };
+  // After the computer was started anew, another program may have the number.
+  const before = Date.parse(marker.by.at) < Date.now() - os.uptime() * 1000;
+  if (!before && !processIsGone(marker.by.process)) return { recovered: false };
+  return recoverInterruptedRestore(archiveDir);
+}
+
 export async function recoverInterruptedRestore(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
@@ -2221,6 +2241,12 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
     let movedInterrupted = false;
     const restoredEntries = [];
 
+    if (marker.phase === 'done') {
+      if (stagingDir) await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+      await fs.unlink(markerPath).catch(() => {});
+      return { recovered: false, reason: 'done' };
+    }
+
     // Only sweep live partial entries when transitioning from `applying` -> `recovering`.
     // Never sweep live entries on a retry when already in `recovering`, `preserving`, or `rollback-incomplete`.
     if (marker.phase === 'applying') {
@@ -2240,6 +2266,7 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
         phase: 'recovering',
         preservedName: preservedAt ? path.basename(preservedAt) : null,
         stagingName: stagingDir ? path.basename(stagingDir) : null,
+        by: { computer: thisComputer(), process: process.pid, at: new Date().toISOString() },
       });
     }
 
@@ -2352,6 +2379,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             continue;
           }
           const stagedPath = safeResolve(stagingDir, ...desc.path.split('/'));
+          // This disk may take two names for one that were apart where the backup was made: then one would be lost.
+          if (await pathExists(stagedPath)) throw httpError(400, `This disk cannot keep two files whose names differ only in their capitals: ${desc.path}. Nothing was changed.`);
           const streamed = await streamZipEntry(source, desc.entry, {
             remainingBudget,
             maxBytes,
@@ -2375,6 +2404,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         startedAt: now.toISOString(),
         preservedName,
         stagingName,
+        by: { computer: thisComputer(), process: process.pid, at: new Date().toISOString() },
       };
       await atomicWriteJson(markerPath, { ...markerBase, phase: 'preserving' });
 
@@ -2583,6 +2613,9 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
 
       await rememberMoved([...stagedShaMap.keys()].map((rel) => safeResolve(base, ...rel.split('/')))).catch(() => {});
 
+      // The backup is in its place: a marker that cannot be removed below must not take it back at the next start.
+      await atomicWriteJson(markerPath, { ...markerBase, phase: 'done' }).catch(() => {});
+
       // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
       try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
       await fs.unlink(markerPath).catch(() => {});
@@ -2633,7 +2666,7 @@ function normalizeStoredBackupSettings(raw) {
 
   return {
     enabled: Boolean(obj.enabled),
-    folder: typeof obj.folder === 'string' && obj.folder.trim() ? obj.folder : null,
+    folder: typeof obj.folder === 'string' && path.isAbsolute(obj.folder) && !NETWORK_SHARE.test(obj.folder) ? obj.folder : null,
     includeHistory: obj.includeHistory !== false,
     keepDaily,
     keepWeekly,
