@@ -27,6 +27,7 @@ const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
 // ---------- which agents are installed ----------
+export const NO_AGENT = 'No agent is installed on this computer.'; // and where to get one: no-agent.js
 let known = null; // { at, map: { id: { installed, version } } }
 let asking = null;
 const knownAgents = () => (known && Date.now() - known.at < 15000 ? known.map : null);
@@ -413,9 +414,19 @@ async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT });
   draw(o);
 }
+
+// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+addEventListener('focus', async () => {
+  const o = open;
+  if (!known || installed(known.map).length) return;
+  known = null; // whoever asks next looks again
+  if (!o) return;
+  await findWho(o);
+  if (open === o && installed(known?.map).length && o.view.attended) o.view.focus();
+});
 
 /** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
     here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */
