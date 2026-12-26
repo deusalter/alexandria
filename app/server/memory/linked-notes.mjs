@@ -1,5 +1,6 @@
 import { withoutPlace } from '../notes/same-name.mjs';
 import fs from 'node:fs/promises';
+import { wordCount } from '../fs-atomic.mjs';
 import path from 'node:path';
 import { bare, plain } from '../bare.mjs';
 import {
@@ -15,7 +16,8 @@ import {
   validateRelPath,
 } from '../notes/store.mjs';
 import { parseMarkdown } from '../notes/markdown.mjs';
-import { drawnWords } from '../../ui/js/mind/drawing-read.js';
+import { drawnWords, withOwnWords, wordsOnly } from '../../ui/js/mind/drawing-read.js';
+import { given } from '../../ui/desk/withheld.js';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -216,6 +218,47 @@ async function namesFor(archiveDir, sharedLookup) {
   return sharedLookup.closed;
 }
 
+/** The words on a canvas as an agent is given them: each card and label is a text of its own. */
+function givenCanvas(content) {
+  const own = (list, ...keys) => (Array.isArray(list) ? list.map((x) => (x && typeof x === 'object' ? { ...x, ...Object.fromEntries(keys.filter((k) => typeof x[k] === 'string').map((k) => [k, given(x[k])])) } : x)) : list);
+  try {
+    const all = JSON.parse(content.replace(/^\uFEFF/, ''));
+    if (!all || typeof all !== 'object' || !Array.isArray(all.nodes)) return given(content);
+    return JSON.stringify({ ...all, nodes: own(all.nodes, 'text', 'label'), ...(all.edges ? { edges: own(all.edges, 'label') } : {}) }, null, 2);
+  } catch { return given(content); }
+}
+
+/** Whether a text may hold a note to yourself. */
+const mayHide = (text) => text.includes('<!--') || text.includes('%%');
+
+/**
+ * A note as an agent is given it: its text, without your notes to yourself. What was read from the whole of it (its name, its tags,
+ * what it leads to) is then read again from that. leads: what it still leads to, or null when nothing was taken out.
+ */
+function asGiven(loaded) {
+  const { content, kind } = loaded;
+  if (kind === 'table' || !mayHide(content)) return { ...loaded, leads: null };
+  if (kind === 'canvas') return { ...loaded, content: givenCanvas(content), leads: null };
+  if (kind !== 'markdown') return { ...loaded, content: given(content), leads: null };
+  const left = withOwnWords(content, given), words = given(drawnWords(left));
+  if (left === content && words === drawnWords(content)) return { ...loaded, leads: null };
+  const stem = path.posix.basename(loaded.name, path.posix.extname(loaded.name));
+  const names = { fallbackTitle: stem || loaded.name, fileName: stem }, parsed = parseMarkdown(words, names);
+  const leads = new Set(parseMarkdown(given(wordsOnly(left, { links: true })), names).links.map((l) => l.target));
+  return { ...loaded, content: words, title: parsed.title, tags: parsed.tags, leads };
+}
+
+/** Whether another note leads here in what an agent is given of it, and not only in a note to yourself. */
+async function leadsOpenly(archiveDir, db, backlink, read) {
+  const body = db.prepare('SELECT body FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)').get(backlink.sourcePath)?.body || '';
+  if (!mayHide(body) && !body.includes('excalidraw-plugin')) return true; // of a drawing the index has the words only
+  try {
+    if (!read.has(backlink.sourcePath)) { const source = await getNote(archiveDir, backlink.sourcePath); read.set(backlink.sourcePath, { links: source.outgoingLinks, leads: asGiven(source).leads }); }
+    const { links, leads } = read.get(backlink.sourcePath);
+    return !leads || links.some((l) => l.raw === backlink.raw && leads.has(l.target));
+  } catch { return false; }
+}
+
 async function scrubCanvasContent(
   archiveDir,
   rawContent,
@@ -356,6 +399,9 @@ export async function listAllowedLinkedNotes(
   const excluded = [];
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const lookupCtx = { lookup: null };
+  const { db } = await ensureNoteIndexReady(archiveDir);
+  const hides = db.prepare(`SELECT 1 FROM notes_fts WHERE rowid = (SELECT fts_rowid FROM fts_map WHERE path = ?)
+    AND (instr(body, '<!--') OR instr(body, '%%') OR instr(body, 'excalidraw-plugin'))`);
 
   for (const n of res.notes || []) {
     if (textOnly && !TEXT_NOTE_KINDS.has(n.kind)) continue;
@@ -373,14 +419,17 @@ export async function listAllowedLinkedNotes(
       let safeTitle = n.title || n.name;
       let safeOpening = n.opening || '';
       let safeTags = Array.isArray(n.tags) ? n.tags : [];
+      let words = n.words || 0;
+      const hidden = n.kind !== 'table' && Boolean(hides.get(n.path));
       // The index cuts an opening short, also in the middle of a name.
-      if (mayName(safeTitle) || mayName(safeOpening) || safeTags.some((tag) => mayName(String(tag))) || n.kind === 'canvas') {
+      if (mayName(safeTitle) || mayName(safeOpening) || safeTags.some((tag) => mayName(String(tag))) || n.kind === 'canvas' || hidden) {
         const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap, { lookupCtx });
         if (full.excluded) continue;
         if (full.note) {
           safeTitle = full.note.title;
           safeOpening = full.note.opening;
           safeTags = full.note.tags;
+          if (hidden) words = wordCount(full.note.content);
         }
       }
       allowed.push({
@@ -392,7 +441,7 @@ export async function listAllowedLinkedNotes(
         kind: n.kind,
         title: safeTitle,
         opening: safeOpening,
-        words: n.words || 0,
+        words,
         updated: n.updated || null,
         tags: safeTags,
       });
@@ -465,24 +514,29 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
     return { notFound: false, excluded: null, unreadable: true, note: null };
   }
 
-  if (loaded.kind === 'markdown') loaded = { ...loaded, content: drawnWords(loaded.content) }; // of a drawing its words, and not its lines
+  loaded = asGiven(loaded);
+  if (loaded.kind === 'markdown' && !loaded.leads) loaded = { ...loaded, content: drawnWords(loaded.content) }; // of a drawing its words, and not its lines
 
   // Scrub outgoing links, backlinks, and inline links pointing to any excluded note or folder.
-  const allOutgoing = Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : [];
+  const allOutgoing = (Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : []).filter((l) => !loaded.leads || !l || loaded.leads.has(l.target));
   const safeOutgoing = allOutgoing
     .filter((l) => l && l.resolvedPath && !isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, l))
     .map((l) => ({
       ref: `note:${l.resolvedPath}`,
       target: l.resolvedPath,
-      ...(l.alias ? { alias: l.alias } : {}),
+      ...(l.alias && given(l.alias) ? { alias: given(l.alias) } : {}),
     }));
 
-  const safeBacklinks = (Array.isArray(loaded.backlinks) ? loaded.backlinks : [])
-    .filter((bl) => bl && bl.sourcePath && !checkNoteExcluded(exclusions, privacyDoc, archiveMap, bl.sourcePath, { isFolder: false }))
+  const openBacklinks = [], read = new Map(), index = await openNoteIndex(archiveDir);
+  for (const bl of Array.isArray(loaded.backlinks) ? loaded.backlinks : []) {
+    if (!bl?.sourcePath || checkNoteExcluded(exclusions, privacyDoc, archiveMap, bl.sourcePath, { isFolder: false })) continue;
+    if (await leadsOpenly(archiveDir, index, bl, read)) openBacklinks.push(bl);
+  }
+  const safeBacklinks = openBacklinks
     .map((bl) => ({
       ref: `note:${bl.sourcePath}`,
       sourcePath: bl.sourcePath,
-      title: bl.sourceTitle || bl.sourcePath,
+      title: given(bl.sourceTitle) || bl.sourcePath,
     }));
 
   const sharedLookup = lookupCtx || { lookup: null };
