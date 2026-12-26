@@ -56,7 +56,8 @@ try {
     for (const how of ['said', 'unsaid']) {
       await page.evaluate((how) => { Element.prototype.requestFullscreen = () => how === 'said' ? Promise.reject(new TypeError('no')) : new Promise(() => {}); }, how);
       await button('Full screen').click(); await waitForCondition(whole); await button('Smaller').waitFor();
-      for (const paused of [false, true]) { await video.click(); await waitForCondition(async () => await of('paused') === paused); assert.ok(await whole(), 'pressing it leaves it as large as it is'); } assert.equal(await page.locator('.md-edit').count(), 0); await page.keyboard.press('Escape'); await waitForCondition(async () => !await whole()); await button('Full screen').waitFor();
+      for (const paused of [false, true]) { await video.click(); await waitForCondition(async () => await of('paused') === paused); assert.ok(await whole(), 'pressing it leaves it as large as it is'); }
+      const time = await film.locator('.md-time').boundingBox(); await page.mouse.click(time.x + time.width + 60, time.y + 6); assert.ok(await whole(), 'so does pressing beside a mark'); assert.equal(await page.locator('.md-edit').count(), 0); await page.keyboard.press('Escape'); await waitForCondition(async () => !await whole()); await button('Full screen').waitFor();
     }
   });
   await check('a recording that does not say how long it is can be gone along, and one with no picture is only heard', async () => {
@@ -66,7 +67,7 @@ try {
     for (const name of ['endless.webm', 'voice.webm']) {
       const one = await context.newPage(); one.setDefaultTimeout(8000); await one.addInitScript(() => document.addEventListener('loadedmetadata', (e) => { window.firstSaid ??= e.target.duration; }, true)); await one.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/${name}`); await one.locator('.md-film').getByRole('button', { name: 'Play' }).click();
       await waitForCondition(async () => /\/ 0:0\d$/.test(await one.locator('.md-time').textContent())); await waitForCondition(() => one.locator('video').evaluate((v) => v.currentTime > 0)); assert.equal(await one.getByRole('slider', { name: 'Place' }).isEnabled(), true); if (name === 'endless.webm') assert.equal(await one.evaluate(() => window.firstSaid), Infinity, 'the file says nothing of its length');
-      assert.equal(await one.locator('video').isVisible(), name === 'endless.webm'); assert.equal(await one.getByRole('button', { name: 'Full screen' }).isVisible(), name === 'endless.webm'); await one.close();
+      assert.equal(await one.locator('video').isVisible(), name === 'endless.webm'); const word = await one.getByRole('button', { name: /^(Pause|Play)$/ }).boundingBox(); assert.ok(word.width > 20 && word.height >= 28, 'its marks are seen'); await one.getByRole('button', { name: /^(Pause|Play)$/ }).click(); assert.equal(await one.getByRole('button', { name: 'Full screen' }).isVisible(), name === 'endless.webm'); await one.close();
     }
   });
   await check('nothing in the note was changed, and no error came', () => { assert.equal(fs.readFileSync(path.join(root, 'Played.md'), 'utf8'), words); assert.deepEqual(errors, []); });

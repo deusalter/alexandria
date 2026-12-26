@@ -69,7 +69,7 @@ export function player(url, name, stop) {
         done();
       };
       const known = () => {
-        if (film && !media.videoWidth) el.classList.add('only-heard'); // a sound in the shape of a film
+        if (film && !media.videoWidth) el.classList.add('no-picture'); // a sound in the shape of a film
         if (media.duration !== Infinity) return done();
         media.addEventListener('durationchange', end);
         media.currentTime = 1e7;
@@ -93,7 +93,8 @@ export function player(url, name, stop) {
     loud.addEventListener('input', () => (media.volume = loud.value));
     media.addEventListener('volumechange', () => ((loud.value = media.volume), loud.fill()));
     // The keyboard goes to its marks and not to the note around it, so that the keys go on working and the film stays as large as it is.
-    media.addEventListener('mousedown', e => {
+    el.addEventListener('mousedown', e => {
+      if (e.target.closest('button, input')) return;
       e.preventDefault();
       press.focus({ preventScroll: true });
     });

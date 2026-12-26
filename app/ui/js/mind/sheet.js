@@ -446,7 +446,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
 
   // Pressing a block opens it with the cursor where you pressed. Links and boxes do their own work.
   el.addEventListener('click', e => {
-    if (e.target.closest('a, button, input, video, .md-run, .md-edit') || !getSelection().isCollapsed) return;
+    if (e.target.closest('a, button, input, video, .md-film.runs, .md-edit') || !getSelection().isCollapsed) return;
     const d = e.target.closest('.md-block');
     if (!d || (open?.cell && open.cell.td.contains(e.target))) return;
     const pos = document.caretPositionFromPoint ? document.caretPositionFromPoint(e.clientX, e.clientY) : null;
