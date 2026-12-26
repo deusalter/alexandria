@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import {
   areSameFile,
   safeResolve,
+  todayIso,
   ensureDir,
   atomicWriteFile,
   contentRevision,
@@ -44,7 +45,7 @@ import {
 } from './index-db.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { wrote } from '../writers.mjs';
-import { keepWhatGoes, wentTo } from '../written-over.mjs';
+import { began, keepWhatGoes, lookForYours, wentTo } from '../written-over.mjs';
 import {
   readPrivacyDoc,
   agentAccess,
@@ -1174,10 +1175,34 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
-    safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    safeNotifyDataIndex(archiveDir, [relPath]); // last: you wait for your note, and not for where every link leads now
+    return note;
   });
+}
+
+/**
+ * What you wrote in a note that changed somewhere else, as a note of its own next to it, and as private. `closed`: it was
+ * private when you opened it, for by now it may be gone, and its rule with it. Asked twice for the same words, by the page
+ * and by its window as it closes, it makes one.
+ */
+export async function keepBeside(archiveDir, relPath, content, { closed = false } = {}) {
+  const at = validateRelPath(relPath), { dir, name, ext } = path.posix.parse(at);
+  const clean = name.replace(/[#^[\]]/g, ' ').replace(/\s+/g, ' ').trim(); // signs that a new note cannot have in its name
+  for (let k = 1; ; k++) {
+    const its = path.posix.join(dir, `${clean} (yours, ${todayIso()}${k > 1 ? ` ${k}` : ''})${ext || '.md'}`.trim());
+    const there = await getNote(archiveDir, its).catch((err) => { if (err.statusCode !== 404) throw err; return null; });
+    if (there && there.content === content) return there;
+    if (there) continue;
+    await closeAsBefore(archiveDir, at, its, false, { closed });
+    try {
+      return await createNote(archiveDir, { path: its, content });
+    } catch (err) {
+      if (err.statusCode !== 409 || k > 50) throw err;
+    }
+  }
 }
 
 /**
@@ -1235,6 +1260,9 @@ export async function saveNote(
       err.diskMtimeMs = ms;
       return err;
     };
+
+    // The same words are there already: a closing window sends its last ones twice.
+    if (existingDecoded.ok && existingDecoded.text === content) return getNote(archiveDir, normPath, { alreadyQueued: true });
 
     if (checkRev) {
       if (wantedRev !== currentRev) {
@@ -1889,6 +1917,7 @@ export async function trashPath(archiveDir, relPath) {
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
     const was = rulesIn(await readPrivacyDoc(archiveDir), normPath, isDir); // another may take its name, and be opened, before it comes back
+    await lookForYours(archiveDir, root); // another program may have written over it a moment ago
 
     const entry = {
       id: trashId,
@@ -1994,6 +2023,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     if (entry.isDir) {
       await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
+      if (isMarkdownPath(destRel)) await began(archiveDir, destAbs, await fsp.readFile(destAbs, 'utf8').catch(() => null));
       await indexSingleFile(archiveDir, destRel, { reResolveAll: true });
     }
     safeNotifyDataIndex(archiveDir, entry.isDir ? null : [destRel]);
