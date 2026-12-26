@@ -76,12 +76,15 @@ export async function templates(P, path, naming) {
   P.stop.push(onFiles('template', again));
 }
 
+/** A template you gave another name → where it is now: Back still leads to it. */
+const called = new Map();
 async function one(P, path, naming) {
   let t, mine; // mine: what you wrote here a moment ago, when it could not be saved
   try {
     [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
   } catch (e) {
     if (!P.page.isConnected) return;
+    if (e.status === 404 && called.has(path)) return go(toTemplate(called.get(path)), { replace: true });
     P.page.append(nothing(e.status === 404 ? 'This template is not here any more' : 'This template could not be read', h('a', { class: 'primary', href: TEMPLATES }, 'Templates')));
     return;
   }
@@ -175,6 +178,7 @@ async function one(P, path, naming) {
         }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
+      if (t.id !== was) (called.delete(t.id), called.set(was, t.id));
       renamed(place => (place === file(was) ? file(t.id) : null));
       title.value = t.name;
       fit();

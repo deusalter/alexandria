@@ -23,7 +23,7 @@ export const paragraphs = text =>
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
 /* act: { two (whether a first question can go to several at once), errand() (may be missing: a first question can be sent off to be read for), send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close(), chosen() (another agent is to answer) }. What it shows is given to draw():
-   { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
+   { turns, crux, agents, agent, title, notice, shut, out, opens }. shut: { shut }, what is private and kept a question to several from going; opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
     bodies = new WeakMap(); // turn → where its words stand
@@ -35,6 +35,7 @@ export function dialogue(act) {
   const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
     foot = h('div', { class: 'dl-foot' }),
     notice = h('p', { class: 'dl-notice', hidden: true }),
+    way = h('div', { hidden: true }),
     get = h('p', { class: 'dl-get', hidden: true });
   /** Several of them together: their names are pressed, and what it costs stands beside them. Each can be let go of; the last one is asked alone. */
   const pressed = id => (now.two ? now.two.includes(id) : id === now.agent);
@@ -62,6 +63,7 @@ export function dialogue(act) {
     beside,
     foot,
     notice,
+    way,
     get,
   );
 
@@ -251,6 +253,8 @@ export function dialogue(act) {
     if (turned) grow(); // the question has more room beside it, or less
     notice.hidden = !now.notice;
     notice.textContent = now.notice || '';
+    way.hidden = !now.shut || !now.notice;
+    way.replaceChildren(...(way.hidden ? [] : [h('div', { class: 'dl-again' }, button('Agents may read it', () => act.openForAll(now.shut)))]));
     if (act.grown) act.grown();
   }
   return {
