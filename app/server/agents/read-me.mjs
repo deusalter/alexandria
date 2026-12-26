@@ -28,7 +28,7 @@ import {
   assertAgentAllowedOnArchive,
   streamAgentReply,
 } from './cli.mjs';
-import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
+import { asGiven } from '../memory/as-given.mjs';
 
 const activeReadMeRuns = new Set(); // `${resolvedArchiveDir}::${agent}`
 
@@ -253,7 +253,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     return;
   }
   const [archive, exclusions] = await Promise.all([
-    loadArchive(resolvedArchiveDir),
+    loadArchive(resolvedArchiveDir).then(asGiven),
     getExclusions(resolvedArchiveDir),
   ]);
   if (controller.signal.aborted) return;
@@ -324,7 +324,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
       }
       for (const ch of (ms.chapters || []).slice(0, 3)) {
         if (isExcluded(ch.id, { manuscriptId: ms.id, kind: 'chapter' })) continue;
-        const bodyText = closed(struck(ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : ''), NOTES)).trim();
+        const bodyText = (ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '')).trim();
         if (!bodyText) continue;
         const clipped = bodyText.slice(0, 1200);
         sources.push({
