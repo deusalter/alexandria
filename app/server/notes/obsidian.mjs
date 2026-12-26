@@ -2135,7 +2135,7 @@ export async function importObsidianVault(
       // What you say to agents about a chapter goes by its own name (`manuscripts/chapter-names.mjs`), so it holds under the
       // numbers of before as well, wherever this ends.
       const renumbered = [...numberBefore].some(([c, ref]) => ref.toLowerCase() !== c.id.toLowerCase());
-      const { shared: _, had: __, ...metaBefore } = existingMeta || {};
+      const { shared: _, ...metaBefore } = existingMeta || {};
       const chapters = chapterMetaEntries.map((c) => {
         const was = numberBefore.get(c);
         const closed = toClose.has(c) || (was ? wasClosed(was) : beside.has(c) && Boolean(knownBefore) && !knownBefore([c.own]));

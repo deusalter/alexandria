@@ -97,6 +97,17 @@ export async function trashedChapters(archiveDir, msId) {
   return files;
 }
 
+/** The words of what lies in the trash of this draft with one of these revisions. */
+export async function trashedTexts(archiveDir, msId, revs) {
+  const texts = new Map(), trashDir = archiveTrashDir(archiveDir);
+  for (const entry of revs.size ? await listDirSafe(trashDir) : []) {
+    if (!entry.isFile() || !/\.md$/i.test(entry.name) || !trashedFileOf(entry.name, msId)) continue;
+    const buf = await fs.readFile(safeResolve(trashDir, entry.name)).catch(() => null);
+    if (buf && revs.has(hashBytes(buf))) texts.set(hashBytes(buf), buf.toString('utf8'));
+  }
+  return [...texts.values()];
+}
+
 /**
  * Find the most recently trashed copy of chapter `n` in `<archive>/.trash/`
  * and read its exact bytes. Returns null if no trashed copy exists.

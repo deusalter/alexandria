@@ -118,7 +118,9 @@ export async function underNumbersNow(archiveDir, raw) {
       const open = new Set(draft.rows.map((r) => r.ref).filter((ref) => !shut.has(ref)));
       shown.set(msId.toLowerCase(), { rows: draft.rows, known, open });
     }
-    [rules.items, rules.allow] = [rules.items.flatMap(under), rules.allow.flatMap(under)];
+    // One rule for each: two chapters with one name would each get those of both, and more with every time they are written.
+    const once = (all) => { const said = new Set(); return all.filter((x) => { const key = `${x.ref} ${nameInRule(x)}`; return !isOfDraft(msId)(x) || (!said.has(key) && said.add(key)); }); };
+    [rules.items, rules.allow] = [once(rules.items.flatMap(under)), once(rules.allow.flatMap(under))];
   }
   const items = [...rules.items, ...whole.filter((x) => !rules.items.some((y) => y.ref === x.ref))];
   return withShown({ ...raw, items, ...(rules.allow.length ? { allow: rules.allow } : {}) }, { shown });

@@ -340,6 +340,14 @@ try {
     assert.deepEqual([await a.read(), await a.may()], [[], { Public: 'closed' }]);
   });
 
+  await check('two chapters with one name have one rule each, however often the rules are written', async () => {
+    const a = await begin('one name', TWO), { chapters, ...meta } = await a.meta(), old = chapters.find((c) => c.title === 'Old');
+    await fsp.writeFile(path.join(path.dirname(a.file), '03-old.md'), 'Kept words.\n');
+    await fsp.writeFile(a.file, JSON.stringify({ ...meta, chapters: [...chapters, { ...old, n: 3, id: `${ID}/03`, file: '03-old.md' }] }));
+    for (const nn of ['01', '01', '01', '01']) for (const shut of [true, false]) await setExclusion(a.own, `${ID}/${nn}`, shut);
+    assert.deepEqual((await getExclusions(a.own)).items.map((x) => x.ref), [`${ID}/02`, `${ID}/03`]);
+  });
+
   await check('the last chapter with a rule of its own is opened, and the others stay as they are', async () => {
     const a = await begin('last', ['Novel/01 One.md', 'Novel/02 Two.md'], [{ path: 'Novel', action: 'manuscript', allowAgents: true }]);
     await setExclusion(a.own, `${ID}/01`, true);

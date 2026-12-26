@@ -1,12 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  readJsonIfExists,
   safeResolve,
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
 import { beside, isGuarded, isOfDraft, nameInRule, onlyHere, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
+import { trashedTexts } from '../manuscripts/trash.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
@@ -494,7 +496,10 @@ export async function wordsKept(archiveDir, msId) {
   for (const r of draft.rows) {
     if (r.file && !draft.open.has(r.ref)) kept.push(await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8').catch(() => ''));
   }
-  return sharesWith(kept);
+  // One that you threw away is closed too, and its words lie in the trash.
+  const meta = await readJsonIfExists(safeResolve(archiveDir, 'manuscripts', msId, 'manuscript.json'), null).catch(() => null);
+  const gone = Object.values(meta?.had || {}).flat().filter((x) => x?.own && x.rev && !draft.known([x.own])).map((x) => x.rev);
+  return sharesWith([...kept, ...(await trashedTexts(archiveDir, msId, new Set(gone)))]);
 }
 /** Whether a text has a line, or a part of one, that stands in one of `kept`, and that `now` does not have. */
 export function sharesWith(kept) {
