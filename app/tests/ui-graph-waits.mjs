@@ -64,8 +64,9 @@ async function waits(name) {
     console.log(`${name}: ${asked} times`);
     must(asked <= MOST[name], `while it travels the page waits ${asked} times for the graphics card`);
     // Once it rests, it asks again.
+    // Counted from the moment the hand lets go: it may ask before anybody could say so from outside, and then not again.
+    await page.evaluate(() => { for (const up of ['pointerup', 'mouseup']) addEventListener(up, () => (window.asked = 0), { capture: true, once: true }); });
     await page.mouse.up();
-    await page.evaluate(() => (window.asked = 0));
     await page.waitForFunction(() => window.asked > 0);
     must(!errors.length, errors.join(' | '));
   } finally {
