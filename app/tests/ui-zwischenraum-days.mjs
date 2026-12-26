@@ -13,8 +13,8 @@ const open = async (at, light = 'day', o = {}) => { const p = t.watch(await (awa
 const drawn = (p, n) => p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n && document.querySelector('.z-cut > canvas') && [...document.querySelectorAll('.fe i')].every((i) => getComputedStyle(i).opacity === '0'), n);
 /** How far each line is painted, read from the drawing itself, and how long the line is. */
 const reach = (p) => p.evaluate(() => {
-  const c = document.querySelector('.z-cut > canvas'), g = c.getContext('2d'), b = c.getBoundingClientRect(), k = c.width / b.width;
-  return [...document.querySelectorAll('.fe i')].map((i) => { const r = i.getBoundingClientRect(), row = g.getImageData(0, Math.round((r.top + .5 - b.top) * k) - 1, c.width, 3).data; let far = 0; for (let x = 0; x < c.width; x++) if ([0, 1, 2].some((l) => row[(l * c.width + x) * 4 + 3] > 60)) far = x; return { long: r.width, reach: far / k + b.left - r.left, y: r.top }; });
+  const c = document.querySelector('.z-cut > canvas'), g = c.getContext('2d'), b = c.getBoundingClientRect(), k = c.width / b.width, tops = [...document.querySelectorAll('.fe i')].map((i) => i.getBoundingClientRect().top), half = Math.max(1, Math.floor(Math.min(...tops.slice(1).map((y, i) => y - tops[i])) / 2 - 1)), rows = Array.from({ length: 2 * half + 1 }, (_, l) => l);
+  return [...document.querySelectorAll('.fe i')].map((i) => { const r = i.getBoundingClientRect(), row = g.getImageData(0, Math.round((r.top + .5 - b.top) * k) - half, c.width, rows.length).data; let far = 0; for (let x = 0; x < c.width; x++) if (rows.some((l) => row[(l * c.width + x) * 4 + 3] > 60)) far = x; return { long: r.width, reach: far / k + b.left - r.left, y: r.top }; });
 });
 
 for (const light of ['day', 'night']) await check(`every day is drawn as long as what you wrote on it, by ${light}`, async () => {
