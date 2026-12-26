@@ -17,9 +17,11 @@ export {
   clearAgentMemory,
   selectRelevantMemory,
   listAboutYou,
+  sameAboutYou,
+  saidAgain,
 } from './store.mjs';
 
-export { ABOUT_YOU_TOPICS, isAboutThePerson, keptAboutYou, sameWords } from './about-you.mjs';
+export { daySaid, isAboutThePerson, keptAboutYou, notForTheWork, sameWords, speaksOfYou } from './about-you.mjs';
 
 export {
   inferKindFromRef,

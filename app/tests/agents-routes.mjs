@@ -187,7 +187,7 @@ async function main() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           agent: 'claude',
-          claim: 'You compare dawn openings across books before drafting.',
+          claim: 'The dawn openings differ from book to book.',
           about: 'you',
           sure: 0.78,
           evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],

@@ -65,9 +65,11 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 
 ## What agents remember
 
-Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, how you want it written, what was decided. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence. One Step back brings it back that day; nothing else does, not even *Undo all*.
+Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, how you want it written, what was decided. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence. One Step back brings it back; nothing else does, not even *Undo all*.
 
-About you it keeps what you say to it yourself: how you like to work, what you are after, what you like and do not like, what it is never to do. All agents have that list, and any of them tells it to you when you ask. Each line rests on words of yours in that very question. Nothing is concluded, and nothing is taken from what you wrote or from what is private. Health, belief, politics, love, money and other people are kept only when you say *remember that*. When you say the opposite later, that counts.
+About you it keeps what you say to it yourself: how you like to work, what you are after, what you like and do not like, what it is never to do. All agents have that list, and any of them tells it to you when you ask. Each line is a sentence of yours, word for word, with its day. Nothing is concluded, and nothing is taken from what you wrote or from what is private. Health, belief, politics, love, money and other people are kept only when you say *remember that*. When you say the opposite later, both stay and the later one counts.
+
+Nothing is kept silently: under the answer stands a short line with the words that were kept, and *Step back* beside it. It stands there as long as they are kept, in every window. What was forgotten has the same line, without the words.
 
 ## Asking
 

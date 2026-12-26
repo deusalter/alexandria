@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
-import { getConversation, handleSummon } from '../server/agents.mjs';
+import { getConversation, handleSummon, withMemory } from '../server/agents.mjs';
 import { addMemoryEntry, getMemoryEntry } from '../server/memory/index.mjs';
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
 
@@ -40,7 +40,7 @@ const start = () =>
       if (req.method === 'OPTIONS') return res.writeHead(204).end();
       // Only who writes an answer knows that it is still coming.
       if (req.method === 'GET')
-        return getConversation(srv.archiveDir, path.basename(req.url)).then(conversation =>
+        return getConversation(srv.archiveDir, path.basename(req.url)).then(c => withMemory(srv.archiveDir, c)).then(conversation =>
           res.writeHead(conversation ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ conversation })),
         );
       let raw = '';
@@ -79,7 +79,7 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
-  await page.addInitScript(port => {
+  await ctx.addInitScript(port => {
     const real = window.fetch;
     window.fetch = (url, o) => {
       const [, kept] = (!o?.method || o.method === 'GET') && /(\/api\/conversations\/s-\d+)$/.exec(url) || [];
@@ -649,10 +649,46 @@ try {
     const goes = () => page.evaluate(async () => (await import('/ui/js/hand.js')).hand.log.filter(e => e.d.verb === 'memory.forget').map(e => e.status).join());
     await is('withdrawn');
     must((await goes()) === 'applied', 'it is no step');
-    await page.locator('.dl-again button', { hasText: 'Step back' }).click();
+    await page.locator('.dl-kept', { hasText: 'Forgotten' }).getByRole('button', { name: 'Step back' }).click();
     await is('held');
-    await page.waitForFunction(() => ![...document.querySelectorAll('.dl-again button')].some(b => b.textContent === 'Step back'));
+    await page.locator('.dl-kept').waitFor({ state: 'detached' });
     must((await goes()) === 'stepped-back', 'it can be stepped back twice');
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+  });
+
+  await runner.check('what an answer kept of you stands under it, in your words, after a reload and in a second window too, and Step back takes back just that', async () => {
+    const line = (on, words) => on.locator('.dl-kept', { hasText: words }), only = (...all) => page.waitForFunction(all => [...document.querySelectorAll('.dl-kept q')].map(q => q.textContent).join('|') === all.join('|'), all);
+    await card();
+    const { by } = kept(asked.at(-1).threadId).turns.at(-1);
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'I like tea.', about: 'you' });
+    const memory = [{ action: 'withdraw', id }, { action: 'add', about: 'you', claim: 'I write at noon.', topic: 'work' }, { action: 'add', about: 'you', claim: 'I like maps.', topic: 'likes' }];
+    next = { text: `Good.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory })}\n\`\`\`` };
+    await ask('Forget the tea. I write at noon. I like maps.');
+    await line(page, 'I like maps.').waitFor();
+    await rests();
+    await only('I write at noon.', 'I like maps.');
+    await page.reload();
+    await card();
+    await only('I write at noon.', 'I like maps.');
+    await line(page, 'Forgotten').waitFor();
+    // The same conversation in a second window.
+    const other = await ctx.newPage();
+    await other.goto(page.url());
+    await other.locator('.margin.left .gloss button').first().click();
+    await line(other, 'I like maps.').waitFor();
+    await line(page, 'Forgotten').getByRole('button', { name: 'Step back' }).click();
+    const is = (what, status) => waitForCondition(async () => (await getMemoryEntry(srv.archiveDir, what)).status === status, `${what} is not ${status}`);
+    await is(id, 'held');
+    await only('I write at noon.', 'I like maps.');
+    await line(other, 'Forgotten').waitFor({ state: 'detached' });
+    await line(other, 'I like maps.').getByRole('button', { name: 'Step back' }).click();
+    await only('I write at noon.');
+    const [, noon, maps] = kept(asked.at(-1).threadId).turns.at(-1).memoryUpdates.map(m => m.id);
+    await is(maps, 'withdrawn');
+    await is(noon, 'held');
+    await is(id, 'held');
+    await other.close();
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });
   });

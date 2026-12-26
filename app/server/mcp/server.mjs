@@ -14,7 +14,9 @@ import {
   reviseMemoryEntry,
   retractMemoryEntry,
   isAboutThePerson,
+  notForTheWork,
   listAboutYou,
+  sameAboutYou,
   getExclusions,
   chaptersForRules,
   entriesForRules,
@@ -173,7 +175,7 @@ export const MCP_TOOLS = [
   {
     name: 'list_own_memory',
     description:
-      'Read this agent\'s own memory entries, each with its id, and first what agents remember about the reader ("about": "you"), whichever of them was told. Never reads what else another agent keeps, or personal memory. Asked what you remember about them, give that list whole, and nothing that is not on it.',
+      'Read this agent\'s own memory entries, each with its id, and first what agents remember about the reader ("about": "you"), whichever of them was told, the latest first: of two that disagree the later one counts. Never reads what else another agent keeps, or personal memory. Asked what you remember about them, give that list whole, and nothing that is not on it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -186,7 +188,7 @@ export const MCP_TOOLS = [
   {
     name: 'add_own_memory',
     description:
-      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep: the people of the book being written and how they stand to each other; what is true in its world; how the reader has said it is to be written; what was decided, and why. Not for what is about the reader as a person: it is refused. Separate from the person\'s memory.',
+      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep: the people of the book being written and how they stand to each other; what is true in its world; how the reader has said it is to be written; what was decided, and why. Not for what is about the reader as a person: it is refused. A note about the book that speaks of the reader has their words as evidence. Separate from the person\'s memory.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1156,7 +1158,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   // Here nobody can look whether they said it. In a conversation in the app their words are there (agents/threads.mjs).
   const ABOUT_THE_PERSON = 'This keeps nothing about the reader. In a conversation in Alexandria, keep it with a "memory" item of your answer, which has their own words.';
   async function runAddOwnMemory(args) {
-    if (isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
+    const no = isAboutThePerson(args) ? ABOUT_THE_PERSON : notForTheWork(args);
+    if (no) return toolResult(no, { isError: true });
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
@@ -1173,7 +1176,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (!id) {
       return toolResult('id is required.', { isError: true });
     }
-    if (args.action !== 'withdraw' && isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
+    const no = args.action === 'withdraw' ? null : isAboutThePerson(args) ? ABOUT_THE_PERSON : notForTheWork(args);
+    if (no) return toolResult(no, { isError: true });
     const existing = await getMemoryEntry(resolvedArchiveDir, id);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) });
     if (existing && exclusions.items.length > 0) {
@@ -1196,13 +1200,15 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
     if (args?.action === 'withdraw') {
       const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
+      const twins = await sameAboutYou(resolvedArchiveDir, taken);
+      for (const e of twins) await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, e.id, args?.reason || args?.note || '');
       const withdrawn = taken.about !== 'you' ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
         place: 'mcp',
         ...outboundMeta('revise_own_memory'),
-        items: [serializeMemoryForLedger(withdrawn)],
+        items: [withdrawn, ...twins.map(({ id, agent, kind }) => ({ id, agent, kind, status: 'withdrawn' }))].map(serializeMemoryForLedger),
       });
       return toolResult({ withdrawn });
     }

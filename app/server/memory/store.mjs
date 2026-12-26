@@ -17,7 +17,7 @@ import {
   isMemoryEntryExcluded,
   resolveAnchorRef,
 } from './privacy.mjs';
-import { ABOUT_YOU_TOPICS, aboutYou, sayOpposite } from './about-you.mjs';
+import { ABOUT_YOU_TOPICS, aboutYou, sameWords } from './about-you.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
@@ -136,6 +136,8 @@ function normalizeAbout(rawAbout, kind) {
 
 /** What agents keep about you is one list, whichever of them you said it to: `{ goes, stays }` (about-you.mjs). */
 export const listAboutYou = async (archiveDir) => aboutYou(await listAgentMemory(archiveDir, { includeWithdrawn: false }));
+/** The other entries about you with the very same words: forgotten together, or one of them would come up again. */
+export const sameAboutYou = async (archiveDir, entry) => (entry?.about !== 'you' ? [] : (await listAgentMemory(archiveDir, { includeWithdrawn: false })).filter((e) => e.about === 'you' && e.id !== entry.id && sameWords(e.claim, entry.claim)));
 
 function bucketForKind(kind) {
   return KIND_TO_BUCKET[kind] || 'understanding';
@@ -708,8 +710,9 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     date: today,
     updated: today,
     ...(threadId ? { threadId } : {}),
-    ...(about === 'you' ? { at: new Date().toISOString() } : {}), // of two that say the opposite the later one counts
-    ...(about === 'you' && ABOUT_YOU_TOPICS.includes(input.topic) ? { topic: input.topic, asked: input.asked === true } : {}),
+    ...(about === 'you' ? { at: input.at || new Date().toISOString() } : {}), // when you said it: of two that differ the later one counts
+    ...(about === 'you' && ABOUT_YOU_TOPICS.includes(input.topic) ? { topic: input.topic } : {}),
+    ...(about === 'you' && typeof input.asked === 'boolean' ? { asked: input.asked } : {}),
   };
 
   let recordBase;
@@ -744,7 +747,6 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     await materializeMissingIds(archiveDir, agent);
     const id = await nextMonotonicMemoryId(archiveDir, agent, inferredKind);
     const entry = { id, ...recordBase };
-    if (about === 'you') await giveWay(archiveDir, agent, entry, input.instead);
     const bucket = bucketForKind(inferredKind);
     const filePath = safeResolve(archiveDir, 'memory', 'agents', agent, `${bucket}.jsonl`);
     const rows = await readJsonlRows(filePath);
@@ -755,14 +757,14 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
 }
 
 /** The entry as it stands in its file once it is taken back, with the step that says so. */
-function takenBack(found, by, note, more = {}) {
+function takenBack(found, by, note) {
   const { rawEntry: raw, entry } = found, today = todayIso();
   const status = String(raw.status || '').toLowerCase();
   const before = raw.statusBeforeWithdraw || (status === 'confirmed-by-human' || status === 'rejected-by-human' ? status : undefined);
   return {
     ...raw, id: found.id, agent: found.agent, status: 'withdrawn',
     ...(before ? { statusBeforeWithdraw: before } : {}),
-    sure: 0, confidence: 0, updated: today, withdrawnAt: today, withdrawnReason: note, ...more,
+    sure: 0, confidence: 0, updated: today, withdrawnAt: today, withdrawnReason: note,
     ...withStep(raw, entry.kind, { date: today, sure: 0, confidence: 0, note, action: 'withdrawn', ...(by !== found.agent ? { by } : {}) }),
   };
 }
@@ -771,14 +773,14 @@ async function writeBack(found, next) {
   await writeJsonlRows(found.filePath, found.rows);
 }
 
-/** What says the opposite of a new entry about you, or what it stands `instead` of, is taken back. It stays in its file, and says for which one. */
-async function giveWay(archiveDir, by, entry, instead) {
-  const older = (await listAgentMemory(archiveDir, { includeWithdrawn: false })).filter((e) => e.about === 'you' && (e.id === instead || sayOpposite(e.claim, entry.claim)));
-  for (const { id, agent } of older) {
-    await materializeMissingIds(archiveDir, agent);
+/** You said it again: the entry has the day of that now, whichever agent keeps it. */
+export async function saidAgain(archiveDir, id, at) {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
-    await writeBack(found, takenBack(found, by, 'You said otherwise later.', { gaveWayTo: entry.id }));
-  }
+    if (!found || !(String(at) > String(found.rawEntry.at || ''))) return;
+    const { rawEntry: raw, entry } = found, today = todayIso();
+    await writeBack(found, { ...raw, id: found.id, agent: found.agent, at, updated: today, ...withStep(raw, entry.kind, { date: today, sure: entry.sure, confidence: entry.sure, note: 'You said it again.' }) });
+  });
 }
 
 /**
@@ -1219,13 +1221,8 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     }
     delete next.withdrawnAt;
     delete next.withdrawnReason;
-    delete next.gaveWayTo;
-    if (prevHydrated.about === 'you') next.at = new Date().toISOString();
 
     await writeBack(found, next);
-    // The one it had given way to says the opposite, and is taken back in its turn.
-    const other = raw.gaveWayTo ? await locateEntry(archiveDir, raw.gaveWayTo) : null;
-    if (other && other.entry.about === 'you' && other.entry.status !== 'withdrawn') await writeBack(other, takenBack(other, 'you', 'Stepped back.', { gaveWayTo: found.id }));
     const hydrated = hydrateEntry(found.agent, next, found.bucket, found.id);
     if (replyTrashPath) hydrated.replyTrashPath = replyTrashPath;
     return hydrated;

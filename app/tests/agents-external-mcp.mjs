@@ -385,7 +385,7 @@ async function run() {
           ext.request('tools/call', {
             name: 'add_own_memory',
             arguments: {
-              claim: 'You return to brass tidal marks when checking drafts.',
+              claim: 'The brass tidal marks return in every draft.',
               about: 'work',
               sure: 0.78,
             },

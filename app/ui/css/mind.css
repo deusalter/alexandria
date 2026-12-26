@@ -896,8 +896,12 @@ html[data-light=night] .sh-wash { mix-blend-mode: normal; opacity: .85; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
 :is(.dl-a, .dl-side) .ans-body p + p { margin-top: .6em; }
-:is(.dl-again, .dl-unforgotten) { margin-top: var(--s-2); }
+:is(.dl-again, .dl-unforgotten, .dl-kept) { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
+/* What an answer kept of you, or forgot: your words, and the way back beside them. */
+.dl-kept { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
+.dl-kept q { min-width: 0; }
+.dl-kept .mbt { margin-left: calc(-1 * var(--s-3)); }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
 .dl-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; border-bottom: 1px solid var(--ink); }
 .dl-form:focus-within { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }

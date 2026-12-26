@@ -590,22 +590,21 @@ function takeBack(entries, show, then) {
   });
 }
 
-/** ids: the entries it took back. instead: what it noted in the same answer. */
-hand.forgot = function (agent, ids, instead = []) {
-  hand.log.push({ n: nextN++, batch: nextBatch++, d: { agent, verb: FORGET, target: {}, params: { ids, instead, day: dayOf() } }, status: 'applied', why: null, statusNote: null, at: new Date().toTimeString().slice(0, 5) });
+/** ids: the entries it took back. */
+hand.forgot = function (agent, ids) {
+  hand.log.push({ n: nextN++, batch: nextBatch++, d: { agent, verb: FORGET, target: {}, params: { ids, day: dayOf() } }, status: 'applied', why: null, statusNote: null, at: new Date().toTimeString().slice(0, 5) });
   saveState(); hand.redraw();
 };
 /** The step in which these were forgotten, while it can be taken back. */
 hand.forgetting = ids => (ids.length ? hand.log.find(e => forgets(e) && e.status === 'applied' && !isOver(e) && ids.every(id => e.d.params.ids.includes(id)))?.batch ?? null : null);
 async function bringBack(e) {
-  const set = status => { e.status = status; saveState(); hand.redraw(); emit('forgotten'); };
-  const { ids, instead } = e.d.params, at = id => '/api/agent-memory/' + encodeURIComponent(id);
+  const set = status => { e.status = status; saveState(); hand.redraw(); };
   set('stepped-back');
   try {
-    for (const id of ids) await api('POST', at(id) + '/restore', { note: 'Stepped back.' });
-    for (const id of instead) await api('PATCH', at(id), { action: 'withdraw', agent: AGENT_ALIAS[e.d.agent], reason: 'Stepped back.' });
+    for (const id of e.d.params.ids) await api('POST', '/api/agent-memory/' + encodeURIComponent(id) + '/restore', { note: 'Stepped back.' });
     toast('Stepped back: ' + sentence(e.d));
   } catch (err) { set('applied'); toast(err.message, 6000); }
+  emit('forgotten');
 }
 
 function stepBackEntries(entries, show = now) {
