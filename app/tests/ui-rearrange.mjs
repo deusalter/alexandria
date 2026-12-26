@@ -546,6 +546,9 @@ try {
         return {
           id: el.dataset.block,
           x: col?.scrollLeft,
+          line: [r.left, r.top, r.right, r.bottom].map(Math.round),
+          page: c && [c.left, c.top, c.right, c.bottom].map(Math.round),
+          of: col?.scrollWidth,
           seen: !!c && r.left >= c.left - 2 && r.left < c.right && r.top >= c.top - 2 && r.bottom <= c.bottom + 2,
         };
       });
@@ -556,6 +559,11 @@ try {
       turned = now.x;
     }
     must(turned > 0, 'the chapter is on one page only');
+    // The page is set anew just as the keyboard goes on, and stands where it stood: it is turned all the same.
+    await page.locator('.shut').first().focus();
+    await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft === 0);
+    await page.evaluate(() => { const el = [...document.querySelectorAll('.shut')].at(-1); el.focus(); el.closest('.column').scrollLeft = 0; });
+    await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft > 0, null, { timeout: 5000 });
     await page.keyboard.press('Enter');
     await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), lines.at(-1));
     must(
