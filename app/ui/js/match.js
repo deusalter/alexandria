@@ -45,6 +45,16 @@ export const spelled = (w, grows, sign = '') => {
 
 /** One word that may be printed with a hyphen in it: to-day, e-mail, whale-ship. HYPHEN may stand between its letters. */
 export const mayPart = w => /^\p{L}{4,}$/u.test(w), HYPHEN = '[-\\u2010\\u2011]?', PARTED = /[-\u2010\u2011]/;
+/** And the other way about: typed with a hyphen, printed with none or with a space (e-mail, ice-cream). */
+const HYPHENED = /[\p{L}\p{N}]-[\p{L}\p{N}]/u, OR_NONE = '[-\\u2010-\\u2015\\u05be\\s]?';
+/** A word typed without the apostrophe it is printed with, as [before it, after it], or null: O'Brien, D'Arcy, don't. */
+export const elided = w => (/^o\p{L}{3,}$|^d\p{L}{4,}$/u.test(w) ? [w[0], w.slice(1)] : /^(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo|would)nt$/.test(w) ? [w.slice(0, -1), 't'] : null);
+/** One word as a regular expression finds it, however its hyphen or apostrophe is printed. */
+export function asPrinted(w, grows) {
+  if (HYPHENED.test(w)) return w.split('-').map((x, i, all) => spelled(x, grows && i === all.length - 1)).join(OR_NONE);
+  const cut = elided(w), one = spelled(w, grows, mayPart(w) ? HYPHEN : '');
+  return cut ? `(?:${one}|${spelled(cut[0])}['\u2019]${spelled(cut[1], grows)})` : one;
+}
 
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
@@ -86,7 +96,7 @@ function span(text, { s, whole }, from = 0) {
     const lead = before.length ? `(?:(?:${before.map(w => [...w].join(sign)).join('|')})${sign})?` : '';
     return at(text, `(?<![${WORD}]${sign})${lead}${letters}${sign}${whole ? `(?!${sign}[${WORD}])` : ''}`, from);
   }
-  if (mayPart(s) && PARTED.test(text)) return at(text, `(?<![${WORD}])${spelled(s, !whole, HYPHEN)}${whole ? `(?![${WORD}])` : ''}`, from);
+  if (HYPHENED.test(s) || (mayPart(s) && PARTED.test(text)) || (text.includes("'") && elided(s))) return at(text, `(?<![${WORD}])${asPrinted(s, !whole)}${whole ? `(?![${WORD}])` : ''}`, from);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (i && LETTER.test(text[i - 1])) continue;
     if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
