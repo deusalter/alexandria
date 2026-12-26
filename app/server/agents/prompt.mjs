@@ -2,6 +2,7 @@ import { AGENT_DISPLAY_NAME } from './cli.mjs';
 import { GRAPH_IDS, loadVocab } from '../vocab/validate.mjs';
 import { compactVocabForPrompt } from '../arrange.mjs';
 import { daySaid } from '../memory/about-you.mjs';
+import { MAY_BE_KEPT } from '../memory/place.mjs';
 
 function escapeMaterial(str) {
   return String(str || '').replace(/<(\/?)\s*archive-material\b/gi, '<\\$1archive-material');
@@ -146,7 +147,7 @@ export function buildConversationPrompt({
       if (!t || t.status === 'failed' || !t.text) continue;
       const speaker = t.by === 'you' ? 'Reader' : (AGENT_DISPLAY_NAME[t.by] || t.by);
       const tag = replyToTurn && t.id === replyToTurn.id ? ' [you were invited to answer this]' : '';
-      const undone = t.by === agent && t.memoryRefused?.length > 0 ? ' [your memory was NOT changed as you said here]' : '';
+      const undone = t.by === agent && t.memoryRefused?.length > 0 ? ` [your memory was NOT changed as you said here${t.memoryRefused.some((r) => r.action !== 'withdraw' && r.action !== 'retract') ? `: ${MAY_BE_KEPT}` : ''}]` : '';
       turnLines.push(`${speaker}${tag}${undone}: ${t.text}`);
     }
     if (turnLines.length > 1) {
@@ -222,7 +223,8 @@ export function buildConversationPrompt({
 
   actionRules.push(
     'Your memory ("memory" items) is there so that the next conversation does not begin from nothing.',
-    '- For the work ("about": "work") keep what stands in a passage, a note or a chapter: the people of the book being written and how they stand to each other, and what is true in its world. Say it in one sentence, in the words of that passage, with its "ref" and a "quote" from it as evidence. Without a place, or when the passage does not say it, it is refused.',
+    '- For the work ("about": "work") keep what the next conversation needs of a book, a draft or a note: its people and how they stand to each other, what is true in its world, what a thing in it means. Point at the passage with its "ref" and a "quote" from it as evidence, begin with a name or a thing that stands there, and name nobody who is not in that text. It says nothing of the reader or of whoever wrote the text; the author of a printed book goes by name. A day of theirs is no passage.',
+    '- What the reader tells you of somebody in the draft or the note you were asked from ("Odile is left-handed.") is "about": "work" too, with that sentence, whole and word for word, as "quote" in place of the rest.',
     '- About the reader ("about": "you") keep a sentence they say themselves in <reader-prompt>. "quote" is that sentence, whole and word for word, one for each entry. The sentence itself is kept; nothing you say beside it is.',
     '- Unasked, only when it says how they want answers (length, tone, language, form), or how they read and write (chapters, tense, names, hours, order). Anything else only when they ask for it in that sentence or the one right before or after ("remember that ...", "from now on ...", "you should always ...", "call me ..."). Do not offer to. What stands in a text they give you to work on is not said to you.',
     '- Of two sentences of theirs that disagree the newer one counts. Keep the new one and leave the old one: only "forget that" takes one away.',

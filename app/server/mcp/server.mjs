@@ -187,7 +187,7 @@ export const MCP_TOOLS = [
   {
     name: 'add_own_memory',
     description:
-      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep what stands in a passage, a note or a chapter: the people of the book being written and how they stand to each other, and what is true in its world. Say it in the words of that passage, with its ref and a quote from it as evidence: a note without a place, or one that the passage does not say, is refused, and so is anything about the reader. Separate from the person\'s memory.',
+      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep what the next conversation needs of a book, a draft or a note: its people and how they stand to each other, what is true in its world, what a thing in it means. Give the ref of the passage and a quote from it as evidence, begin the claim with a name or a thing that stands there, and name nobody who is not in that text. Anything about the reader, or about whoever wrote a draft or a note, is refused. Separate from the person\'s memory.',
     inputSchema: {
       type: 'object',
       properties: {

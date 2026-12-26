@@ -1290,7 +1290,7 @@ export async function withMemory(archiveDir, thread) {
   const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
   return { ...thread, turns: thread.turns.map((t) => {
     const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
-    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
+    const kept = of('add').filter((e) => e.status !== 'withdrawn' && (e.about === 'you' || e.evidence?.some((ev) => ev.quote === e.claim && /:turn-/.test(ev.ref || '')))).map((e) => ({ id: e.id, words: e.claim }));
     const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
     return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
   }) };
@@ -1364,7 +1364,7 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
         refused.push({ action, reason: 'What is about the reader is not revised. When they say something else, it is a new entry.' });
       } else if (action === 'add' || (action === 'revise' && act.id)) {
         const before = action === 'add' ? null : await getMemoryEntry(archiveDir, act.id);
-        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before });
+        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before, said, where });
         if (note.no) refused.push({ action, reason: note.no });
         else applied.push({ action, entry: await (action === 'add' ? addMemoryEntry(archiveDir, agent, note.entry) : reviseMemoryEntry(archiveDir, agent, act.id, note.entry, { byAgent: true })) });
       } else if (withdraws && (act.id || act.claim)) {

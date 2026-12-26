@@ -127,7 +127,7 @@ try {
       assert.equal(JSON.stringify([await listAgentMemory(dir)]), before);
       assert.equal((await getConversation(dir, threadId)).turns.at(-1).memoryRefused?.length, 1, 'and it is so in the file');
       const next = await ask(dir, 'Is it?', 'No: nothing was changed.', { threadId });
-      assert.match(next.seen, /\[your memory was NOT changed as you said here\]: It is forgotten\./);
+      assert.match(next.seen, /\[your memory was NOT changed as you said here\]: It is forgotten\./, 'nothing is said of what is kept when something was to go');
     }
     const broken = await ask(dir, 'Forget the lamp oil.', `It is forgotten.\n\n\`\`\`alexandria-actions\n{ "do": [], "memory": [{ "action": "withdraw", "id": "${lamp.id}" ]\n\`\`\``);
     assert.equal(broken.turn.memoryRefused?.length, 1, 'What cannot be read changes nothing');
@@ -164,7 +164,7 @@ try {
 
   await check('an agent is told what to keep, what never, and what to do when you say "forget that"', async () => {
     const said = (useMcp) => buildConversationPrompt({ agent: 'claude', prompt: 'Forget that.', useMcp });
-    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'the people of the book being written', 'Conclude nothing', 'only when they ask for it']) assert.ok(said(true).includes(words), words);
+    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'its people and how they stand to each other', 'Conclude nothing', 'only when they ask for it']) assert.ok(said(true).includes(words), words);
     assert.ok(!said(true).includes('"add"|"revise"'), 'An entry you confirmed cannot be revised');
     assert.ok(said(true).includes('look with list_own_memory'));
     assert.ok(!said(false).includes('list_own_memory'), 'It has no tools then');

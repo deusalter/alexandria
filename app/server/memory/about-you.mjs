@@ -158,7 +158,15 @@ export function keptAboutYou(act, { said = [], where = [] } = {}) {
 }
 
 // ---------- notes for the work ----------
-const OF_YOU = /\b(?:you|your|yours|yourself|reader|user|i|me|my|mine|myself|we|us|our|ours)\b/i;
+const whole = (list) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${list.trim().replace(/\s+/g, '|')})(?![\p{L}\p{N}])`, 'iu');
+// You, and I, in the languages a book is likely to be in; and whoever reads or writes here.
+const OF_YOU = whole(`you your yours yourself i me my mine myself we us our ours readers? users? (?:the|this)\\sperson who(?:ever)?\\s(?:wrote|writes|is\\swriting)
+  ich mich mir mein\\p{L}{0,2} wir uns unser\\p{L}* du dich dir dein\\p{L}{0,2} euch leser(?:in)? nutzer(?:in)? je j moi mon ma mes suis nous notre nos tu toi ton ta tes vous votre vos lecteur lectrice
+  utilisat\\p{L}+ yo mis soy estoy tengo usted lector(?:a)? usuari[oa] mi io mio miei mie sono ho tuo tua lettore lettrice utente eu meu minha sou estou tenho voc[êe] leitor(?:a)?
+  ik mijn jij jouw lezer gebruiker jag jeg mig mitt ja jestem mam mój moja я меня мне мой моя мои мы ты вы ваш\\p{L}* читател\\p{L}*`);
+const WRITER = whole(`(?:co)?authors? writers? novelists? essayists? auteure?s? autrice autor(?:a|in)? autore schriftsteller(?:in)? verfasser(?:in)? [ée]crivaine? escritor(?:a)? scrittore scrittrice schrijver författaren? forfatter(?:en)? автор\\p{L}* писател\\p{L}*`);
+/** Whether it speaks of whoever wrote the text, and not by name. */
+export const speaksOfTheWriter = (text) => WRITER.test(text);
 /** Whether an agent means you with this. */
 export const isAboutThePerson = (input) => (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) || OF_YOU.test(String(input?.claim || ''));
 const alike = (a, b) => {
@@ -171,6 +179,37 @@ const alike = (a, b) => {
 export function standsIn(claim, passages) {
   const [its, there] = [claim, passages.join(' ')].map((text) => words(String(text || '').replace(/['’]s\b/gi, '')));
   return its.length > 1 && its.every((w) => OF_THE_BOOK.has(w) || isNumber(w) || there.some((t) => alike(w, t)));
+}
+
+const NOBODY = set('he she they him her his hers them their theirs it someone somebody everyone one er sie ihr ihre il elle ils elles lui leur él ella ellos lei loro ele ela hij zij он она они');
+const ARTICLE = set('der die das den ein eine le la les l un une el los las una il lo gli de het een det ett en');
+const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|ein|eine|ist|sind|und|nicht|hat)(?!\p{L})/u; // there every noun has a capital, so it tells no name
+const said = (text) => String(text || '').replace(/['’]s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
+const isFree = (word) => OF_THE_BOOK.has(word.toLowerCase()) || isNumber(word);
+const has = (there, word) => there.some((t) => alike(word.toLowerCase(), t) && Math.abs(t.length - word.length) < 4);
+const isName = (word) => /^\p{Lu}\p{Ll}/u.test(word) && !isFree(word);
+/**
+ * Whether a sentence is about what stands in a text: it begins with something from there ("The lamp …", "Odile …"), and
+ * nobody has a name in it who has none there, or in `others`, the texts it is set beside.
+ */
+function keepsTo(sentence, text, others = text) {
+  const its = said(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = words(text), named = words(others);
+  return its.length > 0 && !NOBODY.has(its[0].toLowerCase()) && has(there, its[0]) && (GERMAN.test(sentence) || its.filter(isName).every((w) => has(named, w)));
+}
+/** Whether a claim reads something into these passages: each sentence keeps to the text they are from, and one of its names or telling words is in them. */
+export function readsInto(claim, passages, text, others = text) {
+  const there = words(passages.join(' ')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
+  if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(claim)) return false; // here nobody could tell who is meant
+  return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && said(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
+}
+/** The sentence of your question that these words name, `{ text, ref }`, when it is said of somebody who has a name in `text`, or null. */
+export function saidOf(quotes, now, text) {
+  if (!now || String(now.text || '').length > LONGEST) return null;
+  const named = quotes.map(plain).filter((x) => x.includes(' '));
+  const s = takenApart(now).all.find((x) => x.own && named.some((n) => ` ${plain(x.text)} `.includes(` ${n} `)));
+  if (!s || /\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS) || s.text.length > 400 || OF_YOU.test(s.text) || WRITER.test(s.text) || !keepsTo(s.text, text)) return null;
+  const name = said(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(text) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(text));
+  return name ? { text: s.text.replace(/\s+/g, ' '), ref: now.ref } : null;
 }
 
 // ---------- the list ----------

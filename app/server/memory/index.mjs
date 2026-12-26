@@ -21,8 +21,8 @@ export {
   saidAgain,
 } from './store.mjs';
 
-export { daySaid, isAboutThePerson, keptAboutYou, sameWords, standsIn } from './about-you.mjs';
-export { around, noteForTheWork } from './place.mjs';
+export { daySaid, isAboutThePerson, keptAboutYou, sameWords, speaksOfTheWriter, standsIn } from './about-you.mjs';
+export { around, MAY_BE_KEPT, noteForTheWork } from './place.mjs';
 
 export {
   inferKindFromRef,

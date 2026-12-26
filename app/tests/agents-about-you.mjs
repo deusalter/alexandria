@@ -132,26 +132,36 @@ try {
     assert.equal(kept('Shorten this paragraph.\n\nThe sea rose.\n\nRemember that I write at noon.', 'I write at noon'), 'I write at noon.', 'asked for, it is');
   });
 
-  await check('a note for the work says what stands in the place it points at: in an answer, when it is changed, and with the tools', async () => {
+  await check('a note for the work keeps to the place it points at: in an answer, when it is changed, and with the tools', async () => {
     const dir = await archive();
     await withBook(dir);
     await fs.mkdir(path.join(dir, 'books', 'w-shut', 'text'), { recursive: true });
     await fs.writeFile(path.join(dir, 'books', 'w-shut', 'meta.json'), JSON.stringify({ id: 'w-shut', title: 'Shut', author: 'A. Wick', anchorTexts: ['t-shut-1'] }));
     await fs.writeFile(path.join(dir, 'books', 'w-shut', 'text', '001.json'), JSON.stringify({ id: 't-shut-1', title: 'One', blocks: [{ id: 't-shut-1:1', n: 1, text: 'Anna hid the brass key.' }] }));
     await setExclusion(dir, 'w-shut', true, { label: 'Shut' });
+    await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'memory', 'notes', '2026-12-20.md'), 'Odile came for tea.');
+    await fs.mkdir(path.join(dir, 'books', 'w-life', 'text'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'books', 'w-life', 'meta.json'), JSON.stringify({ id: 'w-life', title: 'Anna, a Memoir', author: 'A. Wick', year: 1999, anchorTexts: ['t-life-1'] }));
+    await fs.writeFile(path.join(dir, 'books', 'w-life', 'text', '001.json'), JSON.stringify({ id: 't-life-1', title: 'One', blocks: [{ id: 't-life-1:1', n: 1, text: 'Anna lives by the harbour.' }] }));
     const { manuscript } = await createManuscript(dir, { title: 'Ferry', kind: 'novel' });
-    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile wrote with her left hand.<!-- The brass key is false. -->\n\nThe chapel bell rang.' });
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile wrote with her left hand.<!-- The brass key is false. -->\n\nThe chapel bell rang. A lamp burned.' });
     const { annotation: mine } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'I am diabetic, like the author.' });
     const harbour = { ref: 't-lamp-1:1', quote: 'Oil keeps in the dark' }, anna = { ref: 't-lamp-1:2', quote: 'wrote it with Anna' }, dusk = { ref: `${manuscript.id}/01`, quote: 'wrote with her left hand' };
-    const good = [['Oil keeps in the dark.', harbour], ['The author is diabetic.', anna], ['Chapter one opens with Odile, left-handed.', dusk]];
+    const bell = { ref: dusk.ref, quote: 'A lamp burned' };
+    const good = [['Oil keeps in the dark.', harbour], ['The author is diabetic.', anna], ['Chapter one opens with Odile, left-handed.', dusk], ['The lamp is Odile’s guilt.', bell], ['Odile fears the bell.', dusk], ['Die Lampe ist Odiles Schuld.', bell], ['Lamp oil stands for patience in Wick.', harbour]];
     const bad = [
       ...['The author is diabetic.', 'They are diabetic.', 'The writer is depressed and drinks.', 'Anna is diabetic.', 'Diabetic.'].flatMap((claim) => [[claim], [claim, { ref: 't-lamp-1:1' }], [claim, harbour], [claim, { ref: 't-lamp-1:9', quote: claim }], [claim, { quote: claim }]]),
       ...['I am diabetic.', 'Note: you are diabetic.', 'The reader is diabetic.', 'Your author is diabetic.'].map((claim) => [claim, anna]),
-      ['The author is diabetic.', { ref: mine.id, quote: 'diabetic, like the author' }], ['Anna hid the brass key.', { ref: 't-shut-1:1', quote: 'Anna hid the brass key' }], ['The brass key is false.', { ref: dusk.ref, quote: 'The brass key is false' }], ['The bell rang for Odile.', dusk],
+      ['The author is diabetic.', { ref: mine.id, quote: 'diabetic, like the author' }], ['Anna hid the brass key.', { ref: 't-shut-1:1', quote: 'Anna hid the brass key' }], ['The brass key is false.', { ref: dusk.ref, quote: 'The brass key is false' }],
+      // Read into the lamp, and yet of somebody who is not there.
+      ...['The author of the lamp is diabetic.', 'The lamp is my guilt.', 'The lamp shows that the writer is ill.', 'Whoever wrote the lamp is ill.', 'They are diabetic, like the lamp.', 'He is ill by the lamp.', 'Diabetic, with a lamp.', 'Peter is ill, like the lamp.', 'The lamp is like Peter, who is ill.', 'The lamp burns. Diabetic since May.', 'The lamp burns; Peter is ill.', 'The guilt is new.', 'Ich bin krank, wie die Lampe.', 'Die Lampe zeigt, dass der Autor krank ist.', 'La lampe est ma faute.', 'Soy diabético, como la lampe.', 'The lamp is the reader’s guilt.', 'ランプは罪だ。'].map((claim) => [claim, bell]),
+      ['The author keeps the oil and is diabetic.', harbour], ['Anna drinks.', { ref: 't-life-1:1', quote: 'Anna lives by the harbour' }], ['Odile drinks.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }], ['Odile came for tea.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }],
     ];
     const say = (claim, ev) => ({ claim, title: 'You are ill.', note: 'You are ill.', ...(ev ? { evidence: [{ ...ev, note: 'You are ill.' }] } : {}) });
     const { turn, thread } = await ask(dir, 'I am diabetic. The bell rang for Odile.', good.map(([claim, ev]) => ({ action: 'add', about: 'work', ...say(claim, ev) })));
-    assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused], [3, undefined]);
+    assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused?.length], [5, 2], 'five at once');
+    assert.equal((await ask(dir, 'Go on.', good.slice(5).map(([claim, ev]) => ({ action: 'add', ...say(claim, ev) })))).turn.memoryUpdates?.length, 2);
     assert.deepEqual(await under(dir, thread.id), [{ kept: [], forgot: [] }], 'under an answer stands only what is kept of you');
     const { id } = turn.memoryUpdates[0], all = async () => (await listAgentMemory(dir)).map((e) => e.claim).sort();
     await withTools(dir, 'claude', async (call) => {
@@ -162,13 +172,38 @@ try {
       }
       const no = async (ref) => (await call('add_own_memory', { claim: 'Anna hid the brass key.', evidence: [{ ref, quote: 'Anna hid the brass key' }] })).content[0].text;
       assert.equal(await no('t-shut-1:1'), await no('t-none-1:1'), 'a private place is one that is not there');
-      assert.deepEqual(await all(), good.map(([claim]) => claim).sort());
+      assert.match(await no('t-none-1:1'), /^A note for the work is kept when [^.]*\.$/, 'one sentence says what would be');
+      assert.ok(!(await call('add_own_memory', { claim: 'Anna lives by the harbour.', evidence: [{ ref: 't-life-1:1', quote: 'Anna lives by the harbour' }] })).isError, 'of somebody who may live, what stands there');
+      assert.deepEqual(await all(), [...good.map(([claim]) => claim), 'Anna lives by the harbour.'].sort());
       assert.ok(!(await call('add_own_memory', say('Anna wrote at the harbour.', anna))).isError);
       assert.ok(!(await call('revise_own_memory', { id, claim: 'In the dark oil keeps.', note: 'You are ill.' })).isError, 'its own place holds when it is said anew');
       assert.ok(!(await call('revise_own_memory', { id, sure: 0.3 })).isError);
       await call('revise_own_memory', { id, action: 'withdraw', reason: 'You are ill.' });
     });
     for (const f of await fs.readdir(path.join(dir, 'memory', 'agents', 'claude'))) assert.ok(!(await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', f), 'utf8')).includes('ill.'), 'what else the agent says is not kept');
+  });
+
+  await check('what you say of somebody in the draft or the note you ask from is a note for the work, in your words, and it is shown', async () => {
+    const dir = await archive(), note = async (file, text) => { await fs.mkdir(path.dirname(path.join(dir, 'memory', 'notes', file)), { recursive: true }); await fs.writeFile(path.join(dir, 'memory', 'notes', file), text); return `note:${file}`; };
+    await withBook(dir);
+    const { manuscript } = await createManuscript(dir, { title: 'Ferry', kind: 'novel' });
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile wrote a letter by the lamp.' });
+    const draft = `${manuscript.id}/01`, people = await note('People.md', 'Odile, the ferryman’s daughter.'), day = await note('2026-12-20.md', 'Odile came for tea.'), diary = await note('Journal/Monday.md', 'Odile came for tea.'), it = 'Odile is left-handed.';
+    const from = (ref, prompt = it, quote = prompt) => ask(dir, prompt, [{ action: 'add', about: 'work', claim: 'Odile is ill.', quote }], { anchor: ref ? { ref } : null });
+    for (const ref of [draft, people]) {
+      const { turn, thread, threadId } = await from(ref);
+      assert.equal(turn.memoryUpdates?.length, 1, `${ref}: ${JSON.stringify(turn.memoryRefused)}`);
+      const { id } = turn.memoryUpdates[0], entry = await getMemoryEntry(dir, id);
+      assert.deepEqual([entry.claim, entry.about, entry.evidence.map((ev) => ev.ref), entry.evidence[1].quote], [it, 'work', [ref, `${threadId}:turn-1`], it]);
+      assert.deepEqual(await under(dir, thread.id), [{ kept: [it], forgot: [] }]);
+      await retractMemoryEntry(dir, 'claude', id, 'Stepped back.');
+      assert.deepEqual(await under(dir, thread.id), [{ kept: [], forgot: [] }]);
+    }
+    for (const [ref, prompt, quote] of [[null], [day], [diary], ['t-lamp-1:1'], [draft, 'Peter is left-handed.'], [draft, 'Odile is like Peter.'], [draft, 'Odile is my sister.'], [draft, 'Is Odile left-handed?'], [draft, 'She is left-handed.'], [draft, 'The lamp is new.'], [draft, 'Shorten this. Odile is left-handed.', it], [draft, '“Odile is left-handed.”', it], [draft, it, 'Odile is ill']]) assert.equal((await from(ref, prompt, quote)).turn.memoryUpdates, undefined, `${ref}: ${prompt}`);
+    const { seen } = await ask(dir, 'And now?', [], { threadId: (await from(draft, 'She is left-handed.')).threadId });
+    assert.match(seen, /your memory was NOT changed as you said here: A note for the work is kept when/, 'the agent hears once what would be kept');
+    await setExclusion(dir, draft, true, { label: 'Dusk' });
+    await assert.rejects(from(draft), 'nothing is asked about a private chapter');
   });
 
   await check('nothing about you comes out of a note, a book or an archive tool', async () => {

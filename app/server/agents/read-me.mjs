@@ -8,6 +8,7 @@ import {
   listAgentMemory,
   around,
   isAboutThePerson,
+  speaksOfTheWriter,
   standsIn,
   getExclusions,
   loadArchiveExclusionMap,
@@ -484,7 +485,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           for: ev.for !== false,
         });
       }
-      if (validEvidence.length === 0 || isAboutThePerson(candidate) || !standsIn(claim, passages)) continue;
+      if (validEvidence.length === 0 || isAboutThePerson(candidate) || speaksOfTheWriter(claim) || !standsIn(claim, passages)) continue;
 
       const sure = typeof candidate.sure === 'number' && Number.isFinite(candidate.sure)
         ? Math.max(0.1, Math.min(0.95, candidate.sure))

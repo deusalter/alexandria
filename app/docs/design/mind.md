@@ -65,7 +65,7 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 
 ## What agents remember
 
-Has no page. An agent keeps notes for itself about the work: the people of the novel and what holds in its world, each with the passage that says so. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence. One Step back brings it back; nothing else does, not even *Undo all*.
+Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, what a thing in it means, each with its passage. What you tell it of them it keeps in your words. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence. One Step back brings it back; nothing else does, not even *Undo all*.
 
 About you it keeps what you say to it yourself about how you want answers, and how you read and write. Anything else it keeps when you ask: *remember that*, *from now on*, *you should always*, *call me*. All agents have that list, and any of them tells it to you when you ask. Each line is a sentence of yours, word for word, with its day. Nothing is concluded, and nothing is taken from what you wrote, from a text you give it to work on, or from what is private. When you say the opposite later, both stay and the later one counts.
 
