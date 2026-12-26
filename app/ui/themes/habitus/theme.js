@@ -66,9 +66,12 @@ kit.registerTheme({
   reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
   slots: {
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. SHELF: THE CABINET ---------- */
     shelf(el, ctx) {
       const { h } = kit;
@@ -189,11 +192,22 @@ kit.registerTheme({
 
   /* ---------- DECORATE: deterministic cut-paper jitter + specimen figures in Core & Dark Field ---------- */
   decorate(main, ctx) {
+    // Beside the trash, the ground it lies in.
+    const buried = ctx.surface === 'human-memory' && kit.state.route.arg === 'trash' && main.querySelector('.nt-side');
+    if (buried) import('./buried.js').then((m) => m.buried(buried), (e) => console.error('buried', e));
+
     // Unique deterministic cut-paper silhouette per agent slip
+    // below; before that, the days beside your daybook and your marks become one arm of a feather star.
+    const days = ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side');
+    if (days) import('./feather.js').then((m) => m.feather(days), (e) => console.error('feather', e));
     main.querySelectorAll('.mk-agent[data-agent]').forEach((el, idx) => {
       const aid = el.dataset.agent;
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
+
+    // Beside a folder, the colony of its notes.
+    const beside = ctx.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '') && main.querySelector('.nt-side');
+    if (beside) import('./colony.js').then((m) => m.colony(beside), (e) => console.error('colony', e));
   },
 });

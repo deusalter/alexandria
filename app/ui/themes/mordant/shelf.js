@@ -1,6 +1,6 @@
 // Mordant's shelf: books bound in painted cloth, standing on an inked line, with a plant grown from what you did to each.
 // js/shelf-plan.js decides where a book stands; this draws it. grow.js is the pen, wash.js the colour.
-import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
+import { coverOf, h, onBoard, picture, scale, textZoom } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
 import { beside, longest, plan, restOnRows, seenAt, spineTitle, standAgain, standAt } from '../../js/shelf-plan.js';
@@ -172,7 +172,7 @@ export function shelf(el, ctx) {
   el.append(stage);
   let now = ctx, p = null, look = null, size = '', rows = [], shown = new Map(), watch = null;
   const night = () => document.documentElement.dataset.light === 'night';
-  const unit = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+  const unit = () => scale * textZoom();
 
   const sizeNow = () => { const css = getComputedStyle(el), room = now.room ? now.room() : { row: el.clientHeight, case: el.clientHeight }; return [el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight), room.row, room.case, unit(), night()].join(); };
   let stood = 0; // where you left it. In a larger window the browser pulls it up before it is laid out again
@@ -279,7 +279,7 @@ export function shelf(el, ctx) {
   }
 
   function draw(first, resized) { // in a window of another size you go on seeing what you saw, and the chosen book too if you saw it
-    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = !resized || !was || seenAt(was, now.selected, s);
+    const was = p, mode = p && p.mode, s = resized ? stood : el.scrollTop, bring = was ? !resized || seenAt(was, now.selected, s) : now.selected !== now.unseen;
     layout();
     if (p.mode === 'case') { drawCase(was, s); if (bring) bringIn(now.selected); } else { if (watch) { watch.disconnect(); watch = null; rows = []; } if (mode === 'case' || first) stage.replaceChildren(); drawRow(); }
     stood = el.scrollTop;

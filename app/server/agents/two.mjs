@@ -1,8 +1,8 @@
-// Two agents on one question, kept as one conversation in summons/.
+// Two agents on one question, or all three, kept as one conversation in summons/.
 //
 // First each answers alone, from the same passages and under the same limits, as a list of claims with the
-// words they rest on. Only when both are there does each read the other's claims and say of every one
-// whether it agrees, disagrees or cannot say. Four calls, said before they are made. Nobody judges
+// words they rest on. Only when all are there does each read the others' claims and say of every one
+// whether it agrees, disagrees or cannot say. Two calls to each, said before they are made. Nobody judges
 // between them: what the page shows are their own words. The agents have no tools and are given no path.
 
 import crypto from 'node:crypto';
@@ -17,6 +17,7 @@ import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { findPassages } from '../search.mjs';
+import { putWord, wordsOn } from '../../ui/js/mind/words-on.js';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
 import { draftNear } from './draft-near.mjs';
 import { DATA_RULE, blockText, evidenceIn, fence, keepClaim, letGoOfClaim, oneLine, privacyOf, roomOf } from './errands.mjs';
@@ -25,7 +26,7 @@ import {
   normalizeAnchorInput, normalizeSurface, runKey, saveThreadRecord,
 } from './threads.mjs';
 
-const CALLS = 4;
+const MOST = 3; // agents on one question
 const MAX_QUESTION_CHARS = 2_000;
 const MAX_CLAIMS = 8;
 // Antigravity takes its prompt on the command line, which Windows ends at 32,767 characters: all of these
@@ -36,8 +37,8 @@ const EARLIER_ROOM = 9_000;
 const EARLIER_QUESTION = 1_000; // of an earlier question of yours, when it is longer, its beginning
 const MAX_PASSAGES = 24;
 const LONG_PASSAGE = 1_300; // of a longer paragraph only what stands around the answer goes along
-// With less than this free, the second agent starts when the first is through. It is as blind as before.
-const FREE_FOR_BOTH = 2.5 * 1024 ** 3;
+// With less than this free for each, the next agent starts when the one before is through. It is as blind as before.
+const FREE_FOR_EACH = 1.25 * 1024 ** 3;
 let freeMemory = os.freemem;
 export function setTwoFreeMemory(fn) {
   freeMemory = fn || os.freemem;
@@ -70,10 +71,10 @@ async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
   if ((await filterPriorTurnsForPrivacy(archiveDir, null, words)).excludedIds.size) throw httpError(403, `Your question holds words ${PRIVATE}`);
 }
 
-/** The two agents, as they were chosen: two different ones, and each allowed here. */
-async function bothOf(archiveDir, raw) {
+/** The agents, as they were chosen: two different ones or three, and each allowed here. */
+async function allOf(archiveDir, raw) {
   const agents = Array.isArray(raw) ? raw.map(normalizeAgentId) : [];
-  if (agents.length !== 2 || agents.includes(null) || agents[0] === agents[1]) throw httpError(400, 'Choose two different agents.');
+  if (agents.length < 2 || agents.length > MOST || agents.includes(null) || new Set(agents).size < agents.length) throw httpError(400, 'Choose two different agents.');
   for (const agent of agents) await assertAgentAllowedOnArchive(archiveDir, agent);
   return agents;
 }
@@ -167,12 +168,12 @@ const ofDraft = (passages) => (passages.some((p) => p.draft) ? ['- "Their draft"
 
 const shown = (turn) => turn.by === 'you' ? `The person: ${turn.text}` : [
   `${AGENT_DISPLAY_NAME[turn.by] || turn.by}: ${turn.text}`,
-  ...(turn.claims || []).filter((c) => c.said?.stance === 'disagree').map((c) => `  (${AGENT_DISPLAY_NAME[c.said.by]} disagreed with "${c.text}": ${c.said.why})`),
+  ...(turn.claims || []).flatMap((c) => wordsOn(c).filter((w) => w.stance === 'disagree').map((w) => `  (${AGENT_DISPLAY_NAME[w.by]} disagreed with "${c.text}": ${w.why})`)),
 ].join('\n');
 
-/** What was said before this question, as much as fits: your questions first, then the latest answers, both of a round
+/** What was said before this question, as much as fits: your questions first, then the latest answers, all of a round
     to the same length. An answer that is too long ends after a whole claim. */
-function earlierOf(turns) {
+function earlierOf(turns, each) {
   const said = turns.filter((t) => t.text);
   const out = new Map();
   let left = EARLIER_ROOM;
@@ -186,9 +187,9 @@ function earlierOf(turns) {
   };
   for (const t of said.filter((x) => x.by === 'you').reverse()) add(t, shown(t.text.length > EARLIER_QUESTION ? { ...t, text: `${t.text.slice(0, EARLIER_QUESTION)} …` } : t), left / 2);
   const answers = said.filter((x) => x.by !== 'you').reverse();
-  for (let i = 0; i < answers.length; i += 2) {
-    const share = left / 2;
-    for (const t of answers.slice(i, i + 2)) add(t, shown(t), share);
+  for (let i = 0; i < answers.length; i += each) {
+    const share = left / each;
+    for (const t of answers.slice(i, i + each)) add(t, shown(t), share);
   }
   return said.filter((t) => out.has(t)).map((t) => out.get(t)).join('\n\n');
 }
@@ -197,10 +198,10 @@ function earlierOf(turns) {
     for the same words in a passage or in what was said before. */
 const asks = (question) => `The question: ${question}`;
 
-function answerPrompt({ agent, question, quote, passages, earlier }) {
+function answerPrompt({ agent, of, question, quote, passages, earlier }) {
   const nonce = crypto.randomBytes(8).toString('hex');
   return [
-    `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asks two agents the same question about their books, with the same passages. You are one of them. You do not see the other's answer, and it does not see yours.`,
+    `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asks ${of > 2 ? 'three' : 'two'} agents the same question about their books, with the same passages. You are one of them. ${of > 2 ? "You do not see the others' answers, and they do not see yours." : "You do not see the other's answer, and it does not see yours."}`,
     '',
     asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
@@ -220,15 +221,16 @@ function answerPrompt({ agent, question, quote, passages, earlier }) {
   ].join('\n');
 }
 
-function readPrompt({ agent, question, quote, passages, claims }) {
+/** claims: [{ id, text }], of one other agent or of two. Whose is whose is not told: a claim is weighed, not its author. */
+function readPrompt({ agent, of, question, quote, passages, claims }) {
   const nonce = crypto.randomBytes(8).toString('hex');
   return [
-    `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asked a question about their books, and another agent answered it with the claims below. You had the same passages.`,
+    `You are ${AGENT_DISPLAY_NAME[agent]}. Somebody asked a question about their books, and ${of > 1 ? 'two other agents' : 'another agent'} answered it with the claims below. You had the same passages.`,
     '',
     asks(question),
     ...(quote ? [`It is asked about these words: "${quote}"`] : []),
     '',
-    'Go through its claims one by one and say of each what the passages bear out. Rules:',
+    `Go through ${of > 1 ? 'the' : 'its'} claims one by one and say of each what the passages bear out. Rules:`,
     '- First judge for yourself what they say to the question, then hold each claim against that.',
     '- "agree" when they bear out all of it. "disagree" when they speak against it, when it says more than they do, or when it leaves out something there that changes it. "cannot say" when they do not settle it. Do not agree out of politeness, and do not look for a quarrel.',
     '- Why, in one or two plain sentences that can stand alone: what in the books decides it, not the claim in other words.',
@@ -263,12 +265,16 @@ async function change(archiveDir, id, fn) {
   }
 }
 
-/** The last question and what each of the two said to it. */
+/** The last question and what each of them said to it. */
 function lastRound(thread) {
   const at = thread.turns.findLastIndex((t) => t.by === 'you' && t.passages);
   const answers = thread.two.map((agent) => thread.turns.slice(at + 1).find((t) => t.by === agent));
   return { at, question: thread.turns[at], answers };
 }
+/** The others whose answers this one has read. Where two were asked, reading is reading the other. */
+const hasRead = (turn, answers) => turn.read?.of || (turn.read?.status === 'done' ? answers.filter((t) => t !== turn).map((t) => t.by) : []);
+/** The answers this one could read and has not. */
+const unreadBy = (turn, answers) => answers.filter((t) => t && t !== turn && t.status === 'done' && !hasRead(turn, answers).includes(t.by));
 
 const runs = new Map(); // archive::id -> { controllers, done }
 
@@ -280,7 +286,7 @@ const unlessStopped = (signal) => {
 
 async function call(archiveDir, { agent, prompt, question, items, excluded, thread, purpose, signal }) {
   unlessStopped(signal);
-  // It may have been switched off for this archive since the first of the four.
+  // It may have been switched off for this archive since the first of them.
   await assertAgentAllowedOnArchive(archiveDir, agent);
   const sent = await recordOutbound(archiveDir, { agent, purpose, threadId: thread.id, place: thread.place, items, excluded, promptChars: prompt.length });
   if (signal.aborted) await markUnsent(archiveDir, sent.id, 'Stopped.').catch(() => {});
@@ -310,7 +316,7 @@ async function answer(archiveDir, id, agent, signal) {
   const before = prior.allowed.filter((t) => t.id !== question.id);
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded: prior.excluded, purpose: 'conversation',
-    prompt: answerPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, earlier: earlierOf(before) }),
+    prompt: answerPrompt({ agent, of: thread.two.length, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, earlier: earlierOf(before, thread.two.length) }),
     items: [...itemsOf(thread, question, passages), ...before.filter((t) => t.text).map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `${t.by === 'you' ? 'You' : AGENT_DISPLAY_NAME[t.by]}, earlier`, text: shown(t) }))],
   });
   const kept = claims.map((c) => ({ text: oneLine(c?.text, 600), evidence: evidenceIn(c?.evidence, passages) })).filter((c) => c.text).slice(0, MAX_CLAIMS)
@@ -321,33 +327,33 @@ async function answer(archiveDir, id, agent, signal) {
 
 const STANCES = new Map([['agree', 'agree'], ['disagree', 'disagree'], ['cannot say', 'cannot-say'], ['cannot-say', 'cannot-say'], ['cannot_say', 'cannot-say']]);
 
-/** One agent reads the other's claims. A claim it says nothing of has no word beside it. */
+/** One agent reads the others' claims. A claim it says nothing of has no word of it. → { said: Map of 'turn/claim' → word, of, outboundId } */
 async function read(archiveDir, id, agent, signal) {
   const thread = await getConversation(archiveDir, id);
-  const { question, answers } = lastRound(thread);
-  const other = answers.find((t) => t.by !== agent);
+  const { question, answers } = lastRound(thread), me = answers.find((t) => t.by === agent);
+  const others = unreadBy(me, answers), claims_ = others.flatMap((t) => t.claims.map((c) => ({ at: `${t.id}/${c.id}`, text: c.text }))).map((c, i) => ({ ...c, id: `c${i + 1}` }));
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
   const { excludedIds, excluded } = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns);
-  if (excludedIds.has(question.id) || excludedIds.has(other.id)) throw new Error('The other answer draws on material marked never to be sent to agents.');
+  if ([question, ...others].some((t) => excludedIds.has(t.id))) throw new Error('The other answer draws on material marked never to be sent to agents.');
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, question: question.text, excluded, purpose: 'conversation:read',
-    prompt: readPrompt({ agent, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: other.claims }),
-    items: [...itemsOf(thread, question, passages), { ref: `${id}:${other.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[other.by]}`, text: other.text }],
+    prompt: readPrompt({ agent, of: others.length, question: question.text, quote: oneLine(thread.anchor?.quote, 600), passages, claims: claims_ }),
+    items: [...itemsOf(thread, question, passages), ...others.map((t) => ({ ref: `${id}:${t.id}`, kind: 'conversation-turn', title: `The answer of ${AGENT_DISPLAY_NAME[t.by]}`, text: t.text }))],
   });
   const said = new Map();
   for (const c of claims) {
-    const claim = String(c?.id || '').replace(/^\[|\]$/g, '').trim();
+    const claim = String(c?.id || '').replace(/^\[|\]$/g, '').trim(), at = claims_.find((x) => x.id === claim)?.at;
     const stance = STANCES.get(String(c?.say || '').toLowerCase().trim());
-    if (!stance || said.has(claim)) continue;
-    said.set(claim, { by: agent, stance, why: oneLine(c.why, 600), evidence: evidenceIn(c.evidence, passages), state: 'open' });
+    if (!at || !stance || said.has(at)) continue;
+    said.set(at, { by: agent, stance, why: oneLine(c.why, 600), evidence: evidenceIn(c.evidence, passages), state: 'open' });
   }
-  if (!other.claims.some((c) => said.has(c.id))) throw new Error(`${AGENT_DISPLAY_NAME[agent]} said nothing of the other answer. Try again.`);
-  return { said, outboundId };
+  if (!said.size) throw new Error(`${AGENT_DISPLAY_NAME[agent]} said nothing of the other answer${others.length > 1 ? 's' : ''}. Try again.`);
+  return { said, of: others.map((t) => t.by), outboundId };
 }
 
-/** Both at the same moment, or one after the other where memory is short. */
-const both = (jobs) => (freeMemory() < FREE_FOR_BOTH
+/** All at the same moment, or one after the other where memory is short. */
+const together = (jobs) => (freeMemory() < FREE_FOR_EACH * jobs.length
   ? jobs.reduce((before, job) => before.then(job), Promise.resolve())
   : Promise.all(jobs.map((job) => job())));
 
@@ -355,7 +361,7 @@ const both = (jobs) => (freeMemory() < FREE_FOR_BOTH
 async function run(archiveDir, id, controllers) {
   const thread = await getConversation(archiveDir, id);
   const turnOf = (t, agent) => lastRound(t).answers[t.two.indexOf(agent)];
-  await both(thread.two.filter((agent) => turnOf(thread, agent).status !== 'done').map((agent) => async () => {
+  await together(thread.two.filter((agent) => turnOf(thread, agent).status !== 'done').map((agent) => async () => {
     const got = await answer(archiveDir, id, agent, controllers[agent].signal).then((a) => ({ ...a, status: 'done' }), whyNot);
     await change(archiveDir, id, (t) => {
       const turn = turnOf(t, agent);
@@ -368,20 +374,23 @@ async function run(archiveDir, id, controllers) {
       }
     });
   }));
-  const now = await getConversation(archiveDir, id);
-  if (!now || !lastRound(now).answers.every((t) => t.status === 'done')) return;
-  const toRead = now.two.filter((agent) => turnOf(now, agent).read?.status !== 'done');
+  // Where one of three gave no answer, the other two still read each other.
+  const now = await getConversation(archiveDir, id), there = now ? lastRound(now).answers : [];
+  const toRead = there.filter((t) => t?.status === 'done' && unreadBy(t, there).length).map((t) => t.by);
   if (!toRead.length) return;
-  await change(archiveDir, id, (t) => toRead.forEach((agent) => { turnOf(t, agent).read = { status: 'streaming' }; }));
-  await both(toRead.map((agent) => async () => {
+  await change(archiveDir, id, (t) => toRead.forEach((agent) => { const turn = turnOf(t, agent), of = hasRead(turn, lastRound(t).answers); turn.read = { status: 'streaming', ...(of.length ? { of } : {}) }; }));
+  await together(toRead.map((agent) => async () => {
     const got = await read(archiveDir, id, agent, controllers[agent].signal).catch(whyNot);
     await change(archiveDir, id, async (t) => {
-      const mine = turnOf(t, agent);
-      mine.read = { status: got.status || 'done', at: new Date().toISOString(), ...(got.error ? { error: got.error } : {}), ...(got.outboundId ? { outboundId: got.outboundId } : {}) };
-      const other = lastRound(t).answers.find((x) => x.by !== agent);
-      if (got.said) for (const c of other.claims) if (got.said.has(c.id)) c.said = got.said.get(c.id);
-      // Taken before this was read: the objection still goes to it.
-      if (got.said) for (const c of other.claims) if (c.proposalId && c.said?.stance === 'disagree') await disputeProposedNote(archiveDir, c.proposalId, { agent, note: c.said.why });
+      const mine = turnOf(t, agent), of = [...(mine.read?.of || []), ...(got.of || [])];
+      mine.read = { status: got.status || 'done', at: new Date().toISOString(), ...(t.two.length > 2 && of.length ? { of } : {}), ...(got.error ? { error: got.error } : {}), ...(got.outboundId ? { outboundId: got.outboundId } : {}) };
+      if (got.said) for (const turn of lastRound(t).answers) for (const c of turn.claims || []) {
+        const word = got.said.get(`${turn.id}/${c.id}`), was = wordsOn(c).some((w) => w.stance === 'disagree');
+        if (!word) continue;
+        putWord(c, word, t.two);
+        // Taken before this was read: the objection still goes to it.
+        if (c.proposalId && !was && word.stance === 'disagree') await disputeProposedNote(archiveDir, c.proposalId, { agent, note: word.why });
+      }
     });
   }));
 }
@@ -418,13 +427,13 @@ const questionOf = (raw) => {
   return text;
 };
 
-/** What asking both would mean. No agent is called. */
+/** What asking them would mean. No agent is called. */
 export async function planTwo(archiveDir, body = {}) {
   let agents = [];
   let blockedReason = null;
   let passages = [];
   try {
-    agents = await bothOf(archiveDir, body.agents);
+    agents = await allOf(archiveDir, body.agents);
     const asked = { prompt: questionOf(body.prompt), anchor: anchorOf(body.anchor) };
     await mayBeSent(archiveDir, asked);
     passages = await gather(archiveDir, asked);
@@ -433,13 +442,13 @@ export async function planTwo(archiveDir, body = {}) {
     if (!err?.statusCode) throw err;
     blockedReason = err.message;
   }
-  return { agents, calls: CALLS, passages: passages.map((p) => ({ ref: p.ref, title: p.title })), blockedReason };
+  return { agents, calls: 2 * (agents.length || 2), passages: passages.map((p) => ({ ref: p.ref, title: p.title })), blockedReason };
 }
 
 const waitingTurn = (n, agent) => ({ id: `turn-${n}`, by: agent, text: '', at: new Date().toISOString(), status: 'streaming', blind: true });
 
 export async function askTwo(archiveDir, body = {}) {
-  const agents = await bothOf(archiveDir, body.agents);
+  const agents = await allOf(archiveDir, body.agents);
   const prompt = questionOf(body.prompt);
   const anchor = anchorOf(body.anchor);
   await mayBeSent(archiveDir, { prompt, anchor });
@@ -453,7 +462,7 @@ export async function askTwo(archiveDir, body = {}) {
       id: await nextThreadId(archiveDir), date: todayIso(), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
-      turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
+      turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, ...agents.map((agent, i) => waitingTurn(i + 2, agent))],
       crux: null, followups: [], residue: { gloss: '', crossrefs: [], memory: [] },
     });
   });
@@ -469,12 +478,12 @@ async function mustBe(archiveDir, id) {
   return thread;
 }
 
-/** With words of yours, they go to both. Without, what is missing of the last round is asked for again. */
+/** With words of yours, they go to all of them. Without, what is missing of the last round is asked for again. */
 export async function goOnTwo(archiveDir, rawId, body = {}) {
   const id = idOf(rawId);
   const thread = await mustBe(archiveDir, id);
   if (activeRuns.has(runKey(archiveDir, id))) throw httpError(409, 'They are still answering. Stop them first.');
-  await bothOf(archiveDir, thread.two);
+  await allOf(archiveDir, thread.two);
   const prompt = body.prompt === undefined ? null : questionOf(body.prompt);
   await mayBeSent(archiveDir, { prompt: prompt || lastRound(thread).question.text, anchor: thread.anchor, place: thread.place });
   const passages = prompt ? await gather(archiveDir, { prompt: `${prompt} ${thread.prompt}`, anchor: thread.anchor }) : null;
@@ -488,7 +497,7 @@ export async function goOnTwo(archiveDir, rawId, body = {}) {
         // What was cut off when the app ended stays cut off: nobody is writing it now.
         for (const turn of t.turns) for (const x of [turn, turn.read]) if (x?.status === 'streaming') x.status = 'stopped';
         const n = t.turns.length;
-        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, waitingTurn(n + 2, t.two[0]), waitingTurn(n + 3, t.two[1]));
+        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, ...t.two.map((agent, i) => waitingTurn(n + 2 + i, agent)));
       } else {
         for (const turn of lastRound(t).answers) if (turn.status !== 'done') { Object.assign(turn, { status: 'streaming', text: '' }); delete turn.error; }
       }
@@ -515,8 +524,8 @@ export async function getTwo(archiveDir, rawId) {
     }
   }
   const { answers } = lastRound(thread);
-  const answersLeft = answers.filter((t) => t.status !== 'done').length;
-  const callsLeft = answersLeft + answers.filter((t) => t.read?.status !== 'done').length;
+  // Each that is not there yet answers, and whoever has not read all the others reads what is missing.
+  const callsLeft = answers.filter((t) => t.status !== 'done').length + answers.filter((t) => hasRead(t, answers).length < answers.length - 1).length;
   return { ...thread, running, callsLeft };
 }
 
@@ -529,7 +538,7 @@ export async function stopTwo(archiveDir, rawId, agent = null) {
   return getTwo(archiveDir, id);
 }
 
-/** Taking a claim, or what the other says of it, keeps it as a proposed note signed by who said it. */
+/** Taking a claim, or what another says of it, keeps it as a proposed note signed by who said it. said: whose word it is, or true where there is one other. */
 export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, said = false } = {}) {
   const id = idOf(rawId);
   if (!['open', 'taken', 'left'].includes(state)) throw httpError(400, 'A claim is open, taken or left.');
@@ -538,14 +547,15 @@ export async function decideTwo(archiveDir, rawId, turnId, claimId, { state, sai
     const thread = await mustBe(archiveDir, id);
     const turn = thread.turns.find((t) => t.id === turnId);
     const claim = turn?.claims?.find((c) => c.id === claimId);
-    const it = said ? claim?.said : claim;
+    const words = wordsOn(claim), it = !said ? claim : said === true ? words[0] : words.find((w) => w.by === normalizeAgentId(said));
     if (!it) throw httpError(404, 'That claim is not here.');
     if (it.state === state) return;
     if (state === 'taken') {
       const evidence = it.evidence.filter((e) => e.textId);
       if (!evidence.length) throw httpError(409, 'No passage stands behind this claim.');
-      // What the other holds against a claim goes with it, and an objection says what it is against.
-      const with_ = claim.said?.stance !== 'disagree' ? {} : said ? { against: { agent: turn.by, note: claim.text } } : { disputed: { agent: claim.said.by, note: claim.said.why } };
+      // What another holds against a claim goes with it, and an objection says what it is against.
+      const no = said ? null : words.find((w) => w.stance === 'disagree');
+      const with_ = said ? (it.stance === 'disagree' ? { against: { agent: turn.by, note: claim.text } } : {}) : no ? { disputed: { agent: no.by, note: no.why } } : {};
       it.proposalId = await keepClaim(archiveDir, said ? it.by : turn.by, { text: said ? it.why : it.text, evidence }, `${id}: ${thread.prompt}`, with_);
     } else await letGoOfClaim(archiveDir, it);
     it.state = state;

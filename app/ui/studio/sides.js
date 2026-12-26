@@ -36,7 +36,7 @@ const oneLine = (t) => t.replace(/\s*\n\s*/g, ' ').replace(/\u00A0/g, ' ');
 export function makeSides(o) {
   const { view } = o, SVG = 'http://www.w3.org/2000/svg';
   const left = h('div', { class: 'margin left' }), col = h('div', { class: 'column', 'aria-hidden': 'true' }), right = h('div', { class: 'margin right' }), tethers = document.createElementNS(SVG, 'svg'); tethers.setAttribute('class', 'tethers'); tethers.setAttribute('aria-hidden', 'true');
-  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body);
+  const layer = h('div', { class: 'note-layer', 'aria-hidden': 'true' }), body = h('div', { class: 'reading-body desk-sides' }, layer, tethers, left, col, right), furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' }); o.page.prepend(furniture); view.scrollDOM.append(body); let openings = null; import('./openings.js').then((m) => { if (dead) return; openings = m.makeOpenings(o); view.scrollDOM.append(openings.layer); openings.place(); }).catch(() => { /* then the names stand by themselves */ });
   const P = { view, page: o.page, furniture, body, col, left, right, tethers, items: { left: [], right: [] }, progress: 0, title: '' };
   let mine = [], said = [], frame = 0, dead = false;
   const at = (it) => ({ nodeType: 1, isConnected: true, closest: () => null, matches: () => false, getClientRects() { const r = view.coordsAtPos(Math.min(it.from, view.state.doc.length), 1); return r ? [new DOMRect(r.left, steady(it, r.top), 1, r.bottom - r.top)] : []; } });
@@ -44,20 +44,22 @@ export function makeSides(o) {
   const steady = (it, top) => { if (it.what !== 'cite') return top; const from = body.getBoundingClientRect().top; if (!(Math.abs(it.high - (top - from)) <= 2)) it.high = top - from; return from + it.high; };
 
   // ---- yours ----
+  // The citations between two places, in brackets or with the name in your sentence: @key, @key [42].
+  const citedIn = (from, to) => (o.printed?.all?.(view.state) || []).filter((c) => c.from >= from && c.to <= to);
   function collect() {
     const st = view.state, out = [], seen = new Set();
     for (const { from, to } of view.visibleRanges) for (const x of lines(st, from, to)) {
       if (x.hidden || x.e || x.kind === 'blank' || !/<!--|\[\^|@/.test(x.line.text)) continue;
+      for (const c of citedIn(x.line.from, x.line.to)) { const key = 'c' + c.from; if (!c.note || seen.has(key)) continue; seen.add(key); const s = section(st, indexAt(st, c.from)); out.push({ kind: 'cite', key, from: c.from, to: c.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(c.from), missing: c.missing }); }
       for (const p of pieces(x.line.text, x.line.from)) {
-        if (p.kind === 'cite') { const c = o.printed?.(p.from), key = 'c' + p.from; if (c?.note && !seen.has(key)) { seen.add(key); const s = section(st, indexAt(st, p.from)); out.push({ kind: 'cite', key, from: p.from, to: p.to, text: c.html, no: footnotes(st, s, o.printed).cites.get(p.from), missing: c.missing }); } }
-        else if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
+        if (p.kind === 'note') { if (!p.text.startsWith('ax-')) out.push({ kind: 'note', key: 'n' + p.from, from: p.from, to: p.to, text: p.text }); }
         else if (p.kind === 'ref') { const s = section(st, indexAt(st, p.from)), key = 'f' + s.n + ':' + p.id, f = footnotes(st, s, o.printed), d = f.defs.get(p.id); if (!seen.has(key)) { seen.add(key); out.push({ kind: 'foot', key, id: p.id, n: s.n, no: f.no.get(p.id), from: p.from, to: p.to, text: d?.text ?? '', def: d, prints: prints(d) }); } }
       }
     }
     return out;
   }
   // What the citations in a footnote print as: it comes later than the words, and another style changes it alone.
-  const prints = (d) => d?.text.includes('@') ? pieces(d.text).map((p) => p.kind === 'cite' && o.printed?.(d.start + p.from)?.html || '').join('\n') : '';
+  const prints = (d) => d?.text.includes('@') ? citedIn(d.start, d.to).map((c) => c.html).join('\n') : '';
   // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
   const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
   // It runs the way of its own words, and an empty one the way of the paragraph it belongs to.
@@ -86,7 +88,7 @@ export function makeSides(o) {
     if (it.what === 'cite') { it.words.innerHTML = it.text; runs(it); it.el.firstChild.textContent = it.no + ' '; it.el.classList.toggle('missing', !!it.missing); return; }
     const now = document.activeElement === it.words; if (now && !force) { if (it.words.textContent !== it.text) it.words.textContent = it.text; return; }
     if (now) { it.words.textContent = it.text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); return; }
-    const out = []; let i = 0; const signs = pieces(it.text); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'cite') { const c = it.def && o.printed?.(it.def.start + p.from); if (!c) continue; const s = h('span'); s.innerHTML = inside(c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
+    const out = []; let i = 0; const signs = [...pieces(it.text).filter((p) => p.kind !== 'cite'), ...(it.def ? citedIn(it.def.start, it.def.to) : []).map((c) => ({ kind: 'cite', from: c.from - it.def.start, to: c.to - it.def.start, c }))].sort((a, b) => a.from - b.from); for (const p of signs) { if (p.from < i || (!p.a && p.kind !== 'cite')) continue; if (p.kind === 'link') { out.push(it.text.slice(i, p.from), it.text.slice(p.from + p.a, p.to - p.b)); i = p.to; continue; } if (p.kind === 'cite') { const s = h('span'); s.innerHTML = inside(p.c, it.text.slice(p.to)); out.push(it.text.slice(i, p.from), s); i = p.to; continue; } out.push(it.text.slice(i, p.from), h(p.kind === 'strong' ? 'strong' : 'em', null, it.text.slice(p.from + p.a, p.to - p.b))); i = p.to; } out.push(it.text.slice(i)); it.words.replaceChildren(...out);
     if (it.what === 'foot') it.el.firstChild.textContent = (it.no ?? '') + ' ';
   }
   function write(it) {
@@ -111,7 +113,7 @@ export function makeSides(o) {
     cancelAnimationFrame(frame); frame = 0; if (dead) return; const st = view.state, narrow = o.narrow(), want = collect(), old = new Map(mine.map((it) => [it.key, it])), next = [];
     for (const x of want) { const it = old.get(x.key); if (it) { old.delete(x.key); const changed = it.text !== x.text || it.no !== x.no || it.prints !== x.prints; Object.assign(it, { from: x.from, to: x.to, text: x.text, no: x.no, def: x.def, prints: x.prints }); if (changed && document.activeElement !== it.words) show(it); next.push(it); } else { const made = make(x); right.append(made.el); next.push(made); } }
     for (const it of old.values()) { if (it.el.contains(document.activeElement) && !it.gone) next.push(it); else it.el.remove(); }
-    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px';
+    mine = next; body.style.height = view.contentDOM.offsetHeight + 'px'; openings?.place();
     for (const it of mine) { const docked = narrow && it.open && it.what !== 'cite'; if (docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : right, it.el); it.el.style.top = ''; it.el.hidden = false; } } const all = [...new Set([...P.items.left, ...said])], open = all.find((it) => talk(it) && it.el.isConnected); if (!narrow || open || !all.some((it) => named(it) === told) || [...o.dock.children].some((e) => !under.has(e) && e !== what())) told = null;
     for (const it of all) { const docked = narrow && (talk(it) || (told && named(it) === told)); if (it.el && (said.includes(it) && !talk(it) || (it.el.isConnected && (talk(it) || named(it)))) && docked !== (it.el.parentNode === o.dock)) { move(docked ? o.dock : left, it.el); it.el.style.top = ''; it.el.hidden = false; } } const foot = [...o.dock.children], fresh = foot.filter((e) => !came.includes(e)), on = document.activeElement, none = on === document.body || foot.some((e) => e.hidden && e.contains(on)), here = foot.find((e) => !e.hidden && e.contains(on)) || (none && foot.find((e) => !e.hidden && came.includes(e) && e.matches('.note, .fnote, .dlg, .thr-asking'))) || null, asked = fresh.includes(here) && here.matches('.note, .fnote, .dlg, .thr-asking') ? null : fresh.findLast((e) => e.matches('.note, .fnote, .dlg, .thr-asking')); came = [...came.filter((e) => foot.includes(e)), ...fresh]; const top = asked || here || what() || came.at(-1); if (open?.el.parentNode === o.dock && open.el !== top && top.matches('.sug')) queueMicrotask(() => { if (!dead && open.el.hidden) o.letGo?.(); }); for (const e of foot) e.hidden = e !== top; o.dock.hidden = !foot.length;   // one thing at a time: what you have just opened, what you are in (also while the keyboard is on its way there), or the newest; a question you left for an edit is closed, and its words are kept. An edit that has only just been drawn is not something you have opened, also with the keyboard on it
     const v = view.viewport; for (const it of said) { const s = sectionOf(st, 'chapter', it.n), show = !!s && it.from >= v.from && it.from <= v.to; if (show && !it.el.isConnected) left.append(it.el); else if (!show && it.el.parentNode === left && !talk(it)) it.el.remove(); it.on = show || talk(it); it.anchor = at(it); }
@@ -208,5 +210,5 @@ export function makeSides(o) {
   // Pressing a mark in the text goes to its words.
   view.contentDOM.addEventListener('mousedown', (e) => { const m = e.target.closest?.('.ed-mark, .ed-ref'); if (!m) return; const pos = view.posAtDOM(m), it = mine.find((x) => x.from === pos) || mine.find((x) => x.id === m.dataset.id && x.what === 'foot'); if (it) { e.preventDefault(); focus(it); } });
   remarks();
-  return { P, place, soon, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
+  return { P, place, soon, under: hang, update, remarks, note, foot, hush, still, get open() { return mine.some((x) => x.open && x.what !== 'cite'); }, dress() { P.furniture.replaceChildren(); layer.replaceChildren(); openings?.place(); const page = Object.assign(Object.create(P), { items: { left: [], right: [] }, notes: () => P.items.right, layer, onProgress: null, onNotes: null }); o.furniture?.(page); P.onProgress = page.onProgress; P.onNotes = page.onNotes; }, destroy() { dead = true; cancelAnimationFrame(frame); grown.disconnect(); openings?.clear(); openings?.layer.remove(); body.remove(); furniture.remove(); o.dock.replaceChildren(); } };
 }

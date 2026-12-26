@@ -37,6 +37,7 @@ function read(line) {
   const dress = new Array(text.length).fill(''), whole = new Map(), gone = new Set();
   for (const p of pieces(text)) {
     if (p.kind === 'note' || p.kind === 'ref' || p.kind === 'cite') whole.set(p.from, p); else if (p.kind === 'esc') gone.add(p.from);
+    else if (p.kind === 'link') continue;   // as written: where it leads is part of what changed
     else { for (let i = 0; i < p.a; i++) gone.add(p.from + i); for (let i = 0; i < p.b; i++) gone.add(p.to - 1 - i); for (let i = p.from + p.a; i < p.to - p.b; i++) dress[i] = [...new Set((dress[i] + ' ' + (p.kind === 'both' ? 'em strong' : p.kind)).trim().split(' '))].sort().join(' '); }
   }
   let run = '', c = ''; const shut = () => { for (const w of run.match(WORD) || []) put(w, c); run = ''; };

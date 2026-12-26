@@ -4,6 +4,7 @@
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
+import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
@@ -46,7 +47,7 @@ function noteName(arg) {
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
   if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
-  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Two agents' }[r.surface] || 'Library';
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Agents together' }[r.surface] || 'Library';
   let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -200,16 +201,17 @@ export function savedScroll(r) {
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
 export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
-/** Where opening a book or a manuscript goes: where you left it, or its start. */
+/** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
   if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
-  return '#reader/' + id;   // the Reader opens a book where you left it
+  return '#reader/' + id + (through(w) ? '?from=start' : '');   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Write';
+  if (through(w)) return 'Read again';
   const text = leftAt(w);
   if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
