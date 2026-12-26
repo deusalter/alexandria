@@ -760,14 +760,20 @@ const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|no
  * that only says what is in it gives way to the one round it, at last to the vault. Two out of one folder say which they are.
  */
 export function manuscriptTitles(folders, vaultName = '') {
-  const leaf = (folder) => folder.split('/').at(-1);
+  const leaf = (folder) => folder.split('/').at(-1), low = (name) => name?.toLowerCase();
   const called = folders.map((folder) => {
     const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
     return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
   });
+  // Of the folders of twins only the names in which they differ, and no more of these than it takes.
+  const apart = folders.map((folder, i) => {
+    const twins = folders.filter((_, j) => low(called[j]) === low(called[i])).map((name) => name.split('/'));
+    return twins.length < 2 ? [] : folder.split('/').filter((name, k) => name && low(name) !== low(called[i]) && twins.some((other) => low(other[k]) !== low(name)));
+  });
   return new Map(folders.map((folder, i) => {
-    const twin = called.some((name, j) => j !== i && name.toLowerCase() === called[i].toLowerCase());
-    return [folder, twin && folder && leaf(folder) !== called[i] ? `${called[i]}, ${leaf(folder)}` : called[i]];
+    const first = (l, n) => low(l.slice(0, n).join('/')), others = apart.filter((_, j) => j !== i && low(called[j]) === low(called[i]));
+    let n = Math.min(1, apart[i].length); while (n < apart[i].length && others.some((l) => first(l, n) === first(apart[i], n))) n++;
+    return [folder, [called[i], ...apart[i].slice(0, n)].join(', ')];
   }));
 }
 

@@ -291,6 +291,9 @@ export function parseSingleQuotationMarker(markerStr) {
   };
 }
 
+// A citation may name a chapter in quotation marks of its own: those are not the ones around the words.
+const unquoted = (text) => text.replace(/\[[^[\]]*@[^[\]]*\]/g, (x) => x.replace(/[“”«»"]/g, ' '));
+
 /**
  * Extract the last balanced quoted span (“...”, «...», or "...") from `segment`,
  * supporting nested inner curly quotes/guillemets, trailing citations, trailing prose, and line wraps.
@@ -449,7 +452,7 @@ export function parseQuotationMarkers(markdown) {
       placement = 'inline';
       const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, lineStart));
       const paraSegment = text.slice(paraStart, start);
-      extractedQuote = extractLastQuotedSpan(paraSegment);
+      extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
     } else {
       // Marker is alone on its own line: must immediately follow a blockquote or quoted paragraph (no blank line!)
       placement = 'after-block';
@@ -482,7 +485,7 @@ export function parseQuotationMarkers(markdown) {
           } else {
             const paraStart = Math.max(prevMarkerEnd, findParagraphStart(text, prevLineStart));
             const paraSegment = text.slice(paraStart, prevLineEnd);
-            extractedQuote = extractLastQuotedSpan(paraSegment);
+            extractedQuote = extractLastQuotedSpan(unquoted(paraSegment));
           }
         }
       }

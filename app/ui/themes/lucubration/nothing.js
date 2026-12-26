@@ -1,6 +1,15 @@
 // Nothing here yet: one candle. By day it is out, and stands in the light of the window; at night it burns.
 import { dice, drift, sheet } from '../../js/nothing.js';
 
+/** The window on the wall: six panes, slanting, with a branch before them. */
+export function daylight(pen, { w, h, u, r, left, high }) {
+  const light = document.createElement('canvas'); light.width = w; light.height = h; const g = light.getContext('2d', { willReadFrequently: true }); g.setTransform(1, .17, -.36, 1, 0, 0);
+  const ox = left + 170 * u, oy = high * u, pw = Math.max(150 * u, (w - left) * .27), ph = 262 * u; g.fillStyle = '#fffdf6'; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) g.fillRect(ox + i * (pw + 20 * u), oy + j * (ph + 22 * u), pw, ph);
+  g.globalCompositeOperation = 'destination-out'; g.lineCap = 'round'; const twig = (x, y, a, len, thick, depth) => { const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (r() - .5) * len * .3, (y + y2) / 2 + (r() - .5) * len * .3, x2, y2); g.stroke(); if (depth) for (let i = 0; i < 3; i++) twig(x + (x2 - x) * (.45 + i * .27), y + (y2 - y) * (.45 + i * .27), a + (i % 2 ? 1 : -1) * (.35 + r() * .5), len * (.5 + r() * .16), thick * .55, depth - 1); else for (let i = 0; i < 4; i++) { const t = .3 + i * .22, b = a + (i % 2 ? 1 : -1) * .8, L = 34 * u * (.7 + r() * .6); g.save(); g.translate(x + (x2 - x) * t + Math.cos(b) * L * .5, y + (y2 - y) * t + Math.sin(b) * L * .5); g.rotate(b); g.beginPath(); g.ellipse(0, 0, L * .55, L * .22, 0, 0, 7); g.fill(); g.restore(); } };
+  twig(w + 330 * u, 120 * u, Math.PI + .22, 430 * u, 11 * u, 3);
+  pen.filter = `blur(${5 * u}px)`; pen.globalAlpha = .82; pen.drawImage(light, 0, 0, w, h); pen.globalAlpha = 1; pen.filter = 'none';
+}
+
 export function nothing(el, { w, h, u, night, seed, words, act }) {
   const r = dice(seed), n = drift(seed % 71), left = words.x + words.w + 60 * u, cx = Math.min(w - 170 * u, left + (w - left) * .56), wide = Math.min(118 * u, (w - left) * .22), top = h * .6;
   const pen = sheet(el, { w, h });
@@ -8,12 +17,7 @@ export function nothing(el, { w, h, u, night, seed, words, act }) {
   const high = Math.min(330 * u, top - 90 * u), wick = 30 * u, fy = top - wick;
   if (night) { glow(cx, fy - high * .42, words.w ? h * .95 : fy - high * .42, [[0, 'rgba(255,190,104,.42)'], [.18, 'rgba(244,150,66,.2)'], [.45, 'rgba(190,96,40,.085)'], [1, 'rgba(120,60,30,0)']]); }
   else {
-    // The window on the wall: six panes, slanting, with a branch before them.
-    const light = document.createElement('canvas'); light.width = w; light.height = h; const g = light.getContext('2d'); g.setTransform(1, .17, -.36, 1, 0, 0);
-    const ox = left + 170 * u, oy = (words.w ? -190 : -10) * u, pw = Math.max(150 * u, (w - left) * .27), ph = 262 * u; g.fillStyle = '#fffdf6'; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) g.fillRect(ox + i * (pw + 20 * u), oy + j * (ph + 22 * u), pw, ph);
-    g.globalCompositeOperation = 'destination-out'; g.lineCap = 'round'; const twig = (x, y, a, len, thick, depth) => { const x2 = x + Math.cos(a) * len, y2 = y + Math.sin(a) * len; g.lineWidth = thick; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo((x + x2) / 2 + (r() - .5) * len * .3, (y + y2) / 2 + (r() - .5) * len * .3, x2, y2); g.stroke(); if (depth) for (let i = 0; i < 3; i++) twig(x + (x2 - x) * (.45 + i * .27), y + (y2 - y) * (.45 + i * .27), a + (i % 2 ? 1 : -1) * (.35 + r() * .5), len * (.5 + r() * .16), thick * .55, depth - 1); else for (let i = 0; i < 4; i++) { const t = .3 + i * .22, b = a + (i % 2 ? 1 : -1) * .8, L = 34 * u * (.7 + r() * .6); g.save(); g.translate(x + (x2 - x) * t + Math.cos(b) * L * .5, y + (y2 - y) * t + Math.sin(b) * L * .5); g.rotate(b); g.beginPath(); g.ellipse(0, 0, L * .55, L * .22, 0, 0, 7); g.fill(); g.restore(); } };
-    twig(w + 330 * u, 120 * u, Math.PI + .22, 430 * u, 11 * u, 3);
-    pen.filter = `blur(${5 * u}px)`; pen.globalAlpha = .82; pen.drawImage(light, 0, 0, w, h); pen.globalAlpha = 1; pen.filter = 'none';
+    daylight(pen, { w, h, u, r, left, high: words.w ? -190 : -10 });
     // Its shadow lies on the wall beside it.
     pen.save(); pen.filter = `blur(${12 * u}px)`; pen.fillStyle = 'rgba(58,42,28,.3)'; pen.beginPath(); pen.moveTo(cx + wide * .2, h + 20); pen.lineTo(cx - wide * 1.5, top + 44 * u); pen.lineTo(cx - wide * .62, top + 34 * u); pen.lineTo(cx + wide * .6, h + 20); pen.fill(); pen.restore();
   }

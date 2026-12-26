@@ -9,12 +9,12 @@ import {
   safeResolve,
   slugify,
   todayIso,
-  wordCount,
 } from '../fs-atomic.mjs';
 import { equationText } from '../import/docx.mjs';
 import { keepPictures } from '../manuscripts/pictures.mjs';
 import { captioned, FOLDER, pictureIn } from '../../ui/studio/picture.js';
 import { picturesFrom, toldOf, wanted } from './draft-pictures.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 
 const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -773,7 +773,7 @@ function finalizeChapters(rawChapters, fallbackTitle) {
       title,
       part,
       text,
-      words: wordCount(captioned(text)),
+      words: wordsIn(text),
     };
     if (ch.summary) {
       entry.summary = String(ch.summary).trim();
@@ -975,6 +975,7 @@ function parseDocxNumbering(zip) {
       const fmt = (numFmtEl ? getAttr(numFmtEl, 'val') : '') || '';
       const ordered = /^(?:decimal|lowerLetter|upperLetter|lowerRoman|upperRoman|ordinal)/i.test(fmt);
       lvls.set(ilvl, ordered ? 'ordered' : 'unordered');
+      if (ordered) lvls.set(`${ilvl}:from`, Number(getAttr(findChild(nodeChildren(lvl), 'start'), 'val') ?? 1));
     }
     abstractMap.set(absId, lvls);
   }
@@ -988,6 +989,13 @@ function parseDocxNumbering(zip) {
     if (!lvls) continue;
     for (const [ilvl, kind] of lvls.entries()) {
       numFormats.set(`${numId}:${ilvl}`, kind);
+    }
+    numFormats.set(`${numId}:of`, absId);
+    for (const own of findChildren(nodeChildren(num), 'lvlOverride')) {
+      const from = getAttr(findChild(nodeChildren(own), 'startOverride'), 'val');
+      if (from == null) continue;
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:from`, Number(from));
+      numFormats.set(`${numId}:${getAttr(own, 'ilvl') ?? '0'}:anew`, true);
     }
   }
   return numFormats;
@@ -1217,7 +1225,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
       const numId = numIdEl ? (getAttr(numIdEl, 'val') ?? '') : '';
       if (numId && numId !== '0') {
         const kind = numbering.get(`${numId}:${ilvl}`) || 'unordered';
-        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId };
+        listInfo = { level: Math.max(0, Number(ilvl) || 0), ordered: kind === 'ordered', numId, of: numbering.get(`${numId}:of`) ?? numId, from: numbering.get(`${numId}:${ilvl}:from`), anew: numbering.has(`${numId}:${ilvl}:anew`) };
       }
     }
 
@@ -1310,6 +1318,7 @@ function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
     tokens,
     plainText,
     pictures,
+    quoted: Boolean(listInfo && style?.isQuote),
     textBoxNodes: sideEffects.textBoxNodes,
   };
 }
@@ -1557,7 +1566,8 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
   }
 
   const chunks = [];
-  let counters = new Map();
+  const counters = new Map();
+  const begun = new Set();
   let i = 0;
   while (i < paras.length) {
     const p = paras[i];
@@ -1566,7 +1576,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
       i++;
       continue;
     }
-    if (!p.listInfo) counters = new Map(); // a picture between two steps of a list does not begin it again
+    if (!p.listInfo) counters.clear(); // a picture between two steps of a list does not begin it again
     if (!p.plainText && !p.tokens.some((t) => t.type === 'footnote')) {
       i++;
       continue;
@@ -1574,19 +1584,36 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = [], warni
 
     if (p.listInfo) {
       const listLines = [];
-      while (i < paras.length && paras[i].listInfo) {
+      const room = []; // the room each number or point takes: what stands inside its item begins after it
+      const before = p.quoted ? '> ' : '';
+      let shown = null;
+      while (i < paras.length && paras[i].listInfo && paras[i].quoted === p.quoted) {
         const item = paras[i];
         const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
         if (lineText) {
-          const indent = '  '.repeat(item.listInfo.level);
-          if (item.listInfo.ordered) {
-            const key = `${item.listInfo.numId}:${item.listInfo.level}`;
-            const num = (counters.get(key) || 0) + 1;
+          const { level, ordered, numId, of = numId, from, anew } = item.listInfo;
+          // Two numberings of one kind are one list, unless the second says that it begins anew: other programs write them so.
+          const fresh = anew && !begun.has(`${numId}:${level}`);
+          begun.add(`${numId}:${level}`);
+          const key = `${of}:${level}`;
+          if (fresh) counters.delete(key);
+          // A list inside an item begins again under the next one, and another list after this one stands apart from it.
+          for (const k of counters.keys()) if (k.startsWith(`${of}:`) && Number(k.slice(of.length + 1)) > level) counters.delete(k);
+          if (shown && level === 0 && shown.ordered && ordered && (fresh || shown.of !== of)) listLines.push(before.trimEnd());
+          if (level === 0) shown = { ordered, of };
+          let mark = '-';
+          if (ordered) {
+            const num = counters.has(key) ? counters.get(key) + 1 : from ?? 1;
             counters.set(key, num);
-            listLines.push(`${indent}${num}. ${lineText}`);
-          } else {
-            listLines.push(`${indent}- ${lineText}`);
+            mark = `${num}.`;
           }
+          room.length = Math.min(room.length, level);
+          const indent = ' '.repeat(room.reduce((sum, w) => sum + (w || 0), 0));
+          while (room.length < level) room.push(0);
+          room[level] = mark.length + 1;
+          // A line ended inside an item goes on under its words.
+          const lines = lineText.split(/\s*\n\s*/).join(`  \n${before}${indent}${' '.repeat(room[level])}`);
+          listLines.push(`${before}${indent}${mark} ${lines}`);
         }
         i++;
       }
@@ -1900,7 +1927,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           title: finalTitle,
           part: 1,
           text,
-          words: wordCount(captioned(text)),
+          words: wordsIn(text),
         },
       ],
       pictures: found.all,
@@ -4224,7 +4251,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     const chTitle = String(ch.title || '').trim() || `Chapter ${n}`;
     const chFile = `${nn}-${slugify(chTitle, 'chapter')}.md`;
     const chText = String(ch.text ?? '');
-    const chWords = wordCount(captioned(chText));
+    const chWords = wordsIn(chText);
     const chPart = Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1;
 
     // Preserve the person's prose verbatim, atomically.
