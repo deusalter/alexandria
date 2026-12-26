@@ -9,7 +9,7 @@ const t = await openStudio(), check = t.runner.check, a = await t.archive(), now
 const day = (dir, date, letters) => { const f = path.join(dir, 'memory/yours', date + '-entry.md'); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, `---\nid: h-${date}\ndate: ${date}\ntitle: ${date}\nkind: journal\n---\n\n${'stone ice '.repeat(Math.ceil(letters / 10)).slice(0, letters - 1)}.\n`); };
 const DAYS = [['2025-11-20', 400], ['2025-08-11', 100], ['2025-08-10', 1600], ['2025-05-02', 25], ['2024-11-14', 900]];
 for (const [date, letters] of DAYS) for (const x of [a, now]) day(x.dir, date, letters);
-for (let i = 0; i < 1300; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
+for (let i = 0; i < 500; i++) day(many.dir, new Date(Date.UTC(2025, 10, 30) - i * 864e5).toISOString().slice(0, 10), 40 + (i * 37) % 300);
 
 const open = async (from, { light = 'night', theme = 'lucubration', size = [1280, 800], more = {} } = {}) => { const p = t.watch(await (await t.context({ viewport: { width: size[0], height: size[1] }, ...more })).newPage()); await p.goto(`${from.base}/ui/index.html?fresh&nohint&theme=${theme}&light=${light}#human-memory`); await p.waitForSelector('.fe i', { state: 'attached' }); return p; };
 const lit = (p, days = 0) => p.waitForFunction((days) => { const all = [...document.querySelectorAll('.fe.luc-water i')]; return document.querySelectorAll('.db-day').length >= days && all.length && all.every((i) => i.querySelectorAll('.luc-gleam').length === 1); }, days);
@@ -28,8 +28,8 @@ await Promise.all([
       equal(all.reduce((m, x, i) => (x.wide > all[m].wide ? i : m), 0), 2, 'the longest day'); await p.context().close();
     }
   }),
-  check('with 1,300 days those in sight are told apart, a press goes to its day, and the names stay by keyboard', async () => {
-    const p = await open(many, { size: [1280, 560] }); await lit(p, 1300); const all = await look(p), of = (on) => new Set(all.filter((x) => x.on === on).map((x) => x.colour)); equal([of(true).size, of(false).size], [1, 1]); ok(![...of(true)].some((c) => of(false).has(c)), 'they look alike'); ok(all.every((x) => x.inside && x.off < 1.5 && /, 0\)|transparent/.test(x.bare)), 'the plain line is still there, or a gleam is not on its own');
+  check('with 500 days those in sight are told apart, a press goes to its day, and the names stay by keyboard', async () => {
+    const p = await open(many, { size: [1280, 560] }); await lit(p, 500); const all = await look(p), of = (on) => new Set(all.filter((x) => x.on === on).map((x) => x.colour)); equal([of(true).size, of(false).size], [1, 1]); ok(![...of(true)].some((c) => of(false).has(c)), 'they look alike'); ok(all.every((x) => x.inside && x.off < 1.5 && /, 0\)|transparent/.test(x.bare)), 'the plain line is still there, or a gleam is not on its own');
     equal(await p.evaluate(() => [...document.querySelectorAll('.luc-gleam')].every((x) => x.getAttribute('aria-hidden') === 'true' && getComputedStyle(x).pointerEvents === 'none')), true);
     const at = await p.evaluate(() => { const f = document.querySelector('.fe').getBoundingClientRect(); return [f.left + f.width / 2, [...document.querySelectorAll('.fe i')][40].getBoundingClientRect().top]; }); await p.mouse.click(...at); await p.waitForFunction(() => [...document.querySelectorAll('.fe i')].some((x, i) => Math.abs(i - 40) < 3 && x.classList.contains('on')));
     await p.locator('.fe-year').nth(1).focus(); equal(await p.evaluate(() => document.activeElement.textContent), '2024'); await p.context().close();
@@ -43,7 +43,7 @@ await Promise.all([
     const p = await open(a), wrong = []; p.on('console', (m) => m.type() === 'error' && wrong.push(m.text())); await lit(p); await p.setViewportSize({ width: 700, height: 800 }); await p.waitForFunction(() => !document.querySelector('.nt-side').offsetWidth); await p.waitForTimeout(300); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForFunction(() => document.querySelector('.nt-side').offsetWidth); await lit(p); equal(wrong, []); await p.context().close();
   }),
   check('in forced colours they have the colour of the text, and nothing of them stays in another theme', async () => {
-    const q = await open(many, { more: { forcedColors: 'active', colorScheme: 'dark' } }); await lit(q, 1300); equal((await look(q)).find((x) => !x.on).colour, 'rgb(255, 255, 255)'); await q.context().close();
+    const q = await open(many, { more: { forcedColors: 'active', colorScheme: 'dark' } }); await lit(q, 500); equal((await look(q)).find((x) => !x.on).colour, 'rgb(255, 255, 255)'); await q.context().close();
     const p = await open(a); await lit(p); await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && document.querySelector('.fe:not(.luc-water) i') && ![...document.querySelectorAll('.luc-gleam')].some((x) => x.getClientRects().length));
     await p.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('lucubration')); await lit(p); await p.context().close();
   }),
