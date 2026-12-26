@@ -156,7 +156,7 @@ export function makeCiting(room) {
   }
   // A paper that came with its source is put among your books when you first read it.
   async function read(r, end) {
-    let work = r.workId; if (!work) { try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead) room.say('It could not be opened. ' + e.message); return; } if (dead) return; }
+    let work = r.workId; if (!work || (r.file && !room.A.works?.some((w) => w.id === work))) { try { work = r.workId = await readSource(room.api, r.id, room.arrived); } catch (e) { if (!dead) room.say('It could not be opened. ' + e.message); return; } if (dead) return; }
     room.openBook(work, end);
   }
   // Under the line, or over it near the foot of the page. It stays on the side it opened on.

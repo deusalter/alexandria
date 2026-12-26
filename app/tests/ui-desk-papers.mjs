@@ -27,6 +27,14 @@ try {
     equal(one.author[0].family, 'Vela Ruiz'); equal(one.issued['date-parts'][0][0], 2019); equal(one.note, 'Read twice.'); equal(one['x-alexandria'].workId, work.id); equal(one['x-alexandria'].attachments.length, 1);
     const again = await bring(); equal(again.imported.length, 0); equal((await sources()).length, 2);
   });
+  await runner.check('two chapters with the file of their volume leave the volume as you corrected and cited it, and so does an entry that says something else of the file', async () => {
+    const volume = paper('Scan 4', 'Nobody', 'The river was measured'), { work: river } = await call('POST', '/api/import', volume, { 'x-filename': 'scan4.pdf' });
+    await call('PATCH', `/api/works/${river.id}`, { title: 'River Essays', author: 'Edna Tor', year: 1950 }); const { source } = await call('POST', `/api/works/${river.id}/source`, {});
+    const bringing = async (...said) => { const z = new AdmZip(); z.addFile('l/l.bib', Buffer.from(said.map(([k, t, a]) => entry(k, t, a, '1/v.pdf')).join(''))); z.addFile('l/files/1/v.pdf', volume); await call('POST', '/api/scholar/import?onDuplicate=complete', z.toBuffer(), { 'Content-Type': 'application/zip' }); };
+    await bringing(['mud', 'Mud', 'Alba, Ana'], ['fish', 'Fish', 'Brown, Bob']); await bringing(['other', 'River Papers', 'Tor, Edna']); await bringing(['later', 'River Essays', 'Tor, Edna']); // the last says 2019
+    const now = await sources(); equal(JSON.stringify(now.find((s) => s.id === source.id)), JSON.stringify(source)); equal(now.filter((s) => s['x-alexandria'].workId === river.id).length, 1);
+    for (const s of now) if (['mud', 'fish', 'other', 'later', source.id].includes(s.id)) await call('DELETE', `/api/scholar/sources/${s.id}`); await call('DELETE', `/api/works/${river.id}`);
+  });
   await runner.check('a list that comes after the book is tied to it, and quoting from the book makes no second source', async () => {
     for (const s of await sources()) await call('DELETE', `/api/scholar/sources/${s.id}`);
     await bring(); const [one] = await titled('On the Keeping'); equal(one['x-alexandria'].workId, work.id);
@@ -48,6 +56,10 @@ try {
       const books = (await call('GET', '/api/corpus.json')).works.filter((w) => w.title === 'Salt and Memory'); equal(books.length, 1); equal(books[0].author, 'Ada Wick'); equal(books[0].year, 2019);
       await page.goto('about:blank');
     }
+  });
+  await runner.check('a paper whose book you took out of the Library is put there again by Read', async () => {
+    const [salty] = await titled('Salt'); await call('DELETE', `/api/works/${salty['x-alexandria'].workId}`);
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#sources/${salty.id}`); await page.click('.src-open button:text-is("Read")'); await page.waitForSelector('.book .blk >> text=The salt was weighed again'); await page.goto('about:blank');
   });
   await runner.check('and from a citation in what you write', async () => {
     const [salty] = await titled('Salt'); await call('DELETE', `/api/works/${salty['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty.id}`, { workId: null });

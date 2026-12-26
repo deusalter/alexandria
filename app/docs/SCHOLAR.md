@@ -77,7 +77,7 @@ When you copy a passage from the Reader, the server returns a quotation with a s
 - `POST /api/scholar/sources/from-work/:workId` — create or return the CSL-JSON source linked to a Library book (`201`/`200 { source, created }`).
 - `GET /api/scholar/sources/:id` — fetch one source (`200 { source }`).
 - `PATCH /api/scholar/sources/:id` — update fields (`200 { source }`).
-- `POST /api/scholar/sources/:id/read` — put the file that came with a source among the books and tie it to the source (`201`/`200 { source, workId }`). A book and a source are also tied by themselves when the source came with that very file, or when title and all authors are the same and the book says no year.
+- `POST /api/scholar/sources/:id/read` — put the file that came with a source among the books and tie it to the source (`201`/`200 { source, workId }`). A book and a source are also tied by themselves when the source, and no other of its list, came with that very file (a chapter only when it has the book's title), or when title and all authors are the same and the book says no year.
 - `DELETE /api/scholar/sources/:id` — move source and its attachments to trash (`200 { ok, id, trashedTo, trashedFilesTo }`).
 - `GET /api/scholar/files/:sourceId/:filename` — serve an imported Zotero attachment safely (`X-Content-Type-Options: nosniff`, sandboxed CSP).
 
