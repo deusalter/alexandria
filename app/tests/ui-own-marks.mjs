@@ -45,7 +45,7 @@ await check('a link that is carried goes along as its words, and leaves nothing 
 await check('no box has the corner of the system, and the tick of the first page is the page\'s', async () => {
   const p = await other('#library'); await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div class="note editing" id="try" style="position:fixed;inset:0 auto auto 0;width:300px;z-index:99"><textarea class="note-input"></textarea></div>'); });
   const box = p.locator('#try textarea'), tall = () => box.evaluate((e) => e.offsetHeight), low = await tall(); equal(await box.evaluate((e) => getComputedStyle(e).resize), 'none'); await box.fill('one\ntwo\nthree\nfour\nfive\nsix\nseven\neight'); ok(await tall() > low + 20, 'it grows with the words');
-  await p.setContent(`<style>${fs.readFileSync(new URL('../desktop/welcome/welcome.css', import.meta.url), 'utf8')}</style><body style="--accent: rgb(200, 0, 0)"><input type="checkbox" class="starter-check">`); const tick = p.locator('input'), look = () => tick.evaluate((e) => { const s = getComputedStyle(e); return [s.appearance, s.backgroundImage]; });
-  equal(await look(), ['none', 'none']); await tick.focus(); await p.keyboard.press('Space'); ok(await tick.isChecked()); ok((await look())[1].includes('rgb(200, 0, 0)')); await p.close();
+  const q = await p.context().newPage(); await q.setContent(`<style>${fs.readFileSync(new URL('../desktop/welcome/welcome.css', import.meta.url), 'utf8')}</style><body style="--accent: rgb(200, 0, 0)"><input type="checkbox" class="starter-check">`); const tick = q.locator('input'), look = () => tick.evaluate((e) => { const s = getComputedStyle(e); return [s.appearance, s.backgroundImage]; });
+  equal(await look(), ['none', 'none']); await tick.focus(); await q.keyboard.press('Space'); ok(await tick.isChecked()); ok((await look())[1].includes('rgb(200, 0, 0)')); await p.close();
 });
 await t.finish();
