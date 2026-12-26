@@ -1,4 +1,4 @@
-// What stands around words of a draft, for agents that are asked about them and have no way to look for themselves.
+// What stands in a draft, for agents that are asked about it and have no way to look for themselves.
 import { loadArchive } from '../archive.mjs';
 import { NOTES, closed } from '../../ui/desk/withheld.js';
 
@@ -9,6 +9,16 @@ const flat = (words) => words.replace(/\[\^[^\]\s]+\]|[*_~`=\\]/g, '').replace(/
 
 /** The paragraphs of a chapter with their numbers as they are, and without your notes to yourself: one may run over several. */
 const open = (paragraphs) => paragraphs.join('\n\n').replace(NOTES, (note) => note.replace(/[^\n]/g, '\0')).split('\n\n').map((p) => closed(p).trim());
+
+/** A whole draft as a book is read ({ work, texts }): its chapters in order, every paragraph under its own number, without
+    your notes to yourself. Null when it is not there. What is private in it is for whoever sends it to leave out. */
+export async function draftAsBook(archiveDir, id) {
+  const { manuscripts } = await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false });
+  const draft = manuscripts.find((m) => m.id === id);
+  if (!draft) return null;
+  const texts = (draft.chapters || []).map((c) => ({ id: c.id, title: c.title || '', blocks: open(c.text || []).map((text, i) => ({ id: `${c.id}:${i + 1}`, text })).filter((b) => b.text) }));
+  return { work: { id, title: draft.title || id, author: '' }, texts };
+}
 
 /** Which paragraphs hold the words, [first, last], or null. They may run over several. */
 function placeOf(paragraphs, quote) {
