@@ -29,6 +29,7 @@ import { placeAmongNotes } from './safe-names.mjs';
 import { onDisk, sameName } from './same-name.mjs';
 import { daysHere } from './days-here.mjs';
 import { wordsIn } from '../../ui/studio/count.js';
+import { dayAtHead } from '../../ui/js/mind/day-names.js';
 import { copyOfChapter, copyOfNote, besideWhichKept, idsOfEntries, isKeptFromObsidian, keptBeside } from '../sync/pages.mjs';
 import { chaptersForRules, getExclusions, loadArchiveExclusionMap, matchExclusion, takenEntryIds } from '../memory/privacy.mjs';
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
@@ -1394,9 +1395,10 @@ export async function importObsidianVault(
             const fmDate = parsed
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
-            const entryDate = nameDate || fmDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
+            const headDate = nameDate || fmDate ? null : dayAtHead(file.stem); // 01.03.2024 Meeting; a date you wrote in it says more
+            const entryDate = nameDate || fmDate || headDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
             // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
-            const dateFromFile = nameDate || fmDate ? null : entryDate;
+            const dateFromFile = nameDate || fmDate || headDate ? null : entryDate;
 
             // Determine title & verbatim body
             const cleanedStem = file.stem.replace(/^\d{4}-\d{2}-\d{2}[\s._-]*/, '').trim();
