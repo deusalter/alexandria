@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // UI test: the Graph place. The line at its foot, the card of a thing and of a link, coming back, the keys,
 // an agent's look and Step back, and an archive with nothing in it.
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, waitForCondition, waitInPage } from './ui-harness.mjs';
 
 const PATIENCE = process.env.CI ? 40000 : 12000; // a machine without a graphics card draws slowly
 const runner = createRunner();
@@ -163,7 +163,7 @@ try {
       await page.locator('.sheet').click();
       await page.keyboard.press('Control+End');
       await page.keyboard.type(words);
-      await page.waitForFunction(async w => (await (await import('/ui/js/archive.js')).api('GET', '/api/notes/file?path=Garden%2FFrost.md')).note.content.includes(w), words, { polling: 200 });
+      await waitInPage(page, async w => (await (await import('/ui/js/archive.js')).api('GET', '/api/notes/file?path=Garden%2FFrost.md')).note.content.includes(w), words);
     };
     await leave('#human-memory');
     await page.evaluate(async () => {

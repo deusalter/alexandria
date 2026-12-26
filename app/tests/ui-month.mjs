@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+import { ALL_THEMES, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, patient, startRealServer, waitInPage } from './ui-harness.mjs';
 
 const runner = createRunner(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-month-')), errors = [];
 let srv = null, browser = null, book = null;
@@ -77,7 +77,7 @@ try {
     () => runner.check('it knows the days on which you wrote, in Your memory or in a manuscript, and not those of an agent', async () => {
       const ms = await post('/api/manuscripts', { title: 'The Lamp' }); assert.ok(ms.manuscript?.id || ms.id);
       await Promise.all(['Europe/London', 'America/Los_Angeles', 'Asia/Tokyo'].map(async (zone) => {
-        const p = await open('2027-03-09', { zone }); await drawn(p); await p.waitForFunction(async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03');
+        const p = await open('2027-03-09', { zone }); await drawn(p); await waitInPage(p, async () => (await import('/ui/js/store.js')).store.get('month.wrote', null)?.month === '2027-03');
         const had = await p.evaluate(async () => (await import('/ui/js/store.js')).store.get('month.wrote').days); assert.ok(had.includes(3) && !had.includes(2), `${zone}: ${had}`); assert.ok(!had.includes(27), 'a day of another month'); await p.context().close();
       }));
     }),
