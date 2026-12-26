@@ -28,7 +28,8 @@ import {
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
-import { chaptersLeftOver, forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { chaptersLeftOver, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { closeDrafts, openDrafts } from '../notes/privacy.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { nameOfCopyBefore } from './page-names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
@@ -448,8 +449,8 @@ export async function restoreArchiveToDay(
         for (const x of undo ? [] : toRestore) {
           const [, msId] = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(x.path) || [];
           if (!msId || !x.existedBefore) continue;
-          const words = new Map(record.files.filter((f) => f?.path?.startsWith(`manuscripts/${msId}/`)).map((f) => [f.sha256, f.path.split('/').pop()]));
-          for (const [file, becomes] of await chaptersLeftOver(base, msId, x.buf, words)) leftOver.set(`manuscripts/${msId}/${file}`, becomes);
+          const files = new Map(record.files.filter((f) => f?.path?.startsWith(`manuscripts/${msId}/`)).map((f) => [f.path.split('/').pop(), f.sha256]));
+          for (const [file, becomes] of await chaptersLeftOver(base, msId, x.buf, files)) leftOver.set(`manuscripts/${msId}/${file}`, becomes);
         }
         for (const entry of newerFiles) {
           const goes = leftOver.has(entry.path);
@@ -648,6 +649,12 @@ export async function restoreArchiveToDay(
           await keepPrivateBack(base, String((await safeReadBuf(safeResolve(base, ...x.path.split('/')))) || ''), String(x.buf));
         }
         await bringingBack(base);
+        const drafts = [...new Set([...toRestore, ...toRemove].map((x) => /^manuscripts\/([^/]+)\//.exec(x.path)?.[1]).filter(Boolean))];
+        for (const msId of drafts) {
+          const goes = new Set([...toRestore, ...toRemove].map((x) => x.path));
+          await keepChaptersOpen(base, msId, (file) => !goes.has(`manuscripts/${msId}/${file}`));
+        }
+        journal.closedMeanwhile = await closeDrafts(base, drafts);
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);
@@ -769,6 +776,7 @@ export async function restoreArchiveToDay(
       //    The day is back, so nothing here may turn it into a failure. While the journal stays, the next
       //    restore or the next start tidies up.
       try {
+        await openDrafts(base, journal.closedMeanwhile);
         await forgetRestoreRules(base, journal.rulesToForget);
         const removed = removePlan.filter((x) => !x.changedMeanwhile);
         await pruneObsidianManifestPaths(base, removed.map((x) => x.path), removed).catch(() => {});
@@ -976,6 +984,7 @@ async function finishInterruptedRestore(base, current, jPath) {
     }
 
     const madePrivate = rulesAdded.filter((rel) => left.has(rel));
+    await openDrafts(base, current.closedMeanwhile);
     await forgetRestoreRules(base, rulesAdded.filter((rel) => !left.has(rel)));
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(jPath).catch(() => {});
@@ -999,6 +1008,7 @@ async function finishInterruptedRestore(base, current, jPath) {
   }
 
   // phase === 'committed' (all files were already written; finish cleanup in the new state).
+  await openDrafts(base, current.closedMeanwhile);
   await forgetRestoreRules(base, Array.isArray(current.rulesToForget) ? current.rulesToForget : []);
   const committedRemoved = (Array.isArray(current.toRemove) ? current.toRemove : [])
     .filter((x) => x && !x.changedMeanwhile && x.path);

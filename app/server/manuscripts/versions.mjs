@@ -9,7 +9,7 @@ import {
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { closeAsThen } from '../notes/privacy.mjs';
-import { FIRST, numberingOf } from './chapter-numbers.mjs';
+import { goesBy, nameOf, nameOfFile, namesOf } from './chapter-names.mjs';
 import { takenAway } from '../written-over.mjs';
 import {
   assertManuscriptId,
@@ -274,6 +274,7 @@ export async function createVersionSnapshot(
     entries.push({
       n,
       nn,
+      ...(nameOf(meta, ch) && goesBy(meta, nameOf(meta, ch), n)),
       title: typeof ch.title === 'string' ? ch.title : '',
       file: typeof ch.file === 'string' && ch.file ? ch.file : chapterFileName(n, ch.title),
       textFile,
@@ -312,6 +313,7 @@ export async function createVersionSnapshot(
     entries.push({
       n: u.n,
       nn: u.nn,
+      own: nameOfFile(u.file, u.rev),
       title: u.title,
       file: u.file,
       textFile,
@@ -338,7 +340,7 @@ export async function createVersionSnapshot(
     auto: Boolean(auto),
     words: totalWords,
     chapters: entries.length,
-    ...(numberingOf(meta) === FIRST ? {} : { numbering: meta.numbering }),
+    ...(meta.ownNames && { ownNames: true }),
     order,
     entries,
   };
@@ -470,9 +472,9 @@ export async function loadVersionFull(archiveDir, msId, versionId) {
   };
 }
 
-/** What was closed to agents in a version is closed before its words come back, under whatever numbers: all of them, or chapter `n`. */
+/** Before the words of a version come back, all of them or those of chapter `n`: `closeAsThen`. */
 export const closeAsIn = (archiveDir, msId, { record, entries }, n = null) =>
-  closeAsThen(archiveDir, msId, numberingOf(record), entries.filter((e) => n == null || Number(e.n) === Number(n)).map((e) => ({ was: formatChapterKey(e.n), now: formatChapterKey(e.n), label: e.title })));
+  closeAsThen(archiveDir, msId, entries.filter((e) => n == null || Number(e.n) === Number(n)).map((e) => ({ names: namesOf(record, e), now: formatChapterKey(e.n), label: e.title })));
 
 /**
  * GET /api/manuscripts/:id/versions/:v

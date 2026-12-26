@@ -29,7 +29,9 @@ import { isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { bringingBack, removedMarkName } from './sync/removed.mjs';
 import { isKeptFromObsidian } from './sync/pages.mjs';
 import { wordsIn } from '../ui/studio/count.js';
+import { goesBy, nameOfFile, newName } from './manuscripts/chapter-names.mjs';
 import { getExclusions, matchExclusion, takenEntryIds } from './memory/privacy.mjs';
+import { openChapters, wordsKept } from './notes/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
@@ -910,11 +912,16 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
 
     const newRevision = contentRevision(body.text);
     const words = wordsIn(body.text);
+    // One that is made here is open to agents, unless its words are of a chapter that is not (`manuscripts/chapter-names.mjs`).
+    const isMade = !existing && !existingFile && !meta.had?.[nn] && chNum > lastNumberIn(meta);
+    const mayBeRead = isMade && !(await wordsKept(archiveDir, msId))?.(body.text);
+    const ownName = existing ? null : existingFile ? nameOfFile(existingFile, currentRevision) : meta.had?.[nn] || (meta.ownNames || (isMade && !mayBeRead) ? newName() : nn);
     const chapterEntry = {
       ...(existing || {}),
       id: chId,
       manuscriptId: msId,
       n: chNum,
+      ...(ownName && goesBy(meta, ownName, chNum)),
       title,
       file: targetFile,
       ...formerFiles(existing || { file: existingFile }, targetFile),
@@ -1135,6 +1142,8 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
         throw partialErr;
       }
     }
+
+    if (mayBeRead) await openChapters(archiveDir, msId, [ownName]);
 
     const paragraphs = splitParagraphs(body.text);
     return {

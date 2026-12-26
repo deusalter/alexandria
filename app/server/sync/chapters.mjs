@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash } from '../fs-atomic.mjs';
 import { MAX_CHAPTER_N, formatChapterId, formatChapterKey, hashBytes, lastNumberIn, listDiskChapterNs, manuscriptDir } from '../manuscripts/paths.mjs';
+import { namesOf, withNames } from '../manuscripts/chapter-names.mjs';
 import { joinShared, lentTwice } from '../manuscripts/shared-numbers.mjs';
 import { listTrashedChapterNs, trashedChapters } from '../manuscripts/trash.mjs';
 
@@ -49,7 +50,8 @@ function bothParts(older, newer) {
 
 /** The list, or null while the words of a chapter have not come yet. */
 export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
-  const [older, newer] = inOrder(a, b), dir = manuscriptDir(base, id), revs = new Map();
+  const named = a.ownNames || b.ownNames;
+  const [older, newer] = inOrder(a, b).map((meta) => (named ? withNames(meta) : meta)), dir = manuscriptDir(base, id), revs = new Map();
   for (const name of await fs.readdir(dir)) if (/\.md$/i.test(name)) revs.set(name.normalize('NFC').toLowerCase(), hashBytes(await fs.readFile(path.join(dir, name))));
   const trash = await trashedChapters(base, id), { parts, numbers } = bothParts(older, newer);
   const revOf = (c) => revs.get(nameOf(c)), here = (c) => revs.has(nameOf(c)), was = (x, c) => (Array.isArray(c.formerFiles) ? c.formerFiles : []).some((name) => nameOf({ file: name }) === nameOf(x));
@@ -73,6 +75,9 @@ export async function bothDrafts(base, id, a, b, { patient = true } = {}) {
     if (alike) {
       const file = here(alike) && (!here(c) || was(c, alike)) ? alike : c, named = was(c, alike) === was(alike, c) ? null : was(c, alike) ? alike : c, one = oneChapter(alike, c, revOf(file), named);
       const entry = { ...one, file: file.file, n: c.n, id: c.id || formatChapterId(id, c.n) };
+      // Each computer may have given it a name of its own: then it has both, and is open when both are.
+      const also = [...new Set([...namesOf(newer, c), ...namesOf(older, alike)])].filter((x) => x !== namesOf(newer, entry)[0]);
+      if (also.length && (entry.own || named)) entry.also = also;
       if (Array.isArray(entry.formerFiles)) entry.formerFiles = [...new Set([...entry.formerFiles, alike.file, c.file])].filter((name) => nameOf({ file: name }) !== nameOf(entry));
       if (!here(entry)) late = true;
       out.push(entry);

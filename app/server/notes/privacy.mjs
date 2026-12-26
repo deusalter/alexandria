@@ -5,7 +5,8 @@ import {
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
-import { FIRST, isOfDraft, numberedNow, numberIn, numberingNow, numberOf, numbersOf, under } from '../manuscripts/chapter-numbers.mjs';
+import { isGuarded, isOfDraft, nameInRule, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
@@ -85,15 +86,15 @@ export function ancestorFolders(relPath, isFolder = false) {
  * Read `<archive>/privacy/exclusions.json` in a format 100% compatible with
  * the agents area (`items` for exclusions, `allow` for explicit overrides).
  */
-export async function readPrivacyDoc(archiveDir, options) {
-  const raw = await readRules(archiveDir, options);
+export async function readPrivacyDoc(archiveDir) {
+  const raw = await readRules(archiveDir);
   const items = Array.isArray(raw?.items)
     ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];
   const allow = Array.isArray(raw?.allow)
     ? raw.allow.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
     : [];
-  return {
+  return withShown({
     ...(raw && typeof raw === 'object' ? raw : {}),
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
@@ -111,7 +112,7 @@ export async function readPrivacyDoc(archiveDir, options) {
       added: typeof x.added === 'string' ? x.added : todayIso(),
       ...filesOfRule(x),
     })),
-  };
+  }, raw || {});
 }
 
 /**
@@ -198,7 +199,7 @@ export function withoutHidden(rules) {
     }
   };
   const allow = rules.allow.filter(counts);
-  return allow.length === rules.allow.length ? rules : { ...rules, allow };
+  return allow.length === rules.allow.length ? rules : withShown({ ...rules, allow }, rules);
 }
 
 const parentOf = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
@@ -384,9 +385,10 @@ export async function setEntityAgentAccess(archiveDir, entries) {
     const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
     const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
-    let changed = false;
+    let changed = false, { open } = doc;
 
     for (const { ref, kind, label, allowAgents } of list) {
+      const { own, msId, names } = isChapterRef(ref) ? await sayingOf(archiveDir, withShown({ ...doc, items: [...itemsMap.values()], open }, doc), ref, !allowAgents) : {};
       const refLower = ref.toLowerCase();
       const prevItem = itemsMap.get(refLower);
       const prevAllow = allowMap.get(refLower);
@@ -405,7 +407,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
           allowMap.delete(refLower);
           changed = true;
         }
-        const nextLabel = label || ref, had = prevItem || prevAllow;
+        const nextLabel = label || ref;
         if (!prevItem || prevItem.ref !== ref || prevItem.kind !== kind || prevItem.label !== nextLabel) {
           itemsMap.set(refLower, {
             ref,
@@ -413,11 +415,12 @@ export async function setEntityAgentAccess(archiveDir, entries) {
             label: nextLabel,
             added: prevItem?.added || today,
             ...(prevItem?.files ? { files: prevItem.files } : {}),
-            ...(had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...doc.items, ...doc.allow])),
+            ...own,
           });
           changed = true;
         }
       }
+      ({ open } = openWith([...itemsMap.values()], open, msId, names));
     }
 
     if (!changed) return doc;
@@ -431,6 +434,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
       updated: new Date().toISOString(),
       items,
       ...(allow.length ? { allow } : {}),
+      open,
     };
     if (!allow.length) delete next.allow;
 
@@ -441,73 +445,91 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   });
 }
 
-async function writeRules(archiveDir, doc, items, allow) {
+async function writeRules(archiveDir, { open: _, ...doc }, items, allow, open) {
   const byRef = (a, b) => a.ref.localeCompare(b.ref);
-  const next = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef) };
-  if (JSON.stringify([next.items, next.allow]) === JSON.stringify([doc.items, doc.allow])) return;
+  const next = { ...doc, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), allow: [...allow].sort(byRef), ...open };
+  if (JSON.stringify([next.items, next.allow, next.open]) === JSON.stringify([doc.items, doc.allow, _])) return;
   if (!allow.length) delete next.allow;
   await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
   rulesChanged.emit('change', archiveDir);
 }
 
 /**
- * After a move the chapters of a manuscript may have other numbers, and a rule about one goes along with it. `from` and
- * `to` are the numberings before and after (`manuscripts/chapter-numbers.mjs`), `chapters` those there are now:
- * `[{ ref, was, isNew, label, closed, shared }]`. `was` is the ref it had, `isNew` one that never had any, `notBefore` one that was not there under `from`, `closed` one that
- * agents may not read, and what was allowed of one that had `shared` its number has to be said again. `lift` is a rule
- * that closed all of it only while this was done, and `allowed` the one it stood in the place of. The rule of a chapter that is gone is no other one's.
+ * After a move from Obsidian: `chapters` are those of the draft, `[{ ref, own, label, closed, again }]`, `own` being the name of
+ * each. One that is `closed` gets a rule, and once there is any, the others are known to be open, and nothing else is. What was allowed
+ * of one that had shared its number has to be said `again`.
  */
-export async function chaptersNumbered(archiveDir, msId, { from = FIRST, to = from, chapters = [], lift = null, allowed = null }) {
+export async function chaptersCame(archiveDir, msId, chapters) {
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir, { asWritten: true });
-    const isOwn = isOfDraft(msId), own = [...doc.items, ...doc.allow].filter(isOwn);
-    const had = new Map(chapters.filter((c) => c.was).map((c) => [numberOf(c.was), c])), taken = new Set(chapters.map((c) => numberOf(c.ref)));
-    const along = (x) => {
-      const nn = isOwn(x) && from !== to ? numberIn(x, from) : undefined;
-      if (nn === undefined) return x;
-      const now = had.has(nn) ? numberOf(had.get(nn).ref) : nn && !taken.has(nn) ? nn : null; // gone: it keeps its number while nobody else has it
-      return under({ ...x, numbered: { ...numbersOf(x), [to]: now } }, to);
-    };
-    const is = (c) => (x) => isOwn(x) && under(x, to).ref === c.ref;
-    const items = doc.items.filter((x) => x.ref !== lift).map(along);
-    const notThen = Object.fromEntries([from, ...own.flatMap((x) => Object.keys(numbersOf(x)))].map((at) => [at, null]));
-    for (const c of chapters) {
-      if (!c.closed || items.some(is(c))) continue;
-      const numbered = { ...(c.isNew ? notThen : c.notBefore ? { [from]: null } : {}), ...(c.was ? { [from]: numberOf(c.was) } : {}), [to]: numberOf(c.ref) };
-      items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), ...(Object.keys(numbered).some((at) => at !== FIRST) ? { numbered } : {}) });
-    }
-    const shut = chapters.filter((c) => c.closed || (c.shared && from !== to));
-    const again = allowed && doc.items.some((x) => x.ref === lift) ? [allowed] : []; // not when you said something of it meanwhile
-    await writeRules(archiveDir, doc, items, [...doc.allow.map(along).filter((x) => !shut.some((c) => is(c)(x))), ...again]);
+    const doc = await readPrivacyDoc(archiveDir), its = isOfDraft(msId), about = (c) => (x) => its(x) && nameInRule(x) === c.own;
+    const shut = chapters.filter((c) => c.closed), items = [...doc.items];
+    for (const c of shut) if (!items.some(about(c))) items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), own: c.own });
+    const names = [...(doc.open?.[msId] || []), ...chapters.map((c) => c.own)].filter((x) => !shut.some((c) => c.own === x));
+    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !chapters.some((c) => (c.closed || c.again) && about(c)(x))), openWith(items, doc.open, msId, names));
   });
 }
 
-/** Chapters that keep their number when the draft goes back to the numbering `then`, which did not have them, stay closed there. `numbers` are those they have now. */
-export async function closedThenToo(archiveDir, msId, now, then, numbers) {
+/** Chapters that nobody keeps from agents, made or known here: open also in a draft with a closed one. */
+export async function openChapters(archiveDir, msId, names) {
+  if (!names.length) return;
+  if (!isGuarded(await readPrivacyDoc(archiveDir), msId)) return; // nothing to say, and nobody waits for it
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir), isOwn = isOfDraft(msId);
-    const items = doc.items.map((x) => (isOwn(x) && numbers.includes(numberIn(x, now)) ? { ...x, numbered: { ...numbersOf(x), [then]: numberIn(x, now) } } : x));
-    await writeRules(archiveDir, doc, items, doc.allow);
+    const doc = await readPrivacyDoc(archiveDir), draft = doc.shown?.get(msId.toLowerCase());
+    if (!draft || names.every((x) => draft.known([x]))) return;
+    const open = doc.open?.[msId] || draft.rows.filter((r) => draft.open.has(r.ref)).flatMap((r) => r.names);
+    await writeRules(archiveDir, doc, doc.items, doc.allow, openWith(doc.items, doc.open, msId, [...open, ...names]));
   });
 }
 
 /**
- * Before words of an earlier day or version come back: `words` is `[{ was, now, label }]`, the number they had under that
- * `numbering` and the one they get. Where they were a closed chapter's, or nobody can say whose, the chapter that gets
- * them is closed too. `numbering` is null when it is not known. Resolves to the refs it closed.
+ * Whether a text has a line that stands in a chapter agents may not read, as when one is divided in two: null when the draft has
+ * no such chapter.
  */
-export async function closeAsThen(archiveDir, msId, numbering, words) {
+export async function wordsKept(archiveDir, msId) {
+  const draft = (await readPrivacyDoc(archiveDir)).shown?.get(msId.toLowerCase());
+  if (!draft) return null;
+  const linesOf = (text) => text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 12 && !/^#{1,6}\s/.test(l)), kept = new Set();
+  for (const r of draft.rows) {
+    if (r.file && !draft.open.has(r.ref)) for (const l of linesOf(await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8').catch(() => ''))) kept.add(l);
+  }
+  return (text) => linesOf(text || '').some((l) => kept.has(l));
+}
+
+/**
+ * Before words from an earlier day, a version or the trash come into chapters: `words` is `[{ names, now, label }]`, the names of the chapter
+ * they were of, null when nobody can say, and the number of the one that gets them. It is closed when they were of another one that is
+ * not known to be open.
+ */
+export async function closeAsThen(archiveDir, msId, words) {
+  if (!isGuarded(await readPrivacyDoc(archiveDir), msId)) return; // nothing to say, and nobody waits for it
   return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir), its = doc.items.filter(isOfDraft(msId)), now = await numberingNow(archiveDir, msId);
-    if (!now || !its.length || (numbering ? numbering === now.numbering : !its.some((x) => x.numbered))) return [];
-    const notThen = Object.fromEntries(its.flatMap((x) => Object.keys(numbersOf(x))).map((at) => [at, null]));
-    const shut = words
-      .filter(({ was }) => its.some((x) => [was, undefined].includes(numberIn(x, numbering))))
-      .map((w) => ({ ref: `${msId}/${w.now}`, kind: 'chapter', label: w.label || `${msId}/${w.now}`, added: todayIso(), numbered: now.numbering ? { ...notThen, [now.numbering]: w.now } : {} }))
-      .filter((x) => !doc.items.some((y) => y.ref === x.ref));
-    const refs = shut.map((x) => x.ref);
-    await writeRules(archiveDir, doc, [...doc.items, ...shut], doc.allow.filter((x) => !refs.includes(x.ref)));
-    return refs;
+    const doc = await readPrivacyDoc(archiveDir), draft = doc.shown?.get(msId.toLowerCase());
+    if (!draft) return;
+    const items = [...doc.items];
+    for (const { names, now, label } of words) {
+      const ref = `${msId}/${now}`, its = draft.rows.filter((r) => r.ref === ref).flatMap((r) => r.names);
+      if (!its.length || names?.some((x) => its.includes(x)) || draft.known(names) || items.some((x) => x.ref === ref)) continue;
+      items.push({ ref, kind: 'chapter', label: label || ref, added: todayIso(), own: its[0] });
+    }
+    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !items.some((y) => y.ref === x.ref)), openWith(items, doc.open));
+  });
+}
+
+/** Closes whole drafts while their chapters change places. Resolves to those that were not closed, for `openDrafts` afterwards. */
+export async function closeDrafts(archiveDir, ids, { label = null, always = false } = {}) {
+  const { items } = await readPrivacyDoc(archiveDir);
+  if (!always && !ids.some((id) => items.some(isOfDraft(id)))) return [];
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir), now = ids.filter((id) => (always || doc.items.some(isOfDraft(id))) && !doc.items.some((x) => x.ref === id));
+    if (now.length) await writeRules(archiveDir, doc, [...doc.items, ...now.map((ref) => ({ ref, kind: 'manuscript', label: label || ref, added: todayIso() }))], doc.allow, openWith(doc.items, doc.open));
+    return now;
+  });
+}
+export async function openDrafts(archiveDir, ids) {
+  if (!ids?.length) return;
+  return withRules(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    await writeRules(archiveDir, doc, doc.items.filter((x) => !ids.includes(x.ref)), doc.allow, openWith(doc.items, doc.open));
   });
 }
 

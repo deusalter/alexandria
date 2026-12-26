@@ -159,7 +159,7 @@ try {
     }
   });
 
-  await check('a chapter closed here since is not known on that day: then all of it is closed, until you say more', async () => {
+  await check('a chapter closed here since is closed on that day too, under the number it had', async () => {
     const a = await begin('unknown', ['Novel/02 Public.md', 'Novel/03 Yours.md']), day = await a.day();
     await a.add('Novel/01 New.md');
     await a.move();
@@ -167,7 +167,7 @@ try {
     const now = await a.may();
     assert.deepEqual(now, { New: 'open', Public: 'open', Yours: 'closed' });
     const { checkpointId } = await a.back(day.id);
-    assert.deepEqual(await a.may(), { Public: 'closed', Yours: 'closed' });
+    assert.deepEqual(await a.may(), { Public: 'open', Yours: 'closed' });
     await a.back(checkpointId);
     assert.deepEqual(await a.may(), now);
   });
@@ -203,34 +203,30 @@ try {
     // As it is when the power goes before the list is written: the old list, and the plan beside it.
     await fsp.writeFile(a.file, JSON.stringify(before));
     const renames = numbered.map((c) => ({ oldFile: before.chapters.find((x) => x.title === c.title).file, tmpFile: 'x.tmp', newFile: c.file, newId: c.id, newN: c.n }));
-    assert.deepEqual(await a.may(), THEN, 'the old list');
-    await fsp.writeFile(path.join(path.dirname(a.file), '.reorg-plan.json'), JSON.stringify({ reorgId: 'reorg-x', msId: ID, phase: 'done', numbering: after.numbering, renames }));
+    // Their files are not under their names, and another one lies there under the number of each.
+    assert.deepEqual(await a.may(), { Public: 'closed', Old: 'closed' }, 'the old list');
+    await fsp.writeFile(path.join(path.dirname(a.file), '.reorg-plan.json'), JSON.stringify({ reorgId: 'reorg-x', msId: ID, phase: 'done', renames }));
     await getDraft(a.own, ID);
     assert.deepEqual((await a.meta()).chapters.filter((c) => c.title === 'Old').map((c) => c.id), [`${ID}/03`]);
     assert.equal((await a.may()).Old, 'closed');
   });
 
-  await check('a chapter that you close while the list of its manuscript cannot be read', async () => {
+  await check('a chapter that you close while the list of its manuscript cannot be read: nobody knows which, until you say it', async () => {
     const a = await begin('unread', ['Novel/02 Public.md', 'Novel/03 Yours.md']);
-    const close = async (nn, half) => {
-      const list = await fsp.readFile(a.file, 'utf8');
-      await fsp.writeFile(a.file, half);
-      await setExclusion(a.own, `${ID}/${nn}`, true, { label: 'Yours' });
-      await fsp.writeFile(a.file, list);
-      return a.may();
-    };
-    assert.deepEqual(await close('02', '{ "id": '), { Public: 'open', Yours: 'closed' }, 'with the numbers it began with');
-    await setExclusion(a.own, `${ID}/02`, false);
-    await a.add('Novel/01 New.md');
-    await a.move();
-    assert.deepEqual(await close('03', `{ "id": "${ID}", "numbering": "`), { New: 'closed', Public: 'closed', Yours: 'closed' }, 'numbered anew');
+    const list = await fsp.readFile(a.file, 'utf8');
+    await fsp.writeFile(a.file, '{ "id": ');
+    await setExclusion(a.own, `${ID}/02`, true, { label: 'Yours' });
+    await fsp.writeFile(a.file, list);
+    assert.deepEqual(await a.may(), { Public: 'closed', Yours: 'closed' });
+    await setExclusion(a.own, `${ID}/01`, false);
+    assert.deepEqual(await a.may(), { Public: 'open', Yours: 'closed' });
   });
 
-  await check('two computers that say something else of one number: all of it is closed', async () => {
-    const rule = (more) => ({ items: [{ ref: `${ID}/03`, kind: 'chapter', label: '', added: '2026-12-24', ...more }], allow: [] });
-    const one = rule({ numbered: { first: '02', k: '03' } });
-    for (const [a, b] of [[one, rule()], [rule(), one]]) assert.deepEqual(joinRules(a, b).items[0].numbered, {});
-    assert.deepEqual(joinRules(one, one).items, one.items);
+  await check('two computers that closed two chapters under one number, or one chapter under two', async () => {
+    const rule = (nn, own, open) => ({ items: [{ ref: `${ID}/${nn}`, kind: 'chapter', label: '', added: '2026-12-24', own }], allow: [], open: { [ID]: open } });
+    const both = (a, b) => { const x = joinRules(a, b); assert.deepEqual(joinRules(b, a), x); return [x.items.map((r) => r.own).sort(), x.open[ID]]; };
+    assert.deepEqual(both(rule('03', 'c-1', ['c-2', 'c-3']), rule('03', 'c-2', ['c-1', 'c-4'])), [['c-1', 'c-2'], ['c-3', 'c-4']]);
+    assert.deepEqual(both(rule('03', 'c-1', ['c-2']), rule('02', 'c-1', ['c-2'])), [['c-1'], ['c-2']]);
   });
 } finally {
   for (const dir of archives) {

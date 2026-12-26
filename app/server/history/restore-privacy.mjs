@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { isOfDraft, numberIn, numberingOf } from '../manuscripts/chapter-numbers.mjs';
+import { chaptersOf, namesOf, namesOfOpenFiles } from '../manuscripts/chapter-names.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
-import { closedThenToo, evaluateAgentAccess, noteRef, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { evaluateAgentAccess, noteRef, openChapters, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
 import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject, sha256Buf } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
@@ -158,38 +158,36 @@ export async function notesToKeepPrivate(base, record, comingBack) {
 
 /**
  * A draft goes back to a day on which its chapters had other numbers, and so other files. Those of now would stay beside
- * them and be shown as chapters of your own. This names the ones that go, for the checkpoint has them: a chapter whose words
- * that day has too, and one you keep from agents that comes back under its own number of then, or that nobody would be shown because
- * its number is another's. One you keep from agents that is shown stays closed. `thatDay` is the `manuscript.json`
- * that comes back, `words` what that day has of the draft: of each hash the file. Resolves to a map of the file to the
- * chapter that it is on that day, `{ path, id, n, numbering }`, or null.
+ * them and be shown as chapters of your own. This names the ones that go, for the checkpoint has them: a chapter that is on
+ * that day under another file name, and a file with the very words of one. `thatDay` is the `manuscript.json` that comes back,
+ * `files` what that day has of the draft: of each file the hash. Resolves to a map of the file to the chapter that it is on that
+ * day, `{ path, id, n, own }`.
  */
-export async function chaptersLeftOver(base, msId, thatDay, words) {
+export async function chaptersLeftOver(base, msId, thatDay, files) {
+  const dir = safeResolve(base, 'manuscripts', msId), go = new Map();
   let now, then;
   try {
-    [now, then] = [await fs.readFile(safeResolve(base, 'manuscripts', msId, 'manuscript.json')), thatDay].map((x) => JSON.parse(x.toString('utf8')));
+    [now, then] = [await fs.readFile(safeResolve(dir, 'manuscript.json')), thatDay].map((x) => JSON.parse(x.toString('utf8')));
   } catch {
-    return new Map(); // nobody can say what its chapters are
+    return go; // nobody can say what its chapters are
   }
-  const [here, there] = [now, then].map(numberingOf);
-  if (here === there) return new Map();
-  const chapters = (meta) => (Array.isArray(meta?.chapters) ? meta.chapters : []).filter((c) => typeof c?.file === 'string' && Number.isInteger(Number(c.n)));
-  const byNumber = new Map(chapters(then).map((c) => [formatChapterKey(Number(c.n)), c]));
-  const byFile = new Map(chapters(then).map((c) => [c.file.toLowerCase(), c]));
-  const as = (c) => (c ? { path: `manuscripts/${msId}/${c.file}`, id: c.id || `${msId}/${formatChapterKey(Number(c.n))}`, n: Number(c.n), numbering: there } : null);
-  const rules = (await readPrivacyDoc(base)).items.filter(isOfDraft(msId));
-  const go = new Map(), stay = [];
-  for (const c of chapters(now)) {
-    const nn = formatChapterKey(Number(c.n)), its = rules.find((x) => numberIn(x, here) === nn), was = its && numberIn(its, there);
-    if (its && was === null && !byNumber.has(nn)) stay.push(nn);
-    else if (its && was !== undefined) go.set(c.file, as(byNumber.get(was)));
-    else if (!its) {
-      const same = words.get(await fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).then(sha256Buf, () => null));
-      if (same) go.set(c.file, as(byFile.get(same.toLowerCase())));
-    }
+  if (!now?.ownNames && !then?.ownNames) return go;
+  const low = (name) => String(name).normalize('NFC').toLowerCase(), empty = sha256Buf(Buffer.alloc(0));
+  const there = new Set([...files.keys()].map(low)), back = chaptersOf(then).filter((c) => typeof c.file === 'string');
+  const byWords = new Map([...files].filter(([, sha]) => sha !== empty).map(([file, sha]) => [sha, back.find((c) => low(c.file) === low(file))]));
+  const listed = new Map(chaptersOf(now).filter((c) => typeof c.file === 'string').map((c) => [low(c.file), c]));
+  for (const file of await fs.readdir(dir).catch(() => [])) {
+    if (!/\.md$/i.test(file) || there.has(low(file))) continue;
+    const c = listed.get(low(file)), names = c ? namesOf(now, c) : [];
+    const its = back.find((x) => namesOf(then, x).some((name) => names.includes(name))) || byWords.get(await fs.readFile(safeResolve(dir, file)).then(sha256Buf, () => null));
+    if (its) go.set(file, { path: `manuscripts/${msId}/${its.file}`, id: its.id || `${msId}/${formatChapterKey(Number(its.n))}`, n: Number(its.n), own: namesOf(then, its)[0] });
   }
-  if (stay.length) await closedThenToo(base, msId, here, there, stay);
   return go;
+}
+
+/** Before a draft goes back to a day: a chapter that agents may read now, and whose file `stays`, can still be read when no list names it any more. */
+export async function keepChaptersOpen(base, msId, stays) {
+  await openChapters(base, msId, await namesOfOpenFiles(base, msId, await readPrivacyDoc(base), stays));
 }
 
 export async function keepNotesPrivate(base, paths) {

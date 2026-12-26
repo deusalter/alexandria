@@ -4,7 +4,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-atomic.mjs';
-import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mjs';
+import { isOfDraft, nameInRule, openWith, underNumbersNow } from '../manuscripts/chapter-names.mjs';
+import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
@@ -16,6 +17,8 @@ const NAME = path.posix.basename(RULES_REL);
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:');
 const keyOf = (ref) => (isFiled(ref) ? ref.toLowerCase() : ref);
+/** What a rule is about. A chapter is the same one under any number. */
+const about = (x) => (isChapterRef(x.ref) ? x.ref.replace(/^([^/]+)\/[^:#]*/, (_, id) => `${id}/${nameInRule(x)}`) : keyOf(x.ref));
 const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
 const textOf = (x) => JSON.stringify(x);
@@ -26,14 +29,14 @@ function oneOf(a, b, files) {
   const [first, second] = [a, b].sort((x, y) => (textOf(x) < textOf(y) ? -1 : 1));
   const { files: _, ...rest } = { ...second, ...first };
   const added = [a.added, b.added].filter((d) => typeof d === 'string' && d).sort()[0];
-  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}), ...(a.numbered || b.numbered ? { numbered: numbersOfTwo(a, b) } : {}) };
+  return { ...rest, label: first.label || second.label || '', ...(added ? { added } : {}), ...(files?.length ? { files } : {}) };
 }
 
 /** Whether two rules with one id are about one thing. An entry's id can pass to another file, so for these their files say it. */
 function isOne(a, b) {
   const [mine, theirs] = [filesOf(a), filesOf(b)];
   return (mine && theirs ? mine.some((f) => theirs.includes(f)) : !mine && !theirs) && ['was', 'id'].every((key) => !a[key] || !b[key] || a[key] === b[key])
-    && ['shared', 'numbered'].every((key) => textOf(a[key] || null) === textOf(b[key] || null));
+    && textOf(a.shared || null) === textOf(b.shared || null);
 }
 
 /** A rule about an entry whose id another one has on the other computer: it waits for its file (`learnFiles`). */
@@ -53,12 +56,12 @@ export function joinRules(one, other) {
   const docs = [one, other].map((doc) => ({ ...doc, items: listOf(doc?.items), allow: listOf(doc?.allow) }));
   const items = new Map();
   const add = (x) => {
-    const was = items.get(keyOf(x.ref));
-    items.set(keyOf(x.ref), was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
+    const was = items.get(about(x));
+    items.set(about(x), was ? oneOf(was, x, [...new Set([...(filesOf(was) || []), ...(filesOf(x) || [])])].sort()) : x);
   };
   const moving = [];
   for (const x of docs.flatMap((doc) => doc.items).sort((a, b) => Boolean(filesOf(a)) - Boolean(filesOf(b)) || (textOf(a) < textOf(b) ? -1 : 1))) {
-    const was = items.get(keyOf(x.ref));
+    const was = items.get(about(x));
     if (was && !isOne(was, x) && (filesOf(x) || x.id)) {
       moving.push(x);
       // The one that names no file is about an entry that has the id written in it, and says so from now on.
@@ -71,9 +74,9 @@ export function joinRules(one, other) {
   docs.forEach((doc, i) => {
     const there = docs[1 - i];
     const access = agentAccess(there);
-    const opened = new Map(there.allow.map((x) => [keyOf(x.ref), x]));
+    const opened = new Map(there.allow.map((x) => [about(x), x]));
     for (const x of doc.allow) {
-      const its = opened.get(keyOf(x.ref));
+      const its = opened.get(about(x));
       if (isFiled(x.ref)) {
         const isFolder = x.ref.startsWith('note-folder:');
         try {
@@ -83,7 +86,7 @@ export function joinRules(one, other) {
         }
         allow.set(keyOf(x.ref), its ? oneOf(x, its) : x);
       } else if (its) {
-        if (isOne(x, its)) allow.set(x.ref, oneOf(x, its, filesOf(x)?.filter((f) => its.files.includes(f)).sort()));
+        if (isOne(x, its)) allow.set(about(x), oneOf(x, its, filesOf(x)?.filter((f) => its.files.includes(f)).sort()));
       }
     }
   });
@@ -92,11 +95,18 @@ export function joinRules(one, other) {
   const byRef = (a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0);
   for (const key of items.keys()) allow.delete(key); // private and open at once is private
   const joined = withoutHidden({ items: [...items.values()], allow: [...allow.values()] });
+  // A chapter that one of them knows to be open is open, unless the other one closed it.
+  let known = {};
+  for (const msId of new Set(docs.flatMap((doc) => Object.keys(isObject(doc.open) ? doc.open : {})))) {
+    const shut = joined.items.filter(isOfDraft(msId)).map(nameInRule), names = docs.flatMap((doc) => (Array.isArray(doc.open?.[msId]) ? doc.open[msId] : []));
+    known = openWith(joined.items, known.open, msId, names.filter((x) => !shut.includes(x)));
+  }
   return {
     version: 1,
     updated: docs.map((doc) => doc.updated).filter((d) => typeof d === 'string').sort().at(-1) || null,
     items: joined.items.sort(byRef),
     allow: joined.allow.sort(byRef),
+    ...known,
     allowedUnisolatedAgents: [...new Set(agents[0])].filter((id) => agents[1].includes(id)).sort(),
   };
 }
@@ -153,11 +163,10 @@ async function readAll(archiveDir) {
 
 /**
  * The rules, joined with those of every other computer that lie beside them. Null when there are none. Those for chapters
- * have the numbers that the chapters have now; `asWritten` leaves them as they are.
+ * have the numbers that the chapters have now.
  */
-export async function readRules(archiveDir, { asWritten = false } = {}) {
-  const { rules } = await readAll(archiveDir);
-  return asWritten ? rules : underNumbersNow(archiveDir, rules);
+export async function readRules(archiveDir) {
+  return underNumbersNow(archiveDir, (await readAll(archiveDir)).rules);
 }
 
 /** Writes one file of all there are, and puts the others away. True when there was something to do. Call it in the lock. */
