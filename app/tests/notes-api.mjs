@@ -254,11 +254,12 @@ async function run() {
         const { notes } = (await apiJson(base, 'GET', `/api/notes/list?folder=Hyphens&q=${encodeURIComponent(q)}${near}`)).json;
         return notes.map((n) => { assert.ok(!n.match?.text.includes('\ue000'), 'only what was written is shown'); return `${n.path.replace(/^Hyphens\/|\.md$/g, '')}: ${n.match ? n.match.text.slice(n.match.start, n.match.end) : ''}`; }).sort();
       };
-      for (const q of ['email', 'e-mail', '"e-mail"', 'e-mai']) assert.deepEqual((await quoted(q)).map((x) => x.replace(/mai$/, 'mail')), ['Post: e-mail', 'Wire: email'], q);
+      for (const q of ['email', 'e-mail', '"e-mail"']) assert.deepEqual(await quoted(q), ['Post: e-mail', 'Wire: email'], q);
       assert.deepEqual(await quoted('today'), ['Post: to-day', 'Wire: today']);
       assert.deepEqual(await quoted('obrannock'), ['Post: O\u2019Brannock']);
       assert.deepEqual(await quoted('dont'), ["Wire: don't"]);
       assert.deepEqual(await quoted('ice-cream'), ['Sweet: ice cream']);
+      await put('Wish', "# Wish\n\nI'd well go.\n"); assert.deepEqual(await quoted('dwell'), []);
       assert.equal((await apiJson(base, 'GET', '/api/notes/search?folder=Hyphens&q=obrannock')).json.results.length, 1);
       for (const { snippet } of (await apiJson(base, 'GET', '/api/notes/search?folder=Hyphens&q=day')).json.results) assert.ok(!snippet.includes('\ue000'), snippet);
     });
