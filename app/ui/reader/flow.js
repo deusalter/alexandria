@@ -243,7 +243,7 @@ export function makeFlow(scroller, o) {
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x || x.skipped) return;
     const el = setBlock(x.b, { soften: softenOf(P, x.b, x.way), way: x.way, lang: P.chapter.lang, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, keys: o.keys, n: x.n, leaves: x.leaves });
-    const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
+    const is = ['first', 'drop', 'own-letter', 'on-colour'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     const had = x.el === document.activeElement; x.el.replaceWith(el); const was = (P.kept || []).filter((k) => k.el === x.el); x.el = el; if (was.length) { P.kept = P.kept.filter((k) => !was.includes(k)); for (const off of new Set(was.map((k) => k.off))) whole(P, el, off); } if (had) P.land(id);
     if (P.setting && el.matches('p.blk, .blk-quote')) set(P, [el]);
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor?.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);

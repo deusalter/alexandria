@@ -45,6 +45,10 @@ await t.together([
     }
     await p.close();
   }),
+  () => check('a mark in the first paragraph leaves its large letter as the theme drew it', async () => {
+    const p = await t.page('#reader/t-moby-dick-1'), own = () => p.evaluate(() => document.querySelector('.book[data-text="t-moby-dick-1"] p.drop').classList.contains('own-letter')); await p.evaluate(() => AX.userSetTheme('proof')); await p.waitForFunction(() => document.querySelector('.book[data-text="t-moby-dick-1"] p.own-letter'));
+    await p.evaluate(async () => { const { rangeOf } = await import('/ui/reader/offsets.js'), s = getSelection(); s.removeAllRanges(); s.addRange(rangeOf(document.querySelector('.book[data-text="t-moby-dick-1"] p.drop'), 30, 60)); }); await p.waitForSelector('.selbar:not([hidden])'); await p.keyboard.press('m'); await p.waitForSelector('.book[data-text="t-moby-dick-1"] p.drop mark'); equal(await own(), true); await p.close();
+  }),
   () => check('the large first letter is seen in every theme, also where it stands on another page than the title', async () => {
     const p = await t.page('#reader/' + FAR, { ready: `.book[data-text="${FAR}"] p.drop` }), wrong = [];
     for (const theme of THEMES) for (const turned of [false, true]) {
@@ -53,7 +57,7 @@ await t.together([
         const b = document.querySelector(`.book[data-text="${id}"]`), h = b.querySelector('.text-head'), o = h.querySelector('.opens'), first = b.querySelector('p.drop'), left = (e) => e.getClientRects()[0].left, until = performance.now() + 15000;
         const done = () => { const c = o._theme === theme && o.children.length && JSON.parse(o._key)[1]; return c && c.turned === turned && !!c.initial === (Math.abs(left(first) - left(h)) < 9); };
         while (!done() && performance.now() < until) await new Promise(requestAnimationFrame);
-        return [Math.abs(left(first) - left(h)) > 9, h.classList.contains('own-letter'), getComputedStyle(first, '::first-letter').color];
+        return [Math.abs(left(first) - left(h)) > 9, first.classList.contains('own-letter'), getComputedStyle(first, '::first-letter').color];
       }, [FAR, theme, turned]);
       if (apart !== turned || (colour === 'rgba(0, 0, 0, 0)') !== own || (apart && own)) wrong.push([theme, turned, apart, own, colour]);
     }

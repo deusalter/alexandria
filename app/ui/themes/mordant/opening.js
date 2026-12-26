@@ -70,6 +70,6 @@ export function opening(el, ctx) {
   const sheet = (name) => { const c = h('canvas', { class: name, style: { left: X + 'px', top: Y + 'px', width: W + 'px', height: H + 'px' } }); c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); return c; };
   const line = sheet('m-line'), g = line.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); G.draw(g, strokes, { inks: INK[night ? 'night' : 'day'], ox: X, oy: Y, h: H }); el.append(line);
   const colour = sheet('m-colour'), layers = Object.entries(PIG).map(([k, color], i) => ({ color, dens: night ? .8 : .72, edge: .34, gran: .3, bloom: .3, wob: 4 * u, soft: .05, seed: i, blobs: blobs.filter((b) => b[7] === k).map((b) => b.slice(0, 7)) }));
-  el._off = Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, bare: true, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], layers }], ([picture]) => { colour.getContext('bitmaprenderer').transferFromImageBitmap(picture); colour.classList.add('is-wet'); if (I) el.closest('.text-head')?.classList.add('on-colour'); });
+  el._off = Wash.away([{ x: X, y: Y, w: W, h: H, dpr, night, bare: true, seed: G.hashStr(ctx.seed) % 40, sheet: night ? [0, 0, 0] : [1, 1, 1], layers }], ([picture]) => { colour.getContext('bitmaprenderer').transferFromImageBitmap(picture); colour.classList.add('is-wet'); if (I) ctx.letter('on-colour'); });
   el.prepend(colour);
 }

@@ -31,5 +31,5 @@ export function opening(el, ctx) {
   g.clearRect(x0, yi, w, hi); const d = Math.max(1, Math.round(1.6 * u)), nx = Math.floor(w / d), ny = Math.floor(hi / d); g.fillStyle = night ? '#D4D1C6' : '#22232A';
   for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) { const tone = .5 + .62 * ((x / nx) * .35 + (y / ny) * .65); if (tone > (BAYER[(y % 8) * 8 + x % 8] + .5) / 64) g.fillRect(x0 + x * d, yi + y * d, d, d); }
   g.font = face(ctx, 100); const m = g.measureText(I.letter), gw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, gh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, px = 100 * Math.min(w * .78 / gw, hi * .78 / gh); g.font = face(ctx, px); const n = g.measureText(I.letter);
-  g.fillStyle = night ? '#0F1014' : '#E9E9E3'; g.letterSpacing = '0px'; g.fillText(I.letter, x0 + w / 2 - (n.actualBoundingBoxRight - n.actualBoundingBoxLeft) / 2, yi + hi / 2 + (n.actualBoundingBoxAscent - n.actualBoundingBoxDescent) / 2); el.closest('.text-head')?.classList.add('own-letter');
+  g.fillStyle = night ? '#0F1014' : '#E9E9E3'; g.letterSpacing = '0px'; g.fillText(I.letter, x0 + w / 2 - (n.actualBoundingBoxRight - n.actualBoundingBoxLeft) / 2, yi + hi / 2 + (n.actualBoundingBoxAscent - n.actualBoundingBoxDescent) / 2); ctx.letter('own-letter');
 }

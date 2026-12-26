@@ -34,5 +34,5 @@ export function opening(el, ctx) {
   g.textBaseline = 'alphabetic'; g.font = font(100); const m = g.measureText(I.letter), gw = m.actualBoundingBoxLeft + m.actualBoundingBoxRight, gh = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent, px = 100 * Math.min(iw * .74 / gw, ih * .74 / gh);
   const put = (dx, dy, k) => { g.font = font(px * k); const q = g.measureText(I.letter); g.fillText(I.letter, x + w / 2 - (q.actualBoundingBoxRight - q.actualBoundingBoxLeft) / 2 + dx, y + hi / 2 + (q.actualBoundingBoxAscent - q.actualBoundingBoxDescent) / 2 + dy); };
   const a = r() * 6.283; for (let i = 9; i > 0; i--) { const t = i / 9; g.filter = `blur(${((.8 + t * 5) * u * dpr).toFixed(1)}px)`; g.fillStyle = `rgba(214,206,186,${(.26 * (1 - t) + .05).toFixed(3)})`; put(Math.cos(a) * t * 26 * u, Math.sin(a) * t * 22 * u, 1 + t * .35); }
-  g.filter = 'none'; g.fillStyle = '#f1ebdc'; put(0, 0, 1); g.restore(); el.closest('.text-head')?.classList.add('own-letter');
+  g.filter = 'none'; g.fillStyle = '#f1ebdc'; put(0, 0, 1); g.restore(); ctx.letter('own-letter');
 }

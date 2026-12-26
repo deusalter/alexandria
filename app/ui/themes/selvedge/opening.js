@@ -56,5 +56,5 @@ export function opening(el, ctx) {
       stitch(g, I.x + x * z, Y + y * z, z, t, r);
     }
   }
-  el.append(c); el.closest('.text-head')?.classList.add('stitched', ...(I ? ['own-letter'] : []));
+  el.append(c); el.closest('.text-head')?.classList.add('stitched'); if (I) ctx.letter('own-letter');
 }

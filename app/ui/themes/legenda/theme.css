@@ -996,4 +996,4 @@ html[data-theme=legenda] .comes, html[data-theme=legenda][data-moves=light]::vie
 html[data-theme=legenda] { --title-face: .54; --title-most: calc(150 * var(--u, 1px)); --title-air: 4.6; }
 html[data-theme=legenda] .book :is(.text-title, .book-title), html[data-theme=legenda] .writing-page .cm-content .ed-opening { font-family: var(--f-text); font-stretch: 100%; line-height: 1; }
 html[data-theme=legenda] .book p.drop { --initial: 5; }
-html[data-theme=legenda] .book .own-letter ~ p.drop::first-letter { color: transparent; }
+html[data-theme=legenda] .book p.drop.own-letter::first-letter { color: transparent; }

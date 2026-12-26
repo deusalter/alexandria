@@ -36,8 +36,10 @@ export function drawOpening(P, work = null, part = null) {
 export const drawOpeningAt = (P, { el, title, at, seed, part, text, label, words }) => open(P, el, title, at, { seed, part, initial: null, text, label, words }, null);
 
 /** Takes away what is drawn, and calls off what a theme still had coming for it (el._off). The first letter is the page's again:
-    a theme that draws it itself, or lays colour under it, says so on the head (.own-letter, .on-colour), and only for as long as that stands there. */
-export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); el.closest('.text-head')?.classList.remove('own-letter', 'on-colour'); }
+    a theme that draws it itself, or lays colour under it, says so (ctx.letter('own-letter'), 'on-colour'), and only for as long as that stands there. It is
+    said on its paragraph: said on the head, every word of the chapter would be styled again. */
+const letterOf = (el) => el.closest('.column')?.querySelector(':scope > .drop');
+export function clearOpening(el) { el._off?.(); el._off = null; el.replaceChildren(); letterOf(el)?.classList.remove('own-letter', 'on-colour'); }
 /** When an opening is, or comes, within half a window of being seen. Of a long book only the openings you come to are drawn. */
 const NEAR = .5, close = (r) => r.bottom > -NEAR * innerHeight && r.top < (1 + NEAR) * innerHeight && r.right > -NEAR * innerWidth && r.left < (1 + NEAR) * innerWidth;
 const near = (el) => new Promise((ok) => { (el._near = new IntersectionObserver((all, o) => { if (!all.at(-1).isIntersecting) return; o.disconnect(); el._near = null; ok(); }, { rootMargin: NEAR * 100 + '%', scrollMargin: NEAR * 100 + '%' })).observe(el); });
@@ -58,7 +60,7 @@ function open(P, el, title, at, { seed, part, initial, text, label, rest, words,
   for (const l of lines) { let m; l.used = size; for (let i = 0; i < 3; i++) { pen.font = `${face.fontStyle} ${face.fontWeight} ${l.used}px ${face.fontFamily}`; pen.letterSpacing = (parseFloat(face.letterSpacing) * l.used / size || 0) + 'px'; m = pen.measureText(l.text); l.used *= l.w / m.width || 1; }   // a face may be narrower the larger it is
     l.base = l.y + l.h * m.fontBoundingBoxAscent / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent); }
   const page = P.page.getBoundingClientRect(), turned = P.page.classList.contains('turned');
-  const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size, face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, rest: rest ? from(rest) : null, words,
+  const ctx = { surface: state.route.surface, light: state.light, seed, part, title: { lines, text: title.textContent, size, face: { fontStyle: face.fontStyle, fontWeight: face.fontWeight, fontFamily: face.fontFamily, letterSpacing: face.letterSpacing } }, head: { w: at.width, h: at.height }, initial, text: text && from(text), label: label ? from(label) : null, rest: rest ? from(rest) : null, words, letter: (is) => letterOf(el)?.classList.add(is),
     line: px('--line'), measure: px('--measure'), turned, narrow: P.page.classList.contains('narrow'),
     // How far it may reach to either side: to the edge of the window, but on a turned page not out of the page.
     room: turned ? { left: 0, right: at.width } : { left: at.left - page.left, right: page.right - at.left } }; ctx.beside = Math.min(beside, ctx.room.left);

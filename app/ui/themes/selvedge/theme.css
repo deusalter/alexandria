@@ -1029,4 +1029,4 @@ html[data-theme=selvedge] .writing-page .cm-content .ed-opening:not([data-capita
 html[data-theme=selvedge] .blank-sheet .ed-opening:not([data-capitals]) > .blank-title { background: inherit; color: inherit; }
 html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
 html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
-html[data-theme=selvedge] .book .own-letter ~ p.drop::first-letter { color: transparent; }
+html[data-theme=selvedge] .book p.drop.own-letter::first-letter { color: transparent; }
