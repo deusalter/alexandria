@@ -66,7 +66,7 @@ import {
   extractChapterOrder,
   cleanChapterTitle,
   manuscriptTitles,
-  orderManuscriptChapters,
+  orderWithParts,
   classifyFileAgainstArchive,
   cameWithoutProperties,
   pickConflictSiblingPath,
@@ -1758,7 +1758,17 @@ export async function importObsidianVault(
 
       if (isStopping() || readChapters.length === 0) continue;
 
-      const ordered = orderManuscriptChapters(readChapters, grp.config?.chapterOrder || null);
+      const { ordered, parts: folderParts, partOf } = orderWithParts(readChapters, ownerFolder, grp.config?.chapterOrder || null);
+      // The parts the book has are kept; a book that is new takes them from its folders.
+      const parts = existingMeta ? (Array.isArray(existingMeta.parts) ? existingMeta.parts : []) : folderParts;
+      // There, a chapter that is new stands where those of its folder stand by now, or in the part called as the folder is.
+      const partFor = (ch) => {
+        const n = partOf(ch), title = n && folderParts[n - 1].title;
+        if (!n || !existingMeta) return n || null;
+        const others = ordered.filter((c) => partOf(c) === n).map((c) => vaultEntry.files[c.relPath]?.chapterId).filter(Boolean);
+        const beside = (existingMeta.chapters || []).find((c) => c?.part != null && others.includes(c.id))?.part;
+        return beside ?? (title ? parts.find((p) => p.title === title)?.n : null) ?? null;
+      };
 
       // B5: write manuscript exclusion BEFORE creating/writing any chapter files
       if (!grp.allowAgents) {
@@ -1973,7 +1983,8 @@ export async function importObsidianVault(
             n: chapterMetaEntries.length + 1,
             title: finalTitle,
             file: destFile,
-            part: prevChMeta?.part || 1,
+            // What stands before the first part is in none; what stands after the last is read with it, as the Studio has it.
+            part: (prevChMeta ? prevChMeta.part : partFor(ch) ?? chapterMetaEntries.at(-1)?.part) ?? (parts.length ? null : 1),
             words: diskWords,
             status: prevChMeta?.status && prevChMeta.status !== 'unwritten' ? prevChMeta.status : 'drafted',
             lastEdited: chapterWritten ? today : (prevChMeta?.lastEdited || today),
@@ -2270,7 +2281,7 @@ export async function importObsidianVault(
         targetWords: existingMeta?.targetWords ?? null, // how long it is to be is yours to say
         premise: existingMeta?.premise || '',
         synopsis: Array.isArray(existingMeta?.synopsis) ? existingMeta.synopsis : [],
-        parts: Array.isArray(existingMeta?.parts) ? existingMeta.parts : [],
+        parts,
         characters: Array.isArray(existingMeta?.characters) ? existingMeta.characters : [],
         motifs: Array.isArray(existingMeta?.motifs) ? existingMeta.motifs : [],
         chapters: chapterMetaEntries,
@@ -3036,6 +3047,8 @@ export async function importObsidianVault(
 
     // Query resolved & unresolved links across imported `notes` files from SQLite cache
     let linksKept = 0;
+    const chaptersHere = new Set([...manuscriptGroups.values()].flatMap((g) => g.chapters.map((f) => f.stem.toLowerCase())));
+    const leafOf = (raw) => String(raw).replace(/^!?\[\[|\]\]$/g, '').split(/[|#]/)[0].trim().split('/').pop().replace(/\.md$/i, '').toLowerCase();
     const unresolved = [];
     if (importedNotePathsForLinks.size > 0 && syncRes?.db) {
       const db = syncRes.db;
@@ -3047,7 +3060,8 @@ export async function importObsidianVault(
         .all();
       for (const r of linkRows) {
         if (!importedNotePathsForLinks.has(r.source_path)) continue;
-        if (r.status === 'resolved' || (r.status === 'unresolved' && leadsToDay(r.target_path_raw))) {
+        // A link to one of your days leads to the daybook, one to a chapter opens it in the Studio (movedChapter below).
+        if (r.status === 'resolved' || (r.status === 'unresolved' && (leadsToDay(r.target_path_raw) || chaptersHere.has(leafOf(r.raw_target))))) {
           linksKept += 1;
         } else if (
           r.status === 'unresolved' ||

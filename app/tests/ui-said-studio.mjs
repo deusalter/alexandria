@@ -2,6 +2,7 @@
 // The Studio by ear: the manuscript is the page's heading, every row of its lists has a name and is said once however
 // often the list is drawn, a source is offered with its name, and the caret is in sight when you come to the writing.
 import { EAR, listen, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, same = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
@@ -11,8 +12,8 @@ try {
   await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
   const id = (await send('POST', '/api/manuscripts', { title: 'The Sounding Ledger', kind: 'novel' })).manuscript.id, id2 = (await send('POST', '/api/manuscripts', { title: 'Neap', kind: 'essay' })).manuscript.id, long = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}. Surveyors cut a mark into stone.`).join('\n\n');
   await send('PUT', `/api/manuscripts/${id}/chapters/1`, { title: 'Benchmarks in Fog', text: long }); await send('PUT', `/api/manuscripts/${id}/chapters/2`, { title: 'Low Water', text: 'The second chapter is short.' });
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page); page.setDefaultTimeout(process.env.CI ? 30000 : 9000); page.on('pageerror', (e) => errors.push(e.message));
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx); await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true }); page.setDefaultTimeout(process.env.CI ? 30000 : 9000); page.on('pageerror', (e) => errors.push(e.message));
   // A list is drawn again a moment after a key: what is said then counts as well.
   const press = async (key) => [...await ear.press(key), ...await ear.said({ quiet: 350 })], once = (heard, like, what) => ok(heard.length === 1 && like.test(heard[0]), `${what}: ${JSON.stringify(heard)}`);
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library'); await ear.said();
