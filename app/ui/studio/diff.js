@@ -30,7 +30,7 @@ export function walk(a, b) {
 const WORD = /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*|[^\s\p{L}\p{N}]/gu, DEF = /^\[\^([^\]\s]+)\]:\s*/;
 // One line -> its kind, and its words, each with how it is dressed. An item of a list: its sign, and how far in it stands.
 function read(line, listed) {
-  if (listed) { const li = LI.exec(line)[0], sign = li.trim(), deep = Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1), dot = !/\d/.test(sign); return [{ kind: 'li', sign: dot ? '•' : sign, deep, key: '\nli' + deep + dot }, ...read(line.slice(li.length)).slice(1)]; }
+  if (listed) { const li = LI.exec(line + ' ')[0], sign = li.trim(), deep = Math.min(3, li.slice(0, li.search(/\S/)).replace(/\t/g, '  ').length >> 1), dot = !/\d/.test(sign); return [{ kind: 'li', sign: dot ? '•' : sign, deep, key: '\nli' + deep + dot }, ...read(line.slice(li.length)).slice(1)]; }
   const kind = /^\s*(\*\s?\*\s?\*|#)\s*$/.test(line) ? 'break' : LEAD.h.test(line) ? 'h' : LEAD.q.test(line) ? 'q' : DEF.test(line) ? 'def' : 'p', out = [{ kind, key: '\n' + kind }], put = (text, c) => out.push({ text, c, key: c + '\u0001' + text });
   if (kind === 'break') { put('* * *', ''); return out; }
   const picture = pictureIn(line); if (picture) put(picture.name + ' ', 'picture');
