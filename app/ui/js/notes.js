@@ -156,7 +156,7 @@ export function noteActions(a, row, done) {
       cancel: () => { over = true; close(); edit.focus(); },
       save: async note => {
         over = true;
-        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; throw e; }
+        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; if (box.isConnected) throw e; over = true; return sendLeft(a, note); } // you have gone elsewhere: it is kept, and sent again
         done(); goOn(row, () => buttonOf(a.id, '.live-note-act')); toast('Note saved.');
       },
       changed: () => form.focus(), // what went wrong is said below it
