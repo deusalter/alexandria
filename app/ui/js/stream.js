@@ -1,5 +1,5 @@
 /* Asking an agent through the server, and reading its reply as it arrives (server-sent events). */
-import { WINDOW } from './archive.js';
+import { WINDOW, api } from './archive.js';
 
 const UNREACHABLE = 'Network unavailable — could not reach the agent.';
 
@@ -49,9 +49,15 @@ export async function hearServer(url, ctrl, onEvent) {
   }
 }
 
-/** Sends payload to url and hands over each event: onEvent(kind, data). Events of no kind are called
+/** A name for what is asked, by which it can be stopped: with one it goes on when this window is gone (server/agents/going-on.mjs). */
+export const newRun = () => 'r-' + crypto.randomUUID();
+/** Stops an answer by that name, or by the conversation it is given in. It is told also when this window closes now. */
+export const stopRun = name => api('POST', '/api/answers/' + encodeURIComponent(name) + '/stop', null, { keepalive: true });
+
+/** Sends payload to url, or with none only listens there, and hands over each event: onEvent(kind, data). Events of no kind are called
     `otherwise`. Ends when onEvent returns true (it has what it needs), or with onFail(sentence) when the
     agent failed, could not be reached, or stopped before it was done. Stopping ctrl stops it silently.
+    onFail(sentence, data): data is what the server said of it.
     letGoBy: until then an answer you have just stopped may still be ending on the server (409), and is waited for. */
 export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail, unfinished, letGoBy = 0 }) {
   const stopped = () => ctrl.signal.aborted;
@@ -59,14 +65,14 @@ export async function askServer(url, payload, { ctrl, otherwise, onEvent, onFail
     const f = raw.trim() ? readFrame(raw, otherwise) : null;
     if (!f) return false;
     if (f.kind !== 'error') return onEvent(f.kind, f.data) === true;
-    onFail((f.data && typeof f.data === 'object' ? f.data.message || f.data.error : f.data) || 'The agent could not answer.');
+    onFail((f.data && typeof f.data === 'object' ? f.data.message || f.data.error : f.data) || 'The agent could not answer.', f.data);
     return true;
   };
   try {
     const send = () => fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', 'X-Alexandria-Client': WINDOW },
-      body: JSON.stringify(payload), signal: ctrl.signal, cache: 'no-store',
+      method: payload ? 'POST' : 'GET',
+      headers: { ...(payload && { 'Content-Type': 'application/json' }), Accept: 'text/event-stream, application/json', 'X-Alexandria-Client': WINDOW },
+      body: payload ? JSON.stringify(payload) : undefined, signal: ctrl.signal, cache: 'no-store',
     });
     let res = await send();
     while (res.status === 409 && performance.now() < letGoBy) { await new Promise(done => setTimeout(done, 200)); res = await send(); }
