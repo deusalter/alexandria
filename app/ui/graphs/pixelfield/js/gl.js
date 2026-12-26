@@ -25,6 +25,29 @@ float screenT(ivec2 p, int sc){
 float bayer1(int s){ s = s & 7; int r = ((s & 1) << 2) | (s & 2) | ((s >> 2) & 1); return (float(r) + 0.5) / 8.0; }
 `;
 
+/* Seen from afar the land stands up in six steps, one for each tone it is printed in: the more there is, the higher. The eye is a
+   little above the south, so what stands at a place on the map is seen as many prints further up as it is high. uStep is how
+   many prints one step has; 0, and the map is flat. */
+const RELIEF = `
+uniform float uStep;
+float toneAt(vec2 px){
+  vec4 f = textureLod(uField, (uCam + (px - uHalf) / uScale - uBounds.xy) / uBounds.zw, 0.0);
+  return 1.0 - exp(-(f.r * uG1 + f.g * uG2));
+}
+int stepAt(float t){ return t > 0.93 ? 6 : t > 0.76 ? 5 : t > 0.55 ? 4 : t > 0.33 ? 3 : t > 0.17 ? 2 : t > 0.07 ? 1 : 0; }
+// how high above the map lies what is seen at a pixel, in prints; 0: the sea, or flat land
+int heightAt(vec2 px){
+  int s = int(uStep); if (s < 1) return 0;
+  for (int k = 6; k > 0; k--) {   // from the highest step down: its level, and then its face
+    int lo = (k - 1) * s + 1, hi = k * s;
+    if (stepAt(toneAt(px + vec2(0.0, float(hi)))) >= k) return hi;
+    if (hi == lo || stepAt(toneAt(px + vec2(0.0, float(lo)))) < k) continue;
+    while (hi - lo > 1) { int m = (lo + hi) / 2; if (stepAt(toneAt(px + vec2(0.0, float(m)))) >= k) lo = m; else hi = m; }
+    return lo;
+  }
+  return 0;
+}`;
+
 const VIEW = /* glsl */`
 uniform vec2 uCam;      // camera centre, snapped so that pan moves whole buffer pixels
 uniform float uScale;   // buffer px per world unit
@@ -120,8 +143,8 @@ void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position
   // the sea and the continents: tone = density, ordered dither anchored to the world grid
   fieldF: FS_HEAD + BAYER + `
 uniform vec2 uCam; uniform float uScale; uniform vec2 uHalf; uniform vec2 uBuf; uniform ivec2 uAnchor;
-uniform sampler2D uField; uniform vec4 uBounds; uniform float uFieldW, uG1, uG2, uCoast, uFlowW, uGF, uFlowCell; uniform int uScreen;
-out vec4 o;
+uniform sampler2D uField; uniform vec4 uBounds; uniform float uFieldW, uG1, uG2, uCoast, uFlowW, uGF, uFlowCell, uNight, uSwell, uWater; uniform int uScreen;
+out vec4 o;` + RELIEF + `
 const float LV[7] = float[7](0.0, 1.0/16.0, 0.125, 0.25, 0.5, 0.75, 1.0);
 int tierAt(vec2 px){
   vec2 w = uCam + (px - uHalf) / uScale;
@@ -132,11 +155,34 @@ int tierAt(vec2 px){
   if (t > 0.07) k = 1; if (t > 0.17) k = 2; if (t > 0.33) k = 3; if (t > 0.55) k = 4; if (t > 0.76) k = 5; if (t > 0.93) k = 6;
   return k;
 }
+// the land in steps, lit from the west: 0 to 1, how much of it is printed; below 0 there is only sea
+float raised(vec2 px, ivec2 q){
+  int s = int(uStep), z = heightAt(px); bool night = uNight > 0.5;
+  if (z > 0) {
+    int k = (z + s - 1) / s; vec2 g = px + vec2(0.0, float(z));
+    bool west = stepAt(toneAt(g - vec2(1.0, 0.0))) < k;
+    if (z < k * s) return night ? ((q.x + q.y) & 1) == 0 ? 0.3 : 0.0 : west ? 0.5 : 1.0;   // a face
+    bool rim = west || stepAt(toneAt(g + vec2(1.0, 0.0))) < k || stepAt(toneAt(g + vec2(0.0, 1.0))) < k || stepAt(toneAt(g - vec2(0.0, 1.0))) < k;
+    if (night) return rim ? 1.0 : float(k) * float(k) / 36.0 * 0.9 + 0.1;
+    return float(k) * float(k) / 36.0 * 0.62 + 0.05;   // a level
+  }
+  if (toneAt(px) > 0.07) return -1.0;
+  for (int i = 1; i <= 24; i++) {   // what stands between here and the light throws its shadow
+    if (i > 2 * s) break;
+    if (stepAt(toneAt(px - vec2(float(i), float(i / 2)))) * s > i) return night ? -1.0 : ((q.x + q.y) & 1) == 0 ? 1.0 : 0.0;
+  }
+  if (uWater < 0.5) return -1.0;
+  vec2 at = (uCam + (px - uHalf) / uScale - uBounds.xy) / uBounds.zw; if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) return -1.0;
+  vec4 f = textureLod(uField, at, 0.0);
+  float d = log(f.r * uG1 + f.g * uG2 + 1e-6), near = (d + 5.5) / 2.9;   // and the swell comes in to the coast
+  return near > 0.0 && fract(d * 1.05 + uSwell) < 0.3 ? 0.12 + 0.45 * near * near : -1.0;
+}
 void main(){
   vec2 px = vec2(gl_FragCoord.x, uBuf.y - gl_FragCoord.y);
   ivec2 q = ivec2(floor(px)) - ivec2(uHalf) + uAnchor;
-  int k = tierAt(px);
-  int idx = 0;
+  float up = uStep > 0.5 ? raised(px, q) : -1.0;
+  int k = up < 0.0 ? tierAt(px) : 0;
+  int idx = up >= 0.0 && screenT(q, uScreen) < up ? 1 : 0;
   if (k > 0) {
     if (uScreen == 4) {
       // engraved copperplate intaglio: 45-degree hatch on light shelves, perpendicular cross-hatch in dense tiers
@@ -160,7 +206,7 @@ void main(){
   }
   // the sea carries currents: the tone of a current is the count of real relations between two motifs,
   // printed with a coarser screen (cells of uFlowCell buffer px) so that it never reads as particles
-  if (k == 0 && uFlowW > 0.0) {
+  if (k == 0 && up < 0.0 && uFlowW > 0.0) {
     int cs = int(uFlowCell);
     ivec2 qc = ivec2(floor(vec2(q) / float(cs)));
     vec2 cc = (vec2(qc) * float(cs) + float(cs) * 0.5) - vec2(uAnchor) + uHalf;   // cell centre, buffer px
@@ -201,9 +247,9 @@ void main(){
   vOn = step(0.22, h(k * 17.13 + aP.z * 911.7));
 }`,
   dustF: FS_HEAD + `
-in vec2 vW; flat in float vOn; uniform sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2, uFieldW, uDustIdx; out vec4 o;
+in vec2 vW; flat in float vOn; uniform sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2, uFieldW, uDustIdx, uScale; uniform vec2 uCam, uHalf, uBuf; out vec4 o;` + RELIEF + `
 void main(){
-  if (vOn < 0.5) discard;
+  if (vOn < 0.5 || heightAt(vec2(gl_FragCoord.x, uBuf.y - gl_FragCoord.y)) > 0) discard;
   vec4 f = texture(uField, (vW - uBounds.xy) / uBounds.zw);
   if ((1.0 - exp(-(f.r * uG1 + f.g * uG2))) * max(uFieldW, 0.35) > 0.07) discard;  // the sea only
 ` + OUT('uDustIdx', '0.0') + `
@@ -265,6 +311,7 @@ precision highp float; precision highp int;
 ` + VIEW + `
 uniform float uPass;     // 0 = everything, 1 = focus set only
 uniform float uTime;
+uniform highp sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2;` + RELIEF + `
 flat out ivec4 vT; flat out int vS;
 #ifdef MADE
 MADE_TOOLS
@@ -288,7 +335,8 @@ void main(){
   }
 #endif
   vS = S; vT = ivec4(int(A.x + 0.5), int(A.y + 0.5), int(A.w + 0.5), uFocusOn > 0.5 && f < 0.3 ? 1 : 0);
-  gl_Position = S == 0 ? vec4(2.0, 2.0, 0.0, 1.0) : toClip(toBuf(P.xy));
+  vec2 b = toBuf(P.xy); if (uStep > 0.5) b.y -= float(stepAt(toneAt(b))) * uStep;   // it stands on the land
+  gl_Position = S == 0 ? vec4(2.0, 2.0, 0.0, 1.0) : toClip(b);
   gl_PointSize = S <= 1 ? 1.0 : float(S + 2);
 }`,
   nodeF: FS_HEAD + BAYER + `
@@ -348,52 +396,48 @@ void main(){
   // orthogonal routes: one per pair of motifs joined by bridges; axis-aligned staircases, thickness = count
   routeV: `#version 300 es
 precision highp float;
-layout(location=0) in vec4 aR;   // world x, y, arc (world), packed: thick + 4*axis + 8*dir(0/1) + 16*count
-layout(location=1) in vec4 aE;   // the two motif centres this trace joins
-uniform vec2 uCam; uniform float uScale; uniform vec2 uHalf; uniform vec2 uBuf; uniform float uLayer, uMinN, uCull;
-out float vArc; flat out float vDir; out vec2 vW; flat out vec3 vStub;
+layout(location=0) in vec4 aR;   // world x, y, arc (world), packed: thick + 4*axis + 8*dir(0/1) + 16*(1: the ties that are no discoveries, 2: beside discoveries) + 64*(at a corner)
+uniform vec2 uCam; uniform float uScale; uniform vec2 uHalf; uniform vec2 uBuf; uniform float uLayer, uFine;
+out float vArc; flat out float vDir; out vec2 vW; flat out int vTies;
 void main(){
-  vStub = vec3(0.0);
   vW = aR.xy;
-  int pk = int(aR.w + 0.5), thick = pk & 3, axis = (pk >> 2) & 1, dir = (pk >> 3) & 1;
+  int pk = int(aR.w + 0.5), thick = pk & 3, axis = (pk >> 2) & 1, dir = (pk >> 3) & 1; vTies = (pk >> 4) & 3; if (uFine < 1.5) thick--;
   vec2 b = floor((aR.xy - uCam) * uScale + uHalf) + 0.5;
   int L = int(uLayer);
-  float o = float((L + 1) / 2) * ((L & 1) == 1 ? 1.0 : -1.0);
-  if (axis == 0) b.y += o; else b.x += o;
+  float o = vTies > 0 ? float(L + (vTies == 2 ? uFine < 1.5 ? 3 : 4 : 0)) : float((L + 1) / 2) * ((L & 1) == 1 ? 1.0 : -1.0);
+  if (pk >= 64) b += o; else if (axis == 0) b.y += o; else b.x += o;
   vArc = aR.z * uScale; vDir = float(dir);
   gl_Position = L >= thick ? vec4(2.0, 2.0, 0.0, 1.0) : vec4(b.x / uBuf.x * 2.0 - 1.0, 1.0 - b.y / uBuf.y * 2.0, 0.0, 1.0);
-  if (float(pk >> 4) < uMinN) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
-  if (uCull > 0.5) {   // mid grain: a trace is printed only while one of its motifs is on the sheet
-    vec2 ea = (aE.xy - uCam) * uScale + uHalf, eb = (aE.zw - uCam) * uScale + uHalf;
-    bool ia = all(greaterThan(ea, vec2(0.0))) && all(lessThan(ea, uBuf)), ib = all(greaterThan(eb, vec2(0.0))) && all(lessThan(eb, uBuf));
-    if (!ia && !ib) gl_Position = vec4(2.0, 2.0, 0.0, 1.0);
-    // one motif on the sheet, the other off it: the trace is printed as a stub leaving the motif on the sheet
-    else if (!(ia && ib)) vStub = vec3(ia ? aE.xy : aE.zw, 1.0);
-  }
 }`,
   routeF: FS_HEAD + `
-in float vArc; flat in float vDir; in vec2 vW; flat in vec3 vStub; uniform float uTick, uIdx, uAntSpeed, uStub, uScale;
-uniform sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2, uLandCut; out vec4 o;
+in float vArc; flat in float vDir; in vec2 vW; flat in int vTies; uniform float uTick, uIdx, uAntSpeed, uScale;
+uniform sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2, uLandCut; uniform vec2 uCam, uHalf, uBuf; out vec4 o;` + RELIEF + `
 void main(){
   // a red trace runs in the open sea and goes under the land (where the particles themselves take over)
   vec4 f = texture(uField, (vW - uBounds.xy) / uBounds.zw);
   if (1.0 - exp(-(f.r * uG1 + f.g * uG2)) > uLandCut) discard;
-  if (vStub.z > 0.5 && length(vW - vStub.xy) * uScale > uStub) discard;
+  if (heightAt(vec2(gl_FragCoord.x, uBuf.y - gl_FragCoord.y)) > 0) discard;
   int s = int(floor(vArc));
+  if (vTies > 0 && (s & 3) >= 2) discard;
   int ph = vDir > 0.5 ? s - int(uTick * uAntSpeed) : s + int(uTick * uAntSpeed);   // ants run source motif -> target motif
-  if (((ph % 12) + 12) % 12 >= 10) discard;
-` + OUT('uIdx', LINE) + `
+  if (vTies == 0 && ((ph % 12) + 12) % 12 >= 10) discard;
+#ifdef MADE
+  float idx = vTies > 0 ? 2.0 : uIdx;
+#else
+  float idx = vTies > 0 ? 1.0 : uIdx;
+#endif` + OUT('idx', LINE) + `
 }`,
   // filled square terminals (route ends, bundle ends) with a paper ring
   ptV: `#version 300 es
 precision highp float;
-layout(location=0) in vec4 aT;   // world x, y, size (buffer px, odd), idx
-uniform vec2 uCam; uniform float uScale; uniform vec2 uHalf; uniform vec2 uBuf;
-flat out float vIdx; flat out float vS;
+layout(location=0) in vec4 aT;   // world x, y, size (buffer px, odd), idx, and 10 more where a way comes to a coast
+uniform vec2 uCam; uniform float uScale, uFine; uniform vec2 uHalf; uniform vec2 uBuf; uniform highp sampler2D uField; uniform vec4 uBounds; uniform float uG1, uG2;
+flat out float vIdx; flat out float vS;` + RELIEF + `
 void main(){
-  vec2 b = floor((aT.xy - uCam) * uScale + uHalf) + 0.5;
-  vIdx = aT.w; vS = aT.z;
-  gl_Position = vec4(b.x / uBuf.x * 2.0 - 1.0, 1.0 - b.y / uBuf.y * 2.0, 0.0, 1.0); gl_PointSize = aT.z + 2.0;
+  vec2 b = floor((aT.xy - uCam) * uScale + uHalf) + 0.5; bool port = aT.w > 9.0;
+  vIdx = port ? aT.w - 10.0 : aT.w; vS = uFine < 1.5 ? max(3.0, aT.z) : port ? aT.z + 2.0 : min(9.0, aT.z * 2.0 + 1.0);
+  if (port && (uFine < 0.5 || heightAt(b) > 0)) b = vec2(-99.0); else if (!port) b.y -= float(stepAt(toneAt(b))) * uStep;
+  gl_Position = vec4(b.x / uBuf.x * 2.0 - 1.0, 1.0 - b.y / uBuf.y * 2.0, 0.0, 1.0); gl_PointSize = vS + 2.0;
 }`,
   ptF: FS_HEAD + `
 flat in float vIdx; flat in float vS; out vec4 o;
@@ -683,16 +727,15 @@ export class Renderer {
     return this[name];
   }
   setFlow(arr) { const gl = this.gl, b = this.vbo('flowV', 1); gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); b.count = arr.length / 4; }
-  setRoutes(arr) {   // stride 8: x, y, arc, packed, ax, ay, bx, by
+  setRoutes(arr) {   // x, y, arc, packed
     const gl = this.gl;
     if (!this.routeV) {
       const vao = gl.createVertexArray(), buf = gl.createBuffer();
       gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 32, 0);
-      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 16);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
       gl.bindVertexArray(null); this.routeV = { vao, buf, count: 0 };
     }
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.routeV.buf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); this.routeV.count = arr.length / 8;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.routeV.buf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW); this.routeV.count = arr.length / 4;
   }
   setTerms(arr) { const gl = this.gl, b = this.vbo('termV'); gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW); b.count = arr.length / 4; }
   setDust(arr, count) {
@@ -732,8 +775,8 @@ export class Renderer {
     if (P.u[name] != null) gl.uniform1i(P.u[name], unit);
   }
 
-  level(P, W, H) {
-    const w = Math.ceil(W / P), h = Math.ceil(H / P), key = P;
+  level(P, W, H, key = P) {
+    const w = Math.ceil(W / P), h = Math.ceil(H / P);
     let L = this.levels.get(key);
     if (L && L.w === w && L.h === h) return L;
     const gl = this.gl;
@@ -763,7 +806,9 @@ export class Renderer {
       gl.uniform2f(P.u.uCam, v.cx, v.cy); gl.uniform1f(P.u.uScale, v.scale);
       gl.uniform2f(P.u.uHalf, v.hx, v.hy); gl.uniform2f(P.u.uBuf, L.w, L.h);
       if (P.u.uAnchor) gl.uniform2i(P.u.uAnchor, v.ax, v.ay);
+      if (P.u.uStep !== undefined) gl.uniform1f(P.u.uStep, v.step || 0);
     };
+    const sees = (P) => { this.bindTex(P, 'uField', this.fieldTex, 3); gl.uniform4fv(P.u.uBounds, this.bounds); gl.uniform1f(P.u.uG1, v.g1); gl.uniform1f(P.u.uG2, v.g2); };
     const nodeU = (P) => {
       view(P);
       this.bindTex(P, 'uPos', this.posTex, 0); this.bindTex(P, 'uAttr', this.attrTex, 1); this.bindTex(P, 'uFocus', this.focusTex, 2);
@@ -778,7 +823,7 @@ export class Renderer {
     gl.uniform1f(P.u.uFieldW, v.fieldW * (v.fieldDim ? 0.68 : 1)); gl.uniform1f(P.u.uG1, v.g1); gl.uniform1f(P.u.uG2, v.g2);
     gl.uniform1f(P.u.uCoast, v.coast ? 1 : 0);
     gl.uniform1f(P.u.uFlowW, (v.flowW || 0) * (v.fieldDim ? 0.45 : 1)); gl.uniform1f(P.u.uGF, v.gF || 1); gl.uniform1f(P.u.uFlowCell, v.flowCell || 2);
-    gl.uniform1i(P.u.uScreen, v.screen || 0);
+    gl.uniform1i(P.u.uScreen, v.screen || 0); gl.uniform1f(P.u.uNight, v.night ? 1 : 0); gl.uniform1f(P.u.uSwell, v.swell || 0); gl.uniform1f(P.u.uWater, v.deco ? 1 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     // 2. dust (decoration)
     if ((v.deco || v.dustHL) && this.dustCount) {
@@ -809,20 +854,20 @@ export class Renderer {
       const Rp = this.P.route; gl.useProgram(Rp.p); view(Rp);
       gl.uniform1f(Rp.u.uTick, v.tick); gl.uniform1f(Rp.u.uIdx, 4); gl.uniform1f(Rp.u.uAntSpeed, 0.5);
       this.bindTex(Rp, 'uField', this.fieldTex, 3); gl.uniform4fv(Rp.u.uBounds, this.bounds); gl.uniform1f(Rp.u.uG1, v.g1); gl.uniform1f(Rp.u.uG2, v.g2); gl.uniform1f(Rp.u.uLandCut, v.landCut || 0.2);
-      gl.uniform1f(Rp.u.uMinN, v.routeMinN || 1); gl.uniform1f(Rp.u.uCull, v.routeCull ? 1 : 0); gl.uniform1f(Rp.u.uStub, (v.stubW || 50) * v.scale + 24);
+      gl.uniform1f(Rp.u.uFine, v.fine);
       gl.bindVertexArray(this.routeV.vao);
       for (let L2 = 0; L2 < 3; L2++) { gl.uniform1f(Rp.u.uLayer, L2); gl.drawArrays(gl.LINES, 0, this.routeV.count); }
       gl.bindVertexArray(this.vao);
     };
     const terms = () => {
       if (!this.termV || !this.termV.count || !(v.routes > 0)) return;
-      const Tp = this.P.pt; gl.useProgram(Tp.p); view(Tp);
+      const Tp = this.P.pt; gl.useProgram(Tp.p); view(Tp); sees(Tp); gl.uniform1f(Tp.u.uFine, v.fine);
       gl.bindVertexArray(this.termV.vao); gl.drawArrays(gl.POINTS, 0, this.termV.count); gl.bindVertexArray(this.vao);
     };
     if (!v.fieldDim) routes();
     // 4. nodes
-    let Q = this.P.node; gl.useProgram(Q.p); nodeU(Q); if (this.made) dress(gl, this.worn, Q, v.clock, v.still, 6);
-    gl.uniform1f(Q.u.uTime, v.time); gl.uniform1f(Q.u.uPass, 0); gl.uniform1f(Q.u.uShapes, v.P >= 4 * (v.dprI || 1) ? 0 : 1);
+    let Q = this.P.node; gl.useProgram(Q.p); nodeU(Q); sees(Q); if (this.made) dress(gl, this.worn, Q, v.clock, v.still, 6);
+    gl.uniform1f(Q.u.uTime, v.time); gl.uniform1f(Q.u.uPass, 0); gl.uniform1f(Q.u.uShapes, v.far ? 0 : 1);
     if (this.N > 0) gl.drawArrays(gl.POINTS, 0, this.N);
     // 5. bridges and the focus neighbourhood on top, with marching ants (direction = data)
     if (!v.fieldDim) terms();

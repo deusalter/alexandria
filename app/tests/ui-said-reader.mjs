@@ -4,13 +4,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { EAR, listen, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, same = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 const srv = await startRealServer(), book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), browser = await launchBrowser({ args: EAR }), errors = [];
 try {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page); page.setDefaultTimeout(process.env.CI ? 30000 : 8000); page.on('pageerror', (e) => errors.push(e.message));
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx); await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true }); page.setDefaultTimeout(process.env.CI ? 30000 : 8000); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library'); await ear.said();
   let first, second;
 
@@ -42,10 +43,10 @@ try {
     same(await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'); return ['Ask', null].map((name) => { const el = document.createElement('section'), it = { el, kind: 'said' }; if (name) el.setAttribute('aria-label', name); return [true, true, false, true, false].map((yes) => { fold(it, yes); return el.getAttribute('aria-label'); }); }); }), ['Ask', null].map((name) => ['A note, folded', 'A note, folded', name, 'A note, folded', name]), 'the name');
   });
   await runner.check('The next chapter takes the keyboard from wherever you asked for it, and not from where you went while it was slow', async () => {
-    const now = () => page.evaluate(() => document.querySelector('.book .text-title')?.textContent), other = async (was) => page.waitForFunction((w) => { const c = [...document.querySelectorAll('.book .text-title')].map((x) => x.textContent); return c.length && !c.includes(w); }, was).catch(() => {});
+    const open = () => page.evaluate(() => window.AX.state.page.flow.active.id), other = (was) => page.waitForFunction((id) => window.AX.state.page.flow.active?.id !== id, was);
     await page.locator('#to-settings').focus(); await ear.said(); const heard = await ear.press('Alt+]'); heard.push(...await ear.said({ quiet: 400 })); ok(heard.length === 1 && /heading$/.test(heard[0]), 'from Settings in the bar: ' + JSON.stringify(heard));
     let held = 0; await page.route('**/api/texts/**', async (r) => { held++; await new Promise((go) => setTimeout(go, 1500)); await r.continue().catch(() => {}); });
-    await page.reload(); await page.waitForSelector('.book .blk'); await page.evaluate(() => document.querySelector('.book .column').focus()); const was = await now();
+    await page.reload(); await page.waitForSelector('.book .blk'); await page.evaluate(() => document.querySelector('.book .column').focus()); const was = await open();
     await page.keyboard.press('Alt+['); await page.keyboard.press('Alt+y'); const line = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); await other(was); await page.waitForTimeout(300);
     const there = await page.evaluate(() => document.activeElement.textContent + document.activeElement.className); ok(held > 0, 'the chapter was not slow'); same(there, line, 'the Type line kept the keyboard'); await page.unroute('**/api/texts/**');
   });

@@ -2379,6 +2379,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             continue;
           }
           const stagedPath = safeResolve(stagingDir, ...desc.path.split('/'));
+          // This disk may take two names for one that were apart where the backup was made: then one would be lost.
+          if (await pathExists(stagedPath)) throw httpError(400, `This disk cannot keep two files whose names differ only in their capitals: ${desc.path}. Nothing was changed.`);
           const streamed = await streamZipEntry(source, desc.entry, {
             remainingBudget,
             maxBytes,

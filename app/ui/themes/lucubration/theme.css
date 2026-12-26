@@ -371,7 +371,7 @@ html[data-theme=lucubration] .column {
 html[data-theme=lucubration] .text-head { margin-bottom: 38px; }
 html[data-theme=lucubration] .running { margin-bottom: 18px; color: var(--ink-soft); }
 html[data-theme=lucubration] .chap { margin-bottom: 8px; color: var(--ink-soft); }
-html[data-theme=lucubration] .text-title {
+html[data-theme=lucubration] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-weight: 500;
   font-size: clamp(44px, 4.2vw, 62px);
@@ -390,10 +390,10 @@ html[data-theme=lucubration] .desk a.on {
   color: var(--ink);
   border-bottom-color: var(--accent);
 }
-/* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .column p.first::first-line {
+/* Lucubration opens in true small capitals */
+html[data-theme=lucubration] .page.reader .led {
   font-variant-caps: all-small-caps;
-  letter-spacing: calc(.05em + var(--open-by, 0em));
+  letter-spacing: .05em;
 }
 html[data-theme=lucubration] .pn {
   font-family: var(--f-label);
@@ -1146,3 +1146,8 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
 /* How another place, or another light, comes: the light spreads from the candle. */
 html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 62% 58%, #000 calc(var(--laid) * 190% - 70%), transparent calc(var(--laid) * 190%)); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=lucubration] { --title-face: .59; --title-most: calc(168 * var(--u, 1px)); --title-air: 5; }
+html[data-theme=lucubration] .book p.drop { --initial: 5; }
+html[data-theme=lucubration] .book p.drop::first-letter { color: var(--accent); }
