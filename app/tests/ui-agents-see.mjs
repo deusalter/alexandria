@@ -304,6 +304,19 @@ try {
     equal(await sent.count(), count + 9, 'One row for it');
   });
 
+  await check('a name is one name, however its accents are written', async () => {
+    const one = 'Été'.normalize('NFC'), two = 'Été'.normalize('NFD'), at = path.join(dir, 'memory', 'notes', two); fs.mkdirSync(at, { recursive: true }); fs.writeFileSync(path.join(at, 'Lac.md'), 'Words.\n');
+    await setFoldersAgentAccess(dir, [{ folder: one, allowAgents: false }]);
+    await start(); const accented = () => shown().then(all => all.filter(x => x[0].normalize('NFC') === one || x[0] === 'Lac').map(x => [x[0].normalize('NFC'), x[2]])), stand = async (want, where) => { let got; await waitForCondition(async () => JSON.stringify(got = await accented()) === JSON.stringify(want)).catch(() => equal(got, want, where)); };
+    // The page has the choice before the next one is made.
+    const turned = async (name, to) => { await turn(name, to); await row(name).getByRole('radio', { name: to, checked: true }).waitFor(); };
+    await stand([[one, 'Private']], 'The folder');
+    await page.fill('.see-find', one.toLowerCase()); await stand([[one, 'Private'], ['Lac', 'Private']], 'Found');
+    await turned('Lac', 'Agents may read'); await reads(two + '/Lac.md', true);
+    await turned('.{1,2}t.{1,2}', 'Agents may read'); await reads(two + '/Other.md', true); await turned('.{1,2}t.{1,2}', 'Private'); await reads(two + '/Lac.md', false);
+    await stand([[one, 'Private'], ['Lac', 'Private']], 'Closed again with what is in it');
+  });
+
   await check('in a small window every name stands together, clear of what is beside it, and the line under the open part is as long as the part', async () => {
     await start();
     const wrong = () => page.evaluate(async () => {

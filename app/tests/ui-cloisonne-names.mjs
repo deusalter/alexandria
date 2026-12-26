@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // UI test: on Cloisonné a name stands inside its pane with its words whole, however close you are. A name too wide for its
 // pane waits until you are closer; its last letter never falls to a line of its own, nor its last line under the edge.
+// Whether it can be read there is looked at in ui-cloisonne-enamel.
 // Names written without spaces: -scripts.
 import { must, namesSuite } from './helpers/cloisonne-names.mjs';
 
