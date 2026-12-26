@@ -21,6 +21,15 @@ const script = (state, meta) => `{
   if (typeof state.theme === 'string') page.theme = state.theme; // else the first one, which the page names itself
   const light = state['light.computer'] === true ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day') : state.light ?? state['light.' + page.theme]; // one for all themes; an older archive kept one for each
   if (typeof light === 'string') page.light = light; else delete page.light;
+  // Only the worn theme's sheet is fetched now, before anything is painted; the others when wanted (ui/js/loader.js).
+  const worn = 'themes/' + (new URLSearchParams(location.search).get('theme') || page.theme) + '/theme.css';
+  for (const link of document.querySelectorAll('link[data-lazy]')) if (link.dataset.lazy === worn) link.href = worn;
+  // Its faces are asked for with it, and not only when the first word is drawn: else the first page is seen in others for a moment.
+  const sheet = [...document.querySelectorAll('link[data-lazy]')].find((l) => l.dataset.lazy === worn);
+  sheet?.addEventListener('load', () => {
+    const s = getComputedStyle(document.documentElement), of = (name) => s.getPropertyValue(name).trim();
+    for (const [style, face] of [['400', '--f-label'], ['italic', '--f-label'], [of('--title-style') + ' ' + (of('--title-weight') || 400), '--f-display'], ['400', '--f-text'], ['400', '--f-you']]) if (of(face)) document.fonts.load(style + ' 16px ' + of(face), 'Aa').catch(() => {});
+  }, { once: true });
 }
 `;
 

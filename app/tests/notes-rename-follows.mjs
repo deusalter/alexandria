@@ -4,6 +4,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { moveNoteOrFolder } from '../server/notes/store.mjs';
+import { beginMove, finishMove } from '../server/notes/half-moved.mjs';
+import { contentRevision } from '../server/fs-atomic.mjs';
+import { getVersion, listVersions } from '../server/manuscripts/versions.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 
@@ -29,8 +32,26 @@ try {
   assert.match(await read('memory/notes/Plans/Arc.md'), /^\[\[Maren Vale\]\] leaves in \[\[01 Frost\]\]\./);
   const meta = JSON.parse(await read('manuscripts/ms-glass/manuscript.json'));
   assert.equal(meta.words, meta.chapters[0].words + meta.chapters[1].words);
-  assert.deepEqual(done.updatedFiles.map((f) => f.path).sort(), ['Plans/Arc.md', 'manuscripts/ms-glass/01-frost.md', 'memory/yours/2026-12-20-a-day.md'].sort());
+  assert.deepEqual(done.updatedFiles.map((f) => f.path), ['Plans/Arc.md']);
+  assert.deepEqual(done.updatedBeyond.map((f) => f.path).sort(), ['manuscripts/ms-glass/01-frost.md', 'memory/yours/2026-12-20-a-day.md']);
   console.log('PASS a renamed note takes the links in chapters and days with it');
+
+  // The draft from before is a version of it, with the links as they were.
+  const [version] = await listVersions(dir, 'ms-glass');
+  assert.equal((await getVersion(dir, 'ms-glass', version.id)).texts['01'].text ?? (await getVersion(dir, 'ms-glass', version.id)).texts['01'], ONE);
+  console.log('PASS the draft from before the rename is kept as a version');
+
+  // The app stopped right after the note had moved: the links in chapters and days are changed when it starts again,
+  // and a chapter that says something else by now is left alone.
+  const day = await read('memory/yours/2026-12-20-a-day.md'), one = await read('manuscripts/ms-glass/01-frost.md');
+  await beginMove(dir, { from: 'Characters/Maren Vale.md', to: 'Characters/Maren Holt.md', isDir: false, writes: [], beyond: [
+    { path: 'memory/yours/2026-12-20-a-day.md', was: contentRevision(day), text: day.replace('Maren Vale', 'Maren Holt') },
+    { path: 'manuscripts/ms-glass/01-frost.md', was: contentRevision('something else'), text: 'not this' }] });
+  await fs.rename(path.join(dir, 'memory/notes/Characters/Maren Vale.md'), path.join(dir, 'memory/notes/Characters/Maren Holt.md'));
+  await finishMove(dir);
+  assert.equal(await read('memory/yours/2026-12-20-a-day.md'), day.replace('Maren Vale', 'Maren Holt'));
+  assert.equal(await read('manuscripts/ms-glass/01-frost.md'), one);
+  console.log('PASS a move the app did not live to end is ended in chapters and days too');
 } catch (e) {
   failed++;
   console.log('FAIL ' + (e.stack || e));
