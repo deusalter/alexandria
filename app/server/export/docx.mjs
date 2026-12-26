@@ -1,4 +1,4 @@
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -349,7 +349,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
     if (block.type === 'blockquote') {
       const nested = renderBlocks(block.blocks, ctx, chapterFootnotes, {
         sceneBreakGlyph,
-        isQuote: true,
+        isQuote: Math.min(4, Number(isQuote) + 1), // how many quotations it stands in
         firstAfterHeading: false,
       });
       out.push(...nested);
@@ -363,7 +363,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
         const lineXml = renderInlines(lineInlines, ctx, chapterFootnotes, {}, true);
         return idx < lines.length - 1 ? `${lineXml}<w:r><w:br/></w:r>` : lineXml;
       }).join('');
-      out.push(renderParagraph(runs, { pStyle: 'Verse', way: block }));
+      out.push(renderParagraph(runs, { pStyle: isQuote ? 'QuoteVerse' : 'Verse', way: block }));
       afterBreakOrHeading = true;
       continue;
     }
@@ -414,7 +414,7 @@ function renderBlocks(blocks, ctx, chapterFootnotes, { sceneBreakGlyph, isQuote 
       const runs = renderInlines(block.inlines, ctx, chapterFootnotes, {}, true);
       let pStyle = 'Normal';
       if (isQuote) {
-        pStyle = 'Quote';
+        pStyle = isQuote > 1 ? `Quote${isQuote}` : 'Quote';
       } else if (ctx.preset === 'essay' && afterBreakOrHeading) {
         pStyle = 'FirstParagraph';
       }
@@ -609,6 +609,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:rPr>
   </w:style>
 
+${[2, 3, 4].map((n) => `  <w:style w:type="paragraph" w:styleId="Quote${n}">
+    <w:name w:val="Quote ${n}"/>
+    <w:basedOn w:val="Quote"/>
+    <w:pPr>
+      <w:ind w:left="${360 + 360 * n}" w:right="${(isMs ? 720 : 480) + 360 * (n - 1)}" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+`).join('\n')}
   <w:style w:type="paragraph" w:styleId="Verse">
     <w:name w:val="Verse"/>
     <w:basedOn w:val="Normal"/>
@@ -617,6 +625,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
       <w:keepLines/>
       <w:spacing w:before="180" w:after="180" w:line="${isMs ? 480 : 324}" w:lineRule="auto"/>
       <w:ind w:left="720" w:firstLine="0"/>
+    </w:pPr>
+  </w:style>
+
+  <w:style w:type="paragraph" w:styleId="QuoteVerse">
+    <w:name w:val="Quote Verse"/>
+    <w:basedOn w:val="Verse"/>
+    <w:pPr>
+      <w:ind w:left="1080" w:firstLine="0"/>
     </w:pPr>
   </w:style>
 
@@ -766,6 +782,14 @@ function buildStylesXml({ preset, font, book, citationStyle = '' }) {
     </w:rPr>
   </w:style>
 
+  <w:style w:type="character" w:styleId="SetApart">
+    <w:name w:val="Set Apart"/>
+    <w:rPr>
+      <w:b/>
+      <w:bCs/>
+    </w:rPr>
+  </w:style>
+
   <w:style w:type="character" w:styleId="NoteComma">
     <w:name w:val="Note Comma"/>
     <w:rPr>
@@ -838,6 +862,9 @@ function buildPageFieldRuns() {
   );
 }
 
+/** Greek capitals carry no accents. */
+const capitals = (s) => s.toLocaleUpperCase(/\p{Script=Greek}/u.test(s) ? 'el' : 'en');
+
 function buildHeaderXml({ preset, ms, citationStyle = '' }) {
   if (preset === 'paper') { // the page, and before it your surname where MLA is asked for
     const surname = /^(mla|modern-language)/i.test(citationStyle) ? surnameOf(ms.author) : '';
@@ -845,8 +872,8 @@ function buildHeaderXml({ preset, ms, citationStyle = '' }) {
   }
   if (preset === 'manuscript') {
     const surname = surnameOf(ms.author);
-    const shortUpper = ms.shortTitle.toUpperCase();
-    const prefix = surname ? `${surname.toUpperCase()} / ${shortUpper} / ` : `${shortUpper} / `;
+    const shortUpper = capitals(ms.shortTitle);
+    const prefix = surname ? `${capitals(surname)} / ${shortUpper} / ` : `${shortUpper} / `;
     const runs = renderTextRun(prefix) + buildPageFieldRuns();
     return `${XML_HEADER}<w:hdr xmlns:w="${W_NS}">${renderParagraph(runs, { pStyle: 'Header', jc: 'right', way: lineWay(ms.shortTitle) })}</w:hdr>\n`;
   }
@@ -1277,7 +1304,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ctx.chapterUsedFootnotes = new Set();
     ctx.chapterImageAltCount = 0;
 
-    if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
+    const opensPart = ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart;
+    if (opensPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
       const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
@@ -1301,7 +1329,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
         bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
           way: titleWay,
-          pageBreakBefore: idx > 0,
+          pageBreakBefore: idx > 0 || opensPart, // the first part has a page of its own, like the others
         }));
       } else if (chTitle) {
         const headingRuns = headingInlines
@@ -1403,7 +1431,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   ];
 
   const buffer = buildZip(entries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.docx`,

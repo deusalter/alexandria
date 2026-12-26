@@ -1,17 +1,17 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
-// Two suites share these checks, so that they can run side by side: ui-reader-page-a and -b, each every second one.
+// Four suites share these checks, so that they can run side by side: ui-reader-page-a, -b and -c, each every third one, and -d.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './reader.mjs';
 import { besideThePage } from './beside.mjs';
 
-const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, second = new URL(import.meta.url).searchParams.get('half') === 'b', M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, part = 'abcd'.indexOf(new URL(import.meta.url).searchParams.get('part')), M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 
-const half = (checks) => checks.filter((_, i) => i % 2 === +second);
-await t.together(half([
+const mine = (checks) => checks.filter((_, i) => i % 3 === part);
+await t.together(mine([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
@@ -392,11 +392,11 @@ await t.together(half([
     }
   }),
 ]));
-// What comes now is asked for one after the other, and by the second half alone.
-if (second) {
-await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+// What comes now is asked for one after the other, and by the last suite alone.
+if (part === 3) {
+await check('an address that leads nowhere opens the book you were in; an empty archive whose first books cannot be told says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
-  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.nothing', init: () => { const ask = window.fetch; window.fetch = (at, ...how) => (/\/api\/starters$/.test(String(at?.url || at)) ? Promise.resolve(new Response('{}', { status: 500 })) : ask(at, ...how)); } }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
   equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.nothing h1'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
     const light = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], .05); };
     for (const theme of themes) for (const by of ['day', 'night']) { html.dataset.theme = theme; html.dataset.light = by; const two = [light(getComputedStyle(line).color), light(getComputedStyle(html).getPropertyValue('--ground').trim())], at = Math.max(...two) / Math.min(...two); if (at < 7) faint.push(theme + ' by ' + by + ': ' + at.toFixed(1)); }

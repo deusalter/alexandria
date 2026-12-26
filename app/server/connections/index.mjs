@@ -12,12 +12,14 @@ import {
   isLinkedNoteRef,
 } from './linked-notes.mjs';
 import {
+  UNREADABLE,
   answerContestedDiscovery,
   assertIsolatedContestAgent,
   assertIsolatedJudgeAgent,
   buildPrivacyChecker,
   checkRefsPrivacy,
   discoveryPrivacyCheckItems,
+  isAgentsTrouble,
   judgeCandidate,
   normalizeAgentId,
   verifyDiscoveryNodesInArchive,
@@ -420,7 +422,7 @@ export async function lookForDiscovery(
   if (candidates.length === 0) {
     return {
       status: 'none',
-      reason: 'No eligible unjudged passage pairs were found in the archive.',
+      reason: 'There is nothing new to compare here.',
       attempts: 0,
       ...(localOnly.length > 0 ? { localOnly } : {}),
     };
@@ -563,7 +565,7 @@ export async function lookForDiscovery(
           // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
           if (err?.dispatched === false) {
             await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-          } else {
+          } else if (!isAgentsTrouble(err)) {
             markPairError(archiveDir, cand.key);
           }
           if (lookEntry.reason && err?.aborted) {
@@ -604,7 +606,7 @@ export async function lookForDiscovery(
           return { status: 'found', discovery: saved, attempts };
         }
 
-        lastReason = res.reason || lastReason;
+        lastReason = (res.malformed ? UNREADABLE : res.reason) || lastReason;
         // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
         // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
         if (!res.malformed) {
