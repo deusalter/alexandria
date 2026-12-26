@@ -98,6 +98,15 @@ try {
     assert.deepEqual([got.days, got.linked, got.picture, got.latest], [[], null, null, []]);
     assert.deepEqual(got.manuscripts.map(m => [/^ms-/.test(m.id), m.title, m.begins]), [[true, 'The mill', 'It was brought by water.']]);
     assert.deepEqual([got.books.map(b => b.title), got.templates.map(t => [t.id, t.title])], [['On walking'], [['note/Walk.md', 'Walk']]]);
+    const at = path.join(without, 'manuscripts', got.manuscripts[0].id);
+    fs.rmSync(path.join(at, fs.readdirSync(at).find(f => /^01-/.test(f))));
+    assert.deepEqual((await whatArrived(without)).manuscripts.map(m => m.begins), ['It stood there for forty years.'], 'its first chapter was taken away since');
+  });
+  await check('a note whose letters cannot be read is not shown', async () => {
+    fs.writeFileSync(path.join(tmp, 'novel', 'Odd.md'), Buffer.from([0xff, 0xfe, 0x41, 0x42]));
+    await importObsidianVault(without, { vaultPath: path.join(tmp, 'novel'), folders: [{ path: '', action: 'notes' }] });
+    assert.ok(fs.existsSync(path.join(without, 'memory/notes/Odd.md')));
+    assert.deepEqual((await whatArrived(without)).latest.filter(n => n.path === 'Odd.md'), []);
   });
 
   await check('a note is as old here as it was there', () => {
