@@ -10,7 +10,7 @@ import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
 import { createArchiveBackup, restoreArchiveBackup } from '../server/export/backup.mjs';
 import { atomicWriteFile, copyToTrash, lastWritten, moveToTrash, todayIso } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDay } from '../server/history/restore.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -372,6 +372,20 @@ await check('a loss is noticed though a day without it has been kept since, and 
   const [item] = (await look(dir, { now: Date.now() + 9 * 24 * HOUR })).items;
   assert.equal(item?.file, 'summons/s-1.json');
   assert.equal(item.fix.kind, 'restore');
+});
+
+await check('a note that comes back has its earlier days still when you name it anew, also beside a second one with its words', async () => {
+  const dir = await archive('named');
+  await lose(dir, 'memory/notes/deep/idea.md');
+  const { items } = await runCheck(dir, { retryMs: 0, synced: false });
+  assert.deepEqual(listed(items), ['gone memory/notes/deep/idea.md']);
+  await put(dir, 'memory/notes/second.md', FILES['memory/notes/deep/idea.md']);
+  await keepDay(dir);
+  await resolveCheck(dir, { ids: items.map((i) => i.id) });
+  await put(dir, 'memory/notes/deep/idea.md', 'Written anew.\n');
+  await moveNoteOrFolder(dir, 'deep/idea.md', 'deep/plan.md');
+  assert.equal((await listPageHistory(dir, { relPath: 'memory/notes/deep/plan.md' })).versions.length, 1);
+  await close(dir);
 });
 
 await check('what you leave as it is is not spoken of again, until it is lost once more', async () => {

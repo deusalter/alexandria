@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Nothing holds all the words you remember: the places that hold most of them, close together, stand under Nearest.
+// Nothing holds all the words you remember: what nearly has them stands under the same headings, below what has them all.
 import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi } from './ui-harness.mjs';
@@ -26,30 +26,29 @@ const at = () => page.evaluate(() => decodeURIComponent(location.hash)), marks =
 try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#settings`, { waitUntil: 'load' }); await page.waitForSelector('.page.settings');
 
-  await runner.check('the places that hold most of what you remember stand under Nearest, those with the words closest together first', async () => {
+  await runner.check('the places that hold most of what you remember stand under the headings they always have, the one where the words are together and not the one where they are scattered', async () => {
     const got = await type('the pilots crooked compass was broken');
-    ok(got.join(' / ') === 'Nothing found / # Nearest / Long Quay, One / Pilot, People / Low Water, The Ferry / # New note / the pilots crooked compass was broken', got.join(' / '));
+    ok(got.join(' / ') === '# Yours / Low Water, The Ferry / # Notes / Pilot, People / # In books / Long Quay, One', got.join(' / '));
     ok(!/\[\[|\|/.test(await page.locator('.fi-list').innerText()), 'the marks of a link stand in a line');
     ok(await marks('.fi-list') === 'compass crooked pilot', 'marked in the list: ' + await marks('.fi-list'));
   });
   await runner.check('the first of them stands beside the list with the words that were found marked, and Enter opens it there', async () => {
-    await page.waitForFunction(() => /swore by it/.test(document.querySelector('.fi-see').innerText)); ok(await marks('.fi-see') === 'compass crooked pilot', await marks('.fi-see'));
-    await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => /will not mend/.test(document.querySelector('.fi-see').innerText)); ok(await marks('.fi-see') === 'compass crooked pilot', 'in the note: ' + await marks('.fi-see'));
-    await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => /his daughters/.test(document.querySelector('.fi-see').innerText)); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok((await at()).startsWith('#studio/' + manuscript.id), await at());
-    await type('the pilots crooked compass was broken'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#reader\/.*at=/.test(location.hash)); await page.waitForSelector('text=swore by it in every fog');
+    const besides = async (what, name) => { await page.waitForFunction((w) => document.querySelector('.fi-see').innerText.includes(w), what); ok(await marks('.fi-see') === 'compass crooked pilot', name + ': ' + await marks('.fi-see')); };
+    await besides('his daughters', 'in the chapter'); await page.keyboard.press('ArrowDown'); await besides('will not mend', 'in the note'); await page.keyboard.press('ArrowDown'); await besides('swore by it', 'in the book');
+    await page.keyboard.press('Enter'); await page.waitForFunction(() => /^#reader\/.*at=/.test(location.hash)); await page.waitForSelector('text=swore by it in every fog');
+    await type('the pilots crooked compass was broken'); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); ok((await at()).startsWith('#studio/' + manuscript.id), await at());
   });
-  await runner.check('at most five, and none where something holds all the words, or nothing holds more than half', async () => {
-    const many = await type('kiln juniper zebra'); ok(many.filter((x) => /^Kiln/.test(x)).length === 5, many.join(' / '));
-    const full = await type('kiln juniper'); ok(!full.some((x) => /Nearest|Nothing found/.test(x)), full.join(' / '));
-    const one = await type('compasses '); ok(!one.some((x) => /Nearest/.test(x)), 'for one word: ' + one.join(' / '));
-    const half = await type('smith zebra'); ok(half.join(' / ') === 'Nothing found / # New note / smith zebra', half.join(' / '));
+  await runner.check('one word may be missing when the others tell enough, and not most of them', async () => {
+    const one = await type('smith compass zebra'); ok(one.join(' / ') === '# Notes / Smith, People', one.join(' / '));
+    const often = await type('kiln juniper zebra'); ok(often[0] === 'Nothing found', 'words that most of the notes have answer without the one that nothing has: ' + often.join(' / '));
+    const most = await type('mends zebra walrus'); ok(most.join(' / ') === 'Nothing found / # New note / mends zebra walrus', 'one of three: ' + most.join(' / '));
   });
-  await runner.check('an Enter pressed before they are here opens none of them, and makes no note', async () => {
-    let go; const held = new Promise((r) => { go = r; }), before = await at(); await page.route('**/api/search/nearest?*', async (route) => { await held; await route.continue(); });
-    await type(''); await Promise.all([page.waitForRequest((r) => r.url().includes('/api/search/nearest')), page.locator('#finder input').fill('kiln juniper walrus')]); ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing before it has looked');
-    await page.keyboard.press('Enter'); go(); await page.waitForSelector('.fi-none'); await page.waitForTimeout(200);
-    ok(await page.locator('#finder').isVisible() && await at() === before, 'it leads to ' + await at()); ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'kiln juniper walrus.md')), 'a note was made');
-    await page.keyboard.press('Shift+Enter'); await page.waitForFunction(() => /kiln%20juniper%20walrus/.test(location.hash)); await page.unroute('**/api/search/nearest?*');
+  await runner.check('an Enter pressed before it is here opens nothing that only nearly has your words, and makes no note', async () => {
+    let go; const held = new Promise((r) => { go = r; }), before = await at(); await page.route('**/api/search?*', async (route) => { await held; await route.continue(); });
+    await type(''); await Promise.all([page.waitForRequest((r) => r.url().includes('/api/search?')), page.locator('#finder input').fill('smith compass walrus')]); ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing before it has looked');
+    await page.keyboard.press('Enter'); go(); await page.waitForSelector('.fi-list[aria-busy=false] .fi-hit >> text=The smith mends'); await page.waitForTimeout(200);
+    ok(await page.locator('#finder').isVisible() && await at() === before, 'it leads to ' + await at()); ok(!fs.existsSync(path.join(srv.archiveDir, 'memory', 'notes', 'smith compass walrus.md')), 'a note was made');
+    await page.keyboard.press('Shift+Enter'); await page.waitForFunction(() => /smith%20compass%20walrus/.test(location.hash)); await page.unroute('**/api/search?*');
   });
   await runner.check('no script failed', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
