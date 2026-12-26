@@ -12,7 +12,7 @@ import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
 import { getDraft, keepNumbersFor, restoreVersion, saveDraft } from '../server/manuscripts/draft.mjs';
-import { createNamedVersion } from '../server/manuscripts/versions.mjs';
+import { createNamedVersion, loadVersionFull } from '../server/manuscripts/versions.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
@@ -119,6 +119,21 @@ async function row(seed) {
       for (const x of shut) for (const y of d.manuscript.chapters) if (!shut.some((z) => z.n === y.n) && of(y).some((m) => of(x).includes(m))) shut.push(y);
       for (const x of shut) { await setExclusion(own, x.id, true, { label: x.title }); for (const m of of(x)) hidden.add(m); }
       return shut.map((x) => x.id).join(' ');
+    },
+    async open() {
+      const { c } = await one();
+      await keepNumbersFor(own, c.id);
+      await setExclusion(own, c.id, false);
+      for (const m of marksIn((await draft()).texts[nn(c)].text)) hidden.delete(m);
+      return c.id;
+    },
+    async 'a version back, by the page'() {
+      if (!versions.length) return;
+      const id = chance.of(versions), { d } = await one();
+      await createNamedVersion(own, ID, { name: 'before', before: id });
+      const { entries, texts } = await loadVersionFull(own, ID, id);
+      await save(d, entries, Object.fromEntries(entries.map((e) => [e.nn, texts[e.nn].text])));
+      return id;
     },
   };
 
