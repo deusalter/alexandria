@@ -6,6 +6,7 @@ import path from 'node:path';
 import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { listNotes } from '../server/notes/store.mjs';
 
 let failed = 0;
 
@@ -244,6 +245,20 @@ async function run() {
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });
 
+    await check('a question finds the note that writes wifi as Wi-Fi, and a short note though a few very long ones have its words', async () => {
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-questions-')), notes = path.join(dir, 'memory', 'notes');
+      await fsp.mkdir(notes, { recursive: true });
+      const long = Array.from({ length: 3000 }, (_, i) => `The ${i % 2 ? 'gannet' : 'whimbrel'} was seen on day ${i}, a long way out over the water.`).join('\n\n');
+      for (let i = 0; i < 5; i++) await fsp.writeFile(path.join(notes, `Log ${i}.md`), long);
+      await fsp.writeFile(path.join(notes, 'Birds.md'), 'One gannet chased a whimbrel over the pier.\n');
+      await fsp.writeFile(path.join(notes, 'Cottage.md'), 'The Wi-Fi password is on the back of the clock.\n');
+      try {
+        const asked = async (q) => (await listNotes(dir, { q, near: true })).notes;
+        assert.equal((await asked('wifi password'))[0]?.title, 'Cottage');
+        assert.ok((await asked('which gannets chase whimbrels')).some((n) => n.title === 'Birds'), 'the short one is not found');
+        assert.deepEqual((await listNotes(dir, { q: 'wifi password' })).notes, [], 'not asked as a question, it is guessed at');
+      } finally { closeNoteIndex(dir); await fsp.rm(dir, { recursive: true, force: true }); }
+    });
     await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
       const front = '---\ncreated: 2025-01-04\ntags: [january, water]\nsource: https://example.org/pond\n---\n';
       await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Pond', content: front + 'The pond froze in January.\n' });
@@ -637,6 +652,16 @@ async function run() {
       const gone = await during(() => fs.unlinkSync(file), { expectedRev: (await apiJson(base, 'GET', '/api/notes/file?path=Race.md')).json.note.rev });
       assert.equal(gone.status, 404, 'A note taken away is not brought back'); assert.equal(fs.existsSync(file), false);
       assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((n) => n.endsWith('.tmp')), [], 'Nothing is left beside it');
+    });
+
+    await check('a new note that another program names a moment later is told from the ones that began with the same name', async () => {
+      const base = `http://127.0.0.1:${srv.port}`, at = (n) => path.join(tmpArchive, 'memory', 'notes', 'Begun', n), old = '/api/notes/file?path=' + encodeURIComponent('Begun/Untitled.md');
+      const begin = async (content) => assert.equal((await apiJson(base, 'POST', '/api/notes/file', { folder: 'Begun', content })).json.note.path, 'Begun/Untitled.md');
+      await begin('Gulls.'); await apiJson(base, 'POST', '/api/notes/move', { from: 'Begun/Untitled.md', to: 'Begun/Gulls.md' });
+      for (const n of ['Terns', 'Skuas']) {
+        await begin(`${n} went south.`); await fsp.rename(at('Untitled.md'), at(`${n}.md`));
+        assert.equal((await apiJson(base, 'GET', old)).json.now, `Begun/${n}.md`);
+      }
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

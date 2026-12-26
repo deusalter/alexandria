@@ -35,7 +35,7 @@
 }
 /* The reading page is zoomed as a whole, so its unit is not scaled a second time. */
 .reading-body { --u: 0.0625rem; }
-@media (max-width: 1199px) { :root, .reading-body { --edge: var(--s-5); } }
+@media (max-width: 74.9375em) { :root, .reading-body { --edge: var(--s-5); } }
 @media (prefers-reduced-motion: reduce) { :root, .reading-body { --m-1: 0ms; --m-2: 0ms; --m-3: 0ms; } }
 
 /* Put `even` on the root of a place once it uses the steps. Every face is then drawn at the same apparent size

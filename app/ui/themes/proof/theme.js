@@ -142,6 +142,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
     shelf(el, ctx) {
       const { h } = kit, bare = ctx.alone && !ctx.bare, beside = bare ? 0 : 104, plate = (w, high) => Math.min(w - beside, high / 1.5);
