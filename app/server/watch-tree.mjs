@@ -5,18 +5,32 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
+const gone = (root) => Object.assign(new Error(`The folder is gone: ${root}`), { code: 'ENOENT' });
+
 /**
- * fs.watch. When the folder itself is deleted, Windows tells of that without end, with its whole path for a name: a
- * hundred thousand times a second, so that nothing else is done. Here it is told once, to on('error').
+ * Whether an event says that the watched folder itself went, also when another one stands in its place by now. Windows gives
+ * the whole path for a name then, Linux the folder's own name, once: what is made there afterwards is never told of.
+ */
+function whenItGoes(root) {
+  const which = () => { try { const s = fs.statSync(root, { bigint: true }); return `${s.ino} ${s.birthtimeNs}`; } catch { return ''; } };
+  if (process.platform === 'win32') return (type, name) => Boolean(name) && path.isAbsolute(String(name));
+  const first = which(), own = path.basename(root);
+  return (type, name) => type === 'rename' && String(name) === own && which() !== first;
+}
+
+/**
+ * fs.watch. When the folder itself is deleted, Windows tells of that without end: a hundred thousand times a second, so
+ * that nothing else is done. Here it is told once, to on('error').
  */
 export function watchFolder(root, options, onEvent) {
+  const went = whenItGoes(root);
   let over = false;
   const w = fs.watch(root, options, (type, name) => {
-    if (process.platform !== 'win32' || !name || !path.isAbsolute(String(name))) return onEvent(type, name);
     if (over) return;
+    if (!went(type, name)) return onEvent(type, name);
     over = true;
     w.close();
-    w.emit('error', Object.assign(new Error(`The folder is gone: ${root}`), { code: 'ENOENT' }));
+    w.emit('error', gone(root));
   });
   return w;
 }
@@ -24,7 +38,7 @@ export function watchFolder(root, options, onEvent) {
 /** onEvent(type, name from the root); skip(name) leaves a folder out. Has on('error') and close(), like fs.watch. */
 export function watchTree(root, onEvent, { skip = () => false, platform = process.platform } = {}) {
   if (platform !== 'linux') return watchFolder(root, { recursive: true, persistent: false }, onEvent);
-  const out = new EventEmitter(), held = new Map(); // folder, from the root: its watcher
+  const out = new EventEmitter(), held = new Map(), went = whenItGoes(root); // held: folder, from the root: its watcher
   let closed = false;
   const under = (rel) => [...held.keys()].filter((k) => k === rel || k.startsWith(rel + path.sep));
   const drop = (rel) => { for (const k of under(rel)) { held.get(k).close(); held.delete(k); } };
@@ -35,6 +49,7 @@ export function watchTree(root, onEvent, { skip = () => false, platform = proces
     try {
       w = fs.watch(at, { persistent: false }, (type, name) => {
         if (closed) return;
+        if (!rel && went(type, name)) { out.close(); out.emit('error', gone(root)); return; }
         if (name === null || name === undefined) return onEvent(type, null);
         const child = path.join(rel, String(name));
         onEvent(type, child);
