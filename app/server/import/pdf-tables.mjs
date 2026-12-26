@@ -90,6 +90,7 @@ export function findTables(items, o) {
     const within = (i, j) => bands.filter((b) => b.y > set.at[i] && b.y - b.height * 0.3 < set.at[j]);
     const sided = (j) => [...uprights, ...sides].some((l) => l.from < set.at[j - 1] + 3 && l.to > set.at[j] - 3);
     for (let i = 0; i < set.at.length - 1;) {
+      if (i && sided(i) && !sided(i + 1)) { i++; continue; }   // what comes after a table that has ruled sides
       let j = i;
       while (j + 1 < set.at.length) {
         const own = within(j, j + 1), says = (b) => b?.items.map((it) => it.str).join('').replace(/\s+/g, '');
@@ -305,6 +306,24 @@ function rowsOf(lines, columns, { sure, grid, size, o }) {
   };
   // Within a piece a line that has as much as its first one is a row of its own, unless it goes on
   const own = (line, row) => count(line) === count(row.lines[0]) && (count(line) === columns.length || (!grid && line.cells[0] && count(line) > 1)) && !wraps(line, row, true);
+  // Two numbers under one another are never one cell: each line has its row, also where a value is missing in it. What
+  // stands in the middle of them all, and beside neither the first nor the last, is a cell over all of these rows
+  const isNumber = (l, k) => l.cells[k] && NUMBER_RE.test(l.cells[k].text), counted = numbers.some((k) => lines.filter((l) => isNumber(l, k)).length > 1);
+  if (grid && counted) {
+    const middle = (lines[0].y + lines.at(-1).y) / 2, over = columns.map((c, k) => {
+      const own = lines.filter((l) => l.cells[k]);
+      return !c.number && own.length > 0 && !lines[0].cells[k] && !lines.at(-1).cells[k] && Math.abs(own.reduce((n, l) => n + l.y, 0) / own.length - middle) < size * 0.4;
+    });
+    const rows = [];
+    for (const l of lines) {
+      const own = l.cells.map((c, k) => (over[k] ? null : c));
+      if (!own.some(Boolean)) continue;
+      const last = rows.at(-1), goesOn = last && !numbers.some((k) => isNumber(l, k)) && own.every((c, k) => !c || (last.cells[k].length && (/^\p{Ll}/u.test(c.text) || /\p{L}[-\u2010]$/u.test(last.cells[k].at(-1).text))));
+      if (goesOn) { last.lines.push(l); own.forEach((c, k) => c && last.cells[k].push(c)); } else rows.push({ lines: [l], cells: own.map((c) => (c ? [c] : [])) });
+    }
+    over.forEach((yes, k) => { if (yes) rows[0].cells[k] = lines.map((l) => l.cells[k]).filter(Boolean); });
+    return rows;
+  }
   // The name of a group beside its rows, in their middle: where none of them goes on in the next, each is one
   const named = (l) => count(l) === 1 && l.cells[0], body = lines.filter((l) => !named(l)), other = (l) => l.cells.map((c, k) => (k && c ? 1 : 0)).join('');
   if (grid && body.length > 1 && !lines[0].cells[0] && lines.filter((l) => l.cells[0]).length === 1 && other(body[0]).split('1').length > 2 && body.every((l) => other(l) === other(body[0])) &&

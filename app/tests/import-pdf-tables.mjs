@@ -110,6 +110,12 @@ try {
     }
   });
 
+  await runner.check('a table between two others of another width is none of their rows', async () => {
+    const few = HARBOURS.slice(0, 3), narrow = few.map((r) => r.slice(0, 2)), thin = (y) => [...box([56, 176, 240], few.map((_, i) => y - 12 + i * 18).concat(y - 12 + few.length * 18)), ...narrow.flatMap((r, i) => rows([r], GRID, y + i * 18))];
+    const blocks = await shown([...boxed(few, 80), ['Then.', LEFT, 146], ...thin(170), ['Now.', LEFT, 236], ...boxed(few, 260), ...lines(PARA, 350)]);
+    assert.deepEqual(tables(blocks).map((b) => [...b.headers, ...b.rows]), [few, narrow, few]);
+  });
+
   await runner.check('a cell over several rows stands in the first of them, and the others keep theirs', async () => {
     const at = (y, x = 176) => rule(y, x, 320), page = [...lines(PARA, 60),
       ...box([56, 176, 256, 320], [108, 126, 180, 216]), at(144), at(162), at(198),
@@ -129,6 +135,14 @@ try {
     const next = [...rows([['', 'Fal', '2'], ['North', 'Gair', '5']], GRID, 60, { step: 18 }), rule(66, 56, 320), rule(84, 56, 320), ...sides(48, 84), ...lines(PARA, 120)];
     const [joined] = tables(await shown(over, next));
     assert.deepEqual(joined.rows.slice(-3), [['', 'Esk', '7'], ['', 'Fal', '2'], ['North', 'Gair', '5']]);
+  });
+
+  await runner.check('so do they when a value is missing, when their names begin small, and beside two merged cells', async () => {
+    const X = [LEFT, 130, 190, 270], page = [...lines(PARA, 60), ...box([56, 126, 186, 266, 330], [108, 126, 186, 216]), ...rows([['Coast', 'Age', 'Port', 'Boats']], X, 120),
+      ...rows([['', '', 'Aber', '12'], ['', '', 'Brill', '8'], ['', '', 'Corran', ''], ['', '', 'Fane', '9']], X, 138, { step: 14 }), ['East', LEFT, 159], ['Old', 130, 159],
+      ...rows([['', '', 'dev', '4'], ['', '', 'test', '6']], X, 198, { step: 14 }), ['West', LEFT, 205], ['New', 130, 205]];
+    const [table] = tables(await shown(page));
+    assert.deepEqual(table.rows, [['East', 'Old', 'Aber', '12'], ['', '', 'Brill', '8'], ['', '', 'Corran', ''], ['', '', 'Fane', '9'], ['West', 'New', 'dev', '4'], ['', '', 'test', '6']]);
   });
 
   await runner.check('the same words before a table and after it, on its last page, are both kept', async () => {
