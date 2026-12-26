@@ -23,6 +23,7 @@ export const routes = [
         textId: query.get('textId'),
         blockId: query.get('blockId'),
         manuscript: query.get('manuscript'),
+        outside: query.get('outside'),
         places: query.get('places') === '0' ? false : query.get('places') === 'all' ? 'all' : true,
       }));
     },

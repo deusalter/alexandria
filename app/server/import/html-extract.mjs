@@ -11,6 +11,7 @@ import {
   countTextWords,
 } from './common.mjs';
 import { IMPORT_LIMITS, assertSafeDomDepth } from '../import-guard.mjs';
+import { partsInOrder } from './columns.mjs';
 
 export const FORBIDDEN_TAGS = new Set([
   'script',
@@ -822,7 +823,7 @@ const EAST_CORE_CP_RE = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\
 const EAST_PUNCT_CP_RE = /^[“”‘’—―…]$/;
 
 // twoWords: whether a letter is a word of its own before the word after it, where that is known.
-function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = null } = {}) {
+function normalizeSegmentList(segments, { preserveBreaks = false, isPreformatted = false, twoWords = null } = {}) {
   if (!preserveBreaks) {
     let out = '';
     const emRanges = [];
@@ -989,6 +990,16 @@ function normalizeSegmentList(segments, { preserveBreaks = false, twoWords = nul
       }
     }
   }
+
+  // A line that is pushed in with spaces that hold, or as it was typed, stands further in than the others by about as much.
+  // Where nothing was typed, the ordinary spaces before a line only lay out the file, and several between two that hold are one. What the book's style pushes in comes on top.
+  const before = (line) => { const by = /^\s*/.exec(line)[0]; return isPreformatted ? by : by.replace(/^[ \t\n\f\r]+|[ \t\n\f\r]+$/g, '').replace(/[ \t\n\f\r]+/g, ' '); };
+  const pushed = rawLines.map((rl) => { const by = before(rl.segs.map((s) => s.text || '').join('')); return by.length < 2 && !/[\u00A0\u2002\u2003]/.test(by) ? 0 : by.length + 3 * by.split('\u2003').length + by.split('\u2002').length - 4; });
+  const said = rawLines.map((rl) => rl.segs.some((s) => /\S/.test(s.text || ''))), least = Math.min(...pushed.filter((_, i) => said[i]));
+  rawLines.forEach((rl, i) => {
+    if (!said[i] || !pushed[i]) return; if (pushed[i] > least) rl.indent = Math.min(8, (rl.indent || 0) + Math.max(1, Math.round((pushed[i] - least) / 3)));
+    rl.segs = rl.segs.map((s, k) => (rl.segs.slice(0, k).some((x) => /\S/.test(x.text || '')) ? s : { ...s, ...(s.text ? { text: s.text.trimStart() } : {}) }));
+  });
 
   const normLines = rawLines.map((rl) => {
     const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
@@ -1292,7 +1303,7 @@ export function extractRichInlineFromNodes(nodeList, opts = {}) {
   for (const n of nodeList) {
     walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
   }
-  const result = normalizeSegmentList(segments, { preserveBreaks, twoWords: opts.twoWords });
+  const result = normalizeSegmentList(segments, { preserveBreaks, isPreformatted, twoWords: opts.twoWords });
   if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
     fnHrefs.push(...result.refMarks);
   }
@@ -2688,7 +2699,7 @@ export function extractHtmlDocument(html, {
 
   function emitSingleVerseNode(node, isPre, curDir, curLang) {
     const fnHrefs = [];
-    const rich = extractRichInline(node, {
+    const rich = extractRichInline(isPre ? partsInOrder(node) : node, {
       preserveBreaks: true,
       isPreformatted: isPre,
       skipNodeSet: footnoteNodeSet,
@@ -3346,6 +3357,7 @@ export function extractHtmlDocument(html, {
   // A play that is set as a table, who speaks beside what is said: each speech is a paragraph, or lines of verse, of its own,
   // and begins with the name.
   function emitPlay(rows, curDir, curLang) {
+    const alone = (name, row, dir, lang) => pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, dir, lang);
     for (const row of rows) {
       const id = getAttr(row, 'id').trim(); if (id) pendingIds.add(id);
       let name = null;
@@ -3353,6 +3365,7 @@ export function extractHtmlDocument(html, {
         if (isSpeaker(cell)) {
           const fnHrefs = [], rich = extractRichInline(cell, { skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage });
           for (const known of collectAnchorIds(cell)) pendingIds.add(known);
+          if (rich.text && name) alone(name, row, curDir, curLang);   // two who speak at once
           if (rich.text) name = { text: rich.text, fnHrefs };
           continue;
         }
@@ -3370,10 +3383,12 @@ export function extractHtmlDocument(html, {
           said.sc = [[0, name.text.length], ...(said.sc || [])];
           said.fnHrefs = [...name.fnHrefs, ...(said.fnHrefs || []).map((ref) => ({ ...ref, at: ref.at + on, markerStart: ref.markerStart + on, markerEnd: ref.markerEnd + on }))];
           delete said.dropcap;
-          name = null;
+        } else {   // a letter that is read out, a quotation: the name stands over it
+          const all = items.splice(from); alone(name, row, curDir, curLang); items.push(...all);
         }
+        name = null;
       }
-      if (name) pushTextItem({ kind: 'p', text: name.text, em: [], strong: [], sc: [[0, name.text.length]], ruby: [], ids: flushPendingIds(), fnHrefs: name.fnHrefs }, row, curDir, curLang);
+      if (name) alone(name, row, curDir, curLang);
     }
   }
 
@@ -3408,7 +3423,8 @@ export function extractHtmlDocument(html, {
         }
         return !containsNonDropcapImage(c) && !countElements(c, (el) => tagName(el) === 'img' || tagName(el) === 'svg' || tagName(el) === 'hr') && !collapseProseWhitespace(extractPlainTextSimple(c)) && collectAnchorIds(c).size > 0;
       };
-      const after = container.children.slice(at + 1).find((c) => !isSkipBetween(c));
+      let next = at + 1; while (next < container.children.length && isSkipBetween(container.children[next])) next++;
+      const after = container.children[next];
       const ofTheBook = (n) => isElement(n) && !isPgBoilerplateNode(n) && !footnoteNodeSet.has(n) && !isTocNavNode(n);
       if (after && ofTheBook(ch) && ofTheBook(after) && joinLoneInitial(ch, after, mergedCss, times, twoWords)) {
         flushInline();
@@ -3550,6 +3566,8 @@ export function extractHtmlDocument(html, {
 
     const play = tag === 'table' && rowsOfPlay(node);
     if (play) {
+      const caption = (node.children || []).find((c) => tagName(c) === 'caption');
+      if (caption) emitParagraphOrLeaf(caption, nextDir, nextLang);
       emitPlay(play, nextDir, nextLang);
       return;
     }
