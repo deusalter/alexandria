@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   atomicWriteFile,
   atomicWriteJson,
+  bytesNow,
   contentRevision,
   copyToTrash,
   ensureDir,
@@ -2528,13 +2529,15 @@ async function restorePageVersionUnlocked(
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
   await inTurnOf(base, resolvedPath, async () => {
     // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
-    const now = await safeReadBuf(targetAbs);
-    if (now ? !currentBuf?.equals(now) : currentBuf) {
+    const still = () => {
+      const now = bytesNow(targetAbs);
+      if (now ? currentBuf?.equals(now) : !currentBuf) return;
       const err = httpError(409, 'This page changed while an earlier day of it was brought back.');
       err.currentRev = now ? contentRevision(now) : null;
       throw err;
-    }
-    await atomicWriteFile(targetAbs, back);
+    };
+    still();
+    await atomicWriteFile(targetAbs, back, 'utf8', { lastLook: still });
   });
   if (page.chapter && !page.chapter.now) {
     try {
