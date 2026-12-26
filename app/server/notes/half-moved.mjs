@@ -7,6 +7,7 @@ import { atomicWriteFile, atomicWriteJson, contentRevision, holdsNow, readJsonIf
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { withRules } from '../sync/rules.mjs';
+import { relinkBeyond } from './beyond.mjs';
 import { rulesAlong, rulesBack } from './privacy.mjs';
 
 // Of this computer only, as everything in this folder.
@@ -16,10 +17,10 @@ const planOf = (archiveDir) => safeResolve(archiveDir, '.alexandria', 'note-move
  * `versions` are the other versions of a note that go with it, `[[from, to]]`: the note itself goes first, and comes back
  * last, so that where it is says which way the others go. `rules` is what `rulesAtBothNames` does. `writes` are the pages
  * that change with it: { path, was, text }, `path` as it is after the move and `was` the print of what is in it now.
- * Gives the time that the move has.
+ * `beyond` are the chapters and days that change, as `pagesBeyond` gives them. Gives the time that the move has.
  */
-export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, writes, at = new Date().toISOString() }) {
-  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, at, writes });
+export async function beginMove(archiveDir, { from, to, isDir, versions = [], rules = null, writes, beyond = [], at = new Date().toISOString() }) {
+  await atomicWriteJson(planOf(archiveDir), { from, to, isDir, versions, rules, at, writes, beyond });
   return at;
 }
 /** Its earlier days are found under the name it had. Said twice of one move, with the time of that move, it counts once. */
@@ -67,6 +68,7 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
           if (!letGo) throw err;
         }
       }
+      if (Array.isArray(plan.beyond)) await relinkBeyond(archiveDir, plan.beyond).catch((err) => { if (!letGo) throw err; });
     }
   }
   await endMove(archiveDir);
