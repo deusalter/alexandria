@@ -32,11 +32,13 @@ async function act(dir, last, { module, fn, args }) {
 }
 
 const stopped = (dir, step, call) => new Promise((resolve, reject) => {
-  const child = spawn(process.execPath, [OWN, dir, String(step), JSON.stringify(call)], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(process.execPath, ['--no-warnings', OWN, dir, String(step), JSON.stringify(call)], { stdio: ['ignore', 'ignore', 'pipe'] });
   let said = '';
   child.stderr.on('data', (d) => { said += d; });
   child.once('error', reject);
-  child.once('close', (code, signal) => (signal === 'SIGKILL' ? resolve(true) : code === 0 ? resolve(false) : reject(new Error(said))));
+  // Windows knows no signals: one that was stopped ends with 1 there, and says nothing.
+  const ended = (code, signal) => signal === 'SIGKILL' || (process.platform === 'win32' && code === 1 && !said);
+  child.once('close', (code, signal) => (ended(code, signal) ? resolve(true) : code === 0 ? resolve(false) : reject(new Error(said))));
 });
 
 /** Gives how many steps there were. */
