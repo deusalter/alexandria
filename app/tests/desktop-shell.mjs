@@ -21,7 +21,7 @@ import {
   isSupportedDocumentPath,
   sanitizeHeaderFilename,
 } from '../desktop/file-open.mjs';
-import { buildApplicationMenuTemplate, buildContextMenuTemplate } from '../desktop/menu.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate, contextMenuForPage } from '../desktop/menu.mjs';
 import { hashDraftContent, RecoveryStore } from '../desktop/recovery.mjs';
 import {
   getSecureWebPreferences,
@@ -575,6 +575,16 @@ try {
     const spelling = winMenu.find((m) => m.label === 'Edit').submenu.find((m) => m.label === 'Spelling');
     assert.equal(buildContextMenuTemplate({ isEditable: true }, { spelling }).at(-1), spelling);
     assert.ok(!buildContextMenuTemplate({ selectionText: 'a word' }, { spelling }).includes(spelling));
+
+    // Drawn by the page it has only what can be done now, no two lines together, and each row knows its place.
+    const params = { misspelledWord: 'teh', dictionarySuggestions: [], isEditable: true, editFlags: { canCut: false, canCopy: false, canPaste: true, canSelectAll: true } };
+    const items = buildContextMenuTemplate(params, { spelling }), drawn = contextMenuForPage(items, params);
+    assert.deepEqual(drawn.map((r) => r && r.label), ['Add “teh” to the dictionary', null, 'Paste', 'Select all', null, 'Spelling']);
+    for (const row of drawn.filter(Boolean)) assert.ok(items[row.at].role || items[row.at].click || items[row.at].submenu, row.label);
+    assert.deepEqual(contextMenuForPage(items, { editFlags: {} }).slice(2, 4).map((r) => r.label), ['Undo', 'Redo']);
+    assert.deepEqual(drawn.at(-1).items[0], { at: 0, label: 'Check spelling as you type', on: true });
+    assert.deepEqual(drawn.at(-1).items.slice(2).map((r) => r.label), ['American English', 'British English', 'French']);
+    assert.deepEqual(contextMenuForPage([{ type: 'separator' }, { role: 'cut' }], { editFlags: { canCut: false } }), []);
   });
 
   await runner.check('top edge: the buttons of the window have the ink they are given, and one that is seen when it is none', () => {
@@ -660,6 +670,19 @@ try {
         await page.keyboard.press('Control+k');
         await page.waitForSelector('#finder:not([hidden]) input');
         assert.deepEqual((await under()).out, [], 'Search');
+        // Under the right mouse button the page draws its own menu, at the pointer, and what one writes in has the focus again.
+        const rows = () => page.locator('.menu-list [role^="menuitem"]').allTextContents();
+        await page.keyboard.type('salt');
+        await page.click('#finder input', { button: 'right' });
+        await page.waitForSelector('.menu-list');
+        assert.ok((await rows()).includes('Select all') && !(await rows()).includes('Copy'), String(await rows()));
+        await page.locator('.menu-list button:text-is("Select all")').click();
+        await page.waitForFunction(() => { const i = document.activeElement; return !document.querySelector('.menu-list') && i.matches('#finder input') && i.selectionStart === 0 && i.selectionEnd === 4; });
+        await page.click('#finder input', { button: 'right' });
+        await page.locator('.menu-list button:has-text("Spelling")').click();
+        await page.waitForSelector('.menu-list [role="menuitemradio"]');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('.menu-list, .menu-spot') && document.activeElement.matches('#finder input'));
         await page.keyboard.press('Escape');
         await page.evaluate(() => { location.hash = '#settings/archive'; });
         await page.waitForSelector('.set-archive .set-line button:text-is("Choose another")');

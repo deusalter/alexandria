@@ -385,8 +385,9 @@ async function run() {
           ext.request('tools/call', {
             name: 'add_own_memory',
             arguments: {
-              claim: 'You return to brass tidal marks when checking drafts.',
+              claim: 'The harbor has a brass benchmark.',
               about: 'work',
+              evidence: [{ ref: 't-harbor-1:1', quote: 'begins with a brass benchmark' }],
               sure: 0.78,
             },
           }),
@@ -397,7 +398,7 @@ async function run() {
         const mems = await listAgentMemory(archiveDir, { agent: 'claude' });
         assert.equal(mems.length, 2, `Expected both concurrent writes preserved, got ${mems.length}`);
         assert.ok(mems.some((m) => m.claim.includes('coastal survey benchmarks')));
-        assert.ok(mems.some((m) => m.claim.includes('brass tidal marks')));
+        assert.ok(mems.some((m) => m.claim.includes('brass benchmark')));
 
         // Verify live /api/events broadcast observed the change
         const deadline = Date.now() + 4000;
