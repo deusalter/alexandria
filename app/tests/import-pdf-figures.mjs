@@ -37,11 +37,14 @@ try {
     assert.deepEqual(blocks.map((b) => b.text), [whole, whole, CAPTION]);
   });
 
-  await runner.check('text that runs beside a picture is read', async () => {
-    const beside = Array.from({ length: 10 }, (_, i) => [`the keeper counted ${i} boat`, 210, 150 + i * 13]), small = { draw: '70 150 m 70 250 l S 70 250 m 90 170 150 240 190 160 c S' };
-    const page = [...lines(PARA), ...beside, small, ['Figure 1: Boats.', 70, 268], ...lines(PARA, 300)], blocks = await shown(page), text = blocks.map((b) => b.text).join(' ');
-    for (const [line] of beside) assert.ok(text.includes(line), line);
-    assert.ok(blocks.every((b) => !/keeper/.test(b.alt || '')));
+  await runner.check('text that runs beside a picture is read, however far its words and its lines are apart', async () => {
+    const small = { draw: '70 150 m 70 250 l S 70 250 m 90 170 150 240 190 160 c S' };
+    for (const [step, words] of [[13, 1], [26, 1], [13, 3], [26, 3]]) {
+      const beside = Array.from({ length: Math.floor(130 / step) }, (_, i) => ['the', 'keeper', 'counted', String(i), 'boats'].map((w, k) => [w, 205 + [0, 24, 66, 114, 126][k] * (words > 1 ? 1.25 : 1), 150 + i * step])).flat();
+      const page = [...lines(PARA), ...beside, small, ['Figure 1: Boats.', 70, 268], ...lines(PARA, 310)], blocks = await shown(page);
+      assert.equal(blocks.map((b) => b.text).join(' ').match(/\bkeeper counted\b|\bcounted\b/g).length, beside.length / 5, `${step} ${words}`);
+      assert.ok(blocks.every((b) => !b.alt), `${step} ${words}`);
+    }
   });
 
   await runner.check('a table that is called a figure is a table', async () => {
