@@ -38,6 +38,7 @@ html[data-light=day] .writing-page .ed-plate { position: relative; isolation: is
 .writing-page .ed-part { font-size: calc(var(--write) * 2.6); text-align: center; padding-block: calc(var(--line) * 6) calc(var(--line) * 2); }
 .writing-page .cm-line:first-child.ed-opening, .writing-page .cm-line:first-child.ed-part { padding-top: calc(var(--line) * 1); }
 .writing-page [data-label]::before { content: attr(data-label); display: block; font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-style: normal; font-weight: 400; letter-spacing: var(--label-track, 0); text-transform: var(--label-case, none); color: var(--ink-soft); }
+@media (max-height: 720px) { .writing-page { --title-low: 14vh; } }
 /* As large as in a book: --fit is how many ems of it the page is wide (fitOf in script.js), the rest is the theme's (page.css). */
 .writing-page .cm-content :is(.ed-opening, .ed-part) { font-size: clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc(var(--measure) * var(--fit, .05) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh))); line-height: 1; padding-top: calc(var(--line) * var(--title-air, 5)); padding-bottom: calc(var(--line) * 2); }
 .writing-page .cm-content .cm-line:first-child:is(.ed-opening, .ed-part) { padding-top: calc(var(--line) * max(0, var(--title-air, 5) - 3)); }   /* the page has three empty lines of its own */
