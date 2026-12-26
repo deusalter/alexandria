@@ -52,15 +52,16 @@ export function makeVersions(o) {
     if (!key) o.announce?.(diff.length ? 'Changed since: ' + diff.map((x) => x.name).join(', ') + '.' : 'Nothing has changed since.');
   }
   let shown = null;
-  const draws = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
+  const own = (k) => k === 'q' || k === 'li', draws = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
   function page(c) {
     if (!c) { then.hidden = true; then.replaceChildren(); return; }
     const paint = (l) => l.parts.map((p) => { const x = draws[p.c]?.(p) || p.text; return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';
-    if (!c.order) { const t = compare(c.w?.title || '', c.s ? c.s.title : c.w.title)[0]; out.push(h('div', { class: 'ed-opening' }, t ? paint(t) : c.name)); before = 'opening'; }
+    if (!c.order) { const t = compare(c.w?.title || '', c.s ? c.s.title : c.w.title, true)[0]; out.push(h('div', { class: 'ed-opening' }, t ? paint(t) : c.name)); before = 'opening'; }
     const [then0, now0] = c.order ? [c.then, c.now] : [unheaded(c.then, c.w?.title || ''), unheaded(c.now, c.s?.title || '')];
-    for (const l of compare(then0, now0)) {
+    for (const l of compare(then0, now0, !!c.order)) {
       const mixed = l.op && l.parts.some((p) => !p.op); if (mixed && out.length) out.at(-1).append(h(l.op < 0 ? 'del' : 'ins', { class: 'then-par' }, '¶'));
-      out.push(h('div', { class: 'cm-line ed-' + l.kind + (l.kind === 'p' && before === 'p' && !c.order ? ' ind' : '') + (l.op < 0 && !mixed ? ' gone' : ''), dir: 'auto' }, paint(l))); before = l.kind;
+      const apart = own(l.kind) ? before !== l.kind && ['p', 'h', 'q', 'li'].includes(before) : l.kind === 'p' && own(before), sign = l.sign && h('span', { class: 'ed-before' + (l.sign === '•' ? ' ed-dot' : '') }, l.sign), digits = /^\d*/.exec(l.sign || '')[0].length;   // a list stands as on the page (setting.js)
+      out.push(h('div', { class: 'cm-line ed-' + l.kind + (l.deep ? ' deep' + l.deep : '') + (l.kind === 'p' && before === 'p' && !c.order ? ' ind' : apart && !c.order ? ' apart' : '') + (l.op < 0 && !mixed ? ' gone' : l.op > 0 && !mixed ? ' come' : ''), style: digits ? `--sign: ${digits > 2 ? `calc(${digits}ch + .62em)` : '1.8em'}` : null, dir: 'auto' }, l.deep ? h('span', { class: 'ed-indent' }) : null, sign && (l.op ? h(l.op < 0 ? 'del' : 'ins', null, sign) : sign), paint(l))); before = l.kind;
     }
     then.replaceChildren(h('div', { class: 'then-in' + (c.order ? ' order' : '') }, ...out)); then.hidden = false; const first = then.querySelector('del, ins'); then.scrollTop = 0; if (first) then.scrollTop = Math.max(0, first.getBoundingClientRect().top - then.getBoundingClientRect().top - then.clientHeight * .3);
   }
