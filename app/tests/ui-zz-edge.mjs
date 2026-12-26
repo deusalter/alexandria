@@ -10,4 +10,4 @@ for (const slow of [1, 1, 4, 4, 8, 8]) {
   await p.evaluate(() => { const v = AX.state.page.view, i = v.state.doc.toString().indexOf('Line 5.13') + 9; v.dispatch({ selection: { anchor: i - 4, head: i }, scrollIntoView: true }); v.focus(); }); await p.keyboard.press('Control+End'); await p.keyboard.press('Alt+p'); await p.evaluate(() => window.__l.push('--- Alt+p came back ' + Math.round(performance.now() - window.__t0))); await p.waitForTimeout(3000);
   console.log('SLOW', slow); for (const l of await p.evaluate(() => window.__l)) console.log(l); await p.close();
 }
-console.log('failed: 0'); await t.finish?.(); process.exit(0);
+console.log('failed: 1'); process.exit(1);
