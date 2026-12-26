@@ -1,5 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
-import { A, api } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
@@ -163,7 +163,8 @@ export async function lastNotes() {
 }
 
 /** What the column looks for when it is next drawn. */
-export const lookFor = words => (sought = words);
+export const lookFor = words => ((seekingAt = location.hash), (sought = words));
+let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
@@ -178,15 +179,20 @@ export function column(P) {
     value: sought,
     oninput: () => {
       sought = P.find.value;
+      seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
       timer = setTimeout(draw, 70);
     },
   });
+  const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
+  seek(seekingAt === location.hash);
+  list.addEventListener('click', e => e.target.closest('a') && (seek(false), (P.page.scrollTop = 0)));
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     told = '';
     P.find.value = sought = words;
+    seek(true);
     draw();
   };
   const top = moving
@@ -319,7 +325,7 @@ export function column(P) {
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
     const here = list.querySelector('.on');
-    if (here && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
+    if (here && list.scrollHeight > list.clientHeight + 1 && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
@@ -409,6 +415,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
+      seek(false);
       draw();
       P.find.focus();
       return;
@@ -536,6 +543,7 @@ function follow(P, moved) {
   if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
+  if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
   const n = (done.updatedFiles || []).length;
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
 }

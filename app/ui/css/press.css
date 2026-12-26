@@ -31,3 +31,5 @@
 .press-sheet.bare { font-family: var(--f-mono); } .press-sheet.bare :is(thead th, th span) { background: none; font-weight: 400; font-style: normal; } .press-sheet.bare table { border-color: #d6cfc4; }
 @media (max-width: 859px) { .press-sheet { padding: var(--s-4); } .press-sheet :is(th, td) { min-width: calc(108 * var(--u)); } }
 @media (forced-colors: active) { .press-track::before { background: CanvasText; forced-color-adjust: none; } }
+/* In a very narrow window the pages stand above the choices, and all of it scrolls as one. */
+@media (max-width: 559px) { .page.press { display: block; overflow: hidden auto; } .press-stage { height: calc(320 * var(--u)); } .press-side { overflow: visible; } }

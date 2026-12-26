@@ -87,6 +87,19 @@ try {
     }) });
   });
 
+  await check('what a private folder was called before is known after a stop too', async () => {
+    const { formerRefs, learnNoteRules } = await import('../server/notes/moved-outside.mjs');
+    const from = path.join(tmp, 'learnt');
+    await fs.cp(seed, from, { recursive: true });
+    await learnNoteRules(from);
+    await everyStep({ seed: from, call: store('moveNoteOrFolder', 'Letters', 'Family'), look: (dir) => started(dir, async () => {
+      await learnNoteRules(dir);
+      const moved = 'Family/Mother.md' in await notesIn(dir), former = await formerRefs(dir);
+      if (moved) for (const ref of ['note-folder:Letters', 'note:Letters/Mother.md']) assert.ok(former.get(ref), ref);
+      for (const rel of Object.keys(await notesIn(dir))) assert.equal(await isNoteAllowedForAgents(dir, rel), !rel.includes('/'), rel);
+    }) });
+  });
+
   for (const [what, rel] of [['note', 'Quay.md'], ['folder', 'Letters']]) {
     await check(`a ${what} that is deleted is in its place or in the trash, and comes back from there`, async () => {
       await everyStep({ seed, call: store('trashPath', rel), look: async (dir) => {

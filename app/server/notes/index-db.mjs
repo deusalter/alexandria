@@ -8,6 +8,7 @@ import { enough, fold, isSmall, loosely, nearly, spelled, telltale, WORD } from 
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
+import { noticeRenames } from './renamed-outside.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
@@ -1385,6 +1386,9 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       }
       return { db, folders, addedOrUpdated: 0, deleted: 0 };
     }
+
+    // Before the worker is sent out: what it notices stays with the worker.
+    if (toDelete.length && isMainThread) noticeRenames(archiveDir, existing, files);
 
     const read = (did) => {
       const entry = dbCache.get(path.resolve(archiveDir));

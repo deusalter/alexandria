@@ -1776,7 +1776,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
     markInAppPath(archiveDir, fromPath);
     markInAppPath(archiveDir, toPath);
-    await movedInApp(archiveDir, fromPath, toPath, isDir);
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
     try {
       if (isCaseOnlyRename) await renameLetters(srcAbs, destAbs);
       else await moveFileOrDirAtomic(srcAbs, destAbs, free);
@@ -1798,6 +1798,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       throw err;
     }
 
+    await rulesMoved();
     await keepDays(archiveDir, plan);
 
     const updatedFiles = [];
