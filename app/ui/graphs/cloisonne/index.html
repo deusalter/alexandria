@@ -49,7 +49,7 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 .ins { position: absolute; left: 0; top: 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; transition: opacity .18s ease; will-change: transform; overflow: hidden;
   color: #f7efdc; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); hyphens: auto; }
 .ins.on { opacity: 1; }
-.ins.on.hdim { opacity: .62; }
+.ins.on.hdim { opacity: .62; } .ins.on.hdim.pale { opacity: .84; } /* dark letters on white enamel lose more */
 .ins .ins-card { max-width: 100%; max-height: 100%; box-sizing: border-box; padding: 2px 7px 3px; display: flex; flex-direction: column; align-items: center; overflow: hidden; } /* no plate: the glass is fired deeper there, and white glass keeps its light (render.js) */
 .ins .tt { font-size: var(--tfs); line-height: 1.16; font-weight: 500; max-width: 100%; overflow-wrap: break-word; hyphens: manual; text-wrap: balance; }
 .ins.book .tt { font-style: italic; }
@@ -57,9 +57,9 @@ body.ambient .chrome { opacity: 0 !important; pointer-events: none !important; }
 .ins.agent .tt { font-family: var(--caps); font-style: normal; font-size: calc(var(--tfs) * .92); letter-spacing: .03em; }
 .ins.a2 .tt { color: #e7dcff; } .ins.a3 .tt { color: #d8e8ff; } .ins.a4 .tt { color: #ffdedb; }
 .ins.gen .tt { color: rgba(247, 239, 220, .86); font-weight: 400; }
-.ins.pale { text-shadow: none; } .ins.pale .tt { color: #262019; } .ins.pale.a2 .tt { color: #35245c; } .ins.pale.a3 .tt { color: #17335c; } .ins.pale.a4 .tt { color: #5c1c18; }
+.ins.pale { text-shadow: none; } .ins.pale .tt { color: #17110a; } .ins.pale.a2 .tt { color: #35245c; } .ins.pale.a3 .tt { color: #17335c; } .ins.pale.a4 .tt { color: #5c1c18; }
 .ins .qq { margin-top: .45em; font-size: var(--qfs); line-height: 1.36; font-style: normal; color: #f3ead6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--ql); overflow: hidden; max-width: 100%; }
-.ins.book .qq { font-style: italic; } .ins.pale .qq { color: #302920; }
+.ins.book .qq { font-style: italic; } .ins.pale .qq { color: #231b12; }
 
 .ins.pin { overflow: visible; width: auto !important; height: auto !important; transition: none; z-index: 3; }
 .ins.pin .ins-card { padding: 3px 8px 4px; border-radius: 4px; background: rgba(8, 7, 6, .92); border: 1px solid rgba(241, 232, 212, .28); box-shadow: 0 2px 12px rgba(0, 0, 0, .78); max-width: 440px; }
