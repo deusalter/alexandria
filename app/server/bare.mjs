@@ -71,20 +71,24 @@ function waysOf(words, grows, exactly = false) {
   said.push(words);
   if (grows) said.push(...said.filter((s) => /[aos]$/i.test(s)).map((s) => s.slice(0, -1) + GROWN[s.at(-1).toLowerCase()])); // half typed: vertebra, of vertebræ
   if (grows && begunDotted(words)) said.push(begunDotted(words));
+  const one = exactly ? words : words.replace(/(?<=\p{L})[-\u2010\u2011](?=\p{L})/gu, ''); // e-mail, as email. So short a one as coop, of co-op, does not go on
+  const short = one !== words && one.length < 5; if (one !== words && !short) said.push(one);
   if (!exactly) said.push(...leads(words).map((w) => w + words));
-  return [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`);
+  return [...new Set(said)].map((s) => `"${s}"${grows ? '*' : ''}`).concat(short ? `"${one}"` : []);
 }
 
 /** A text for an index that has each word of a hyphen as two: at its end these stand once more as one, so that today finds
- *  the to-day of an older book, and email an e-mail. Nothing else is found by it, as "from day to day" would be by "to day".
+ *  the to-day of an older book, and email an e-mail; and so do names like O'Brien and D'Arcy, and don't, as obrien and dont. Nothing else is found by it, as "from day to day" would be by "to day".
  *  A sign stands before each, or two of them would be neighbours that nobody wrote. */
 const HYPHENED = /(?<![\p{L}\p{N}\p{M}-])\p{L}+(?:[-\u2010\u2011]\p{L}+){1,2}(?![\p{L}\p{N}\p{M}-])/gu;
+const ELIDED = /(?<![\p{L}\p{N}\p{M}'\u2019])(?:o['\u2019]\p{L}{3,}|d['\u2019]\p{L}{4,}|\p{L}+n['\u2019]t(?![\p{L}\p{N}]))/giu;
 export function withJoined(text) {
   const joined = new Set();
   for (const [word] of String(text || '').matchAll(HYPHENED)) {
     const one = word.replace(/[-\u2010\u2011]/g, '').toLowerCase();
     if (one.length > 3 && one.length < 25) joined.add(one);
   }
+  if (/['\u2019]/.test(text)) for (const [word] of String(text).matchAll(ELIDED)) if (word.length < 25) joined.add(word.replace(/['\u2019]/g, '').toLowerCase());
   return joined.size ? `${text} \ue000 ${[...joined].join(' \ue000 ')}` : text;
 }
 
