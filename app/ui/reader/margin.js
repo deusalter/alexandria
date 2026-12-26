@@ -20,7 +20,15 @@ const topOf = (it) => {
 };
 
 // What is folded can be opened by keyboard too.
-export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { if (it._role === undefined) it._role = it.el.getAttribute('role'); it.el.tabIndex = 0; it.el.setAttribute('role', 'group'); it.el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : it.el.querySelector('.who')?.textContent || 'A note') + ', folded'); } else { it.el.tabIndex = -1; if (it._role) it.el.setAttribute('role', it._role); else it.el.removeAttribute('role'); it.el.removeAttribute('aria-label'); } };
+export const fold = (it, yes) => {
+  const { el } = it; el.classList.toggle('folded', yes); it._fold = yes;
+  if (yes) {
+    el._was ||= { role: el.getAttribute('role'), 'aria-label': el.getAttribute('aria-label') }; el.tabIndex = 0; el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', (it.kind === 'yours' ? 'Your note' : it.kind === 'book' ? 'The book’s note' : el.querySelector('.who')?.textContent || 'A note') + ', folded');
+  } else {
+    el.tabIndex = -1; for (const [name, was] of Object.entries(el._was || {})) { if (was === null) el.removeAttribute(name); else el.setAttribute(name, was); } el._was = null;   // what it was belongs to it, and not to what stands in its place later
+  }
+};
 
 // Two that belong to one line of your page stand in the order of their words: a number is raised, and not every one as high as the next.
 function inRow(list, near) {
@@ -36,13 +44,13 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     if (it.el.classList.contains('under')) continue;
     const r = topOf(it); it._ar = r;
     it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
-    it._y = r ? r.top - body.top : 0; if (!it._shown) it._top = null;   // what stands on another sheet has no place here
+    it._y = r ? (it.rise ? it.rise(r.top) : r.top) - body.top : 0; if (!it._shown) it._top = null;   // rise: one that keeps in sight as long as its words are; what stands on another sheet has no place here
     all[it.kind === 'book' && it._shown && view?.spread && r.left < view.middle ? 'left' : side].push(it);
   }
   for (const side of ['left', 'right']) for (const it of all[side]) if (it.el.parentNode !== P[side]) move(P[side], it.el);
   for (const side of ['left', 'right']) {
     const items = all[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
-    items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
+    items.forEach((it) => { if (it.el.hidden === it._shown) it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const z = grown(items), shown = inRow(items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), ROW * z), gap = GAP * z;
     // A footnote longer than the page, or than most of the window, does not take the whole margin until it is asked for.
     shown.forEach((it) => it.el.style.removeProperty('--lines')); shown.filter((it) => it.kind === 'book' && !it.open && tall(it) > (view ? height - off : LONG * z)).forEach((it) => fold(it, true));

@@ -992,10 +992,19 @@ void main(){
     float shore = smoothstep(0.0, 5.5 * pxEl, -asin(rd.y));
     scene = mix(uWaterDeep * 0.85 + scene * 0.34, scene, shore);                   // crisp waterline under the near shore
   }
-  vec3 lit = aces(scene) * T;                                                // ink on the print
+  vec3 behind = aces(scene), lit = behind * T;                                                // ink on the print
   vec3 emisCol = mix(mix(uGlintCol, uCloudWarm, 0.28), uGlintCol, uAurora);
   lit += emisCol * (1.0 - exp(-emis * (1.18 + 0.65 * uAurora))) * (0.68 + 0.32 * uAurora);
   lit += vec3(0.52, 0.58, 0.78) * (1.0 - T) * smoothstep(0.4, 0.9, uNight) * 0.10 * (1.0 - uAurora);   // birds are darker than the sky for as long as it has light
+  // An hour after sunset the birds are the last to have the sun. It comes from below, warmer the lower they fly, and those
+  // beneath keep it from those above: so a flock has a bright belly and dark folds.
+  // Before the glow over the hills they are as dark as by day.
+  if (uEmber > 0.0) {
+    float px = 1.0 / 900.0, under = 0.0;
+    for (int k = 1; k <= 3; k++) under += texture(uAbs, vUv - vec2(0.0, float(k * k) * 3.5 * px)).g;
+    vec3 last = mix(vec3(0.74, 0.46, 0.42), vec3(1.0, 0.46, 0.20), smoothstep(0.95, 0.35, vUv.y));
+    lit += last * (1.0 - T) * uEmber * (0.13 + 0.55 * exp(-under * 0.75)) * smoothstep(0.30, 0.13, dot(behind, vec3(0.2126, 0.7152, 0.0722)));
+  }
   vec2 r = (vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0);
   lit *= 1.0 - 0.14 * smoothstep(0.32, 1.24, length(r));                     // subtle lens fall-off of the photograph
   vec3 paper = vec3(0.80, 0.775, 0.735) * exp(-Ab.rgb);                      // decoration off: flat printed paper
