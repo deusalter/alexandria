@@ -1,0 +1,46 @@
+name: installer proof
+on:
+  push:
+    branches: ['proof/**']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prove:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [upgrade, helpers]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+            proof
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
+      - name: The two installers, as built
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51913771795 -R "$GITHUB_REPOSITORY" -n alexandria-windows -D inst/old
+          gh run download 51919741578 -R "$GITHUB_REPOSITORY" -n alexandria-windows -D inst/new
+          echo "51d0d9d26d5cac06523b5846fc063304aff0f628baae713dffcf96fcfb9c9679 *inst/old/Alexandria-Setup-0.2.3-x64.exe" | sha256sum -c
+          echo "d187f44d9cd11dbf524030405125db0f2643993d492eb78ad55a009ee34f5034 *inst/new/Alexandria-Setup-0.2.4-x64.exe" | sha256sum -c
+      - if: matrix.part == 'upgrade'
+        run: node proof/upgrade.mjs app inst/old/Alexandria-Setup-0.2.3-x64.exe inst/new/Alexandria-Setup-0.2.4-x64.exe - out
+      - if: matrix.part == 'helpers'
+        run: node proof/helpers.mjs app inst/old/Alexandria-Setup-0.2.3-x64.exe inst/new/Alexandria-Setup-0.2.4-x64.exe out
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proof-${{ matrix.part }}
+          path: out
