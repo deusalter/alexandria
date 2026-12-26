@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
+import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -1471,14 +1471,14 @@ export async function searchArchive(archiveDir, opts = {}) {
       nearest = { rows: near.rows, more: less.size, less };
     }
     // Where the last word stands itself somewhere, a row that ends in a longer one comes after the answers that have your
-    // words to the letter, and before the rest; and an answer that has only a longer one waits among its like.
+    // words to the letter, and before the rest.
     const typedTerms = termsOf(opts.near || ''), answered = whole && nearest ? [...nearest.rows].map(([id, x]) => [id, fold(x.text)]) : [], idsWhere = (is) => new Set(answered.filter(([, text]) => is(text)).map(([id]) => id));
-    const longer = idsWhere((text) => outgrown(text, typedTerms)), toTheLetter = idsWhere((text) => holdsWhole(text, telling(typedTerms)));
+    const toTheLetter = idsWhere((text) => holdsWhole(text, telling(typedTerms)));
     const rowsGrow = [...growing.row].some((id) => saidHow(id) === HOW.rowGrows);
     const AT = { [HOW.row]: 0, [HOW.phrase]: 1, [HOW.near]: 5, [HOW.apart]: 6, [HOW.rowGrows]: whole && !nearest ? 8 : 3, [HOW.nearGrows]: 9, [HOW.apartGrows]: 10 }, GUIDE = 12;
     /** Where a find has its place among the others, and whether it is there as an answer. */
     const placeOf = (id) => {
-      const how = saidHow(id), near = Boolean(nearest?.rows.has(id)) && how !== HOW.row && how !== HOW.phrase && !longer.has(id) && (how !== HOW.rowGrows || toTheLetter.has(id));
+      const how = saidHow(id), near = Boolean(nearest?.rows.has(id)) && how !== HOW.row && how !== HOW.phrase && (how !== HOW.rowGrows || toTheLetter.has(id));
       return { how, near, at: one && inGuide(id) ? GUIDE : near ? (toTheLetter.has(id) || !rowsGrow ? 2 : 4) : AT[how] };
     };
     const inParts = (rows, idOf) => { const of = Array.from({ length: GUIDE + 1 }, () => []); for (const r of rows) of[placeOf(idOf(r)).at].push(r); return of; };
