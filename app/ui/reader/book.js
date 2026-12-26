@@ -1,5 +1,5 @@
 // A book as the Reader needs it: its chapters in order, their text, what you marked, and finding words in it.
-import { SIGN, SIGNS, dotted, fold, inHebrew } from '../js/match.js';
+import { HYPHEN, SIGN, SIGNS, dotted, fold, inHebrew, mayPart } from '../js/match.js';
 
 const FOLD = { "'": "['’‘ʼ׳]", '’': "['’‘ʼ]", '‘': "['’‘ʼ]", '"': '["“”„״]', '“': '["“”„]', '”': '["“”„]', '״': '["“”״]', '-': '[-‐‑–—־]', '–': '[-‐‑–—]', '־': '[-‐‑–—־]', '…': '(?:…|\\.\\.\\.)', 'ं': '(?:[ंँ]|[ङञणनम]्)', '्': '्[\\u200c\\u200d]?' };
 // Every letter, sign and digit that is another one with something over, under or through it: a -> àáâ…, α -> άὰᾶ…, ا -> أإآ, 1 -> ١१.
@@ -15,15 +15,17 @@ function likes(c) {
 }
 
 // Words typed plainly find the same words with curly quotes, accents, vowel signs, long dashes or a line break between
-// them. A Latin letter typed with its accent finds only itself.
+// them. A Latin letter typed with its accent finds only itself. A word of
+// four letters or more is found with a hyphen in it too, from its beginning: to-day, for today.
 export function pattern(q) {
   const s = dotted(inHebrew(q.trim().replace(/\s+/g, ' ').normalize('NFC'))).replace(SIGNS, ''); if (!s) return null;
-  let out = '';
+  const out = [];
   for (const c of s) {
     const plain = fold(c), itself = /\p{Script=Latin}/u.test(c) && plain !== c.toLowerCase(), more = itself ? '' : likes(plain);
-    out += c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : ''));
+    out.push(c === ' ' ? '\\s+' : FOLD[c] || ((more ? `[${(plain + more).replace(/[\]\\^-]/g, '\\$&')}]` : (itself ? c : plain).replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')) + (/\p{L}/u.test(c) ? SIGN + '*' : '')));
   }
-  return new RegExp(out, 'giu');
+  const typed = out.join('');
+  return new RegExp(mayPart(s) ? `${typed}|(?<![\\p{L}\\p{M}\\p{N}-])${out.join(HYPHEN)}` : typed, 'giu');
 }
 
 // Where the sentence begins that the nth letter is in. A short name with a point, as in "Mr. Starbuck", ends none.
