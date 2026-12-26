@@ -2031,6 +2031,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (entry) calledSomewhere.add(entry);
     }
   }
+  const noteCalled = ({ targetPath, frag }) => globalFnByFileFrag.get(`${(targetPath || '').toLowerCase()}#${frag}`);
+  const byNotes = new Set(extractedDocs.flatMap(({ docData }) => docData.footnoteEntries.flatMap((fn) => fn.calls || [])).map(noteCalled).filter((entry) => entry && !calledSomewhere.has(entry)));   // called by other notes only
+  for (const entry of byNotes) calledSomewhere.add(entry);
   const fileFirstTextId = new Map();
   let totalWords = 0;
   let overallRtlChars = 0;
@@ -2221,7 +2224,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
       // Resolve footnote hrefs (same-file first, then cross-file endnotes!).
       // Strip the printed marker from `block.text` ONLY when the reference resolves to a real footnote!
-      if (item.fnHrefs && item.fnHrefs.length > 0) {
+      const inWords = (item.fnHrefs || []).filter((ref) => ref.inWords);   // a table keeps the sign in its cell, and has the note
+      for (const ref of inWords) { const entry = noteCalled(ref); if (entry) block.fn = [...new Set([...(block.fn || []), getOrRegisterFn(entry, blockId)])]; }
+      if (item.fnHrefs && item.fnHrefs.length > inWords.length) {
         const resolvedRefs = [];
         for (const ref of item.fnHrefs) {
           const targetLower = (ref.targetPath || sec.fullPath || '').toLowerCase();
@@ -2326,6 +2331,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
         }
       }
     }
+
+    // A note that another note calls stands behind it.
+    for (const { entry, blockId } of orderedFnEntries) for (const ref of entry.calls || []) { const its = noteCalled(ref); if (byNotes.has(its)) getOrRegisterFn(its, blockId); }
 
     const footnotes = orderedFnEntries.map(({ entry, blockId, fnId }) => ({
       id: fnId,
