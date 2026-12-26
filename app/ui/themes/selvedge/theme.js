@@ -344,7 +344,7 @@ kit.registerTheme({
       // Weft picks for your notes (right margin or inline)
       if (P.items && P.items.right && P.items.right.length) {
         P.items.right.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-you');
+          if (it._shown) addPick(it._y, 'pick-you');
         });
       } else if (P.col) {
         const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
@@ -357,7 +357,7 @@ kit.registerTheme({
       // Weft picks for agent glosses (left margin)
       if (P.items && P.items.left) {
         P.items.left.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-' + (it.agent || 'claude'));
+          if (it._shown) addPick(it._y, 'pick-' + (it.agent || 'claude'));
         });
       }
 
