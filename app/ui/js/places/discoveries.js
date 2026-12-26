@@ -380,7 +380,7 @@ export function mount(main, r) {
   const back = comingBack(whoIsHere);
   if (here()) (known.items ? Promise.resolve() : load()).then(() => whoIsHere());
   return {
-    key: slashTo(() => main.querySelector('.ix-find')),
+    key: slashTo(() => main.querySelector('.ix:not(.few) .ix-find')),
     destroy: () => {
       closeMenu(false);
       leaveIndex();
