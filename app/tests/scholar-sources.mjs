@@ -439,6 +439,47 @@ await check('CSL-JSON import handles duplicates (rename/skip/overwrite) and stri
   });
 });
 
+await check('a list imported again gives a source that is here what it lacks, and changes nothing that stands there', async () => {
+  await withTempDir(async (archiveDir) => {
+    const first = '@book{assmann, author={Assmann, Jan}, title={Cultural Memory}, publisher={My Own Press}, year={2011}}\n@book{smith, author={Smith, Ada}, title={One}, year={2001}}\n@book{whole, author={Ong, Walter}, title={Orality}, publisher={Methuen}, address={London}, year={1982}}';
+    await importSourcesFromText(archiveDir, { content: first, filename: 'a.bib' }); await updateSource(archiveDir, 'assmann', { note: 'Mine.', workId: 'w-one' });
+    const again = first.replace('publisher={My Own Press}', 'publisher={Cambridge University Press}, address={Cambridge}, isbn={9780521188029}, abstract={Long}').replace('title={One}', 'title={Another}, address={Leeds}') + '\n@book{fresh, author={New, Ann}, title={A New Book}, year={2020}}';
+    const r = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' });
+    assert.deepEqual(r.imported.map((s) => s.id), ['fresh']); assert.deepEqual(r.completed, [{ id: 'assmann', title: 'Cultural Memory', added: { 'publisher-place': 'Cambridge', ISBN: '9780521188029' } }]); assert.deepEqual(r.skipped.map((s) => s.id), ['smith', 'whole']);
+    const s = await getSource(archiveDir, 'assmann'); assert.deepEqual([s.publisher, s['publisher-place'], s.note, s.abstract, s['x-alexandria'].workId], ['My Own Press', 'Cambridge', 'Mine.', undefined, 'w-one']);
+    assert.equal((await getSource(archiveDir, 'smith'))['publisher-place'], undefined, 'another work under the same key is left alone');
+    const third = await importSourcesFromText(archiveDir, { content: again, filename: 'a.bib', onDuplicate: 'complete' }); assert.deepEqual([third.imported, third.completed, third.skipped.length], [[], [], 4], 'and nothing the next time');
+    const skip = await importSourcesFromText(archiveDir, { content: again.replace('year={1982}', 'year={1982}, doi={10.1/x}'), filename: 'a.bib', onDuplicate: 'skip' }); assert.equal(skip.completed.length, 0); assert.equal((await getSource(archiveDir, 'whole')).DOI, undefined);
+  });
+});
+
+await check('what you emptied stays empty when its list comes in again, and an entry that stands twice in the list is one source', async () => {
+  const again = (dir, content) => importSourcesFromText(dir, { content, filename: 'a.bib', onDuplicate: 'complete' });
+  const reader = '@book{reader, author={Assmann, Jan}, title={A Reader}, year={2011}, publisher={CUP}, address={Cambridge}, url={https://wrong.example}}', more = reader.replace('publisher={CUP}', 'publisher={CUP}, isbn={9780521188029}');
+  await withTempDir(async (dir) => {
+    await again(dir, reader); await updateSource(dir, 'reader', { editor: [{ family: 'Assmann', given: 'Jan' }] }); await updateSource(dir, 'reader', { author: null }); await updateSource(dir, 'reader', { URL: '' });
+    let r = await again(dir, reader); assert.deepEqual([r.imported, r.completed, r.skipped.length], [[], [], 1]);
+    r = await again(dir, more); assert.deepEqual(r.completed.map((x) => x.added), [{ ISBN: '9780521188029' }]); // what was never here still comes
+    const s = await getSource(dir, 'reader'); assert.deepEqual([s.author, s.URL, s.editor[0].family], [undefined, undefined, 'Assmann']); assert.deepEqual(s['x-alexandria'].emptied, ['URL', 'author']);
+    for (const format of ['csl-json', 'bibtex', 'ris']) assert.ok(!(await exportSources(dir, { format })).content.includes('emptied'), format);
+    await updateSource(dir, 'reader', { URL: 'https://right.example' }); assert.deepEqual((await getSource(dir, 'reader'))['x-alexandria'].emptied, ['author'], 'written again');
+    // Taken away and put back by Undo, it still knows.
+    const kept = await getSource(dir, 'reader'); await deleteSource(dir, 'reader'); await createSource(dir, kept); r = await again(dir, more); assert.equal(r.completed.length, 0); assert.equal((await getSource(dir, 'reader')).author, undefined);
+  });
+  await withTempDir(async (dir) => {
+    // Kept by an earlier version: one that was changed since is left alone, one that never was is completed.
+    const at = path.join(dir, 'scholar', 'sources'), old = (id, updated) => fs.writeFile(path.join(at, id + '.json'), JSON.stringify({ id, type: 'book', title: 'Title ' + id, issued: { 'date-parts': [[2011]] }, 'x-alexandria': { created: '2026-01-01T00:00:00.000Z', updated, importedFrom: 'bibtex' } }));
+    await fs.mkdir(at, { recursive: true }); await old('changed', '2026-02-01T00:00:00.000Z'); await old('untouched', '2026-01-01T00:00:00.000Z');
+    const list = ['changed', 'untouched'].map((id) => `@book{${id}, title={Title ${id}}, year={2011}, address={Leeds}}`).join('\n');
+    let r = await again(dir, list); assert.deepEqual(r.completed.map((x) => x.id), ['untouched']); await updateSource(dir, 'changed', { note: 'Mine.' }); r = await again(dir, list); assert.equal(r.completed.length, 0, 'also after it was saved once more');
+  });
+  await withTempDir(async (dir) => {
+    // The same person already stands in another role; and the entry stands twice in the list.
+    await again(dir, '@book{a, editor={Assmann, Jan}, title={A Reader}, year={2011}}'); const twice = '@book{a, author={Assmann, J.}, title={A Reader}, year={2011}, address={Cambridge}}';
+    const r = await again(dir, twice + '\n' + twice); assert.deepEqual([r.imported.length, r.completed.map((x) => x.added), r.skipped.length], [0, [{ 'publisher-place': 'Cambridge' }], 1]); assert.equal((await fs.readdir(path.join(dir, 'scholar', 'sources'))).length, 1);
+  });
+});
+
 await check('Zotero directory export (RDF + files/) imports sources and copies attached files safely', async () => {
   await withTempDir(async (tmpRoot) => {
     const archiveDir = path.join(tmpRoot, 'archive');

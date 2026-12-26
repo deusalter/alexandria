@@ -11,7 +11,7 @@ All endpoints live under `/api/scholar/*`, return JSON unless noted, and return 
 ```
 <archive>/
   scholar/
-    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata)
+    sources/<id>.json                  CSL-JSON source records (+ x-alexandria metadata; `emptied` there names the parts you emptied, which no import fills again)
     files/<source-id>/<filename>       attached files imported from Zotero exports
     styles/<id>.csl                    user-added CSL 1.0.2 style files
     quotations/<id>.json               quotations copied from the Reader with provenance
@@ -106,10 +106,10 @@ curl "http://127.0.0.1:4180/api/scholar/sources?q=plato"
 ### 2. Import & export
 
 - `POST /api/scholar/import`
-  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"overwrite" }`
+  - **JSON text import**: `{ content, format?: "auto"|"bibtex"|"ris"|"csl-json", filename?, onDuplicate?: "rename"|"skip"|"complete"|"overwrite" }` (`complete` leaves a source that is there as it is, and gives it only the details it lacks)
   - **Local Zotero export folder**: `{ dirPath, onDuplicate? }` (reads `.rdf`/`.bib`/`.ris`/`.json` and copies referenced files under `scholar/files/<id>/`)
-  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|overwrite`).
-  - Returns `200 { format, imported, skipped, errors, warnings }`.
+  - **Zotero export ZIP upload**: send raw ZIP bytes with `Content-Type: application/zip` (optional `?onDuplicate=rename|skip|complete|overwrite`).
+  - Returns `200 { format, imported, completed: [{ id, title, added }], skipped, errors, warnings }`.
 - `GET /api/scholar/export?format=bibtex|ris|csl-json&ids=&download=1`
   - Without `download=1`: returns `200 { format, mimeType, extension, count, content }`.
   - With `download=1`: streams the exported bibliography file as an attachment.
