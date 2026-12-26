@@ -4,6 +4,7 @@
 // fallen: each is still green on its first days, then yellow, then red, and after three months only its veins are left.
 import * as kit from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
+import { days } from './days.js';
 import { daysAgo, leaf, net, numberOf } from './leaf.js';
 
 const X = 6.5, IN = ['ochre', 'slate', 'rose', 'russet'], n = (v) => +v.toFixed(1); // where the stem is, in units
@@ -49,7 +50,8 @@ function trash(list, night) {
 
 /** The rows come after the page and may come again, so it is drawn whenever they have changed. */
 export function margin(main, night) {
-  const page = main.querySelector('.nts > .nt-leaf'), what = (kit.state.route.arg || '').split('/')[0]; if (!page || page.dataset.grows || !['f', 'trash'].includes(what)) return; page.dataset.grows = what;
+  const page = main.querySelector('.nts > .nt-leaf'), what = (kit.state.route.arg || '').split('/')[0]; if (!page || page.dataset.grows) return; page.dataset.grows = what;
+  if (!['f', 'trash'].includes(what)) return days(page, night);
   const grow = () => { // nothing is done where every row has its piece, and no more of them came or went
     const list = page.querySelector('.fp:not(.cs)'); if (!list) return; const rows = [...list.querySelectorAll(what === 'f' ? ':scope > a.fp-row' : ':scope > .tr-row')], more = list.querySelector(':scope > button.mbt');
     if (rows.length && (!rows.every((r) => r.querySelector('.m-grown')) || (what === 'f' && !more === !list.querySelector('.m-foot')))) (what === 'f' ? folder : trash)(list, night);
