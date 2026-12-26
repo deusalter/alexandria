@@ -172,7 +172,8 @@ function parseYamlScalar(raw) {
   if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
     const inner = v.slice(1, -1);
     return v.startsWith('"')
-      ? inner.replace(/\\([\\nrt"'])/g, (_, ch) => DOUBLE_QUOTE_ESCAPES[ch])
+      ? inner.replace(/\\(?:u([0-9a-f]{4})|x([0-9a-f]{2})|([\\nrt"']))/gi, (all, u, x, ch) =>
+        u || x ? String.fromCharCode(parseInt(u || x, 16)) : DOUBLE_QUOTE_ESCAPES[ch] ?? all)
       : inner.replace(/''/g, "'");
   }
   if (v.startsWith('[') && v.endsWith(']')) {
@@ -297,7 +298,8 @@ const KNOWN_FM_KEYS = new Set([
 ]);
 
 function matchYamlKey(trimmedLine) {
-  const spaced = /^([A-Za-z0-9_.-]+|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]+(.*)|[ \t]*)$/.exec(trimmedLine);
+  // A name may be in any language and have several words: `größe`, `gelesen am`, `上映年`
+  const spaced = /^([\p{L}\p{N}_.-](?:[\p{L}\p{M}\p{N}_./()-]|[ \t](?=[^\s:]))*|"[^"\n]+"|'[^'\n]+')[ \t]*:(?:[ \t]+(.*)|[ \t]*)$/u.exec(trimmedLine);
   if (spaced) {
     return {
       key: unquoteYamlKey(spaced[1]),
@@ -497,6 +499,9 @@ function parseYamlMapping(lines, startIdx, baseIndent, depth, meta) {
   return { ok: true, value: obj, nextIdx: i };
 }
 
+// Something said, not the value of a property: three words or more, and a full stop.
+const SENTENCE_RE = /\S\s+\S+\s+\S.*[.!?…]["'”’»]?$/su;
+
 function parseFrontmatter(text) {
   const match = /^---[ \t]*\n([\s\S]*?)\n(---|\.\.\.)[ \t]*(?:\n|$)/.exec(text);
   if (!match) return { fm: {}, body: text };
@@ -520,13 +525,17 @@ function parseFrontmatter(text) {
   if (meta.hadTopContinuation && keys.length === 1 && !hasKnownKey) {
     return { fm: {}, body: text };
   }
+  // A scene between two rules, with who speaks before each line
+  if (!hasKnownKey && Object.values(res.value).some((v) => typeof v === 'string' && SENTENCE_RE.test(v))) {
+    return { fm: {}, body: text };
+  }
 
   return { fm: res.value, body: text.slice(match[0].length) };
 }
 
 function extractAuthorString(val) {
   if (!val) return '';
-  if (typeof val === 'string') return collapseProseWhitespace(val);
+  if (typeof val === 'string') return collapseProseWhitespace(val.replace(WIKI_LINK_RE, (_, inner) => wikiWords(inner)));
   if (Array.isArray(val)) {
     return val
       .map((item) => extractAuthorString(item))
@@ -562,6 +571,60 @@ function toStringList(val) {
 }
 
 // ---------- Basic HTML Entity Decoding ----------
+
+// ---------- What Obsidian and other editors write into Markdown ----------
+
+const WIKI_LINK_RE = /\[\[([^[\]\n]+)\]\]/g;
+const PICTURE_NAME_RE = /\.(?:avif|bmp|gif|jpe?g|png|svg|webp)$/i;
+
+/** The words a link such as `Tides`, `Tides#Spring` or `Tides|the tides` is read by. */
+function wikiWords(inner) {
+  const bar = inner.indexOf('|');
+  if (bar >= 0 && inner.slice(bar + 1).trim()) return inner.slice(bar + 1).trim();
+  const [page, ...under] = (bar >= 0 ? inner.slice(0, bar) : inner).split('#').map((t) => t.trim());
+  return [page, ...under.filter((t) => t && !t.startsWith('^'))].filter(Boolean).join(' > ') || inner;
+}
+
+// A fenced block, closed or not, or a piece of code in a line. Nothing in them is changed.
+const CODE_RE = /(^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n(?![ \t]*\2[`~]*[ \t]*$)[^\n]*)*(?:\n[^\n]*)?|(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`))/gm;
+
+function outsideCode(text, change) {
+  let out = '';
+  let from = 0;
+  for (const m of text.matchAll(CODE_RE)) {
+    out += change(text.slice(from, m.index)) + m[0];
+    from = m.index + m[0].length;
+  }
+  return out + change(text.slice(from));
+}
+
+/**
+ * Takes out what the writer's own editor does not show either: remarks (`%%…%%`, `<!-- … -->`), the names of
+ * blocks (`^a1b2c3`), and where the links by name lead (`[id]: address`), which are put where they are used.
+ */
+function withoutHiddenSigns(text) {
+  // Whichever begins first counts, code or remark. One alone on its line takes the line with it, so that it does not part a paragraph.
+  const remark = ['<!--', '-->', '%%'].some((sign) => text.includes(sign)) ? '(?:<!--[\\s\\S]*?-->|(?<![\\d%])%%(?!%)[\\s\\S]*?(?<!%)%%(?!%))' : '';
+  let body = remark ? text.replace(new RegExp(`${CODE_RE.source}|^[ \\t]*${remark}[ \\t]*\\n|${remark}`, 'gm'), (all, code) => code ?? '') : text;
+  body = outsideCode(body, (t) => t.replace(/(?:^|[ \t]+)\^(?=[a-z]*\d)[a-z\d]{6}[ \t]*$/gm, ''));
+
+  const idOf = (raw) => raw.trim().replace(/\s+/g, ' ').toLowerCase();
+  const places = new Map();
+  const PLACE_RE = /^ {0,3}\[(?!\^)([^[\]\n]+)\]:[ \t]*(<[^>\n]*>|\S+)(?:[ \t]+("[^"\n]*"|'[^'\n]*'|\([^)\n]*\)))?[ \t]*(?:\n|$)/gm;
+  body = outsideCode(body, (t) => t.replace(PLACE_RE, (all, id, to, title) => {
+    // `[Aside]: goodbye` is a line of the text
+    if (!/^<|[/#@]|\.\w/.test(to)) return all;
+    if (!places.has(idOf(id))) places.set(idOf(id), `${to}${title ? ` "${title.slice(1, -1).replace(/"/g, '')}"` : ''}`);
+    return '';
+  }));
+  if (places.size) {
+    body = outsideCode(body, (t) => t.replace(/(?<![\]\\])\[(?!\^)([^[\]]+)\](?![(:])(?:\[([^[\]]*)\])?/g, (all, words, id) => {
+      const to = places.get(idOf(id || words));
+      return to ? `[${words}](${to})` : all;
+    }));
+  }
+  return body;
+}
 
 const NAMED_ENTITIES = {
   amp: '&',
@@ -727,6 +790,13 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
 
       // Inline image ![alt](url) -> keep alt text cleanly
       if (ch === '!' && i + 1 < end && input[i + 1] === '[') {
+        const embed = /^!\[\[([^[\]\n]+)\]\]/.exec(input.slice(i, Math.min(end, i + 400)));
+        if (embed) {
+          const picture = PICTURE_NAME_RE.test(embed[1].split('|')[0].trim());
+          if (!picture) segments.push({ text: wikiWords(embed[1]), ...flags });
+          i += embed[0].length;
+          continue;
+        }
         const parsed = findLinkEnd(input, i + 1, end, bracketMatches, parenMatches);
         if (parsed) {
           if (parsed.labelEnd > parsed.labelStart) scan(parsed.labelStart, parsed.labelEnd, flags, depth + 1);
@@ -735,14 +805,31 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
         }
       }
 
-      // Link [label](url) -> keep label text cleanly
+      // Link [label](url) or [[page|label]] -> keep label text cleanly
       if (ch === '[') {
+        const wiki = /^\[\[([^[\]\n]+)\]\](?!\()/.exec(input.slice(i, Math.min(end, i + 400)));
+        if (wiki) {
+          segments.push({ text: wikiWords(wiki[1]), ...flags });
+          i += wiki[0].length;
+          continue;
+        }
         const parsed = findLinkEnd(input, i, end, bracketMatches, parenMatches);
         if (parsed) {
           scan(parsed.labelStart, parsed.labelEnd, flags, depth + 1);
           i = parsed.endIdx;
           continue;
         }
+      }
+
+      // ~~crossed out~~ and ==marked==, which a book has as slanted
+      if ((ch === '~' || ch === '=') && input[i + 1] === ch && input[i + 2] !== ch && input[i - 1] !== ch && i + 2 < end && !/\s/.test(input[i + 2]) && !noMatchDelims.has(ch)) {
+        const closeIdx = ch === '=' && /[A-Za-z0-9]/.test(i > start ? input[i - 1] : '') ? -1 : findMatchingDelim(input, i + 2, end, ch + ch, false);
+        if (closeIdx > i + 2) {
+          scan(i + 2, closeIdx, ch === '~' ? { ...flags, strike: true } : { ...flags, em: true }, depth + 1);
+          i = closeIdx + 2;
+          continue;
+        }
+        noMatchDelims.add(ch);
       }
 
       // Emphasis / Strong delimiters: ***, ___, **, __, *, _
@@ -765,6 +852,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
                 em: flags.em || len === 1 || len === 3,
                 strong: flags.strong || len === 2 || len === 3,
                 sc: flags.sc,
+                strike: flags.strike,
               };
               scan(i + len, closeIdx, nextFlags, depth + 1);
               i = closeIdx + len;
@@ -792,6 +880,12 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
           i += brMatch[0].length;
           continue;
         }
+        const address = /^<((?:https?:\/\/|mailto:)[^\s<>]+|[^\s<>@/]+@[^\s<>@]+\.[^\s<>@]+)>/i.exec(input.slice(i, Math.min(end, i + 2000)));
+        if (address) {
+          segments.push({ text: address[1].replace(/^mailto:/i, ''), ...flags });
+          i += address[0].length;
+          continue;
+        }
       }
 
       segments.push({ text: ch, ...flags });
@@ -799,17 +893,19 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     }
   }
 
-  scan(0, input.length, { em: false, strong: false, sc: false }, 0);
+  scan(0, input.length, { em: false, strong: false, sc: false, strike: false }, 0);
 
   // Collapse whitespace cleanly while preserving exact UTF-16 ranges & ref offsets
   let out = '';
   const emRanges = [];
   const strongRanges = [];
   const scRanges = [];
+  const strikeRanges = [];
   const refPoints = [];
   let curEm = -1;
   let curStrong = -1;
   let curSc = -1;
+  let curStrike = -1;
   let seenNonSpace = false;
   let pendingSpace = false;
   let pendingFlags = null;
@@ -820,6 +916,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
     if (f.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
     if (f.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
     if (f.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+    if (f.strike) { if (curStrike < 0) curStrike = pos; } else if (curStrike >= 0) { strikeRanges.push([curStrike, pos]); curStrike = -1; }
   };
 
   for (const seg of segments) {
@@ -834,8 +931,8 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
         if (seenNonSpace) {
           pendingSpace = true;
           pendingFlags = pendingFlags
-            ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc }
-            : { em: seg.em, strong: seg.strong, sc: seg.sc };
+            ? { em: pendingFlags.em && seg.em, strong: pendingFlags.strong && seg.strong, sc: pendingFlags.sc && seg.sc, strike: pendingFlags.strike && seg.strike }
+            : { em: seg.em, strong: seg.strong, sc: seg.sc, strike: seg.strike };
         }
       } else {
         if (pendingSpace) {
@@ -843,6 +940,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
             em: pendingFlags.em && seg.em,
             strong: pendingFlags.strong && seg.strong,
             sc: pendingFlags.sc && seg.sc,
+            strike: pendingFlags.strike && seg.strike,
           });
           pendingSpace = false;
           pendingFlags = null;
@@ -857,12 +955,14 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
   if (curEm >= 0) emRanges.push([curEm, end]);
   if (curStrong >= 0) strongRanges.push([curStrong, end]);
   if (curSc >= 0) scRanges.push([curSc, end]);
+  if (curStrike >= 0) strikeRanges.push([curStrike, end]);
 
   return {
     text: out,
     em: normalizeRanges(emRanges, end),
     strong: normalizeRanges(strongRanges, end),
     sc: normalizeRanges(scRanges, end),
+    strike: normalizeRanges(strikeRanges, end),
     refPoints,
   };
 }
@@ -969,6 +1069,7 @@ function extractFootnoteDefinitions(bodyText) {
         em: parsedParas.map((p) => p.em),
         strong: parsedParas.map((p) => p.strong),
         sc: parsedParas.map((p) => p.sc),
+        strike: parsedParas.map((p) => p.strike),
       });
     }
   }
@@ -1163,6 +1264,12 @@ function matchStandaloneImage(line) {
       }
     }
   }
+  const embed = /^ {0,3}!\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]$/.exec(s);
+  if (embed && PICTURE_NAME_RE.test(embed[1].trim())) {
+    // After the bar stands how wide it is, or what it shows
+    const words = (embed[2] || '').split('|').filter((t) => !/^\s*\d+(?:x\d+)?\s*$/.test(t)).join(' ').trim();
+    return { alt: words, rawSrc: embed[1].trim(), caption: '' };
+  }
   const head = /^ {0,3}!\[([^\]]*)\]\(/.exec(s);
   if (!head) return null;
   const openIdx = head[0].length - 1;
@@ -1255,6 +1362,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           em: rich.em,
           strong: rich.strong,
           sc: rich.sc,
+          strike: rich.strike,
           resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
         });
       }
@@ -1300,6 +1408,12 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
     if (/^ {0,3}>\s?/.test(line)) {
       const quoteParas = [];
       let curQ = [];
+      // `> [!note] Mind the tide`: the sign goes, the title is a line of its own
+      const callout = /^ {0,3}>\s?\[![\p{L}\p{N}_|-]+\][+-]?[ \t]*(.*)$/u.exec(line);
+      if (callout) {
+        if (callout[1].trim()) quoteParas.push(callout[1].trim());
+        i++;
+      }
       while (i < lines.length && /^ {0,3}>\s?/.test(lines[i])) {
         const inner = lines[i].replace(/^ {0,3}>\s?/, '');
         if (!inner.trim()) {
@@ -1323,6 +1437,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
             em: rich.em,
             strong: rich.strong,
             sc: rich.sc,
+            strike: rich.strike,
             resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
           });
         }
@@ -1415,6 +1530,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           em: rich.em,
           strong: rich.strong,
           sc: rich.sc,
+          strike: rich.strike,
           resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
         });
       }
@@ -1466,6 +1582,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        strike: rich.strike,
         resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
       });
     } else {
@@ -1475,6 +1592,7 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         em: rich.em,
         strong: rich.strong,
         sc: rich.sc,
+        strike: rich.strike,
         resolvedRefSpecs: makeResolvedRefs(rich.refPoints),
       });
     }
@@ -1500,7 +1618,7 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
   }
 
   const { fm, body } = parseFrontmatter(rawText);
-  const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(body);
+  const { bodyWithoutDefs, footnoteDefs } = extractFootnoteDefinitions(withoutHiddenSigns(body));
 
   const extractedAssets = [];
   const resolveLocalImage = await createSafeLocalImageResolver(
