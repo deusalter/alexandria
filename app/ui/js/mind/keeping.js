@@ -41,6 +41,16 @@ export async function comeBack(place, get, here) {
     if (behind.get(place) === page && !page.busy()) return [got, page.give()];
   }
 }
+const PAUSE = 700;
+/** You wrote, and a save waits so long: until you pause, and five seconds at the most. by.since: when you wrote the first of
+    what is not on its way yet, or 0; by.last: when you wrote the last of it. */
+export function patience(by) {
+  by.last = Date.now();
+  by.since ||= by.last;
+  return Math.max(0, Math.min(PAUSE, by.since + 5000 - by.last));
+}
+/** You are in the middle of writing. What would take the page from under your hands waits for a pause. */
+export const amidst = by => Date.now() - by.last < PAUSE;
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;

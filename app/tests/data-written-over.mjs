@@ -16,6 +16,12 @@ let failed = 0;
 async function check(name, fn) {
   try { await fn(); console.log(`PASS ${name}`); } catch (err) { failed += 1; console.log(`FAIL ${name}\n${err.stack}`); }
 }
+/** Two texts that have nothing to do with each other, by language. */
+const OTHERS = {
+  thai: ['เช้าวันนั้นฝนตกตั้งแต่ก่อนฟ้าสาง น้องชายนอนอยู่ใต้ผ้าห่มผืนเก่า แม่ยังไม่ตื่น ไม่มีใครเห็นเรือของพ่อเลย', 'ร้านหนังสือตั้งอยู่ในซอยแคบหลังตลาด ไม่มีป้ายชื่อ มีเพียงประตูไม้สีเขียว แมวตัวหนึ่งนอนอยู่บนกองหนังสือ เด็กผู้หญิงเดินเข้ามาพร้อมกล่องใบใหญ่ เธอบอกว่าที่บ้านไม่มีที่เก็บของอีกต่อไป เขาเปิดดู แล้วจ่ายเงินให้เธอมากกว่าที่ควร'],
+  japanese: ['港の朝はいつも魚の匂いから始まる。船はまだ一艘も戻っていなかった。老人が一人座っていて、ただ沖を見ていた。', '兄が手紙をよこしたのは、桜が散ったあとの日曜日だった。中には小さな鍵が入っていた。私は家じゅうの引き出しを試した。どれにも合わない。母は何も言わずに、ただ鍋を見ていた。その手が一度だけ止まった。'],
+  english: ['It was the lamp of the house on the hill, and he had not seen it in the night for a year.', 'He had been on the road for a day and a night, and it was not the hill that he saw in the lamp of the year, but the house. The night was in it. She had not seen that he was at the door for the letter, nor that it had come.'],
+};
 const enc = encodeURIComponent;
 async function api(method, url, body) {
   const r = await fetch(`http://127.0.0.1:${srv.port}` + url, { method, headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token }, body: body && JSON.stringify(body) });
@@ -162,12 +168,14 @@ try {
   });
 
   await check('how much goes is counted in words, wherever they stand and whatever script they are in', () => {
-    assert.equal(takenAway('one two three', 'three two one'), 0);
+    assert.equal(takenAway('The lamp was lit at four. Nobody came that night.', 'Nobody came that night. The lamp was lit at four.'), 0, 'two sentences changed places');
     assert.equal(takenAway('the lamp was lit', 'the lamp was lighted'), 3, 'one word was put right');
     assert.equal(takenAway('the lamp was lit', 'the lamp'), 6);
     assert.equal(takenAway('Søren wrote', 'Søre wrote'), 5);
     assert.ok(takenAway('灯台の番人は毎晩二冊の帳面をつけた。'.repeat(5), '灯') >= 200, 'Japanese');
     assert.ok(takenAway('한 등대지기가 밤마다 두 권의 장부를 적었다. '.repeat(10), '') >= 100, 'Korean');
+    // Written over by three times as much. One by one, nearly every sign of it, and every word, is in the other text too.
+    for (const [a, b] of Object.values(OTHERS)) assert.ok(takenAway(a, b.repeat(3)) > takenAway(a, '') * 0.8, `${takenAway(a, b.repeat(3))} of ${takenAway(a, '')}: ${a}`);
   });
 } finally {
   await srv.close?.(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });

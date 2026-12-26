@@ -110,7 +110,7 @@ function extractStandalonePageNumber(text) {
   m = /^(?:page|p\.?)\s*(\d{1,5}|[ivxlcdm]{1,8})$/i.exec(clean);
   if (m && (/^\d+$/.test(m[1]) || isValidRoman(m[1]))) return m[1];
 
-  m = /^(\d{1,5})\s*(?:\/|of)\s*\d{1,5}$/i.exec(clean);
+  m = /^(?:(?:page|p\.?)\s*)?(\d{1,5})\s*(?:\/|of)\s*\d{1,5}$/i.exec(clean);
   if (m) return m[1];
 
   m = /^[-–—\s]*([ivxlcdm]{1,8})[-–—\s]*$/i.exec(clean);
@@ -119,17 +119,12 @@ function extractStandalonePageNumber(text) {
   return null;
 }
 
-function extractEdgePageNumber(text) {
+/** The numbers at the ends of a running head that could be the page's: "Page 3 of 12" names 3, "2 Methods 45" both. */
+function edgePageNumbers(text) {
   const clean = collapseProseWhitespace(text);
-  if (!clean) return null;
-  const standalone = extractStandalonePageNumber(clean);
-  if (standalone) return standalone;
-
-  const lead = /^(\d{1,5})\s+\S/.exec(clean);
-  if (lead) return lead[1];
-  const trail = /\S\s+(\d{1,5})$/.exec(clean);
-  if (trail) return trail[1];
-  return null;
+  const ofAll = /(?:^|[^\d/.])(\d{1,5})\s?(?:\/|of)\s?(\d{1,5})$/i.exec(clean) || /^(?:page\s+)?(\d{1,5})\s?(?:\/|of)\s?(\d{1,5})(?![\d/.])/i.exec(clean);
+  if (ofAll && Number(ofAll[1]) <= Number(ofAll[2])) return [ofAll[1]];
+  return [/^(\d{1,5})\s+\S/.exec(clean)?.[1], /\S\s+(\d{1,5})$/.exec(clean)?.[1]].filter(Boolean);
 }
 
 function normalizeRunningHeaderKey(text) {
@@ -175,8 +170,8 @@ function parsePdfMetadata(metaObj, filename) {
   const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
   const STANDARD_TITLE_RE = /^(?:ISO|IEC|IEEE|RFC|ANSI|ASTM|DIN|NIST|FIPS|BS|EN|JIS)-\d/i;
   const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s) && !STANDARD_TITLE_RE.test(s);
-  const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
-  const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
+  const NOISY_PDF_TITLE_RE = /^(?:\(?untitled\)?|\(?anonymous\)?|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
+  const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|\(?anonymous\)?|\(?unspecified\)?|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
   const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
 
   let rawTitle = collapseProseWhitespace(info.Title || xmpStr(getXmp('dc:title', 'pdf:title')) || '');
@@ -325,6 +320,14 @@ function buildPageSegments(items) {
         (FOOTNOTE_MARK_RE.test(cleanStr) || /^[(\[]?(?:\d{1,3}|[*∗†‡§¶])[)\]]?$/.test(cleanStr));
 
       if (!isCandidateSup) {
+        remaining.push(it);
+        continue;
+      }
+
+      // In columns whose lines do not stand level it is in one band with its own line already.
+      const own = b.items.find((h) => h !== it && h.height * 0.85 >= it.height && h.y - it.y > 0.1 * h.height && h.y - it.y <= 0.75 * h.height && Math.abs(it.x - h.x1) <= h.height * 0.3);
+      if (own) {
+        it.isSuper = true;
         remaining.push(it);
         continue;
       }
@@ -1610,6 +1613,10 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
     if (count >= minRepeat) repeatedBot.add(key);
   }
 
+  const edges = [];
+  const steps = new Map(); // how far a page's number is from its place in the file -> on how many pages
+  const counted = (pg, n) => steps.set(pg.page - n, (steps.get(pg.page - n) || 0) + 1);
+
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
     const { topCands, botCands } = pageCands[i];
@@ -1618,6 +1625,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         ? pdfPageLabels[i].trim()
         : null;
     let detectedNum = null;
+    const atEdge = [];
     const kept = [];
 
     for (const line of pg.lines) {
@@ -1633,18 +1641,24 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const key = normalizeRunningHeaderKey(line.text);
         const isRepeated = (inTop && repeatedTop.has(key)) || (inBot && repeatedBot.has(key));
         if (isRepeated) {
-          const edgeNum = extractEdgePageNumber(line.text);
-          if (edgeNum && isPlausiblePageNumber(edgeNum, pg.page, pages.length, pdfLabel) && !detectedNum) {
-            detectedNum = edgeNum;
-          }
+          atEdge.push(...edgePageNumbers(line.text).filter((n) => isPlausiblePageNumber(n, pg.page, pages.length, pdfLabel)));
           continue;
         }
       }
       kept.push(line);
     }
 
-    pg.pageLabel = pdfLabel || detectedNum || String(pg.page);
+    pg.pageLabel = pdfLabel || detectedNum || '';
     pg.lines = kept;
+    if (!pg.pageLabel) edges.push({ pg, atEdge });
+    else if (/^\d+$/.test(pg.pageLabel)) counted(pg, pg.pageLabel);
+  }
+
+  // A page's number goes up with the pages. One that stays the same ("Chapter 3", "Draft 2", the 12 of "3 of 12") does not.
+  for (const { pg, atEdge } of edges) for (const n of new Set(atEdge)) counted(pg, n);
+  for (const { pg, atEdge } of edges) {
+    const best = atEdge.sort((a, b) => steps.get(pg.page - b) - steps.get(pg.page - a))[0];
+    pg.pageLabel = best && steps.get(pg.page - best) > 1 ? best : String(pg.page);
   }
 }
 
@@ -1702,9 +1716,17 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
   }
 
+  const calledAbove = (mark, line) => pg.lines.some((l) => l !== line && l.height > line.height * 1.08 && (l.supers || []).some((s) => s.mark === mark && !s.atStart));
+
   const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
-    if (line.y < lowerY) return null;
     if (CAPTION_START_RE.test(line.text)) return null;
+
+    // Case 0: a number the text above calls for, right before the words of a smaller line ("1See the first letter"), as
+    // LibreOffice writes them. A long note begins well above the foot of the page.
+    const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
+    if (close && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+
+    if (line.y < lowerY) return null;
 
     // Case 1: Leading superscript marker (e.g. LaTeX `†Work performed...` or `1Note text...`)
     if (line.supers.length > 0 && line.supers[0].atStart && line.height <= maxSupFnSize) {
@@ -1747,6 +1769,8 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
     return null;
   };
+
+  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
 
   // Scan within each column group in pg.lines; once a footnote starts in the lower band of a column,
   // capture it and any immediately following smaller-font footnote/continuation lines in that column.
@@ -1794,7 +1818,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
       prevFnUnfinished &&
       !activeFn &&
       !crossPageUsed &&
-      line.y >= lowerY &&
+      (line.y >= lowerY || (line.y > pg.height * 0.3 && smallToTheFoot(i))) &&
       line.height <= maxSupFnSize &&
       (!prevFirstLine || Math.abs(line.height - prevFirstLine.height) <= bodyFontSize * 0.14) &&
       (!prevLastLine || line.x0 <= prevLastLine.x0 + bodyFontSize * 2) &&
@@ -1815,7 +1839,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     if (
       crossPageContActive &&
       line.col === crossPageContCol &&
-      line.y >= lowerY &&
+      line.y >= Math.min(lowerY, crossPageContLines[0].y) &&
       line.height <= Math.min(bodyFontSize * 1.05, Math.max(maxSupFnSize, crossPageContLines[0].height * 1.15)) &&
       !CAPTION_START_RE.test(line.text) &&
       line.y - crossPageContLines[crossPageContLines.length - 1].y <= bodyFontSize * 2.5
@@ -1832,7 +1856,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     if (
       activeFn &&
       line.col === activeCol &&
-      line.y >= lowerY &&
+      line.y >= Math.min(lowerY, activeFn.lines[0].y) &&
       line.height <= maxContHeight &&
       !CAPTION_START_RE.test(line.text) &&
       line.y - activeFn.lines[activeFn.lines.length - 1].y <= bodyFontSize * 2.5
@@ -2508,7 +2532,8 @@ function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short
 }
 
 // Attach page footnotes to body blocks inside the chapter that owns that page.
-function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
+// calledLater(page, mark): whether a chapter after this one, which begins on the same page, calls for that note.
+function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage, calledLater) {
   const chapterFootnotes = [];
   const pagesInChapter = new Set();
   for (const b of chapterBlocks) {
@@ -2523,7 +2548,7 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
   for (const pgNum of orderedPages) {
     const fns = footnotesByPage.get(pgNum);
     if (!fns || !fns.length) continue;
-    footnotesByPage.delete(pgNum);
+    const left = [];
 
     // Candidate blocks that contain text from this page (prefer prose blocks).
     const pageBlocks = chapterBlocks.filter(
@@ -2554,6 +2579,11 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         }
       }
 
+      if (!matchedBlock && calledLater(pgNum, fn.mark)) {
+        left.push(fn);
+        continue;
+      }
+
       const caller = matchedBlock || fallbackBlock;
       if (!caller._pendingRefs) caller._pendingRefs = [];
       caller._pendingRefs.push({
@@ -2573,6 +2603,8 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         ...(fn.strong ? { strong: fn.strong } : {}),
       });
     }
+    if (left.length) footnotesByPage.set(pgNum, left);
+    else footnotesByPage.delete(pgNum);
   }
 
   // Strip matched superscript markers from block.text and compute exact UTF-16 refs/ranges/pageBreaks.
@@ -2624,6 +2656,9 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
   return chapterFootnotes;
 }
 
+// The name of a part, not of the document that begins with it.
+const PART_NAME_RE = /^(?:(?:table of )?contents|abstract|summary|foreword|preface|introduction|prologue|(?:chapter|part|section|lecture|unit)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.{0,3}|[\d.]+|[ivxlcdm]+\.?)$/i;
+
 function inferPageOneTitle(pages, bodyFontSize) {
   if (!pages.length) return '';
   const p1 = pages[0];
@@ -2647,7 +2682,42 @@ function inferPageOneTitle(pages, bodyFontSize) {
       break;
     }
   }
-  return collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
+  const title = collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
+  return PART_NAME_RE.test(title) ? '' : title;
+}
+
+/** Whether a page is a picture: an image, or a drawing of more than a rule or a frame. A page left blank is not. */
+async function isPicture(doc, page) {
+  const pg = await doc.getPage(page.page);
+  const { fnArray, argsArray } = await pg.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] }));
+  const { OPS, Util } = pdfjsLib;
+  const images = new Set([OPS.paintImageXObject, OPS.paintImageMaskXObject, OPS.paintInlineImageXObject]);
+  let m = [1, 0, 0, 1, 0, 0];
+  let covered = 0;
+  let paths = 0;
+  let points = 0;
+  const stack = [];
+  fnArray.forEach((fn, i) => {
+    if (fn === OPS.save) stack.push(m);
+    else if (fn === OPS.restore) m = stack.pop() || m;
+    else if (fn === OPS.transform) m = Util.transform(m, argsArray[i]);
+    else if (fn === OPS.constructPath) {
+      paths++;
+      points += argsArray[i]?.[1]?.[0]?.length || 0;
+    }
+    else if (images.has(fn)) covered += Math.abs(m[0] * m[3] - m[1] * m[2]);
+  });
+  pg.cleanup();
+  return covered >= page.width * page.height * 0.03 || paths >= 5 || points >= 60;
+}
+
+/** Pages with a picture and no words, as a scan among typed pages or a plate, each in its place between the words. */
+async function putPicturePages(rawBlocks, pages, doc) {
+  for (const pg of pages) {
+    if (pg.lines.length || pg.footnotes.length || !(await isPicture(doc, pg))) continue;
+    const next = rawBlocks.findIndex((b) => b.page > pg.page);
+    rawBlocks.splice(next < 0 ? rawBlocks.length : next, 0, { kind: 'pdf-page', page: pg.page, pageLabel: pg.pageLabel, width: pg.width, height: pg.height, text: '' });
+  }
 }
 
 export async function importPdfBuffer(archiveDir, buffer, filename = 'document.pdf', options = {}) {
@@ -2898,6 +2968,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       }
 
       const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
+      if (!scanParts) await putPicturePages(rawBlocks, pages, doc);
       const outlineTree = await resolveOutlineTree(doc, rawOutline);
       const sections = scanParts && !outlineTree.length
         ? partsOfScan(rawBlocks, scanParts, pages, short)
@@ -2935,6 +3006,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
             ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
+            ...(rb.kind === 'pdf-page' ? { type: 'pdf-page', picture: true, width: rb.width, height: rb.height } : {}),
             text: rb.text,
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),
@@ -2944,7 +3016,8 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           return blk;
         });
 
-        const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage);
+        const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage, (page, mark) =>
+          sections.slice(si + 1).some((later) => later.blocks.some((b) => (b.supers || []).some((s) => s.page === page && s.mark === mark))));
 
         const chapterWords =
           chapterBlocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +

@@ -36,7 +36,9 @@ export function besides(P, files, to) {
     },
     { scrollMargin: '300px' },
   );
-  P.stop.push(() => near.disconnect());
+  if (P.prints) P.prints.disconnect();
+  else P.stop.push(() => P.prints.disconnect());
+  P.prints = near; // the page before this one is taken off
   const some = (from, till) => mine.slice(from, till).map(f => print(f, to(f.path), near)),
     first = Math.max(MANY, come.get(P.folder) || 0),
     sheet = h('div', { class: 'fp-prints' }, some(0, first));
@@ -60,7 +62,7 @@ export function besides(P, files, to) {
       label(),
     );
   return [
-    others.length ? h('div', { class: 'fp-files' }, others.map(f => h('a', { class: 'fp-file', href: to(f.path) }, nameOf(f)))) : null,
+    others.length ? h('div', { class: 'fp-files' }, others.map(f => h('a', { class: 'fp-file', href: to(f.path) }, nameOf(f).replace(/\.(canvas|base)$/i, '')))) : null,
     mine.length ? sheet : null,
     there < mine.length ? more : null,
   ].filter(Boolean);

@@ -8,6 +8,7 @@ import { copyToTrash, lastWritten } from './fs-atomic.mjs';
 
 const MUCH = 200;  // letters: about a paragraph
 const SOME = 20;   // or more than half of a page that has at least so many
+const TOGETHER = 15; // letters, in three words or more: see runs
 const FEW = 8;     // when another program takes them: a word that was put right is not lost
 const PAGES = 40;  // as many are remembered as you may be writing on in turn
 const WORD = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*|[\p{L}\p{M}\p{N}]+/gu;
@@ -15,16 +16,27 @@ const weight = (word) => (word.length < 3 && /[^\p{Script=Latin}\p{Script=Greek}
 
 const letters = (text) => { let n = 0; for (const [w] of text.matchAll(WORD)) n += weight(w); return n; };
 
-/** How many letters of the words in `was` are not in `now` any more. A word that moved is still there. */
+/** The run of words that begins at each word, as short as can be: [first, end, words]. One by one most words of a page are in any long
+    text, and in Thai or Japanese every sign is; so what is still there is what stands together there too. */
+function* runs(words) {
+  for (let i = 0, end = 0, sum = 0; i < words.length; sum -= weight(words[i++])) {
+    while (end < words.length && (end - i < 3 || sum < TOGETHER)) sum += weight(words[end++]);
+    if (end - i < 3 || sum < TOGETHER) return;
+    yield [i, end, words.slice(i, end).join(' ')];
+  }
+}
+
+/** How many letters of the words in `was` are not in `now` any more. A sentence that moved is still there. */
 export function takenAway(was, now) {
   let a = 0, z = 0; const most = Math.min(was.length, now.length), inWord = (s, i) => i > 0 && i < s.length && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i - 1]) && /[\p{L}\p{M}\p{N}\ud800-\udfff]/u.test(s[i]);
   while (a < most && was[a] === now[a]) a++;
   while (a > 0 && (inWord(was, a) || inWord(now, a))) a--;
   while (z < most - a && was[was.length - 1 - z] === now[now.length - 1 - z]) z++;
   while (z > 0 && (inWord(was, was.length - z) || inWord(now, now.length - z))) z--;
-  const there = new Map(); let gone = 0;
-  for (const [w] of now.slice(a, now.length - z).matchAll(WORD)) there.set(w, (there.get(w) || 0) + 1);
-  for (const [w] of was.slice(a, was.length - z).matchAll(WORD)) { const n = there.get(w); if (n) there.set(w, n - 1); else gone += weight(w); }
+  const old = was.slice(a, was.length - z).match(WORD) || [], there = new Map(); let gone = 0, at = 0; // up to which word it is known
+  for (const [, , run] of runs(now.slice(a, now.length - z).match(WORD) || [])) there.set(run, (there.get(run) || 0) + 1);
+  for (const [i, end, run] of runs(old)) if (there.get(run)) { there.set(run, there.get(run) - 1); while (at < i) gone += weight(old[at++]); at = end; }
+  while (at < old.length) gone += weight(old[at++]);
   return gone;
 }
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;   // the first lines of a day, which you do not write: a short page is short without them
