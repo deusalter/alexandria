@@ -1015,7 +1015,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       if (!existing) {
         const nameThen = unlisted ? nameOfFile(unlisted.file, unlisted.rev) : meta.had?.[nn] || null;
         const isMade = !nameThen && n >= nextFree, mayBeRead = !isPrivate?.(textsByN.get(n));
-        const name = nameThen || (meta.ownNames || !mayBeRead ? newName() : nn);
+        const name = (unlisted || mayBeRead) && nameThen ? nameThen : meta.ownNames || !mayBeRead ? newName() : nn;
         if (isMade && mayBeRead) opened.push(name);
         named = goesBy(meta, name, n);
       }

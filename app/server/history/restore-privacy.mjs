@@ -3,7 +3,7 @@ import { safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { chaptersOf, namesOf, namesOfOpenFiles } from '../manuscripts/chapter-names.mjs';
 import { formatChapterKey } from '../manuscripts/paths.mjs';
-import { evaluateAgentAccess, noteRef, openChapters, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
+import { closeAsThen, evaluateAgentAccess, noteRef, openChapters, readPrivacyDoc, setEntityAgentAccess } from '../notes/privacy.mjs';
 import { collectTrackedArchiveFiles, eachAtOnce, readAllSnapshotManifests, readHistoryObject, sha256Buf } from './engine.mjs';
 
 const NOTES = 'memory/notes/';
@@ -183,6 +183,14 @@ export async function chaptersLeftOver(base, msId, thatDay, files) {
     if (its) go.set(file, { path: `manuscripts/${msId}/${its.file}`, id: its.id || `${msId}/${formatChapterKey(Number(its.n))}`, n: Number(its.n), own: namesOf(then, its)[0] });
   }
   return go;
+}
+
+/** The same for the chapters that come back with a day, `[{ path, buf }]`: `list` is the draft's `manuscript.json` of that day. */
+export async function closeChaptersBack(base, msId, list, comingBack) {
+  let then;
+  try { then = JSON.parse(String(list)); } catch { return; } // it names none of them, and what no list names is closed
+  const low = (name) => String(name).normalize('NFC').toLowerCase(), texts = new Map(comingBack.map((x) => [low(x.path.split('/').pop()), x.buf]));
+  await closeAsThen(base, msId, chaptersOf(then).filter((c) => texts.has(low(c.file))).map((c) => ({ names: namesOf(then, c), label: c.title, text: texts.get(low(c.file)) })));
 }
 
 /** Before a draft goes back to a day: a chapter that agents may read now, and whose file `stays`, can still be read when no list names it any more. */

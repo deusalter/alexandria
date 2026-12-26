@@ -28,7 +28,7 @@ import {
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
-import { chaptersLeftOver, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { chaptersLeftOver, closeChaptersBack, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
 import { closeDrafts, openDrafts } from '../notes/privacy.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { nameOfCopyBefore } from './page-names.mjs';
@@ -651,7 +651,9 @@ export async function restoreArchiveToDay(
         await bringingBack(base);
         const drafts = [...new Set([...toRestore, ...toRemove].map((x) => /^manuscripts\/([^/]+)\//.exec(x.path)?.[1]).filter(Boolean))];
         for (const msId of drafts) {
-          const goes = new Set([...toRestore, ...toRemove].map((x) => x.path));
+          const goes = new Set([...toRestore, ...toRemove].map((x) => x.path)), listRel = `manuscripts/${msId}/manuscript.json`;
+          const list = toRestore.find((x) => x.path === listRel)?.buf || (await safeReadBuf(safeResolve(base, ...listRel.split('/'))));
+          await closeChaptersBack(base, msId, list, toRestore.filter((x) => x.path.startsWith(`manuscripts/${msId}/`) && /\.md$/i.test(x.path)));
           await keepChaptersOpen(base, msId, (file) => !goes.has(`manuscripts/${msId}/${file}`));
         }
         journal.closedMeanwhile = await closeDrafts(base, drafts);

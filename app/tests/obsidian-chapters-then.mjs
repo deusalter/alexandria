@@ -308,6 +308,24 @@ try {
     assert.deepEqual(await a.may(), { Public: 'open', Half: 'closed', Mine: 'open', Old: 'closed' });
   });
 
+  await check('a chapter divided here, and its first half as it was before', async () => {
+    for (const how of ['day', 'page', 'version']) {
+      const a = await begin(`divided ${how}`, TWO), nn = (c) => String(c.n).padStart(2, '0');
+      const put = async (order, texts) => { const d = await getDraft(a.own, ID); await saveDraft(a.own, ID, { base: Object.fromEntries(Object.entries(d.texts).map(([n, t]) => [n, t.rev])), order: order(d).map(({ n, title }) => ({ n, title })), texts: texts(d) }); };
+      const c = (await a.meta()).chapters.find((x) => x.title === 'Public');
+      await put((d) => d.manuscript.chapters, () => ({ [nn(c)]: 'A first half of it.\n\nKept words are the other half.\n' }));
+      const day = await a.day(), { version } = await createNamedVersion(a.own, ID, { name: 'whole' });
+      await put((d) => [...d.manuscript.chapters, { n: d.nextN, title: 'Half' }], (d) => ({ [nn(c)]: 'A first half of it.\n', [nn({ n: d.nextN })]: 'Kept words are the other half.\n' }));
+      await setExclusion(a.own, (await a.meta()).chapters.find((x) => x.title === 'Half').id, true);
+      await none(a, `${how}: divided`);
+      assert.equal((await a.may()).Public, 'open');
+      if (how === 'day') await a.back(day.id);
+      if (how === 'page') await restorePageVersion(a.own, { relPath: `manuscripts/${ID}/${c.file}`, versionId: `snap:${day.id}` });
+      if (how === 'version') await restoreVersion(a.own, ID, version.id);
+      await none(a, how);
+    }
+  });
+
   await check('an archive from before chapters had names of their own', async () => {
     const a = await begin('before', TWO), { ownNames: _, ...meta } = await a.meta(), rules = path.join(a.own, 'privacy', 'exclusions.json');
     await fsp.writeFile(a.file, JSON.stringify({ ...meta, chapters: meta.chapters.map(({ own: __, ...c }) => c) }));

@@ -482,8 +482,8 @@ export async function openChapters(archiveDir, msId, names) {
 }
 
 /**
- * Whether a text has a line that stands in a chapter agents may not read, as when one is divided in two: null when the draft has
- * no such chapter.
+ * Whether a text has a line that stands in a chapter agents may not read, as when one is divided in two, and that `now` does not
+ * have: null when the draft has no such chapter.
  */
 export async function wordsKept(archiveDir, msId) {
   const draft = (await readPrivacyDoc(archiveDir)).shown?.get(msId.toLowerCase());
@@ -492,26 +492,30 @@ export async function wordsKept(archiveDir, msId) {
   for (const r of draft.rows) {
     if (r.file && !draft.open.has(r.ref)) for (const l of linesOf(await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, r.file), 'utf8').catch(() => ''))) kept.add(l);
   }
-  return (text) => linesOf(text || '').some((l) => kept.has(l));
+  return (text, now = '') => { const there = new Set(linesOf(now)); return linesOf(text || '').some((l) => kept.has(l) && !there.has(l)); };
 }
 
 /**
- * Before words from an earlier day, a version or the trash come into chapters: `words` is `[{ names, now, label }]`, the names of the chapter
- * they were of, null when nobody can say, and the number of the one that gets them. It is closed when they were of another one that is
- * not known to be open.
+ * Before words from an earlier day, a version or the trash come into chapters: `words` is `[{ names, now, label, text }]`, the names of the chapter
+ * they were of, null when nobody can say, and the number of the one that gets them, if there is one. It is closed when they were of another one that is
+ * not known to be open, or when they stand in a closed chapter now.
  */
 export async function closeAsThen(archiveDir, msId, words) {
   if (!isGuarded(await readPrivacyDoc(archiveDir), msId)) return; // nothing to say, and nobody waits for it
   return withRules(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir), draft = doc.shown?.get(msId.toLowerCase());
     if (!draft) return;
-    const items = [...doc.items];
-    for (const { names, now, label } of words) {
-      const ref = `${msId}/${now}`, its = draft.rows.filter((r) => r.ref === ref).flatMap((r) => r.names);
-      if (!its.length || names?.some((x) => its.includes(x)) || draft.known(names) || items.some((x) => x.ref === ref)) continue;
-      items.push({ ref, kind: 'chapter', label: label || ref, added: todayIso(), own: its[0] });
+    const items = [...doc.items], isKept = await wordsKept(archiveDir, msId);
+    for (const { names, now, label, text } of words) {
+      const same = (r) => names?.some((x) => r.names.includes(x)), rows = draft.rows.filter((r) => (now ? r.ref === `${msId}/${now}` : same(r)));
+      const own = rows[0]?.names[0] || names?.[0], ref = rows[0]?.ref || `${msId}/${now || '00'}@gone`;
+      const today = rows[0]?.file ? await fs.readFile(safeResolve(archiveDir, 'manuscripts', msId, rows[0].file), 'utf8').catch(() => '') : '';
+      const another = rows.length > 0 && !rows.some(same) && !draft.known(names);
+      if (!own || !(another || (text && isKept(String(text), today))) || items.some((x) => isOfDraft(msId)(x) && nameInRule(x) === own)) continue;
+      items.push({ ref, kind: 'chapter', label: label || ref, added: todayIso(), own });
     }
-    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !items.some((y) => y.ref === x.ref)), openWith(items, doc.open));
+    const shut = items.slice(doc.items.length).map((x) => x.own);
+    await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !(isOfDraft(msId)(x) && shut.includes(nameInRule(x)))), openWith(items, doc.open, msId, doc.open?.[msId]?.filter((x) => !shut.includes(x))));
   });
 }
 

@@ -2579,7 +2579,7 @@ async function restorePageVersionUnlocked(
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
   const itsNames = page.chapter && (await namesThen(base, manifests, page, versionId, loaded.buf));
-  if (page.chapter) await closeAsThen(base, page.chapter.msId, [{ names: itsNames, now: formatChapterKey(page.chapter.chNum), label: page.chapter.title }]);
+  if (page.chapter) await closeAsThen(base, page.chapter.msId, [{ names: itsNames, now: formatChapterKey(page.chapter.chNum), label: page.chapter.title, text: loaded.buf }]);
   await inTurnOf(base, resolvedPath, async () => {
     // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
     const still = () => {

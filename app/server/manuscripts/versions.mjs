@@ -473,8 +473,8 @@ export async function loadVersionFull(archiveDir, msId, versionId) {
 }
 
 /** Before the words of a version come back, all of them or those of chapter `n`: `closeAsThen`. */
-export const closeAsIn = (archiveDir, msId, { record, entries }, n = null) =>
-  closeAsThen(archiveDir, msId, entries.filter((e) => n == null || Number(e.n) === Number(n)).map((e) => ({ names: namesOf(record, e), now: formatChapterKey(e.n), label: e.title })));
+export const closeAsIn = (archiveDir, msId, { record, entries, buffersByN }, n = null) =>
+  closeAsThen(archiveDir, msId, entries.filter((e) => n == null || Number(e.n) === Number(n)).map((e) => ({ names: namesOf(record, e), now: formatChapterKey(e.n), label: e.title, text: buffersByN.get(Number(e.n)) })));
 
 /**
  * GET /api/manuscripts/:id/versions/:v
