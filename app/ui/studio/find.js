@@ -49,7 +49,7 @@ export function inLines() {
   return (state, x) => {
     const one = line(state, x.from), last = line(state, Math.max(x.from, x.to - 1)), start = one.from + one.a, stop = last.from + last.b, a = Math.max(start, x.from - 42), b = Math.min(stop, x.to + 64);
     let before = shown(one.text, one.off, a - one.from, x.from - one.from), after = shown(last.text, last.off, x.to - last.from, b - last.from);
-    if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (b < stop) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)];
+    if (a > start) before = '… ' + before.slice(before.indexOf(' ') + 1); if (b < stop) after = (after.lastIndexOf(' ') > 0 ? after.slice(0, after.lastIndexOf(' ')) : after) + ' …'; return [bare(before), bare(after)];
   };
 }
 

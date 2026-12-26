@@ -301,6 +301,30 @@ try {
     await isTold();
   });
 
+  await check('what you write in a private entry that changes somewhere else is as private as it is', async () => {
+    const write = async (title, more) => (await ask('POST', '/api/memory', { date: '2025-06-14', title, body: 'Mine.', ...more })).entry.id;
+    const rules = async () => (await ask('GET', '/api/privacy/exclusions')).items.map((x) => x.ref);
+    const first = await write('Cliff');
+    const open = await write('Cliff', { beside: first });
+    assert.equal(await isExcluded(dir, open), false, 'beside an open one it is open');
+    await shut(first);
+    const mine = await write('Cliff', { beside: first });
+    const before = new Set(await fs.readdir(at('memory/yours')));
+    await ask('PUT', `/api/memory/${first}`, { body: 'Last words.', was: 'What it does not say.', beside: '2025-06-14' }); // the window closes
+    const [last] = (await fs.readdir(at('memory/yours'))).filter((n) => !before.has(n));
+    assert.match(await fs.readFile(at(`memory/yours/${last}`), 'utf8'), /Last words/);
+    const ids = await until([last.slice(0, -3)]);
+    assert.deepEqual(await Promise.all([first, mine, ids[last.slice(0, -3)], open].map((id) => isExcluded(dir, id))), [true, true, true, false]);
+    // When all are private, it needs no rule of its own, which would stay when you open them again.
+    await ask('DELETE', `/api/privacy/exclusions?ref=${first}`);
+    await shut('all:memory');
+    const had = await rules();
+    const under = await write('Cliff', { beside: first });
+    assert.deepEqual(await rules(), had);
+    assert.equal(await isExcluded(dir, under), true);
+    await ask('DELETE', '/api/privacy/exclusions?ref=all:memory');
+  });
+
   await check('what you opened to agents does not open the entry that comes by its id', async () => {
     const day = (title) => `---\ndate: 2025-04-11\ntitle: ${title}\n---\n\nWords.\n`;
     for (const n of ['Kiln', 'Loom']) await put(yours(n), day(n));
