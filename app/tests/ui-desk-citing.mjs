@@ -146,6 +146,12 @@ const checks = [
     await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view); await put(p, '[@'); await p.keyboard.type('wald', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
     await p.waitForFunction(() => /\[@thoreau/.test(AX.state.page.view.state.doc.toString())); await p.keyboard.type(' and so on');
     await within(() => /^A store \[@thoreau[\w-]*, 45\] and so on$/.test(file()), () => file());
+    // And at once, before the book is a source.
+    const b = await open('A store [@, 45]', [PLATO]); fs.cpSync(new URL('../dev-archive/books/' + walden, import.meta.url), `${b.a.dir}/books/${walden}`, { recursive: true });
+    await b.p.reload(); await b.p.waitForFunction(() => window.AX?.state.page?.view); let go; const held = new Promise((r) => { go = r; }); await b.p.route('**/api/works/*/source', async (route) => { await held; await route.continue(); });
+    await put(b.p, '[@'); await b.p.keyboard.type('wald', { delay: 10 }); await b.p.waitForSelector('.cite-offer:not([hidden])'); await Promise.all([b.p.waitForRequest('**/api/works/*/source'), b.p.keyboard.press('Enter')]);
+    await b.p.keyboard.type(' and 5'); go(); await b.p.waitForFunction(() => /\[@thoreau/.test(AX.state.page.view.state.doc.toString())); await b.p.keyboard.type(' more');
+    await within(() => /^A store \[@thoreau[\w-]*, 45\] and 5 more$/.test(b.file()), () => b.file());
   }),
   () => check('references pasted from another program are added, and nothing asks the network', async () => {
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');

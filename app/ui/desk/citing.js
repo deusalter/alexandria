@@ -164,7 +164,9 @@ export function makeCiting(room) {
   function hide(keep) { leave(); if (!keep) at = null; if (box.hidden) return; box.hidden = true; point(); }
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
-    const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key; const stood = view.state.selection.main.head;
+    const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
+    if (!key && now.inside) view.dispatch({ selection: { anchor: now.end } }); // what you write on while it is fetched belongs behind the bracket
+    const stood = view.state.selection.main.head;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
     const insert = now.inside || now.begun ? `@${key}${now.place ? ', ' + now.place : ''}${now.inside ? '' : ']'}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
     // While the book was being made a source you may have written on: then you stay where you write.
