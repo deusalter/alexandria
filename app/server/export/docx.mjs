@@ -299,7 +299,9 @@ function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   const em = ctx.preset === 'manuscript' ? 240 : 200, widest = (list) => Math.max(...list.map((x) => cellWide(x, em)));
   const wants = texts.map(widest), needs = texts.map((t) => widest(t.flatMap((x) => x.split(/\s+/))));
   const sum = (list) => list.reduce((a, b) => a + b, 0);
-  let widths = wants;
+  // Where Georgia is not installed another face stands in, and it is wider: with room to spare each column has some of it.
+  const easy = wants.map((w) => 300 + (w - 300) * 1.2);
+  let widths = sum(easy) <= room ? easy : wants;
   if (sum(wants) > room) {
     const spare = room - sum(needs), more = wants.map((w, i) => w - needs[i]);
     widths = spare > 0 ? needs.map((n, i) => n + (more[i] / sum(more)) * spare) : needs.map((n) => (n / sum(needs)) * room);
