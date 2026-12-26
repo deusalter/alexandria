@@ -5,8 +5,9 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
 
 /* sky: what buildSky returned. project(x, y, z, out) → { x, y, th } in the window; edge(): how far from the middle of the
    view the sky is drawn; bring(points, free): turns the view to them. light(): { ink, halo } to write with on a light sky
-   an agent composed, null at night. */
-export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }) => (notes) => {
+   an agent composed, null at night. taken(): the boxes in the window where the
+   books have their names, letter by letter; stand(): told the same of your folders. */
+export const milkyWay = ({ sky, project, edge, view, bring, light = () => null, taken = () => [], stand = () => {} }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   // The bed of the river: between the figure at the pole and the figures around it, wherever there is most room.
   const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS);
@@ -42,6 +43,9 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }
   const glow = document.createElement('canvas'); glow.width = glow.height = 128;
   { const c = glow.getContext('2d'), g = c.createRadialGradient(64, 64, 0, 64, 64, 64); g.addColorStop(0, 'rgba(255, 238, 214, .5)'); g.addColorStop(0.35, 'rgba(236, 214, 214, .24)'); g.addColorStop(0.7, 'rgba(190, 186, 226, .07)'); g.addColorStop(1, 'rgba(180, 180, 230, 0)'); c.fillStyle = g; c.fillRect(0, 0, 128, 128); }
   const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1;
+  // Where a folder's name may stand in its stretch: in the middle of it, and else as near to that as it finds room.
+  const PLACES = []; for (const off of [0, 0.3, -0.3, 0.6, -0.6, 0.85, -0.85]) for (const along of [0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 1, -1]) PLACES.push([along, off]);
+  PLACES.sort((a, b) => Math.hypot(...a) - Math.hypot(...b)); const stood = new Map();
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
     get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
@@ -69,21 +73,31 @@ export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }
     },
     names(pen, shade) {
       const px = Math.round(Math.max(19, Math.min(34, scale * 0.115))); pen.font = this.font(px); pen.textBaseline = 'alphabetic'; pen.lineJoin = 'round';
-      const a0 = {}, a1 = {};
+      const a0 = {}, a1 = {}, others = [...taken()], half = px * 0.42, mine = [];
       arcs.forEach((arc, f) => {
         // written along the river, letter by letter, the way it is read from here
         const letters = [...arc.name], widths = letters.map((c) => pen.measureText(c).width), full = widths.reduce((s, w) => s + w, 0);
         curve(arc.mid, 0, a0); curve(arc.mid + 0.02, 0, a1); const speed = Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02; if (speed < 1 || a0.th > edge() - 0.1) return;
         const way = a1.x < a0.x ? -1 : 1; if (full > speed * arc.span * 1.25) return;
-        let t = arc.mid - way * full / speed / 2; const glyphs = [];
-        for (let k = 0; k < letters.length; k++) { const step = way * widths[k] / speed; curve(t + step / 2, 0, a0); curve(t + step / 2 + way * 0.01, 0, a1); glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k]]); t += step; }
+        const room = Math.max(0, arc.span - full / speed) / 2;
+        const written = ([along, off]) => {
+          const mid = arc.mid + along * room; curve(mid, off, a0); curve(mid + 0.02, off, a1); const fast = Math.hypot(a1.x - a0.x, a1.y - a0.y) / 0.02;
+          let t = mid - way * full / fast / 2; const glyphs = [];
+          for (let k = 0; k < letters.length; k++) { const step = way * widths[k] / fast; curve(t + step / 2, off, a0); curve(t + step / 2 + way * 0.01, off, a1); glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k]]); t += step; }
+          return glyphs;
+        };
+        const on = (glyphs) => glyphs.filter(([, gx, gy]) => others.some((b) => gx + half > b[0] && gx - half < b[2] && gy + half > b[1] && gy - half < b[3])).length;
+        // It stays where it stood while it can, so that it does not jump as the sky turns.
+        let best = null, least = Infinity;
+        for (const at of [stood.get(f) || PLACES[0], ...PLACES]) { const glyphs = written(at), hits = on(glyphs); if (hits < least) { best = glyphs; least = hits; stood.set(f, at); } if (!hits) break; }
+        const glyphs = best; const boxes = glyphs.map(([, gx, gy]) => [gx - half, gy - half, gx + half, gy + half]); others.push(...boxes); mine.push({ name: arc.name, boxes });
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f);
           if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
           pen.restore();
         }
       });
-      pen.globalAlpha = 1;
+      pen.globalAlpha = 1; stand(mine);
     },
     world: true,
     bring(list, free, books) { const of = (v, k) => [v[3 * k], v[3 * k + 1], v[3 * k + 2]]; bring([...list.map((k) => of(place, k)), ...books.map((i) => of(sky.pos, i))], free); },
