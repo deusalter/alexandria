@@ -661,10 +661,10 @@ try {
     const line = (on, words) => on.locator('.dl-kept', { hasText: words }), only = (...all) => page.waitForFunction(all => [...document.querySelectorAll('.dl-kept q')].map(q => q.textContent).join('|') === all.join('|'), all);
     await card();
     const { by } = kept(asked.at(-1).threadId).turns.at(-1);
-    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'I like tea.', about: 'you' });
-    const memory = [{ action: 'withdraw', id }, { action: 'add', about: 'you', claim: 'I write at noon.', topic: 'work' }, { action: 'add', about: 'you', claim: 'I like maps.', topic: 'likes' }];
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'I like long chapters.', about: 'you' });
+    const memory = [{ action: 'withdraw', id }, { action: 'add', about: 'you', quote: 'I write at noon.' }, { action: 'add', about: 'you', quote: 'Remember that I like maps.' }];
     next = { text: `Good.\n\n\`\`\`alexandria-actions\n${JSON.stringify({ do: [], memory })}\n\`\`\`` };
-    await ask('Forget the tea. I write at noon. I like maps.');
+    await ask('Forget the long chapters. I write at noon. Remember that I like maps.');
     await line(page, 'I like maps.').waitFor();
     await rests();
     await only('I write at noon.', 'I like maps.');

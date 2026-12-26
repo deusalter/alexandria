@@ -7,6 +7,7 @@ import path from 'node:path';
 import { filterPriorTurnsForPrivacy } from '../../server/agents/threads.mjs';
 import { ensureArchiveLayout } from '../../server/archive.mjs';
 import { createMcpDispatcher } from '../../server/mcp/server.mjs';
+import { addMemoryEntry } from '../../server/memory/index.mjs';
 import { recordOutbound } from '../../server/memory/privacy.mjs';
 import { closeAllNoteIndexes } from '../../server/notes/index-db.mjs';
 import { setFoldersAgentAccess } from '../../server/notes/privacy.mjs';
@@ -56,7 +57,7 @@ export const TWO = ['Shut/Deep/Quincewood.md', 'Shut/Quince sums.xlsx'];
 
 /** What an agent was sent of a closed note while it was open, and remembers of it, is not told again. `turn(at)` is one that drew on it. */
 export async function drewOn(dir, call, ref, words) {
-  await call('add_own_memory', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref, quote: words }], sure: 0.6 });
+  await addMemoryEntry(dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref, quote: words }], sure: 0.6 });
   assert.match(await call('list_own_memory', {}), /zebrawood/, 'while it is open');
   const turnOf = async () => {
     const { id } = await recordOutbound(dir, { agent: 'claude', items: [{ kind: 'linked-note', ref, title: 'Quincewood', text: words }] });

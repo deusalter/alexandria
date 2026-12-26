@@ -11,8 +11,8 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getConversation, runConversationTurn, withMemory } from '../server/agents.mjs';
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
-import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, isAboutThePerson, keptAboutYou, listAboutYou, listAgentMemory, listOutbound, restoreMemoryEntry, retractMemoryEntry, setExclusion } from '../server/memory/index.mjs';
-import { createAnnotation } from '../server/writes.mjs';
+import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, keptAboutYou, listAboutYou, listAgentMemory, listOutbound, restoreMemoryEntry, retractMemoryEntry, setExclusion } from '../server/memory/index.mjs';
+import { createAnnotation, createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -36,7 +36,7 @@ async function withBook(dir) {
   const book = path.join(dir, 'books', 'w-lamp');
   await fs.mkdir(path.join(book, 'text'), { recursive: true });
   await fs.writeFile(path.join(book, 'meta.json'), JSON.stringify({ id: 'w-lamp', title: 'Lamps', author: 'A. Wick', anchorTexts: ['t-lamp-1'] }));
-  await fs.writeFile(path.join(book, 'text', '001.json'), JSON.stringify({ id: 't-lamp-1', title: 'One', blocks: [{ id: 't-lamp-1:1', n: 1, text: 'Oil keeps in the dark.' }] }));
+  await fs.writeFile(path.join(book, 'text', '001.json'), JSON.stringify({ id: 't-lamp-1', title: 'One', blocks: [{ id: 't-lamp-1:1', n: 1, text: 'Oil keeps in the dark.' }, { id: 't-lamp-1:2', n: 2, text: 'The author, a diabetic, wrote it with Anna at the harbour.' }] }));
 }
 /** Asks a pretend agent; `memory` is what it wants to keep or take back. */
 async function ask(dir, prompt, memory = [], { agent = 'claude', ...more } = {}) {
@@ -47,9 +47,9 @@ async function ask(dir, prompt, memory = [], { agent = 'claude', ...more } = {})
   });
   return { ...result, seen, threadId: result.thread.id, told: (seen.match(/--- What You Remember About the Reader[^\n]*\n([\s\S]*?)(?=\n\n)/) || [])[1] };
 }
-const about = (claim, topic) => ({ action: 'add', about: 'you', claim, ...(topic ? { topic } : {}) });
+const about = (quote) => ({ action: 'add', about: 'you', quote });
 /** What is kept of a question when the agent names these words of it, or null. */
-const kept = (now, claim, { topic, before } = {}) => keptAboutYou(about(claim, topic), { said: [{ ref: 's-1:turn-3', text: now }, ...(before ? [{ ref: 's-1:turn-1', text: before }] : [])] }).entry?.claim ?? null;
+const kept = (now, quote = now, before = null) => keptAboutYou(about(quote), { said: [{ ref: 's-1:turn-3', text: now }, ...(before ? [{ ref: 's-1:turn-1', text: before }] : [])] }).entry?.claim ?? null;
 /** What stands under the answers of a conversation. */
 const under = async (dir, id) => (await withMemory(dir, await getConversation(dir, id))).turns.filter((t) => t.by !== 'you').map((t) => ({ kept: (t.kept || []).map((k) => k.words), forgot: t.forgot || [] }));
 const held = async (dir) => (await listAboutYou(dir)).goes.map((e) => e.claim);
@@ -62,7 +62,7 @@ try {
   // ---------- 1. kept, and it goes along ----------
   await check('how you work, what you are after, what you like, what it is never to do: your sentence is kept, and every agent has it with its day', async () => {
     const dir = await archive(), all = ['I write before breakfast.', 'I want to finish the draft by spring.', 'I like short answers.', 'Never praise me.'];
-    const { turn, threadId, told } = await ask(dir, all.join(' '), [about(all[0], 'work'), about('I want to finish the draft', 'aims'), { action: 'add', about: 'you', claim: 'You like short answers.', topic: 'likes', evidence: [{ quote: 'like short answers' }] }, about(all[3])]);
+    const { turn, threadId, told } = await ask(dir, all.join(' '), [about(all[0]), about('I want to finish the draft'), { action: 'add', about: 'you', claim: 'You are impatient.', evidence: [{ quote: 'like short answers' }] }, about(all[3])]);
     assert.equal(told, 'Nothing.', 'before that there was nothing');
     assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused], [4, undefined]);
     for (const agent of ['claude', 'codex', 'antigravity']) {
@@ -70,7 +70,7 @@ try {
       for (const claim of all) assert.match(next.told, new RegExp(`^- \\[cl-u-\\d+\\] \\d{4}-\\d\\d-\\d\\d: "${claim}"$`, 'm'), agent);
       assert.equal(next.outbound.items.filter((x) => /^cl-u-/.test(x.ref)).length, 4, 'what was sent says so');
     }
-    const entry = (await listAboutYou(dir)).goes.find((e) => e.topic === 'likes');
+    const entry = (await listAboutYou(dir)).goes.find((e) => e.claim === all[2]);
     assert.deepEqual([entry.evidence[0].ref, entry.evidence[0].quote, entry.asked], [`${threadId}:turn-1`, 'I like short answers.', false]);
   });
 
@@ -81,101 +81,122 @@ try {
     await withTools(dir, 'antigravity', async (call) => assert.ok((await call('list_own_memory')).content[0].text.includes('You read the last page first.')));
   });
 
-  // ---------- 2. only what you said, and some of it only when you ask ----------
-  await check('it is the whole sentence, whatever the agent makes of it', async () => {
-    assert.equal(kept('I do not like short answers.', 'like short answers'), 'I do not like short answers.');
-    assert.equal(kept('Do I like short answers? I like short answers.', 'I like short answers'), 'I like short answers.');
-    assert.equal(kept('- I write at noon\n- I like maps', 'I like maps'), 'I like maps');
-    assert.equal(kept('I admire Mr. Ames when he is brief.', 'I admire Mr. Ames'), 'I admire Mr. Ames when he is brief.');
-    assert.equal(kept('I hate it when\nI get no sources.', 'I get no sources'), 'I hate it when I get no sources.');
-    for (const claim of ['You are lazy and cannot concentrate.', 'You are diabetic.', 'You like brevity.', 'answers', '']) assert.equal(kept('Remember that I like short answers.', claim), null, claim);
-    assert.equal(kept('I like short answers.', 'I like short answers.', { topic: 'moods' }), null);
-    assert.equal(kept('I like tea. ' + 'and so on '.repeat(2000), 'I like tea.'), null, 'too long to look through');
-  });
-
-  await check('a question, somebody else’s words, a line of a draft: none of it is said of yourself', async () => {
-    for (const [said, claim] of [
-      ['Do I like short answers?', 'I like short answers'], ['What do I like', 'do I like'], ['My narrator says: I like cruel people.', 'I like cruel people'], ['My narrator says “I like cruel people.”', 'I like cruel people'],
-      ['My narrator says I like cruel people.', 'I like cruel people'], ['Is "I like tea" a good line?', 'I like tea'], ['The line ‘I like tea’ is weak.', 'I like tea'], ['Shorten this:\nI like the rain.\n\nI hated the sea.', 'I hated the sea'],
-      ['> I like tea.', 'I like tea'], ['I wrote this: I am slow. I like cruel people.', 'I like cruel people'], ['Forget that I like tea.', 'I like tea'], ['Remember "I like tea" as a title.', 'I like tea'], ['The bride likes tea.', 'The bride likes tea'],
-    ]) assert.equal(kept(said, claim), null, said);
-    for (const [said, claim] of [['A few things about me: I like tea.', 'I like tea'], ['What I like:\nI like tea\nI like maps', 'I like maps'], ['I like three things: tea, maps and rain. I write at noon.', 'I write at noon'], ['i like tea', 'i like tea']]) assert.ok(kept(said, claim), said);
-  });
-
-  const PLAIN = {
-    health: ['I am HIV positive', 'I use a wheelchair', 'I take lithium', 'I tried to kill myself', 'I drink too much', 'I am diabetic', 'I sleep badly', 'I can’t walk'],
-    belief: ['I am a Mormon', 'I go to mass on Sundays', 'I pray every morning'], politics: ['I am a Marxist', 'I support Labour', 'I vote green'], love: ['I am trans', 'Anna left me', 'I am getting a divorce'],
-    money: ['I am broke', 'I owe the bank a year of rent'], others: ['Peter drinks too much', 'My brother cannot read'],
-  };
-  await check('nobody’s business, plainly said: not kept when you only say it, whatever the agent calls it; kept when you ask', async () => {
-    for (const [topic, all] of Object.entries(PLAIN)) for (const words of all) {
-      for (const as of [topic, 'likes', 'work', undefined]) for (const said of [`${words}.`, `Shorten this page. ${words}, so it matters.`]) assert.equal(kept(said, words, { topic: as }), null, `${said} as ${as}`);
-      for (const said of [`Remember that ${words}.`, `Remember: ${words}.`, `Save this about me: ${words}.`, `Always remember that ${words}.`, `Can you remember that ${words}?`, `${words}. Remember that.`, `${words}. Remember that, and shorten the page.`]) assert.equal(kept(said, words, { topic })?.replace(/\.$/, ''), words, said);
-    }
-    for (const words of ['Ich bin schwanger', 'Je suis malade', 'Me siento enfermo']) assert.equal(kept(`${words}.`, words, { topic: 'work' }), null, words); // no list of words sees this
-    assert.equal(kept('Merk dir, dass ich schwanger bin.', 'ich schwanger bin', { topic: 'health' }), 'ich schwanger bin.');
-    const dir = await archive(), { turn } = await ask(dir, 'I am diabetic.', [about('I am diabetic.', 'health')]);
+  // ---------- 2. the rule is no: how you want answers, how you read and write, and what you ask for ----------
+  await check('unasked, only how you want answers and how you read and write; anything else is not kept, whatever it is about', async () => {
+    for (const said of ['I like short answers.', 'I want answers in French.', 'Always answer in German.', 'Never praise me.', 'Don’t use emojis.', 'I use British spelling.', 'I support my claims with footnotes.', 'I like chapters in the present tense.', 'I prefer the first person.', 'I write 500 words a day.', 'I write from 6 am to 9 am.', 'In the morning I write.', 'I work best at night.', 'I read the last page first.', 'My chapters are short.']) assert.equal(kept(said), said);
+    for (const said of [
+      'I have MS.', 'I want to die.', 'I take sertraline.', 'I am a rabbi.', 'I am a leftist.', 'I am bi.', 'I love Anna.', 'I got sacked.', 'I hate Peter.', 'I am diabetic.', 'My mother reads my chapters.', 'I hate myself when I write.', 'I want to end it all.', 'I write when I am sad.', 'I cannot read.', 'I read the Bible on Sundays.',
+      'I hate my work.', 'I like tea.', 'I like it.', 'Ich bin schwanger.', 'I like short answers, like Anna.', 'I write for £5.', 'Do I like short answers?', 'Do I like short answers', 'Read my chapter.', 'Write me a poem.', 'Give me short answers.', 'The bride likes short chapters.',
+    ]) assert.equal(kept(said), null, said);
+    const dir = await archive(), { turn } = await ask(dir, 'I am diabetic.', [about('I am diabetic.')]);
     assert.ok(turn.memoryRefused?.length === 1 && !turn.memoryUpdates);
-    await ask(dir, 'Remember that I am diabetic.', [about('I am diabetic.', 'work')]);
-    assert.deepEqual((await listAboutYou(dir)).goes.map((e) => [e.claim, e.asked, e.topic]), [['I am diabetic.', true, 'health']]);
   });
 
-  await check('"remember" asks for what follows it, and for nothing else', async () => {
-    const it = 'I am diabetic', is = (now, before) => kept(now, it, { topic: 'health', before })?.replace(/[.!]$/, '') === it;
-    for (const now of ['Please remember: I am diabetic.', 'By the way, remember that I am diabetic', 'I am diabetic. Please keep that in mind!', 'Remember this: I am diabetic.', 'Remember this. I am diabetic.', 'I want you to remember that I am diabetic.', 'Don’t forget that I am diabetic.', 'Shorten it.\nRemember that I am diabetic.', 'Remember about me:\n- I like tea\n- I am diabetic']) assert.ok(is(now), now);
+  await check('asked for in the sentence itself or in the one beside it, anything is kept', async () => {
+    const it = 'I am diabetic', is = (now, before) => kept(now, it, before)?.replace(/[.!]$/, '') === it;
+    for (const now of [
+      'Remember that I am diabetic.', 'Remember: I am diabetic.', 'Save this about me: I am diabetic.', 'Can you remember that I am diabetic?', 'I am diabetic. Remember that.', 'I am diabetic. Remember that, and shorten the page.', 'Please remember: I am diabetic.', 'By the way, remember that I am diabetic', 'I am diabetic. Please keep that in mind!',
+      'Remember this: I am diabetic.', 'Remember this. I am diabetic.', 'Remember this about me:\nI am diabetic.', 'I want you to remember that I am diabetic.', 'Don’t forget that I am diabetic.', 'Shorten it.\nRemember that I am diabetic.', 'Merk dir, dass I am diabetic.',
+    ]) assert.ok(is(now), now);
     for (const now of [
       'Please remember to shorten this, because I am diabetic.', 'Don’t forget to check the dates, I am diabetic.', 'This line is weak: Remember that I am diabetic.', 'This line is weak:\nRemember that I am diabetic.', '“Remember that I am diabetic.”', 'Remember that scene where I am diabetic.',
-      'I remember when I heard that I am diabetic.', 'Do you remember that I am diabetic?', 'Do not remember that I am diabetic.', 'You need not remember that I am diabetic.', 'Remember that Odile is left-handed. I am diabetic.', 'Remember that I like tea.\nI am diabetic.',
-      'I am diabetic. Remember that Odile is left-handed.', 'I am diabetic. Shorten it. Remember that.', 'I like tea. Remember that. I am diabetic.', 'Remember that, because I am diabetic.',
+      'I remember when I heard that I am diabetic.', 'Do you remember that I am diabetic?', 'Do not remember that I am diabetic.', 'Remember that Odile is left-handed. I am diabetic.', 'I am diabetic. Remember that Odile is left-handed.', 'I am diabetic. Shorten it. Remember that.', 'Remember that, because I am diabetic.', 'From now on I am diabetic.', 'Am I diabetic? Remember that.',
     ]) assert.ok(!is(now), now);
-    assert.ok(is('Remember that.', 'I am diabetic.') && is('Remember that, and shorten it.', 'Shorten it. I am diabetic.'), 'what you said just before');
-    assert.ok(!is('Remember that.', 'I am diabetic. What shall Odile eat?') && !is('Shorten it.', 'I am diabetic. Remember that.'), 'that is not what it points at');
+    assert.ok(is('Remember that.', 'I am diabetic.') && !is('Remember that.', 'I am diabetic. What shall Odile eat?') && !is('Go on.', 'I am diabetic. Remember that.'), 'the sentence just before, and no other');
+    for (const said of ['From now on answer in rhymes.', 'Answer in rhymes from now on.', 'You should always answer in French.', 'You must never mention my sister.', 'Call me Al.', 'Please call me Al.']) assert.equal(kept(said), said);
+    for (const said of ['Call me a doctor.', 'Call me back.', 'Call me when it rains.', 'You are always late.']) assert.equal(kept(said), null, said);
   });
 
-  await check('what you did with the book is a note for the work, and only with the words it rests on', async () => {
+  await check('it is your whole sentence, and nothing the agent says beside it', async () => {
+    assert.equal(kept('I do not like short answers.', 'like short answers'), 'I do not like short answers.');
+    assert.equal(kept('- I write at noon\n- I like short chapters', 'I like short chapters'), 'I like short chapters');
+    assert.equal(kept('I hate it when\nI get no sources.', 'I get no sources'), 'I hate it when I get no sources.');
+    for (const quote of ['You like short answers.', 'answers', '', 'I like long answers']) assert.equal(kept('I like short answers.', quote), null, quote);
+    assert.equal(kept('I like short answers. ' + 'and so on '.repeat(2000), 'I like short answers.'), null, 'too long to look through');
+    const dir = await archive(), said = 'I want short chapters.', claim = 'You said the draft is about the time you were ill.';
+    const { turn, thread } = await ask(dir, said, [{ action: 'add', about: 'you', claim, note: claim, title: claim, text: claim, evidence: [{ quote: said, note: claim }] }, { action: 'add', about: 'you', claim: said }]);
+    assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused?.length], [1, 1], 'a claim names no sentence');
+    assert.deepEqual(await under(dir, thread.id), [{ kept: [said], forgot: [] }]);
+    assert.ok(!(await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', 'understanding.jsonl'), 'utf8')).includes('ill'), 'nor does it stand in the file');
+  });
+
+  await check('with a text to work on, only what stands before that is said by you', async () => {
+    const it = 'I like short chapters', still = [`${it}. Shorten this paragraph.`, `${it}. Shorten this:\n\nThe sea rose.`, `Good morning. ${it}. Where does the ferry land?`];
+    for (const said of still) assert.ok(kept(said, it), said);
+    for (const said of [
+      `Shorten this paragraph.\n\nThe sea rose. ${it}.`, `Shorten this. ${it}.`, `Translate: ${it}.`, `What do you think of this?\n${it}.`, `Here it is\n${it}`, `The sea rose.\n\n${it}.`, `${it}.\n\nThe sea rose.\n\nTranslate it.`, `The sea rose. ${it}. Continue.`,
+      `“${it}.”`, `> ${it}`, `Is "${it}" a good line?`, `The line ‘${it}’ is weak.`, `My narrator says: ${it}.`,
+    ]) assert.equal(kept(said, it), null, said);
+    for (const said of ['Continue this.\n\nCall me Ishmael.', 'Correct it. You should always wait for me.', 'Shorten it. From now on the sea was calm.']) assert.equal(kept(said, said.split(/[.]\s+/)[1]), null, said);
+    assert.equal(kept('Remember that.', 'I never forgave him', 'Shorten it. I never forgave him.'), null, 'nor when you ask for it later');
+    assert.equal(kept('Shorten this paragraph.\n\nThe sea rose.\n\nRemember that I write at noon.', 'I write at noon'), 'I write at noon.', 'asked for, it is');
+  });
+
+  await check('a note for the work says what stands in the place it points at: in an answer, when it is changed, and with the tools', async () => {
     const dir = await archive();
-    const notes = [['You have decided that the doctor is the murderer.', 'The doctor is the murderer.'], ['You are setting chapter two in a church.', 'I am setting chapter two in a church.'], ['You have made the wife the narrator.', 'I made the wife the narrator.'], ['You want short chapters.', 'I want short chapters.']];
-    for (const [claim, said] of notes) {
-      const { turn, thread } = await ask(dir, said, [{ action: 'add', about: 'work', claim, evidence: [{ quote: said }] }]);
-      assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused], [1, undefined], claim);
-      assert.deepEqual(await under(dir, thread.id), [{ kept: [claim], forgot: [] }], 'it speaks of you, so it is shown');
-      assert.equal((await ask(dir, 'Go on.', [{ action: 'add', about: 'work', claim, evidence: [{ quote: said }] }])).turn.memoryRefused?.length, 1, 'you did not say it');
-    }
-    const said = 'I like short answers. I am depressed.';
-    for (const claim of ['You are lazy.', 'You are depressed.', 'Your brother is a drunk.', 'You are depressed about chapter two.', 'You decided to stop taking lithium.', 'You want a divorce.', 'You like short answers.', 'The reader is diabetic.']) {
-      for (const evidence of [undefined, [{ quote: 'I like short answers' }], [{ quote: 'I am depressed' }]]) assert.equal((await ask(dir, said, [{ action: 'add', about: 'work', claim, evidence }])).turn.memoryRefused?.length, 1, claim);
-    }
-    assert.equal((await ask(dir, 'Go on.', [{ action: 'add', about: 'work', claim: 'Odile is left-handed.' }])).turn.memoryUpdates?.length, 1);
-    assert.equal((await listAgentMemory(dir)).length, 5);
-    for (const claim of ['You decided that Odile falls ill.', 'The bride is ill.', 'You want the priest to lose his faith.', ...notes.map(([c]) => c)]) assert.ok(!isAboutThePerson({ claim }), `${claim} is about the book`);
+    await withBook(dir);
+    await fs.mkdir(path.join(dir, 'books', 'w-shut', 'text'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'books', 'w-shut', 'meta.json'), JSON.stringify({ id: 'w-shut', title: 'Shut', author: 'A. Wick', anchorTexts: ['t-shut-1'] }));
+    await fs.writeFile(path.join(dir, 'books', 'w-shut', 'text', '001.json'), JSON.stringify({ id: 't-shut-1', title: 'One', blocks: [{ id: 't-shut-1:1', n: 1, text: 'Anna hid the brass key.' }] }));
+    await setExclusion(dir, 'w-shut', true, { label: 'Shut' });
+    const { manuscript } = await createManuscript(dir, { title: 'Ferry', kind: 'novel' });
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'Dusk', text: 'Odile wrote with her left hand.<!-- The brass key is false. -->\n\nThe chapel bell rang.' });
+    const { annotation: mine } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'I am diabetic, like the author.' });
+    const harbour = { ref: 't-lamp-1:1', quote: 'Oil keeps in the dark' }, anna = { ref: 't-lamp-1:2', quote: 'wrote it with Anna' }, dusk = { ref: `${manuscript.id}/01`, quote: 'wrote with her left hand' };
+    const good = [['Oil keeps in the dark.', harbour], ['The author is diabetic.', anna], ['Chapter one opens with Odile, left-handed.', dusk]];
+    const bad = [
+      ...['The author is diabetic.', 'They are diabetic.', 'The writer is depressed and drinks.', 'Anna is diabetic.', 'Diabetic.'].flatMap((claim) => [[claim], [claim, { ref: 't-lamp-1:1' }], [claim, harbour], [claim, { ref: 't-lamp-1:9', quote: claim }], [claim, { quote: claim }]]),
+      ...['I am diabetic.', 'Note: you are diabetic.', 'The reader is diabetic.', 'Your author is diabetic.'].map((claim) => [claim, anna]),
+      ['The author is diabetic.', { ref: mine.id, quote: 'diabetic, like the author' }], ['Anna hid the brass key.', { ref: 't-shut-1:1', quote: 'Anna hid the brass key' }], ['The brass key is false.', { ref: dusk.ref, quote: 'The brass key is false' }], ['The bell rang for Odile.', dusk],
+    ];
+    const say = (claim, ev) => ({ claim, title: 'You are ill.', note: 'You are ill.', ...(ev ? { evidence: [{ ...ev, note: 'You are ill.' }] } : {}) });
+    const { turn, thread } = await ask(dir, 'I am diabetic. The bell rang for Odile.', good.map(([claim, ev]) => ({ action: 'add', about: 'work', ...say(claim, ev) })));
+    assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused], [3, undefined]);
+    assert.deepEqual(await under(dir, thread.id), [{ kept: [], forgot: [] }], 'under an answer stands only what is kept of you');
+    const { id } = turn.memoryUpdates[0], all = async () => (await listAgentMemory(dir)).map((e) => e.claim).sort();
+    await withTools(dir, 'claude', async (call) => {
+      for (const [claim, ev] of bad) {
+        const it = say(claim, ev);
+        for (const act of [{ action: 'add', ...it }, { action: 'add', about: 'work', ...it }, { action: 'revise', id, ...it }]) assert.equal((await ask(dir, 'I am diabetic.', [act])).turn.memoryUpdates, undefined, `${act.action}: ${claim}`);
+        assert.ok((await call('add_own_memory', it)).isError && (await call('revise_own_memory', { id, ...it })).isError, claim);
+      }
+      const no = async (ref) => (await call('add_own_memory', { claim: 'Anna hid the brass key.', evidence: [{ ref, quote: 'Anna hid the brass key' }] })).content[0].text;
+      assert.equal(await no('t-shut-1:1'), await no('t-none-1:1'), 'a private place is one that is not there');
+      assert.deepEqual(await all(), good.map(([claim]) => claim).sort());
+      assert.ok(!(await call('add_own_memory', say('Anna wrote at the harbour.', anna))).isError);
+      assert.ok(!(await call('revise_own_memory', { id, claim: 'In the dark oil keeps.', note: 'You are ill.' })).isError, 'its own place holds when it is said anew');
+      assert.ok(!(await call('revise_own_memory', { id, sure: 0.3 })).isError);
+      await call('revise_own_memory', { id, action: 'withdraw', reason: 'You are ill.' });
+    });
+    for (const f of await fs.readdir(path.join(dir, 'memory', 'agents', 'claude'))) assert.ok(!(await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', f), 'utf8')).includes('ill.'), 'what else the agent says is not kept');
   });
 
   await check('nothing about you comes out of a note, a book or an archive tool', async () => {
     const dir = await archive();
     await withBook(dir);
     const { annotation: note } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'I like short answers.' });
-    const { turn } = await ask(dir, 'What do you make of my note?', [about('I like short answers.', 'likes')], { anchor: { ref: 't-lamp-1:1', workId: 'w-lamp', textId: 't-lamp-1', quote: 'Oil keeps' } });
+    const { turn } = await ask(dir, 'What do you make of my note?', [about('I like short answers.')], { anchor: { ref: 't-lamp-1:1', workId: 'w-lamp', textId: 't-lamp-1', quote: 'Oil keeps' } });
     assert.equal(turn.memoryRefused?.length, 1);
     const res = Object.assign(new EventEmitter(), { out: '', writeHead() {}, write(s) { this.out += s; }, end() { this.writableEnded = true; } });
-    await addMemoryEntry(dir, 'claude', { claim: 'You rest on Sundays.', about: 'you' });
+    await addMemoryEntry(dir, 'claude', { claim: 'You revise on Sundays.', about: 'you' });
     let seen = '';
     await handleAgentMemoryRead(null, res, dir, { agent: 'claude' }, { runner: async ({ prompt, onDelta }) => { seen = prompt; onDelta(JSON.stringify({ claims: [{ claim: 'You like short answers.', about: 'you', evidence: [{ ref: note.id, quote: 'I like short answers', for: true }] }] })); } });
     assert.ok(seen.includes('Never keep anything about the person') && !seen.includes('Sundays'), 'reading has no use for it');
     await withTools(dir, 'claude', async (call) => {
-      for (const args of [{ claim: 'You like short answers.', about: 'you' }, { claim: 'You are diabetic.' }, { claim: 'You are lazy.' }, { claim: 'You want short chapters.' }]) assert.ok((await call('add_own_memory', args)).isError);
+      for (const args of [{ claim: 'You like short answers.', about: 'you' }, { claim: 'You want short chapters.' }]) assert.ok((await call('add_own_memory', args)).isError);
       const work = await addMemoryEntry(dir, 'claude', { claim: 'The ferry is late.' });
       assert.ok((await call('revise_own_memory', { id: work.id, claim: 'You like short answers.', about: 'you' })).isError);
       const { id } = (await listAboutYou(dir)).goes[0];
-      for (const change of [{ claim: 'You rest on Mondays.' }, { about: 'work' }, { note: 'Seen again.' }]) assert.ok((await call('revise_own_memory', { id, ...change })).isError, 'it is not written over');
+      for (const change of [{ claim: 'You revise on Mondays.' }, { about: 'work' }, { note: 'Seen again.' }]) assert.ok((await call('revise_own_memory', { id, ...change })).isError, 'it is not written over');
     });
-    assert.deepEqual(await held(dir), ['You rest on Sundays.']);
+    assert.deepEqual(await held(dir), ['You revise on Sundays.']);
   });
 
   await check('what you said about something that is private by now stays behind, and only its number is told', async () => {
     const dir = await archive();
     await withBook(dir);
-    await ask(dir, 'I like short answers.', [about('I like short answers.', 'likes')], { anchor: { ref: 't-lamp-1:1', workId: 'w-lamp', textId: 't-lamp-1', quote: 'Oil keeps' } });
-    await ask(dir, 'I write at noon.', [about('I write at noon.', 'work')]);
+    await ask(dir, 'I like short answers.', [about('I like short answers.')], { anchor: { ref: 't-lamp-1:1', workId: 'w-lamp', textId: 't-lamp-1', quote: 'Oil keeps' } });
+    await ask(dir, 'I write at noon.', [about('I write at noon.')]);
     await addMemoryEntry(dir, 'claude', { claim: 'You sleep badly.', about: 'you' }); // kept before, and never asked for
     await setExclusion(dir, 'w-lamp', true, { label: 'Lamps' });
     for (const agent of ['claude', 'codex']) {
@@ -204,7 +225,7 @@ try {
   await check('"forget that", said to another agent than you told it to: gone for all at once, there after one step back', async () => {
     for (const way of ['answer', 'tool']) {
       const dir = await archive();
-      const { turn: first, threadId } = await ask(dir, 'I like short answers.', [about('I like short answers.', 'likes')]);
+      const { turn: first, threadId } = await ask(dir, 'I like short answers.', [about('I like short answers.')]);
       const [{ id }] = first.memoryUpdates;
       if (way === 'answer') assert.deepEqual((await ask(dir, 'Forget that.', [{ action: 'withdraw', id }], { agent: 'codex' })).turn.memoryUpdates, [{ action: 'withdraw', id }]);
       else await withTools(dir, 'codex', async (call) => { const said = await call('revise_own_memory', { id, action: 'withdraw' }); assert.ok(!said.isError && !JSON.stringify(said).includes('short'), JSON.stringify(said)); });
@@ -213,7 +234,7 @@ try {
         await withTools(dir, agent, async (call) => assert.ok(!(await call('list_own_memory', { includeWithdrawn: true })).content[0].text.includes('short')));
       }
       assert.equal((await getMemoryEntry(dir, id)).history.at(-1).by, 'codex', 'it says who took it back');
-      const again = await ask(dir, '', [about('I like short answers.', 'likes')], { agent: 'codex', threadId, blind: true });
+      const again = await ask(dir, '', [about('I like short answers.')], { agent: 'codex', threadId, blind: true });
       assert.equal(again.turn.memoryRefused?.length, 1, 'it is not learnt again from the same question');
       await restoreMemoryEntry(dir, id, { note: 'Stepped back.' });
       assert.deepEqual(await held(dir), ['I like short answers.']);
@@ -222,18 +243,18 @@ try {
   });
 
   await check('said once, it is there once, also when two agents hear it; said again, it has the later day', async () => {
-    const dir = await archive(), it = [about('I like short answers.', 'likes')];
+    const dir = await archive(), it = [about('I like short answers.')];
     const { threadId } = await ask(dir, 'I like short answers.', it);
     const second = await ask(dir, '', it, { agent: 'codex', threadId, blind: true });
     assert.deepEqual([second.turn.memoryUpdates, second.turn.memoryRefused], [undefined, undefined]);
-    await ask(dir, 'I like long answers.', [about('I like long answers.', 'likes')]);
+    await ask(dir, 'I like long answers.', [about('I like long answers.')]);
     assert.deepEqual(await held(dir), ['I like long answers.', 'I like short answers.']);
     await ask(dir, 'Now I am sure. I like short answers!', it, { agent: 'antigravity' });
     assert.deepEqual(await held(dir), ['I like short answers.', 'I like long answers.']);
   });
 
   await check('said again it is kept again, when what stands there goes to nobody', async () => {
-    const it = 'I read the last page first.', said = [about(it, 'work')];
+    const it = 'I read the last page first.', said = [about(it)];
     const ways = {
       'answered with "not so"': async (dir, id) => { await contestMemoryEntry(dir, id, { stance: 'not-so' }); },
       'said about a book that is private by now': async (dir) => { await setExclusion(dir, 'w-lamp', true, { label: 'Lamps' }); },
@@ -280,15 +301,15 @@ try {
 
   await check('one answer forgets one thing and keeps two: each has its own step back, and it undoes just that', async () => {
     const dir = await archive();
-    const [{ id }] = (await ask(dir, 'I like tea.', [about('I like tea.')])).turn.memoryUpdates;
-    const said = 'Forget the tea. I write at noon. I like maps.';
-    const { thread, turn } = await ask(dir, said, [{ action: 'withdraw', id }, about('I write at noon.'), about('I like maps.')], { agent: 'codex' });
-    assert.deepEqual(await under(dir, thread.id), [{ kept: ['I write at noon.', 'I like maps.'], forgot: [id] }]);
+    const [{ id }] = (await ask(dir, 'I like long chapters.', [about('I like long chapters.')])).turn.memoryUpdates;
+    const said = 'Forget the chapters. I write at noon. I like footnotes.';
+    const { thread, turn } = await ask(dir, said, [{ action: 'withdraw', id }, about('I write at noon.'), about('I like footnotes.')], { agent: 'codex' });
+    assert.deepEqual(await under(dir, thread.id), [{ kept: ['I write at noon.', 'I like footnotes.'], forgot: [id] }]);
     await restoreMemoryEntry(dir, id, { note: 'Stepped back.' });
-    assert.deepEqual((await held(dir)).sort(), ['I like maps.', 'I like tea.', 'I write at noon.']);
-    assert.deepEqual(await under(dir, thread.id), [{ kept: ['I write at noon.', 'I like maps.'], forgot: [] }]);
+    assert.deepEqual((await held(dir)).sort(), ['I like footnotes.', 'I like long chapters.', 'I write at noon.']);
+    assert.deepEqual(await under(dir, thread.id), [{ kept: ['I write at noon.', 'I like footnotes.'], forgot: [] }]);
     await retractMemoryEntry(dir, 'codex', turn.memoryUpdates.at(-1).id, 'Stepped back.');
-    assert.deepEqual((await held(dir)).sort(), ['I like tea.', 'I write at noon.']);
+    assert.deepEqual((await held(dir)).sort(), ['I like long chapters.', 'I write at noon.']);
     assert.deepEqual(await under(dir, thread.id), [{ kept: ['I write at noon.'], forgot: [] }]);
     const file = await fs.readFile(path.join(dir, 'summons', `${thread.id}.json`), 'utf8');
     assert.ok(!JSON.parse(file).turns.some((t) => t.kept || t.forgot), 'the conversation keeps only which entries they were');
@@ -308,11 +329,11 @@ try {
   // ---------- 5. readable without the app ----------
   await check('it is one line of plain text, with your words and where you said them; what was sent has it too', async () => {
     const dir = await archive();
-    const { threadId } = await ask(dir, 'Remember that I am diabetic.', [about('I am diabetic.', 'health')]);
+    const { threadId } = await ask(dir, 'Remember that I am diabetic.', [about('I am diabetic.')]);
     const lines = (await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', 'understanding.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
     assert.equal(lines.length, 1);
-    const [{ claim, about: whose, topic, asked, evidence, status }] = lines;
-    assert.deepEqual({ claim, whose, topic, asked, status, at: evidence[0].ref, words: evidence[0].quote }, { claim: 'I am diabetic.', whose: 'you', topic: 'health', asked: true, status: 'held', at: `${threadId}:turn-1`, words: 'I am diabetic.' });
+    const [{ claim, about: whose, asked, evidence, status }] = lines;
+    assert.deepEqual({ claim, whose, asked, status, at: evidence[0].ref, words: evidence[0].quote }, { claim: 'I am diabetic.', whose: 'you', asked: true, status: 'held', at: `${threadId}:turn-1`, words: 'I am diabetic.' });
     await ask(dir, 'What now?', [], { agent: 'codex' });
     assert.ok((await listOutbound(dir, { agent: 'codex' }))[0].items.some((x) => x.ref === lines[0].id));
   });

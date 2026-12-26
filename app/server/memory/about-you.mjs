@@ -1,28 +1,36 @@
 // What agents may keep about you as a person: a sentence you said to one of them, word for word, with its day and the place.
-// The agent only names the sentence. It is looked up here in your question, so there is nothing to conclude or to compare.
-// What is nobody's business is kept only when you ask for it in so many words.
+// The agent only names the sentence. It is looked up here in your question, so there is nothing to conclude.
+// The rule is no. Unasked, a sentence is kept only when every word of it is one of the few below, which say how you want
+// answers and how you read and write. Anything else is kept when you ask for it.
 import { todayIso } from '../fs-atomic.mjs';
 
-/** What it is about, as the agent says. The first four may be kept when you say them; the others only when you ask. */
-export const ABOUT_YOU_TOPICS = ['work', 'aims', 'likes', 'never', 'health', 'belief', 'politics', 'love', 'money', 'others'];
-const FREE = new Set(ABOUT_YOU_TOPICS.slice(0, 4));
-
-// The agent names the topic, and may name it wrongly. These words tell as well. No such list is ever whole, so whatever is
-// kept stands under the answer, too. One word too many costs you a "remember that".
-const BE = String.raw`(?:am|['’]m|are|is|was|were|be|been|being|feel|felt|got|get)\s+(?:(?:so|very|too|quite|really|always|often|still|now|a bit|flat|not)\s+)*`;
-const CLOSE = {
-  health: new RegExp(String.raw`\b(?:health\w*|unwell|ill|illness\w*|sick\w*|diseas\w*|disorders?|syndrome|diagnos\w*|cancer|chemo\w*|tumou?rs?|diabet\w*|insulin|hiv|aids|covid|infect\w*|virus|stroke|seizures?|dementia|alzheimer\w*|parkinson\w*|sclerosis|arthritis|crohn\w*|heart (?:attack|condition|disease|failure)|blood pressure|depress\w*|anxi\w*|panic|bipolar|adhd|ocd|ptsd|trauma\w*|autis\w*|dyslexi\w*|dyscalculi\w*|dyspraxi\w*|stammer\w*|stutter\w*|epilep\w*|asthma\w*|allerg\w*|migraine\w*|headache\w*|insomnia\w*|sleep\w*|fatigue|exhaust\w*|medic(?:al|ation|ine)\w*|meds|pills?|tablets?|lithium|prozac|ritalin|\w*depressants?|opioids?|steroids?|doctors?|surgeons?|nurses?|clinic\w*|therap\w*|psych\w*|mental\w*|hospital\w*|surger\w*|operation|symptom\w*|pregnan\w*|miscarr\w*|infertil\w*|ivf|disab\w*|wheelchair|crutch\w*|hearing aids?|pain\w*|injur\w*|addict\w*|relaps\w*|rehab|alcohol\w*|drink(?:s|ing)?|drank|drunk|sober|smok(?:e|es|ed|ing)|drugs?|cocaine|heroin|cannabis|weed|overweight|obes\w*|anorexi\w*|bulimi\w*|eating disorder|diet\w*|dying|suicid\w*|(?:kill|hurt|harm|cut|starve)\w* myself|end(?:ing)? my life|grie(?:f|v\w*)|burn(?:ed|t)? ?out|deaf\w*|blind(?! to)|menopaus\w*)\b|\bcan(?:no|['’])t (?:walk|see|hear|breathe)\b`, 'i'),
-  belief: /\b(?:belie(?:f|fs|ve|ves|ved|ver)|god|gods|jesus|christ|allah|buddha|bible|quran|koran|torah|gospel|faith\w*|relig\w*|church\w*|chapel|mosque|synagogue|temple|(?:to|at|after|before|sunday|attend) mass|mass on|sabbath|shabbat|ramadan|kosher|halal|pray\w*|christian\w*|catholic\w*|protestant\w*|orthodox|anglican\w*|lutheran\w*|methodist\w*|evangelical\w*|quaker\w*|mormon\w*|jehovah\w*|scientolog\w*|muslim\w*|islam\w*|jew|jews|jewish|judaism|hindu\w*|buddhis\w*|sikh\w*|pagan\w*|atheis\w*|agnostic\w*|baptis\w*|spiritual\w*)\b/i,
-  politics: /\b(?:politic\w*|vot(?:e|es|ed|ing|er)|ballot|elections?|campaign\w*|support(?:s|ed|er|ing)?|democrat\w*|republican\w*|labour|labor party|the (?:left|right|greens)|tory|tories|conservatives?|liberals?|libertarian\w*|socialis\w*|social democrat\w*|communis\w*|marx\w*|lenin\w*|anarchis\w*|nationalis\w*|fascis\w*|feminis\w*|zionis\w*|left[- ]wing\w*|right[- ]wing\w*|government|parliament|president|prime minister|brexit\w*|trump\w*|(?:trade |labou?r )?union member|protest(?:s|ed|er|ers|ing)?|activis\w*|immigra\w*|refugee|asylum|abortion)\b/i,
-  love: new RegExp(String.raw`\b(?:in love|love (?:him|her|them)|lovers?|girlfriend|boyfriend|wife|husband|widow\w*|spouse|partners?|fianc\w*|engaged to|marri\w*|marry|wedding(?! (?:scene|chapter))|divorc\w*|separated|dating|sex|sexual\w*|virgin|gay|lesbian|bisexual|homosexual\w*|asexual|heterosexual|trans|transgender|transsexual|non[- ]?binary|queer|polyam\w*|love affair|an affair|heartbr\w*|infidel\w*|cheat(?:ed|s|ing) on|left me|leaving me|dumped|(?:broke|breaking|break|split)[- ]?up|in a relationship|single again|crush on|${BE}single)\b`, 'i'),
-  money: new RegExp(String.raw`\b(?:money|salar\w*|wages?|income|earn\w*|get paid|debts?|owe[sd]?|loans?|mortgage\w*|rent|savings|bank\w*|overdraft|afford\w*|tax(?:es)?|wealth\w*|inherit\w*|pension|benefits|welfare|gambl\w*|unemploy\w*|redundan\w*|laid off|fired|lost my job|out of work|penniless|${BE}(?:poor|rich|broke))\b|[$£€¥]\s?\d|\d\s?[$£€¥]`, 'i'),
-  others: /\b(?:my|your|our|his|her|their)\s+(?:(?:late|own|old|best|ex|former|new|step|little|big|older|younger|elder|only|dead|poor)[- ]?)*(?:mother|father|mum|mummy|mom|dad|daddy|parents?|brothers?|sisters?|siblings?|twins?|sons?|daughters?|child|children|kids?|baby|grand\w+|gran|uncle|aunt\w*|cousins?|nephews?|nieces?|in-laws?|family|friends?|neighbou?rs?|colleagues?|co-?workers?|boss|manager|employees?|students?|pupils?|patients?|clients?|teacher|landlord|landlady|tenant|roommate|flatmate|housemate|ex)\b/i,
-};
-/** Which of these a sentence touches, by its words. */
-export const closeTopics = (text) => Object.keys(CLOSE).filter((topic) => CLOSE[topic].test(String(text || '')));
+const set = (text) => new Set(text.trim().split(/\s+/));
+const GLUE = `a an the this these those that and or but nor not no none so as than too very more most less least fewer much many few some any all both each every
+  only just also even still again always never often usually sometimes mostly rarely seldom when whenever while before after until during at in on of for from to
+  into with without about between by over under through if then because once twice other same own there here it its is are be being which who whose
+  do does don't doesn't half one two three four five six seven eight nine ten eleven twelve hundred thousand first second third fourth fifth last next`;
+const BOOK = `read reads reading write writes writing written chapter chapters scene scenes sentence sentences paragraph paragraphs page pages draft drafts novel
+  novels novella book books story stories prose poem poems poetry essay essays dialogue dialogues monologue monologues description descriptions tense opening openings
+  ending endings beginning beginnings title titles plot plots prologue epilogue narrator narrators character characters names word words footnote footnotes note
+  notes comma commas dash dashes semicolon semicolons adverb adverbs adjective adjectives spelling grammar punctuation style outline outlines manuscript revise revises
+  revising revision revisions edit edits editing`;
+const ANSWER = `answer answers reply replies summary summaries list lists bullet bullets source sources quote quotes quotation quotations praise praising flatter flattery
+  compliment compliments question questions emoji emojis jargon tone length heading headings table tables advice feedback explain explanation explanations example examples
+  suggestion suggestions spoiler spoilers`;
+const FORM = `short shorter shortest long longer longest brief plain plainly simple simply formal informal direct blunt honest detailed detail details dry clear clearly
+  concise slow quick quickly fast exact precise literal numbered strict early late best better well`;
+const WISH = `i i'd i'll me my like likes love hate prefer want need wish enjoy dislike try tend use avoid keep get give show start begin finish`;
+const HOURS = `morning mornings evening evenings night nights noon midnight afternoon afternoons day days daily week weeks weekly weekend weekends month months year hour
+  hours minute minutes breakfast lunch dinner dawn dusk monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday
+  sundays spring summer autumn winter january february march april may june july august september october november december`;
+const OF_THE_BOOK = set(`${GLUE} ${BOOK} was were has have had opens begins ends differ differs called named`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' '));
+const TONGUES = 'english|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|ukrainian|czech|greek|turkish|arabic|hebrew|hindi|urdu|bengali|tamil|chinese|mandarin|japanese|korean|latin';
+const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|in (?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
+const EMPTY = /\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
 
 const words = (text) => String(text || '').toLowerCase().replace(/[’]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
 const plain = (text) => words(text).join(' ');
+const isNumber = (word) => /^\d{1,4}$/.test(word);
 /** Whether two sentences say the same in the same words. */
 export const sameWords = (a, b) => Boolean(plain(a)) && plain(a) === plain(b);
 
@@ -65,25 +73,26 @@ function asksFrom(text) {
   const m = ASKS.exec(text) || (NAMED.test(text) && ASKS_NAMING.exec(text)) || ASKS_ELSEWHERE.exec(text);
   return m ? m[0].length : -1;
 }
-/** The lines right under "Remember about me:", up to an empty one. */
-function listed(text, all) {
-  const out = new Set();
-  let on = false;
-  for (const [i, s] of all.entries()) {
-    const gap = i ? text.slice(all[i - 1].end, s.start) : '';
-    on = on && gap.includes('\n') && !/\n[^\S\n]*\n/.test(gap);
-    if (on) out.add(s);
-    if (/:$/.test(s.text) && asksFrom(s.text) === s.text.length) on = true;
-  }
-  return out;
-}
 const LONGEST = 20000; // longer than that it has a text of somebody's in it, and would be long to look through
+// These ask as well, and say it in one: "From now on …", "You should always …", "Call me …".
+const FOR_GOOD = new RegExp(String.raw`^${FILL}(?:(?:from now on|in future)\b(?![\s,:]*${I})|(?!${I}).*\b(?:from now on|in future)[.!]*$|you (?:should|must|have to|need to|are to) (?:always|never)\b)`, 'iu');
+const CALL_ME = new RegExp(String.raw`^[Cc]all me (?!(?:A|An|The|When|If|Back|Later)\b)\p{Lu}[\p{L}'’.-]*(?: \p{Lu}[\p{L}'’.-]*){0,2}[.!]*$`, 'u');
+
+const bare = (text) => String(text || '').replace(new RegExp(`^${FILL}`, 'iu'), '');
+/** Whether a sentence only says how you want answers, or how you read and write. Of what was kept before: with "you" for "I". */
+export function isOfHow(text, { ofOld = false } = {}) {
+  const said = bare(text);
+  if (said.length > 300 || /[^\p{L}\p{N}\s.,;:!'’()–—-]/u.test(said)) return false;
+  const left = ofOld ? said.replace(/\byou(?=['’]d\b|\b)/gi, 'I').replace(/\byour\b/gi, 'my') : said;
+  const order = /^(?:never|always|stop|do not|don['’]t|no more)\b/i.test(left);
+  if (!order && !/^my\b/i.test(left) && !(/(?<![\p{L}\p{N}'’])I(?![\p{L}\p{N}])/iu.test(left) && !/^(?:do|does|which|who|whose|(?:read|write|edit|revise|answer|reply|quote|explain|list|give|show|use|keep|start|begin|finish|try|get)(?! I\b))\b/i.test(left))) return false;
+  const its = words(left.replace(/^stop\b/i, '').replace(PROSE, ' prose ').replace(EMPTY, ' '));
+  return its.some((w) => SUBJECT.has(w)) && its.every((w) => MAY.has(w) || isNumber(w));
+}
 
 // ---------- whose words they are ----------
 const NOT_YOURS = '\u0000';
-// What may stand before a colon while what follows is still said of yourself.
-const OF_MYSELF = new RegExp(String.raw`\b(?:about (?:me|myself)|my (?:rules|habits|likes|dislikes|wishes|preferences|way of working)|(?:what|how|things) I (?:like|want|prefer|need|work|do not like|don['’]?t like))\b[^:]*$|^${FILL}(?:note|rules?|important|first|second|third|again)?\s*$`, 'iu');
-/** The text with everything that is somebody else's blotted out: what is quoted, and what is set after a colon ("This line is weak: …"). */
+/** The text with what is quoted, and what is set after a colon ("This line is weak: …"), blotted out. */
 function yoursOnly(text) {
   const out = text.split(''), blot = (from, to) => { for (let i = from; i < to; i++) if (out[i] !== '\n') out[i] = NOT_YOURS; };
   for (const find of [/```[\s\S]*?(?:```|$)/g, /^[^\S\n]*>.*$/gm, /“[^”]*(?:”|$)|«[^»]*(?:»|$)|„[^“”]*(?:[“”]|$)|"[^"]*(?:"|$)/g, /(?<![\p{L}\p{N}])[‘'](?=\S)[^\n]{0,600}?\S[’'](?![\p{L}\p{N}])/gu]) {
@@ -92,116 +101,76 @@ function yoursOnly(text) {
   for (const m of text.matchAll(/:(?=\s|$)/g)) {
     if (out[m.index] === NOT_YOURS) continue;
     const before = text.slice(Math.max(0, m.index - 300), m.index), from = Math.max(before.lastIndexOf('\n'), ...[...before.matchAll(/[.!?…]\s/g)].map((x) => x.index)) + 1;
-    const lead = before.slice(from).trim(), after = text.slice(m.index + 1);
-    if (OF_MYSELF.test(lead) || asksFrom(`${lead}:`) === lead.length + 1) continue;
-    const list = /^[^\S\n]*\n/.test(after); // the rest is a text set under it
-    if (!list && /\bI\b/.test(lead) && !new RegExp(String.raw`^\s*${I}`, 'iu').test(after)) continue; // "I like three things: …"
-    const gap = list ? -1 : after.search(/\n\s*\n/);
-    blot(m.index + 1, gap < 0 ? text.length : m.index + 1 + gap);
+    const lead = before.slice(from).trim(), after = text.slice(m.index + 1), end = /^[^\S\n]*\n/.test(after) ? -1 : after.search(/\n\s*\n/); // set under it, it is all of the rest
+    if (asksFrom(`${lead}:`) !== lead.length + 1) blot(m.index + 1, end < 0 ? text.length : m.index + 1 + end);
   }
   return out.join('');
 }
+const TO_DO = /\b(?:shorten|translate|correct|continue|rewrite|edit|proofread|fix|check|improve|polish|summari[sz]e|paraphrase|rephrase|reword|expand|tighten|trim|cut|review|critique|comment|revise)\b/i;
 
-const VERB = String.raw`(?:am|was|have|had|like|love|hate|want|write|work|prefer|need|do|don['’]?t|can|can['’]?t|cannot|never|always|usually|often|mostly|only|read|think|find|get|try|tend|enjoy|dislike|use|live|start|revise|draft|would|will|feel|also|still|really)\b`;
-/** Whether you speak of yourself in it, in English: in another language the list of words above sees nothing, so there you have to ask. */
-const ofYourself = (text) => /(?<![\p{L}\p{N}'’])I(?:['’](?:m|ve|d|ll))?(?![\p{L}\p{N}'’]|\s+\p{Ll}+i\b)/u.test(text)
-  || new RegExp(String.raw`(?<![\p{L}\p{N}'’])i(?:['’]?(?:m|ve|d|ll)\b|\s+${VERB})`, 'iu').test(text)
-  || /\b(?:my|mine|myself)\b/i.test(text)
-  || (/\bme\b/i.test(text) && /\b(?:the|to|with|not|never|when|that|it|helps?|suits?|makes?|bores?|annoys?|and|of)\b/i.test(text));
-const FOR_GOOD = new RegExp(String.raw`^${FILL}(?:never|always|do not|don['’]?t|stop|avoid|no more|only)\b|\b(?:from now on|in future|every time)\b`, 'iu'); // "Never praise me."
-const ASKED_OF_THEM = new RegExp(String.raw`\?\W*$|^${FILL}(?:do|did|am|was|have|had|should|can|could|would|will|may|must|shall|might)\s+I\b|^${FILL}(?:what|why|how|where|who|which)\b.*\b(?:do|did|am|was|have|should|can|could|would|will)\s+I\b`, 'iu');
-const TAKES_BACK = new RegExp(String.raw`^${FILL}${HOW}(?:forget|unlearn|delete|erase|(?:do not|don['’]?t|never|stop|need not) remember\w*|that is not so|that['’]s not so)\b`, 'iu');
-const SOMEBODY_SAYS = /\b(?:says?|said|tells?|told|thinks?|thought|writes|wrote|asks?|asked|claims?|claimed|believes|swears|whispers?|shouts?|answers|answered|replies|replied)\b/i;
-/** Why a sentence is none that you say of yourself, or null. */
-function notSaidOfYou(text, own) {
-  const first = own.search(/(?<![\p{L}\p{N}'’])I(?![\p{L}\p{N}])/u), before = own.slice(0, first < 0 ? own.length : first);
-  if (new RegExp(String.raw`(?<![\p{L}\p{N}])${I}`, 'iu').test(text.replace(/./gsu, (c, i) => (own[i] === NOT_YOURS ? c : ' ')))) return 'These are somebody else’s words.';
-  if (ASKED_OF_THEM.test(own)) return 'It is a question.';
-  if (!FOR_GOOD.test(own) && SOMEBODY_SAYS.test(before) && (first >= 0 || own.includes(NOT_YOURS))) return 'These are somebody else’s words.';
-  return null;
+/** A question, taken apart: its sentences, and of each whether it is yours without a doubt (`own`), and whether it stands before any text to work on. */
+function takenApart({ ref, text: raw, at }) {
+  const text = String(raw || ''), left = yoursOnly(text);
+  const all = sentencesOf(text).map((s) => ({ ...s, left: left.slice(s.start, s.end) }));
+  const gap = (i) => (all[i + 1] ? text.slice(all[i].end, all[i + 1].start) : '');
+  const asked = all.findIndex((s, i) => !isOfHow(s.left) && (TO_DO.test(s.left) || (/\b(?:this|these|following|below|here)\b/i.test(s.left) && asksFrom(s.left) < 0 && !isBare(s) && gap(i).includes('\n'))));
+  const until = asked < 0 ? all.length : asked, end = all.findIndex((s, i) => /\n\s*\n/.test(gap(i)));
+  // Asked for at the very end, or after an empty line, what stands above may be the text itself.
+  const doubt = asked > 0 && ((asked === all.length - 1 && asked > 1) || (end >= 0 && end < asked));
+  for (const [i, s] of all.entries()) Object.assign(s, { before: i < until, own: i < until && !doubt && (end < 0 || i <= end) });
+  return { ref, at, all };
 }
 
 /**
- * Looks up the sentence an agent names, and makes an entry of it, or `{ no: why }`.
- * said: `{ ref, text, at }`, the question it answers, and the one before. where: what you were asking about.
+ * Looks up the sentence an agent names by its words (`quote`), and makes an entry of it, or `{ no: why }`. What the agent
+ * claims beside it is not looked at. said: `{ ref, text, at }`, the question it answers, and the one before. where: what you were asking about.
  */
 export function keptAboutYou(act, { said = [], where = [] } = {}) {
-  const given = String(act?.topic || '').trim().toLowerCase();
-  if (given && !ABOUT_YOU_TOPICS.includes(given)) return { no: `The topic is one of: ${ABOUT_YOU_TOPICS.join(', ')}.` };
-  const named = [...(Array.isArray(act?.evidence) ? act.evidence : []).map((ev) => ev?.quote), act?.quote, act?.sentence, act?.claim].map(plain).filter((x) => x.includes(' '));
-
+  const named = [act?.quote, ...(Array.isArray(act?.evidence) ? act.evidence : []).map((ev) => ev?.quote)].map(plain).filter((x) => x.includes(' '));
+  if (!named.length) return { no: 'Name the sentence of the reader, word for word, as "quote".' };
   if (said.some((x) => String(x.text || '').length > LONGEST)) return { no: 'The question is too long to look through.' };
-  const [now, before] = said.map((x) => { const text = String(x.text || ''), own = yoursOnly(text), all = sentencesOf(text); return { ...x, text, own, all, asked: listed(text, all) }; });
-  let no = null;
-  const refuse = (why) => { no = no || why; };
-  /** One sentence of a question, if it is one that may be kept. */
+  const [now, before] = said.map(takenApart);
   const keeps = (from, i) => {
-    const s = from.all[i], own = from.own.slice(s.start, s.end);
-    if (isBare(s) || TAKES_BACK.test(own)) return refuse('It says what to do with a memory, and nothing of the reader.');
-    const at = asksFrom(own), kept = (at < 0 ? s.text : s.text.slice(at).replace(/\?$/, '')).replace(/\s+/g, ' ').trim(), rest = at < 0 ? own : own.slice(at).replace(/\?$/, '');
-    const asked = at >= 0 || from.asked.has(s)
-      || (from === now ? Boolean(from.all[i + 1] && isBare(from.all[i + 1])) || (i === 1 && isBare(from.all[0]) && /\bthis\b/i.test(from.all[0].text)) : true);
-    const why = notSaidOfYou(kept.length === rest.trim().length ? kept : at < 0 ? s.text : s.text.slice(at), rest);
-    if (why) return refuse(why);
-    if (!asked && !ofYourself(rest) && !FOR_GOOD.test(rest)) return refuse('It is not a sentence the reader says of themselves.');
-    const close = closeTopics(kept);
-    if (!asked && (close.length || (given && !FREE.has(given)))) return refuse('Health, belief, politics, love, money and other people are kept only when the reader asks for it in so many words.');
-    if (kept.length > 400) return refuse('The sentence is too long.');
-    const topic = close[0] || given;
+    const s = from.all[i], start = asksFrom(s.left), next = from.all[i + 1];
+    if (isBare(s)) return null;
+    // "Remember that." points at the sentence just before it, and "Remember this." at the one after it.
+    const pointedAt = from === now ? s.before && Boolean(next && isBare(next)) || (i === 1 && isBare(from.all[0]) && /\bthis\b/i.test(from.all[0].text)) || (i > 0 && /:$/.test(from.all[i - 1].left) && asksFrom(from.all[i - 1].left) === from.all[i - 1].left.length)
+      : s.before && i === from.all.length - 1 && Boolean(now.all[0] && isBare(now.all[0]));
+    const forGood = from === now && s.own && (FOR_GOOD.test(s.left) || CALL_ME.test(bare(s.left)));
+    const asked = (from === now && start >= 0) || pointedAt || forGood;
+    if (!asked && !(from === now && s.own && isOfHow(s.left))) return null;
+    if (start < 0 && (/\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS))) return null;
+    const kept = (start < 0 ? s.text : s.text.slice(start).replace(/\?$/, '')).replace(/\s+/g, ' ').trim();
+    if (!words(kept).length || kept.length > 400) return null;
     return {
-      kind: 'understanding', about: 'you', claim: kept, ...(topic ? { topic } : {}), asked, sure: 1, note: 'You said so.', at: now.at,
+      kind: 'understanding', about: 'you', claim: kept, asked, sure: 1, note: 'You said so.', at: from.at,
       evidence: [{ ref: from.ref, quote: kept, for: true }, ...where.map(({ ref, workId, textId }) => ({ ref, workId, textId, note: 'Where you said it.', for: true }))],
     };
   };
-  for (const name of now ? named : []) {
-    for (const from of [now, before]) {
-      if (!from) continue;
-      for (const [i, s] of from.all.entries()) {
-        if (!` ${plain(s.text)} `.includes(` ${name} `)) continue;
-        // Of the question before, only what "Remember that." points at.
-        if (from === before && (i !== from.all.length - 1 || !now.all[0] || !isBare(now.all[0]))) continue;
-        const entry = keeps(from, i);
-        if (entry) return { entry };
-      }
-    }
+  let there = false;
+  for (const name of now ? named : []) for (const from of [now, before]) for (const [i, s] of (from?.all || []).entries()) {
+    if (!` ${plain(s.text)} `.includes(` ${name} `)) continue;
+    there = true;
+    const entry = keeps(from, i);
+    if (entry) return { entry };
   }
-  return { no: no || 'What is about the reader is one sentence of theirs in the question you are answering, word for word.' };
+  return { no: there ? 'The reader has not asked for this to be kept. Unasked, only how they want answers, and how they read and write.' : 'It is no sentence of the reader in the question you are answering.' };
 }
 
-// ---------- notes about the book that speak of you ----------
-const YOU = String.raw`(?:you|(?:the )?(?:reader|person|user))`;
-const OF_YOU = new RegExp(String.raw`^(?:${YOU}|your)\b`, 'i');
-const DEED = new RegExp(String.raw`^${YOU}(?:['’](?:ve|re|d))?\s+(?:(?:have|has|had|are|is|were|was|also|now|just|already|never|always|often|usually|do not|don['’]t|does not|doesn['’]t)\s+)*(?:decid|agree|settl|ma(?:ke|de|king)|set|cho+s|nam|call|mov|cut|plac|put|giv|gave|kill|wr[io]t|chang|keep|kept|plan|want|intend|us(?:e|es|ed|ing)\b|end|open|start|begin|began|begun|add|drop|let|turn|tell|told|said|say|split|merg|invent|describ|renam|introduc|reject|replac|treat|refer|spell)\w*`, 'i');
-const WISH = new RegExp(String.raw`^${YOU}\s+(?:\S+\s+){0,3}?(?:keep|kept|plan|want|intend|us(?:e|es|ed|ing)\b|start|begin|began|say|said|tell|told|agree)\w*`, 'i');
-const BOOK = /\b(?:book|novel|novella|stor(?:y|ies)|draft|manuscript|chapters?|scenes?|pages?|paragraphs?|prologue|epilogue|ending|title|plot|narrators?|characters?|hero(?:ine)?s?|protagonist|antagonist|villain|murderer|killer|victim|poems?|essay|tense|dialogue)\b/i;
-const OF_ANOTHER = /\bthat\s+(?!you\b|your\b|the (?:reader|person|user)\b)\S+|\bwants?\s+(?:(?:the|every|each)\s+)?[\p{L}'’-]+\s+to\s/iu;
-/** Whether it tells what you did with the book ("You are setting chapter two in a church."), and nothing of yourself. */
-function ofTheBook(claim) {
-  if (/^your\b/i.test(claim)) return BOOK.test(claim);
-  if (!DEED.test(claim)) return false;
-  return !closeTopics(claim).length || (!/\byou(?:r|rs|rself)?\b/i.test(claim.replace(OF_YOU, '')) && (OF_ANOTHER.test(claim) || (BOOK.test(claim) && !WISH.test(claim))));
-}
-const claimOf = (input) => String(input?.claim || input?.title || input?.text || '').trim();
-const STATE = new RegExp(String.raw`^${YOU}\s+(?:(?:also|still|often|always|never|now|once|do not|don['’]t|does not|doesn['’]t)\s+)*(?:are|is|were|was|have|has|had|suffers?|suffered|struggles?|believes?|votes?|voted|supports?|owes?|earns?|sleeps?|feels?|takes?|uses?|drinks?|lives?|lost|love|loves)\b`, 'i');
-/** Whether an agent means you with this, also when it does not say so. */
-export function isAboutThePerson(input) {
-  if (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) return true;
-  const claim = claimOf(input);
-  return (STATE.test(claim) || (/^your\b/i.test(claim) && CLOSE.others.test(claim))) && closeTopics(claim).length > 0 && !ofTheBook(claim);
-}
-export const speaksOfYou = (entry) => entry?.about === 'you' || OF_YOU.test(claimOf(entry));
-/**
- * What an agent notes for the work, and yet of you: why it is not kept, or null. It tells what you did with the book, and
- * rests on words of yours. said: your words, `{ text }`, where they are known.
- */
-export function notForTheWork(act, said = null) {
-  const claim = [act?.claim, act?.title, act?.text, act?.question, act?.summary].map((x) => String(x || '').trim()).filter((x) => OF_YOU.test(x)).sort((a, b) => ofTheBook(a) - ofTheBook(b))[0];
-  if (!claim) return null;
-  if (!ofTheBook(claim)) return 'This is about the reader. Name the sentence they said, with "about": "you".';
-  const quotes = (Array.isArray(act.evidence) ? act.evidence : []).map((ev) => plain(ev?.quote)).filter((x) => x.includes(' '));
-  const its = closeTopics(claim);
-  const found = said ? quotes.some((q) => said.some(({ text }) => sentencesOf(String(text || '')).some((s) => ` ${plain(s.text)} `.includes(` ${q} `) && closeTopics(s.text).every((x) => its.includes(x))))) : quotes.length > 0;
-  return found ? null : 'A note that speaks of the reader needs the words of theirs it rests on, as "quote".';
+// ---------- notes for the work ----------
+const OF_YOU = /\b(?:you|your|yours|yourself|reader|user|i|me|my|mine|myself|we|us|our|ours)\b/i;
+/** Whether an agent means you with this. */
+export const isAboutThePerson = (input) => (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) || OF_YOU.test(String(input?.claim || ''));
+const alike = (a, b) => {
+  if (a === b) return true;
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n += 1;
+  return n >= Math.max(4, Math.min(a.length, b.length) - 2);
+};
+/** Whether these passages say what the claim says: each word of it stands there, but for those that speak of any book. */
+export function standsIn(claim, passages) {
+  const [its, there] = [claim, passages.join(' ')].map((text) => words(String(text || '').replace(/['’]s\b/gi, '')));
+  return its.length > 1 && its.every((w) => OF_THE_BOOK.has(w) || isNumber(w) || there.some((t) => alike(w, t)));
 }
 
 // ---------- the list ----------
@@ -213,11 +182,11 @@ const later = (a, b) => {
 export const daySaid = (entry) => (entry.at ? todayIso(new Date(entry.at)) : entry.date || entry.created || '');
 /**
  * What agents keep about you, theirs all together, the latest first: `{ goes, stays }`. Taken back or answered with "not so",
- * it is neither. stays: kept before there was this rule, and nobody's business unless you asked. Two that say the opposite
- * both go, each with its day.
+ * it is neither. stays: kept before there was this rule, and nothing you had asked for. Two that say the opposite both go,
+ * each with its day.
  */
 export function aboutYou(entries) {
   const held = entries.filter((e) => e.about === 'you' && e.status === 'held' && e.claim).sort(later);
-  const mayGo = (e) => e.asked === true || closeTopics(e.claim).length === 0;
+  const mayGo = (e) => e.asked === true || isOfHow(e.claim, { ofOld: true });
   return { goes: held.filter(mayGo), stays: held.filter((e) => !mayGo(e)) };
 }

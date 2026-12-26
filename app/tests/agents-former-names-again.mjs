@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 
+import { addMemoryEntry } from '../server/memory/index.mjs';
 import { recordOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { followNoteRules, formerNames, learnNoteRules, movedInApp, notesNow } from '../server/notes/moved-outside.mjs';
 import { setFoldersAgentAccess, updatePrivacyForMove } from '../server/notes/privacy.mjs';
@@ -171,7 +172,7 @@ check('a name with an accent, however it is written', async (o) => {
 });
 check('what an agent remembers of the folder', async (o) => {
   await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: true }]);
-  await o.call('add_own_memory', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref: 'note-folder:Shut' }], sure: 0.6 });
+  await addMemoryEntry(o.dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref: 'note-folder:Shut' }], sure: 0.6 });
   assert.match(await o.call('list_own_memory', {}), /zebrawood/, 'while it is open');
   await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: false }]); await o.read(); await inApp(o.dir, 'Shut', 'Later');
   assert.doesNotMatch(await o.call('list_own_memory', {}), /zebrawood/);

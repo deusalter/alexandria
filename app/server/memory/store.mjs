@@ -17,7 +17,7 @@ import {
   isMemoryEntryExcluded,
   resolveAnchorRef,
 } from './privacy.mjs';
-import { ABOUT_YOU_TOPICS, aboutYou, sameWords } from './about-you.mjs';
+import { aboutYou, sameWords } from './about-you.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
@@ -711,7 +711,6 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     updated: today,
     ...(threadId ? { threadId } : {}),
     ...(about === 'you' ? { at: input.at || new Date().toISOString() } : {}), // when you said it: of two that differ the later one counts
-    ...(about === 'you' && ABOUT_YOU_TOPICS.includes(input.topic) ? { topic: input.topic } : {}),
     ...(about === 'you' && typeof input.asked === 'boolean' ? { asked: input.asked } : {}),
   };
 

@@ -19,12 +19,12 @@ import {
   retractMemoryEntry,
   listAgentMemory,
   keptAboutYou,
-  notForTheWork,
+  getMemoryEntry,
+  noteForTheWork,
   listAboutYou,
   sameAboutYou,
   saidAgain,
   sameWords,
-  speaksOfYou,
   selectRelevantMemory,
   previewOutbound,
   recordOutbound,
@@ -1290,7 +1290,7 @@ export async function withMemory(archiveDir, thread) {
   const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
   return { ...thread, turns: thread.turns.map((t) => {
     const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
-    const kept = of('add').filter((e) => e.status !== 'withdrawn' && speaksOfYou(e)).map((e) => ({ id: e.id, words: e.claim }));
+    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
     const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
     return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
   }) };
@@ -1362,20 +1362,17 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
         if (kept.entry) applied.push({ action: 'add', entry: kept.entry });
       } else if (action === 'revise' && ofTheReader) {
         refused.push({ action, reason: 'What is about the reader is not revised. When they say something else, it is a new entry.' });
-      } else if (!withdraws && notForTheWork(act, said)) {
-        refused.push({ action, reason: notForTheWork(act, said) });
-      } else if (action === 'add') {
-        const entry = await addMemoryEntry(archiveDir, agent, act);
-        applied.push({ action: 'add', entry });
-      } else if (action === 'revise' && act.id) {
-        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act, { byAgent: true });
-        applied.push({ action: 'revise', entry });
+      } else if (action === 'add' || (action === 'revise' && act.id)) {
+        const before = action === 'add' ? null : await getMemoryEntry(archiveDir, act.id);
+        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before });
+        if (note.no) refused.push({ action, reason: note.no });
+        else applied.push({ action, entry: await (action === 'add' ? addMemoryEntry(archiveDir, agent, note.entry) : reviseMemoryEntry(archiveDir, agent, act.id, note.entry, { byAgent: true })) });
       } else if (withdraws && (act.id || act.claim)) {
         const meant = await entryToWithdraw(archiveDir, agent, act);
         if (meant?.status === 'withdrawn') continue; // it was done with a tool, or before
-        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id, act.reason || act.note || '');
+        const entry = await retractMemoryEntry(archiveDir, agent, meant?.id || act.id);
         applied.push({ action: 'withdraw', entry });
-        for (const { id } of await sameAboutYou(archiveDir, entry)) applied.push({ action: 'withdraw', entry: await retractMemoryEntry(archiveDir, agent, id, act.reason || act.note || '') });
+        for (const { id } of await sameAboutYou(archiveDir, entry)) applied.push({ action: 'withdraw', entry: await retractMemoryEntry(archiveDir, agent, id) });
       } else {
         refused.push({ action, reason: 'Unknown or incomplete memory action.' });
       }

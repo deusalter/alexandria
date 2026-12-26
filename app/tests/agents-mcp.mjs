@@ -328,7 +328,7 @@ async function main() {
       const addRes = await client.request('tools/call', {
         name: 'add_own_memory',
         arguments: {
-          claim: 'The harbour soundings differ between prose and logbooks.',
+          claim: 'The harbor mist rose at dawn.',
           about: 'work',
           sure: 0.7,
           evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],

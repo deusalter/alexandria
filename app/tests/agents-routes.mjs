@@ -371,7 +371,7 @@ async function main() {
         onDelta(JSON.stringify({
           claims: [
             {
-              claim: 'New openings are framed by dawn water scenes.',
+              claim: 'The openings return to dawn water scenes.',
               about: 'work',
               sure: 0.72,
               evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
