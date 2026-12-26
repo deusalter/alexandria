@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -11,6 +12,10 @@ import {
   rememberTime,
   renameLetters,
   readJsonIfExists,
+  bytesNow,
+  isThere,
+  holdsNow,
+  untilKept,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
 import {
@@ -466,13 +471,15 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
   return safeResolve(absRoot, relPath);
 }
 
-async function moveFileOrDirAtomic(srcAbs, destAbs) {
+/** `free` is asked right before the file goes there, and throws when another program has put something in its place meanwhile. */
+async function moveFileOrDirAtomic(srcAbs, destAbs, free = () => {}) {
   await ensureDir(path.dirname(destAbs));
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      free();
       wrote(srcAbs, destAbs);
-      await fsp.rename(srcAbs, destAbs);
+      fs.renameSync(srcAbs, destAbs); // at once: nobody can put anything there between the look and this
       return;
     } catch (err) {
       lastErr = err;
@@ -480,6 +487,7 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
         await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
         continue;
       }
+      if (err && err.code === 'ENOENT') throw httpError(404, 'It is not here any more.'); // another program took it away a moment ago
       if (err && err.code === 'EXDEV') {
         await fsp.cp(srcAbs, destAbs, { recursive: true, errorOnExist: true });
         await fsp.rm(srcAbs, { recursive: true, force: true });
@@ -1157,14 +1165,14 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     await assertNoLinkMetaOnNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
-    const taken = async () => {
-      if (await pathStat(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
+    const taken = () => {
+      if (isThere(absPath)) throw httpError(409, `A note already exists at "${relPath}".`);
     };
-    await taken();
+    taken();
 
     markInAppPath(archiveDir, relPath);
     // Looked at again as the words go into place: another program may have made the file meanwhile.
-    await atomicWriteFile(absPath, content, 'utf8', { beforeRename: taken });
+    await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
@@ -1249,22 +1257,15 @@ export async function saveNote(
 
     // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take
     // the place of what is there.
-    const beforeRename = async () => {
-      let now;
-      try {
-        now = await fsp.readFile(absPath);
-      } catch (e) {
-        if (e.code === 'ENOENT') throw httpError(404, 'Note not found.');
-        throw e;
-      }
-      if (contentRevision(now) !== currentRev) {
-        throw makeConflict(now, Math.round((await pathStat(absPath))?.mtimeMs || prevDiskMs));
-      }
+    const lastLook = () => {
+      const now = bytesNow(absPath);
+      if (!now) throw httpError(404, 'Note not found.');
+      if (!now.equals(existingBuf)) throw makeConflict(now, Math.round(fs.lstatSync(absPath, { throwIfNoEntry: false })?.mtimeMs || prevDiskMs));
     };
 
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
-    const write = () => atomicWriteFile(absPath, content, 'utf8', { beforeRename });
+    const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
     } catch (writeErr) {
@@ -1333,7 +1334,10 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
       }
     }
     markInAppPath(archiveDir, normPath);
-    await atomicWriteFile(absPath, buffer);
+    const lastLook = () => {
+      if (!overwrite && isThere(absPath)) throw httpError(409, `A file already exists at "${normPath}".`);
+    };
+    await atomicWriteFile(absPath, buffer, 'utf8', { lastLook });
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
     return getNote(archiveDir, normPath, { alreadyQueued: true });
@@ -1509,14 +1513,16 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       fromPath.toLowerCase() === toPath.toLowerCase() &&
       path.posix.dirname(fromPath).toLowerCase() === path.posix.dirname(toPath).toLowerCase();
 
-    // Where capitals make another name (Linux), the one that is there may be another note.
-    const destStat = await pathStat(destAbs);
-    if (destStat && !(isCaseOnlyRename && (await areSameFile(srcAbs, destAbs)))) {
+    const free = () => {
+      // Where capitals make another name (Linux), the one that is there may be another note.
+      const destStat = fs.lstatSync(destAbs, { throwIfNoEntry: false }), own = isCaseOnlyRename && destStat && fs.lstatSync(srcAbs, { throwIfNoEntry: false });
+      if (!destStat || (own && destStat.ino === own.ino && destStat.dev === own.dev)) return;
       const there = path.posix.basename(toPath), at = path.posix.basename(path.posix.dirname(toPath));
       const called = destStat.isDirectory() ? there : there.replace(/\.(?:md|markdown|txt)$/i, '');
       const what = destStat.isDirectory() ? 'folder' : called !== there ? 'note' : 'file';
       throw httpError(409, `There is already a ${what} called ${called}${at === '.' ? '' : ' in ' + at}.`);
-    }
+    };
+    free();
 
     // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
     const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
@@ -1742,7 +1748,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     await movedInApp(archiveDir, fromPath, toPath, isDir);
     try {
       if (isCaseOnlyRename) await renameLetters(srcAbs, destAbs);
-      else await moveFileOrDirAtomic(srcAbs, destAbs);
+      else await moveFileOrDirAtomic(srcAbs, destAbs, free);
     } catch (err) {
       await endMove(archiveDir);
       throw err;
@@ -1766,15 +1772,25 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     const updatedFiles = [];
     const skippedFiles = [];
     for (const planned of pages) {
-      const rawBuf = await readIfThere(planned.path);
-      if (!rawBuf) continue;
-      // Another program may have written it meanwhile
-      const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
-      if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
-      if (!(page.changes > 0)) continue;
-      markInAppPath(archiveDir, page.path);
-      await atomicWriteFile(safeResolve(root, page.path), page.text, 'utf8');
-      updatedFiles.push({ path: page.path, count: page.changes });
+      // Another program may write in a file while its links are changed: then they are changed in what it wrote. One that is
+      // written in again and again keeps its links, for the move itself is done.
+      try {
+        await untilKept(async () => {
+          const rawBuf = await readIfThere(planned.path);
+          if (!rawBuf) return;
+          const page = planned.was === contentRevision(rawBuf) ? planned : planned.work(planned.rel, rawBuf);
+          if (page.changes > 0) {
+            const abs = safeResolve(root, page.path);
+            markInAppPath(archiveDir, page.path);
+            await atomicWriteFile(abs, page.text, 'utf8', { lastLook: () => holdsNow(abs, rawBuf.toString('utf8')) });
+            updatedFiles.push({ path: page.path, count: page.changes });
+          }
+          if (page.skipped) skippedFiles.push({ path: page.path, reason: page.skipped });
+        });
+      } catch (err) {
+        if (err?.statusCode !== 503) throw err;
+        skippedFiles.push({ path: planned.path, reason: 'busy' });
+      }
     }
     await endMove(archiveDir);
 
@@ -1966,7 +1982,9 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
 
     markInAppPath(archiveDir, destRel);
-    await moveFileOrDirAtomic(srcAbs, destAbs);
+    await moveFileOrDirAtomic(srcAbs, destAbs, () => {
+      if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
+    });
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
 

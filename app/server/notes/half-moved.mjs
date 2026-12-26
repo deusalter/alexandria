@@ -3,7 +3,7 @@
 // private folder stays private under its new name, and the links still lead to what they meant.
 import fs from 'node:fs/promises';
 
-import { atomicWriteFile, atomicWriteJson, contentRevision, readJsonIfExists, safeResolve, statHere } from '../fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson, contentRevision, holdsNow, readJsonIfExists, safeResolve, statHere } from '../fs-atomic.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { updatePrivacyForMove } from './privacy.mjs';
@@ -35,7 +35,7 @@ export async function finishMove(archiveDir, { letGo = false } = {}) {
       for (const { path, was, text } of plan.writes) {
         try {
           const now = await fs.readFile(at(path)).catch((err) => { if (err.code === 'ENOENT') return null; throw err; });
-          if (now && contentRevision(now) === was) await atomicWriteFile(at(path), text, 'utf8');
+          if (now && contentRevision(now) === was) await atomicWriteFile(at(path), text, 'utf8', { lastLook: () => holdsNow(at(path), now.toString('utf8')) });
         } catch (err) {
           if (!letGo) throw err;
         }
