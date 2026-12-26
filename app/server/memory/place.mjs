@@ -4,8 +4,9 @@
 import path from 'node:path';
 import { getTextById, getWorkById, loadArchive } from '../archive.mjs';
 import { isLongEnoughToQuote, realQuote } from '../agents/quotes.mjs';
+import { fold } from '../import/same-words.mjs';
 import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
-import { isAboutThePerson, readsInto, saidOf, speaksOfTheWriter, standsIn } from './about-you.mjs';
+import { folded, isAboutThePerson, readsInto, saidOf, speaksOfTheWriter, standsIn } from './about-you.mjs';
 import { closedNames, definitionsIn, withoutNames } from './closed-names.mjs';
 import { readAllowedLinkedNote } from './linked-notes.mjs';
 import { matchExclusion, resolveAnchorRef } from './privacy.mjs';
@@ -70,16 +71,24 @@ async function lookUp(archiveDir, { exclusions, archiveMap }) {
     return { ...place, text, title, all: `${title}\n\n${place.all ? as(place.all) : text}` };
   };
 }
+const inOneLine = (text) => folded(text).replace(/\s+/g, ' ').trim();
+/** The words of a paragraph that this quotes, when only their accents or the signs that show nothing are written otherwise, or null. */
+function inOtherSigns(text, quote) {
+  const its = inOneLine(quote), one = its && inOneLine(text).includes(its) ? String(text).split(/\n\s*\n/).find((p) => inOneLine(p).includes(its)) : null;
+  if (!one) return null;
+  const all = fold(one), wanted = fold(quote).text.trim(), i = all.text.indexOf(wanted), there = i < 0 ? '' : one.slice(all.from[i], all.to[i + wanted.length - 1]);
+  return there && inOneLine(there) === its ? there : null;
+}
 /** The pieces of evidence that hold: `[{ ev, place, its, quote }]`, its being the paragraphs around the quotation. */
 async function holding(evidence, placeOf) {
   const out = [];
   for (const ev of (Array.isArray(evidence) ? evidence : []).slice(0, 12)) {
     const ref = resolveAnchorRef(ev), quote = String(ev?.quote || '').trim();
     if (!ref || !isLongEnoughToQuote(quote)) continue;
-    const place = await placeOf(ref), real = place ? realQuote(place.text, quote) : null;
+    const place = await placeOf(ref), real = place ? realQuote(place.text, quote) ?? inOtherSigns(place.text, quote) : null;
     if (real === null) continue;
     const its = around(place.text, real).join('\n\n');
-    if (!(place.yours && OF_THEMSELVES.test(its))) out.push({ ev, ref, place, its, quote: real }); // else they speak of themselves there
+    if (!(place.yours && OF_THEMSELVES.test(folded(its)))) out.push({ ev, ref, place, its, quote: real }); // else they speak of themselves there
   }
   return out;
 }

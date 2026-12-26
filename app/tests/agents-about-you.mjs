@@ -10,6 +10,7 @@ import path from 'node:path';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { getConversation, runConversationTurn, withMemory } from '../server/agents.mjs';
 import { buildConversationPrompt, givenIn } from '../server/agents/prompt.mjs';
+import { readsInto } from '../server/memory/about-you.mjs';
 import { handleAgentMemoryRead } from '../server/agents/read-me.mjs';
 import { createMcpDispatcher } from '../server/mcp/index.mjs';
 import { addMemoryEntry, contestMemoryEntry, getMemoryEntry, keptAboutYou, listAboutYou, listAgentMemory, listOutbound, restoreMemoryEntry, retractMemoryEntry, setExclusion } from '../server/memory/index.mjs';
@@ -285,6 +286,32 @@ try {
     const found = (text) => [...new Set(text.match(/zq\w+/g))].sort(), given = (args) => found(givenIn(args).map((x) => x.text).join(' '));
     for (const more of [{ place: 'reader' }, { place: 'graph', graph: 'constellation' }]) assert.deepEqual(found(buildConversationPrompt({ agent: 'claude', ...say, ...more, archiveContext: 'zqarchive' })).filter((w) => !given({ ...say, archiveLines: [{ text: 'zqarchive', work: null }] }).includes(w)), []);
     assert.ok(given(say).length > 18);
+    // And in whatever signs a word of it is written.
+    const all = { ...say, archiveLines: [{ text: 'zqarchive', work: null }] }, whole = JSON.stringify(all), note = (told, word) => readsInto(`The lamp is ${word}.`, ['A lamp burned.'], { text: 'A lamp burned.', told });
+    const ways = [['névralgie', 'névralgie'], ['névralgie', 'ne\u0301vralgie'], ['ne\u0301vralgie', 'névralgie'], ['névralgie', 'NE\u0301VRALGIE'], ['neuralgia', 'neur\u00ADal\u00ADgia'], ['neuralgia', 'neur\u200Balgia'], ['neur\u00ADalgia', 'neuralgia'], ['neuralgia', 'neur-\nalgia'], ['neuralgia', 'neur\u00AD\nalgia'], ['algia', 'neur\u200Balgia'], ['l’île', "l'i\u0302le"], ['ﬁstula', 'fistula']];
+    for (const [says, stands] of ways) {
+      assert.ok(note(givenIn(all), says), `nothing else forbids ${says}`);
+      for (const mark of found(whole)) assert.ok(!note(givenIn(JSON.parse(whole.replace(new RegExp(`${mark}\\b`), () => JSON.stringify(stands).slice(1, -1)))), says), `${mark}: ${JSON.stringify([says, stands])}`);
+    }
+  });
+
+  await check('a book whose accents are written otherwise says its own words, and a private file with such a name is no way round', async () => {
+    const dir = await archive(), book = path.join(dir, 'books', 'w-ile'), text = 'Séverine had her névralgie on the île, by the lan\u00ADtern.'.normalize('NFD');
+    await fs.mkdir(path.join(book, 'text'), { recursive: true });
+    await fs.writeFile(path.join(book, 'meta.json'), JSON.stringify({ id: 'w-ile', title: 'Île', author: 'B. Flint', year: 1850, anchorTexts: ['t-ile-1'] }));
+    await fs.writeFile(path.join(book, 'text', '001.json'), JSON.stringify({ id: 't-ile-1', title: 'One', blocks: [{ id: 't-ile-1:1', n: 1, text }] }));
+    await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'memory', 'notes', 'Épilepsie.md'.normalize('NFD')), 'A névralgie, and the bi\u00ADopsy.');
+    const page = { place: 'reader', anchor: { ref: 't-ile-1:1', textId: 't-ile-1', quote: 'on the' }, state: { supportedVerbs: ['desk.set'] } };
+    const keeps = async (claim, quote, more = page) => (await ask(dir, 'What is névralgie?', [{ action: 'add', about: 'work', claim, evidence: [{ ref: 't-ile-1:1', quote }] }], more)).turn.memoryUpdates;
+    for (const quote of ['Séverine had her névralgie', 'Séverine had her névralgie'.normalize('NFD'), 'on the île, by the lantern']) {
+      const [{ id }] = await keeps('Névralgie is the prison of Séverine.', quote) || assert.fail(`not kept: ${quote}`);
+      assert.ok(text.includes((await getMemoryEntry(dir, id)).evidence[0].quote), 'the quotation is as the book has it');
+      await retractMemoryEntry(dir, 'claude', id, 'Again.');
+    }
+    assert.equal(await keeps('Névralgie is the prison of Séverine.', 'Severine had no névralgie'), undefined);
+    for (const claim of ['The île is an épilepsie.', 'The île is an epilepsie.', 'The lantern is a biopsy.', 'The lantern is a bi\u00ADopsy.']) assert.equal(await keeps(claim, 'by the lantern'), undefined, claim);
+    for (const claim of ['The lantern is y\u00ADou.', 'The au\u00ADthor is the lantern.']) assert.equal(await keeps(claim, 'by the lantern'), undefined, JSON.stringify(claim));
   });
 
   await check('what you say of somebody in the draft or the note you ask from is a note for the work, in your words, and it is shown', async () => {

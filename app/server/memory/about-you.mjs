@@ -2,9 +2,12 @@
 // The agent only names the sentence. It is looked up here in your question, so there is nothing to conclude.
 // The rule is no. Unasked, a sentence is kept only when every word of it is one of the few below, which say how you want
 // answers and how you read and write. Anything else is kept when you ask for it.
+import { lettersOf } from '../bare.mjs';
 import { todayIso } from '../fs-atomic.mjs';
 
-const set = (text) => new Set(text.trim().split(/\s+/));
+/** A text as its words are compared here, in its own case: the letters alone, one apostrophe and one hyphen. */
+export const folded = (text) => lettersOf(String(text || '').replace(/[‘’‛ʼ´′]/g, "'")).replace(/[‐-―−]/g, '-');
+const set = (text) => new Set(folded(text).trim().split(/\s+/));
 const NO = 'nor not no none never without neither nobody nothing';
 const COUNT = 'half one two three four five six seven eight nine ten eleven twelve hundred thousand first second third fourth fifth';
 const GRAMMAR = `a an the this these those that and or but so as than too very more most less least fewer much many few some any all both each every
@@ -31,7 +34,9 @@ const TONGUES = 'english|french|german|spanish|italian|portuguese|dutch|swedish|
 const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|bullet points|in (?:(?:plain|simple) )?(?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
 const EMPTY = /\byour (?=(?:answers|replies|summaries)\b)|\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
 
-const words = (text) => String(text || '').toLowerCase().replace(/[’]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
+const words = (text) => folded(text).toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
+/** Its words, each once. One that is broken over the end of a line, or has a place where it may be, is there whole and in its parts. */
+const everyWord = (text) => [...new Set([...words(text), ...words(text.replace(/(?<=\p{L}\p{M}*)[-‐‑\u00AD]\s+(?=\p{L})/gu, '')), ...words(text.replace(/\u200B/g, ' '))])];
 const plain = (text) => words(text).join(' ');
 const isNumber = (word) => /^\d{1,4}$/.test(word);
 /** Whether two sentences say the same in the same words. */
@@ -163,19 +168,19 @@ export function keptAboutYou(act, { said = [], where = [] } = {}) {
 // ---------- notes for the work ----------
 const OF_YOU = /\b(?:you|your|yours|yourself|readers?|user|i|me|my|mine|myself|we|us|our|ours)\b/i, WRITER = /\b(?:authors?|writers?)\b/i;
 /** Whether it speaks of whoever wrote the text, and not by name. */
-export const speaksOfTheWriter = (text) => WRITER.test(text);
+export const speaksOfTheWriter = (text) => WRITER.test(folded(text));
 /** Whether an agent means you with this. */
-export const isAboutThePerson = (input) => (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) || OF_YOU.test(String(input?.claim || ''));
+export const isAboutThePerson = (input) => (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) || OF_YOU.test(folded(input?.claim));
 /** How many letters two words begin with alike. */
 const shared = (a, b) => { let n = 0; while (n < a.length && a[n] === b[n]) n += 1; return n; };
 const ENDING = /^(?:|s|es|e|d|ed|ing|ies|y|ied|n|en|er|em|a|o|as|os|\p{Script=Cyrillic}{1,2})$/u;
 /** Whether it is one word, but for its ending: "lamps" and "lamp", and not "cancer" and "cancel". */
 const isSame = (a, b) => { const n = shared(a, b); return a === b || (n >= 3 && ENDING.test(a.slice(n)) && ENDING.test(b.slice(n)) && (a.length === n || b.length === n || n >= 4)); };
-const tokens = (text) => String(text || '').replace(/['’]s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu) || [];
+const tokens = (text) => folded(text).replace(/'s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+(?:'\p{L}+)?/gu) || [];
 const has = (there, word) => there.some((t) => (/^\p{Lu}{2,}$/u.test(word) ? t === word.toLowerCase() : isSame(word.toLowerCase(), t)));
 /** Whether a text says what the claim says: each word of it stands there, but for plain grammar. */
 export function standsIn(claim, text) {
-  const its = tokens(claim).filter((w) => !PLAIN.has(w.toLowerCase())), there = words(tokens(text).join(' '));
+  const its = tokens(claim).filter((w) => !PLAIN.has(w.toLowerCase())), there = [...everyWord(text), ...words(tokens(text).join(' '))];
   return its.length > 0 && its.every((w) => has(there, w));
 }
 
@@ -189,7 +194,7 @@ const isName = (word) => /^\p{Lu}\p{Ll}/u.test(word) && !isFree(word);
  * nobody has a name in it who has none there, or in `others`, the texts it is set beside.
  */
 function keepsTo(sentence, text, others = text) {
-  const its = tokens(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = words(text), named = words(others);
+  const its = tokens(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = everyWord(text), named = everyWord(others);
   return its.length > 0 && !NOBODY.has(its[0].toLowerCase()) && has(there, its[0]) && (GERMAN.test(sentence) || its.filter(isName).every((w) => has(named, w)));
 }
 /**
@@ -198,10 +203,10 @@ function keepsTo(sentence, text, others = text) {
  * the book. What may be yours counts in all its forms, a word of another book (`work`) only as it is.
  */
 export function readsInto(claim, passages, { text, others = text, told }) {
-  const there = words(passages.join(' ')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
+  const there = everyWord(passages.join('\n\n')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
   if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(claim)) return false; // here nobody could tell who is meant
-  const [yours, printed] = [false, true].map((of) => [...new Set(words(told.filter((x) => Boolean(x.work) === of).map((x) => x.text).join('\n')))]), its = words(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
-  if (words(claim.replace(/['’]s\b/g, '')).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && (yours.some((y) => y === w || near(y, w)) || has(printed, w)))) return false;
+  const [yours, printed] = [false, true].map((of) => everyWord(told.filter((x) => Boolean(x.work) === of).map((x) => x.text).join('\n\n'))), its = everyWord(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
+  if (everyWord(folded(claim).replace(/'s\b/g, '')).concat(everyWord(claim)).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && (yours.some((y) => y === w || near(y, w)) || has(printed, w)))) return false;
   return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && tokens(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
 }
 /** The sentence of your question that these words name, `{ text, ref }`, when it is said of somebody who has a name in `text`, or null. */
@@ -209,8 +214,8 @@ export function saidOf(quotes, now, text) {
   if (!now || String(now.text || '').length > LONGEST) return null;
   const named = quotes.map(plain).filter((x) => x.includes(' '));
   const s = takenApart(now).all.find((x) => x.own && named.some((n) => ` ${plain(x.text)} `.includes(` ${n} `)));
-  if (!s || /\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS) || s.text.length > 400 || OF_YOU.test(s.text) || WRITER.test(s.text) || !keepsTo(s.text, text)) return null;
-  const name = tokens(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(text) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(text));
+  if (!s || /\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS) || s.text.length > 400 || OF_YOU.test(folded(s.text)) || speaksOfTheWriter(s.text) || !keepsTo(s.text, text)) return null;
+  const its = folded(text), name = tokens(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(its) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(its));
   return name ? s.text.replace(/\s+/g, ' ') : null;
 }
 
