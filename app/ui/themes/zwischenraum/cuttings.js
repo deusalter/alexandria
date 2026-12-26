@@ -34,7 +34,7 @@ const prints = new Map(), SHAPES = [.5, 1, 2]; // a picture takes longer than al
 /** The picture that is cut, and at what height of it the first strip begins. */
 function printed(name, w, tall, u, night) {
   const high = w * SHAPES.find((s) => w * s >= tall) || tall, key = [name, w, tall, u, night].join(), had = prints.get(key); if (had) return had; if (prints.size > 40) prints.clear();
-  const k = Math.min(1.25, devicePixelRatio || 1), photo = document.createElement('canvas'), seed = [...name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7);
+  const k = Math.min(1.25, devicePixelRatio || 1) * (tall < 12 * u ? .5 : 1), photo = document.createElement('canvas'), seed = [...name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7);
   photo.width = Math.round(w * k); photo.height = Math.round(high * k); view(photo, night, seed, 2 + seed % 27);
   const start = Math.max(0, Math.min(photo.height * .55 - tall * k / 2, photo.height - tall * k)); lit(photo, start, tall * k, night ? .34 : .5); // it is cut from a print of one of three shapes, so that it stays the same view as the month grows: the horizon, and more round it
   const it = { photo, start, k }; prints.set(key, it); return it;
