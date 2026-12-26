@@ -13,10 +13,12 @@ import { Grow as G } from '../ui/themes/mordant/grow.js';
 const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'installer-art');
 export const SCALES = [100, 125, 150, 175, 200];
 // Pixels at each of those: the side picture is 109 by 193 dialog units (MUI2's welcome and finish pages), the header's
-// is 100 by 35 (control 1046 of NSIS's modern_headerbmpr), in the wizard's font, MS Shell Dlg 8.
+// is 100 by 35 (control 1046 of NSIS's modern_headerbmpr). The wizard's dialogs ask for MS Shell Dlg 8 as shell
+// dialogs, which Windows measures with Tahoma: a unit is 6 by 13 quarters and eighths at 100 %, then 7 by 16, 9 by 19,
+// 10 by 23 and 12 by 25.
 export const SIZES = {
-  side: { 100: [164, 314], 125: [218, 386], 150: [245, 482], 175: [300, 579], 200: [327, 603] },
-  head: { 100: [150, 57], 125: [200, 70], 150: [225, 88], 175: [275, 105], 200: [300, 109] },
+  side: { 100: [164, 314], 125: [191, 386], 150: [245, 458], 175: [273, 555], 200: [327, 603] },
+  head: { 100: [150, 57], 125: [175, 70], 150: [225, 83], 175: [250, 101], 200: [300, 109] },
 };
 // The box the drawing itself is made in, and where its spare room goes: the side picture stays in the middle, the
 // header's keeps to the window's edge.
