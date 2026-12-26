@@ -1025,3 +1025,14 @@ html[data-theme=engine] .writing-page.names .pe-wheel-wrap { display: none; }
 html[data-theme=engine] .people-page::before { content: ""; position: absolute; inset: 0 calc(12 * var(--u)); background: var(--leaf); border-inline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
 /* How another place, or another light, comes: two wings part. */
 html[data-theme=engine] .comes, html[data-theme=engine][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, transparent calc(50% - var(--laid) * 51%), #000 0 calc(50% + var(--laid) * 51%), transparent 0); }
+
+/* The days beside your pages are the pipes of an organ (pipes.js). */
+.pe-pipes { display: none; }
+html[data-theme=engine] .pe-pipes { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; pointer-events: none; }
+html[data-theme=engine] .pe-pipes canvas { position: absolute; top: 0; left: calc(-26 * var(--u)); }
+html[data-theme=engine] .pe-seen { position: absolute; inset: 0; } html[data-theme=engine] .pe-pipes > .pe-chest { z-index: 1; }
+html[data-theme=engine] .fe[data-pipes] { gap: var(--pe-gap, 2px); }
+html[data-theme=engine] .fe[data-pipes] .fe-year { margin-bottom: calc(5 * var(--u) - var(--pe-gap, 2px) / 2); } /* a name lies nearer to its own pipes than to those above it */
+html[data-theme=engine] .fe[data-pipes] i { opacity: 0; }
+html[data-theme=engine] .fe[data-pipes] + .fe-tip { margin-right: calc(26 * var(--u)); }
+@media (forced-colors: active) { html[data-theme=engine] .pe-pipes { display: none; } html[data-theme=engine] .fe[data-pipes] i { opacity: 1; } }

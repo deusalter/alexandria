@@ -147,8 +147,9 @@ kit.registerTheme({
     },
   },
 
-  // A folder of notes is a wheel (folder.js).
+  // Beside your days lie the pipes of an organ (pipes.js), and a folder of notes is a wheel (folder.js).
   decorate(main, ctx) {
+    const days = main.querySelector('.nts.days'); if (days) import('./pipes.js').then((m) => m.pipes(days), () => {});
     if (ctx.surface === 'human-memory' && /^f\//.test(kit.state.route?.arg || '')) import('./folder.js').then((m) => main.isConnected && m.folder(main), () => {});
   },
 });
