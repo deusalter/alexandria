@@ -494,6 +494,8 @@ try {
         await mainPage.route('**/api/memory', (r) => r.abort());
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 
+        // From here the system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await run1.electronApp.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await run1.electronApp.evaluate(({ dialog }) => {
           globalThis.__composerDialogs = [];
           dialog.showMessageBoxSync = (_win, opts) => {

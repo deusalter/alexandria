@@ -64,6 +64,15 @@ const desktopApi = Object.freeze({
     });
     ipcRenderer.send('desktop:draws-right-menu');
   },
+  // What the desktop asks, for the page to draw (desktop/ask.mjs). Until the page says that it does, the system's box comes.
+  onQuestion: (listener) => {
+    if (typeof listener !== 'function' || !OWN_EDGE) return;
+    ipcRenderer.on('desktop:question', (_event, q) => listener(q, {
+      shown: () => ipcRenderer.send('desktop:question-shown', q.id),
+      answer: (response) => ipcRenderer.send('desktop:question-answered', q.id, Number(response)),
+    }));
+    ipcRenderer.send('desktop:draws-questions');
+  },
   checkForUpdates: () => ipcRenderer.invoke('desktop:check-updates'),
   downloadUpdate: () => ipcRenderer.invoke('desktop:download-update'),
   stopUpdate: () => ipcRenderer.invoke('desktop:stop-update'),

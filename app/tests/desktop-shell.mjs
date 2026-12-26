@@ -837,6 +837,8 @@ try {
         await run2.page.keyboard.type(' MORE_FAIL');
         await waitForDraftContaining(draftsPath2, 'MORE_FAIL', 15000);
 
+        // The system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await run2.electronApp.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);

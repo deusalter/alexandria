@@ -547,7 +547,8 @@ try {
         assert.equal(path.basename(opened[0]), assetName);
         assert.deepEqual(await fsp.readFile(opened[0]), payload);
 
-        // The menu knows it is here, and offers to open it instead of downloading it again.
+        // The menu knows it is here, and offers to open it instead of downloading it again. The system asks, and is stubbed: as when the page cannot draw them (desktop/ask.mjs); the page's own box has its checks in desktop-questions.
+        await appInst.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.emit('did-navigate'); });
         const asked = await appInst.evaluate(async ({ dialog, Menu }) => {
           const find = (items) => { for (const i of items) { const hit = i.label === 'Check for Updates…' ? i : i.submenu && find(i.submenu.items); if (hit) return hit; } };
           const got = new Promise((done) => { dialog.showMessageBox = async (_, o) => { done(o.buttons); return { response: o.buttons.length - 1 }; }; });
