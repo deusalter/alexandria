@@ -13,8 +13,10 @@ import {
   addMemoryEntry,
   reviseMemoryEntry,
   retractMemoryEntry,
-  isAboutThePerson,
-  goesToAgents,
+  noteForTheWork,
+  thatStand,
+  listAboutYou,
+  sameAboutYou,
   getExclusions,
   chaptersForRules,
   entriesForRules,
@@ -35,6 +37,7 @@ import {
 } from '../memory/linked-notes.mjs';
 import { enteredBy, evaluateExternalAccess, getExternalMcpConfigSync } from './external.mjs';
 import { VERSION } from '../version.mjs';
+import { replacedProgram } from './replaced.mjs';
 import { realQuote } from '../agents/quotes.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
@@ -180,7 +183,7 @@ export const MCP_TOOLS = [
   {
     name: 'list_own_memory',
     description:
-      'Read this agent\'s own memory entries, each with its id. Never reads another agent\'s memory or personal memory.',
+      'Read this agent\'s own memory entries, each with its id, and first what agents remember about the reader ("about": "you"), whichever of them was told, the latest first: of two that disagree the later one counts. Never reads what else another agent keeps, or personal memory. Asked what you remember about them, give that list whole, and nothing that is not on it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -193,7 +196,7 @@ export const MCP_TOOLS = [
   {
     name: 'add_own_memory',
     description:
-      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep: the people of the book being written and how they stand to each other; what is true in its world; how the reader has said it is to be written; what was decided, and why. Never keep anything about the reader. Separate from the person\'s memory.',
+      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep what the next conversation needs of a book, a draft or a note: its people and how they stand to each other, what is true in its world, what a thing in it means. Give the ref of the passage and a quote from it as evidence, and say it in the words of that text: here nobody can tell what else is so. Anything about the reader, or about whoever wrote a draft or a note, is refused. Separate from the person\'s memory.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -212,17 +215,15 @@ export const MCP_TOOLS = [
             },
           },
         },
-        target: { type: 'string', description: 'Optional target ref for an interpretation.' },
-        note: { type: 'string', description: 'Short revision note.' },
       },
-      required: ['claim'],
+      required: ['claim', 'evidence'],
       additionalProperties: false,
     },
   },
   {
     name: 'revise_own_memory',
     description:
-      'Revise or withdraw one of this agent\'s own memory entries. When the person says "forget that" or "that is not so", withdraw it, add what is right as a new entry if they told you, and say that it is forgotten only once this has worked. Cannot alter another agent\'s memory or overturn a confirmed or contested entry.',
+      'Revise or withdraw one of this agent\'s own memory entries. When the person says "forget that" or "that is not so", withdraw it, add what is right as a new entry if they told you, and say that it is forgotten only once this has worked. What is about the reader can only be withdrawn, whichever agent keeps it. Cannot alter anything else of another agent, or overturn a confirmed or contested entry.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -242,8 +243,6 @@ export const MCP_TOOLS = [
             },
           },
         },
-        note: { type: 'string' },
-        reason: { type: 'string', description: 'Reason when withdrawing an entry.' },
       },
       required: ['id'],
       additionalProperties: false,
@@ -1118,14 +1117,16 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   }
 
   async function runListOwnMemory(args) {
-    const entries = (await listAgentMemory(resolvedArchiveDir, {
+    const about = await listAboutYou(resolvedArchiveDir), all = await listAgentMemory(resolvedArchiveDir, {
       agent: canonicalAgent,
       kind: args?.kind || undefined,
       includeWithdrawn: args?.includeWithdrawn === true,
-    })).filter(goesToAgents);
+    });
+    // What is about the person is one list, whoever was told, and what they took back of it goes to nobody.
+    const entries = [...(args?.kind && args.kind !== 'understanding' ? [] : about.goes), ...all.filter((e) => e.about !== 'you')];
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
-    const visible = [];
+    const open = [];
     const excluded = [];
     for (const e of entries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
@@ -1136,9 +1137,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           reason: (typeof ex === 'object' && ex.reason) || 'Memory entry or its cited source is marked private.',
         });
       } else {
-        visible.push(sanitizeMemoryForAgent(e));
+        open.push(e);
       }
     }
+    const visible = (await thatStand(resolvedArchiveDir, open, { exclusions, archiveMap })).map(sanitizeMemoryForAgent);
     if (visible.length > 0 || excluded.length > 0 || isExternal) {
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
@@ -1149,13 +1151,15 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
         excluded: excluded.slice(0, 20),
       });
     }
-    return toolResult({ agent: canonicalAgent, entries: visible });
+    const keptBack = about.stays.length + about.goes.filter((e) => excluded.some((x) => x.ref === e.id)).length;
+    return toolResult({ agent: canonicalAgent, entries: visible, ...(keptBack ? { keptFromYouAboutTheReader: keptBack } : {}) });
   }
 
-  const ABOUT_THE_PERSON = 'Your memory is for the work: nothing about the reader is kept.';
+  // Nothing about the reader: here nobody can look whether they said it. In a conversation in the app their words are there (agents/threads.mjs).
   async function runAddOwnMemory(args) {
-    if (isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
-    const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
+    const note = await noteForTheWork(resolvedArchiveDir, args || {}, await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(args) }));
+    if (note.no) return toolResult(note.no, { isError: true });
+    const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, note.entry, { stands: true });
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:add_own_memory',
@@ -1171,9 +1175,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     if (!id) {
       return toolResult('id is required.', { isError: true });
     }
-    if (args.action !== 'withdraw' && isAboutThePerson(args)) return toolResult(ABOUT_THE_PERSON, { isError: true });
     const existing = await getMemoryEntry(resolvedArchiveDir, id);
-    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) });
+    const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(existing) || entryNeedsFullExclusionMap(args) });
     if (existing && exclusions.items.length > 0) {
       const ex = isMemoryEntryExcluded(exclusions, existing, archiveMap);
       if (ex) {
@@ -1193,19 +1196,23 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       }
     }
     if (args?.action === 'withdraw') {
-      const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
-      const withdrawn = goesToAgents(taken) ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
+      const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id);
+      const twins = await sameAboutYou(resolvedArchiveDir, taken);
+      for (const e of twins) await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, e.id);
+      const withdrawn = { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
         place: 'mcp',
         ...outboundMeta('revise_own_memory'),
-        items: [serializeMemoryForLedger(withdrawn)],
+        items: [withdrawn, ...twins.map(({ id, agent, kind }) => ({ id, agent, kind, status: 'withdrawn' }))].map(serializeMemoryForLedger),
       });
       return toolResult({ withdrawn });
     }
-    const { id: _id, action: _action, ...patch } = args || {};
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch, { byAgent: true }));
+    // Of another agent, or gone: the store says so.
+    const note = existing?.agent !== canonicalAgent ? { entry: {} } : await noteForTheWork(resolvedArchiveDir, args, { exclusions, archiveMap, before: existing });
+    if (note.no) return toolResult(note.no, { isError: true });
+    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }));
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',
@@ -1425,6 +1432,7 @@ if (isDirectEntry()) {
     process.exit(1);
   }
 
+  const replaced = replacedProgram(fileURLToPath(import.meta.url));
   const dispatcher = createMcpDispatcher(parsed);
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
   let chain = Promise.resolve();
@@ -1444,6 +1452,12 @@ if (isDirectEntry()) {
       } catch {
         writeResponse({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
         return;
+      }
+      if (replaced()) { // it ends here, and the next start is the new one
+        const said = msg?.id === undefined ? '' : `${JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Alexandria was updated while this was running. Connect to it again, or start a new session.' } })}\n`;
+        await new Promise((done) => process.stdout.write(said, done));
+        dispatcher.close();
+        process.exit(0);
       }
       try {
         const reply = await dispatcher.handleMessage(msg);
