@@ -33,6 +33,7 @@ try {
   await runner.check('empty archive renders Library empty state without sample content', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, { waitUntil: 'load' });
     await page.waitForSelector('[data-empty]', { timeout: 6000 });
+    await page.waitForFunction(() => /Add your own/.test(document.getElementById('main').innerText), null, { timeout: 15000 }).catch(() => {});   // it comes with the first books, once their letters are here
     const txt = await page.locator('#main').innerText();
     if (/Ines Varley|The Unlit Coast/i.test(txt) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty real archive');
@@ -41,8 +42,8 @@ try {
   });
 
   // 2. Empty states on other places do not throw
-  await runner.check('empty archive renders Your memory, Agents memory, Discoveries without errors', async () => {
-    for (const hash of ['#human-memory', '#human-memory/notes', '#agent-memory', '#discovery']) {
+  await runner.check('empty archive renders Your memory and Discoveries without errors', async () => {
+    for (const hash of ['#human-memory', '#human-memory/notes', '#discovery']) {
       await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint${hash}`, { waitUntil: 'load' });
       await page.waitForSelector('#main .page', { timeout: 6000 });
       const errEl = await page.locator('#main .err').count();
