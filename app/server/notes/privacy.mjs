@@ -5,7 +5,7 @@ import {
   atomicWriteJson,
   todayIso,
 } from '../fs-atomic.mjs';
-import { beside, isGuarded, isOfDraft, nameInRule, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
+import { beside, isGuarded, isOfDraft, nameInRule, onlyHere, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { isChapterRef } from '../manuscripts/shared-numbers.mjs';
 import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
@@ -465,7 +465,8 @@ export async function chaptersCame(archiveDir, msId, chapters) {
     const doc = await readPrivacyDoc(archiveDir), its = isOfDraft(msId), about = (c) => (x) => its(x) && nameInRule(x) === c.own;
     const shut = chapters.filter((c) => c.closed), items = [...doc.items];
     for (const c of shut) if (!items.some(about(c))) items.push({ ref: c.ref, kind: 'chapter', label: c.label || c.ref, added: todayIso(), own: c.own });
-    const names = [...(doc.open?.[msId] || []), ...chapters.map((c) => c.own)].filter((x) => !shut.some((c) => c.own === x));
+    const before = doc.open?.[msId] || [], rows = doc.shown?.get(msId.toLowerCase())?.rows || [];
+    const names = [...(items.length > doc.items.length ? onlyHere(before, rows) : before), ...chapters.map((c) => c.own)].filter((x) => !shut.some((c) => c.own === x));
     await writeRules(archiveDir, doc, items, doc.allow.filter((x) => !chapters.some((c) => (c.closed || c.again) && about(c)(x))), openWith(items, doc.open, msId, names));
   });
 }

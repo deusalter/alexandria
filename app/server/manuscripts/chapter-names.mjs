@@ -146,6 +146,8 @@ export const beside = (rules, ref) => {
     .map((r) => ({ ref: r.ref, kind: 'chapter', label: r.title || r.ref, added: todayIso(), ...(r.names[0] === partsOf(r.ref)[2] ? {} : { own: r.names[0] }) }));
 };
 
+/** When something is closed, nobody can say of a chapter that is not here whether it has the same words: only those that are here stay known to be open. */
+export const onlyHere = (open, rows) => open.filter((x) => rows.some((r) => r.names.includes(x)));
 const without = (list, names) => list.filter((x) => !names.includes(x));
 /** `open` with these chapters of a draft, and only of drafts that have a closed one. */
 export function openWith(items, open, msId, names) {
@@ -166,7 +168,7 @@ export async function sayingOf(archiveDir, rules, ref, closed) {
   if (/[:#]/.test(ref)) return { own, msId, names: null };
   if (draft.unread) return { own, msId, names: closed ? [] : rules.open?.[msId] || null };
   const open = rules.open?.[msId] || draft.rows.filter((r) => !shown || shown.open.has(r.ref)).flatMap((r) => r.names);
-  return { own, msId, names: closed ? without(open, its) : [...open, ...its] };
+  return { own, msId, names: closed ? without(onlyHere(open, draft.rows), its) : [...open, ...its] };
 }
 
 /** The names of the chapters that agents may read now and whose files stay, should no list name them in a moment. */
