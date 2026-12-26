@@ -92,7 +92,9 @@ export function findTables(items, o) {
     for (let i = 0; i < set.at.length - 1;) {
       let j = i;
       while (j + 1 < set.at.length) {
-        const own = within(j, j + 1);
+        const own = within(j, j + 1), says = (b) => b?.items.map((it) => it.str).join('').replace(/\s+/g, '');
+        // A few words, and then the same head again: the next table
+        if (j > i && !sided(j + 1) && own.length && own.every((b) => b.runs.length === 1) && says(within(j + 1, j + 2)[0]) === says(within(i, i + 1)[0])) break;
         if (wider.some((y) => y > set.at[j] && y < set.at[j + 1]) || (j > i && sided(j) && !sided(j + 1)) || (own.length ? !cellLike(own, set.at[j], set.at[j + 1], set, [...uprights, ...sides]) : set.at[j + 1] - set.at[j] > size)) break;
         j++;
       }
@@ -106,9 +108,13 @@ export function findTables(items, o) {
           const more = ruledTable([over, ...own], [over.y - size, ...rules], set, uprights, size, o);
           if (more?.cuts.length >= t.cuts.length) t = more;
         }
-        if (t) Object.assign(t, { openFoot: open.foot && j === set.at.length - 1 });
+        // A cell over several rows goes on over the page too; the row beside it has ended where a line is ruled under it
+        const ended = t && across.some((l) => l.from > set.from - 4 && l.to < set.to + 4 && l.at > t.y1 && l.at < set.at[j] + 3);
+        if (t) Object.assign(t, { openFoot: open.foot && j === set.at.length - 1 && !ended });
       }
       if (keep(t)) i = j; else i++;
+      // What stands between the foot of one and the head of the next belongs to neither
+      if (t && i + 2 < set.at.length && !sided(i + 1) && within(i, i + 1).every((b) => b.runs.length === 1)) i++;
     }
   }
 
@@ -299,6 +305,14 @@ function rowsOf(lines, columns, { sure, grid, size, o }) {
   };
   // Within a piece a line that has as much as its first one is a row of its own, unless it goes on
   const own = (line, row) => count(line) === count(row.lines[0]) && (count(line) === columns.length || (!grid && line.cells[0] && count(line) > 1)) && !wraps(line, row, true);
+  // The name of a group beside its rows, in their middle: where none of them goes on in the next, each is one
+  const named = (l) => count(l) === 1 && l.cells[0], body = lines.filter((l) => !named(l)), other = (l) => l.cells.map((c, k) => (k && c ? 1 : 0)).join('');
+  if (grid && body.length > 1 && !lines[0].cells[0] && lines.filter((l) => l.cells[0]).length === 1 && other(body[0]).split('1').length > 2 && body.every((l) => other(l) === other(body[0])) &&
+    !body.some((l, i) => i && l.cells.some((c, k) => k && c && (/^\p{Ll}/u.test(c.text) || /\p{L}[-\u2010]$/u.test(body[i - 1].cells[k].text))))) {
+    const own = body.map((l) => ({ lines: [l], cells: l.cells.map((c, k) => (k && c ? [c] : [])) }));
+    own[0].cells[0] = [lines.find((l) => l.cells[0]).cells[0]];
+    return own;
+  }
   const rows = [];
   for (const [i, line] of lines.entries()) {
     const row = rows.at(-1), named = i > 1 && row.lines.length > 1 && count(lines[i - 1]) === 1 && lines[i - 1].cells[0] && !line.cells[0] && !row.lines[0].cells[0];
@@ -455,7 +469,9 @@ function edge({ o, items, tables }, t, top) {
   const says = beyond.filter((b) => saysItGoesOn(o.textOf(itemsOf([b])).text)), outer = top ? beyond[0] : beyond.at(-1);
   const rest = beyond.filter((b) => !says.includes(b) && !(b === outer && running(b, o)));
   if (rest.length > 2 || rest.some((b) => (top ? b.y > o.height * 0.12 : b.y < o.height * 0.88)) || (top ? t.y0 > o.height * 0.35 : t.y1 < o.height * 0.55)) return null;
-  return itemsOf(says);
+  // A page's number that stands too high to be known as one would come between the rows
+  const number = !top && outer && outer.y < o.height * 0.85 && !says.includes(outer) && /^[-–—\s]*\p{Nd}{1,4}[-–—\s]*$/u.test(o.textOf(itemsOf([outer])).text) ? [outer] : [];
+  return itemsOf([...says, ...number]);
 }
 
 /** Whether the columns of two tables stand alike. */
@@ -496,7 +512,10 @@ function joinTables(t, next, page, o) {
   if (rows.length > head && (t.head || !t.rows[0].cells.flat().some((c) => NUMBER_RE.test(c.text))) && t.rows.slice(0, head).every((r, i) => wordsIn(r) === wordsIn(rows[i]))) { t.head = head; rows = rows.slice(head); }
   const [first, last] = [rows[0], t.rows.at(-1)];
   // A row that was broken over the page goes on in it
-  if (first && last && (t.openFoot || (!first.cells[0].length && first.cells.every((c, k) => !c.length || (last.cells[k].length && !NUMBER_RE.test(c[0].text) && (/^\p{Ll}/u.test(c[0].text) || !o.sameHand(last.cells[k].at(-1), c[0], t.columns[k].room || t.columns[k].x1 - t.columns[k].x0))))))) {
+  const small = first?.cells.flat().some((c) => /^\p{Ll}/u.test(c.text)), number = (c) => c.length && NUMBER_RE.test(c[0].text);
+  // Beside a cell over several rows a row may end with the page and show no line under it: two numbers are never one cell, and what begins anew in all its cells is a row
+  const goesOn = t.openFoot && first && last && !first.cells.some((c, k) => number(c) && number(last.cells[k])) && (small || first.cells.filter((c) => c.length).length < 2);
+  if (first && last && (goesOn || (!first.cells[0].length && (!t.grid || small) && first.cells.every((c, k) => !c.length || (last.cells[k].length && !NUMBER_RE.test(c[0].text) && (/^\p{Ll}/u.test(c[0].text) || !o.sameHand(last.cells[k].at(-1), c[0], t.columns[k].room || t.columns[k].x1 - t.columns[k].x0))))))) {
     first.cells.forEach((c, k) => last.cells[k].push(...c));
     rows = rows.slice(1);
   }

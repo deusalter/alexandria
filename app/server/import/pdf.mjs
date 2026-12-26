@@ -1562,7 +1562,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         // A second top line can only be a running head if the first top line is also a running head
         if (ti > 0 && !topCands.has(topSlice[0])) break;
         const l = topSlice[ti];
-        if (l.table) break;
+        if (l.table || l.y > pg.held) break;   // what stands under a table is not over the page
         const gapBelow = ti === 0 ? topGap0 : gapAfterBlock;
         const isSeparated = gapBelow >= medLineStep * 1.42;
         const isSmaller = l.height <= medBodySize * 0.94;
@@ -3101,7 +3101,8 @@ async function putLines(pages, doc, fontStyles, tables) {
   if (read.some((r) => r.mixed.length)) return putLines(pages, doc, fontStyles, false);   // no word may be lost with a part of a table
   for (const [i, pg] of pages.entries()) {
     pg.lines = read[i].lines;
-    pg.held = (found[pg.page]?.tables || []).some((t) => t.gone);   // what stands here is told with the page before
+    pg.held = Math.min(...(found[pg.page]?.tables || []).filter((t) => t.gone).map((t) => t.y0), Infinity);   // from here on it is told with the page before
+    if (pg.held === Infinity) delete pg.held;
     delete pg.items;
   }
 }
