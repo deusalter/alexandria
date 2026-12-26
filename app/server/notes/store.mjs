@@ -17,6 +17,7 @@ import {
   isThere,
   holdsNow,
   otherAt,
+  statHere,
   untilKept,
   translateWriteError,
   wordCount,
@@ -54,12 +55,16 @@ import {
   readPrivacyDoc,
   agentAccess,
   evaluateAgentAccess,
-  updatePrivacyForMove,
+  rulesAlong,
+  rulesAtBothNames,
+  rulesBack,
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
 import { movedInApp } from './moved-outside.mjs';
+import { versionsGoAlong } from '../sync/pages.mjs';
+import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
 
 const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
@@ -490,6 +495,26 @@ async function assertNoSymlinkEscape(rootDir, relPath) {
   }
 
   return safeResolve(absRoot, relPath);
+}
+
+/** Whether a file can have this name: 255 letters, or bytes where a name is counted in them. */
+const hasRoom = (name) => (process.platform === 'win32' || process.platform === 'darwin' ? name.length : Buffer.byteLength(name)) <= 255;
+
+/**
+ * The other versions of a note that wait beside it, as `[from, to]`: they go where it goes, or nobody would find that they
+ * are of it. One whose new name is taken stays where it is.
+ */
+async function versionsBeside(root, fromPath, toPath) {
+  const [was, is] = [fromPath, toPath].map((p) => path.posix.dirname(p)), base = path.posix.basename(fromPath), out = [], taken = new Set();
+  const names = (await fsp.readdir(safeResolve(root, was), { withFileTypes: true }).catch(() => [])).filter((e) => e.isFile()).map((e) => e.name);
+  for (const [name, now] of versionsGoAlong(base, path.posix.basename(toPath), [...names.filter((n) => n !== path.posix.basename(toPath) || was !== is), base])) {
+    if (!hasRoom(now)) throw httpError(400, 'That name is too long.');
+    const from = path.posix.join(was, name), to = path.posix.join(is, now);
+    if (from === to || taken.has(now.toLowerCase()) || otherAt(safeResolve(root, from), safeResolve(root, to))) continue;
+    taken.add(now.toLowerCase());
+    out.push([from, to]);
+  }
+  return out;
 }
 
 /** `free` is asked right before the file goes there, and throws when another program has put something in its place meanwhile. */
@@ -1525,6 +1550,7 @@ function buildPostMoveLookup(preLookup, movedMap) {
 export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
   const requestedTo = validateRelPath(toRaw);
+  if (!requestedTo.split('/').every(hasRoom)) throw httpError(400, 'That name is too long.');
 
   await settleNotes(archiveDir);
   return enqueueWrite(archiveDir, async () => {
@@ -1798,39 +1824,55 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (page) pages.push({ ...page, rel, work });
       }
     }
-    const at = await beginMove(archiveDir, { from: fromPath, to: toPath, isDir, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })) });
+    const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
+    const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
+    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })) };
+    const at = await beginMove(archiveDir, plan);
 
-    const moveIt = async (src, dest, look) => {
-      if (!isCaseOnlyRename) return moveFileOrDirAtomic(src, dest, look);
-      await ensureDir(path.dirname(dest));
-      return renameLetters(src, dest, look).catch((err) => { throw err?.code === 'ENOENT' ? httpError(404, 'It is not here any more.') : err; });
-    };
-    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir);
-    try {
-      await moveIt(srcAbs, destAbs, free);
-    } catch (err) {
-      await endMove(archiveDir);
-      throw err;
-    }
-    wentTo(srcAbs, destAbs);
-
-    // Keep privacy exclusions attached to the moved note/folder. A second try finds nothing to do when they were written
-    // all the same; when they cannot be, it goes back to where they hold.
-    const rulesAlong = () => updatePrivacyForMove(archiveDir, fromPath, toPath, isDir);
-    try {
-      await rulesAlong().catch(rulesAlong);
-      await rulesMoved();
-    } catch (err) {
-      const back = () => { if (otherAt(destAbs, srcAbs)) throw httpError(409, 'Another program took its place.'); };
-      // When it cannot go back, what is written down stays, and the rules follow it later.
-      if (await moveIt(destAbs, srcAbs, back).then(() => true, () => false)) {
-        wentTo(destAbs, srcAbs);
-        await endMove(archiveDir);
+    const moveIt = async (from, to, look) => {
+      const [src, dest] = [from, to].map((rel) => safeResolve(root, rel));
+      if (from.toLowerCase() !== to.toLowerCase()) await moveFileOrDirAtomic(src, dest, () => look(src, dest));
+      else {
+        await ensureDir(path.dirname(dest));
+        await renameLetters(src, dest, () => look(src, dest)).catch(async (err) => {
+          if (err?.code === 'ENOENT') throw httpError(404, 'It is not here any more.');
+          // It has its name also when the disk was not sure to have written that.
+          if (err?.statusCode === 409 || !(await statHere(dest)) || (await statHere(src))) throw err;
+        });
       }
-      throw err;
-    }
+      wentTo(src, dest);
+    };
+    const notTaken = (src, dest) => { if (otherAt(src, dest)) throw httpError(409, `There is already a file called ${path.basename(dest)}.`); };
+    const rulesMoved = await movedInApp(archiveDir, fromPath, toPath, isDir, versions);
+    await withRules(archiveDir, async () => {
+      const gone = [];
+      let closed = null;
+      try {
+        // What is private is so under both names before anything moves. Of each a second try finds nothing to do when the
+        // rules were written all the same.
+        const atBoth = () => rulesAtBothNames(archiveDir, moves, async (rules) => { closed = rules; await beginMove(archiveDir, { ...plan, at, rules }); });
+        await atBoth().catch(atBoth);
+        for (const move of moves) {
+          await moveIt(move[0], move[1], move === moves[0] ? free : notTaken);
+          gone.push(move);
+        }
+        const along = () => rulesAlong(archiveDir, moves);
+        await along().catch(along);
+      } catch (err) {
+        // All of it goes back, the note itself last. When that cannot be, what is written down stays, and is ended later.
+        try {
+          for (const [from, to] of gone.reverse()) await moveIt(to, from, notTaken);
+          // What is at a new name still is of another program, or a part of what is private here.
+          const isLeft = err?.statusCode !== 409 && moves.some(([from, to]) => otherAt(safeResolve(root, from), safeResolve(root, to)));
+          if (closed && !isLeft) await rulesBack(archiveDir, closed);
+          await endMove(archiveDir);
+        } catch {}
+        throw err;
+      }
+    });
+    await rulesMoved();
     // Its earlier days are under the name it had. Without this line they are still in the copies, so the move stands.
-    await nameChanged(archiveDir, { from: fromPath, to: toPath, at }).catch(() => {});
+    for (const [from, to] of moves) await nameChanged(archiveDir, { from, to, at }).catch(() => {});
 
     const updatedFiles = [];
     const skippedFiles = [];
@@ -1882,6 +1924,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
+      ...versions.flat(),
       ...updatedFiles.map((f) => f.path),
     ]);
 
