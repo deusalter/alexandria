@@ -271,6 +271,7 @@ kit.registerTheme({
         }
       });
     }
+    if (ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side')) import('./water.js').then((m) => kit.state.theme === 'lucubration' && m.water(main), () => {});
     const daybook = ctx.surface === 'human-memory' && main.querySelector('.nts.days'); if (daybook && /^(h-|$)/.test(kit.state.route.arg || '')) import('./moon.js').then((m) => daybook.isConnected && kit.state.theme === 'lucubration' && m.moons(main));
   },
 });
