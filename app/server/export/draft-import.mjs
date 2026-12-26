@@ -2714,6 +2714,10 @@ function findPartLinesInMarkdown(headings, partLevel = 1, lines = null) {
     if (children.length > 0 || alone) candidates.push({ heading: h, children });
   }
   if (candidates.length === 0) return new Set();
+  // Parts and chapters of one size: a part with a motto under it, or with nothing yet, is a part like the others.
+  if (candidates.some((c) => c.children.length === 0)) {
+    return candidates.length * 2 >= allPartLevelLines.size ? allPartLevelLines : new Set(candidates.filter((c) => c.children.length).map((c) => c.heading.lineIndex));
+  }
 
   if (partLevel === 2) {
     const candidateLines = new Set(candidates.map((c) => c.heading.lineIndex));
