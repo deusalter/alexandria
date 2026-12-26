@@ -1617,6 +1617,16 @@ try {
       fs.readdir = readdir;
     }
   });
+
+  await check('two notes, or two folders, whose names differ only in their capitals are both in a backup, and come back', async () => {
+    const [from, to] = ['capitals', 'capitals-back'].map((n) => path.join(rootTmp, n)), rels = ['Case.md', 'case.md', 'CASE/One.md', 'Case/One.md'], at = (dir, rel) => path.join(dir, 'memory', 'notes', rel);
+    await fs.mkdir(to, { recursive: true });
+    for (const rel of rels) { await fs.mkdir(path.dirname(at(from, rel)), { recursive: true }); await fs.writeFile(at(from, rel), rel); }
+    if ((await fs.readFile(at(from, 'Case.md'), 'utf8')) !== 'Case.md') return; // on this disk the two are one
+    const zip = path.join(rootTmp, 'capitals.zip'), made = await createArchiveBackup(from, {}); await fs.writeFile(zip, made.buffer);
+    assert.deepEqual(made.manifest.files.map((f) => f.path).filter((p) => p.startsWith('memory/notes/')).sort(), rels.map((r) => `memory/notes/${r}`).sort());
+    await restoreArchiveBackup(to, zip); for (const rel of rels) assert.equal(await fs.readFile(at(to, rel), 'utf8'), rel);
+  });
 } finally {
   await fs.rm(rootTmp, { recursive: true, force: true });
 }
