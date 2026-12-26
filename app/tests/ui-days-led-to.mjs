@@ -60,6 +60,7 @@ try {
     must(!written(), 'it is kept before you wrote');
     await page.keyboard.type('A heron');
     await waitForCondition(() => written().includes('## Seen\n\nA heron\n\n## To do\n\n- [ ] Look at the ropes'), 'the day is kept: ' + written());
+    await page.locator('.today button.db-then').waitFor({ state: 'attached' }); // and what can be done with a day can be done with it
   });
   await runner.check('you can give a property its value there', async () => {
     await page.locator('.today .md-front').click(); await page.waitForSelector('.today .md-edit:focus');

@@ -673,7 +673,7 @@ function writeToday(P, has) {
     back: () => box.focus(),
   });
   f.has = id => { // today has its file: what can be done with a day of yours can be done with it
-    const row = box.closest('.db-day');
+    const row = all.closest('.db-day');
     if (row) inRow.set(row, kept.get(id));
     if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
   };
