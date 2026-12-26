@@ -117,6 +117,8 @@ try {
     await page.route('**/api/history/days/*/restore', r => r.abort(), { times: 1 }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
     await button('Bring this day back').press('Enter'); await said(' is back.'); await ready();
     // The one before is still to be tidied: that brings nothing back to what it was.
+    await answer('**/api/history/days/*/restore', 500, { error: 'It could not be tidied.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: { ...lastReport(), snapshotId: 'another' } });
+    await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.'); await ready();
     await answer('**/api/history/days/*/restore', 409, { error: 'An earlier restore has not finished.' }); await answer('**/api/history/restore-status', 200, { pendingRecovery: true, pendingPhase: 'committed', elsewhere: [], lastReport: lastReport() });
     await button('Bring this day back').press('Enter'); await said('An earlier day has not finished coming back.'); await ready(); must(!(await button('Put everything back').count()), 'nothing is put back by this');
     await answer('**/api/history/recover', 200, { interrupted: false, recovered: false, endedIn: 'new', lastReport: lastReport() }); // another window was first

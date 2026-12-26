@@ -20,7 +20,9 @@ const listen = () => { window.heard = []; new MutationObserver(() => { const s =
 const said = (p, pattern) => p.waitForFunction((source) => window.heard.some((s) => new RegExp(source).test(s)), pattern.source);
 
 try {
-  await check('without motion a turned page says where you are now, and names the chapter it brought', async () => {
+  // None of them keeps where it was in the book: the next one would open there, and not at the first page.
+  await t.together([
+  () => check('without motion a turned page says where you are now, and names the chapter it brought', async () => {
     const p = await t.page('#reader/t-walk-1', { init: listen });
     for (let i = 0; i < 12; i++) {
       await p.evaluate(() => { window.heard = []; });
@@ -31,16 +33,16 @@ try {
       if (/The Second Tide/.test(says)) return;
     }
     ok(false, 'the second chapter was never named');
-  });
+  }),
 
-  await check('a footnote followed from the keyboard is read out', async () => {
+  () => check('a footnote followed from the keyboard is read out', async () => {
     const p = await t.page('#reader/t-walk-1', { init: listen });
     await p.focus('.fnref');
     await p.keyboard.press('Enter');
     await said(p, /Note 1.*The stone was cut in 1868\./);
-  });
+  }),
 
-  await check('Shift J takes one more sentence into what is chosen, and M marks them all', async () => {
+  () => check('Shift J takes one more sentence into what is chosen, and M marks them all', async () => {
     const p = await t.page('#reader/t-walk-1', { init: listen });
     const chosen = () => p.evaluate(() => getSelection().toString());
     await p.keyboard.press('j');
@@ -55,7 +57,8 @@ try {
     await p.waitForSelector('mark.hl');
     const marked = await p.evaluate(() => [...document.querySelectorAll('mark.hl')].map((m) => m.textContent).join(''));
     ok(marked.includes('One stone') && marked.includes('Three gulls') && !marked.includes('Four'), marked);
-  });
+  }),
+  ]);
 
   await check('a book added on the Library is heard going in and arriving', async () => {
     const p = await t.page('#library', { init: listen, ready: '.lib-import' });

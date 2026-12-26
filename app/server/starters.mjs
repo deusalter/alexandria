@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { importEpubBuffer } from './epub.mjs';
-import { atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
+import { readJsonIfExists } from './fs-atomic.mjs';
 import { httpError } from './http.mjs';
 
 const DEV_SHELF = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'starter-library');
@@ -67,6 +67,19 @@ export async function listStarters(archiveDir) {
   })).sort((a, b) => a.year - b.year);
 }
 
+/** What a book is opened at before you have it: as much of it as a tall window shows, letter for letter, from this chapter on (a poem may be over sooner than the page). What only leads elsewhere, its notes and the printed pages, is left out. */
+export function firstPage(chapters, from) {
+  const out = []; let room = 3200;
+  for (const chapter of chapters.slice(chapters.findIndex((t) => endOf(t) === from))) {
+    if (room <= 0) break; const blocks = []; out.push({ text: endOf(chapter), title: chapter.title, label: chapter.label, blocks });
+    for (const { id, n, fn, refs, page, pageLabel, pageBreaks, ...block } of chapter.blocks) { if (room <= 0) break; blocks.push(block); room -= (block.text || '').length + 40 * ((block.text || '').split('\n').length - 1); }
+  }
+  return out;
+}
+const endOf = (t) => /(?:pre-)?\d+$/.exec(t.id)[0];
+/** Those of the ten: { name: [{ text: the end of the chapter's id, title, label, blocks }, …] }. scripts/first-pages.mjs writes them. */
+export const firstPages = async () => readJsonIfExists(path.join(shelfDir(), 'first-pages.json'), {});
+
 const under = new Map(); // archive and book → the adding that is under way, so that two requests add one book
 /** Adds one. One that is there already is answered, not added again. */
 export function addStarter(archiveDir, name) {
@@ -79,9 +92,6 @@ async function add(archiveDir, name) {
   if (!Object.hasOwn(all, file)) throw httpError(404, 'There is no such book here.');
   const have = (await added(archiveDir)).get(file);
   if (have) return { work: await readJsonIfExists(path.join(archiveDir, 'books', have, 'meta.json'), null), texts: [] };
-  const { work, texts } = await importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file);
-  const metaPath = path.join(archiveDir, 'books', work.id, 'meta.json');
-  const meta = { ...await readJsonIfExists(metaPath, {}), ...all[file], starter: file };
-  await atomicWriteJson(metaPath, meta);
-  return { work: meta, texts };
+  // The corrections are written with the book, so that one is never there without them, whenever the app is closed.
+  return importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file, { onBeforeWrite: (meta) => { Object.assign(meta, all[file], { starter: file }); } });
 }
