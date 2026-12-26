@@ -61,12 +61,12 @@ try {
   await runner.check('beside a book and what you wrote last it is one of three; it leads once they are no longer new, and all can be read', async () => {
     for (let i = 0; i < 12; i++) put(`memory/notes/Harbour/Note ${i}.md`, `The ${i + 2} boats that went out before the light came back again one after the other, ${'and nobody on the quay counted them aloud, '.repeat(i % 4)}and he wrote the number down.\n`);
     const { work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), leads = [];
-    { const p = await start('2027-03-04T20:00:00Z', '#library'); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', `t-${id.slice(2)}-1`); store.set('last.note', { path: 'Harbour/Note 1.md', at: 60 }); }, work.id); await kept((s) => s['last.note'] && s['last.reader'], 'not kept'); await p.context().close(); }
+    { const p = await start('2027-03-04T20:00:00Z', '#library'); await p.evaluate(async (id) => { const { store } = await import('/ui/js/store.js'); store.set('last.reader', `t-${id.slice(2)}-1`); store.set('last.note', { path: 'Nets.md', at: 60 }); }, work.id); await kept((s) => s['last.note'] && s['last.reader'], 'not kept'); await p.context().close(); }
     for (const [i, theme] of ['mordant', 'glossa', 'habitus', 'selvedge'].entries()) {
       const p = await start(`2027-03-0${i + 5}T08:00:00Z`, '#morning', { theme }); await stands(p); await p.evaluate(() => document.fonts.ready);
       const at = await p.evaluate(() => { const s = document.querySelector('.mn-sheet'); return { ids: [...document.querySelectorAll('.mn-it')].map((x) => x.dataset.id.slice(8)), scrolls: s.scrollHeight - s.clientHeight, lead: document.querySelector('.mn-lead').dataset.id.slice(8), foot: document.querySelector('[data-id="morning:note"] .mn-of b').textContent }; });
       if (i < 3) assert.deepEqual([...at.ids].sort(), ['note', 'reading', 'writing'], theme); // on the fourth morning what you left alone rests
-      assert.equal(at.scrolls, 0, theme); assert.notEqual(at.foot, 'Note 1', 'the note you are in comes back'); assert.deepEqual(await brokenWords(p, '.mn-sheet'), [], theme); leads.push(at.lead);
+      assert.equal(at.scrolls, 0, theme); assert.notEqual(at.foot, 'Nets', 'the note you are in comes back'); assert.deepEqual(await brokenWords(p, '.mn-sheet'), [], theme); leads.push(at.lead);
       await kept((s) => s.morning.page.day === `2027-03-0${i + 5}`, 'the day was not kept'); await p.context().close();
     }
     assert.notEqual(leads[0], 'note', 'it leads though you wrote and read'); assert.equal(leads[1], 'note'); assert.equal(new Set(state().morning.past.map((x) => x.note).filter(Boolean)).size, state().morning.past.filter((x) => x.note).length, 'a note came twice');
