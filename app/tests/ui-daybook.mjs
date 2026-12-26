@@ -372,6 +372,71 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
   });
 
+  await runner.check('what you write in a note here is kept when you leave it, wherever you go, unless you take it back', async () => {
+    const row = page.locator('.db-note').first(), field = page.locator('.live-hn-input'),
+      note = async () => (await call('GET', '/api/corpus.json')).body.annotations.find(a => a.note?.startsWith('Compare'))?.note,
+      saved = async words => { for (let i = 0; i < 100; i++) { if ((await note()) === words) return; await new Promise(r => setTimeout(r, 50)); } throw new Error(`${JSON.stringify(await note())}, not ${words}`); },
+      write = async words => { await at('/notes'); await row.hover(); await row.getByRole('button', { name: 'Edit' }).click(); await field.fill(words); };
+    // Taken back: nothing changes.
+    await write('Compare nothing.');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await row.hover(); await row.getByRole('button', { name: 'Edit' }).click(); await field.fill('Compare nothing.');
+    await page.keyboard.press('Escape');
+    must((await row.locator('.mk-you').textContent()) === 'Compare the tide tables.', 'what was taken back is shown');
+    must((await note()) === 'Compare the tide tables.', 'what was taken back was saved');
+    // You press beside it.
+    await write('Compare both tables.');
+    await page.mouse.click(1270, 790);
+    await field.waitFor({ state: 'detached' });
+    must((await row.locator('.mk-you').textContent()) === 'Compare both tables.', 'the list does not show it');
+    await saved('Compare both tables.');
+    // You press something that leads away: it gets the press, though the note grew shorter above it.
+    await write('Compare all.');
+    await row.locator('.db-from').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    await saved('Compare all.');
+    // You go back by the browser, with the caret still in it.
+    await write('Compare all of them.');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await saved('Compare all of them.');
+    // The archive does not answer: the words wait here, the bar says so, and they arrive.
+    await write('Compare them again.');
+    const refused = r => (r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }) : r.continue());
+    await page.route('**/api/annotations/*', refused);
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForFunction(() => document.getElementById('unsent')?.hidden === false, null, { timeout: 15000 });
+    must((await note()) === 'Compare all of them.', 'it was there already');
+    await page.waitForTimeout(1800); // by now it was sent again, in vain
+    must(await page.evaluate(() => Object.values(localStorage).some(v => v.includes('Compare them again.'))), 'the window did not keep it');
+    await page.unroute('**/api/annotations/*', refused);
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await saved('Compare them again.');
+    await page.waitForFunction(() => document.getElementById('unsent').hidden && !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+    await at('/notes');
+    must((await row.locator('.mk-you').textContent()) === 'Compare them again.', 'the list shows older words');
+    // You are quicker than the part of the app that keeps them: all of it happens in one moment, and the last time the window goes in it too.
+    for (const [words, how] of [['Compare them at once.', 'elsewhere'], ['Compare them today.', 'away']]) {
+      await at('/notes');
+      await row.waitFor();
+      await page.evaluate(([words, how]) => {
+        [...document.querySelectorAll('.db-note .live-note-act')].find(b => b.textContent === 'Edit').click();
+        const field = document.querySelector('.live-hn-input');
+        field.value = words;
+        if (how === 'away') dispatchEvent(new Event('pagehide'));
+        else field.blur();
+        sessionStorage.kept = Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes(words));
+        if (how === 'away') location.reload();
+      }, [words, how]).catch(e => { if (how !== 'away') throw e; });
+      await page.waitForFunction(() => sessionStorage.kept);
+      must((await page.evaluate(() => sessionStorage.kept)) === 'true', `nothing keeps ${words}`);
+      await saved(words);
+      await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+      await page.evaluate(() => sessionStorage.removeItem('kept'));
+    }
+    await at('/notes');
+    must((await row.locator('.mk-you').textContent()) === 'Compare them today.', 'the list shows older words');
+  });
+
   await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
     const text = await page.evaluate(() => ALEXANDRIA.works[0].anchorTexts[0]),
       words = await page.evaluate(async id => (await ALEXANDRIA.loadText(id)).blocks.findLast(b => b.kind !== 'head' && b.text.length > 40), text),

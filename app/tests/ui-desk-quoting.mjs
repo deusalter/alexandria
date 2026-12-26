@@ -95,6 +95,10 @@ const checks = [
     await p.evaluate((m) => { const s = document.querySelector('.desk-beside .page-run'), box = s.getBoundingClientRect(); s.scrollTop += document.querySelector(m).getClientRects()[0].top - box.bottom + 60; }, mark); await p.waitForTimeout(100); await p.evaluate((m) => document.querySelector(m).click(), mark);
     await p.waitForFunction((n) => { const r = document.querySelector(n).getBoundingClientRect(), b = document.querySelector('.desk-beside .page-run').getBoundingClientRect(); return r.top >= b.top && r.bottom <= b.bottom; }, note); equal((await p.textContent(note + ' .nt')).trim(), 'Ask him about the plane tree.', 'your note');
   }),
+  () => check('a bookmark in the book beside the manuscript is the book’s, and is kept', async () => {
+    const { a, p } = await open('Next.'); await beside(p); await p.locator('.desk-beside .book .blk').first().click(); await p.keyboard.press('b'); await p.waitForSelector('.desk-beside .ribbon:not([hidden])');
+    await within(async () => JSON.stringify(await a.api('GET', '/api/state')).includes('"bookmarks.w-phaedrus":[{'), 'in the archive');
+  }),
   () => check('a passage goes from the book into the line with its place, and the book is a source', async () => {
     const { a, p, file } = await open('The king answers.\n\nNext.'); await put(p, 'king answers'); await beside(p); await choose(p, FIRST, 'a preservative', 'old age'); await p.keyboard.press('q');
     await within(() => file().includes('old age'), 'in the file'); ok(new RegExp(`^The king answers “a preservative against the forgetfulness of old age” \\[@[\\w-]+, “Introduction”\\]<!-- ax-quote [^\\n]*block="${FIRST}"[^\\n]*-->\\.\\n\\nNext\\.$`).test(file()), 'the text and nothing else: ' + file()); equal((await a.api('GET', '/api/scholar/sources')).sources?.[0]?.title ?? 'none', 'Phaedrus', 'a source'); await p.waitForSelector('.ed-from'); equal(await p.locator('.ed-from.changed').count(), 0, 'the book’s own words'); equal(await p.locator('.writing-page .margin.right .note').count(), 0, 'not a note to self');
