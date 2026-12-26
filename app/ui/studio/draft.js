@@ -153,6 +153,11 @@ async function load(id, o, KEY, free, both) {
       if (!s && !was) fresh.push(key); else if (!s || (here !== was?.body && here !== body)) both.push(key); else if (here !== body) apply(rewrite(st, s.i, body));
       if (!both.includes(key)) took(key, v.text, v.rev);
     }
+    // What an agent did because you asked, while you were writing here: both are put together, where they do not cross.
+    for (const key of o.meet && !fresh.length ? [...both] : []) for (let i = 0; i < 5; i++) {
+      const at = () => sectionOf(st, 'chapter', Number(key)), here = at() && had.get(key) && bodyOf(st, at()); if (typeof here !== 'string') break; const text = await o.meet(Number(key), had.get(key).body, plain(changed[key].text), here); if (text === null) break;
+      if (!at() || bodyOf(st, at()) !== here) continue; apply(rewrite(st, at().i, text)); took(key, changed[key].text, changed[key].rev); both.splice(both.indexOf(key), 1); break;
+    }
     // Only when their text is kept is it known here, and may yours take its place.
     if (both.length) { await keepOther(both, (key) => changed[key].rev); for (const key of both) took(key, changed[key].text, changed[key].rev); }
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
