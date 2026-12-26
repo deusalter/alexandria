@@ -56,6 +56,9 @@ function note(w, W, H, pitch) {
   return g;
 }
 
+// The days beside the page are staves with a note for each.
+drawn.push((main) => { if (main.querySelector('.nts.days > .nt-side')) import('./staves.js').then((m) => kit.state.theme === 'tacet' && m.score(main), () => {}); });
+
 // A folder of notes: those that lead to one another are tied. The rows come later than the page, and may come again.
 drawn.push((main) => { if (kit.state.route?.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '')) { const leaf = main.querySelector('.nt-leaf'); import('./ties.js').then((m) => leaf?.isConnected && m.ties(leaf)); } });
 
