@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, restorePageVersion } from '../server/history/engine.mjs';
+import { trashPath } from '../server/notes/store.mjs';
 import { restoreArchiveToDaySafe, recoverInterruptedHistoryRestore } from '../server/history/restore.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
 import { readPrivacyDoc, evaluateAgentAccess } from '../server/notes/privacy.mjs';
@@ -113,6 +114,40 @@ await test('restoring an edited pre-existing NFD file updates it in place withou
     assert.equal(await fsp.readFile(nfdAbs, 'utf8'), '# Etude v1\n\nOriginal.\n');
   } finally {
     await cleanupArchive(archive);
+  }
+});
+
+await test('a note that comes back has the rule it had, however its accents are written; the others keep theirs', async () => {
+  const archive = await makeArchive();
+  try {
+    const names = ['Cafe\u0301.md', 'Re\u0301sume\u0301/Inside.md', 'O\u0308ffentlich.md'];
+    for (const n of names) await writeRel(archive, `memory/notes/${n}`, `Only in ${n.length}.\n`);
+    await writeRel(archive, 'privacy/exclusions.json', JSON.stringify({ items: [{ ref: `note:${names[0]}` }, { ref: 'note-folder:Re\u0301sume\u0301' }], allow: [] }));
+    const snap = await captureArchiveSnapshot(archive, { name: 'before', checkpoint: true });
+    for (const n of names) await fsp.rm(path.join(archive, 'memory', 'notes', ...n.split('/')));
+    await fsp.rm(path.join(archive, 'memory', 'notes', 'Re\u0301sume\u0301'), { recursive: true });
+    await restoreArchiveToDaySafe(archive, snap.id, {});
+    const doc = await readPrivacyDoc(archive), here = (dir) => fs.readdirSync(path.join(archive, 'memory', 'notes', dir), { withFileTypes: true }).flatMap((x) => (x.isDirectory() ? here(path.posix.join(dir, x.name)) : [path.posix.join(dir, x.name)]));
+    assert.deepEqual(here('').map((n) => [n.normalize('NFC'), evaluateAgentAccess(doc, n).allowed]).sort(), [['Caf\u00e9.md', false], ['R\u00e9sum\u00e9/Inside.md', false], ['\u00d6ffentlich.md', true]]);
+  } finally {
+    await cleanupArchive(archive);
+  }
+});
+
+await test('so has one that is brought back by itself, whoever took it away', async () => {
+  for (const byApp of [true, false]) {
+    const archive = await makeArchive();
+    try {
+      const name = 'Cafe\u0301.md', abs = await writeRel(archive, `memory/notes/${name}`, 'Only here.\n');
+      await writeRel(archive, 'privacy/exclusions.json', JSON.stringify({ items: [{ ref: `note:${name}` }], allow: [] }));
+      const snap = await captureArchiveSnapshot(archive, { name: 'before', checkpoint: true });
+      if (byApp) await trashPath(archive, name); else await fsp.rm(abs);
+      await restorePageVersion(archive, { relPath: `memory/notes/${name}`.normalize('NFC'), versionId: `snap:${snap.id}` });
+      const [back] = fs.readdirSync(path.join(archive, 'memory', 'notes'));
+      assert.equal(evaluateAgentAccess(await readPrivacyDoc(archive), back).allowed, false, `${byApp ? 'the app' : 'another program'}: ${back}`);
+    } finally {
+      await cleanupArchive(archive);
+    }
   }
 });
 

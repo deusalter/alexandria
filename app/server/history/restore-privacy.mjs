@@ -10,6 +10,9 @@ const inNotes = (rel) => rel.slice(NOTES.length);
 const refOf = (rel) => noteRef(inNotes(rel));
 const isPrivate = (doc, rel) => !evaluateAgentAccess(doc, inNotes(rel)).allowed;
 
+/** The rules with every name in one spelling: a note comes back under the composed one, and its rule may have the other. */
+export const inOneSpelling = (doc) => { const all = (list) => (list || []).map((x) => ({ ...x, ref: x.ref.normalize('NFC') })); return { ...doc, items: all(doc.items), allow: all(doc.allow) }; };
+
 const LONG = 12; // characters: a line this long does not stand in two notes by chance
 const isHeading = (line) => /^#{1,6}\s/.test(line);
 
@@ -96,9 +99,10 @@ export async function notesToKeepPrivate(base, record, comingBack) {
 
   let answer = null;
   const anyMadePrivate = () => (answer ??= madePrivateSince());
+  const [nowSpelt, thenSpelt] = [now, then].map(inOneSpelling);
   for (const x of open) {
     const dp = diskOf(x);
-    if (!keep.has(dp) && !x.existedBefore && (isPrivate(then, dp) || isPrivate(then, x.path) || (await anyMadePrivate()))) {
+    if (!keep.has(dp) && !x.existedBefore && (isPrivate(nowSpelt, x.path.normalize('NFC')) || isPrivate(thenSpelt, x.path.normalize('NFC')) || isPrivate(then, dp) || isPrivate(then, x.path) || (await anyMadePrivate()))) {
       keep.add(dp);
     }
   }

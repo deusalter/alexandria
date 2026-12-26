@@ -2497,7 +2497,7 @@ async function closeEntryBeside(archiveDir, relPath, buf) {
 /** Before a note that is gone comes back by a day: it is as private as when it was thrown away, by itself or with its folder, and as its name is now. */
 async function closeAsThen(archiveDir, page, from, to) {
   if (!isNote(from)) return;
-  const [{ closeAsBefore, evaluateAgentAccess, folderRef, noteRef }, { listTrash }] = await Promise.all([import('../notes/privacy.mjs'), import('../notes/store.mjs')]);
+  const [{ closeAsBefore, evaluateAgentAccess, folderRef, noteRef, readPrivacyDoc }, { listTrash }, { inOneSpelling }] = await Promise.all([import('../notes/privacy.mjs'), import('../notes/store.mjs'), import('./restore-privacy.mjs')]);
   const [was, goes] = [from, to].map((p) => p.slice('memory/notes/'.length)), until = page.names?.[0]?.until;
   const its = (await listTrash(archiveDir)).items.filter((t) => t.originalPath && `${pageKey(was)}/`.startsWith(`${pageKey(t.originalPath)}/`)); // the newest first
   // When nothing says which of them it is, it is private if one of them was.
@@ -2506,7 +2506,9 @@ async function closeAsThen(archiveDir, page, from, to) {
     items: [...(t.rules.items || []), ...(t.rules.closed ? [t.isDir ? folderRef(t.originalPath) : noteRef(t.originalPath)] : [])],
   });
   const refs = (list) => (list || []).map((ref) => ({ ref })), own = noteRef(was).toLowerCase();
-  const closed = rules.some((r) => r && !evaluateAgentAccess({ items: refs(r.items), allow: refs(r.allow) }, was).allowed);
+  // Its name here may be spelt otherwise than in its rule.
+  const shut = (doc) => !evaluateAgentAccess(inOneSpelling(doc), was.normalize('NFC')).allowed, doc = await readPrivacyDoc(archiveDir);
+  const closed = rules.some((r) => r && shut({ items: refs(r.items), allow: refs(r.allow) })) || (evaluateAgentAccess(doc, was).allowed && shut(doc));
   const allow = closed ? [] : rules.flatMap((r) => r?.allow || []).filter((ref) => ref.toLowerCase() === own);
   await closeAsBefore(archiveDir, was, goes, false, closed ? { closed, items: [], allow } : null);
 }
