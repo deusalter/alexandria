@@ -108,7 +108,7 @@ export function findTables(items, o) {
 }
 
 /** A line of the page with its runs: what stands together in it without a room as wide as that between columns. */
-function ruler(band, size) {
+export function ruler(band, size) {
   const runs = [];
   for (const it of band.segments.flatMap((s) => s.items).filter((it) => it.str.trim()).sort((a, b) => a.x - b.x)) {
     const last = runs.at(-1);
