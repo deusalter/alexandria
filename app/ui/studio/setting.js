@@ -3,7 +3,7 @@
 import { Facet, RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
 import { directionOf, EAST, languageOf } from '../js/script.js';
-import { again, places, indexAt, propsEnd, section } from './text.js';
+import { again, places, indexAt, onset, propsEnd, section } from './text.js';
 import { captioned, pictureIn } from './picture.js';
 
 // ---- what each line is ----
@@ -19,9 +19,8 @@ const UNDER = /^(?: {2,4}|\t)\S/;                  // a line that goes on with t
 //   again (the name of the chapter once more, as a heading)
 export function lines(state, from, to, own = state.selection.main.empty ? state.selection.main.head : -1) {
   const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
-  let line = doc.lineAt(from), full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
-  while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
-  const twice = (l) => again(state, section(state, indexAt(state, l.from)))?.from ?? -1; let named = twice(line);
+  const twice = (l) => again(state, section(state, indexAt(state, l.from)))?.from ?? -1; let line = doc.lineAt(from), named = twice(line), under = -1, full = false, most = 60;   // back to where a paragraph begins, for what a line is hangs on those above it
+  while (line.number > 1 && !isOpening(line)) { const above = doc.line(line.number - 1); if (full && line.from !== named && (--most < 0 || !(above.text.trim() || /^\s/.test(line.text)))) break; line = above; full = !!line.text.trim() && !DEF.test(line.text); }
   let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
   const propsAt = (pos) => propsEnd(state, section(state, indexAt(state, pos))); let props = propsAt(line.from);
   const more = (n) => { for (let l; n <= doc.lines && !isOpening(l = doc.line(n)); n++) if (l.text.trim() && !DEF.test(l.text)) return true; return false; };   // words after this, in the same chapter
@@ -29,7 +28,10 @@ export function lines(state, from, to, own = state.selection.main.empty ? state.
     const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
     if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; named = twice(line); props = propsAt(line.from); }
     else if (line.from <= props) { kind = 'props'; run = 0; }
-    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; run = 0; }
+    else if (line.from === named && !(own >= line.from && own <= line.to)) { kind = 'again'; hidden = true; run = 0; under = onset(state, section(state, indexAt(state, line.from))); }
+    else if (line.from < under && !t.trim()) { kind = 'gap'; hidden = true; }   // the empty lines after it, however many: nothing is written there
+    else if (line.from === under && !t.trim()) { kind = 'blank'; run = 0; }   // but here, when the chapter has no words
+    else if (!t.trim() && prev?.e && line.from < named && !state.doc.sliceString(line.to, named).trim() && !(own >= named && own <= doc.lineAt(named).to) && !(own >= line.from && own <= line.to)) { kind = 'gap'; hidden = true; }   // nor above it, when nothing else is there; but where you have just taken something away you may put something else
     else if (!t.trim()) {
       const near = prev?.line.number === line.number - 1, begins = run === 0 && (prev?.kind === 'opening' || prev?.kind === 'part') && (near || (!DEF.test(doc.line(line.number - 1).text) && !more(line.number + 1))); run++;
       hidden = run % 2 === 1 && !begins; kind = hidden ? 'gap' : 'blank'; if (begins) run = 0;
@@ -105,8 +107,11 @@ export function shown(text, off = unseen(text), from = 0, to = text.length) {
 }
 export const shownName = (title) => shown(title, unseen(title, true)).trim();
 // The words of a text without any of its signs: of a picture its caption, of a table its cells, of a link what it is called by.
-export const spoken = (text) => captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, '')).split('\n').map((l) => {
-  if (/^\s*\|?\s*:?-{3,}[\s|:-]*$/.test(l)) return ''; const row = /^\s*\|/.test(l), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
+// The words of a footnote stand in the margin, and name nothing.
+const RULED = /^\s*\|?\s*:?-{3,}[\s|:-]*$/;
+export const unnoted = (t) => t.replace(/^\[\^[^\]\s]+\]:.*(?:\n(?:[ \t]*\n)*(?: {4}|\t).*)*/gm, '');
+export const spoken = (text) => unnoted(captioned(text.replace(/<!--[\s\S]*?(?:-->|$)/g, ''))).split('\n').map((l, i, all) => {
+  if (RULED.test(l)) return ''; const row = /^\s*\|/.test(l) || (l.includes('|') && all.some((x, k) => x.includes('|') && RULED.test(x) && (k === i + 1 || (k < i && all.slice(k, i).every((y) => y.includes('|')))))), t = l.replace(/^\s*(?:(?:#{1,3}|[-*+])\s+|>\s?)+/, ''), cited = pieces(t, 0).filter((p) => p.kind === 'cite').map((p) => [p.from, p.to]);
   const out = shown(t, [...unseen(t, true), ...cited].sort((x, y) => x[0] - y[0])).replace(/!?\[([^\]]*)\]\([^()\s]*\)/g, '$1'); return row ? out.replace(/\|/g, ' ') : out;
 }).join(' ').replace(/\s+/g, ' ').trim();
 
@@ -145,7 +150,7 @@ export function holds(text, begin, signs) {
 export const signs = Facet.define();
 class Whole extends RangeValue {} const WHOLE = new Whole();
 
-// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state),
+// o: { label(index, state) what stands over a chapter's name, unnamed(index, state) what stands there while it has none, titled(index, state, here) the title of the whole when that stands there; here: the caret is in it, cite(text, state), refs(id, from, state),
 // picture(name, view) the picture itself, still: it is only read, so no sign ever shows }
 export function setting(o = {}) {
   const draw = (view) => {
@@ -160,7 +165,7 @@ export function setting(o = {}) {
       const own = (k) => k === 'q' || k === 'li'; if (own(kind) ? x.prev !== kind && ['p', 'line', 'h', 'q', 'li'].includes(x.prev) : kind === 'p' && own(x.prev)) cls.push('apart');   // a list and a quotation stand clear of what is round them
       if (kind === 'opening' || kind === 'part') {
         const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
-        if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
+        if (name === line.to) { const here = touch(line.from, line.to), t = o.titled?.(i, st, here); cls.push('unnamed'); if (t && !here) cls.push('titled'); attributes['data-name'] = t || o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
       const pic = o.picture && x.p; if (pic && touch(line.from, line.to)) cls.push('ed-at', ...(pic.caption ? [] : ['uncaptioned']));

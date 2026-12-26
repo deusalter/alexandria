@@ -170,6 +170,7 @@ function inHand(el) {
 // While you write it too: it begins in the hand, and goes over to italic with the letter that makes it long.
 document.addEventListener('input', e => { if (e.target.matches?.('.note .nt') && kit.state.theme === 'legenda') inHand(e.target); }, true);
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'legenda',
   name: 'Legenda',
@@ -193,6 +194,7 @@ kit.registerTheme({
 
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     // Corpus Libri: books in pen, hatched in the pencil of their kind as far up as you have read. One that faces you shows its beast.
     shelf(el, ctx) {
@@ -201,7 +203,7 @@ kit.registerTheme({
         spine: { font: '500 "Junicode"' }, cover: { font: 'italic 400 "Bodoni Moda"' }, air: 60,
         dress(book, w, b, { u }) {
           const g = genusOf(w); book.style.setProperty('--genus', g.col);
-          if (w.offered) return;
+          if (kit.unknown(w)) return;
           book.prepend(h('i', { class: 'lg-hatch', style: { height: Math.round(far(w) * 100) + '%' } }));
           if (b.face && !kit.hasPicture(w) && b.h > 260 * u) book.append(h('div', { class: 'lg-beast' }, specimenSVG(w, g)));
           const n = Math.min(5, Math.ceil((w.annotationCount || 0) / 40));
