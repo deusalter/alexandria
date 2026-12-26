@@ -61,7 +61,7 @@ try {
     add.forEach((d) => fs.rmSync(file(d)));
   });
   await runner.check('in a small window the moons stand after the dates, and the large one has no room; on other pages there are none', async () => {
-    const p = await open('night', 700); await p.waitForSelector('.luc-moon'); assert.equal(await p.locator('.luc-tonight').isVisible(), false);
+    const p = await open('night', 700); await p.waitForFunction(() => { const d = [...document.querySelectorAll('.db-date')]; return d.length && d.every((x) => x.querySelector('.luc-moon')); }); /* each day has its own */ assert.equal(await p.locator('.luc-tonight').isVisible(), false);
     assert.equal(await p.evaluate(() => [...document.querySelectorAll('.db-date')].every((d) => { const m = d.querySelector('.luc-moon').getBoundingClientRect(); return m.width > 10 && [...d.querySelectorAll('b, span')].every((w) => w.getBoundingClientRect().right <= m.left); })), true);
     for (const at of ['marks', 'trash']) { await p.evaluate((at) => { location.hash = '#human-memory/' + at; }, at); await p.getByText(/No marks yet|trash is empty/i).waitFor(); assert.equal(await p.locator('.luc-moon, .luc-tonight').count(), 0, at); } await p.context().close();
   });
