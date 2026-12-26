@@ -74,6 +74,7 @@ export function openMenu(button, items, { within = document.body, label = button
   el.style.left = Math.max(gap, Math.min(from, innerWidth - el.offsetWidth - gap)) + 'px';
   el.style.top = (down ? b.bottom + gap : b.top - gap - el.offsetHeight) + 'px';
   (rows.find(r => r.classList.contains('on')) || rows[0]).focus();
+  return el;
 }
 
 addEventListener('pointerdown', e => { if (open && !open.el.contains(e.target) && !open.button.contains(e.target)) closeMenu(false); }, true);

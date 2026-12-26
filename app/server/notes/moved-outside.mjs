@@ -13,11 +13,15 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
-import { sameName } from './same-name.mjs';
+import { byName, looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
-const SHORT = 64; // bytes; many notes that are this short hold the same, like "# Untitled"
+const WORDS = 3; // with fewer of its own a text says nothing it could be known by, like "# Untitled": many notes hold the same
+const LETTERS = 32; // but one word as long as this is no common one, like an address or a key,
+const DIGITS = 4; // nor is a number as long as this, unless it is a year
+const LITTLE = 4096; // bytes; what is longer always says something
+const AWAY = 2_000; // as many private notes are waited for whose place another has taken
 const MANY = 20_000; // as many texts that private notes had are remembered; those they hold now stay in any case
 const LONG = 4 * 1024 * 1024; // bytes; of a longer file, a film for example, only the beginning is read
 const SETTLE_MS = 80; // what another program does at once is told in several pieces
@@ -46,7 +50,30 @@ const stampOf = (st) => [st.size, st.mtimeNs, st.ino, st.birthtimeNs, st.ctimeNs
  */
 const fileOf = (stamp) => { const [, , ino, born] = String(stamp || '').split(' '); return Number(ino) && (WINDOWS || Number(born)) ? (WINDOWS ? ino : `${ino} ${born}`) : ''; };
 const sizeOf = (stamp) => Number(stamp.split(' ')[0]);
+/** How long it is, and when it was written in: another name changes neither. */
+const lookOf = (stamp) => String(stamp).split(' ', 2).join(' ');
 const wordsOf = (print) => print.hash.slice(0, 32);
+/** Whether a note can be known by its words, or only by its file. An older version wrote down no more than how long it was. */
+const speaks = (print) => print.says ?? print.size >= 64;
+/** Of a private note that is away: its words, and its file. */
+const awayOf = (key) => { const at = key.indexOf(' '); return [key.slice(0, at), key.slice(at + 1)]; };
+const UNSPACED = /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
+/** Whether a text has a few words of its own, beside the signs of Markdown, the names of properties, and one for a date. */
+function saysMuch(buf) {
+  if (buf.length > LITTLE) return true;
+  const text = buf.toString('utf8')
+    .replace(/^\uFEFF?---[ \t]*\r?\n([^]*?\n)??---[ \t]*(?=\r?\n|$)/, (all, its = '') => its.replace(/^[ \t]*[^\s:#-][^:\n]*:(?=\s)/gm, ' '))
+    .replace(/^[ \t>]*(?:[-*+]|\d{1,3}[.)])(?:[ \t]+(?:\[.\](?=\s|$))?|$)/gm, ' ').replace(/<br\s*\/?>|&nbsp;/gi, ' ')
+    .replace(/(?<![\d-])(?:\d{4}-\d\d?-\d\d?|\d\d?([./:-])\d\d?(?:\1\d{2,4})?)(?![\d-])/g, '0');
+  let words = 0, letters = 0;
+  for (const [piece] of text.matchAll(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-'’]\p{L}[\p{L}\p{M}\p{N}]*)*/gu)) {
+    letters += piece.length;
+    words += UNSPACED.test(piece) ? [...new Intl.Segmenter('en', { granularity: 'word' }).segment(piece)].filter((x) => x.isWordLike).length : 1;
+    if (words >= WORDS || letters >= LETTERS || (piece.match(/\p{Nd}/gu)?.length >= DIGITS && !/^(?:19|20)\d\d$/.test(piece))) return true;
+  }
+  return false;
+}
+
 /** What is written down of an open note, 'stamp hash' or only its stamp, as a print. */
 const restOf = (said) => { const its = said.split(' '), stamp = its.slice(0, 5).join(' '); return { size: Number(its[0]), stamp, ...(its[5] ? { hash: its[5] } : {}) }; };
 
@@ -90,12 +117,14 @@ function stampsOf(archiveDir, names) {
 
 /**
  * As of the last time, or null: `{ files, open, seen, folders, was, foldersWas, rules }`. `files` are the private notes and
- * `open` those of them that you opened since, each `{ path: { size, time, stamp, hash } }`, and with `common` when an open
+ * `open` those of them that you opened since, each `{ path: { size, time, stamp, hash, says } }`, and with `common` when an open
  * note had these words first, like a template. `rest` are the other notes, `{ path: 'stamp hash' }`, the hash only where a
  * private one is as long; null when nobody wrote it down yet. `words` is what private notes hold or ever held, `Map(hash ->
  * size)`, the latest last. `seen` and `folders` are the paths of all. `was` and `foldersWas` are the paths that private
  * notes and folders had, `{ path: [[the next one, or '' when it was deleted, when]] }`: read as a `Map` by the path in
- * small letters, `{ rel, to }`. `rules` says which rules it was learnt with.
+ * small letters, `{ rel, to }`. `rules` says which rules it was learnt with. `dirs` are the folders with a rule, `{ file: path }`.
+ * `away` are the private notes that are nowhere while another has their name, or their folder another one, `Map('hash file' -> size)`:
+ * each is known again by its file, and by its words, which are among `words`, when it `says` something.
  */
 async function readPrints(archiveDir) {
   const raw = await readCache(archiveDir);
@@ -104,7 +133,9 @@ async function readPrints(archiveDir) {
   const paths = (list) => list.filter((x) => typeof x === 'string'), prints = (its) => Object.fromEntries(Object.entries(its).filter(([, x]) => is(x)));
   const words = new Map(Object.entries(is(raw.words) ? raw.words : {}).filter(([, size]) => Number.isFinite(size)));
   const rest = is(raw.rest) ? Object.fromEntries(Object.entries(raw.rest).filter(([, x]) => typeof x === 'string')) : null;
-  return { ...raw, words, rest, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
+  const dirs = is(raw.dirs) ? Object.fromEntries(Object.entries(raw.dirs).filter(([, x]) => typeof x === 'string')) : {};
+  const away = new Map(Object.entries(is(raw.away) ? raw.away : {}).filter(([, size]) => Number.isFinite(size)));
+  return { ...raw, words, rest, dirs, away, files: prints(raw.files), open: prints(raw.open), seen: paths(raw.seen), folders: paths(raw.folders), was: waysOf(raw.was), foldersWas: waysOf(raw.foldersWas) };
 }
 
 /** What is written there, or null when nothing is, or no JSON. Another program may hold the file for a moment: then it is not known, which is not the same as nothing. */
@@ -122,9 +153,9 @@ async function readCache(archiveDir) {
 
 const isStep = (x) => Array.isArray(x) && typeof x[0] === 'string' && Number.isFinite(x[1]);
 const waysOf = (raw) => new Map(Object.entries(raw || {}).map(([rel, to]) => [low(rel), { rel, to: Array.isArray(to) ? to.filter(isStep) : [] }]).filter(([, { to }]) => to.length));
-const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules }) => {
+const asJson = ({ files, open, rest, words, seen, folders, was, foldersWas, rules, dirs, away }) => {
   const plain = (ways) => Object.fromEntries([...ways.values()].map(({ rel, to }) => [rel, to]));
-  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules };
+  return { files, open, rest, words: Object.fromEntries(words), seen, folders, was: plain(was), foldersWas: plain(foldersWas), rules, dirs, away: Object.fromEntries(away) };
 };
 /** What the rules say about notes, in one word. Those about books, drafts or days change nothing here. */
 const saidBy = (rules) => hash(JSON.stringify([rules.items, rules.allow].map((list) => list.map((x) => x.ref).filter((ref) => ref.startsWith(NOTE) || ref.startsWith(FOLDER) || SCOPES.includes(ref)))));
@@ -198,13 +229,13 @@ async function printOf(archiveDir, rel, known = null) {
     const file = safeResolve(archiveDir, 'memory', 'notes', rel);
     const st = await fs.stat(file, EXACT);
     const stamp = stampOf(st);
-    if (known?.hash && known.stamp === stamp) return known;
+    if (known?.hash && known.says !== undefined && known.stamp === stamp) return known;
     const its = { size: Number(st.size), time: Number(st.mtimeMs), stamp };
-    if (st.size <= LONG) return { ...its, hash: hash(await fs.readFile(file)) };
+    if (st.size <= LONG) { const buf = await fs.readFile(file); return { ...its, hash: hash(buf), says: saysMuch(buf) }; }
     const handle = await fs.open(file);
     try {
       const { buffer, bytesRead } = await handle.read(Buffer.alloc(65536), 0, 65536, 0);
-      return { ...its, hash: hash(buffer.subarray(0, bytesRead)) };
+      return { ...its, hash: hash(buffer.subarray(0, bytesRead)), says: true };
     } finally {
       await handle.close();
     }
@@ -233,6 +264,17 @@ function likeIn(list, printOfOne) {
   return (print) => [...new Set([...(byHash.get(print.hash) || []), ...(byFile.get(fileOf(print.stamp)) || [])])];
 }
 
+/** The rule for a folder stands where that very folder is now, too: when it changed places with another one, both are private. */
+function foldersAlong(rules, dirs, dirsAt) {
+  let next = rules;
+  for (const [file, was] of Object.entries(dirs)) {
+    const to = dirsAt.get(file), its = next.items.find((x) => low(x.ref) === low(FOLDER + was));
+    if (!to || !its || low(to) === low(was) || !agentAccess(next)(to, { isFolder: true }).allowed) continue;
+    next = { ...next, items: [...next.items, { ...its, ref: FOLDER + to, label: to }], allow: next.allow.filter((x) => low(x.ref) !== low(FOLDER + to)) };
+  }
+  return next;
+}
+
 /** The folder that `folder` became when its note `from` is now at `to`, or null when that note went alone. */
 function folderNow(folder, from, to) {
   const rest = after(from, folder), parts = to.split('/'), head = parts.slice(0, -rest.length);
@@ -247,7 +289,8 @@ function folderNow(folder, from, to) {
  * - When a private one is gone and nothing has its words, one that came at the same moment, in its folder or with its
  *   name, may be it with other words.
  * One page too many stays private, rather than one too few. But what you opened stays open, also under another name.
- * `come` are the notes that are new or not as they were: `{ rel, print, isNew }`.
+ * `come` are the notes that are new or not as they were: `{ rel, print, isNew, isPrivate, was }`: whether it is a private one by
+ * its file, and what an open one was called that only got another name.
  */
 function followed(rules, come, { names, folders }, prints) {
   let next = rules;
@@ -256,16 +299,22 @@ function followed(rules, come, { names, folders }, prints) {
   const dirsBefore = new Set(prints.folders.map(low));
   const seen = new Set(prints.seen.map(low));
   const gone = (rel) => !here.has(low(rel));
+  // Another one that this rule closes too, because only the spaces around its name differ (`looseRef`), is still here.
+  const near = new Map(); // what is here, by such a name
+  const stays = (kind, rel, all) => {
+    if (!near.has(kind)) near.set(kind, all.reduce((some, x) => some.set(looseRef(kind + x), [...(some.get(looseRef(kind + x)) || []), x]), new Map()));
+    return (near.get(kind).get(looseRef(kind + rel)) || []).some((x) => low(x) !== low(rel) && !byName(next.items).same.has(low(kind + x)));
+  };
   const before = agentAccess(rules);
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
   for (const [was, print] of Object.entries(prints.open)) {
-    const doubt = shut.some((rel) => gone(rel) && same(prints.files[rel], print));
-    const now = gone(was) && !doubt && come.find((c) => c.isNew && !opened.has(c.rel) && same(c.print, print));
+    const doubt = shut.some((rel) => gone(rel) && same(prints.files[rel], print) && (speaks(print) || seen.has(low(rel))));
+    const now = gone(was) && (come.find((c) => c.was === was) || (!doubt && come.find((c) => c.isNew && !c.was && !opened.has(c.rel) && same(c.print, print))));
     if (now) opened.add(now.rel);
   }
   const found = new Set();
-  const newLike = likeIn(come.filter((c) => c.isNew), (c) => c.print);
+  const newLike = likeIn(come.filter((c) => c.isNew && !c.was), (c) => c.print);
 
   // Folders first: what is not known by its words, because it was changed too, is private with the others.
   const goneFolders = foldersIn(rules).filter((folder) => !dirs.has(low(folder)))
@@ -281,7 +330,7 @@ function followed(rules, come, { names, folders }, prints) {
         if (moves.has(`${folder}\n${to}`)) continue;
         moves.set(`${folder}\n${to}`, [folder, to]);
         // One that went along with the folder around it has its new name already.
-        const moved = movedRules(next, folder, to, true);
+        const moved = movedRules(next, folder, to, true, stays(FOLDER, folder, folders));
         if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
       }
     }
@@ -294,16 +343,16 @@ function followed(rules, come, { names, folders }, prints) {
     if (!access.allowed) return;
     next = { ...next, allow: next.allow.filter((x) => low(x.ref) !== low(NOTE + rel)) }; // that was for what it held before
     const its = from && next.items.find((x) => low(x.ref) === low(NOTE + from));
-    const items = [...next.items.filter((x) => x !== its), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
+    const items = [...next.items.filter((x) => x !== its || stays(NOTE, from, names)), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
     next = { ...next, items: its ? [...items, ...copiesLeft({ ...next, items }, from, names)] : items };
   };
   const shutLike = likeIn(shut, (rel) => prints.files[rel]);
   const unknown = [];
-  for (const { rel, print, isNew } of come) {
-    if (opened.has(rel)) continue;
-    const isKnown = print.size >= SHORT && prints.words.has(wordsOf(print));
-    // Many short notes hold the same: one of them counts when a private one went as this one came, or when it is that very file.
-    const like = shutLike(print).filter((from) => isKnown || (isNew && gone(from)) || (fileOf(print.stamp) && fileOf(print.stamp) === fileOf(prints.files[from].stamp)));
+  for (const { rel, print, isNew, isPrivate, was } of come) {
+    if (opened.has(rel) || was) continue;
+    const isKnown = isPrivate || (speaks(print) && prints.words.has(wordsOf(print)));
+    // Many notes that say nothing hold the same, also open ones: then one counts when a private one went as this one came, or when it is that very file.
+    const like = shutLike(print).filter((from) => isKnown || (isNew && gone(from) && (speaks(print) || seen.has(low(from)))) || (fileOf(print.stamp) && fileOf(print.stamp) === fileOf(prints.files[from].stamp)));
     if (!like.length && !isKnown) {
       if (isNew) unknown.push(rel);
       continue;
@@ -444,17 +493,36 @@ export function followNoteRules(archiveDir, index) {
  * another program put there. A new note with the words that a private one holds now is a copy of it, and private.
  */
 export async function wroteHere(archiveDir, rel, content, { isNew = false } = {}) {
-  const buf = Buffer.from(content, 'utf8');
-  if (buf.length < SHORT || buf.length > LONG) return;
-  const print = { size: buf.length, hash: hash(buf) };
+  await areYours(archiveDir, [[rel, Buffer.from(content, 'utf8')]], isNew);
+}
+
+/** The same for the notes that say nothing, before a note or a folder, which lies at `from`, comes out of the trash to `rel` with the rules it had. */
+export async function comesBack(archiveDir, from, rel, isFolder) {
+  const rules = await readPrivacyDoc(archiveDir), access = agentAccess(rules), all = [];
+  if (!isAbout(rules)) return;
+  const inside = isFolder ? (await fs.readdir(from, { withFileTypes: true, recursive: true })).filter((e) => e.isFile()).map((e) => path.relative(from, path.join(e.parentPath, e.name))) : [''];
+  for (const its of inside) {
+    const file = path.join(from, its), to = its ? `${rel}/${its.replaceAll('\\', '/')}` : rel;
+    if (access(to).allowed && (await fs.stat(file)).size <= LITTLE) all.push([to, await fs.readFile(file)]);
+  }
+  await areYours(archiveDir, all.filter(([, buf]) => !saysMuch(buf)));
+}
+
+async function areYours(archiveDir, notes, isNew = false) {
   const rules = await readPrivacyDoc(archiveDir);
-  if (!isAbout(rules) || !agentAccess(rules)(rel).allowed) return;
-  const counts = (prints) => prints?.words.has(wordsOf(print)) && !(isNew && Object.values(prints.files).some((x) => same(x, print)));
-  if (!counts(await readPrints(archiveDir))) return;
+  if (!isAbout(rules)) return;
+  const access = agentAccess(rules);
+  const written = notes.filter(([rel, buf]) => buf.length <= LONG && access(rel).allowed).map(([rel, buf]) => [rel, { size: buf.length, hash: hash(buf), says: saysMuch(buf) }]);
+  /** Those that would be taken for a private one. One that says nothing is no copy of it. */
+  const taken = (prints) => {
+    if (!prints || !written.length) return [];
+    const held = new Set(Object.values(prints.files).map(wordsOf));
+    return written.filter(([, print]) => (speaks(print) ? prints.words.has(wordsOf(print)) && !(isNew && held.has(wordsOf(print))) : held.has(wordsOf(print))));
+  };
+  if (!taken(await readPrints(archiveDir)).length) return;
   await withArchiveLock(archiveDir, 'privacy', async () => {
-    const prints = await readPrints(archiveDir);
-    if (!counts(prints)) return;
-    await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, open: { ...prints.open, [rel]: print } }));
+    const prints = await readPrints(archiveDir), its = taken(prints);
+    if (its.length) await atomicWriteJson(safeResolve(archiveDir, ...CACHE), asJson({ ...prints, open: { ...prints.open, ...Object.fromEntries(its) } }));
   });
 }
 
@@ -471,10 +539,11 @@ export async function learnNoteRules(archiveDir) {
   }
   return withArchiveLock(archiveDir, 'privacy', async () => {
     const asWritten = await readPrivacyDoc(archiveDir);
-    const rules = withoutHidden(asWritten);
     const all = await filesOf(archiveDir);
     const stamps = stampsOf(archiveDir, all.names);
     const prints = await readPrints(archiveDir);
+    const dirsAt = new Map([...stampsOf(archiveDir, all.folders)].map(([rel, stamp]) => [fileOf(stamp), rel]).filter(([file]) => file));
+    const rules = foldersAlong(withoutHidden(asWritten), prints?.dirs || {}, dirsAt);
     const before = prints && JSON.stringify(asJson(prints));
     const known = new Map(Object.entries({ ...prints?.rest, ...prints?.open, ...prints?.files })
       .map(([rel, x]) => [rel, typeof x === 'string' ? restOf(x) : x]));
@@ -490,14 +559,14 @@ export async function learnNoteRules(archiveDir) {
 
     // First what the private ones hold by now: another program may have written in one and copied it in one go.
     const words = new Map(prints?.words);
-    const remember = (print) => { if (print.size >= SHORT && !print.common && !words.has(wordsOf(print))) words.set(wordsOf(print), print.size); };
+    const remember = (print) => { if (speaks(print) && !print.common && !words.has(wordsOf(print))) words.set(wordsOf(print), print.size); };
     Object.values(prints?.files || {}).forEach(remember);
     const shut = all.names.filter(isShut);
     await each(shut, read);
     // One that was closed just now had its words by itself; so had one that was private when the open notes were not written down yet.
     const isOwn = (rel) => !prints?.rest || (known.has(rel) && !prints.files[rel]);
     const closed = new Map([...Object.entries(prints?.files || {}).filter(([rel]) => !stamps.has(rel)), ...shut.filter((rel) => held.get(rel)).map((rel) => [rel, held.get(rel)])]);
-    const openFirst = await heldByOpen([...closed].filter(([rel, print]) => print.size >= SHORT && !isOwn(rel) && !words.has(wordsOf(print))).map(([, print]) => print));
+    const openFirst = await heldByOpen([...closed].filter(([rel, print]) => speaks(print) && !isOwn(rel) && !words.has(wordsOf(print))).map(([, print]) => print));
     /** As it is written down: `common` only for as long as an open note still holds the same, and no private one had these words by itself. */
     const asPrivate = (print) => {
       const { common, ...its } = print;
@@ -507,9 +576,27 @@ export async function learnNoteRules(archiveDir) {
     async function heldByOpen(list) {
       const sizes = new Set(list.map((print) => print.size));
       const old = sizes.size ? all.names.filter((rel) => !isShut(rel) && stamps.has(rel) && sizes.has(sizeOf(stamps.get(rel))) && (isUntouched(rel) || known.get(rel)?.hash)) : [];
-      return new Set((await each(old, async (rel) => { const print = await read(rel); return print && (isUntouched(rel) || same(known.get(rel), print)) ? wordsOf(print) : null; })).filter(Boolean));
+      return new Set((await each(old, async (rel) => { const was = known.get(rel), print = isUntouched(rel) && was.hash ? was : await read(rel); return print && (isUntouched(rel) || same(was, print)) ? wordsOf(print) : null; })).filter(Boolean));
     }
     for (const print of closed.values()) remember(asPrivate(print));
+
+    const filesNow = new Set([...stamps.values()].map(fileOf)), wasAt = new Map([...known].map(([rel, x]) => [fileOf(x.stamp), rel]));
+    filesNow.delete(''); wasAt.delete('');
+    /**
+     * Where a private one may be whose file is nowhere, while another has its name: at the name that this other had, or that
+     * the one there had in turn, when the file there now was not known before. It was written anew as it came there.
+     */
+    function placesLeft() {
+      const out = new Set();
+      for (const [rel, print] of Object.entries(prints.files)) {
+        if (!isShut(rel) || filesNow.has(fileOf(print.stamp))) continue;
+        const been = new Set([rel]);
+        let at = rel;
+        for (let from; (from = wasAt.get(fileOf(stamps.get(at)))) && !been.has(from); at = from) been.add(from);
+        if (at !== rel && stamps.has(at) && !wasAt.has(fileOf(stamps.get(at)))) out.add(at);
+      }
+      return out;
+    }
 
     let next = rules;
     let found = new Set();
@@ -524,16 +611,25 @@ export async function learnNoteRules(archiveDir) {
       const sizes = new Set(prints.rest ? words.values() : Object.entries(prints.files).filter((x) => !isWhereItWas(x)).map(([, print]) => print.size));
       const files = new Set(Object.entries(prints.files).filter(([rel]) => isShut(rel)).map(([, print]) => fileOf(print.stamp)).filter(Boolean));
       const others = all.names.filter((rel) => !isShut(rel) || !seen.has(rel));
+      const awayFiles = new Set([...prints.away.keys()].map((key) => awayOf(key)[1])), places = placesLeft();
+      for (const file of awayFiles) files.add(file);
+      /** What an open note was called that only got another name: it is the same file, and holds what it held. '' for any other. */
+      const wasCalled = (print) => {
+        const from = wasAt.get(fileOf(print.stamp)), was = known.get(from);
+        if (!was || prints.files[from] || isShut(from)) return '';
+        const isAsItWas = was.hash ? same(was, print) : lookOf(was.stamp) === lookOf(print.stamp) && !words.has(wordsOf(print));
+        return isAsItWas ? from : '';
+      };
       // Written in and then moved: what it holds by now is private too, also where it was copied to.
       await each(others.filter((rel) => !isUntouched(rel) && files.has(fileOf(stamps.get(rel)))), async (rel) => { if (await read(rel)) { remember(held.get(rel)); if (prints.rest) sizes.add(held.get(rel).size); } });
       come = (await each(others, async (rel) => {
         const isNew = !seen.has(rel), stamp = stamps.get(rel);
-        if (!isNew && (isUntouched(rel) || (stamp && !sizes.has(sizeOf(stamp)) && !files.has(fileOf(stamp))))) return null;
+        if (!isNew && !places.has(rel) && (isUntouched(rel) || (stamp && !sizes.has(sizeOf(stamp)) && !files.has(fileOf(stamp))))) return null;
         const print = await read(rel);
         if (!print) unread.add(rel);
         // What holds what it held stays as it was, also when a private one holds the same.
         const was = known.get(rel);
-        return print && !(was?.hash && same(was, print)) && { rel, print, isNew };
+        return print && !(was?.hash && same(was, print)) && { rel, print, isNew, isPrivate: places.has(rel) || awayFiles.has(fileOf(print.stamp)), was: isNew ? wasCalled(print) : '' };
       })).filter(Boolean);
       ({ next, found, opened, moves } = followed(rules, come, all, { ...prints, words }));
     }
@@ -547,9 +643,9 @@ export async function learnNoteRules(archiveDir) {
     const files = {};
     const open = {};
     const rest = {};
-    // One that is gone may come back under another name a moment later. A short one is not waited for.
+    // One that is gone may come back under another name, a moment later or whenever it is.
     for (const [rel, print] of Object.entries(prints?.files || {})) {
-      if (!named.has(low(rel)) && isShut(rel) && !found.has(rel) && print.size >= SHORT) files[rel] = asPrivate(print);
+      if (!named.has(low(rel)) && isShut(rel) && !found.has(rel)) files[rel] = asPrivate(print);
     }
     const own = new Set(next.allow.map((x) => low(x.ref)));
     const others = [];
@@ -569,8 +665,19 @@ export async function learnNoteRules(archiveDir) {
       if (words.size <= MANY) break;
       if (!holds.has(its)) words.delete(its);
     }
+    // Nor is one waited for any more that is here again, or whose words you opened.
+    const away = new Map(prints?.away), wasShutAt = agentAccess(rules);
+    for (const [rel, print] of Object.entries(prints?.files || {})) {
+      const file = fileOf(print.stamp);
+      if (!file || filesNow.has(file)) continue;
+      // Another has its name; or its folder has another one, and the rule went along while the note was somewhere else.
+      if (isShut(rel) ? files[rel] && !same(files[rel], print) : !wasShutAt(rel).allowed && !found.has(rel)) away.set(`${wordsOf(print)} ${file}`, print.size);
+    }
+    const yours = new Set(Object.entries(prints?.files || {}).filter(([rel, print]) => open[rel] && same(open[rel], print) && !holds.has(wordsOf(print))).map(([, print]) => wordsOf(print)));
+    for (const rel of unread) filesNow.delete(fileOf(stamps.get(rel))); // nobody has seen yet what it is
+    for (const key of [...away.keys()]) if (filesNow.has(awayOf(key)[1]) || yours.has(awayOf(key)[0]) || away.size > AWAY) away.delete(key);
     // Of the others, only one that is as long as a private one can be mistaken for it later.
-    const sizes = new Set(words.values());
+    const sizes = new Set([...words.values(), ...away.values(), ...Object.values(files).map((print) => print.size)]);
     await each(others, async (rel) => {
       const stamp = stamps.get(rel);
       if (unread.has(rel) && prints.rest?.[rel]) rest[rel] = prints.rest[rel]; // as it was, until it can be read
@@ -580,7 +687,7 @@ export async function learnNoteRules(archiveDir) {
     });
     const { was = new Map(), foldersWas = new Map() } = prints || {};
     const at = timeAfter(was, foldersWas);
-    const cameWith = likeIn(come.filter((c) => c.isNew || c.print.size >= SHORT), (c) => c.print);
+    const cameWith = likeIn(come.filter((c) => !c.was && (c.isNew || speaks(c.print))), (c) => c.print);
     const seen = lowSet(prints?.seen || []);
     for (const [rel, print] of Object.entries(prints?.files || {})) {
       if (named.has(low(rel))) continue;
@@ -598,8 +705,11 @@ export async function learnNoteRules(archiveDir) {
     const isOpen = ({ rel }) => cameOf(foldersWas, rel).every((end) => access(end[0], { isFolder: true }).allowed && !isOnItsWay(end, dirs));
     for (const x of [...was.values()].filter(isOver)) was.delete(low(x.rel));
     for (const x of [...foldersWas.values()].filter(isOpen)) foldersWas.delete(low(x.rel));
+    // A folder that is on its way is known until its rule goes.
+    const withRule = lowSet(foldersIn(next));
+    const dirsNow = Object.fromEntries([...Object.entries(prints?.dirs || {}).filter(([file]) => !dirsAt.has(file)), ...dirsAt].filter(([, rel]) => withRule.has(low(rel))));
     // One that could not be read counts as new the next time.
-    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next) }));
+    const now = JSON.stringify(asJson({ files, open, rest, words, seen: all.names.filter((rel) => !unread.has(rel)), folders: all.folders, was, foldersWas, rules: saidBy(next), dirs: dirsNow, away }));
     if (!prints || now !== before) await atomicWriteJson(cache, JSON.parse(now));
     return !unread.size;
   });

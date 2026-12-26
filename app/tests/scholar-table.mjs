@@ -198,6 +198,18 @@ await check('One-store projection, source pinning/unpinning, verbatim human fill
       assert.equal(c1.entries[0].shortCitation, 'Plato, Phaedrus, 274e');
       assert.equal(t1.json.bibliography.length, 2);
 
+      // In a book without pages the place is the chapter, as the Studio cites it
+      await fs.mkdir(path.join(archiveDir, 'books', 'w-pond', 'text'), { recursive: true });
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-pond', 'meta.json'), JSON.stringify({ id: 'w-pond', title: 'The Pond', author: 'Ida Marsh', year: 1901 }));
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-pond', 'text', '001.json'), JSON.stringify({ id: 't-pond-1', workId: 'w-pond', n: 1, title: 'THE ICE IN WINTER', blocks: [{ id: 't-pond-1:0', n: 0, type: 'para', text: 'The ice was a foot thick by the new year.' }] }));
+      const ponds = await createProject(archiveDir, { title: 'Ponds' });
+      const deep = await createResearchNote(archiveDir, ponds.id, { kind: 'question', title: 'How thick?' });
+      const laid = await srv.reqJson('POST', `/api/scholar/projects/${ponds.id}/table/cells`, { rowKey: 'w-pond', questionId: deep.id, textId: 't-pond-1', blockId: 't-pond-1:0', quote: 'a foot thick' });
+      assert.equal(laid.json.entry.shortCitation, 'Marsh, The Pond, “The Ice in Winter”');
+      const { json: pondTable } = await srv.reqJson('GET', `/api/scholar/projects/${ponds.id}/table`);
+      assert.equal(pondTable.cells[`w-pond::${deep.id}`].entries[0].shortCitation, 'Marsh, The Pond, “The Ice in Winter”');
+      assert.equal(pondTable.cells[`w-pond::${deep.id}`].entries[0].page, '', 'and no page is claimed');
+
       // Whom nobody named is not named, before the book is a source and after
       await fs.mkdir(path.join(archiveDir, 'books', 'w-hall'), { recursive: true });
       await fs.writeFile(path.join(archiveDir, 'books', 'w-hall', 'meta.json'), JSON.stringify({ id: 'w-hall', title: 'The Hall', author: 'Unknown', year: 1900 }));
