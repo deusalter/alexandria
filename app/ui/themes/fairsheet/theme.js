@@ -168,4 +168,6 @@ kit.registerTheme({
       el.append(frame);
     },
   },
+  // The days you wrote on lie beside your notes as a coast (days.js).
+  decorate(main, ctx) { if (ctx.surface === 'human-memory') import('./days.js').then(m => m.watch(main), () => {}); },
 });
