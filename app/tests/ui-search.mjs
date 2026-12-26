@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { authenticateContext, dressAll, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 import { fold, marked, termsOf } from '../ui/js/match.js';
 
@@ -200,6 +202,13 @@ try {
   });
   await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
+  });
+  await runner.check('a day with an hour in its file is found by the date it is called', async () => {
+    const file = path.join(srv.archiveDir, 'memory', 'yours', '2024-06-09.md');
+    await fs.writeFile(file, '---\nid: h-2024-06-09\nkind: journal\ntitle: 9 June 2024\ndate: 2024-06-09T10:30:00\n---\n\nRain on the slates.\n');
+    await waitForCondition(() => page.evaluate(async () => { const { A, refresh } = await import('/ui/js/archive.js'); await refresh(); return !!A.get('h-2024-06-09'); }));
+    const got = await found('9 june 2024'); await page.keyboard.press('Escape'); await fs.rm(file);
+    ok(got.length === 1 && got[0] === '9 Jun 2024', JSON.stringify(got));
   });
   await runner.check('what lies under it is out of reach, Tab stays inside, and Esc gives the focus back', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('soundings');
