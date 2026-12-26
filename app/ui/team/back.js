@@ -35,11 +35,15 @@ export const eyeOf = (r) => (r.state === 'running' && r.eyes ? { has: [...new Ma
 export const inShort = (r, agentName, open, act) => [h('button', { type: 'button', class: 'thr-asked', onclick: open }, r.ask), h('div', { class: 'thr-acts' }, doing(r, agentName), r.state === 'running' ? h('button', { type: 'button', class: 'thr-act', onclick: () => act(r, 'stop') }, 'Stop') : h('button', { type: 'button', class: 'thr-act', onclick: open }, r.state === 'done' ? counted(r) || 'Answered' : r.state === 'back' ? 'Taken back' : 'Stopped'))];
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
-/** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it. */
+/** A change as one reads it, in its sentence: the words that went struck through, the new ones beside them, of the rest only what is near. What is new never begins with the comma or the full stop before it, and a blank that went is not drawn. */
 function changed(c) {
   const list = runs(c.words, c.instead), [l, r] = sentenceOf(c), out = [read(l)]; let at = 0;
-  const word = (tag, s, x, sign) => { const [m] = (!x.from && sign.exec(s)) || ['']; if (m && l) out.push(m); out.push(h(tag, null, read(s.slice(m.length)))); };
-  for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) word('s', c.words.slice(x.from, x.to), x, l ? /^\s+(?=\S)/ : /^[\s,.;:]+(?=\S)/); if (x.insert) word('b', x.insert, x, /^[\s,.;:]+(?=\S)/); at = x.to; } out.push(few(read(c.words.slice(at)), false, true), read(r)); return out;
+  for (const x of list) {
+    out.push(few(read(c.words.slice(at, x.from)), !at, false)); at = x.to;
+    const went = c.words.slice(x.from, x.to), gone = went.trim(), [, gap, sign, came] = /^(\s*)((?:[,.;:!?]+\s+(?=\S))?)([^]*)$/.exec(x.insert), put = came.trimEnd(), first = !l && !x.from;
+    if (!first && (gone ? /^\s/.test(went) : gap && !sign)) out.push(' '); if (gone) out.push(h('s', null, read(first ? gone.replace(/^[,.;:]+\s*/, '') : gone)));
+    if (!first && sign) out.push(sign); else if (gone && put && !/^[,.;:!?]/.test(put)) out.push(' '); if (put) out.push(h('b', null, read(put))); if (/\s$/.test(x.insert || went)) out.push(' ');
+  } out.push(few(read(c.words.slice(at)), false, true), read(r)); return out;
 }
 
 /** On the way from a note into the draft, or back: { ms, id: the work, found?: what it saw, at: the change or the words }. Where you come to takes it, so that you stand before the words and not only on their page. */
