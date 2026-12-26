@@ -16,12 +16,12 @@ import {
   formatNamePlain,
   generateCitationKey,
   httpError,
-  isNameless,
   isSafeId,
   moveToTrash,
   naturalSort,
   normalizeDate,
   normalizeNameList,
+  peopleOf,
   nowIso,
   pathExists,
   safeReadDir,
@@ -1713,15 +1713,13 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
 
   const buildInput = () => {
     const isWeb = meta.sourceFormat === 'web';
-    const short = shortTitleAlone(meta.short, meta.title, normalizeNameList(meta.author));
+    const short = shortTitleAlone(meta.short, meta.title, peopleOf(meta.author));
     const cslInput = {
       type: isWeb ? 'webpage' : (meta.kind === 'article' ? 'article-journal' : 'book'),
       title: meta.title || workId,
       ...(short && short !== meta.title ? { 'title-short': short } : {}),
       // A book whose author nobody named has none: in print it begins with its title.
-      ...(meta.author && !isNameless(meta.author) ? { author: meta.author } : {}),
-      ...(meta.translator ? { translator: meta.translator } : {}),
-      ...(meta.editor ? { editor: meta.editor } : {}),
+      ...Object.fromEntries(['author', 'translator', 'editor'].map((who) => [who, peopleOf(meta[who])]).filter(([, people]) => people.length)),
       ...(meta.language ? { language: meta.language } : {}),
       ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
       ...(meta.publisher ? { publisher: meta.publisher } : {}),

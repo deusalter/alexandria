@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { authenticateContext, dressAll, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 import { fold, marked, termsOf } from '../ui/js/match.js';
 
@@ -99,7 +101,7 @@ try {
     await waitForCondition(() => page.evaluate(async () => (await import('/ui/js/archive.js')).A.works.some((w) => w.title === 'Old Letters')), 'the page does not hear of the new book', 15000);
     const said = async (q) => { await type(q); return (await page.locator('.fi-list .fi-hit mark').allInnerTexts()).join(' '); };
     await waitForCondition(async () => /O’Brien/.test(await said("O'Brien")), 'it is not found when it is whole');
-    for (const [q, want] of [["O'Bri", /O’Brien/], ['O’Brie', /O’Brien/], ["read o'bri", /read O’Brien/], ['whale-sh', /whale-ship/], ['vertebra', /vertebræ/], ['"vertebrae of cae', /vertebræ of Cæsar/]]) ok(want.test(await said(q)), `${q}: ${(await rows()).join(' / ')}`);
+    for (const [q, want] of [["O'Bri", /O’Brien/], ['O’Brie', /O’Brien/], ["read o'bri", /read O’Brien/], ['whale-sh', /whale-ship/], ['whaleship', /whale-ship/], ['vertebra', /vertebræ/], ['"vertebrae of cae', /vertebræ of Cæsar/]]) ok(want.test(await said(q)), `${q}: ${(await rows()).join(' / ')}`);
     await type('caesar'); await waitForCondition(async () => (await rows()).some((r) => /^The Death of Cæsar Old Letters$/.test(r)), 'the chapter is not found by its name');
   });
   await runner.check('nothing you type can break it', async () => { for (const q of ['"', '*', '(', '[a', '\\', '%', '   ', 'a"b"c', '“', '-', 'x'.repeat(400)]) await type(q); const none = await type('zzzz'); ok(none.length === 1 && none[0] === 'zzzz' && /Nothing found\s+New note\s+zzzz/.test(await page.locator('.fi-list').innerText()), 'nothing found is not said: ' + await page.locator('.fi-list').innerText()); ok(!pageErrors.length, pageErrors.join()); });
@@ -200,6 +202,13 @@ try {
   });
   await runner.check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
+  });
+  await runner.check('a day with an hour in its file is found by the date it is called', async () => {
+    const file = path.join(srv.archiveDir, 'memory', 'yours', '2024-06-09.md');
+    await fs.writeFile(file, '---\nid: h-2024-06-09\nkind: journal\ntitle: 9 June 2024\ndate: 2024-06-09T10:30:00\n---\n\nRain on the slates.\n');
+    await waitForCondition(() => page.evaluate(async () => { const { A, refresh } = await import('/ui/js/archive.js'); await refresh(); return !!A.get('h-2024-06-09'); }));
+    const got = await found('9 june 2024'); await page.keyboard.press('Escape'); await fs.rm(file);
+    ok(got.length === 1 && got[0] === '9 Jun 2024', JSON.stringify(got));
   });
   await runner.check('what lies under it is out of reach, Tab stays inside, and Esc gives the focus back', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('soundings');

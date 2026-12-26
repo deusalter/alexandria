@@ -98,10 +98,10 @@ export function settle(part, raw, nonce) {
 
 // ---- how it goes ----
 /**
- * t: { r, nonce, fence, textOf(ref), call(agent, (room) => stage), save(parts, dropped), signal }. -> the parts, each done or
+ * t: { r, nonce, fence, textOf(ref): as it stands, began(ref): as it stood when this began, call(agent, (room) => stage), save(parts, dropped), signal }. -> the parts, each done or
  * failed. The calls of one program follow one another; different programs work at the same time.
  */
-export async function together({ r, nonce, fence, textOf, call, save, signal }) {
+export async function together({ r, nonce, fence, textOf, began, call, save, signal }) {
   let parts = r.parts, dropped = r.dropped || []; if (!parts?.length) { parts = readShares(await call(r.agents[0], () => toDivide(r, nonce)), nonce, r.agents); await save(parts, dropped); }
   const turns = new Map(), inTurn = (agent, stage) => { const p = (turns.get(agent) || Promise.resolve()).then(() => call(agent, stage)); turns.set(agent, p.catch(() => {})); return p; }, stopped = () => { if (signal.aborted) throw new Error('Stopped.'); };
   await Promise.all(parts.map(async (part) => {
@@ -109,7 +109,7 @@ export async function together({ r, nonce, fence, textOf, call, save, signal }) 
     if (part.state === 'todo') {
       try {
         const got = readAnswer(await inTurn(part.by, () => toWork(parts, part, nonce, fence)) || '', nonce); const sign = (l, s) => l.forEach((e, i) => { e.id = `${part.id}${s}${i + 1}`; }); sign(got.changes, 'c'); sign(got.pages, 'p'); sign(got.gone, 'g');
-        part.got = got; part.say = got.say; if (!got.whole) part.problem = 'The answer broke off. What came whole is here.'; part.read = Object.fromEntries([...new Set(got.changes.map((c) => c.ref))].map((ref) => [ref, textOf(ref)]).filter(([, t]) => typeof t === 'string').map(([ref, t]) => [ref, markOf(t)])); part.state = all(got).length ? 'worked' : 'done';
+        part.got = got; part.say = got.say; if (!got.whole) part.problem = 'The answer broke off. What came whole is here.'; part.read = Object.fromEntries([...new Set(got.changes.map((c) => c.ref))].map((ref) => [ref, began(ref)]).filter(([, t]) => typeof t === 'string').map(([ref, t]) => [ref, markOf(t)])); part.state = all(got).length ? 'worked' : 'done';
       } catch (e) { stopped(); part.state = 'failed'; part.problem = tidy(e?.message || '', 300) || 'No answer came.'; } await save(parts, dropped);
     }
     if (part.state === 'worked') {
@@ -120,7 +120,7 @@ export async function together({ r, nonce, fence, textOf, call, save, signal }) 
   if (parts.every((p) => p.state === 'failed')) throw new Error(parts[0].problem); return parts;
 }
 /** What is left of all shares, as one answer: each piece with who did it. `since`: its text is no longer the one that was read. */
-export function gathered(parts, textOf) {
-  const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, ...e }) => ({ ...e, by: p.by, ...(key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(textOf(e.ref) ?? '') && { since: true }) })));
+export function gathered(parts, began) {
+  const list = (key) => parts.flatMap((p) => (p.got?.[key] || []).map(({ id, ...e }) => ({ ...e, by: p.by, ...(key === 'changes' && p.read?.[e.ref] && p.read[e.ref] !== markOf(began(e.ref) ?? '') && { since: true }) })));
   return { changes: list('changes').filter((c, i, l) => l.findIndex((x) => x.ref === c.ref && x.words === c.words && x.instead === c.instead) === i), pages: list('pages'), gone: list('gone'), saw: list('saw'), say: '', whole: true };
 }

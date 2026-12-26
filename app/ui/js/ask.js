@@ -147,7 +147,7 @@ const openTextId = blockId => state.route.arg || lastText(state.route.surface) |
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
 function thing() {
   const chosen = state.about || (state.route.arg && A.get(state.route.arg) ? { ref: state.route.arg } : null);
-  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || A.label(chosen.ref) || '' } : {};
+  return chosen ? { ref: chosen.ref || null, refs: chosen.refs || null, title: chosen.title || (chosen.ref && A.label(chosen.ref)) || '', of: chosen } : {};
 }
 
 /** Read on from chapter to chapter, several stand on the page at once: the one these words are in. */
@@ -353,8 +353,32 @@ export function askOnRedraw(stays) {
 const whereOf = about => state.route.surface + (about.P || about.ref?.startsWith('note:') ? '/' + (state.route.arg || '') : '');
 // A Reader writes its own address as you read on: the page is the same one, and the dialogue still belongs to it.
 on('address', () => { if (open) open.hash = whereOf(open.about); });
+// A note you ask about takes another name: the question is about it as it was, and is asked by that name.
+on('notes:renamed', ({ by }) => {
+  const now = ref => { const to = /^note:/.test(ref || '') && by(ref.slice(5)); return to ? 'note:' + to : ref; };
+  for (const o of new Set([...coming, ...(open ? [open] : [])])) {
+    const { about } = o, ref = now(about.ref);
+    for (const t of o.turns) if (t.shut) t.shut = now(t.shut);
+    if (ref === about.ref) continue;
+    Object.assign(about, { ref, title: shutName(ref) });
+    if (o === open) draw(o);
+  }
+});
 /** What lies over the margin goes: a question is never asked out of sight. */
 const uncover = about => { if (about.P) emit('ask:beside', { P: about.P }); };
+/** Agents may read what was private from now on, and it is asked again. x: { shut }, what was refused. */
+async function letIn(x, then) {
+  if (x.opening) return; // a second press of the same hand
+  x.opening = true;
+  try {
+    await (await import('./places/agents-see.js')).letRead(x.shut, shutName(x.shut));
+    then();
+  } catch (e) {
+    toast(e.message, 6000);
+  } finally {
+    x.opening = false;
+  }
+}
 function begin(about, { id = null, turns = [], crux = null } = {}) {
   uncover(about);
   const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about), from: cameFrom() };
@@ -365,18 +389,8 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     named: shutName,
-    open: async t => {
-      if (t.opening) return; // a second press of the same hand
-      t.opening = true;
-      try {
-        await (await import('./places/agents-see.js')).letRead(t.shut, shutName(t.shut));
-        if (open === o) ask(o, { agent: t.by, retry: t });
-      } catch (e) {
-        toast(e.message, 6000);
-      } finally {
-        t.opening = false;
-      }
-    },
+    open: t => letIn(t, () => { if (open === o) ask(o, { agent: t.by, retry: t }); }),
+    openForAll: shut => letIn(shut, () => { if (open === o) { o.view.focus(); o.view.submit(); } }), // the button goes: the keyboard is in the line, also when it is refused once more
     too: agent => ask(o, { agent, blind: true }),
     lay: t => inOneBreath('', () => lay(o, t)),
     out: () => openOut(o),
@@ -407,8 +421,10 @@ function wear(o) {
 }
 const lastOf = o => [...o.turns].reverse().find(t => t.by !== 'you');
 const canOpen = about => !!(about.P && about.blockId && about.quote);
-function draw(o, notice) {
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
+function draw(o, notice, shut = null) {
+  const { about } = o; // asked beside a new note: once it has a file, that is what the question is about
+  if (!about.P && !about.ref && !about.refs && about.of?.ref) { Object.assign(about, { ref: about.of.ref, title: about.of.title }); o.hash = whereOf(about); }
+  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice, shut }) });
   wear(o);
   // Asked on, two answers that faced each other make room for the next one.
   if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
@@ -417,7 +433,7 @@ async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT });
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT, shut: null });
   draw(o);
 }
 
@@ -503,7 +519,8 @@ async function askTwo(o, prompt) {
     go('#two/' + c.id);
   } catch (e) {
     o.off = false;
-    if (open === o) draw(o, e.message || 'That could not be sent.');
+    const shut = e.data?.private; // of one agent the refused answer says it; here there is none yet
+    if (open === o) draw(o, shut ? shutName(shut) + ' is private.' : e.message || 'That could not be sent.', shut ? { shut } : null);
   }
 }
 
