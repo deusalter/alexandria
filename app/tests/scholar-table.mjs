@@ -452,6 +452,20 @@ await check('Agent proposal preview, privacy exclusions, verbatim verification, 
       // Cell 1 saved before stop is still on disk
       const afterStop = await listResearchNotes(archiveDir, proj.id);
       assert.ok(afterStop.some((n) => n.links?.[0]?.quote === 'create forgetfulness in the learners’ souls'), 'First cell saved before stop remains on disk');
+
+      // An agent at its limit is not asked for the other cells; one that answers in other words is, and each says so
+      const three = [q1, q2, q3].map((q) => ({ rowKey: 'w-phaedrus', questionId: q.id }));
+      const run = async () => (await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, { agent: 'claude', confirm: true, cells: three })).json;
+      let asked = 0;
+      setTableProposalRunner(async () => { asked += 1; throw Object.assign(new Error('Claude Code has reached the limit of your plan.'), { errorCode: 'quota' }); });
+      const limit = await run();
+      assert.equal(asked, 1, 'asked once');
+      assert.deepEqual(limit.results.map((r) => r.reason), ['Claude Code has reached the limit of your plan.']);
+      asked = 0;
+      setTableProposalRunner(async () => { asked += 1; return 'What a book!'; });
+      const other = await run();
+      assert.equal(asked, 3);
+      assert.deepEqual([...new Set(other.results.map((r) => r.reason))], ['Claude Code gave no answer that can be read.']);
     } finally {
       await srv.close();
     }

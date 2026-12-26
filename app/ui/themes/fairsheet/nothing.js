@@ -2,9 +2,9 @@
 import { colours, dice, drift, sheet } from '../../js/nothing.js';
 
 /** The lines where a field crosses a height, joined up. f is its values, W across, a cell apart. */
-function contours(f, W, H, cell, at) {
+export function contours(f, W, H, cell, at) {
   const ends = new Map(), put = (k, p, q) => { if (!ends.has(k)) ends.set(k, []); ends.get(k).push([p, q]); }, v = (x, y) => f[y * W + x] - at, segs = [];
-  const cross = (x, y, x2, y2) => { const a = v(x, y), t = a / (a - v(x2, y2)); return { k: x + ',' + y + ',' + x2 + ',' + y2, x: (x + (x2 - x) * t) * cell, y: (y + (y2 - y) * t) * cell }; };
+  const cross = (x, y, x2, y2) => { const a = v(x, y), t = a / (a - v(x2, y2)); return { k: (y * W + x) * 2 + (x2 === x ? 1 : 0), x: (x + (x2 - x) * t) * cell, y: (y + (y2 - y) * t) * cell }; };
   for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
     const a = v(x, y) > 0, b = v(x + 1, y) > 0, c = v(x + 1, y + 1) > 0, d = v(x, y + 1) > 0; if (a === b && b === c && c === d) continue;
     const e = []; if (a !== b) e.push(cross(x, y, x + 1, y)); if (b !== c) e.push(cross(x + 1, y, x + 1, y + 1)); if (d !== c) e.push(cross(x, y + 1, x + 1, y + 1)); if (a !== d) e.push(cross(x, y, x, y + 1));
@@ -32,7 +32,7 @@ export function nothing(el, { w, h, u, night, seed, words, act, ways }) {
   // The water and the land in the squares that are done.
   const img = pen.createImageData(pen.canvas.width, pen.canvas.height), rgb = (s) => { const v = s.replace('#', ''); return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)); }, deep = rgb(c('--leaf')), sh2 = rgb(c('--fs-shoal2')), sh1 = rgb(c('--fs-shoal')), land = rgb(c('--fs-land')), high = rgb(c('--fs-land2'));
   for (let y = 0, o = 0; y < img.height; y++) for (let x = 0; x < img.width; x++, o += 4) { const X = x / dpr / cell, Y = y / dpr / cell, i = Math.floor(X), j = Math.floor(Y), a = X - i, b = Y - j, k = j * W + i, v = (f[k] * (1 - a) + f[k + 1] * a) * (1 - b) + (f[k + W] * (1 - a) + f[k + W + 1] * a) * b, p = v > .62 ? high : v > 0 ? land : v > -.2 ? sh1 : v > -.46 ? sh2 : deep; img.data[o] = p[0]; img.data[o + 1] = p[1]; img.data[o + 2] = p[2]; img.data[o + 3] = 255; }
-  const tint = document.createElement('canvas'); tint.width = img.width; tint.height = img.height; tint.getContext('2d').putImageData(img, 0, 0);
+  const tint = document.createElement('canvas'); tint.width = img.width; tint.height = img.height; tint.getContext('2d', { willReadFrequently: true }).putImageData(img, 0, 0);
   pen.save(); pen.clip(done); pen.drawImage(tint, 0, 0, w, h); pen.strokeStyle = c('--fs-isob'); pen.lineWidth = 1 * u; pen.stroke(path(contours(f, W, H, cell, -.2))); pen.setLineDash([1.5 * u, 4.5 * u]); pen.lineCap = 'round'; pen.lineWidth = 1.7 * u; pen.stroke(path(contours(f, W, H, cell, -.46))); pen.stroke(path(contours(f, W, H, cell, -.72)));
   pen.setLineDash([]); pen.strokeStyle = ink; pen.lineWidth = .9 * u; pen.globalAlpha = .6; for (let q = .16; q < 2.6; q += .155) pen.stroke(path(contours(f, W, H, cell, q))); pen.globalAlpha = 1; pen.lineWidth = 2.6 * u; const coast = path(contours(f, W, H, cell, 0)); pen.stroke(coast); pen.restore();
   // Beyond them the coast is only guessed at.

@@ -146,6 +146,7 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
   - `route` is `#reader/<textId>?at=<blockId>`, which opens the book and flashes the passage.
 - `POST /api/scholar/quotations/verify`
   - Body (optional): `{ markdown?, manuscriptId?, chapterId?, includeRecords?: true }`
+  - A quotation whose book was read in again since is looked for by the words that were copied: `shifted: true`, with `textId`, `blockId`, `foundStart` and `foundEnd` for where they stand now. Where the book says them otherwise now, `expected` is what stands there; where they are gone, the status is `source_missing` and `expected` is null.
   - Checks every quotation against its live book block and reports `{ ok, total, exact, whitespaceDiff, changed, sourceMissing, results, mismatches, warnings }`.
 - `DELETE /api/scholar/quotations/:id` — move quotation to trash (`200 { ok, id, trashedTo }`).
 

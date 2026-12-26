@@ -95,7 +95,7 @@ export function makeSources(given) {
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
       if (books.length) { out.push(h('h2', { class: 'src-shelf', role: 'presentation' }, 'In your Library')); for (const r of books) put({ id: r.s.id, r, go: () => take(r.workId) }, 'one', ...set(r)); }
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && o.page && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, years(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, o.page ? years(b.year) : String(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }

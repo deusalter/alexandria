@@ -293,6 +293,70 @@ await check('BibTeX import & export handles macros, LaTeX accents, nested braces
   });
 });
 
+await check('BibTeX: a chapter takes over what it names in crossref, and numbers, addresses, quotation marks and kinds stay what they are', async () => {
+  const bib = String.raw`
+@incollection{diver, author = {Draaisma, Douwe}, title = {The Diver}, crossref = {Metaphors}, pages = {1--20}}
+@collection{metaphors, editor = {Smith, Ada and Jones, Bo}, title = {Metaphors}, subtitle = {A Reader}, publisher = {Harbour}, address = {Leiden}, year = {2000}, note = {Only of the whole}}
+@article{letter, author = {Roe, Ann}, title = {A Letter}, crossref = {issue4}, year = {1972}}
+@periodical{issue4, title = {The Reading Room}, volume = {9}, number = {4}, date = {1971-05}}
+@book{round, title = {Round}, crossref = {round}, series = {Studies}, number = {70}, year = {1999}}
+@techreport{tm, author = {Landauer, Thomas}, title = {How Much}, institution = {Bell}, number = {TM-86-12}, year = {1986}}
+@misc{bush, author = {Bush, Vannevar}, title = {As We May Think}, howpublished = {\url{https://example.org/1945/as_we~may--think}}, year = {1945}}
+@misc{adam, author = {Kingma, Diederik}, title = {Adam}, eprint = {1412.6980}, archivePrefix = {arXiv}, year = {2014}}
+@misc{lecture, author = {Dale, Kim}, title = {A Lecture}, howpublished = {Lecture notes, Oslo}, year = {2020}}
+@thesis{th, author = {Doe, Jo}, title = {Notes on ${'``'}Quoted'' and ${'`'}single' titles, and the readers' own}, type = {phdthesis}, institution = {University of Oslo}, date = {2001}}
+`;
+  const { items, warnings } = parseBibtex(bib), by = Object.fromEntries(items.map((x) => [x.id, x]));
+  assert.deepEqual(warnings, []);
+  const { diver, letter } = by;
+  assert.equal(diver['container-title'], 'Metaphors: A Reader');
+  assert.deepEqual([diver.title, diver.page, diver.publisher, diver['publisher-place'], diver.note], ['The Diver', '1–20', 'Harbour', 'Leiden', undefined]);
+  assert.deepEqual(diver.editor.map((n) => n.family), ['Smith', 'Jones']);
+  assert.deepEqual(diver.issued, { 'date-parts': [[2000]] });
+  assert.deepEqual([letter['container-title'], letter.volume, letter.issue], ['The Reading Room', '9', '4']);
+  assert.deepEqual(letter.issued, { 'date-parts': [[1972]] }, 'its own year');
+  assert.deepEqual([by.round['collection-title'], by.round['collection-number'], by.round.issue], ['Studies', '70', undefined]);
+  assert.deepEqual([by.tm.number, by.tm.issue], ['TM-86-12', undefined]);
+  assert.deepEqual([by.bush.type, by.bush.URL, by.bush.publisher], ['webpage', 'https://example.org/1945/as_we~may--think', undefined]);
+  assert.deepEqual([by.adam['container-title'], by.adam.URL], ['arXiv', 'https://arxiv.org/abs/1412.6980']);
+  assert.deepEqual([by.lecture.type, by.lecture.publisher], ['document', 'Lecture notes, Oslo']);
+  assert.equal(by.th.title, 'Notes on “Quoted” and ‘single’ titles, and the readers\' own');
+  assert.equal(by.th.genre, 'PhD thesis');
+  // Out and in again, nothing is lost.
+  const again = Object.fromEntries(parseBibtex(serializeBibtex(items)).items.map((x) => [x.id, x]));
+  assert.deepEqual([again.round['collection-number'], again.tm.number, again.letter.issue], ['70', 'TM-86-12', '4']);
+  assert.deepEqual([again.diver['container-title'], again.diver.publisher, again.bush.URL], ['Metaphors: A Reader', 'Harbour', by.bush.URL]);
+});
+
+await check('BibTeX: an address is whole, the words before it are no publisher, what has a publisher keeps it, and a date is inherited whole', async () => {
+  const { items } = parseBibtex(String.raw`
+@misc{under, title = {T}, howpublished = {\url{https://a.org/x{\_}y}}, year = {2020}}
+@misc{wiki, title = {T}, howpublished = {{\tt https://a.org/Foo\_(bar)}.}, year = {2020}}
+@misc{ieee, title = {T}, howpublished = {[Online]. Available: \url{https://a.org/z}}, year = {2020}}
+@misc{notes, title = {T}, howpublished = {Lecture notes, Oslo. Available at: \url{https://a.org/n}}, year = {2020}}
+@misc{film, title = {The Shining}, publisher = {Warner}, url = {\url{https://a.org/film}}, year = {1980}}
+@misc{see, title = {T}, note = {See also https://a.org/critique for more}, year = {2020}}
+@article{own, title = {A}, crossref = {issue}, year = {1972}}
+@article{theirs, title = {B}, crossref = {issue}}
+@periodical{issue, title = {Room}, year = {1971}, month = may}`);
+  const by = Object.fromEntries(items.map((x) => [x.id, x])), told = (id) => [by[id].type, by[id].URL, by[id].publisher];
+  assert.deepEqual(told('under'), ['webpage', 'https://a.org/x_y', undefined]);
+  assert.deepEqual(told('wiki'), ['webpage', 'https://a.org/Foo_(bar)', undefined]);
+  assert.deepEqual(told('ieee'), ['webpage', 'https://a.org/z', undefined]);
+  assert.deepEqual(told('notes'), ['document', 'https://a.org/n', 'Lecture notes, Oslo']);
+  assert.deepEqual(told('film'), ['document', 'https://a.org/film', 'Warner']);
+  assert.deepEqual(told('see'), ['document', undefined, undefined]);
+  assert.deepEqual([by.own.issued, by.theirs.issued], [{ 'date-parts': [[1972]] }, { 'date-parts': [[1971, 5]] }]);
+});
+
+await check('BibTeX: the field for an address is kept as it stands, and a publisher keeps its first word', async () => {
+  const one = (fields) => parseBibtex(`@misc{x, title = {T}, year = {2020}, ${fields}}`).items[0];
+  for (const url of ['https://en.wikipedia.org/wiki/Apple_Inc.', 'www.a.org/go?u=https://b.org/x', 'https://a.org/my file.pdf', 'https://a.org/a)']) assert.equal(one(`url = {${url}}`).URL, url);
+  for (const publisher of ['Online Press', 'URL Books', 'Online Computer Library Center']) assert.equal(one(`howpublished = {${publisher}}`).publisher, publisher);
+  assert.equal(one(String.raw`howpublished = {NASA (\url{https://a.org/n})}`).publisher, 'NASA');
+  const from = Date.now(); assert.equal(one(`howpublished = {https://a.org/x${')'.repeat(50000)}}`).URL, 'https://a.org/x'); assert.ok(Date.now() - from < 1500, `${Date.now() - from} ms`);
+});
+
 await check('RIS import & export handles multi-record files, ISBN vs ISSN, editors, translators, pages', async () => {
   const ris = [
     'TY  - JOUR',
