@@ -27,14 +27,22 @@ function lit(photo, y, high, least) {
   for (let n = 0; n < 4; n++) { const px = pen.getImageData(0, Math.floor(y), photo.width, Math.max(1, Math.floor(high))).data; let sum = 0, all = 0; for (let i = 0; i < px.length; i += 148) { sum += px[i]; all++; } if (sum / all / 255 >= least) break; pen.globalAlpha = Math.min(1, (least - sum / all / 255) * 4); pen.drawImage(photo, 0, 0); }
 }
 
+const prints = new Map(); // a picture takes longer than all the rest, and is the same while you write
+/** The picture that is cut, and at what height of it the first strip begins. */
+function printed(name, w, tall, u, night) {
+  const key = [name, w, tall, u, night].join(), had = prints.get(key); if (had) return had; if (prints.size > 40) prints.clear();
+  const k = Math.min(1.25, devicePixelRatio || 1), photo = document.createElement('canvas'), seed = [...name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7);
+  photo.width = Math.round(w * k); photo.height = Math.max(8, Math.round(Math.max(tall, 60 * u) * k)); view(photo, night, seed, 2 + seed % 27);
+  const start = Math.max(0, Math.min(photo.height * .55 - tall * k / 2, photo.height - tall * k)); lit(photo, start, tall * k, night ? .34 : .5); // of a month with few days the middle is seen, where the horizon is
+  const it = { photo, start, k }; prints.set(key, it); return it;
+}
+
 function draw(el, red, edge, u) {
   const pitch = space(edge, u), w = edge.clientWidth, h = edge.clientHeight, night = kit.state.light === 'night', size = { w: w + (LEFT + RIGHT) * u, h };
   const pen = sheet(el, size), pencil = sheet(red, size), ring = sheet(el, size); for (const p of [pen, pencil, ring]) p.translate(LEFT * u, 0);
   const high = pitch - (pitch < 5 ? .8 : pitch < 9 ? 1 : 1.6), wander = drift(7), colour = night ? '#b8452a' : '#d24d30'; let far = 0;
   for (const { name, lines } of groups(edge)) {
-    const top = lines[0].y - high / 2, tall = lines.at(-1).y + high / 2 - top, k = Math.min(1.5, devicePixelRatio || 1), photo = document.createElement('canvas'), seed = [...name].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 9973, 7);
-    photo.width = Math.round(w * k); photo.height = Math.max(8, Math.round(Math.max(tall, 60 * u) * k)); view(photo, night, seed, 2 + seed % 27); // of a month with few days the middle is seen, where the horizon is
-    const from = Math.max(0, photo.height * .55 - tall * k / 2), start = Math.max(0, Math.min(from, photo.height - tall * k)); lit(photo, start, tall * k, night ? .34 : .5);
+    const top = lines[0].y - high / 2, tall = lines.at(-1).y + high / 2 - top, { photo, start, k } = printed(name, w, tall, u, night);
     for (const { y, long, today } of lines) {
       const a = y - high / 2, off = (wander(y * 3.1, 2) - .5) * Math.min(3 * u, pitch * .3), rim = Math.min(2 * u, .6 + pitch * .1);
       pen.fillStyle = night ? '#a39c8c' : '#ebe5d6'; pen.fillRect(off, a, long - off, high); // the paper it is printed on: its white edge at both ends
