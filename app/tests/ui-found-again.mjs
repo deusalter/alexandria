@@ -47,5 +47,12 @@ try {
     p = await t.page('#library/w-keeper/details', { ready: '#main textarea' }); await p.emulateMedia({ forcedColors: 'active' }); ok(await ringed(p, '#main textarea'), 'Details');
   }),
   ]);
+
+  await check('Settings show a stanza with room before the next one', async () => {
+    let p = await t.page(`#reader/t-${DANTE.slice(2)}-1`); await p.context().close();
+    p = await t.page('#settings/look', { ready: '.look[aria-checked=true] .look-words span' }); const lines = () => p.$$eval('.look[aria-checked=true] .look-words > span', (l) => l.map((x) => x.textContent.trim()));
+    if ((await lines()).length < 6) await p.evaluate(async (id) => { (await import('/ui/js/store.js')).store.set('last.reader', id); location.reload(); }, `t-${DANTE.slice(2)}-1`); await p.waitForFunction(() => /Midway/.test(document.querySelector('.look[aria-checked=true] .look-words')?.textContent || ''));
+    const shown = await lines(); equal([shown.length, shown.findIndex((l) => !l)], [7, 3], `lines, and the empty one, in ${JSON.stringify(shown)}`);
+  });
 } catch (e) { t.errors.push(e.stack || String(e)); }
 await t.finish();

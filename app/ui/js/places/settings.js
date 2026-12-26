@@ -50,7 +50,10 @@ async function sample() {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) return { verse: true, words: verse.slice(0, 3).map(b => b.text).join('\n').trim().split('\n').slice(0, 6).join('\n').trimEnd() };
+    if (verse.length > t.blocks.length / 2) { // a block is a stanza, except in a book that keeps each line by itself
+      const some = verse.slice(0, 3).map(b => b.text), between = some.some(s => s.includes('\n')) ? '\n\n' : '\n'; let n = 0;
+      return { verse: true, words: some.join(between).trim().split('\n').filter(l => (l.trim() ? ++n <= 6 : n < 6)).join('\n').trimEnd() };
+    }
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
     return { words: out.trim() };
