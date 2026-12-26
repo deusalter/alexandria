@@ -1061,7 +1061,7 @@ try {
     const scTableRes = await importPdfBuffer(tmpDir, scTablePdf, 'single-col-table.pdf');
     const scTableCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', scTableRes.work.id, 'text', '001.json'), 'utf8'));
     const scTableText = scTableCh.blocks.map((b) => b.text).join('\n');
-    assert.ok(scTableText.includes('Parser 0 WSJ only 90.7'), `Table row split across false columns: ${scTableText}`);
+    assert.deepEqual(scTableCh.blocks.find((b) => b.kind === 'table')?.rows[0], ['Parser 0', 'WSJ only', '90.7'], `Table row split across false columns: ${scTableText}`);
 
     // 10g. 2-column-wide table on left (with trailing short wrap line) beside a 3rd column above 3-column prose
     const twoBesideOneOps = [];

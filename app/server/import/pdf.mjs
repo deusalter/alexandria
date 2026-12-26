@@ -25,6 +25,8 @@ import {
   todayIso,
 } from './common.mjs';
 import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
+import { drawnOn } from './pdf-drawn.mjs';
+import { findTables, goOnOverPages, mayHoldTable, partedByLines, raised, wordsOf as wordsOfTable } from './pdf-tables.mjs';
 
 const require = createRequire(import.meta.url);
 const { hyphenateSync } = hyphenEnUs;
@@ -1134,6 +1136,8 @@ function orderLineItems(items, room) {
 
 // Convert a list of items on one visual line into clean text + inline em/strong spans + superscript markers.
 export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds, room = null) {
+  const table = items.find((it) => it.table)?.table;
+  if (table) return { page: pageNum, col: colIndex, colX0: colBounds[0], colX1: colBounds[1], x0: table.x0, x1: table.x1, y: items[0].y, height: table.height, text: '\uE000', em: [], strong: [], supers: [], table, mixed: items.some((it) => !it.table) };
   const sorted = orderLineItems(items, room);
   let text = '';
   const emRanges = [];
@@ -1469,6 +1473,19 @@ function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
   return { lines, gutters };
 }
 
+/**
+ * The lines of a page, each of its tables as one. mixed: those that cannot be parted from words that stand level with them,
+ * and so have to stay lines.
+ */
+function linesWithTables(items, tables, fontStyles, pg) {
+  const held = new Set(tables.flatMap((t) => [...t.items, ...(t.left || [])]));
+  const rows = tables.filter((t) => !t.gone).flatMap((t) => t.bands.map((b) => ({ str: '\uE000', x: t.x0, x1: t.x1, width: t.x1 - t.x0, y: b.y, height: t.height, fontName: '', dir: 'ltr', table: t })));
+  const { lines } = extractOrderedPageLines([...items.filter((it) => !held.has(it)), ...rows], fontStyles, pg.page, pg.width, pg.height);
+  const mixed = tables.filter((t) => !t.gone && (lines.some((l) => l.table === t && l.mixed) || new Set(lines.filter((l) => l.table === t).map((l) => l.col)).size !== 1));
+  const seen = new Set();
+  return { lines: lines.filter((l) => !l.table || (!seen.has(l.table) && seen.add(l.table))), mixed };
+}
+
 function romanToIntSmall(s) {
   const vals = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
   const low = String(s || '').toLowerCase();
@@ -1545,6 +1562,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         // A second top line can only be a running head if the first top line is also a running head
         if (ti > 0 && !topCands.has(topSlice[0])) break;
         const l = topSlice[ti];
+        if (l.table || l.y > pg.held) break;   // what stands under a table is not over the page
         const gapBelow = ti === 0 ? topGap0 : gapAfterBlock;
         const isSeparated = gapBelow >= medLineStep * 1.42;
         const isSmaller = l.height <= medBodySize * 0.94;
@@ -1589,6 +1607,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         // A second-from-bottom line can only be a running footer if the bottom-most line is also a running footer
         if (bi < botSlice.length - 1 && !botCands.has(botSlice[botSlice.length - 1])) break;
         const l = botSlice[bi];
+        if (l.table) break;
         const gapAbove = bi === botSlice.length - 1 ? gapBeforeLast : gapBeforeBlock;
         const isSeparated = gapAbove >= medLineStep * 1.42;
         const isSmaller = l.height <= medBodySize * 0.94;
@@ -1816,6 +1835,12 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
   for (let i = 0; i < pg.lines.length; i++) {
     const line = pg.lines[i];
     const prevLine = i > 0 ? pg.lines[i - 1] : null;
+    if (line.table) {
+      activeFn = null;
+      crossPageContActive = false;
+      bodyLines.push(line);
+      continue;
+    }
     const fnStart = isFootnoteStartLine(line, prevLine, Boolean(activeFn && activeCol === line.col));
 
     if (fnStart) {
@@ -1951,6 +1976,7 @@ function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
   }
 
   const beginsAs = (line, n) => {
+    if (line.table) return 0;
     const s = line.supers?.[0];
     if (s?.atStart && s.mark === String(n)) return s.end + /^\s*/.exec(line.text.slice(s.end))[0].length;
     // Within a row a note may begin with a small letter right after its number; the first may not.
@@ -1969,7 +1995,7 @@ function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
     const headed = lines.slice(Math.max(0, i - 3), i).some(({ line }) => NOTES_HEADING_RE.test(line.text)) || (rows.length > 0 && rows.at(-1).headed && i - rows.at(-1).end <= 3);
     if (size > bodyFontSize * 0.93 && !headed) continue;
     const small = size < bodyFontSize * 0.96;
-    const same = (l) => Math.abs(l.height - size) <= size * 0.12 && !(small && Math.abs(l.height - bodyFontSize) <= Math.abs(l.height - size));
+    const same = (l) => !l.table && Math.abs(l.height - size) <= size * 0.12 && !(small && Math.abs(l.height - bodyFontSize) <= Math.abs(l.height - size));
     const row = [{ n: 1, from: i, own: [i] }];
     let k = i + 1;
     let step = size * 1.3;
@@ -2238,6 +2264,21 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
   };
 }
 
+/** Whether a line of a cell was ended where the next word still had room. */
+const endedInCell = (line, next, room) => !/\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) && !line.endsWithSoftHyphen &&
+  line.x1 - line.x0 + ((CJK_NO_SPACE_START_RE.test(next.text) ? 1 : next.text.search(/\s|$/)) + 1.5) * ((next.x1 - next.x0) / Math.max(1, next.text.length)) < room;
+
+/** A table as it is kept: its cells are text, and a line that was ended by hand stays a line. */
+function tableBlock({ table, page, pageLabel }, pages, documentHyphenWords) {
+  const words = wordsOfTable(table, (lines, room) => {
+    const parts = [];
+    for (const line of lines) if (parts.length && !endedInCell(parts.at(-1).at(-1), line, room)) parts.at(-1).push(line); else parts.push([line]);
+    return parts.map((part) => joinLinesIntoParagraph(part, documentHyphenWords, false).text).join('\n');
+  });
+  const pageBreaks = words.breaks.map((b) => ({ ...b, pageLabel: pages[b.page - 1].pageLabel }));
+  return { kind: 'table', ...words, breaks: undefined, page, pageLabel, endPage: pageBreaks.at(-1)?.page ?? page, pageBreaks, em: [], strong: [], supers: [] };
+}
+
 function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords) {
   // Compute normal line leading across body lines.
   const leadings = [];
@@ -2245,7 +2286,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     for (let i = 1; i < pg.lines.length; i++) {
       const prev = pg.lines[i - 1];
       const cur = pg.lines[i];
-      if (cur.col !== prev.col) continue;
+      if (cur.col !== prev.col || cur.table || prev.table) continue;
       if (Math.abs(cur.height - bodyFontSize) > bodyFontSize * 0.15) continue;
       const dy = cur.y - prev.y;
       if (dy > bodyFontSize * 0.8 && dy < bodyFontSize * 2.2) {
@@ -2260,7 +2301,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const headingBuckets = [];
   for (const pg of pages) {
     for (const line of pg.lines) {
-      if (line.height >= headingSizeThreshold && line.text.length <= 220) {
+      if (line.height >= headingSizeThreshold && line.text.length <= 220 && !line.table) {
         const rounded = Math.round(line.height * 2) / 2;
         if (!headingBuckets.some((b) => Math.abs(b - rounded) <= 0.6)) {
           headingBuckets.push(rounded);
@@ -2277,6 +2318,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   // Whether a page's last line is where a paragraph stops, so that a heading over the next page is not its sentence going on:
   // it ends in a stop (a note's number may follow), or it stops well short of the measure, as a signature or a source does.
   const endsAParagraph = (line) => {
+    if (line.table) return true;
     const text = line.text;
     if (/[.!?:]["'”’)\]]*$/.test(text)) return true;
     if (/(?:(?<!\d)|\b(?:1[4-9]\d\d|20\d\d))[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
@@ -2300,11 +2342,12 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     if (above && above.headingLevel === 0 && (above.allBold || !endsAParagraph(above))) return false;
     const runsOn = nextLine?.allBold && nextLine.col === line.col && line.x1 - line.x0 > margin.width * 0.6 && nextLine.x1 - nextLine.x0 < margin.width * 0.85;
     const text = runsOn ? thirdLine : nextLine;
-    if (!text || text.allBold || text.col !== line.col || (!runsOn && line.x1 - line.x0 > margin.width * 0.85)) return false;
+    if (!text || text.table || text.allBold || text.col !== line.col || (!runsOn && line.x1 - line.x0 > margin.width * 0.85)) return false;
     return text.x1 - text.x0 > margin.width * 0.6 && /^["'“‘«(\[]*[\p{Lu}\p{Lo}\d]/u.test(text.text);
   };
 
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
+    if (line.table) return 0;
     if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
     if (!text || text.length > 160) return 0;
@@ -2379,7 +2422,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   for (const pg of pages) {
     const byCol = new Map();
     for (const line of pg.lines) {
-      if (Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) continue;
+      if (line.table || Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) continue;
       if (!byCol.has(line.col)) byCol.set(line.col, { xs: [], x1s: [] });
       byCol.get(line.col).xs.push(line.x0);
       byCol.get(line.col).x1s.push(line.x1);
@@ -2416,7 +2459,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const groups = [];
     let last = null;
     for (const line of pg.lines) {
-      if (Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) { last = null; continue; }
+      if (line.table || Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) { last = null; continue; }
       if (last && last.col === line.col && line.y > last.y && line.y - last.y <= normalLeading * 1.35) groups.at(-1).push(line);
       else groups.push([line]);
       last = line;
@@ -2533,6 +2576,12 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       right: line.colX1,
       width: Math.max(40, line.colX1 - line.colX0),
     };
+
+    if (line.table) {
+      flushBlock();
+      rawBlocks.push(tableBlock(line, pages, documentHyphenWords));
+      continue;
+    }
 
     if (line.headingLevel > 0) {
       // Merge consecutive lines of the same multi-line heading (same page, same col, same size/level, tight leading).
@@ -3009,6 +3058,55 @@ function inferPageOneTitle(pages, bodyFontSize) {
   return PART_NAME_RE.test(title) ? '' : title;
 }
 
+/** Puts what is written on the pages into lines, and its tables into tables. */
+async function putLines(pages, doc, fontStyles, tables) {
+  const found = [];
+  // A raised letter or star is on the line it belongs to, as a raised number is
+  const bandsOf = (items) => {
+    const bands = buildPageSegments(items), itemsIn = (b) => b.segments.flatMap((s) => s.items);
+    return bands.filter((b, i) => {
+      const own = itemsIn(b), host = bands[i + 1], dy = host && host.y - b.y;
+      if (!host || dy > host.height * 0.75 || !own.every((it) => it.height < host.height * 0.85 && it.str.trim().length < 6 && itemsIn(host).some((h) => Math.abs(it.x - h.x1) < h.height * 0.3))) return true;
+      host.segments[0].items.push(...own);
+      return false;
+    });
+  };
+  const lookAt = async (pg) => {
+    const page = await doc.getPage(pg.page), drawn = await drawnOn(page, pdfjsLib);
+    page.cleanup();
+    const over = pg.items.some((it) => it.at !== undefined);   // a page that is read from the right is laid out mirrored
+    if (over) for (const box of [...drawn.grounds, ...drawn.shapes, ...drawn.images]) [box.x0, box.x1] = [pg.width - box.x1, pg.width - box.x0];
+    if (over) for (const l of drawn.across) [l.from, l.to] = [pg.width - l.to, pg.width - l.from];
+    if (over) for (const l of drawn.down) l.at = pg.width - l.at;
+    if (!over) pg.items = partedByLines(pg.items, drawn.down);
+    const textOf = (items) => {
+      const line = buildLineFromItems(items, fontStyles, pg.page, 0, [0, pg.width]);
+      for (const s of line.supers.sort((a, b) => b.start - a.start)) if (!s.atStart) line.text = line.text.slice(0, s.start).trimEnd() + raised(line.text.slice(s.start, s.end)) + line.text.slice(s.end);
+      return { ...line, em: [], strong: [], supers: [], bold: line.allBold };
+    };
+    const o = { drawn, bandsOf, textOf, gutters: (bands) => detectColumnGutters(bands, pg.width, pg.height), sameHand: endedInCell, height: pg.height, apart: (all) => !linesWithTables(pg.items, all, fontStyles, pg).mixed.length };
+    const supers = pg.items.map((it) => it.isSuper);
+    let own = findTables(pg.items, o);
+    pg.items.forEach((it, i) => { it.isSuper = supers[i]; });   // what is raised was told by the whole page
+    for (let mixed = [1]; own.length && mixed.length;) { ({ mixed } = linesWithTables(pg.items, own, fontStyles, pg)); own = own.filter((t) => !mixed.includes(t)); }
+    found[pg.page] = { o, items: pg.items, tables: own };
+  };
+  if (tables) {
+    for (const pg of pages) if (mayHoldTable(bandsOf(pg.items))) await lookAt(pg);
+    // One row of a table may stand alone on the page before or after it
+    for (const pg of pages) if (!found[pg.page] && [pg.page - 1, pg.page + 1].some((p) => found[p]?.tables.length)) await lookAt(pg);
+  }
+  goOnOverPages(found);
+  const read = pages.map((pg) => linesWithTables(pg.items, found[pg.page]?.tables || [], fontStyles, pg));
+  if (read.some((r) => r.mixed.length)) return putLines(pages, doc, fontStyles, false);   // no word may be lost with a part of a table
+  for (const [i, pg] of pages.entries()) {
+    pg.lines = read[i].lines;
+    pg.held = Math.min(...(found[pg.page]?.tables || []).filter((t) => t.gone).map((t) => t.y0), Infinity);   // from here on it is told with the page before
+    if (pg.held === Infinity) delete pg.held;
+    delete pg.items;
+  }
+}
+
 /** Whether a page is a picture: an image, or a drawing of more than a rule or a frame. A page left blank is not. */
 async function isPicture(doc, page) {
   const pg = await doc.getPage(page.page);
@@ -3037,7 +3135,7 @@ async function isPicture(doc, page) {
 /** Pages with a picture and no words, as a scan among typed pages or a plate, each in its place between the words. */
 async function putPicturePages(rawBlocks, pages, doc) {
   for (const pg of pages) {
-    if (pg.lines.length || pg.footnotes.length || !(await isPicture(doc, pg))) continue;
+    if (pg.held || pg.lines.length || pg.footnotes.length || !(await isPicture(doc, pg))) continue;
     const next = rawBlocks.findIndex((b) => b.page > pg.page);
     rawBlocks.splice(next < 0 ? rawBlocks.length : next, 0, { kind: 'pdf-page', page: pg.page, pageLabel: pg.pageLabel, width: pg.width, height: pg.height, text: '' });
   }
@@ -3168,23 +3266,27 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           height: itemH,
           fontName: item.fontName || '',
           dir: item.dir || '',
+          ...(Math.abs(tx[1]) > Math.abs(tx[0]) ? { turned: true } : {}),
         });
       }
 
-      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems, blanks), width), fontStyles, pageNum, width, height);
-      pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
+      pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), items: mirrorPage(marksOnLetters(rawItems, blanks), width), lines: [], footnotes: [] });
     }
 
+    const scan = await isScan(doc, pdfjsLib);
+    await putLines(pages, doc, fontStyles, !scan);
+
     // Normalize Windows ToUnicode Arabic look-alike glyphs (ھ/ی/ک -> ه/ي/ك) on pure Arabic documents
-    normalizeArabicLookalikesInPages(pages, parsedMeta.language);
+    normalizeArabicLookalikesInPages(pages.map((pg) => ({ lines: pg.lines.flatMap((l) => (l.table ? l.table.rows.flatMap((r) => r.cells.flat()) : [l])) })), parsedMeta.language);
+    for (const l of pages.flatMap((pg) => pg.lines)) if (l.table) l.text = l.table.rows.flatMap((r) => r.cells.flat()).map((c) => c.text).join(' ');
 
     // Determine running headers/footers and page labels.
-    const scanParts = (await isScan(doc, pdfjsLib)) ? readScan(pages, pdfPageLabels) : null;
+    const scanParts = scan ? readScan(pages, pdfPageLabels) : null;
     if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
     const emptyTextPages = pages.filter(
-      (p) => p.lines.reduce((s, l) => s + l.text.replace(/\s+/g, '').length, 0) < 10
+      (p) => !p.held && p.lines.reduce((s, l) => s + l.text.replace(/\s+/g, '').length, 0) < 10
     ).length;
     const scanned = avgCharsPerPage < 15 || (pageCount >= 3 && emptyTextPages / pageCount >= 0.75);
     const hasTextLayer = !scanned;
@@ -3325,7 +3427,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           const blk = {
             id: `${textId}:${n}`,
             n,
-            type: rb.kind === 'h' ? 'heading' : rb.kind === 'verse' ? 'stanza' : 'para',
+            type: rb.kind === 'h' ? 'heading' : rb.kind === 'verse' ? 'stanza' : rb.kind === 'table' ? 'table' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
             ...(bi === 0 && (firstRepeatsTitle || (sec.opens && rb.opens === sec.opens && rb.kind === 'h')) ? { duplicateTitle: true } : {}),
@@ -3334,6 +3436,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
             ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
             ...(rb.kind === 'pdf-page' ? { type: 'pdf-page', picture: true, width: rb.width, height: rb.height } : {}),
+            ...(rb.kind === 'table' ? { headers: rb.headers, rows: rb.rows } : {}),
             text: rb.text,
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),

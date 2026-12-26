@@ -112,7 +112,7 @@ export function makeFlow(scroller, o) {
     for (let i = 0; i < chapter.blocks.length; i++) {
       const b = chapter.blocks[i], bn = b.n ?? i + 1;
       if (b === first && skipFirstHead) continue;
-      const leaves = b.kind === 'pdf-page' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+      const leaves = b.kind === 'pdf-page' || b.kind === 'table' || chapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
       const el = setBlock(b, { soften: softenOf(P, b, ways[i]), way: ways[i], lang: chapter.lang, marks: marks.get(b.id), asset: o.asset, keys: o.keys, n: bn, leaves }); P.blocks.set(b.id, { el, b, n: bn, leaves, way: ways[i] }); els.push(el);
     }
     markOpening(els); col.append(...els);
@@ -154,7 +154,7 @@ export function makeFlow(scroller, o) {
       for (let i = 0; i < nextChapter.blocks.length; i++) {
         const b = nextChapter.blocks[i], bn = b.n ?? i + 1;
         if (b === first && skipFirstHead) continue;
-        const leaves = b.kind === 'pdf-page' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
+        const leaves = b.kind === 'pdf-page' || b.kind === 'table' || nextChapter.scan ? [] : [...newLeaf(0, b), ...(b.pageBreaks || []).flatMap((x) => newLeaf(x.offset, x))];
         wanted.push({ b, bn, leaves, way: ways[i] });
         wantedIds.add(b.id);
       }
