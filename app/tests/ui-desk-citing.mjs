@@ -124,6 +124,14 @@ const checks = [
     const { p, source } = await open('It was said [@nobody-1900].', [PLATO]); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.lost'); ok((await p.textContent('.src.lost')).includes('@nobody-1900'), 'named'); await p.click('.src.one'); await p.click('.src-acts button:has-text("Remove")');
     await within(async () => !(await source('plato-phaedrus')), 'removed'); await p.click('.read-foot button:has-text("Undo")'); await within(async () => (await source('plato-phaedrus'))?.publisher === 'Clarendon Press', 'as it was');
   }),
+  () => check('a book of your Library is found beside your draft too, and is a source when you choose it', async () => {
+    const { a, p } = await open('Words.', [PLATO]), walden = 'w-walden-and-on-the-duty-of-civil-disobedience';
+    fs.cpSync(new URL('../dev-archive/books/' + walden, import.meta.url), `${a.dir}/books/${walden}`, { recursive: true });
+    await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view);
+    await p.keyboard.press('Alt+s'); await p.fill('.src-panel .pp-find', 'wald'); await p.waitForSelector('.src-panel .src.shelf'); equal(await p.locator('.src-panel .src').first().locator('.src-what').textContent(), 'Walden', 'the book stands before a new one');
+    await p.focus('.src-panel .pp-find'); await p.keyboard.press('Enter'); await p.waitForSelector('.src-panel .src.open'); const { sources } = await a.api('GET', '/api/scholar/sources'), mine = sources.filter((s) => s.title === 'Walden');
+    equal([mine.length, mine[0]?.author?.[0]?.family], [1, 'Thoreau'], 'with who wrote it');
+  }),
   () => check('references pasted from another program are added, and nothing asks the network', async () => {
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
     await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
@@ -167,6 +175,15 @@ const checks = [
     await p.waitForSelector('.cite-offer:not([hidden])');
     await p.keyboard.press('Enter');
     await within(() => a.files()['01'].startsWith('[@melville-moby-dick]'), 'citation works at start of chapter body');
+  }),
+  () => check('a year before Christ stays on one line, in the note beside the page and among the works', async () => {
+    const { p } = await open('As he says [@plato-phaedrus, 275a].', [{ ...PLATO, issued: y(-370) }]); await within(async () => /370 BC/.test((await beside(p)).join()) && /370 BC/.test((await works(p)).join()), 'the year');
+    // A copy of it, set at every width: how often the year stands on two lines, and on how many lines the whole.
+    const parted = (sel) => p.evaluate((sel) => { const el = document.querySelector(sel), box = document.createElement('div'), r = document.createRange(), high = new Set(); box.innerHTML = el.innerHTML; box.style.cssText = 'position: absolute; font: 16px serif; text-wrap: wrap'; el.closest('.writing-page').append(box);
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let n, twice = 0; while ((n = walk.nextNode()) && !n.data.includes('370 BC')); const i = n.data.indexOf('370 BC'); r.setStart(n, i); r.setEnd(n, i + 6);
+      for (let w = 90; w <= 420; w += 3) { box.style.width = w + 'px'; high.add(box.offsetHeight); if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) twice++; } box.remove(); return { twice, ways: high.size }; }, sel);
+    for (const sel of ['.fnote.cited .nt', '.works .work']) { const got = await parted(sel); ok(got.ways > 2, `${sel} was set at several widths: ${got.ways}`); equal(got.twice, 0, `${sel}: the year on two lines`); }
+    ok(!(await p.evaluate(() => AX.state.page.view.state.doc.toString())).includes('span'), 'nothing of it comes into your words');
   }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
