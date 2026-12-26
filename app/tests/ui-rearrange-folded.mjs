@@ -73,7 +73,8 @@ await rearrangeSuite(async ({ check, srv, ctx, page, errors, post, at, book, roa
     const lines = await page.evaluate(() => [...document.querySelectorAll('.shut')].map(el => el.dataset.block));
     await page.locator('.shut').first().focus();
     let turned = 0;
-    await page.evaluate(async () => { for (let i = 0; i < 2; i++) { await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); await document.fonts.ready; } }); // a face that comes later sets the page again, on its first words
+    // A face that comes later sets the page again, on its first words: all of them come now.
+    await page.evaluate(async () => { await Promise.allSettled([...document.fonts].map(f => f.load())); await document.fonts.ready; await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); });
     for (let i = 1; i < lines.length; i++) {
       await page.keyboard.press('Tab');
       const stands = () => page.evaluate(() => {

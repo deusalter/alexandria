@@ -109,7 +109,7 @@ const [, part, parts] = (/^(\d{1,2})\/(\d{1,2})$/.exec(process.env.ALEX_TEST_PAR
 if (!(part >= 1 && part <= parts)) { console.log('ALEX_TEST_PART looks like 2/4'); process.exit(2); }
 const deal = Array.from({ length: parts }, () => ({ sum: 0, suites: [] }));
 // Halves of one suite want the same things of a machine, so they go to different ones while others have about as little to do.
-const parent = (f) => f.slice(0, -4).replace(/-[^-]*$/, ''), kin = (a, b) => parent(a) === parent(b) || parent(a) === b.slice(0, -4) || parent(b) === a.slice(0, -4);
+const parent = (f) => f.slice(0, -4).replace(/-[^-]*$/, ''), kin = (a, b) => (parent(a) === parent(b) && parent(a) !== 'ui') || parent(a) === b.slice(0, -4) || parent(b) === a.slice(0, -4);
 const full = (part, f) => part.sum + (part.suites.some((g) => kin(f, g)) ? 40 : 0);
 for (const f of all.sort((a, b) => cost(b) - cost(a) || (a < b ? -1 : 1))) { const least = deal.reduce((x, y) => (full(y, f) < full(x, f) ? y : x)); least.sum += cost(f); least.suites.push(f); }
 const { suites } = deal[part - 1];
