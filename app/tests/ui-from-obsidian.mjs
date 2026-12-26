@@ -11,7 +11,7 @@ const must = (ok, what) => { if (!ok) throw new Error(what); };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'alexandria-weeks-'));
 const files = {
-  'Home.md': 'Yesterday was [[2026-11-20]], and before it [[Daily/2026-11-19 Thursday|the day before]]. No such day: [[2026-11-01]].\n\n![[2026-11-20]]\n\n![[2026-11-21#Evening]]\n',
+  'Home.md': 'Yesterday was [[2026-11-20]], and before it [[Daily/2026-11-19 Thursday|the day before]]. No such day: [[2026-11-01]]. As a path: [Thursday](Daily/2026-11-19%20Thursday.markdown).\n\n![[2026-11-20]]\n\n![[2026-11-21#Evening]]\n\n![that Thursday](Daily/2026-11-19%20Thursday.md)\n',
   'Garden/Kitchen garden.md': '---\ntags: [project]\n---\n# What to do with the garden\n\n| Bed | Plant |\n| --- | --- |\n| One | Peas |\n\n![[bed plan.png|300]]\n\n%% ask about the wall %%\n\n> [!tip]+ Peas\n> want *cool* nights,[^1] says [the almanac](https://example.org/peas) in [[Home|its]] own way.\n\n[^1]: Page 4.\n',
   'Garden/Beans.md': 'Beans follow peas.\n',
   'Garden/202611201530.md': '# A thought about frost\n\nIt comes at dawn.\n',
@@ -52,7 +52,7 @@ try {
     await at('human-memory/n/Home.md');
     const links = page.locator('.ns .sheet > p').first().locator('a.wl');
     await links.first().waitFor();
-    must((await links.evaluateAll((all) => all.map((a) => a.classList.contains('new')).join())) === 'false,false,true', 'a day is drawn as a note that is not there');
+    must((await links.evaluateAll((all) => all.map((a) => a.classList.contains('new')).join())) === 'false,false,true,false', 'a day is drawn as a note that is not there');
     await links.nth(1).click();
     await page.locator('.db-day.found', { hasText: 'Rain.' }).waitFor();
     await page.goBack();
@@ -68,6 +68,7 @@ try {
     must(/^20 November 2026/.test(await shown.first().innerText()) && (await shown.first().innerText()).includes('Peas went in.'), await shown.first().innerText());
     const part = await shown.locator('visible=true').filter({ hasText: 'Evening' }).last().innerText();
     must(part.includes('Stars over the wall.') && !part.includes('Frost'), part);
+    must((await shown.last().innerText()).includes('Rain.'), 'by its path: ' + (await shown.last().innerText()));
   });
 
   await runner.check('a day shows its pictures, and its links lead on', async () => {

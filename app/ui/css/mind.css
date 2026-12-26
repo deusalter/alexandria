@@ -24,6 +24,10 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .leaf { position: relative; min-width: 0; margin: calc(28 * var(--u)) 0 var(--s-2); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); }
 .leaf::before { content: ""; position: absolute; inset: calc(-5 * var(--u)) 0; background: var(--cloth, var(--ink-soft)); z-index: -1; }
 .leaf.own::before { background: var(--p-you); }
+/* One of a draft that lies by itself has a line round it and no cloth: it is not bound yet. */
+.leaf.mid.own { box-shadow: 0 0 0 1px color-mix(in srgb, var(--p-you) 60%, transparent); }
+.leaf.mid.own::before { display: none; }
+.lf-to { justify-self: start; margin: 0 0 var(--s-3) calc(var(--s-5) - var(--s-3)); color: var(--ink); }
 .leaf.l::before { left: calc(-10 * var(--u)); }
 .leaf.r::before { right: calc(-10 * var(--u)); }
 .lf-head { display: flex; justify-content: space-between; gap: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-3); text-decoration: none; font: var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); }
@@ -86,6 +90,13 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 [data-status=contested] > .threads path { stroke-dasharray: 9 7; stroke-linecap: butt; stroke-width: 1.5; }
 [data-status=dismissed] > .threads path { opacity: 0; }
 
+/* The heads of both leaves are as high as the higher one: the two pages begin on one line. */
+@media (min-width: 860px) {
+  .join:not(.choosing) { grid-template-rows: auto minmax(0, 1fr); }
+  .join:not(.choosing) > :is(.leaf, .thought) { grid-row: 1 / span 2; }
+  .join:not(.choosing) > .leaf { grid-template-rows: subgrid; }
+}
+
 /* In a narrow window the thought lies between its two leaves from top to foot. */
 @media (max-width: 859px) {
   .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
@@ -110,7 +121,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .db { padding-inline: var(--s-4); } .mind.nts :is(.db-month, .db-book) { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
   .nts .db-date { display: flex; align-items: baseline; gap: var(--s-2); padding: 0; text-align: start; } .nts .db-day > :first-child:has(> .db-then:not(.is-day)) { min-height: calc(24 * var(--u)); }
   .mind.nts .db.is-first .db-month, .nts .db.is-first .db-day, .nts .fp > .tp-sheets { margin-inline: 0; }
-  .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; }
+  .nts .fp { padding-inline: var(--s-4); } .nts .fp-row { grid-template-columns: minmax(0, 1fr); } .nts .fp-when { padding: 0; text-align: start; } .nts .fp-when:empty { display: none; } .nts .tr-row { grid-template-columns: minmax(0, 1fr) auto; } .nts .tr-row .fp-when { grid-column: 1 / -1; }
   .mind.nts .fp .ns-title, .mind.nts .tp-kind, .nts .fp > .mbt, .nts .fp :is(.fp-files, .fp-prints) { margin-left: 0; } .nts .fp > .mbt:not(.main) { margin-left: calc(-1 * var(--s-3)); }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
@@ -207,7 +218,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-note .mk-you { font-size: var(--t-3); line-height: 1.55; }
 .db-quote { display: block; text-decoration: none; color: inherit; margin-bottom: var(--s-1); }
 .db-quote q { display: block; quotes: none; font-size: var(--t-3); line-height: 1.5; color: var(--ink-soft); text-wrap: balance; }
-.db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
+.db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; overflow-wrap: anywhere; }
 .db-from:hover { text-decoration: underline; }
 .nts .db-do, .nts .db-do .live-note-acts:not([hidden]) { display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: nowrap; }
 .nts .db-do .live-note-acts { flex: none; } .nts .db-do .db-from { min-width: 0; overflow-wrap: anywhere; } /* a long name breaks, and what can be done stays beside its first line */
@@ -473,9 +484,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 html[data-light=night] .ns-page { filter: brightness(.82); }
 .ns-head > .mbt { color: var(--ink-soft); }
 .ns-file img { max-width: 100%; max-height: 100%; object-fit: contain; }
-.mind .tr-title { margin-bottom: var(--s-5); }
-.tr-row { display: flex; align-items: center; gap: var(--s-3); min-height: var(--row-h); border-bottom: 1px solid var(--rule); font: var(--t-3)/1.3 var(--f-you); }
-.tr-row i { flex: 1; font: var(--t-1)/1 var(--f-label); color: var(--ink-soft); }
 /* a note */
 .ns-body .is-name { display: none; } /* a first heading that only repeats the name above it */
 .ns { padding: var(--s-6) var(--s-6) var(--s-7); }
@@ -538,6 +546,12 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fp-row b { display: block; font: 400 var(--t-4)/1.3 var(--f-you); }
 .fp-opening { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: var(--t-2)/1.5 var(--f-you); color: var(--ink-soft); }
 .fp-in { display: block; margin-top: calc(3 * var(--u)); font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
+/* The trash is a folder's page. What you threw away is named as large as you named it, and Put back stands at its end. */
+.tr-row { grid-template-columns: calc(116 * var(--u)) minmax(0, 1fr) auto; column-gap: 0; padding: var(--s-3) 0; } .tr-row > .mbt { align-self: start; margin-left: var(--s-3); }
+.tr { container: trash / inline-size; } @media (min-width: 860px) { @container trash (max-width: 30rem) { /* beside what stands on both sides the page can be narrow in a wider window too */
+  .tr-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline-start: var(--s-4); margin-right: calc(var(--s-4) - var(--s-6)); } .tr-row .fp-when { grid-column: 1 / -1; padding: 0; text-align: start; } .tr-row .fp-when:empty { display: none; } .mind .tr .ns-title { margin-left: var(--s-4); }
+} }
+.tr-row b { font: var(--title-style) var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); text-wrap: balance; overflow-wrap: anywhere; } .tr-row .fp-when { line-height: calc(34 * var(--u)); } .tr-row .fp-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
 .fp > .mbt { margin-left: calc(116 * var(--u)); }
 /* Characters: each a portrait in its frame. Who has no picture has a letter, engraved. */
 .mind .fp.cs .ns-title { margin-left: 0; }
@@ -600,14 +614,18 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fd-kinds .n, .fd-step { font-variant-numeric: tabular-nums; }
 .fd-look { justify-self: end; margin-right: calc(-1 * var(--s-3)); display: flex; align-items: center; } .fd-look > a { margin-right: var(--s-4); } .fd-look > a > .n:not(:empty) { margin-inline-start: calc(5 * var(--u)); }
 .mbt + .fd-what { margin-left: var(--s-3); } .fd-what { margin-right: var(--s-2); font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); white-space: nowrap; }
+/* The question before anything of yours is sent: one line above the foot. */
+.finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto calc(56 * var(--u)); }
 /* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
 @media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
 @media (max-width: 899px) {
-  .finds { grid-template-rows: minmax(0, 1fr) auto; }
+  .finds { grid-template-rows: minmax(0, 1fr) auto; } .finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto auto; }
   .finds > .fd-foot { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s-2); }
   .finds > .fd-foot > .fd-kinds { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
   .finds > .fd-foot > .fd-look { grid-column: 1 / -1; }
 }
+.fd-ask { display: flex; align-items: center; justify-content: center; gap: var(--s-1); padding: var(--s-2) var(--edge); }
+.fd-ask p { margin: 0 var(--s-3) 0 0; font: var(--t-2)/1.4 var(--f-label); text-wrap: balance; outline-offset: 4px; }
 .fd-step { display: flex; align-items: center; }
 .fd-step a { color: var(--ground-soft); }
 .choosing .thought, .looking .thought { align-self: center; }
@@ -728,6 +746,7 @@ body.asking :is(.gc, .gc-over) { visibility: hidden; }
 .mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
 .gc [data-size=longer] { overflow-wrap: anywhere; }
 .gc-head .mbt.main { background: var(--act, var(--ink)); color: var(--on-act, var(--leaf)); margin-top: var(--s-2); }
+.gc-head .mbt.main:hover { background: color-mix(in srgb, var(--act, var(--ink)) 86%, var(--leaf)); }
 .gc-ties { list-style: none; margin: 0 calc(8 * var(--u)) 0 0; padding: 0 0 var(--s-4); overflow-y: auto; }
 .gc-ties li.gc-kind { padding: var(--s-2) var(--s-5); }
 .gc-ties button { display: grid; grid-template-columns: calc(64 * var(--u)) minmax(0, 1fr); gap: var(--s-3); align-items: baseline; width: 100%; text-align: left; padding: var(--s-1) var(--s-5); min-height: var(--control-h); color: inherit; }
