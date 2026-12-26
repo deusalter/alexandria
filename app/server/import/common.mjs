@@ -1575,7 +1575,7 @@ export async function writeImportedWork(archiveDir, {
     });
 
     // The book is in place by now, so a file of marks that cannot be written does not undo it. The guide takes its own along.
-    const marks = kept && !finalMeta.guide ? await placeMarks(archiveDir, workId, builtTexts.map((t) => t.data), { moved: finalMeta.moved }).catch(() => null) : null;
+    const marks = kept && !finalMeta.guide ? await placeMarks(archiveDir, workId, builtTexts.map((t) => t.data), { moved: finalMeta.moved, before: kept.was }).catch(() => null) : null;
 
     // Auto-place any waiting highlights that belong to this book.
     try {
