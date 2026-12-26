@@ -15,7 +15,7 @@ import { GRAPHS, currentGraph, dressed, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { askServer } from './stream.js';
+import { askServer, newRun, stopRun } from './stream.js';
 import { themeOrder, themes } from './themes.js';
 
 let active = null;       // the arrangement being asked for or shown
@@ -249,22 +249,35 @@ async function carryOut(S, done) {
 }
 
 // ---------- the morning page ----------
-let coming = null; // what a page was asked for with, until it comes
+let coming = null; // the page that was asked for, until it comes: { ctrl, run }
 /** Nobody watches a page being made. The one you have stands, and the other takes its place when it comes. If you have
-    gone on by then, it stands there when you come back. Another light or theme is worn wherever you are: the one gate for
+    gone on by then, it stands there when you come back, also when the window was closed meanwhile. Another light or theme is worn wherever you are: the one gate for
     drawing again (shell.js) takes no word from you. Anything else is let be. If nothing comes, nothing changes. */
 function composeAnew(agent, request, lost) {
-  if (coming) coming.abort();
-  const ctrl = coming = new AbortController(), here = () => state.route.surface === 'morning', name = agentName(agent);
-  const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === ctrl) { coming = null; none(); } };
-  toast('Asked ' + name + '.');
-  const now = arrangeState('morning'), worn = () => state.theme + ' ' + state.light, was = worn();
+  if (coming) { coming.ctrl.abort(); stopRun(coming.run).catch(e => console.error(e)); }
+  toast('Asked ' + agentName(agent) + '.');
+  const now = arrangeState('morning'), run = newRun();
   if (standing) now.state.morningPage = standing;
-  askServer('/api/arrange', { agent, request, ...now }, {
+  pageComes({ agent, request, lost, run, was: worn() }, (hears) => askServer('/api/arrange', { run, worn: worn(), agent, request, ...now }, hears));
+}
+/** The page that was asked for in a window that is gone: it is laid now, or when it comes. */
+export function takeUpMorning({ agent, request, worn: was, run = null, done = null }) {
+  if (coming) return; // another was asked for here already
+  pageComes({ agent, request, run, was }, hears => {
+    if (done) hears.onEvent('done', done);
+    else if (run) askServer('/api/answers/' + encodeURIComponent(run), null, hears);
+    else hears.onFail();
+  });
+}
+const worn = () => state.theme + ' ' + state.light;
+function pageComes({ agent, request, lost = null, run, was }, ask) {
+  const ctrl = new AbortController(), mine = coming = { ctrl, run }, here = () => state.route.surface === 'morning', name = agentName(agent);
+  const none = (what = ' made no page.') => { lost?.(); toast(name + what); }, fail = () => { if (coming === mine) { coming = null; none(); } };
+  ask({
     ctrl, otherwise: 'progress', onFail: fail, unfinished: fail,
     onEvent(kind, data) {
       if (kind !== 'done') return false;
-      if (coming !== ctrl) return true;
+      if (coming !== mine) return true;
       const all = ((data && Array.isArray(data.do) && data.do) || []).filter(Boolean), said = String(data?.say || '').trim(), page = d => d.verb === 'morning.compose', chose = worn() !== was; // you put on another theme or light yourself since: it stays
       const list = all.filter(d => (page(d) ? !d.params?.day || d.params.day === dayOf() : d.verb === 'theme.switch' ? !chose : here())).map(d => ({ agent: handName(agent), verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || request }));
       const lay = () => (list.length ? hand.direct(list, { stay: true }) : []);

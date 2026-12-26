@@ -35,8 +35,8 @@ import {
   recordOutbound,
 } from './memory/index.mjs';
 import { stateForAgents } from './graph-private.mjs';
-import { untilGone } from './http.mjs';
-import { morningBrief, unreadIn } from './morning.mjs';
+import { goOn, takeLeft } from './agents/going-on.mjs';
+import { dayOf as morningOf, morningBrief, unreadIn } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -927,7 +927,6 @@ function sanitizeStateForPrivacy(state, exclusions, archiveMap) {
  * Streams SSE events: progress { stage, message }, then done { id, say, do, refused, scope, graph, agent, ms } or error { message }.
  */
 export async function handleArrange(req, res, archiveDir, body, opts = {}) {
-  const { signal } = untilGone(res);
   let payload = body;
   if (payload === undefined) {
     try {
@@ -949,6 +948,24 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     return;
   }
 
+  // A page for the morning is made also when the window that asked is gone. Anything else is arranged for the page you were looking at.
+  const morning = payload.place === 'morning' ? { agent, request: String(payload.request || '').trim(), worn: typeof payload.worn === 'string' ? payload.worn.slice(0, 80) : '' } : null;
+  let run;
+  try {
+    run = goOn(archiveDir, res, { name: morning && payload.run, morning });
+  } catch (err) {
+    sendJson(res, err?.statusCode || 500, { error: err?.message || String(err) });
+    return;
+  }
+  try {
+    await arrangeAs(run, { res, archiveDir, payload, agent, opts });
+  } finally {
+    run.end();
+  }
+}
+
+async function arrangeAs(run, { res, archiveDir, payload, agent, opts }) {
+  const { signal } = run;
   const rawRequest = typeof payload.request === 'string' ? payload.request : '';
   if (!rawRequest.trim()) {
     sendJson(res, 400, { error: 'Request must be a non-empty string.' });
@@ -1080,30 +1097,13 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     promptChars: firstPrompt.length,
   });
 
-  // Begin SSE response.
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  if (typeof res.flushHeaders === 'function') {
-    res.flushHeaders();
-  }
+  run.open(res);
 
   const startedAt = Date.now();
   let finished = false;
-
-  const sendSse = (eventName, dataObj) => {
-    if (signal.aborted || res.writableEnded) return;
-    res.write(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
-  };
-
+  const sendSse = (eventName, dataObj) => !signal.aborted && run.tell(eventName, dataObj);
   const endSse = () => {
     finished = true;
-    if (!signal.aborted && !res.writableEnded) {
-      res.end();
-    }
   };
 
   const onProgress = (stageOrObj, maybeMessage) => {
@@ -1299,7 +1299,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       ms,
     });
 
-    sendSse('done', {
+    const heard = sendSse('done', {
       id: saved.id,
       say,
       do: valid,
@@ -1309,6 +1309,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       agent,
       ms,
     });
+    // Nobody was there: it waits in its file for the window that comes next.
+    if (!heard && run.name && !signal.aborted) await enqueueSave(resolvedArchiveDir, () => atomicWriteJson(recordFile(resolvedArchiveDir, saved.id), { ...saved, waits: run.morning }));
     endSse();
   } catch (err) {
     if (signal.aborted || err?.aborted) {
@@ -1318,4 +1320,21 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     sendSse('error', { message: err?.message || String(err) });
     endSse();
   }
+}
+
+const recordFile = (archiveDir, id) => safeResolve(archiveDir, 'arrangements', `${id}.json`);
+
+/**
+ * What went on while its window was gone: the conversations, and the page for this morning, still being made ({ run }), made
+ * ({ done }) or not ({ failed }). Each is handed out once.
+ */
+export async function whatWentOn(archiveDir) {
+  const { conversations, morning } = await takeLeft(archiveDir), today = morningOf(Date.now());
+  const waiting = await enqueueSave(archiveDir, async () => {
+    const all = (await listArrangements(archiveDir, { limit: 10 })).filter((r) => r.waits);
+    for (const { waits, ...record } of all) await atomicWriteJson(recordFile(archiveDir, record.id), record);
+    return all.filter((r) => morningOf(Date.parse(r.at)) === today);
+  });
+  const [made] = waiting;
+  return { conversations, morning: morning || (made ? { ...made.waits, done: { id: made.id, say: made.say, do: made.do, refused: made.refused } } : null) };
 }

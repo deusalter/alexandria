@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { askOnRedraw, askOpen } from './ask.js';
+import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
@@ -343,6 +343,7 @@ export async function start() {
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
   startUnsent();
+  takeUp().catch(e => console.error(e));
   goOnAdding();
   if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
   look();

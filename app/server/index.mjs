@@ -38,6 +38,7 @@ import {
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 import { closeErrands, forgetErrands } from './agents/errands.mjs';
+import { closeAnswers, forgetAnswers } from './agents/going-on.mjs';
 import { closeTwo, forgetTwo } from './agents/two.mjs';
 import { closeAsked, forgetAsked } from './team/asked.mjs';
 import {
@@ -99,6 +100,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/words' || pathname.startsWith('/api/words/')) return []; // the index does not have them
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
+  if (pathname.startsWith('/api/answers/')) return []; // what is stopped there is told of where it was asked
   if (pathname === '/api/errands' || pathname.startsWith('/api/errands/')) return [];
   if (pathname === '/api/two' || pathname.startsWith('/api/two/')) return ['summons'];
   if (pathname.startsWith('/api/archive/')) return [];
@@ -433,7 +435,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
+      const errandsClosed = Promise.all([closeAnswers(resolvedArchiveDir), closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -450,6 +452,7 @@ export async function startServer({
           await entryRules.stop();
           await noteRules.stop();
         } finally {
+          forgetAnswers(resolvedArchiveDir);
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
           forgetAsked(resolvedArchiveDir);
