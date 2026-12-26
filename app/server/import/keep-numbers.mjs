@@ -96,14 +96,25 @@ export function namesKept(was, now, before = {}) {
 }
 
 /**
- * Where a paragraph is that is called something else now: in another chapter, because the book is cut otherwise. Only where its
- * words stand once. A chapter that is no more is where the first of its paragraphs went. before: what an earlier time found.
+ * Where a paragraph is that is called something else now: in another chapter, because the book is cut otherwise. Words that stand
+ * more than once, as “Yes.”, are known by the paragraph beside them that is known: as far from it as they were, or nearer.
+ * A chapter that is no more is where the first of its paragraphs went. before: what an earlier time found.
  */
 function whereItWent(was, now, before = {}) {
   const parts = (t) => [...t.blocks, ...(t.footnotes || [])].filter((b) => b.id), there = new Set(now.flatMap((t) => [t.id, ...parts(t).map((b) => b.id)])), says = new Map(), went = {};
   for (const t of now) for (const b of parts(t)) { const k = sayOf(b); says.set(k, says.has(k) ? null : b.id); }
+  const at = new Map(now.flatMap((t) => { const all = parts(t); return all.map((b, i) => [b.id, { all, i }]); })), taken = new Set(was.flatMap(parts).map((b) => b.id).filter((id) => there.has(id)));
   for (const t of was) {
-    for (const b of parts(t)) { const to = !there.has(b.id) && says.get(sayOf(b)); if (to) went[b.id] = to; }
+    const mine = parts(t), here = (b) => went[b.id] || (there.has(b.id) ? b.id : null);
+    for (const b of mine) { const to = !there.has(b.id) && says.get(sayOf(b)); if (to) { went[b.id] = to; taken.add(to); } }
+    mine.forEach((b, i) => {
+      if (here(b)) return;
+      for (const way of [-1, 1]) {
+        let far = 1; while (far <= AHEAD && mine[i + way * far] && !here(mine[i + way * far])) far++;
+        const beside = far <= AHEAD && mine[i + way * far] && at.get(here(mine[i + way * far])); if (!beside) continue;
+        for (let n = far; n > 0; n--) { const x = beside.all[beside.i - way * n]; if (x && !taken.has(x.id) && sayOf(x) === sayOf(b)) { went[b.id] = x.id; taken.add(x.id); return; } }
+      }
+    });
     if (!there.has(t.id)) { const first = parts(t).find((b) => went[b.id] || there.has(b.id)); if (first) went[t.id] = (went[first.id] || first.id).split(':')[0]; }
   }
   for (const [id, to] of Object.entries(before)) { const at = there.has(to) ? to : went[to]; if (at && !there.has(id)) went[id] = at; }
@@ -122,11 +133,11 @@ async function bookBefore(archiveDir, id) {
   return last ? bookIn(path.join(trash, last.name)) : here;
 }
 
-/** For the book that is about to be written: { meta, texts } with the names it had, or null for one that is new. */
+/** For the book that is about to be written: { meta, texts } with the names it had, and the chapters that it had, `was`; or null for one that is new. */
 export async function keepNumbers(archiveDir, meta, texts) {
   const { was, before } = await bookBefore(archiveDir, meta.id); if (!was.length) return null;
   const names = namesKept(was, texts.map((t) => t.data), before);
   if ([...names].some(([a, b]) => a !== b)) { meta = renamed(meta, names); texts = texts.map((t) => ({ ...t, data: renamed(t.data, names) })); }
   const moved = whereItWent(was, texts.map((t) => t.data), before);
-  return { meta: Object.keys(moved).length ? { ...meta, moved } : meta, texts };
+  return { meta: Object.keys(moved).length ? { ...meta, moved } : meta, texts, was };
 }

@@ -9,6 +9,7 @@ import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { atomicWriteFile, lastWritten, moveToTrash, renameWithRetry, todayIso, writeOver } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { addLeftOut } from '../import/left-out.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { dayOfBackup, readFromBackup } from './backups.mjs';
 import { partsStand } from './books.mjs';
@@ -32,7 +33,7 @@ const archives = new Map();
 function of(archiveDir) {
   const key = path.resolve(archiveDir);
   let a = archives.get(key);
-  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), stopped: false, isBusy: null, unwritten: null }));
+  if (!a) archives.set(key, (a = { dir: key, queue: Promise.resolve(), worker: null, running: 0, timers: [], activeAt: 0, undo: new Map(), asked: new Set(), stopped: false, isBusy: null, unwritten: null }));
   return a;
 }
 
@@ -300,8 +301,8 @@ async function act(a, item, made) {
   if (!(await stillStands(a.dir, item))) return null;
   if (item.fix.kind === 'book') return item.fix.whole ? putBookBack(a, item, made) : makeWhole(a, item, made);
   if (item.fix.kind === 'restore') {
-    const { loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
-    const buf = item.fix.backup ? await readFromBackup(item.fix.backup, item.file) : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null))?.buf;
+    const { isThereAgain, loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
+    const { buf, meta } = item.fix.backup ? { buf: await readFromBackup(item.fix.backup, item.file) } : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null)) || {};
     if (!buf) return null; // that day or that backup has since been let go: the next reading offers another
     return inItsTurn(a.dir, item.file, async () => {
       let next = buf;
@@ -314,6 +315,7 @@ async function act(a, item, made) {
           if (err.statusCode === 409) return null;
           throw err;
         }
+        await isThereAgain(a.dir, item.file, meta?.at);
         return { item, from, put: sha(next) };
       }
       if (item.fix.mend) {
@@ -548,6 +550,26 @@ async function changedSince(a, state) {
   return err;
 }
 
+/**
+ * Books that came in with an earlier version get the chapters it left out: a few books now, the next a little later, and
+ * without a word. `dirs`: only these. Resolves to the books that were given something.
+ */
+export async function bringLeftOut(archiveDir, { dirs = null } = {}) {
+  const a = of(archiveDir), given = [];
+  const later = () => { if (!a.stopped) a.timers.push(setTimeout(() => bringLeftOut(a.dir).catch(() => {}), BUSY_MS).unref()); };
+  if (!dirs && a.isBusy?.()) { later(); return given; }
+  const more = await inTurn(a, async () => {
+    if (a.stopped) return false;
+    const looked = await inWorker(a, { leftOut: { dirs, skip: [...a.asked] } });
+    for (const dir of [...looked.unsure, ...looked.found.map((it) => it.dir)]) a.asked.add(dir); // once is enough until the next start
+    for (const it of looked.found) if (await inItsTurn(a.dir, it.dir, () => addLeftOut(a.dir, it)).catch(() => false)) given.push(it.dir);
+    if (given.length) await notifyArchiveChanged(a.dir, given).catch(() => {});
+    return looked.more;
+  });
+  if (more) later();
+  return given;
+}
+
 /** You did something: the full reading waits. */
 export function noteCheckActivity(archiveDir) {
   of(archiveDir).activeAt = Date.now();
@@ -561,7 +583,7 @@ export function startCheckScheduler(archiveDir, { isBusy = () => false } = {}) {
   clearStaging(a.dir);
   const first = () => {
     if (isBusy()) a.timers[0] = setTimeout(first, BUSY_MS).unref();
-    else runCheck(a.dir).catch(() => {});
+    else runCheck(a.dir).then(() => bringLeftOut(a.dir)).catch(() => {});
   };
   const look = async () => {
     if (a.running || isBusy() || Date.now() - a.activeAt < IDLE_MS) return;
