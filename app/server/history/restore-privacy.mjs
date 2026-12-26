@@ -190,7 +190,9 @@ export async function closeChaptersBack(base, msId, list, comingBack) {
   let then;
   try { then = JSON.parse(String(list)); } catch { return; } // it names none of them, and what no list names is closed
   const low = (name) => String(name).normalize('NFC').toLowerCase(), texts = new Map(comingBack.map((x) => [low(x.path.split('/').pop()), x.buf]));
-  await closeAsThen(base, msId, chaptersOf(then).filter((c) => texts.has(low(c.file))).map((c) => ({ names: namesOf(then, c), label: c.title, text: texts.get(low(c.file)) })));
+  // A file that is there already with these very words may be another chapter's now.
+  const here = (c) => fs.readFile(safeResolve(base, 'manuscripts', msId, c.file)).catch(() => null);
+  await closeAsThen(base, msId, await Promise.all(chaptersOf(then).filter((c) => typeof c.file === 'string').map(async (c) => ({ names: namesOf(then, c), label: c.title, text: texts.get(low(c.file)) || (await here(c)) }))));
 }
 
 /** Before a draft goes back to a day: a chapter that agents may read now, and whose file `stays`, can still be read when no list names it any more. */
