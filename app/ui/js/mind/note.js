@@ -79,6 +79,7 @@ export async function note(P, at) {
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
   const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
+  const leads = new WeakMap(); // each link on the page: what is written in it
   const link = (target, shown) => {
     target = target.trim();
     const l = resolved(target),
@@ -86,7 +87,7 @@ export async function note(P, at) {
       day = l && !path && dayAt(target),
       at = target.indexOf('#'),
       here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
-    return h(
+    const a = h(
       'a',
       {
         class: 'wl' + (l && !path && !day ? ' new' : ''),
@@ -107,6 +108,8 @@ export async function note(P, at) {
       },
       shown,
     );
+    leads.set(a, target);
+    return a;
   };
   /** The folder that ./ and ../ lead to from this one, never above the first. */
   const walk = (home, way) => {
@@ -428,17 +431,26 @@ export async function note(P, at) {
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
     emit('notes:changed', { words: drawn === was });
+    P.relink(now);
+  }
+  /** Each link leads where it does now: the note it names can have come, gone or moved since the page was drawn. */
+  P.relink = now => {
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks);
-    for (const x of body.el.querySelectorAll('a[data-to]')) {
-      const l = resolved(x.dataset.to);
-      if (l && (l.resolvedPath || !x.classList.contains('new'))) x.replaceWith(link(x.dataset.to, [...x.childNodes]));
+    for (const x of body.el.querySelectorAll('a.wl')) {
+      const to = leads.get(x),
+        a = to != null && resolved(to) && link(to);
+      if (!a || (a.getAttribute('href') === x.getAttribute('href') && a.classList.contains('new') === x.classList.contains('new'))) continue;
+      const had = x === document.activeElement;
+      a.append(...x.childNodes);
+      x.replaceWith(a);
+      if (had) a.focus({ preventScroll: true });
     }
     for (const x of body.el.querySelectorAll('[data-embed]')) {
       const el = ctx.embed(x.dataset.embed, x.dataset.alt);
       if (!el.dataset.embed) x.replaceWith(el);
     }
-  }
+  };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
@@ -787,12 +799,23 @@ function file(P, n) {
   } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {
     const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.\w+$/, '')), b('Save a copy', save))));
     P.leaf.append(leaf);
-    if (VALUES.test(name))
-      fetch(raw(P.path))
-        .then(got => (got.ok ? got.text() : Promise.reject()))
-        .then(text => tableOf(text, name))
+    if (VALUES.test(name)) {
+      const read = () => fetch(raw(P.path)).then(got => (got.ok ? got.text() : Promise.reject()));
+      let shown, was;
+      const first = read()
+        .then(text => tableOf((was = text), name))
         .catch(() => h('p', { class: 'md-embed-lost' }, 'This file could not be read.'))
-        .then(el => leaf.append(el));
+        .then(el => leaf.append((shown = el)));
+      // Written in another program while it is open here: it follows. A file that is gone, or empty while it is written anew, leaves it as it is.
+      P.follow = async () => {
+        await first;
+        const now = await read().catch(() => '');
+        if (!now || now === was) return;
+        const next = tableOf((was = now), name);
+        shown.replaceWith(next);
+        shown = next;
+      };
+    }
     else leaf.append(player(raw(P.path), name, P.stop));
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, turns, null);

@@ -155,8 +155,8 @@ export function noteActions(a, row, done) {
       value: a.note || '', label: 'Edit note', placeholder: 'Your note…', cls: 'live-hn-input', empty: 'Write a note first, or use Delete to remove.',
       cancel: () => { over = true; close(); edit.focus(); },
       save: async note => {
-        over = true;
-        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; throw e; }
+        over = true; const { rev } = a;
+        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; if (box.isConnected) throw e; over = true; return sendLeft(a.rev === rev ? a : { ...a, rev }, note); } // you have gone elsewhere: it is kept, and sent again; what you wrote there since is not written over
         done(); goOn(row, () => buttonOf(a.id, '.live-note-act')); toast('Note saved.');
       },
       changed: () => form.focus(), // what went wrong is said below it

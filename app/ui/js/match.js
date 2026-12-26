@@ -43,6 +43,9 @@ export const spelled = (w, grows, sign = '') => {
     : grows && i === all.length - 1 && HALF.test(x) ? as(x.slice(0, -1)) + (x.length > 1 ? sign : '') + `(?:${x.at(-1)}|${GROWN[x.at(-1)]})` : as(x)).join(sign);
 };
 
+/** One word that may be printed with a hyphen in it: to-day, e-mail, whale-ship. HYPHEN may stand between its letters. */
+export const mayPart = w => /^\p{L}{4,}$/u.test(w), HYPHEN = '[-\\u2010\\u2011]?', PARTED = /[-\u2010\u2011]/;
+
 /** Words that say nothing of a passage by themselves, when a book is looked for by its title. */
 export const COMMON = new Set('a an and as at by for from in is it of on or the to with de del la le les des du el los las un une der das und il lo'.split(' '));
 /** And those that say little of a passage when others were typed beside them. */
@@ -83,6 +86,7 @@ function span(text, { s, whole }, from = 0) {
     const lead = before.length ? `(?:(?:${before.map(w => [...w].join(sign)).join('|')})${sign})?` : '';
     return at(text, `(?<![${WORD}]${sign})${lead}${letters}${sign}${whole ? `(?!${sign}[${WORD}])` : ''}`, from);
   }
+  if (mayPart(s) && PARTED.test(text)) return at(text, `(?<![${WORD}])${spelled(s, !whole, HYPHEN)}${whole ? `(?![${WORD}])` : ''}`, from);
   for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
     if (i && LETTER.test(text[i - 1])) continue;
     if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
