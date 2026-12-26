@@ -167,7 +167,7 @@ const FORMS = new Map('begin began begun|bring brought|build built|buy bought|ca
     word is meant as it stands: in quotes, one alone, or in a script that has no spaces. */
 export function loosely(typed) {
   const terms = termsOf(typed), last = terms.at(-1), out = new Map();
-  if (terms.length < 2 || /["“”„]/.test(typed) || CJK.test(typed) || /[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(typed)) return null;
+  if (terms.length < 2 || /["“”„]/.test(typed) || UNSPACED.test(typed)) return null;
   for (const t of terms) {
     if (ASKING.has(t.s) || SMALL.has(t.s)) continue;
     for (const w of t.s.split(BETWEEN)) {

@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, renameSync } from 'node:fs';
+import { wordsAt } from '../ui/studio/count.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -727,6 +728,13 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
+/** What a book is called as a file: my-novel, and in another script its title as it stands (吾輩は猫である). */
+export function fileNameFor(title, fallback = 'item') {
+  const s = String(title || '').normalize('NFC');
+  if (!/(?!\p{Script=Latin})\p{L}/u.test(s)) return slugify(s.replace(/[đĐ]/g, 'd').replace(/[øØ]/g, 'o').replace(/[łŁ]/g, 'l'), fallback);
+  return [...s.replace(/[\p{Cc}\p{Cf}\\/:*?"<>|]+/gu, (c) => (/^[\u200c\u200d]$/.test(c) ? c : ' ')).replace(/\s+/g, ' ').trim()].slice(0, 60).join('').replace(/^[. ]+|[. ]+$/g, '') || fallback;
+}
+
 /** The day it is here, or was at `d`. */
 export function todayIso(d = new Date()) {
   const y = d.getFullYear();
@@ -735,7 +743,10 @@ export function todayIso(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+const NO_SPACES = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\u{20000}-\u{323af}]/u;
+/** Words between spaces; in a script that has none (Chinese, Japanese, Thai) as the Studio counts them. */
 export function wordCount(textOrArr) {
   const s = Array.isArray(textOrArr) ? textOrArr.join(' ') : String(textOrArr || '');
+  if (NO_SPACES.test(s)) return (s.match(/\S+/g) || []).reduce((n, piece) => n + (NO_SPACES.test(piece) ? wordsAt(piece).length : 1), 0);
   return (s.match(/\S+/g) || []).length;
 }

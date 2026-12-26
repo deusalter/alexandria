@@ -10,6 +10,7 @@
  */
 
 import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
+import { wordCount } from '../fs-atomic.mjs';
 
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
@@ -1729,7 +1730,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
   const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text, fallbackTitle);
 
   const bodyText = text.slice(frontMatter.bodyOffset);
-  const words = (bodyText.match(/\S+/g) || []).length;
+  const words = wordCount(bodyText);
   const opening = extractOpening(text, frontMatter.bodyOffset, 140);
 
   const pluginBlocks = codeBlocks

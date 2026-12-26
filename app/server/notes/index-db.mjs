@@ -11,6 +11,7 @@ import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extr
 import { farFrom, nameWords } from './near.mjs';
 import { noticeRenames } from './renamed-outside.mjs';
 import { watchTree } from '../watch-tree.mjs';
+import { wordCount } from '../fs-atomic.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
@@ -737,7 +738,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'text' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    const words = (raw.match(/\S+/g) || []).length;
+    const words = wordCount(raw);
     baseRecord.words = words;
     baseRecord.opening = extractOpening(raw, 0, 140);
     baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
@@ -747,7 +748,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'canvas' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const info = extractCanvasText(raw);
-    baseRecord.words = (info.text.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(info.text);
     baseRecord.features = { canvas: true, nodes: info.nodeCount, edges: info.edgeCount, valid: info.valid };
     baseRecord.ftsBody = info.text.slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
@@ -755,7 +756,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'table' && size <= 512 * 1024) {
     const raw = await fsp.readFile(absPath, 'utf8');
-    baseRecord.words = (raw.match(/\S+/g) || []).length;
+    baseRecord.words = wordCount(raw);
     baseRecord.ftsBody = raw.slice(0, 256 * 1024);
     return baseRecord;
   }
