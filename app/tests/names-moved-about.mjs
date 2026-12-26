@@ -46,7 +46,7 @@ async function run(way, n) {
   for (const [rel, shut] of Object.entries(PLAIN)) {
     const word = `w${secret.size}-${rel.replace(/\W/g, '')}`;
     await fs.mkdir(path.dirname(at(file(rel))), { recursive: true });
-    await fs.writeFile(at(file(rel)), `The quince of ${word}. stood by the wall for a very long time, and nobody ever asked whose it was.\n`);
+    await fs.writeFile(at(file(rel)), n % 2 ? `The quince of ${word}. stood by the wall for a very long time, and nobody ever asked whose it was.\n` : `quince of ${word}.\n`);
     if (shut) secret.add(word);
   }
   // The rules are spelled the other way than the files.
@@ -158,6 +158,46 @@ try {
       await is(['topaz'], 'The other is in its place');
       await fs.rename(at('../z.md'), at('Harbour.md'));
       await is(['topaz'], 'And it is in the place of the other');
+    }, { closed }));
+    await check(`short notes that change places one after the other, or are away for a while, ${when}`, () => made(`short-slow-${closed}`, { 'Café.md': short('agate'), 'Shut/One.md': short('garnet'), 'Shut/Two.md': short('beryl'), 'Harbour.md': short('onyx'), 'Sail.md': short('topaz'), 'Plan.md': long('opal') }, { items: ['note:Café.md', 'note-folder:Shut'] }, async ({ at, is }) => {
+      await is(['onyx', 'opal', 'topaz'], 'At first');
+      for (const [from, to, by, left] of [['Café.md', 'Harbour.md', 'z.tmp', ['opal', 'topaz']], ['Shut/One.md', 'Sail.md', '../z.md', ['opal']]]) {
+        await fs.rename(at(from), at(by));
+        await is([...left, to === 'Sail.md' ? 'topaz' : 'onyx'], `${from} is away`);
+        await fs.rename(at(to), at(from));
+        await is(left, `${to} is in its place`);
+        await fs.rename(at(by), at(to));
+        await is(left, `And ${from} is in the place of ${to}`);
+      }
+      await fs.rename(at('Shut/Two.md'), at('../z.md'));
+      await is(['opal'], 'Taken out');
+      await fs.writeFile(at('Shut/Two.md'), short('jade'));
+      await is(['opal'], 'Another has its name');
+      await fs.copyFile(at('../z.md'), at('New.md'));
+      await is(['opal'], 'A copy of it comes back');
+      await fs.copyFile(at('Shut/Two.md'), at('Newer.md'));
+      await is(['opal'], 'And one of the other');
+      await fs.copyFile(at('Shut/Two.md'), at('Plan.md'));
+      await is([], 'Laid over an open one');
+    }, { closed }));
+    await check(`one that is written anew as it changes places, and an open one that has the words of a short one, ${when}`, () => made(`anew-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz'), 'Shut/One.md': short('beryl'), 'One.md': short('beryl') }, { items: ['note:Café.md', 'note-folder:Shut'] }, async ({ at, swap, is }) => {
+      const save = async (rel, text) => { await fs.writeFile(at('../save'), text); await fs.rename(at('../save'), at(rel)); };
+      await is(['beryl', 'onyx', 'topaz'], 'At first');
+      await swap('Café.md', 'Harbour.md');
+      await save('Harbour.md', long('agate').replace('stood', 'stands'));
+      await is(['beryl', 'topaz'], 'Changed places');
+      await save('Sail.md', long('topaz').replace('stood', 'stands'));
+      await save('One.md', short('beryl'));
+      await is(['beryl', 'topaz'], 'Open ones that are saved');
+      await fs.rm(at('Shut/One.md'));
+      await is(['beryl', 'topaz'], 'One of two is gone');
+      await fs.writeFile(at('Two.md'), short('beryl'));
+      await is(['beryl', 'topaz'], 'Another begins with the same words');
+      // Saved as a new file, three times: only what it holds in the end is what an open one may not begin with.
+      for (const word of ['topaz', 'opal', 'agate']) { await save('Harbour.md', short(word)); await is(['beryl', 'topaz'], `Saved with ${word}`); }
+      await fs.writeFile(at('Three.md'), short('topaz'));
+      await fs.rm(at('Sail.md'));
+      await is(['beryl', 'topaz'], 'An open one with what it held before');
     }, { closed }));
     await check(`a copy laid over an open note, and two alike in size and time, ${when}`, () => made(`copy-${closed}`, { 'Café.md': long('agate'), 'Harbour.md': long('onyx'), 'Sail.md': long('topaz'), 'Plan.md': long('beryl'), 'Shut.md': long('coral') }, { items: ['note:Café.md', 'note:Shut.md'] }, async ({ at, swap, is }) => {
       await is(['beryl', 'onyx', 'topaz'], 'At first');
