@@ -305,6 +305,26 @@ try {
     for (const rel of ['Tavern.md', 'Summer/Plan.md', stays('Café.md'), stays('Été/Plan.md')]) assert.equal(await may(rel), false, rel);
   });
 
+  // Written down before, without the space: it may be about the other one, about this one, or both.
+  const SPACED = { 'Lent/Plan.md': LINE('plan'), ' Lent/Map.md': LINE('map'), 'Tide.md': LINE('ship'), ' Tide.md': LINE('bell') }, OLDER = { items: ['note-folder:Lent', 'note:Tide.md'] };
+  await check('an older rule about two that differ in a space before the name: the one it names is not opened alone, the other one is', async () => {
+    const { dir, may } = await plain('space-open', SPACED, OLDER), all = async () => Promise.all(Object.keys(SPACED).map(may));
+    await assert.rejects(setFoldersAgentAccess(dir, [{ folder: 'Lent', allowAgents: true }]), /another name first/);
+    await assert.rejects(setExclusion(dir, 'note:Tide.md', false), /another name first/);
+    assert.deepEqual(await all(), [false, false, false, false]);
+    await setFoldersAgentAccess(dir, [{ folder: ' Lent', allowAgents: true }]); await setAllowance(dir, 'note: Tide.md');
+    assert.deepEqual(await all(), [false, true, false, true]);
+    await setFoldersAgentAccess(dir, [{ folder: ' Lent', allowAgents: false }]); await setFoldersAgentAccess(dir, [{ folder: 'Lent', allowAgents: true }]);
+    assert.deepEqual(await all(), [true, false, false, true], 'each has a rule of its own');
+  });
+  for (const outside of [false, true]) for (const [gone, stays] of [['', ' '], [' ', '']]) await check(`an older rule about two that differ in a space: ${outside ? 'another program' : 'the app'} moves the one with${gone ? '' : 'out'} it`, async () => {
+    const { dir, root, may } = await plain(`space-${outside}${gone.length}`, SPACED, OLDER), moves = [[`${gone}Lent`, 'Spring', true], [`${gone}Tide.md`, 'Ebb.md', false]];
+    if (outside) await learnNoteRules(dir);
+    for (const [from, to, isFolder] of moves) { await fs.rename(path.join(root, from), path.join(root, to)); if (!outside) await updatePrivacyForMove(dir, from, to, isFolder); }
+    if (outside) await learnNoteRules(dir);
+    for (const rel of [`Spring/${gone ? 'Map' : 'Plan'}.md`, `${stays}Lent/${stays ? 'Map' : 'Plan'}.md`, 'Ebb.md', `${stays}Tide.md`]) assert.equal(await may(rel), false, rel);
+  });
+
   await check('the rules of two computers are about the same notes', () => {
     for (const [a, b] of [[one, two], [two, one]]) {
       const joined = joinRules({ items: [rule(a('note:Café.md')), rule(a('note-folder:Été'))], allow: [] }, { items: [rule(b('note:Café.md'))], allow: [rule(b('note-folder:Été'))] });

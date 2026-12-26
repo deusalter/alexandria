@@ -1,5 +1,6 @@
 /* One of your notes beside something else you write (the Studio's page): read there and written there as in Notes, and
    saved in the same way. mind/note.js draws it; here it gets a place of its own, and what leads out of it stays there. */
+import { dec } from '../address.js';
 import { h } from '../dom.js';
 import { on } from '../bus.js';
 import { ask, HOME, isNote, ofNotes, parent, stem } from './folders.js';
@@ -61,7 +62,7 @@ export function open(place, o) {
       e.preventDefault();
       e.stopPropagation();
       const [path, query] = a.getAttribute('href').slice(HOME.length + 3).split('?');
-      o.to(path.split('/').map(decodeURIComponent).join('/'), new URLSearchParams(query).get('at'));
+      o.to(dec(path), new URLSearchParams(query).get('at'));
     },
     true,
   );

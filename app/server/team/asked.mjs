@@ -22,6 +22,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { castFor } from '../people/index.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { placeOf } from '../../ui/team/near.js';
@@ -93,7 +94,7 @@ function material(r, reach, novel, was, room) {
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)].join(', ');
 /** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, on what it read elsewhere and on its own pages, so it goes along only while all of that still is, and nothing of this novel was closed since. */
-const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, x.slice(5).replace(/#.*$/, '')).catch(() => false)))).every(Boolean);
+const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
 async function before(archiveDir, chain, reach, most) {
   const chapter = (c) => reach.chapters.some((x) => x.n === c.n && x.open), note = async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!await getNote(archiveDir, p).catch(() => null) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); }, out = []; let whole = true;
   for (const b of chain) {

@@ -822,6 +822,16 @@ function commonPrefixDepth(folderA, folderB) {
   return i;
 }
 
+const MD_END = /\.(?:md|markdown)$/i;
+/** The file at exactly this path, with or without the ending of a note. */
+const named = (lookup, rel) => (lookup.byPath.get(rel) || lookup.byPath.get(`${rel}.md`))?.path;
+/** Where two names in one folder differ only in their capitals, a link means the one that is written like it. */
+function inTheseLetters(paths, name, end) {
+  if (paths.length < 2) return paths;
+  const { dirname, basename } = path.posix, own = paths.filter((p) => basename(p).replace(end, '') === name);
+  return paths.filter((p) => own.includes(p) || !own.some((o) => dirname(o) === dirname(p)));
+}
+
 function disambiguateCandidates(candidates, sourcePath) {
   if (!candidates || candidates.length === 0) return { path: null, ambiguous: false, candidates: [] };
   if (candidates.length === 1) return { path: candidates[0], ambiguous: false, candidates };
@@ -890,15 +900,29 @@ function verifySubpath(lookup, resolvedPath, heading, blockId) {
 /**
  * Resolve a raw Obsidian wiki-link or local Markdown link target against the lookup table.
  */
+/** Where a link leads. A name as it is written goes first, then the nearest one that every computer takes, as notes from Obsidian are called here. */
 export function resolveLinkTarget(lookup, link, sourcePath) {
-  const found = findLinkTarget(lookup, link, sourcePath);
+  const found = namedOrWhole(lookup, link, sourcePath);
   if (found.status !== 'unresolved' || !link.target) return found;
-  // [[What is time?]]: no file here can be called that, and the note of that name is called What is time.
-  const target = safePath(link.target.replace(/\\/g, '/').trim());
-  return target === link.target ? found : findLinkTarget(lookup, { ...link, target }, sourcePath);
+  // [[What is time?]]: there is no file of that name, and the note is called What is time.
+  const raw = link.target.replace(/\\/g, '/').trim(), whole = link.heading ? `${raw}#${link.heading}` : raw;
+  return safePath(raw) === raw && safePath(whole) === whole ? found : namedOrWhole(lookup, link, sourcePath, safePath);
 }
 
-function findLinkTarget(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
+/** `as`: how the name is spelled. */
+function namedOrWhole(lookup, link, sourcePath, as = (name) => name) {
+  const found = leadsTo(lookup, { ...link, target: link.target && as(link.target.replace(/\\/g, '/').trim()) }, sourcePath);
+  if (found.status !== 'unresolved' || !link.target || !link.heading) return found;
+  // There is no such note. A note may have a `#` in its name: then what looks like a heading is the rest of it.
+  // The spaces beside the `#` are not in the link any more.
+  for (const sign of ['#', ' #', '# ', ' # ']) {
+    const whole = leadsTo(lookup, { target: as(link.target.replace(/\\/g, '/') + sign + link.heading) }, sourcePath);
+    if (whole.resolvedPath) return { ...whole, matchedBy: 'whole' };
+  }
+  return found;
+}
+
+function leadsTo(lookup, { target, heading = null, blockId = null, external = false }, sourcePath) {
   if (external) {
     return { resolvedPath: null, status: 'external', matchedBy: null, candidates: [] };
   }
@@ -920,7 +944,7 @@ function findLinkTarget(lookup, { target, heading = null, blockId = null, extern
   if (clean.startsWith('./') || clean.startsWith('../')) {
     const joined = path.posix.normalize(srcFolder ? `${srcFolder}/${clean}` : clean);
     if (!joined.startsWith('..')) {
-      const exact = lookup.byPath.get(joined)?.path
+      const exact = named(lookup, joined)
         || lookup.byPathLower.get(asKey(joined))
         || lookup.byPathNoExtLower.get(asKey(joined));
       if (exact) {
@@ -936,7 +960,7 @@ function findLinkTarget(lookup, { target, heading = null, blockId = null, extern
 
   // 3. Exact or case-insensitive path from notes root
   const directPath =
-    lookup.byPath.get(noLead)?.path ||
+    named(lookup, noLead) ||
     lookup.byPathLower.get(lower) ||
     lookup.byPathNoExtLower.get(lower);
   if (directPath) {
@@ -949,7 +973,7 @@ function findLinkTarget(lookup, { target, heading = null, blockId = null, extern
     const relJoined = `${srcFolder}/${noLead}`;
     const relLower = asKey(relJoined);
     const relPath =
-      lookup.byPath.get(relJoined)?.path ||
+      named(lookup, relJoined) ||
       lookup.byPathLower.get(relLower) ||
       lookup.byPathNoExtLower.get(relLower);
     if (relPath) {
@@ -966,7 +990,7 @@ function findLinkTarget(lookup, { target, heading = null, blockId = null, extern
     // Try exact filename first (covers attachments like `photo.png`, `doc.pdf`, `board.canvas`, and `Note.md`)
     const byName = lookup.byNameLower.get(lower);
     if (byName && byName.length > 0) {
-      const pick = disambiguateCandidates(byName, sourcePath);
+      const pick = disambiguateCandidates(inTheseLetters(byName, noLead, /$/), sourcePath);
       if (pick.ambiguous) {
         return { resolvedPath: null, status: 'ambiguous', matchedBy: 'name', candidates: pick.candidates };
       }
@@ -977,7 +1001,7 @@ function findLinkTarget(lookup, { target, heading = null, blockId = null, extern
     // Try Markdown note stem
     const byStem = lookup.byStemLower.get(stemKey);
     if (byStem && byStem.length > 0) {
-      const pick = disambiguateCandidates(byStem, sourcePath);
+      const pick = disambiguateCandidates(inTheseLetters(byStem, noLead.replace(MD_END, ''), MD_END), sourcePath);
       if (pick.ambiguous) {
         return { resolvedPath: null, status: 'ambiguous', matchedBy: 'stem', candidates: pick.candidates };
       }
@@ -1010,7 +1034,11 @@ function extractTargetLeafLower(targetRaw) {
 
 function collectLeafKeysForRow(row, targetSet) {
   if (!row) return;
-  if (row.stem_lower) targetSet.add(row.stem_lower);
+  if (row.stem_lower) {
+    targetSet.add(row.stem_lower);
+    targetSet.add(extractTargetLeafLower(row.stem_lower)); // as it is kept of a link to it
+    if (row.stem_lower.includes('#')) targetSet.add(extractTargetLeafLower(row.stem_lower.split('#')[0])); // [[Week #1]] is kept as a link to Week
+  }
   if (row.name_lower) {
     targetSet.add(row.name_lower);
     const stripped = row.name_lower.replace(/\.(?:md|markdown)$/i, '');

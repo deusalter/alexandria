@@ -7,7 +7,7 @@ import { atomicWriteJson, copyToTrash, moveToTrash, safeResolve } from '../fs-at
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
-import { sameName } from '../notes/same-name.mjs';
+import { sameName, wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
@@ -17,7 +17,7 @@ const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x)
 const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:');
 const keyOf = (ref) => (isFiled(ref) ? sameName(ref) : ref);
 const openOf = (ref) => (isFiled(ref) && /^(win32|darwin)$/.test(process.platform) ? ref.toLowerCase() : ref);
-const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
+const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: wholeRef(x.ref) }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
 const textOf = (x) => JSON.stringify(x);
 

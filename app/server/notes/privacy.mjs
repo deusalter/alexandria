@@ -9,7 +9,7 @@ import { filesOfRule } from '../memory/entry-rules.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
-import { isOfTwo, onDisk, openedName, renameFirst, restOf, sameName } from './same-name.mjs';
+import { closedBy, isOfTwo, looseRef, onDisk, openedName, renameFirst, restOf, sameName, wholeRef } from './same-name.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 /** The rules for every linked note there is, and every one to come. */
@@ -24,9 +24,8 @@ export const SCOPES = ['all:linked-notes', 'all:notes', 'all:memory'];
 export function normalizeFolderPath(raw) {
   const s = String(raw ?? '')
     .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .trim();
-  if (!s || s === '.') return '';
+    .replace(/^\/+|\/+$/g, '');
+  if (!s.trim() || s === '.') return '';
   if (s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
     const err = new Error('Invalid folder path.');
     err.statusCode = 400;
@@ -38,9 +37,8 @@ export function normalizeFolderPath(raw) {
 export function normalizeNotePath(raw) {
   const s = String(raw ?? '')
     .replace(/\\/g, '/')
-    .replace(/^\/+|\/+$/g, '')
-    .trim();
-  if (!s || s === '.' || s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+    .replace(/^\/+|\/+$/g, '');
+  if (!s.trim() || s === '.' || s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
     const err = new Error('Invalid note path.');
     err.statusCode = 400;
     throw err;
@@ -98,14 +96,14 @@ export async function readPrivacyDoc(archiveDir) {
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
     items: items.map((x) => ({
-      ref: x.ref.trim(),
+      ref: wholeRef(x.ref),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
       ...filesOfRule(x),
     })),
     allow: allow.map((x) => ({
-      ref: x.ref.trim(),
+      ref: wholeRef(x.ref),
       kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
       label: typeof x.label === 'string' ? x.label : '',
       added: typeof x.added === 'string' ? x.added : todayIso(),
@@ -125,11 +123,12 @@ export function evaluateAgentAccess(privacyDoc, relPath, options) {
 /** The same for many notes: `(relPath, { isFolder })` asks the rules as they are now. */
 export function agentAccess(privacyDoc) {
   const excludedExact = new Set();
-  const excludedNames = new Map();
+  const excludedNames = new Map(), loose = new Map();
   for (const x of privacyDoc?.items || []) {
     excludedExact.add(x.ref);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
       excludedNames.set(sameName(x.ref), x.ref);
+      loose.set(looseRef(x.ref), x.ref);
     }
   }
 
@@ -140,7 +139,7 @@ export function agentAccess(privacyDoc) {
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) allowNames.set(openedName(x.ref), x.ref);
   }
 
-  const findExcluded = (ref) => excludedExact.has(ref) ? ref : excludedNames.get(sameName(ref)) || null;
+  const findExcluded = (ref) => (excludedExact.has(ref) ? ref : excludedNames.get(sameName(ref)) || (!findAllowed(ref) && loose.get(looseRef(ref))) || null);
   const findAllowed = (ref) => allowExact.has(ref) ? ref : allowNames.get(openedName(ref)) || null;
 
   return (relPath, { isFolder = false } = {}) => {
@@ -187,6 +186,7 @@ export function withoutHidden(rules) {
       if (isNote(x)) return !access(x.ref.slice('note:'.length)).allowed;
       if (!isFolder(x)) return true;
       const folder = normalizeFolderPath(x.ref.slice('note-folder:'.length));
+      if (rules.items.some((y) => looseRef(y.ref) === looseRef(x.ref) && sameName(y.ref) !== sameName(x.ref))) return true; // an older rule closes it
       return folder ? !access(parentOf(folder), { isFolder: true }).allowed : rules.items.some((y) => SCOPES.includes(y.ref));
     } catch {
       return true; // not a path: it is about nothing here
@@ -287,7 +287,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
       const ref = folderRef(folder);
       const name = sameName(ref);
       const label = folder || 'Notes root';
-      if (allowAgents && itemsMap.has(name) && (await isOfTwo(archiveDir, ref))) throw renameFirst();
+      if (allowAgents && itemsMap.has(name) && (await isOfTwo(archiveDir, ref, doc.items))) throw renameFirst();
       itemsMap.delete(name);
 
       if (!allowAgents) {
@@ -367,7 +367,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
   const list = (Array.isArray(entries) ? entries : [])
     .filter((e) => e && typeof e.ref === 'string' && e.ref.trim())
     .map((e) => ({
-      ref: e.ref.trim(),
+      ref: wholeRef(e.ref),
       kind: typeof e.kind === 'string' && e.kind.trim() ? e.kind.trim() : 'item',
       label: typeof e.label === 'string' ? e.label : '',
       allowAgents: Boolean(e.allowAgents),
@@ -387,7 +387,7 @@ export async function setEntityAgentAccess(archiveDir, entries) {
       const prevItem = itemsMap.get(name);
       if (allowAgents) {
         // A rule that names its files was made by you, for an entry that is there.
-        if (prevItem && !prevItem.files && !(/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref)))) {
+        if (prevItem && !prevItem.files && !(/^note(-folder)?:/.test(ref) && (await isOfTwo(archiveDir, ref, doc.items)))) {
           itemsMap.delete(name);
           changed = true;
         }
@@ -491,23 +491,42 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
 }
 
 /**
+ * Rules that were written down before without the spaces around a name, for `rel` and what is in it, also as they are written
+ * now, so that they go along with it. The older ones stay: they may be about another folder too.
+ */
+function withOlder(doc, rel, isFolder) {
+  const tight = rel.trimStart(), more = [], has = new Set(doc.items.map((x) => sameName(x.ref)));
+  if (rel === rel.trim()) return doc;
+  for (const x of doc.items) {
+    const [, kind, its] = /^(note(?:-folder)?:)(.*)$/s.exec(x.ref) || [];
+    if (!kind) continue;
+    const own = kind === (isFolder ? 'note-folder:' : 'note:') && sameName(its) === sameName(rel.trim());
+    const inside = isFolder && sameName(its).startsWith(`${sameName(tight)}/`);
+    const ref = own ? kind + rel : inside ? `${kind}${rel}/${restOf(its, tight)}` : null;
+    if (ref && !has.has(sameName(ref))) more.push({ ...x, ref, label: ref.slice(kind.length) });
+  }
+  return more.length ? { ...doc, items: [...doc.items, ...more] } : doc;
+}
+
+/**
  * The rules when `fromRel` is called `toRel`, the same ones when none is about it. A permission goes along with another
  * name, and ends when it is moved into a folder that is private. `left`: the files that stay in the folder of a note.
  */
-function rulesAfter(doc, fromRel, toRel, isFolder, left, stays) {
+function rulesAfter(was, fromRel, toRel, isFolder, left, stays) {
+  const doc = withOlder(was, fromRel, isFolder);
   const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays), fromRel, toRel));
   const items = [...moved.items], own = sameName(`note:${fromRel}`);
 
   // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing. In other letters it says the same.
   const { allowed, matchedRule } = isFolder || sameName(fromRel) === sameName(toRel) ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
-  if (!allowed && matchedRule.startsWith('note:') && sameName(matchedRule) !== own) {
+  if (!allowed && matchedRule.startsWith('note:') && sameName(matchedRule) !== own && !items.some((x) => sameName(x.ref) === sameName(`note:${toRel}`))) {
     items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
   }
   // The rule goes with the note; copies a sync program made of it that stay behind stay private.
   if (!isFolder && doc.items.some((x) => sameName(x.ref) === own)) items.push(...copiesLeft({ items, allow: moved.allow }, fromRel, left));
 
-  const same = moved.items === doc.items && moved.allow === doc.allow && items.length === doc.items.length;
-  return same ? doc : { ...doc, items, allow: moved.allow };
+  const same = moved.allow === was.allow && items.length === was.items.length && (moved.items === was.items || items.every((x) => was.items.some((y) => y.ref === x.ref)));
+  return same ? was : { ...doc, items, allow: moved.allow };
 }
 
 /** The rules of `doc` after all of `moves`. `areDone`: what still has an old name then is another one, spelled another way. */
@@ -516,7 +535,7 @@ async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
   for (const folder of moves[0][2] ? [] : await onDisk(root, path.posix.dirname(moves[0][0]))) {
     left.push(...(await fs.readdir(path.join(root, folder)).catch(() => [])).map((name) => (folder ? `${folder}/${name}` : name)).filter((rel) => !going.has(rel)));
   }
-  for (const [from, to] of areDone ? moves : []) if (sameName(from) !== sameName(to) && (await onDisk(root, from)).length) stays.add(from);
+  for (const [from, to, isFolder] of areDone ? moves : []) if (sameName(from) !== sameName(to) && (await closedBy(archiveDir, (isFolder ? 'note-folder:' : 'note:') + from, doc.items)).length) stays.add(from);
   return moves.reduce((rules, [from, to, isFolder]) => rulesAfter(rules, from, to, isFolder, left, stays.has(from)), doc);
 }
 

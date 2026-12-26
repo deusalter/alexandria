@@ -15,7 +15,7 @@ import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
-import { linksOf, placeIn, renderEmbed, writtenBase } from './embed.js';
+import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
@@ -78,26 +78,25 @@ export async function note(P, at) {
     }
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
-  const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
   const leads = new WeakMap(); // each link on the page: what is written in it
   const link = (target, shown) => {
     target = target.trim();
     const l = resolved(target),
       path = l && l.resolvedPath,
       day = l && !path && dayAt(target),
-      at = target.indexOf('#'),
-      here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
+      place = path ? placeAfter(target, path) : target.slice(1),
+      here = target[0] === '#' || (!!place && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
     const a = h(
       'a',
       {
         class: 'wl' + (l && !path && !day ? ' new' : ''),
         'data-to': path ? null : target,
-        href: path ? toNote(path) + spot(target) : day ? toDay(day) : '#',
+        href: path ? toNote(path) + spotAt(place) : day ? toDay(day) : '#',
         onclick: here
           ? e => {
               if (e.ctrlKey || e.metaKey || e.shiftKey) return;
               e.preventDefault();
-              arrive(target.slice(at + 1));
+              arrive(place);
             }
           : path || day
             ? null
@@ -124,7 +123,7 @@ export async function note(P, at) {
     try {
       const x = await ask('/api/notes/resolve', { target, from: from || P.path || (P.folder ? P.folder + '/new.md' : '') }); // or it is still nothing but its template
       const path = x && x.resolvedPath;
-      if (path) return lead(path, undefined, target.split('#').slice(1).join('#'));
+      if (path) return lead(path, undefined, placeAfter(target, path));
       if (x?.chapter) return go('#studio/' + x.chapter.id); // what you link to is in the Studio now
       const day = dayAt(target);
       if (day) return go(toDay(day));

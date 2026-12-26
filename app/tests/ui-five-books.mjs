@@ -16,7 +16,7 @@ for (const turned of [false, true]) await check('five books, each a little furth
   await p.waitForFunction(async (n) => { const s = JSON.stringify(await (await fetch('/api/state')).json()); return n.every((x) => s.includes(x)); }, left.map((x) => x.block || x.textId)); await p.close(); await t.restart();
   const q = await t.page('#library', { ready: '.shelf [role=option]' });
   for (const x of left) {
-    await q.evaluate((id) => { location.hash = '#library/' + id; }, x.work); await q.waitForFunction((id) => ALEXANDRIA.get(id) && /^Continue|^Read/.test(document.querySelector('.lib-hand .primary')?.textContent || '') && location.hash.endsWith(id), x.work); await q.click('.lib-hand .primary'); await here(q, x.work); if (turned) await turn(q, true);
+    await q.evaluate((id) => { location.hash = '#library/' + id; }, x.work); await q.waitForFunction((id) => ALEXANDRIA.get(id) && /^Continue|^Read/.test(document.querySelector('.lib-hand .primary')?.textContent || '') && location.hash.endsWith(id), x.work); await q.click('.lib-hand .primary'); await here(q, x.work); if (turned) await turn(q, true); if (x.block) await q.waitForFunction(() => AX.state.page.flow.place().block); // a chapter opens at its title and goes to the words from there
     const now = await at(q); equal([now.textId, now.block], [x.textId, x.block], x.work); await q.evaluate(() => { location.hash = '#library'; }); await q.waitForSelector('.shelf [role=option]');
   }
   await q.close();

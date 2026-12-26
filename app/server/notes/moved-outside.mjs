@@ -13,7 +13,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { isSyncTempFile } from '../sync/names.mjs';
 import { rulesChanged } from '../memory/rules-changed.mjs';
 import { agentAccess, closedWhereItIs, copiesLeft, movedRules, readPrivacyDoc, SCOPES, withoutHidden } from './privacy.mjs';
-import { sameName } from './same-name.mjs';
+import { looseRef, sameName } from './same-name.mjs';
 
 const RULES = ['privacy', 'exclusions.json'];
 const CACHE = ['.alexandria', 'note-prints.json'];
@@ -299,6 +299,8 @@ function followed(rules, come, { names, folders }, prints) {
   const dirsBefore = new Set(prints.folders.map(low));
   const seen = new Set(prints.seen.map(low));
   const gone = (rel) => !here.has(low(rel));
+  // Another one that this rule closes too, because only the spaces around its name differ (`looseRef`), is still here.
+  const stays = (kind, rel, all) => all.some((x) => low(x) !== low(rel) && looseRef(kind + x) === looseRef(kind + rel) && !next.items.some((y) => low(y.ref) === low(kind + x)));
   const before = agentAccess(rules);
   const shut = Object.keys(prints.files).filter((rel) => !before(rel).allowed);
   const opened = new Set(); // new names of what you opened; when a private one with the same words went too, nobody can say
@@ -324,7 +326,7 @@ function followed(rules, come, { names, folders }, prints) {
         if (moves.has(`${folder}\n${to}`)) continue;
         moves.set(`${folder}\n${to}`, [folder, to]);
         // One that went along with the folder around it has its new name already.
-        const moved = movedRules(next, folder, to, true);
+        const moved = movedRules(next, folder, to, true, stays(FOLDER, folder, folders));
         if (moved.items !== next.items) next = { ...next, ...closedWhereItIs(moved, folder, to) };
       }
     }
@@ -337,7 +339,7 @@ function followed(rules, come, { names, folders }, prints) {
     if (!access.allowed) return;
     next = { ...next, allow: next.allow.filter((x) => low(x.ref) !== low(NOTE + rel)) }; // that was for what it held before
     const its = from && next.items.find((x) => low(x.ref) === low(NOTE + from));
-    const items = [...next.items.filter((x) => x !== its), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
+    const items = [...next.items.filter((x) => x !== its || stays(NOTE, from, names)), { kind: 'linked-note', added: todayIso(), ...its, ref: NOTE + rel, label: rel }];
     next = { ...next, items: its ? [...items, ...copiesLeft({ ...next, items }, from, names)] : items };
   };
   const shutLike = likeIn(shut, (rel) => prints.files[rel]);
