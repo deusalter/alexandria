@@ -4,6 +4,7 @@ import { enc } from '../address.js';
 import { A, AGENTS, agentName, api, putWords, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
@@ -290,14 +291,15 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   const onLine = () => P.leaf.contains(document.activeElement) && document.activeElement.matches('textarea'),
     ready = is => (is === undefined ? 'ready' in P.leaf.dataset && onLine() : void P.leaf.toggleAttribute('data-ready', is));
   let onIts = false; // the way there: its words are being fetched
-  const begin = () => {
+  // again: the page was drawn once more, and where you are on it is not touched.
+  const begin = again => {
       const box = scroll.querySelector('.today .db-write'),
         there = () => ready(onLine());
       if (!box) {
         const sheet = scroll.querySelector('.today .sheet');
         if (!sheet?.goOn) return Promise.resolve();
         onIts = true;
-        return sheet.goOn().then(there).finally(() => (onIts = false));
+        return sheet.goOn(again).then(there).finally(() => (onIts = false));
       }
       box.focus({ preventScroll: true });
       box.setSelectionRange(box.value.length, box.value.length);
@@ -307,7 +309,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     // A key of the app's own, Alt and a letter, is not writing.
     touched = e => /^(Shift|Control|Alt|Meta)$/.test(e.key) || (e.type === 'keydown' && e.altKey && !e.ctrlKey) || ready(false);
   for (const over of ['keydown', 'pointerdown', 'input']) P.leaf.addEventListener(over, touched, true);
-  if (writing && waiting === address) begin();
+  if (writing && waiting === address) begin(true);
   // Left open overnight, the page turns when you come back to it.
   const turn = () => iso() !== today && (ready() || !P.leaf.contains(document.activeElement)) && redraw();
   addEventListener('focus', turn);
@@ -361,7 +363,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     offArchive();
     P.leaf.removeEventListener('focusout', onFocusOut);
   });
-  return { begin: writing ? begin : () => null };
+  return { begin: writing ? () => begin() : () => null };
 }
 /** Puts days in the order an agent asked for, and says what each is headed by. */
 function grouped(days, order) {
@@ -447,7 +449,7 @@ function yours(P, m) {
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
   const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')]; // of what is only shown none can be ticked
-  const open = async (at, box = -1, wanted = () => true) => {
+  const open = async (at, box = -1, wanted = () => true, stays = false) => {
     // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
     const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
       stood = still.children[pressed]?.getBoundingClientRect().top;
@@ -486,12 +488,16 @@ function yours(P, m) {
       if (el.parentNode === s.el) Object.assign(had[i], { reads: el.reads }).dataset.i = el.dataset.i;
       el.replaceWith(had[i]);
     });
-    const keyboard = boxes(still).indexOf(document.activeElement);
+    const keyboard = boxes(still).indexOf(document.activeElement), days = still.closest('.scroller'), stoodAt = days && inSight(days);
     inRow.set(still.closest('.db-day'), k);
     still.replaceWith((now = s.el));
     boxes(now)[keyboard]?.focus({ preventScroll: true });
     if (box >= 0) return boxes(now)[box]?.click();
-    if (!at) return s.el.lastChild.click();
+    if (!at) {
+      s.el.lastChild.click();
+      if (stays && days) putBack(days, stoodAt); // the page was drawn again: you may be reading further down
+      return;
+    }
     const it = s.el.children[pressed];
     if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
     // Where the day cannot be scrolled so far, under a heading that was not shown, it is still what you pressed.
@@ -525,12 +531,12 @@ function yours(P, m) {
   const head = still.firstElementChild;
   if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   /** Opens it at its end, unless you have gone to something else meanwhile. */
-  still.goOn = () => {
+  still.goOn = stays => {
     const from = document.activeElement;
     return open(null, -1, () => {
       const at = document.activeElement;
       return at === from || !at || at === document.body || at.id === 'main';
-    });
+    }, stays);
   };
   return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }
