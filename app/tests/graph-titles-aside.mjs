@@ -172,5 +172,32 @@ test('a trace is crossed where it comes as near as the drawing is coarse', () =>
   assert.equal(red.length, 8, 'one that carries too little is not drawn');
   assert.deepEqual([[12, 20, 30, 30], [13, 20, 30, 30], [0, 40, 95, 60]].map(q => crossed(red, q, 2)), [1, 0, 2]);
 });
+test('a title stays where it stood beside its shape while the sheet is moved', () => {
+  let held = 0;
+  for (const [kind, size] of Object.entries(kinds))
+    for (let seed = 1; seed <= 12; seed++) {
+      const base = sheet(seed * 7919, size), was = again(base), [dx, dy] = [(seed % 7) - 3, (seed % 5) - 2];
+      const to = quickly(was, 1, 90, 1);
+      const moved = q => [q[0] + dx, q[1] + dy, q[2] + dx, q[3] + dy];
+      const titles = base.titles.map(({ of, q, x, y }, i) => ({ of, q: moved(q), x: x + dx, y: y + dy, held: { w: q[2] - q[0], h: q[3] - q[1], by: 1, at: to[i] && [(to[i][0] + to[i][2]) / 2 - x, (to[i][1] + to[i][3]) / 2 - y] } }));
+      const fixed = base.taken.slice(0, 2), now = { ...base, titles, taken: [...fixed, ...titles.map(t => t.q)], centers: base.centers.map(([x, y]) => [x + dx, y + dy]), cores: base.cores.map(moved), atX: n => base.atX(n - dx), atY: n => base.atY(n - dy), paths: base.paths.map(p => ({ n: p.n, verts: p.verts.map(([x, y]) => [x + dx, y + dy]) })) };
+      const next = quickly(now, 1, 90, 1);
+      for (const [i, q] of to.entries()) {
+        const want = moved(q || base.titles[i].q), clear = want[0] >= 2 && want[1] >= 2 && want[2] <= size.wide - 2 && want[3] <= size.high - 2 && !fixed.some(o => want[0] - 3 < o[2] + 3 && want[2] + 3 > o[0] - 3 && want[1] - 3 < o[3] + 3 && want[3] + 3 > o[1] - 3);
+        if (q && !clear) break; // the edge is in its way, and those after it see where it went
+        assert.deepEqual(next[i] || titles[i].q, want, `${kind}, sheet ${seed}: title ${i} hops`);
+        held++;
+      }
+    }
+  assert.ok(held > 60, `only ${held}`);
+  return ` (${held})`;
+});
+test('where land stands up, a title goes away from the tip of the shape below it', () => {
+  const none = new Int32Array(101 * 101), box = [150, 150, 250, 170];
+  const ask = rise => stepAside([{ of: 0, q: [...box], x: 200, y: 100 }], { sheet: { wide: 500, high: 400, atX: n => clamp(Math.round(n / 5), 0, 100), atY: n => clamp(Math.round(n / 5), 0, 100) }, land: { side: 100, sum: none, ways: none }, taken: [], cores: [], centers: [[200, 100], [200, 270]], reach: [40, 40], rise, red: new Float64Array(0), pad: 1, beside: 90 })[0];
+  assert.equal(ask(null), null, 'on flat land it stands well');
+  const [x0, y0, x1, y1] = ask([60, 80]), far = (x, y, up) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - up - y1));
+  assert.ok(far(200, 100, 60) < far(200, 270, 80), `it stands at ${[x0, y0, x1, y1]}`);
+});
 console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);
