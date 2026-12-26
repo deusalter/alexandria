@@ -448,9 +448,10 @@ function assertSafeRelativePosixPath(relPath, label = 'Backup path', { allowTrai
 }
 
 /**
- * Validate archive file paths for safety, duplicates, case-insensitive collisions,
- * and file-vs-directory conflicts. Used identically by createArchiveBackup and inspectBackup.
+ * Validate archive file paths for safety, duplicates, file-vs-directory conflicts, and, where the disk
+ * takes them for one, names that differ only in their capitals. Used identically by createArchiveBackup and inspectBackup.
  */
+const CAPITALS_COUNT = process.platform !== 'win32' && process.platform !== 'darwin';
 function assertNoPathCollisions(paths, label = 'Backup path') {
   const seenExact = new Set();
   const seenLower = new Set();
@@ -461,7 +462,7 @@ function assertNoPathCollisions(paths, label = 'Backup path') {
     if (seenExact.has(p)) {
       throw httpError(400, `${label} contains a duplicate path: ${p}`);
     }
-    const lower = p.toLowerCase();
+    const lower = CAPITALS_COUNT ? p : p.toLowerCase();
     if (seenLower.has(lower)) {
       throw httpError(400, `${label} contains colliding case-insensitive paths: ${p}`);
     }
@@ -1439,13 +1440,13 @@ async function collectArchiveFileEntries(
   const rootReal = await fs.realpath(base);
   const activeRealpaths = new Set([process.platform === 'win32' ? rootReal.toLowerCase() : rootReal]);
   const collected = [];
-  const listed = new Map(); // by its name in small letters
+  const listed = new Map(); // by the name in small letters: the files that are called so
   let runningBytes = 0;
 
   async function addRegularFile(fullPath, relPosix) {
-    const named = listed.get(relPosix.toLowerCase());
-    if (named) {
-      if (named.path === relPosix) return;
+    const alike = listed.get(relPosix.toLowerCase()) || [];
+    if (alike.some((x) => x.path === relPosix)) return;
+    for (const named of alike) {
       // Renamed only in its capitals since it was listed: one file, not two.
       const [was, is] = await Promise.all([fs.stat(named.fullPath, { bigint: true }), fs.stat(fullPath, { bigint: true })]);
       if (was.ino === is.ino && was.dev === is.dev) return;
@@ -1463,7 +1464,7 @@ async function collectArchiveFileEntries(
       throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
     collected.push({ path: relPosix, fullPath, size, sha256 });
-    listed.set(relPosix.toLowerCase(), { path: relPosix, fullPath });
+    listed.set(relPosix.toLowerCase(), [...alike, { path: relPosix, fullPath }]);
   }
 
   async function walk(currentDir, relPrefix) {
@@ -2378,6 +2379,8 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             continue;
           }
           const stagedPath = safeResolve(stagingDir, ...desc.path.split('/'));
+          // This disk may take two names for one that were apart where the backup was made: then one would be lost.
+          if (await pathExists(stagedPath)) throw httpError(400, `This disk cannot keep two files whose names differ only in their capitals: ${desc.path}. Nothing was changed.`);
           const streamed = await streamZipEntry(source, desc.entry, {
             remainingBudget,
             maxBytes,

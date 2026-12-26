@@ -23,6 +23,7 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown, rewriteLinksInMarkdown } from './markdown.mjs';
+import { pagesBeyond, relinkBeyond } from './beyond.mjs';
 import {
   classifyExtension,
   notesRootDir,
@@ -61,10 +62,11 @@ import {
   closeAsBefore,
   rulesIn,
 } from './privacy.mjs';
+import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
-import { movedInApp } from './moved-outside.mjs';
+import { movedInApp, wroteHere } from './moved-outside.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
 import { openingOf } from './opening.mjs';
@@ -1223,6 +1225,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     };
     taken();
 
+    await wroteHere(archiveDir, relPath, content, { isNew: true }).catch(() => {});
     // Looked at again as the words go into place: another program may have made the file meanwhile.
     await atomicWriteFile(absPath, content, 'utf8', { lastLook: taken });
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
@@ -1343,6 +1346,7 @@ export async function saveNote(
     };
 
     // Write the person's words verbatim, atomically.
+    await wroteHere(archiveDir, normPath, content).catch(() => {});
     const write = () => atomicWriteFile(absPath, content, 'utf8', { lastLook });
     try {
       await (confirmed ? keepWhatGoes(archiveDir, absPath, existingDecoded.text, content, write) : write());
@@ -1826,9 +1830,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         if (page) pages.push({ ...page, rel, work });
       }
     }
+    // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
+    const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
+    const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];
-    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })) };
+    const plan = { from: fromPath, to: toPath, isDir, versions, writes: pages.filter((p) => p.changes > 0).map((p) => ({ path: p.path, was: p.was, text: p.text })), beyond };
     const at = await beginMove(archiveDir, plan);
 
     const moveIt = async (from, to, look) => {
@@ -1898,6 +1905,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         skippedFiles.push({ path: planned.path, reason: 'busy' });
       }
     }
+    const others = await relinkBeyond(archiveDir, beyond, inOthers);
     await endMove(archiveDir);
 
     // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
@@ -1938,7 +1946,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         filesMoved: movedMap.size,
       },
       updatedFiles,
-      ...(skippedFiles.length ? { skippedFiles } : {}),
+      ...(others.updated.length ? { updatedBeyond: others.updated } : {}), // chapters and days, by their paths in the archive
+      ...(skippedFiles.length || others.skipped.length ? { skippedFiles: [...skippedFiles, ...others.skipped] } : {}),
     };
   });
 }
@@ -2154,8 +2163,8 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync =
   return look();
 }
 
-/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. */
-export async function listRows(archiveDir, { made = false } = {}) {
+/** Every file with its properties, tags and links, for the views of a base. made: also when each was made. said: also what its text says of itself, and its tasks. */
+export async function listRows(archiveDir, { made = false, said = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir);
   const links = new Map();
   for (const l of db.prepare('SELECT source_path AS at, COALESCE(resolved_path, target_path_raw) AS leads, kind FROM links ORDER BY source_path, link_start').all()) {
@@ -2167,6 +2176,14 @@ export async function listRows(archiveDir, { made = false } = {}) {
     path: r.path, size: r.size, mtime: r.mtime_ms, tags: JSON.parse(r.tags_json || '[]'), props: JSON.parse(r.frontmatter_json || '{}'),
     links: [...(links.get(r.path)?.links || [])], embeds: [...(links.get(r.path)?.embeds || [])],
   }));
+  if (said) {
+    const at = new Map(rows.map((r) => [r.path, r]));
+    for (const t of db.prepare('SELECT source_path AS at, line, status, done, text FROM tasks ORDER BY source_path, line').all()) (at.get(t.at).tasks ||= []).push({ line: t.line, status: t.status, done: !!t.done, text: t.text });
+    for (const n of db.prepare("SELECT path, coalesce(said, body) AS text FROM notes_fts WHERE instr(body, '::')").iterate()) {
+      const fields = /\.md$/i.test(n.path) && fieldsIn(n.text);
+      if (fields) at.get(n.path).fields = fields;
+    }
+  }
   if (made) {
     const root = notesRootDir(archiveDir);
     for (let i = 0; i < rows.length; i += 64) await Promise.all(rows.slice(i, i + 64).map(async (r) => { const st = await pathStat(path.join(root, r.path)); if (st) r.ctime = Math.round(st.birthtimeMs || st.mtimeMs); }));
