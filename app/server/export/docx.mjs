@@ -299,10 +299,12 @@ function renderTable(block, ctx, chapterFootnotes, inNote = false) {
   const em = ctx.preset === 'manuscript' ? 240 : 200, widest = (list) => Math.max(...list.map((x) => cellWide(x, em)));
   const wants = texts.map(widest), needs = texts.map((t) => widest(t.flatMap((x) => x.split(/\s+/))));
   const sum = (list) => list.reduce((a, b) => a + b, 0);
-  let widths = wants;
+  // Where Georgia is not installed another face stands in, and it is wider: every word has up to a fifth more, as far as the page has it.
+  const eased = (list) => { const sides = 300 * list.length, more = Math.min(1.2, Math.max(1, (room - sides) / (sum(list) - sides))); return list.map((w) => 300 + (w - 300) * more); };
+  let widths = eased(wants);
   if (sum(wants) > room) {
-    const spare = room - sum(needs), more = wants.map((w, i) => w - needs[i]);
-    widths = spare > 0 ? needs.map((n, i) => n + (more[i] / sum(more)) * spare) : needs.map((n) => (n / sum(needs)) * room);
+    const least = eased(needs), spare = room - sum(least), more = wants.map((w, i) => Math.max(0, w - least[i])), all = sum(more) || 1;
+    widths = spare > 0 ? least.map((n, i) => n + (more[i] / all) * spare) : needs.map((n) => (n / sum(needs)) * room);
   }
   widths = widths.map(Math.round);
   // The rules are the cells' own: not every reader of Word files keeps a border of the table to its edge.
