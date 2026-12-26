@@ -4,9 +4,6 @@
 
 /* Unscoped menu swatch (contract requirement) */
 
-/* Bodoni draws + / × and − in hairlines, which vanish at the size of a label: these four come from the face you write in. */
-@font-face { font-family: "Legenda signs"; font-weight: 400 900; font-display: swap; src: url("/ui/fonts/alegreya/Alegreya-VF.woff2") format("woff2"); unicode-range: U+2B, U+2F, U+D7, U+2212; }
-
 /* ------------------------------------------------------------------ tokens: salt pan (day) */
 html[data-theme=legenda] {
   --ground: #F3F3EE;
@@ -158,10 +155,10 @@ html[data-theme=legenda][data-light=night] {
   color-scheme: dark;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=legenda] { --margin-w: 244px; --gutter: 38px; }
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=legenda] { --margin-w: 220px; --gutter: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -696,10 +693,10 @@ html[data-theme=legenda] .mi .md,
 html[data-theme=legenda] .mi .mk {
   font-size: calc(10.5px * var(--ax-scale, 1));
 }
-@media (max-width: 1360px) {
+@media (max-width: 85em) {
   html[data-theme=legenda] .disc-pane { padding: 28px 36px 80px; }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=legenda] .yr,
   html[data-theme=legenda] .mi,
   html[data-theme=legenda] .dl-h,
@@ -931,11 +928,11 @@ html[data-theme=legenda] #toast {
 .lg-gutter-shade {
   position: fixed;
   top: 0;
-  bottom: 0;
+  bottom: calc(48 * var(--u, 1px));   /* it ends softly above the words at the foot, which begin at the very edge when something stands beside the page */
   left: 0;
   width: clamp(20px, 4vw, 78px);
-  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
-  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh));
+  -webkit-mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
+  mask-image: linear-gradient(transparent var(--bar-h), #000 calc(var(--bar-h) + 20vh), #000 80%, transparent);
   pointer-events: none;
   background: linear-gradient(90deg, rgba(36, 35, 43, .03), transparent);
 }
@@ -959,6 +956,20 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. Every “font:” puts them back, so this one has the last word;
    the names of the other themes keep their own cut. */
 html[data-theme=legenda] .even, html[data-theme=legenda] body :not(.look, .look *) { font-variation-settings: "opsz" 13 !important; }
+
+/* A folder: its page reaches past its sheet, so that the beast beside its rows moves as they do. */
+@media (min-width: 860px) {
+  html[data-theme=legenda] .nts .nt-leaf:has(> .fp:not(.cs, .tr)) { overflow: visible; --lg-side: calc(296 * var(--u)); }
+  html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) { width: calc(100% + var(--lg-side)); padding-right: calc(var(--s-6) + var(--lg-side)); }
+  html[data-theme=legenda] .nts .nt-leaf:has(> .fp:not(.cs, .tr)) + .nt-side { pointer-events: none; }
+  html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) .fp-row { position: relative; overflow-clip-margin: 600px; }
+  html[data-theme=legenda] .nts .nt-leaf > .fp:not(.cs, .tr) > .ns-title { width: auto; }
+}
+@media (min-width: 860px) and (max-width: 1199px) { html[data-theme=legenda] .nts .nt-leaf:has(> .fp:not(.cs, .tr)) { --lg-side: calc(224 * var(--u)); } }
+@media (min-width: 1200px) and (max-width: 1539px) { html[data-theme=legenda] body.hand-open .nts .nt-leaf:has(> .fp:not(.cs, .tr)) { overflow: hidden; --lg-side: 0px; } }
+.lg-seg { position: absolute; left: calc(100% + var(--s-6)); pointer-events: none; }
+.lg-seg canvas { position: absolute; top: 0; }
+@media (forced-colors: active) { .lg-seg { forced-color-adjust: none; --p-you: CanvasText; } }
 
 /* People: no columns, so no rules between them */
 html[data-theme=legenda] .writing-page.names :is(.lg-rule-v, .lg-art-mark, .lg-bracket) { display: none; }
