@@ -275,7 +275,7 @@ html[data-theme=tacet] .chap {
   color: var(--ink-soft);
 }
 
-html[data-theme=tacet] .text-title {
+html[data-theme=tacet] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-style: italic;
   font-weight: 400;
@@ -1065,6 +1065,13 @@ html[data-theme=tacet] .db-day[data-silence] + .db-month { margin-top: var(--s-5
 .t-silence.of { grid-column: -2 / -1; }
 .t-silence .line { fill: var(--rule); } .t-silence .rest { fill: var(--ink); }
 
+/* The days beside it: a staff for every month (staves.js), in the place of the plain lines. */
+html[data-theme=tacet] .fe.t-scored { visibility: hidden; }
+.t-days { display: none; } html[data-theme=tacet] .t-days { display: block; position: absolute; inset: calc(28 * var(--u)) 0 0 0; cursor: pointer; touch-action: none; }
+.t-days > svg { position: absolute; left: 0; top: 0; overflow: visible; fill: var(--ground-ink); } .t-days :is(.line, .bar) { fill: color-mix(in srgb, var(--ground-soft) 55%, var(--ground)); } .t-days :is(.now, .note.on) { fill: var(--accent); } .t-days .clef { fill: var(--ground-soft); }
+.t-days > .t-name { position: absolute; left: 0; font: var(--t-1)/1.3 var(--f-label); color: var(--ground-soft); } .t-days > .t-name.year { left: auto; right: 0; } .t-days > button:hover { color: var(--ground-ink); } .t-days > span.t-name { cursor: default; } .t-days > .fe-tip { right: calc(100% + var(--s-2)); margin: 0; }
+@media (forced-colors: active) { .t-days :is(.note, .beam, .rest, .clef) { fill: CanvasText; } .t-days :is(.line, .bar) { fill: GrayText; } .t-days :is(.now, .note.on) { fill: Highlight; } }
+
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
 html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in oklab, var(--p-claude) 35%, var(--v-claude)); }
 
@@ -1080,3 +1087,8 @@ html[data-theme=tacet] [data-agent=claude] > .threads { --thread: color-mix(in o
 
 /* How another place, or another light, comes: a bar of four beats. */
 html[data-theme=tacet] .comes, html[data-theme=tacet][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, rgb(0 0 0 / clamp(0, var(--laid) * 4, 1)) 0 25%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 1, 1)) 0 50%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 2, 1)) 0 75%, rgb(0 0 0 / clamp(0, var(--laid) * 4 - 3, 1)) 0); }
+
+/* Where a chapter begins (opening.js). */
+html[data-theme=tacet] { --title-face: .54; --title-most: calc(140 * var(--u, 1px)); --title-air: 4.6; }
+html[data-theme=tacet] .book p.drop { --initial: 5; }
+html[data-theme=tacet] .book p.drop::first-letter { color: var(--accent); }

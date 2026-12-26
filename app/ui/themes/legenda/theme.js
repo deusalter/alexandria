@@ -24,7 +24,7 @@ const GENERA = [
 ];
 const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-you)', over: '--lg-cerulean' };
 // A book of no known kind draws a beast by its name.
-const genusOf = w => w.id.startsWith('ms-') ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[hashStr(w.id) % GENERA.length]);
+export const genusOf = w => w.id.startsWith('ms-') ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[hashStr(w.id) % GENERA.length]);
 
 function hashStr(s) {
   let h = 2166136261;
@@ -196,6 +196,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('800 100px "Bodoni Moda"', '0123456789')]).then(([m]) => m.day)),
+    opening: kit.later(() => import('./opening.js').then((m) => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Corpus Libri: every book wears the skin of its beast in pen, and coloured pencil as far up as you have read. The head of
@@ -283,7 +284,7 @@ kit.registerTheme({
       // Fathom corner glyph (`┌`) in the left gutter beside the chapter's number (above paragraph numbers). A chapter without
       // one has none: beside a large name it looks like a letter gone astray. Nor has a page that comes after the number.
       // clear of the rule: beside the text where there is room, outside the rule where there is not
-      const number = P.col.querySelector('.chap'), chap = number && (P.seen ? P.seen(number) : number.getBoundingClientRect());
+      const number = P.col.querySelector('.chap:not(.book-by)'), chap = number && (P.seen ? P.seen(number) : number.getBoundingClientRect());
       const near = colL - Math.round(26 * z), artX = leftGutterX == null || near > leftGutterX + 6 * z ? near : leftGutterX - Math.round(24 * z);
       if (chap && ctx.surface !== 'studio' && colL - Math.round(28 * z) > leftMarginR + 4) {
         const art = svgEl('svg', { class: 'lg-art-mark', width: String(Math.round(16 * z)), height: String(Math.round(38 * z)), viewBox: '0 0 16 38', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' });

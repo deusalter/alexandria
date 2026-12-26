@@ -32,6 +32,7 @@ import {
   parseZoteroRdf,
 } from '../server/scholar/zotero.mjs';
 
+import { invalidateFallbackSourcesCache, loadFallbackSourcesMap } from '../server/export/scholar-citations.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const APP_DIR = path.resolve(__dirname, '..');
@@ -210,6 +211,15 @@ await check('sourceFromWork links a real seeded Library book into a CSL-JSON sou
       const { source } = await sourceFromWork(archiveDir, 'w-nameless', { save: false });
       const names = JSON.stringify(source.author || []);
       assert.equal(/unknown/i.test(names), Boolean(kept), `${author} became ${names}`);
+    }
+
+    // Each of several authors is a person of their own, as an import writes them and as you may
+    for (const author of ['Ana Ruiz, Bo Li', 'Ana Ruiz & Bo Li', 'Ruiz, Ana; Li, Bo']) {
+      await fs.writeFile(path.join(archiveDir, 'books', 'w-nameless', 'meta.json'), JSON.stringify({ ...meta, id: 'w-nameless', author }));
+      const { source } = await sourceFromWork(archiveDir, 'w-nameless', { save: false });
+      assert.deepEqual(source.author, [{ given: 'Ana', family: 'Ruiz' }, { given: 'Bo', family: 'Li' }].map((n) => (author.includes(';') ? { family: n.family, given: n.given } : n)), author);
+      invalidateFallbackSourcesCache(archiveDir);
+      assert.deepEqual((await loadFallbackSourcesMap(archiveDir)).get('w-nameless').author.map((n) => n.family), ['Ruiz', 'Li'], 'in what is exported: ' + author);
     }
 
     // Unknown work returns 404
