@@ -104,14 +104,14 @@ html[data-theme=selvedge][data-light=night] {
   --sv-paper-edge: #4B4666;
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=selvedge] {
     --margin-w: 244px;
     --gutter: 38px;
     --sv-warp-w: 26px;
   }
 }
-@media (max-width: 1160px) {
+@media (max-width: 72.5em) {
   html[data-theme=selvedge] {
     --sv-warp-w: 14px;
   }
@@ -180,7 +180,7 @@ html[data-theme=selvedge] .place-title .ep {
   padding-left: 14px;
   border-left: 1.5px dashed color-mix(in srgb, var(--ink) 35%, transparent);
 }
-@media (max-width: 1400px) {
+@media (max-width: 87.5em) {
   html[data-theme=selvedge] .where { padding: 20px 36px 0; }
   html[data-theme=selvedge] .place-title { font-size: 44px; }
 }
@@ -280,7 +280,7 @@ html[data-theme=selvedge] .desk-host > .page.writing-page { -webkit-mask-clip: n
 html[data-theme=selvedge] .page.studio {
   --measure: 68ch;
 }
-@media (max-width: 1160px) {
+@media (max-width: 72.5em) {
   html[data-theme=selvedge] .page.studio {
     --text-size: 19px;
     --measure: 64ch;
@@ -302,7 +302,7 @@ html[data-theme=selvedge][data-light=night] .column {
 html[data-theme=selvedge] .text-head {
   margin-bottom: 34px;
 }
-html[data-theme=selvedge] .text-title {
+html[data-theme=selvedge] :is(.text-title, .book-title) {
   font-family: var(--f-display);
   font-size: 48px;
   line-height: 1.06;
@@ -616,7 +616,7 @@ html[data-theme=selvedge] .conf .cn {
 html[data-theme=selvedge] .page.library .shelf {
   margin-top: calc(6px * var(--ax-scale, 1));
 }
-@media (max-width: 1420px) {
+@media (max-width: 88.75em) {
   html[data-theme=selvedge] .page.library .shelf { margin-top: 2px; }
 }
 
@@ -854,7 +854,13 @@ html[data-theme=selvedge][data-light=night] .nts .nt-leaf { --sv-band: var(--sv-
 html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts .nt-leaf::after { content: ""; position: absolute; z-index: 1; inset: calc(4 * var(--u)) auto 0 0; width: var(--sv-edge); pointer-events: none; background: var(--sv-band) 0 0 / var(--sv-edge) auto repeat-y; }
 html[data-theme=selvedge] .nts .nt-leaf::after { inset-inline: auto 0; width: calc(var(--sv-edge) * .16); background-position: 100% 0; }
 @media print { html[data-theme=selvedge] .nts .nt-leaf { background-image: none; } html[data-theme=selvedge] .nts .nt-leaf::before, html[data-theme=selvedge] .nts .nt-leaf::after { display: none; } }
-@media (max-width: 1000px) { html[data-theme=selvedge] .nts .nt-leaf { --sv-edge: calc(9 * var(--u)); } }
+@media (max-width: 62.5em) { html[data-theme=selvedge] .nts .nt-leaf { --sv-edge: calc(9 * var(--u)); } }
+/* The days beside it are a cloth too, hung from the line under the head of the page (hanging.js); those in sight are woven in marigold, each over its own line. In forced colours they are the plain lines. */
+.sv-days { display: none; }
+@media not (forced-colors: active) {
+  html[data-theme=selvedge] .sv-days:not([hidden]) { display: block; position: absolute; left: 0; top: 0; pointer-events: none; }
+  html[data-theme=selvedge] .fe.sv-woven-days i { position: relative; background: none; opacity: 1; } html[data-theme=selvedge] .fe.sv-woven-days i.on::before { content: ""; position: absolute; inset: -1px 0 auto; height: 3px; background: var(--sv-seen) 0 0 / 12px 12px; } html[data-theme=selvedge] .fe.sv-woven-days i.on:not(:has(+ i))::before { height: 9px; } /* as deep as it is woven where nothing stands under it */
+}
 
 /* ── Discoveries: knotted ribbon cards & status glyphs ───────────────────── */
 html[data-theme=selvedge] .disc-list {
@@ -884,6 +890,9 @@ html[data-theme=selvedge] .dl.st-dismissed .dt {
   color: var(--ink-soft);
   text-decoration: line-through;
 }
+/* In the list of discoveries the two books are sewn together (seam.js). */
+.sv-seams { display: none; } html[data-theme=selvedge] .sv-seams { display: block; position: absolute; left: 0; pointer-events: none; } html[data-theme=selvedge] .ix-view { position: relative; }
+.sv-seam { position: absolute; left: 0; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
 html[data-theme=selvedge] .dl .sv-knot-ico {
   position: absolute;
   left: calc(20px * var(--ax-scale, 1));
@@ -968,10 +977,11 @@ html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, 
 html[data-theme=selvedge] :is(.rt-book, .rt-add, .gd-names button[data-kind=work]:not([data-by=human]), .mn-day) { font-family: var(--f-text); }
 html[data-theme=selvedge] .desk-days { --f-display: var(--f-you); } /* the months around the book of your days: its own drawing asks for the face by this name */
 /* Nor is it for capitals alone, which cannot be told apart in it: a name printed so stands in the book's face. */
-html[data-theme=selvedge] :is(.book .text-title, .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b, .gc-head h2, .gc-name, .wait-name)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
+html[data-theme=selvedge] :is(.book :is(.text-title, .book-title), .book .blk-h, .lib-title, .fi-title:not([data-agent]), .det-book b, .gc-head h2, .gc-name, .wait-name)[data-capitals] { font-family: var(--f-text); letter-spacing: .03em; }
 html[data-theme=selvedge] .db-date b { font-size: calc(var(--t-5) * 1.3); }
 html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2); }
 html[data-theme=selvedge] .page.sources .src-when small { font-family: var(--f-text); }
+html[data-theme=selvedge] .press-side h1 { font-size: calc(var(--t-6) * 1.2); }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
@@ -995,6 +1005,9 @@ html[data-theme=selvedge] .page.library[data-shelf=case] .lib-title:is(.long, .l
 
 /* What you asked, under the answer: your words, in your face, not in capitals. */
 html[data-theme=selvedge] .gloss .gf.label { font: italic 400 1em/1.45 var(--f-you); letter-spacing: 0; text-transform: none; color: var(--ink-you); }
+/* Among your sources a thread runs from each year, as long as the work is old (ages.js). */
+.sv-ages { display: none; } html[data-theme=selvedge] .sv-ages { display: block; position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+
 /* Under the text, where there are no margins, the thread is the edge: no second line beside it, and the words keep clear of it. */
 html[data-theme=selvedge] .book.narrow .under { border-inline-start: 0; }
 html[data-theme=selvedge] .book.narrow .under:is(.mk-agent, .note) { padding-inline-start: 22px; }
@@ -1004,5 +1017,22 @@ body:has(#main .nothing:not([hidden])) .sv-orn-warp { visibility: hidden; }
 html[data-theme=selvedge] .page:is(.reading, .studio):has(> .nothing:not([hidden])) { margin-left: 0; }
 .page:has(.desk-days:not([hidden])) .sv-shuttle, .page.names .sv-shuttle { visibility: hidden; }
 
+/* Beside the contents hangs the cloth of the book (cloth.js), where the warp is while they are closed. The list begins beside it, its words where they were. */
+.sv-cloth { display: none; } html[data-theme=selvedge] .sv-woven > .sv-cloth { display: block; position: absolute; z-index: 1; inset: 0 auto 0 0; width: var(--sv-cloth); overflow: hidden; pointer-events: none; box-shadow: 1px 0 0 var(--ink); }
+.sv-cloth canvas { position: absolute; top: 0; left: 0; width: 100%; }
+html[data-theme=selvedge] .sv-woven { --sv-from: var(--edge, 52px); } html[data-theme=selvedge] .sv-woven > .pp-list { margin-inline-start: calc(var(--sv-cloth) + 1px); --edge: calc(var(--sv-from) - var(--sv-cloth) - 1px); }
+@media print { .sv-cloth { display: none !important; } }
+
 /* How another place, or another light, comes: four broad wefts, shot in turn from the left and from the right. */
 html[data-theme=selvedge] .comes, html[data-theme=selvedge][data-moves=light]::view-transition-old(root) { --comes: linear-gradient(90deg, #000 calc((var(--laid) * 2.2 - 0) * 100%), transparent 0) 0 0 / 100% 25.2% no-repeat, linear-gradient(270deg, #000 calc((var(--laid) * 2.2 - 0.4) * 100%), transparent 0) 0 33.33% / 100% 25.2% no-repeat, linear-gradient(90deg, #000 calc((var(--laid) * 2.2 - 0.8) * 100%), transparent 0) 0 66.67% / 100% 25.2% no-repeat, linear-gradient(270deg, #000 calc((var(--laid) * 2.2 - 1.2) * 100%), transparent 0) 0 100% / 100% 25.2% no-repeat; }
+/* Where a chapter begins (opening.js). Its letters are drawn in stitches; the words themselves lie over them, unseen and as they were. */
+html[data-theme=selvedge] { --title-face: .48; --title-most: calc(196 * var(--u, 1px)); --title-least: calc(52 * var(--u, 1px)); }
+html[data-theme=selvedge] .book :is(.text-title, .book-title) { letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; }
+html[data-theme=selvedge] .book p.drop { --initial: 5; }
+/* In the Studio the name you write is stitched as you write it. A square of Jacquard 24 is a 43rd of its size, and its baseline is the 34th. */
+html[data-theme=selvedge] { --stitch: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 43 43'><pattern id='s' width='1' height='1' patternUnits='userSpaceOnUse'><path fill='%23c9668f' d='M0 0h1v1H0z'/><path stroke='%236d0a3c' stroke-width='.4' stroke-linecap='round' d='M.78 .22L.22 .78'/><path stroke='%23c01458' stroke-width='.44' stroke-linecap='round' d='M.22 .22L.78 .78'/></pattern><path fill='url(%23s)' d='M0 0h43v43H0z'/></svg>"); } html[data-theme=selvedge][data-light=night] { --stitch: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 43 43'><pattern id='s' width='1' height='1' patternUnits='userSpaceOnUse'><path fill='%235a2440' d='M0 0h1v1H0z'/><path stroke='%23c81a58' stroke-width='.4' stroke-linecap='round' d='M.78 .22L.22 .78'/><path stroke='%23ff7da2' stroke-width='.44' stroke-linecap='round' d='M.22 .22L.78 .78'/></pattern><path fill='url(%23s)' d='M0 0h43v43H0z'/></svg>"); }
+html[data-theme=selvedge] .writing-page .cm-content .ed-opening:not([data-capitals]) { font-size-adjust: none; letter-spacing: 0; font-kerning: none; font-variant-ligatures: none; color: transparent; background: var(--stitch) 0 0 / 1em 1em content-box content-box; background-clip: text; -webkit-background-clip: text; }
+html[data-theme=selvedge] .blank-sheet .ed-opening:not([data-capitals]) > .blank-title { background: inherit; color: inherit; }
+html[data-theme=selvedge] .writing-page .cm-content .ed-opening[data-label]:not([data-capitals]) { background-position-y: calc(var(--l-2) + var(--s-2)); }
+html[data-theme=selvedge] .book .stitched :is(.book-title, .text-title:not(.book-title ~ *)) { color: transparent; }
+html[data-theme=selvedge] .book p.drop.own-letter::first-letter { color: transparent; }

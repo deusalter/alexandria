@@ -68,6 +68,9 @@ try {
       await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => document.querySelector('.nothing.bare').hidden); await p.context().close();
     }),
   ]);
+  await runner.check('your words and proposed notes stand in it too', async () => {
+    for (const [hash, name] of [['#human-memory/words', 'No words yet'], ['#proposed', 'Proposed notes']]) { const p = await open(hash, [900, 700]); await dry(p); const s = await look(p); assert.deepEqual([await p.locator('h1:visible').allTextContents(), s.on, s.wide > .33 && s.high > .5], [[name], [], true], hash); await p.context().close(); }
+  });
   await runner.check('and nothing went wrong meanwhile', () => assert.deepEqual(errors, []));
 } finally {
   if (browser) await browser.close(); if (srv) await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true });

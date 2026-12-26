@@ -467,7 +467,7 @@ function sentence(d) {
     case 'graph.direct': {
       const g = GRAPHS[t.graph] || graphHost.spec();
       const gName = g ? g.name : 'the graph';
-      if (p.lookName) return p.improvised ? `${a} improvised ${gName}: “${p.lookName}”` : `${a} set ${gName} to “${p.lookName}”`;
+      if (p.lookName) return `${a} set ${gName} to “${p.lookName}”`;
       const vs = [...new Set((p.list || []).map(x => x.verb))];
       return `${a} arranged ${gName}: ${vs.join(', ')}`;
     }

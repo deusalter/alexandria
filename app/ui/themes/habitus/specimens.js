@@ -202,3 +202,4 @@ export function specimen(w, { high = 200, chapters = 0, days = 1e5 } = {}) {
   draw(pen, as); return pen.svg(48);
 }
 export function manuscript(ms, high = 200) { const pen = new Pen(high / 104, false, dice(ms.id)); colony(pen, ms.chapters || []); return pen.svg(48); }
+export { Pen, along, clamp, mix, polar, ring, spine };
