@@ -14,6 +14,8 @@ async function open(hash, size = [1280, 800]) {
   const p = await c.newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e) => errors.push(e.message)); p.drawings = []; p.on('request', (r) => { const m = /(\w+)\/nothing\.js/.exec(r.url()); if (m) p.drawings.push(m[1]); });
   await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${hash}`, { timeout: 45000 }); await p.waitForSelector('.page'); return p;
 }
+/** The lines are there. The colour comes later, and much later where many browsers paint without a graphics card. */
+const drawn = (p) => p.waitForSelector('.nothing:not([hidden]) .no-art.is-drawn canvas', { state: 'attached' });
 const dry = (p) => p.waitForFunction(() => { const a = document.querySelector('.nothing:not([hidden]) .no-art.is-drawn'); return a && a.querySelector('canvas:not([data-old])') && !a.querySelector('[data-old]') && [...a.querySelectorAll('.no-colour')].every((x) => x.classList.contains('is-dry')); });
 /** Wears another theme or light, and waits until the drawing is that one's. */
 async function wear(p, theme, light) {
@@ -39,14 +41,14 @@ const look = (p) => p.evaluate(() => {
 try {
   srv = await startRealServer({ archiveDir: dir, keepArchive: true }); browser = await launchBrowser();
   await Promise.all([
-    ...[['#days', [1280, 800], ['day', 'night']], ['#bring-in', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
+    ...[['#days', [1280, 800], ['day', 'night']], ['#sources', [1920, 1080], ['day']], ['#sources', [900, 700], ['day']], ['#human-memory/trash', [1280, 800], ['day']]].map(([hash, size, lights]) => runner.check(`${hash} at ${size.join(' by ')}: every theme draws, large, and no word stands on it`, async () => {
       const p = await open(hash, size), wrong = [];
       for (const theme of ALL_THEMES) for (const light of lights) { await wear(p, theme, light); const s = await look(p); if (s.wide < .33 || s.high < .5 || s.on.length || s.over > 0) wrong.push(`${theme} by ${light}: ${JSON.stringify(s)}`); }
       assert.deepEqual(wrong, []); await p.context().close();
     })),
     runner.check('the drawing comes with the first page that needs it, not before; the keyboard is on the way out', async () => {
       const p = await open('#settings/look'); for (const hash of ['#settings/keys', '#library', '#human-memory']) { await p.evaluate((h) => window.AX.go(h), hash); await p.waitForTimeout(150); } assert.deepEqual(p.drawings, []);
-      await p.evaluate(() => window.AX.go('#days')); await dry(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
+      await p.evaluate(() => window.AX.go('#days')); await drawn(p); assert.deepEqual(p.drawings, ['js', 'mordant']); assert.equal(await p.locator('h1:visible').count(), 1);
       await p.locator('.nothing .primary').focus(); await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#library'));
       await p.context().close();
     }),
@@ -55,6 +57,10 @@ try {
       const side = await p.evaluate(() => [document.querySelector('.nt-col').getBoundingClientRect().right, document.querySelector('.nothing').getBoundingClientRect()].map((x) => x.left ?? x)); assert.ok(side[1] >= side[0], `it lies beside them: ${side}`);
       await p.evaluate(() => window.AX.go('#human-memory/n/nope.md')); await p.waitForSelector('.nothing h1:has-text("This note is not here any more")'); await dry(p); await p.getByRole('link', { name: 'Back to the folder' }).waitFor();
       await p.evaluate(() => window.AX.go('#sources')); await dry(p); await wear(p, 'mordant', 'night'); await p.context().close();
+    }),
+    runner.check('a very long name is read from its first word', async () => {
+      const p = await open('#days'); await dry(p); await p.evaluate(() => { document.querySelector('.nothing h1').textContent = 'The harbourmaster explained with considerable patience that nobody would keep the supply boat from landing'; });
+      const wrong = []; for (const theme of ALL_THEMES) { await wear(p, theme, 'day'); const s = await p.evaluate(() => [document.querySelector('.nothing h1'), document.querySelector('.nothing')].map((x) => x.getBoundingClientRect().top)); if (s[0] < s[1]) wrong.push(`${theme} ${s}`); } assert.deepEqual(wrong, []); await p.context().close();
     }),
     runner.check('Settings: the drawing lies in the room below the lines, and goes where there is none', async () => {
       const p = await open('#settings/backup'); await dry(p); const where = () => p.evaluate(() => { const e = document.querySelector('.nothing.bare'); return [e.hidden, e.textContent, e.getBoundingClientRect().top - document.querySelector('.set-part').getBoundingClientRect().bottom]; });

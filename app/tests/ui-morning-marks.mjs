@@ -30,14 +30,14 @@ try {
   const had = fs.readFileSync(file, 'utf8');
   { const p = await start('2027-03-01T20:00:00Z', `#reader/${tid(1)}`); await p.waitForSelector('.reading-host .page'); await kept((s) => s['place.' + work.id], 'your place in the book was not kept'); await waitForCondition(() => p.evaluate(() => ALEXANDRIA.annotations.length === 2), 'the marks are not in the archive'); await p.context().close(); }
 
-  await runner.check('a mark comes back in its place in the book, with your note at its height, and says that it was seen', async () => {
+  await runner.check('a mark comes back in its place in the book, with your note under it, and says that it was seen', async () => {
     const p = await start('2027-03-02T08:00:00Z'); await stands(p); assert.equal(await p.locator('.mn-leaf').count(), 1, 'one mark beside what is new');
     await p.evaluate(async () => { const { store } = await import('/ui/js/store.js'), { redraw } = await import('/ui/js/router.js'), m = store.get('morning'); m.page.lead = 'marked'; m.page.order = ['reading']; store.set('morning', m); document.querySelector('.morning').classList.remove('is-set'); redraw(); });
     await p.waitForSelector('.morning.is-set .mn-leaf.mn-lead'); const said = await text(p, '.mn-lead mark.hl'), first = said === quote; assert.ok(first || said === other.text.trim(), said);
     if (first) { const whole = await text(p, '.mn-lead .mn-words'); assert.ok(one.text.replace(/\s+/g, ' ').includes(whole) && whole.length > said.length, 'not as it stands in the book: ' + whole); assert.equal(await text(p, '.mn-lead .mn-note'), note.replaceAll('*', '')); assert.equal(await text(p, '.mn-lead .mn-note em'), 'this');
-      const far = await p.evaluate(() => Math.abs(document.querySelector('mark.hl').getClientRects()[0].top - document.querySelector('.mn-note').getBoundingClientRect().top)); assert.ok(far < 60, `your note stands ${far} away from the mark`); }
+      const far = await p.evaluate(() => document.querySelector('.mn-note').getBoundingClientRect().top - document.querySelector('.mn-marked').getBoundingClientRect().bottom); assert.ok(far >= 0 && far < 60, `your note stands ${far} under the mark`); }
     assert.ok(!/Marked in|Echoes|ago|due/.test(await text(p, '.mn-sheet')), 'it explains itself'); await waitForCondition(() => log().some((e) => e.type === 'shown' && e.surface === 'today'), 'it was not said that it was seen');
-    await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
+    await kept((s) => s.morning.page.marked?.[0]?.seen, 'it is not kept that it was seen'); await p.reload(); await stands(p); await p.waitForTimeout(0); assert.equal(await text(p, '.mn-leaf mark.hl'), said, 'another mark on the same day'); assert.equal(log().filter((e) => e.type === 'shown').length, 1, 'said twice');
     await p.locator('.mn-leaf .mn-it').click(); await p.waitForFunction(() => /^#reader\/.*a-90/.test(location.hash) && document.querySelector('.reader mark.hl')); await p.context().close();
   });
 
@@ -76,11 +76,21 @@ try {
     for (const side of ['l', 'r']) {
       await p.evaluate(async ([side, work]) => { const { store } = await import('/ui/js/store.js'), { go } = await import('/ui/js/router.js'); go('#library'); await new Promise((r) => requestAnimationFrame(r)); store.set('morning', { page: { day: '2027-03-06', lead: 'marked', side, order: ['reading'], marked: [{ id: 'a-900', work, seen: true }] }, past: [] }); go('#morning'); }, [side, work.id]);
       await p.waitForSelector(`.morning.is-set[data-side=${side}] .mn-leaf.mn-lead`); await act(p, 'Answer').click(); await p.fill('.mn-line', 'One line.'); assert.ok(await p.evaluate(() => document.querySelector('.mn-line').offsetHeight < 45), 'an empty line under yours'); await p.fill('.mn-line', words);
+      await p.waitForFunction(() => ['.mn-acts button', '.mn-line', '.mn-rest', '.mn-note'].every((x) => document.querySelector(x)));   // the page is drawn again when the archive has been read, with your words in it
       const r = await p.evaluate(() => { const at = (s) => document.querySelector(s).getBoundingClientRect(), b = at('.mn-acts button'), line = at('.mn-line'); return { hit: document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.textContent, over: line.bottom > b.top + 1, down: b.bottom > at('.mn-rest').top, note: at('.mn-note').bottom > line.top + 1, scrolls: document.querySelector('.mn-sheet').scrollHeight - document.querySelector('.mn-sheet').clientHeight, lines: line.height > 60 }; });
       assert.deepEqual(r, { hit: 'Answer', over: false, down: false, note: false, scrolls: 0, lines: true }, side); if (side === 'l') { await act(p, 'Cancel').click(); await p.waitForSelector('.mn-line', { state: 'detached' }); }
     }
+    // In a low window it scrolls in its line, and the words you marked stay where they are.
+    await p.setViewportSize({ width: 1280, height: 640 }); await p.waitForFunction(() => { const s = document.querySelector('.mn-sheet'), l = document.querySelector('.mn-line'); return s.clientHeight < 600 && l.scrollHeight > l.clientHeight + 20 && s.scrollHeight - s.clientHeight < 160; }); await p.setViewportSize({ width: 1280, height: 800 });
     await act(p, 'Answer').click(); await p.waitForSelector('a.mn-note'); assert.ok(await p.evaluate(() => { const n = document.querySelector('a.mn-note'); return n.getBoundingClientRect().bottom <= document.querySelector('.mn-rest').getBoundingClientRect().top; }), 'your answer stands on the rule');
     assert.ok(fs.readdirSync(path.join(dir, 'memory/yours')).some((f) => fs.readFileSync(path.join(dir, 'memory/yours', f), 'utf8').includes(words)), 'not your words'); await p.context().close();
+  });
+
+  await runner.check('a passage that you marked and an agent found something about stands on the page once', async () => {
+    const p = await start('2027-03-06T20:00:00Z', '#library'), kinds = await p.evaluate(async (work) => { const { store } = await import('/ui/js/store.js'), { A } = await import('/ui/js/archive.js'), { today } = await import('/ui/js/morning.js'), a = A.annotations.find((x) => x.id === 'a-900'), kept = store.get('morning', null);
+      A.discoveries.push({ id: 'd-x', date: '2027-03-06', agent: 'claude', kind: 'resonance', status: 'new', answers: [], thesis: 'Both keep a place for somebody.', nodes: [{ ref: a.target, quote: a.quote }, { ref: 'h-x', quote: 'Another passage, which is about something else and stands nowhere.' }] });
+      const stand = async (lead, ...order) => { store.set('morning', { page: { day: '2027-03-06', lead, side: 'l', order, found: 'd-x', marked: [{ id: 'a-900', work, seen: true }] }, past: [] }); return (await today(new Date())).things.map((t) => t.kind).filter((k) => k !== 'reading').join(); }, all = [await stand('marked', 'found', 'reading'), await stand('found', 'marked', 'reading')]; store.set('morning', kept); return all; }, work.id);
+    assert.deepEqual(kinds, ['marked', 'found']); await p.context().close();
   });
 
   await runner.check('a mark an agent chose for its page stays as you left it: kept, or let go', async () => {
@@ -96,8 +106,8 @@ try {
       await p.setViewportSize({ width, height: 800 }); await p.evaluate(async ([theme, side, work]) => { const { store } = await import('/ui/js/store.js'), { setTheme } = await import('/ui/js/themes.js'), { go } = await import('/ui/js/router.js'); go('#library'); setTheme(theme, { quiet: true }); await new Promise((r) => requestAnimationFrame(r)); store.set('morning.answers', {});
         store.set('morning', { page: { day: '2027-03-09', lead: 'marked', side, order: ['reading'], marked: [{ id: 'a-902', work, seen: true }] }, past: [] }); go('#morning'); }, [theme, side, work.id]);
       await p.waitForSelector(`.morning.is-set[data-side=${side}] .mn-leaf.mn-lead`); await p.evaluate(() => document.fonts.ready);
-      const look = () => p.evaluate((narrow) => { const at = (sel) => document.querySelector(sel).getBoundingClientRect(), s = document.querySelector('.mn-sheet'), wide = [...s.querySelectorAll('.mn-words, .mn-note, .mn-line, .mn-acts button, .mn-of')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth - 8 || r.left < 0; }).map((e) => e.className);
-        return [s.scrollWidth > s.clientWidth && 'it is wider than the window', wide.length && wide.join() + ' leaves the page', narrow && at('.mn-lead > .mn-margin').top < at('.mn-lead > .mn-marked').bottom - 1 && 'your note is not under the words', at('.mn-rest').top < Math.max(at('.mn-lead > .mn-margin').bottom, at('.mn-lead > .mn-marked').bottom) - 1 && 'what is under the rule stands over it'].filter(Boolean); }, width < 859);
+      const look = () => p.evaluate(() => { const at = (sel) => document.querySelector(sel).getBoundingClientRect(), s = document.querySelector('.mn-sheet'), wide = [...s.querySelectorAll('.mn-words, .mn-note, .mn-line, .mn-acts button, .mn-of')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth - 8 || r.left < 0; }).map((e) => e.className);
+        return [s.scrollWidth > s.clientWidth && 'it is wider than the window', wide.length && wide.join() + ' leaves the page', at('.mn-lead > .mn-margin').top < at('.mn-lead > .mn-marked').bottom - 1 && 'your note is not under the words', at('.mn-rest').top < Math.max(at('.mn-lead > .mn-margin').bottom, at('.mn-lead > .mn-marked').bottom) - 1 && 'what is under the rule stands over it'].filter(Boolean); });
       assert.deepEqual([...await look(), ...await brokenWords(p, '.mn-sheet')], [], `${theme}, at ${width}`);
       await act(p, 'Answer').click(); await p.keyboard.type('Yes. '); await p.fill('.mn-line', words); assert.deepEqual(await look(), [], `${theme}, at ${width}, while you answer`); assert.ok(await onKeys(p, '.mn-line'), 'the keyboard left your answer');
     }

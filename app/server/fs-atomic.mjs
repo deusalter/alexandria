@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, renameSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -206,6 +206,8 @@ export function annotationRevision(ann, fallbackTarget = '') {
  * 2. Write all bytes and fsync the file handle before closing.
  * 3. Atomically rename into place, retrying transient Windows/cloud-sync locks
  *    (EBUSY/EPERM/EACCES) while failing immediately on ENOSPC/EDQUOT/EROFS.
+ *    `beforeRename` is awaited before each attempt and stops it by throwing. `lastLook` does so without waiting for
+ *    anything, and the rename follows at once, so that another program has no time to write in between.
  * 4. Best-effort fsync of the parent directory on POSIX.
  * 5. Always clean up the temp file on failure and translate disk/permission errors.
  */
@@ -230,6 +232,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
       ? options.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof options?.beforeRename === 'function' ? options.beforeRename : null;
+  const lastLook = typeof options?.lastLook === 'function' ? options.lastLook : null;
 
   let fh = null;
   let tmpPath = null;
@@ -261,10 +264,13 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        if (beforeRename) {
-          await beforeRename({ attempt, filePath, tmpPath });
+        if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) {
+          lastLook();
+          renameSync(tmpPath, filePath);
+        } else {
+          await (lastLook || beforeRename)?.({ attempt, filePath, tmpPath });
+          await ops.rename(tmpPath, filePath);
         }
-        await ops.rename(tmpPath, filePath);
         tmpCreated = false;
         lastErr = null;
         break;
@@ -304,10 +310,18 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
 
 /** At one go, so that nothing comes between this last look and the rename. */
 const readNow = (filePath) => { try { return readFileSync(filePath, 'utf8'); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
+/** The bytes of a file at this moment, or null when it is not there: for a last look right before something takes its place. */
+export const bytesNow = (filePath) => { try { return readFileSync(filePath); } catch (err) { if (err.code === 'ENOENT') return null; throw err; } };
+/** Whether something has this name at this moment. */
+export const isThere = (filePath) => !!lstatSync(filePath, { throwIfNoEntry: false });
 const ANEW = Symbol('written by another program meanwhile');
 
 /** Whether the file holds `raw` still, or is still not there when that is null. Else `untilKept` begins anew. */
 export async function stillHolds(filePath, raw) {
+  holdsNow(filePath, raw);
+}
+/** The same as a `lastLook`. */
+export function holdsNow(filePath, raw) {
   if (readNow(filePath) === raw) return;
   throw Object.assign(new Error('Another program is writing this file. Your changes were not saved; try again.'), { statusCode: 503, [ANEW]: true });
 }

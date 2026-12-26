@@ -55,7 +55,7 @@ function propertiesOf(inner, kind, text, known) {
     if (apart) {
       // Words set apart are heavier, or have a dot each: a slant would be made by machine. That also undoes a slanted style.
       has.set('i', '<w:i w:val="0"/>'); has.set('iCs', '<w:iCs w:val="0"/>');
-      if (leaning && apart === 'bold') { has.set('b', '<w:b/>'); has.set('bCs', '<w:bCs/>'); }
+      if (leaning && apart === 'bold') { if (!has.has('b') && !has.has('rStyle')) has.set('rStyle', '<w:rStyle w:val="SetApart"/>'); has.set('b', '<w:b/>'); has.set('bCs', '<w:bCs/>'); }
       if (leaning && apart === 'dots') has.set('em', '<w:em w:val="dot"/>');
     }
   }
