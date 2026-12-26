@@ -330,6 +330,14 @@ try {
       assert.deepEqual(await listed(), ['note-folder: Lent open', 'note-folder:Lent private', 'note: Tide.md open', 'note:Tide.md private'], name);
     }
   });
+  await check('earlier answers are held against the words of a copy that a sync program made, too', async () => {
+    const copy = 'Tide.sync-conflict-20260501-101010-ABCDEFG.md', open = 'Harbour.sync-conflict-20260501-101010-ABCDEFG.md';
+    for (const notes of [{ 'Tide.md': LINE('ship'), [copy]: LINE('bell') }, { [copy]: LINE('bell') }]) {
+      const { dir } = await plain(`copy-turns-${Object.keys(notes).length}`, { ...notes, 'Harbour.md': LINE('cup'), [open]: LINE('mug') }, { items: ['note:Tide.md'] });
+      const turns = ['bell', 'cup', 'mug'].map((word, i) => ({ id: word, by: 'claude', at: `2026-05-01T10:0${i}:00Z`, text: `It says: "${LINE(word).trim()}"` }));
+      assert.deepEqual((await filterPriorTurnsForPrivacy(dir, { id: 'c-1', turns }, turns)).allowed.map((x) => x.id), ['cup', 'mug']);
+    }
+  });
   await check('a list of rules is prepared once, and anew when it holds other rules than it did', () => {
     const items = [rule('note:Tide.md'), rule('note-folder:Lent')], asked = byName(items), may = (rel) => evaluateAgentAccess({ items }, rel).allowed && !matchExclusion({ items }, `note:${rel}`);
     assert.equal(may('Lent/Plan.md'), false);
