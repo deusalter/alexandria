@@ -83,6 +83,8 @@ const toAnswer = (found, textOf, nonce, fence) => { const said = found.map((f) =
 // ---- what they answer ----
 /** Every whole object in it. One that broke off is not among them. */
 function objects(raw) { const out = []; objectsIn((o) => out.push(o))(raw || ''); return out.flatMap((o) => (Array.isArray(o) ? o : [o])); }
+/** The same, of an answer that came to its end. One that broke off, a refusal and a limit are none: what was asked for is not done then, whatever came of it. */
+function whole(raw) { const l = objects(raw); if (l.some((o) => o.end)) return l; const said = tidy(raw || '', 160); throw new Error(!said ? 'No answer came.' : said.includes('{') ? 'The answer broke off.' : `“${said}”`); }
 /** Where words stand in a text, sign for sign or with other white space: { ...anchor }, or null when they are not there. */
 export function find(text, words, near = 0) {
   words = String(words || '').trim().replace(/^["“”]+|["“”]+$/g, '').trim(); if (words.length < 3 || words.length > 600) return null;
@@ -90,7 +92,7 @@ export function find(text, words, near = 0) {
   return best && anchor(text, best.index, best.index + best[0].length);
 }
 export function readNotes(raw, list, textOf) {
-  const out = list.map(() => []); for (const o of objects(raw)) { const i = Number(o.in) - 1, p = list[i]; if (!p || out[i].length >= MOST_NOTES || typeof o.says !== 'string' || typeof o.who !== 'string') continue; const whole = textOf(p.ref), at = find(whole, o.words, whole.indexOf(p.text)); if (at) out[i].push({ who: tidy(o.who, 80), kind: KINDS.includes(o.kind) ? o.kind : 'has', says: tidy(o.says, 160), ...at }); } return out;
+  const out = list.map(() => []); for (const o of whole(raw)) { const i = Number(o.in) - 1, p = list[i]; if (!p || out[i].length >= MOST_NOTES || typeof o.says !== 'string' || typeof o.who !== 'string') continue; const all = textOf(p.ref), at = find(all, o.words, all.indexOf(p.text)); if (at) out[i].push({ who: tidy(o.who, 80), kind: KINDS.includes(o.kind) ? o.kind : 'has', says: tidy(o.says, 160), ...at }); } return out;
 }
 const line = (f) => `${f.i}. [${f.ref}] ${f.who} · ${f.kind}: ${f.says} “${f.words.length > 160 ? f.words.slice(0, 150) + '…' : f.words}”`;
 /** The notes for each call that compares: who belongs together stays together, and rules go to all of them. */
@@ -106,7 +108,7 @@ const over = (a, b) => a.ref === b.ref && a.at < b.at + b.words.length && b.at <
 export const alike = (x, y) => (!x.second || !y.second ? !x.second && !y.second && over(x.first, y.first) : (over(x.first, y.first) && over(x.second, y.second)) || (over(x.first, y.second) && over(x.second, y.first)));
 export function readFound(raw, notes, textOf, order) {
   const side = (s) => { if (Number.isInteger(s)) { const f = notes.find((x) => x.i === s); return f && { ref: f.ref, before: f.before, words: f.words, after: f.after, at: f.at }; } const t = s && typeof s.ref === 'string' && textOf(s.ref.replace(/^\[|\]$/g, '')), at = t && find(t, s.words); return at ? { ref: s.ref.replace(/^\[|\]$/g, ''), ...at } : null; }, out = [];
-  for (const o of objects(raw)) { if (!['contradiction', 'open', 'reason'].includes(o.kind) || typeof o.why !== 'string' || !o.why.trim() || out.length >= MOST_FOUND) continue; let first = side(o.first), second = o.second === undefined || o.second === null ? null : side(o.second); if (!first || (o.kind === 'contradiction' && (!second || over(first, second)))) continue; if (o.kind === 'open') second = null; if (second && order(second) < order(first)) [first, second] = [second, first];
+  for (const o of whole(raw)) { if (!['contradiction', 'open', 'reason'].includes(o.kind) || typeof o.why !== 'string' || !o.why.trim() || out.length >= MOST_FOUND) continue; let first = side(o.first), second = o.second === undefined || o.second === null ? null : side(o.second); if (!first || (o.kind === 'contradiction' && (!second || over(first, second)))) continue; if (o.kind === 'open') second = null; if (second && order(second) < order(first)) [first, second] = [second, first];
     const f = { kind: o.kind, who: tidy(String(o.who || ''), 80), why: tidy(o.why, 220), first, ...(second && { second }) }; if (!out.some((x) => alike(x, f))) out.push(f); }
   return out;
 }
@@ -128,15 +130,15 @@ export async function readAgainst({ archiveDir, ms, r, agents, sources, meant, t
       await save((x) => { x.reading = { done, of: pieces.length, ...(missed && { missed }) }; });
     }));
     const all = pieces.flatMap((p) => { const t = textOf(p.ref); return (was[p.key]?.notes || []).flatMap((f) => { const at = stands(t, f); return at < 0 ? [] : [{ ...f, at, ref: p.ref }]; }); }).map((f, i) => ({ ...f, i: i + 1 })); if (!all.length) { if (wrong) throw wrong; await save((x) => { x.found = []; }); return []; }
-    const seat = new Map(sources.map((s, i) => [s.ref, i])), order = (s) => (seat.get(s.ref) ?? 1e6) * 1e8 + s.at, lists = await Promise.all(laidOut(all, tables(sources, one), TABLE[one]).map(async (rows) => readFound(await inTurn(one, (_, shut) => toCompare(clear(rows.filter((f) => stands(textOf(f.ref), f) >= 0), shut), nonce, fence)), all, textOf, order)));
+    const seat = new Map(sources.map((s, i) => [s.ref, i])), order = (s) => (seat.get(s.ref) ?? 1e6) * 1e8 + s.at, lists = []; for (const rows of laidOut(all, tables(sources, one), TABLE[one])) lists.push(readFound(await inTurn(one, (_, shut) => toCompare(clear(rows.filter((f) => stands(textOf(f.ref), f) >= 0), shut), nonce, fence)), all, textOf, order));       // one after the other: when one is not answered, nobody is asked the next
     found = []; for (let i = 0; i < Math.max(0, ...lists.map((l) => l.length)); i++) for (const l of lists) if (l[i] && !found.some((f) => alike(f, l[i])) && !meant().some((m) => alike(m, l[i]))) found.push({ id: 'f' + (found.length + 1), by: one, ...l[i], state: 'asked' }); await save((x) => { x.found = found; });
   }
   const asked = found.filter((f) => f.state === 'asked'), count = Math.max(1, Math.min(tables(sources, one), Math.ceil(asked.length / 8))), size = Math.ceil(asked.length / count); let unasked = '';
   await Promise.all(Array.from({ length: asked.length ? count : 0 }, async (_, k) => {
     const mine = asked.slice(k * size, (k + 1) * size); if (!mine.length) return;
-    try { for (const o of objects(await inTurn(other, () => toQuestion(there(mine), one, other, textOf, nonce, fence)))) { const f = mine.find((x) => x.id === String(o.of).replace(/^\(|\)$/g, '')); if (!f || o.stands !== false || typeof o.why !== 'string') continue; const ref = String(o.ref || '').replace(/^\[|\]$/g, ''), t = textOf(ref), at = t && find(t, o.words); if (at) f.doubts = [{ by: other, ref, words: at.words, why: tidy(o.why, 220) }]; } } catch (e) { stopped(); unasked = tidy(e?.message || '', 300) || 'No answer came.'; }
+    try { const raw = await inTurn(other, () => toQuestion(there(mine), one, other, textOf, nonce, fence)); for (const o of objects(raw)) { const f = mine.find((x) => x.id === String(o.of).replace(/^\(|\)$/g, '')); if (!f || o.stands !== false || typeof o.why !== 'string') continue; const ref = String(o.ref || '').replace(/^\[|\]$/g, ''), t = textOf(ref), at = t && find(t, o.words); if (at) f.doubts = [{ by: other, ref, words: at.words, why: tidy(o.why, 220) }]; } whole(raw); } catch (e) { stopped(); unasked = tidy(e?.message || '', 300) || 'No answer came.'; }
     const doubted = mine.filter((f) => f.doubts); if (doubted.length) { let raw = ''; try { raw = await inTurn(one, () => toAnswer(there(doubted), textOf, nonce, fence)); } catch { stopped(); } const said = new Map(objects(raw).map((o) => [String(o.of).replace(/^\(|\)$/g, ''), o])); for (const f of doubted) { const o = said.get(f.id); if (o?.let_go === true) f.state = 'dropped'; else { f.disputed = true; if (typeof o?.why === 'string' && o.keep) f.answer = tidy(o.why, 220); } } }
     for (const f of mine) if (f.state === 'asked') f.state = 'open'; await save((x) => { x.found = found; });
   }));
-  await save((x) => { x.found = [...found.filter((f) => f.state !== 'dropped' && !f.disputed), ...found.filter((f) => f.state !== 'dropped' && f.disputed)]; const gone = found.filter((f) => f.state === 'dropped'); if (gone.length) x.dropped = gone; if (unasked) x.unasked = unasked; if (missed) x.problem = `${missed} of ${pieces.length} parts could not be read: ${tidy(wrong?.message || '', 200)}`; }); return found;
+  await save((x) => { x.found = [...found.filter((f) => f.state !== 'dropped' && !f.disputed), ...found.filter((f) => f.state !== 'dropped' && f.disputed)]; const gone = found.filter((f) => f.state === 'dropped'); if (gone.length) x.dropped = gone; if (unasked) x.unasked = `Not questioned to the end: ${unasked}`; if (missed) x.problem = `${missed} of ${pieces.length} parts could not be read: ${tidy(wrong?.message || '', 200)}`; }); return found;
 }
