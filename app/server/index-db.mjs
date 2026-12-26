@@ -21,7 +21,7 @@ export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
 import { madeOf } from './sync/made.mjs';
-import { watchTree } from './watch-tree.mjs';
+import { watchFolder, watchTree } from './watch-tree.mjs';
 
 export const SCHEMA_VERSION = 7;
 
@@ -5897,7 +5897,7 @@ export class ArchiveIndex extends EventEmitter {
         const target = sub ? path.join(this.archiveDir, sub) : this.archiveDir;
         if (!fs.existsSync(target)) continue;
         try {
-          const w = fs.watch(target, { persistent: false }, (eventType, fn) => {
+          const w = watchFolder(target, { persistent: false }, (eventType, fn) => {
             if (this.closed) return;
             if (fn && eventType === 'change' && this._wasOnlyOpened(toPosixRel(sub ? `${sub}/${fn}` : String(fn)))) return;
             if (sub === 'memory/notes' || !fn || fn === 'privacy') this.emit('notes-or-rules');

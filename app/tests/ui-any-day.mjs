@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
+import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
+import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 const runner = createRunner(), errors = [];
 const must = (ok, what) => { if (!ok) throw new Error(what); };
@@ -182,6 +184,15 @@ try {
     await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent));
     must(read('Forget') === now && kept() === 0 && copies() === 0, 'left: ' + kept() + ', ' + copies());
   });
+  await runner.check('from a day you open the page that had the name then, and it comes back beside the one that has it now', async () => {
+    fs.writeFileSync(file('Twice'), 'A bell.\n'); const { id } = await captureArchiveSnapshot(srv.archiveDir, { name: 'Bell', checkpoint: true }); await trashPath(srv.archiveDir, 'Bar/Twice.md');
+    fs.writeFileSync(file('Twice'), 'A lamp.\n'); await captureArchiveSnapshot(srv.archiveDir, { name: 'Lamp', checkpoint: true }); await moveNoteOrFolder(srv.archiveDir, 'Bar/Twice.md', 'Bar/Lamp.md');
+    fs.writeFileSync(file('Twice'), 'A rope.\n');
+    await goTo('#days?v=' + encodeURIComponent(id)); await page.locator('a.ad-row', { hasText: 'Twice' }).first().press('Enter'); await shows('A bell.');
+    await page.reload(); await shows('A bell.'); must((await page.locator('.eg-row').count()) === 1, 'lines: ' + await page.locator('.eg-row').count());
+    await button('Bring back').press('Enter'); await at('Twice 2');
+    must(read('Twice') === 'A rope.\n' && read('Twice 2') === 'A bell.\n' && read('Lamp') === 'A lamp.\n', 'the three of them');
+  });
   await runner.check('a page with no earlier days says so, and leads back', async () => {
     await goTo('#days/memory/notes/Bar/New.md'); await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent) && location.hash.includes('New'));
     await page.getByRole('link', { name: 'Back to the page' }).press('Enter'); await at('New');
@@ -230,6 +241,7 @@ try {
   await runner.check('the page could be driven', () => { throw e; });
 } finally {
   if (browser) await browser.close();
+  closeAllNoteIndexes(); // opened here too, and Windows deletes no open file
   if (srv) await (srv.close ? srv.close() : srv.stop());
 }
 process.exit(runner.finish() ? 1 : 0);

@@ -356,7 +356,7 @@ export const routes = [
     method: 'GET',
     path: '/api/notes/rows',
     async handler(_req, res, { archiveDir, query, sendJson }) {
-      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false) }));
+      sendJson(res, 200, await listRows(archiveDir, { made: parseBoolParam(query.get('made'), false), said: parseBoolParam(query.get('said'), false) }));
     },
   },
   {
