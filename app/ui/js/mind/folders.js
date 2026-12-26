@@ -17,6 +17,10 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
+import { castMoved, castOf, choose, plates } from './cast.js';
+import { besides } from './prints.js';
+import { dayOf } from '../morning.js';
+import { keysOf, print } from '../said.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -147,9 +151,12 @@ export function wroteIn(where, was, text) {
   const put = text.slice(a, text.length - b), ticked = /^[xX]$/.test(put) && text[a - 1] === '[' && text[a + 1] === ']';
   if (!/[\p{L}\p{N}]/u.test(put) || ticked) return;
   store.set('last.note', { ...where, at: text.length - b });
-  // What no copy of a day can tell the page in the evening (js/evening.js): that it was begun today, or that a page or more came into it at once.
-  const id = where.path || where.day, how = put.length > 1400 ? 'came' : was.trim() ? null : 'begun', now = Date.now();
-  if (how) store.set('notes.today', [...(store.get('notes.today', null) || []).filter(x => x.at > now - 864e5 && !(x.id === id && x.how === how)), { id, how, at: now }]);
+  // What no copy of a day can tell the page in the evening (js/evening.js): what stood there when you first wrote in it that day, as prints of its
+  // sentences, or that it was empty; and that a page or more came into it at once.
+  const id = where.path || where.day, now = Date.now(), today = (store.get('notes.today', null) || []).filter(x => dayOf(x.at) === dayOf(now)), mine = today.filter(x => x.id === id), more = [];
+  if (!mine.some(x => x.how !== 'came')) more.push(was.trim() ? { id, how: 'stood', at: now, prints: keysOf(was).map(print).join(' ') } : { id, how: 'begun', at: now });
+  if (put.length > 1400 && !mine.some(x => x.how === 'came')) more.push({ id, how: 'came', at: now });
+  if (more.length) store.set('notes.today', [...today, ...more]);
 }
 /** The note you last wrote in has another name, or lies elsewhere. */
 export function lastWroteMoved(from, to) {
