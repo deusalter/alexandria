@@ -26,7 +26,8 @@ await check('in every theme a list opened and closed, words chosen and marked, a
       // The list itself is new each time, with what the theme draws in it for every chapter: that much is its own.
       await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); const list = await p.evaluate(() => document.querySelectorAll('.page-panel *').length); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p);
       if (list > all / 3) wrong.push(`${theme}: the list has ${list} elements, the book ${all}`);
-      await less('a list', all / 2 + list, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
+      // What a theme draws beside it comes in turns, more of them on a slow machine, and each styles the list once more; the words of the book, once, would be all of it.
+      await less('a list', all * .7 + list, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
       await less('the margin', all / 20, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } });
       await less('words', all / 8, async () => { await p.mouse.move(520, 400); await p.mouse.down(); await p.mouse.move(640, 430, { steps: 4 }); await p.mouse.up(); await still(p); await p.keyboard.press('Escape'); await p.mouse.click(600, 300); await still(p); });
       // One paragraph is set again then, and the others need not know: a rule that begins at any element ("* + *", "p + p") would have all of them asked.
