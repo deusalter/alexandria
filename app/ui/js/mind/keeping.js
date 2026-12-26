@@ -41,6 +41,19 @@ export async function comeBack(place, get, here) {
     if (behind.get(place) === page && !page.busy()) return [got, page.give()];
   }
 }
+/** You wrote, and a save waits so long: until you pause, and five seconds at the most. by.since: when you wrote the first of
+    what is not on its way yet, or 0. */
+export function patience(by) {
+  const now = Date.now();
+  by.since ||= now;
+  return Math.max(0, Math.min(700, by.since + 5000 - now));
+}
+/** The field says another name. Had you chosen all of it to write over, you still have. */
+export function sayIn(field, name) {
+  const all = document.activeElement === field && field.value && field.selectionStart === 0 && field.selectionEnd === field.value.length;
+  field.value = name;
+  if (all) field.select();
+}
 let turn = 0;
 addEventListener('alexandria:keep', async () => {
   const mine = ++turn;

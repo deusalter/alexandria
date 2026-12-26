@@ -47,6 +47,13 @@ try {
   asked('s-3', 'Is the hawser too much?', { textId: text, quote: '' }, 'studio');
   await page.waitForFunction(() => ALEXANDRIA.summons.length === 3);
 
+  await runner.check('when the books cannot be asked it says so, and does not ask on and on', async () => {
+    let times = 0; const down = (r) => { times++; return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is away."}' }); };
+    await page.route('**/api/search?*', down); await page.route('**/api/notes/list?*', async (r) => { await new Promise((s) => setTimeout(s, 60)); await r.continue().catch(() => {}); });
+    await page.keyboard.press('Control+k'); await page.locator('#finder input').fill('capstan'); await page.locator('.fi-none', { hasText: 'The disk is away.' }).waitFor({ timeout: 5000 }); await page.waitForTimeout(700);
+    ok(times <= 2, `it asked ${times} times`); ok(await page.locator('.fi-none').innerText() === 'The disk is away.', 'it no longer says why');
+    await page.unroute('**/api/search?*'); await page.unroute('**/api/notes/list?*'); await page.locator('#finder input').fill(''); await page.locator('#finder input').fill('capstan'); await page.waitForFunction(() => document.querySelector('.fi-none')?.innerText === 'Nothing found'); await page.locator('#finder input').fill(''); await page.keyboard.press('Escape');
+  });
   await runner.check('a question is found whatever it was about: it opens beside that, or where you are', async () => {
     const opened = async (q, word) => { ok(new RegExp(word).test((await type(q))[0]), `${q}: ${(await rows()).join(' / ')}`); await page.keyboard.press('Enter'); await page.waitForSelector('#finder', { state: 'hidden' }); await page.waitForSelector('.dlg >> text=Because the winter was long.'); };
     await type('halyard'); ok(await page.locator('.fi-title').evaluate((e) => !e.dataset.agent && e.classList.contains('mk-you')), 'your question is said to be the agent’s');

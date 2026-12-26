@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const errors = [];
@@ -185,6 +185,33 @@ try {
     await at();
   });
 
+  await runner.check('a menu you open while the words of today are on their way stays open, and keeps the keyboard', async () => {
+    for (const late of [1, 2]) { // the answer that is held back until the menu is open: the first, or one that is asked for after it
+      let asked = 0, go, answered = 0;
+      const menu = new Promise(r => (go = r)), words = u => /^\/api\/memory\/[^/]+$/.test(u.pathname);
+      await page.route(words, async r => {
+        if (r.request().method() !== 'GET') return r.continue();
+        const n = ++asked;
+        const response = await r.fetch();
+        if (n >= late) await menu;
+        await r.fulfill({ response });
+        answered++;
+      });
+      await page.goto(page.url().replace(/#.*/, '#human-memory'));
+      await page.reload();
+      await page.locator('.db-day.today .db-then').waitFor({ state: 'attached' });
+      await waitForCondition(() => asked >= late || (answered && page.locator('.db-day.today .md-edit:focus').count()), 'today was not asked for');
+      await page.locator('.db-day.today .db-then').press('Enter');
+      await page.waitForSelector('.menu-list button:focus');
+      go();
+      await waitForCondition(() => answered === asked, 'no answer');
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 100))));
+      must(await page.locator('.menu-list button:focus').count() === 1, `the menu was taken away by answer ${late}`);
+      await page.keyboard.press('Escape');
+      await page.unroute(words);
+    }
+  });
+
   await runner.check('a box is ticked on a day that is not open, and a press between paragraphs opens the one above', async () => {
     put('2025-02-02-list.md', '---\nid: h-2025-02-02\ndate: 2025-02-02\ntitle: List\n---\n\n- [ ] rope\n- [ ] lamp\n\nSecond.\n\nThird.\n');
     await heard(m => m.id === 'h-2025-02-02');
@@ -287,6 +314,7 @@ try {
     put('2025-03-04-the-estuary.md', HEAD + 'Written on another computer.\r\n');
     await page.keyboard.press('End');
     await page.keyboard.type(' Nor the next day.');
+    await page.keyboard.press('Escape'); // the other one is there once you leave the box
     await page.waitForFunction(() => document.querySelectorAll('.db-day[data-date="2025-03-04"]').length === 2);
     must(read('2025-03-04-the-estuary.md') === HEAD + 'Written on another computer.\r\n', 'the other version was written over');
     const other = fs.readdirSync(yours).find(n => n.startsWith('2025-03-04') && n !== '2025-03-04-the-estuary.md');
@@ -342,6 +370,71 @@ try {
     }
     await page.click('.db-quote');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+  });
+
+  await runner.check('what you write in a note here is kept when you leave it, wherever you go, unless you take it back', async () => {
+    const row = page.locator('.db-note').first(), field = page.locator('.live-hn-input'),
+      note = async () => (await call('GET', '/api/corpus.json')).body.annotations.find(a => a.note?.startsWith('Compare'))?.note,
+      saved = async words => { for (let i = 0; i < 100; i++) { if ((await note()) === words) return; await new Promise(r => setTimeout(r, 50)); } throw new Error(`${JSON.stringify(await note())}, not ${words}`); },
+      write = async words => { await at('/notes'); await row.hover(); await row.getByRole('button', { name: 'Edit' }).click(); await field.fill(words); };
+    // Taken back: nothing changes.
+    await write('Compare nothing.');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await row.hover(); await row.getByRole('button', { name: 'Edit' }).click(); await field.fill('Compare nothing.');
+    await page.keyboard.press('Escape');
+    must((await row.locator('.mk-you').textContent()) === 'Compare the tide tables.', 'what was taken back is shown');
+    must((await note()) === 'Compare the tide tables.', 'what was taken back was saved');
+    // You press beside it.
+    await write('Compare both tables.');
+    await page.mouse.click(1270, 790);
+    await field.waitFor({ state: 'detached' });
+    must((await row.locator('.mk-you').textContent()) === 'Compare both tables.', 'the list does not show it');
+    await saved('Compare both tables.');
+    // You press something that leads away: it gets the press, though the note grew shorter above it.
+    await write('Compare all.');
+    await row.locator('.db-from').click();
+    await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    await saved('Compare all.');
+    // You go back by the browser, with the caret still in it.
+    await write('Compare all of them.');
+    await page.evaluate(() => { location.hash = '#library'; });
+    await saved('Compare all of them.');
+    // The archive does not answer: the words wait here, the bar says so, and they arrive.
+    await write('Compare them again.');
+    const refused = r => (r.request().method() === 'PATCH' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No"}' }) : r.continue());
+    await page.route('**/api/annotations/*', refused);
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForFunction(() => document.getElementById('unsent')?.hidden === false, null, { timeout: 15000 });
+    must((await note()) === 'Compare all of them.', 'it was there already');
+    await page.waitForTimeout(1800); // by now it was sent again, in vain
+    must(await page.evaluate(() => Object.values(localStorage).some(v => v.includes('Compare them again.'))), 'the window did not keep it');
+    await page.unroute('**/api/annotations/*', refused);
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await saved('Compare them again.');
+    await page.waitForFunction(() => document.getElementById('unsent').hidden && !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+    await at('/notes');
+    must((await row.locator('.mk-you').textContent()) === 'Compare them again.', 'the list shows older words');
+    // You are quicker than the part of the app that keeps them: all of it happens in one moment, and the last time the window goes in it too.
+    for (const [words, how] of [['Compare them at once.', 'elsewhere'], ['Compare them today.', 'away']]) {
+      await at('/notes');
+      await row.waitFor();
+      await page.evaluate(([words, how]) => {
+        [...document.querySelectorAll('.db-note .live-note-act')].find(b => b.textContent === 'Edit').click();
+        const field = document.querySelector('.live-hn-input');
+        field.value = words;
+        if (how === 'away') dispatchEvent(new Event('pagehide'));
+        else field.blur();
+        sessionStorage.kept = Object.entries(localStorage).some(([k, v]) => k.startsWith('alexandria.unsaved-notes') && v.includes(words));
+        if (how === 'away') location.reload();
+      }, [words, how]).catch(e => { if (how !== 'away') throw e; });
+      await page.waitForFunction(() => sessionStorage.kept);
+      must((await page.evaluate(() => sessionStorage.kept)) === 'true', `nothing keeps ${words}`);
+      await saved(words);
+      await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved-notes')));
+      await page.evaluate(() => sessionStorage.removeItem('kept'));
+    }
+    await at('/notes');
+    must((await row.locator('.mk-you').textContent()) === 'Compare them today.', 'the list shows older words');
   });
 
   await runner.check('every place you marked stands under Marks, with a note or without one', async () => {
@@ -466,8 +559,10 @@ try {
     await page.evaluate(() => document.fonts.ready);
     must((await heading.count()) === 1 && !(await heading.isVisible()), 'it says its date twice');
     must(await words.locator('p').first().evaluate(p => Math.abs(p.getBoundingClientRect().top - p.closest('.db-text').getBoundingClientRect().top) < 1), 'its first words stand lower than those of other days');
-    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    // The archive is read again because of the new file. A press right before the days are drawn again finds them gone.
     const open = page.locator('.db-text', { has: page.locator('textarea') });
+    await words.locator('p', { hasText: 'The gate was open.' }).click();
+    await page.waitForFunction(() => document.querySelector('.db-text textarea'), null, { timeout: 5000 }).catch(() => words.locator('p', { hasText: 'The gate was open.' }).click());
     await open.waitFor();
     must((await open.locator('textarea').inputValue()).includes('The gate was open.') && /2024-05-04/.test(await open.innerText()), 'another paragraph is open, or the heading is not there when you write: ' + (await open.innerHTML()));
     await page.keyboard.press('Escape');
@@ -497,20 +592,43 @@ try {
       await line(2).waitFor();
       await page.evaluate(() => document.fonts.ready);
       must(!(await day.innerText()).includes('May'), 'it says its date twice: ' + (await day.innerText()).slice(0, 80));
-      if (where === 'gap') {
-        await line(2).scrollIntoViewIfNeeded();
-        const a = await line(2).boundingBox(), b = await line(3).boundingBox();
-        await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
-      } else {
-        await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
-        const a = await line(2).boundingBox();
-        await page.mouse.click(a.x + 40, a.y + 6);
-      }
-      const box = page.locator('.db-text textarea');
+      const box = page.locator('.db-text textarea'), opened = () => box.waitFor({ timeout: 5000 }).then(() => true, () => false);
+      const press = async () => {
+        if (where === 'gap') {
+          await line(2).scrollIntoViewIfNeeded();
+          const a = await line(2).boundingBox(), b = await line(3).boundingBox();
+          await page.mouse.click(a.x + 40, (a.y + a.height + b.y) / 2);
+        } else {
+          // Until it stays there: a page that was opened again is still going back to where it was.
+          let a = null;
+          await waitForCondition(async () => {
+            await line(2).evaluate(el => (el.closest('.db').scrollTop += el.getBoundingClientRect().top - innerHeight + 14));
+            a = await line(2).boundingBox();
+            await page.waitForTimeout(250);
+            return (await line(2).boundingBox()).y === a.y;
+          }, 'the line does not stay at the foot', 20000);
+          await page.mouse.click(a.x + 40, a.y + 6);
+        }
+      };
+      await press();
+      if (!(await opened())) await press(); // the days were drawn again under the first one
       await box.waitFor();
       must(/^Line [23] of the third\.$/.test(await box.inputValue()), what + ': ' + JSON.stringify(await box.inputValue()));
       await page.keyboard.press('Escape');
     }
+    // The days move while the file of the one you pressed is on its way: it is still what you pressed that opens.
+    await page.route('**/api/memory/h-2024-05-03', async route => { await new Promise(done => setTimeout(done, 600)); await route.continue(); });
+    await page.reload();
+    const third = page.locator('.db-text p', { hasText: 'Line 9 of the third.' });
+    await third.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await third.scrollIntoViewIfNeeded();
+    await third.click();
+    await page.evaluate(() => { const db = document.querySelector('.db'); db.scrollTop += db.scrollTop > 200 ? -120 : 120; });
+    await page.locator('.db-text textarea').waitFor();
+    must((await page.locator('.db-text textarea').inputValue()) === 'Line 9 of the third.', 'moved meanwhile: ' + (await page.locator('.db-text textarea').inputValue()));
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/memory/h-2024-05-03');
     const told = await page.evaluate(async () => {
       const { onlyDate } = await import('/ui/js/mind/daybook.js');
       return ['2024-05-04', 'Saturday 4 May 2024', 'May 4th, 2024', '04.05.2024', 'Sat, 4 May 2024', '5 May 2024', '4 May', '4 May 2024: the gate', 'The gate'].map(w => onlyDate(w, '2024-05-04')).concat(onlyDate('Sept 4, 2024', '2024-09-04'), onlyDate('Se 4, 2024', '2024-09-04'));
