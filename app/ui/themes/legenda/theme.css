@@ -221,17 +221,23 @@ html[data-theme=legenda] .label {
 }
 
 /* ------------------------------------------------------------------ Library (Book I) */
-/* Corpus Libri: books in pen, hatched upward in the pencil of their kind to where you stopped */
-html[data-theme=legenda] .st-book { border: 1px solid var(--ink-soft); background: color-mix(in oklab, var(--genus) 11%, var(--leaf)); color: var(--ink); transition: translate var(--m-2); }
+/* Corpus Libri: books in the skin of their beast (skins.js), in pen, and in pencil to where you stopped */
+html[data-theme=legenda] .st-book { border: 1px solid var(--ink-soft); background: var(--pen) var(--at) / var(--lg-tile) var(--leaf); color: var(--ink); transition: translate var(--m-2); }
 html[data-theme=legenda] .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1), translate var(--m-2); }
-html[data-theme=legenda] .st-book::after { content: ""; position: absolute; inset: calc(3 * var(--u)) 0; border: solid color-mix(in srgb, var(--ink-soft) 50%, transparent); border-width: 1px 0; pointer-events: none; }
-html[data-theme=legenda] .st-book.face::after { inset: calc(9 * var(--u)); border-width: 1px; } html[data-theme=legenda] .st-book:has(img)::after { display: none; }
-.lg-hatch { position: absolute; inset: auto 0 0; pointer-events: none;
-  background: repeating-linear-gradient(-48deg, color-mix(in srgb, var(--genus) 30%, transparent) 0 1px, transparent 1px 5.4px), color-mix(in srgb, var(--genus) 8%, transparent); }
-html[data-theme=legenda] .st-book:has(img) .lg-hatch, html[data-theme=legenda] .st-book:has(.lg-beast) .lg-hatch { display: none; }
-html[data-theme=legenda] .st-spine { inset: calc(5 * var(--u) - 1px) 0; font-family: var(--f-text); font-weight: 500; } html[data-theme=legenda] .st-spine > span { padding: calc(4 * var(--u)) 0; background: var(--leaf); }
+html[data-theme=legenda] .st-book.face:has(img) { background: var(--leaf); }
+.lg-leaf { position: absolute; inset: calc(13 * var(--u)); background: var(--leaf); border: 1px solid var(--ink-soft); pointer-events: none; }
+.lg-hatch, .lg-head { position: absolute; inset: auto 0 0; pointer-events: none; background: var(--pen) var(--at) / var(--lg-tile), var(--pencil) var(--at) / var(--lg-tile); }
+/* A cover is left as it is, but for a line of pencil along its foot. */
+.lg-far { position: absolute; left: 0; bottom: 0; height: calc(7 * var(--u)); pointer-events: none; background: var(--pencil) var(--at) / var(--lg-tile) var(--leaf); border: solid var(--ink-soft); border-width: 1px 1px 0 0; }
+/* The label lies over the pencil: there a tint says how far it goes. */
+.lg-wash { position: absolute; inset: auto 0 0; pointer-events: none; background: var(--genus); opacity: .2; }
+.lg-head { inset: 0 0 auto; height: calc(9 * var(--u)); border-bottom: 1px solid var(--ink-soft); }
+/* However it is divided, 18 units of a spine are not for its title: stand.js counts on that. */
+html[data-theme=legenda] .st-spine { inset: calc(9 * var(--u) - 1px) 0 0; grid-template-rows: 100%; font-family: var(--f-text); font-weight: 500; }
+html[data-theme=legenda] .st-spine > span { display: grid; align-content: center; padding: calc(4 * var(--u)) 0 calc(5 * var(--u) - 2px); background: var(--leaf); border-bottom: 1px solid var(--ink-soft); }
+html[data-theme=legenda] [data-mode=case] .st-spine { inset: calc(5 * var(--u) - 1px) 0; } html[data-theme=legenda] [data-mode=case] .st-spine > span { padding: calc(4 * var(--u)) 0 calc(4 * var(--u) - 1px); } [data-mode=case] .lg-head { height: calc(5 * var(--u)); }
 html[data-theme=legenda] .st-title { font: italic 400 1em/1.1 var(--f-display); } html[data-theme=legenda] .st-author { font-family: var(--f-display); color: var(--ink-soft); }
-.lg-beast { position: absolute; inset: 34% 8% 22%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }
+.lg-beast { position: absolute; inset: 36% calc(18 * var(--u)) 18%; display: grid; place-items: center; } .lg-beast svg { width: 100%; max-height: 100%; }
 .lg-tabs { position: absolute; left: 0; right: 0; top: calc(-8 * var(--u)); height: calc(7 * var(--u)); display: flex; justify-content: center; gap: calc(2 * var(--u)); }
 .lg-tabs i { width: calc(2.4 * var(--u)); background: var(--p-you); }
 .lg-ribbon { position: absolute; left: 50%; bottom: calc(-14 * var(--u)); margin-left: calc(-4 * var(--u)); width: calc(8 * var(--u)); height: calc(14 * var(--u)); background: var(--lg-yolk); border: .6px solid var(--ink-soft); border-top: 0; clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%); }
@@ -241,8 +247,7 @@ html[data-theme=legenda] .st-group { font-family: var(--f-display); margin-top: 
 html[data-theme=legenda] .st-book:hover { translate: 0 calc(-4 * var(--u)); border-color: var(--ink); }
 html[data-theme=legenda] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: var(--p-you); } html[data-theme=legenda] .st-book.yours .st-spine { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
-html[data-theme=legenda] .st-book.offered:not([aria-selected=true]) { background: color-mix(in oklab, var(--genus) 5%, var(--leaf)); border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); } html[data-theme=legenda] .st-book.offered:not([aria-selected=true], :hover) .lg-beast { opacity: .42; }
-html[data-theme=legenda] .st-book.unknown { border-style: dashed; background: none !important; } html[data-theme=legenda] .st-book.unknown::after { display: none; }
+html[data-theme=legenda] .st-book.offered { border-style: dashed; } html[data-theme=legenda] .st-book.offered .st-spine > span { border-bottom-style: dashed; } .offered .lg-leaf { border-style: dashed; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }

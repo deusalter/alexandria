@@ -14,7 +14,7 @@ await check('a book you read in is being read, and the shelf can show those alon
 });
 await check('the themes draw it: a ribbon in Legenda, as far as you are in Glossa, the note that sounds in Tacet', async () => {
   const p = await t.page('#library', { ready: '.shelf [role=option]' }), far = (await says(p))[1], wear = async (theme) => { await p.evaluate((x) => AX.userSetTheme(x, { quiet: true }), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.shelf [role=option]'), theme); };
-  await wear('legenda'); await p.waitForFunction(() => document.querySelectorAll('.lg-ribbon').length === 1 && [...document.querySelectorAll('.lg-hatch')].some((x) => parseFloat(x.style.height) > 30));
+  await wear('legenda'); await p.waitForFunction(() => document.querySelectorAll('.lg-ribbon').length === 1 && [...document.querySelectorAll('.lg-far')].some((x) => parseFloat(x.style.width) > 30)); // along the foot of a cover
   await wear('glossa'); await p.waitForFunction((far) => [...document.querySelectorAll('.gl-far')].some((x) => Math.round(parseFloat(x.style.width)) === far), far); await wear('tacet'); await p.waitForFunction(() => document.querySelectorAll('.t-note .now').length === 1); await wear('mordant'); await p.close();
 });
 await check('what you say in the details stands until you read on, also when the books are read again and after the window was closed', async () => {
