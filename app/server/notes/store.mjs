@@ -1176,8 +1176,9 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await began(archiveDir, absPath, content);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
-    safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    const note = await getNote(archiveDir, relPath, { alreadyQueued: true, written: { content, mtimeMs: writtenMs } });
+    safeNotifyDataIndex(archiveDir, [relPath]); // last: you wait for your note, and not for where every link leads now
+    return note;
   });
 }
 
