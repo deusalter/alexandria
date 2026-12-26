@@ -5,17 +5,19 @@ import { h } from '../dom.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
+import { capitals } from '../script.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
-import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
+import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
 import { arrow, openMenu } from '../menu.js';
 import { linksOf, placeAfter, placeIn, renderEmbed, spotAt, writtenBase } from './embed.js';
+import { noteNames } from './link-names.js';
 import { outline } from './outline.js';
 import { sheet } from './sheet.js';
 import { KINDS, offer, OPEN, useAsTemplate, withName } from './templates.js';
@@ -38,7 +40,7 @@ export async function note(P, at) {
   let n, mine; // mine: what you wrote here a moment ago, when it could not be saved
   const lead = (path, how, at) => (P.beside ? P.beside.to(path, at) : go(toNote(path) + (at ? '?at=' + encodeURIComponent(at) : ''), how));
   // A slow one has its name already.
-  const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
+  const name = P.path && h('h1', { class: 'ns-title', ...capitals(stem(P.path)) }, stem(P.path)),
     slow = setTimeout(() => name && P.leaf.append(name), 300);
   const arrived = () => (clearTimeout(slow), name?.remove());
   try {
@@ -163,6 +165,7 @@ export async function note(P, at) {
         baseCtx: ctx,
       }),
     base: (text, how) => writtenBase(text, P.path, ctx, how),
+    blanks: true,
     up: () => title.focus(),
     down: () => names.first(),
   };
@@ -177,6 +180,7 @@ export async function note(P, at) {
   title.value = untitled ? P.called || '' : stem(P.path);
   const heading = h('h1', { class: 'sr-only', id: 'note-name' }, title.value || 'Untitled'); // the name is a field, so the page has its heading beside it
   const fit = () => {
+    title.toggleAttribute('data-capitals', capitals(title.value)['data-capitals'] !== null);
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
     heading.textContent = title.value.trim() || 'Untitled';
@@ -189,21 +193,7 @@ export async function note(P, at) {
       clearTimeout(timer);
       timer = setTimeout(save, patience(pace));
     },
-    complete: async q => {
-      // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
-      const last = q.trim() ? [] : (await lastNotes().catch(() => [])).filter(x => x.path !== P.path);
-      const l = last.length ? { notes: last } : await ask('/api/notes/list', { q, limit: 40 }).catch(() => ({ notes: [] }));
-      const all = (l.notes || []).filter(x => isNote(x.path)),
-        same = x => x.shared || all.some(y => y !== x && stem(y.path).toLowerCase() === stem(x.path).toLowerCase()); // then the folder says which
-      return all
-        .filter(x => x.path !== P.path)
-        .slice(0, 8)
-        .map(x => ({
-          label: x.title || stem(x.path),
-          where: (x.folder || '').split('/').pop(),
-          insert: same(x) && x.folder ? `${x.folder}/${stem(x.path)}|${stem(x.path)}` : stem(x.path),
-        }));
-    },
+    complete: q => noteNames(q, P.path),
   });
   body.el.setAttribute('aria-labelledby', 'note-name'); // the box you write in goes by the note's name
 
@@ -655,7 +645,7 @@ export async function note(P, at) {
     // Work asked of an agent on this note, and what came back of it (team/noted.js).
     Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere }, { agentGloss }]) => {
       if (left || !P.page.isConnected) return;
-      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: () => P.follow(), belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: text => toast(text, 5000) });
+      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: () => P.follow(), belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: (text, act) => toast(text, act ? 9000 : 5000, act && { label: act.word, run: act.fn }) });
       P.stop.push(P.work.destroy, on('elsewhere', ({ changes }) => (!changes || changes.some(c => c.kind === 'asked')) && P.work.load()));
     }, () => {});
   }

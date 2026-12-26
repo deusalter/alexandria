@@ -22,6 +22,7 @@ try {
   const page = await ctx.newPage(), errors = [], readings = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('request', (r) => { if (new URL(r.url()).pathname === '/api/corpus.js') readings.push(r.url()); });
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(5000)); // it keeps 250 otherwise, and the first covers are more
   await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
     window.__indexingAtOpen = Boolean(window.ALEXANDRIA?.meta?.indexing?.active);
     window.__drawn = 0;
@@ -42,9 +43,14 @@ try {
 
   await runner.check('the archive was still being indexed when the page opened', async () => assert.equal(indexingAtOpen, true));
   await runner.check('everything is read again a few times at most, not once for every handful of books', async () => {
-    assert.ok(readings.length <= 4, `${readings.length} readings of the archive, the opening one included`);
+    // How many there are is a matter of how long the server takes. While it does, each waits longer than the one before; when it has done, there is one more,
+    // and another if something was told of meanwhile.
+    const at = await page.evaluate(() => performance.getEntriesByType('resource').filter((e) => new URL(e.name).pathname === '/api/corpus.js').map((e) => Math.round(e.startTime)));
+    assert.equal(at.length, readings.length, 'every reading is in the list');
+    const early = at.slice(1, -2).filter((t, i) => t - at[i] < Math.min(4000 * 2 ** i, 16000));
+    assert.ok(readings.length > 1 && !early.length, `the archive was read at ${at.join(', ')} ms`);
     const drawn = await page.evaluate(() => window.__drawn);
-    assert.ok(drawn <= 3, `the Library was drawn anew ${drawn} times`);
+    assert.ok(drawn <= readings.length, `the Library was drawn anew ${drawn} times for ${readings.length} readings`);
   });
   await runner.check('the page ends with what the server has', async () => {
     const source = await (await fetch(`${srv.baseUrl}/api/corpus.js?mode=lean`, { headers: srv.headers })).text();

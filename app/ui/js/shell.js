@@ -82,6 +82,7 @@ const ctx = {
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
+let landed = null; // until the frame after that: whether you are where it put you, which may be short of there
 let named = ''; // the place last said
 
 function drawOrnament() {
@@ -187,7 +188,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -211,9 +212,15 @@ function render(options = {}) {
   if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
-  if (scroller) scroller.scrollTop = 0;
-  // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  // Drawn again where you are, it stands there at once: what you scroll next goes on from there. Once more when the margins are laid out; on a
+  // slow computer that can be a while, and if you have moved by then you stay where you are.
+  // New, it is at its beginning, or where the place has put you: at the day or the words you came for.
+  if (scroller && keep != null) scroller.scrollTop = keep;
+  landed = null;
+  if (scroll != null && scroller && !state.place.arriving) {
+    const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
+    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  }
   document.body.classList.remove('quiet');
   // A place that is still being fetched is said, and takes the keyboard, when it is there.
   if (state.place.late) coming = true;
