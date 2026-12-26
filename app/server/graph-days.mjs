@@ -11,7 +11,7 @@ import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { getCachedGraph } from './graph-cache.mjs';
-import { dayReader } from './history/engine.mjs';
+import { dayReader, namesOverTime } from './history/engine.mjs';
 import { COPY, copiesInOrder, daysOfCopies, draftsFromObsidian, latestToday, namesWithoutNumber, realDay } from './history/first-days.mjs';
 import { naturalSort } from './index-db.mjs';
 import { readManifest } from './notes/obsidian-scan.mjs';
@@ -77,7 +77,7 @@ async function firstDaysInHistory(archiveDir, wanted, renumbered) {
   const dir = path.join(archiveDir, 'history', 'days');
   const names = await fsp.readdir(dir).then((all) => all.filter((n) => COPY.test(n)), () => []);
   if (names.length === 0) return first;
-  const days = daysOfCopies(renumbered);
+  const days = daysOfCopies(renumbered, await namesOverTime(archiveDir, wanted));
   const asKept = await dayReader(archiveDir);
   const read = async (name) => {
     const day = await fsp.readFile(path.join(dir, name), 'utf8').then(parse, () => null);
@@ -129,7 +129,10 @@ async function historyKey(archiveDir) {
     });
     // What was forgotten changes what the days say, also before it is taken out of them.
     const forgotten = await fsp.readdir(path.join(archiveDir, 'history', 'forgotten')).catch(() => []);
-    return [...parts, ...forgotten.sort()].join('|');
+    // So does a name that a note got: the file is only added to, or has a line less.
+    const renamed = path.join(archiveDir, 'history', 'renamed');
+    const given = await Promise.all((await fsp.readdir(renamed).catch(() => [])).sort().map(async (n) => `${n}:${(await fsp.stat(path.join(renamed, n)).catch(() => null))?.size}`));
+    return [...parts, ...forgotten.sort(), ...given].join('|');
   } catch {
     return '';
   }

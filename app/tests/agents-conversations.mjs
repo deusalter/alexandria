@@ -553,7 +553,7 @@ async function main() {
         'Outbound ledger must record archiveContext when sent'
       );
       const mems = await listAgentMemory(archiveDir, { agent: 'claude' });
-      assert.ok(mems.some((m) => m.claim.includes('dawn openings')));
+      assert.ok(mems.some((m) => m.claim.includes('harbor mist')));
 
       // "By March" needs to know what day it is; nobody else is told.
       assert.ok(!promptSeen.includes('Today is '));

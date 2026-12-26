@@ -26,7 +26,7 @@ let made = 0;
 async function entry(first = async () => {}) {
   const at = path.join(root, String((made += 1)));
   await ensureArchiveLayout(at);
-  const { id } = await addMemoryEntry(at, 'claude', { kind: 'research', claim: 'Whales sleep upright.', question: 'Do they?', summary: 'Some do.', sure: 0.5, evidence: [] });
+  const { id } = await addMemoryEntry(at, 'claude', { kind: 'research', claim: 'Whales sleep upright.', question: 'Do they?', summary: 'Some do.', sure: 0.5, evidence: [] }, { stands: true });
   await first(at, id);
   const file = (dir) => path.join(dir, 'memory', 'agents', 'claude', 'research.jsonl');
   return {
@@ -139,7 +139,7 @@ try {
   await check('what a step was made from is said in the file alone', async () => {
     const at = path.join(root, String((made += 1)));
     await ensureArchiveLayout(at);
-    const { id } = await addMemoryEntry(at, 'claude', { kind: 'research', claim: 'Whales sleep upright.', question: 'Do they?', summary: 'Some do.', sure: 0.5, evidence: [] });
+    const { id } = await addMemoryEntry(at, 'claude', { kind: 'research', claim: 'Whales sleep upright.', question: 'Do they?', summary: 'Some do.', sure: 0.5, evidence: [] }, { stands: true });
     const shown = await reviseMemoryEntry(at, 'claude', id, { sure: 0.9, note: 'Seen again.' });
     const file = JSON.parse(await fs.readFile(path.join(at, 'memory', 'agents', 'claude', 'research.jsonl'), 'utf8'));
     assert.match(file.history[1].madeFrom, /^[0-9a-f]{64}$/);
