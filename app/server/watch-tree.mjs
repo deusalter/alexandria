@@ -5,9 +5,25 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 
+/**
+ * fs.watch. When the folder itself is deleted, Windows tells of that without end, with its whole path for a name: a
+ * hundred thousand times a second, so that nothing else is done. Here it is told once, to on('error').
+ */
+export function watchFolder(root, options, onEvent) {
+  let over = false;
+  const w = fs.watch(root, options, (type, name) => {
+    if (process.platform !== 'win32' || !name || !path.isAbsolute(String(name))) return onEvent(type, name);
+    if (over) return;
+    over = true;
+    w.close();
+    w.emit('error', Object.assign(new Error(`The folder is gone: ${root}`), { code: 'ENOENT' }));
+  });
+  return w;
+}
+
 /** onEvent(type, name from the root); skip(name) leaves a folder out. Has on('error') and close(), like fs.watch. */
 export function watchTree(root, onEvent, { skip = () => false, platform = process.platform } = {}) {
-  if (platform !== 'linux') return fs.watch(root, { recursive: true, persistent: false }, onEvent);
+  if (platform !== 'linux') return watchFolder(root, { recursive: true, persistent: false }, onEvent);
   const out = new EventEmitter(), held = new Map(); // folder, from the root: its watcher
   let closed = false;
   const under = (rel) => [...held.keys()].filter((k) => k === rel || k.startsWith(rel + path.sep));
