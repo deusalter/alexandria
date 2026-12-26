@@ -33,6 +33,11 @@ try {
     const bringing = async (...said) => { const z = new AdmZip(); z.addFile('l/l.bib', Buffer.from(said.map(([k, t, a]) => entry(k, t, a, '1/v.pdf')).join(''))); z.addFile('l/files/1/v.pdf', volume); await call('POST', '/api/scholar/import?onDuplicate=complete', z.toBuffer(), { 'Content-Type': 'application/zip' }); };
     await bringing(['mud', 'Mud', 'Alba, Ana'], ['fish', 'Fish', 'Brown, Bob']); await bringing(['other', 'River Papers', 'Tor, Edna']); await bringing(['later', 'River Essays', 'Tor, Edna']); // the last says 2019
     const now = await sources(); equal(JSON.stringify(now.find((s) => s.id === source.id)), JSON.stringify(source)); equal(now.filter((s) => s['x-alexandria'].workId === river.id).length, 1);
+    // Read at a chapter opens the volume, which goes on being cited as itself.
+    equal((await call('POST', '/api/scholar/sources/mud/read', {})).workId, river.id); equal((await call('POST', `/api/works/${river.id}/source`, {})).source.id, source.id);
+    // Where both say the same, the kind and the name that you set yourself stay too, and what is missing comes.
+    await call('PATCH', `/api/scholar/sources/${source.id}`, { type: 'report', issued: null, author: [{ literal: 'Edna Tor' }] }); await bringing(['same', 'River Essays', 'Tor, Edna']);
+    const kept = (await sources()).find((s) => s.id === source.id); equal(kept.type, 'report'); equal(kept.author[0].literal, 'Edna Tor'); equal(kept['container-title'], 'Harbour Studies');
     for (const s of now) if (['mud', 'fish', 'other', 'later', source.id].includes(s.id)) await call('DELETE', `/api/scholar/sources/${s.id}`); await call('DELETE', `/api/works/${river.id}`);
   });
   await runner.check('a list that comes after the book is tied to it, and quoting from the book makes no second source', async () => {

@@ -6,8 +6,8 @@ import path from 'node:path';
 import { safeResolve } from '../fs-atomic.mjs';
 import { importBuffer } from '../import/index.mjs';
 import { findDuplicateWork, updateWorkMeta } from '../import/works.mjs';
-import { extractYear, formatNamePlain, httpError } from './util.mjs';
-import { getSource, readableFiles, updateSource } from './sources.mjs';
+import { extractYear, foldText, formatNamePlain, httpError } from './util.mjs';
+import { getSource, listSources, readableFiles, updateSource } from './sources.mjs';
 
 const reading = new Map(); // one at a time for each source: pressed twice it is still one book
 
@@ -38,7 +38,9 @@ async function bring(archiveDir, id) {
       created = true;
       ({ work } = await updateWorkMeta(archiveDir, work.id, namesFrom(source)));
     }
-    return { source: await updateSource(archiveDir, source.id, { workId: work.id }), work, created };
+    // A volume you have cited stays what its quotations are cited by, and a chapter that brought its file is only read there.
+    const theirs = !created && ((await listSources(archiveDir, { workId: work.id })).some((s) => s.id !== source.id) || (source.type === 'chapter' && foldText(source.title || '').trim() !== foldText(work.title || '').trim()));
+    return { source: theirs ? source : await updateSource(archiveDir, source.id, { workId: work.id }), work, created };
   }
   throw last;
 }
@@ -48,7 +50,7 @@ function namesFrom(source) {
   const people = (source.author?.length ? source.author : source.editor || []), names = people.map(formatNamePlain).filter(Boolean), year = extractYear(source.issued);
   const first = people[0];
   return {
-    ...(source.title ? { title: source.title.replace(/<\/?(?:i|b|em|strong|sub|sup|sc|span)\b[^>]*>/gi, '') } : {}),
+    ...(source.title ? { title: source.title.replace(/<\/?(?:i|b|em|strong|sub|sup|sc|span)\b[^>]*>/gi, '').replace(/&amp;/g, '&') } : {}),
     ...(names.length ? { author: names.join(', ') } : {}),
     ...(first?.family && first.given ? { authorSort: `${first.family}, ${first.given}` } : {}),
     ...(Number.isInteger(year) ? { year } : {}),
