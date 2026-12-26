@@ -39,7 +39,12 @@ export function canvasStill(P, path, text, picture) {
     if (group) return raw.label && box.append(h('div', { class: 'cv-group-label' }, String(raw.label))), box;
     if (raw.type === 'text') renderMarkdownInto(body, String(raw.text || ''), ctx);
     else if (raw.type === 'link') body.append(String(raw.url || '').replace(/^https?:\/\/(www\.)?/, ''));
-    else if (PICTURE.test(file)) body.append(picture(file)), box.classList.add('is-picture');
+    else if (PICTURE.test(file)) {
+      const pic = picture(file);
+      pic.addEventListener('error', () => pic.src || body.replaceChildren(stem(file))); // it is not there: its name
+      box.classList.add('is-picture');
+      body.append(pic);
+    }
     else if (file) {
       box.append(h('div', { class: 'cv-node-head' }, stem(file) + (at ? ' › ' + at.replace(/^#\^?/, '') : '')));
       if (isNote(file))

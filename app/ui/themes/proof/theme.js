@@ -3,7 +3,7 @@
 import * as kit from '../../js/theme-kit.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
-const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
+export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
 const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
 const ink = () => tok('--p-you', '#2B3BD9');
 
@@ -19,7 +19,7 @@ function print(c, tone, night) {
   g.putImageData(out, 0, 0);
 }
 /** The tones of a cover, its own black and white taken as the ends of the scale: blue for the dark (at night for the light) and vermilion for the warm. */
-function tonesOf(img, W, H, night) {
+export function tonesOf(img, W, H, night) {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true }), k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
   g.imageSmoothingQuality = 'high'; g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
@@ -29,7 +29,7 @@ function tonesOf(img, W, H, night) {
   return (x, y) => { const i = y * W + x, v = Math.max(0, Math.min(1, (l[i] - lo) / (hi - lo))); const warm = Math.max(0, (d[i * 4] - (d[i * 4 + 1] + d[i * 4 + 2]) / 2) / 255 * 1.5); return night ? [v, warm * (.4 + .6 * v)] : [1 - v, warm]; };
 }
 /** A book without a picture gets a sheet of its own by its name: a coast, hills, rings on water, rain or a rising sun. */
-function sheet(id, W, H) {
+export function sheet(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ 0x5bd1e995; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296); r(); r();
   const kind = Math.floor(r() * 5), x0 = W * (.2 + r() * .6), y0 = H * (.2 + r() * .55), R = W * (.13 + r() * .16), k = 5 + Math.floor(r() * 5), p = r() * 6, lean = (r() - .5) * .9, flip = r() < .5;
   if (kind === 1) return (x, y) => { const row = Math.floor(k * .8), at = Array.from({ length: row }, (_, i) => H * (.34 + .66 * i / row) + Math.sin(x / W * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(x / W * 11 + i) * H * .015).filter(v => y > v).length; return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0]; };
@@ -129,6 +129,8 @@ function colourBar() {
   return bar;
 }
 
+const overprint = kit.later(() => import('./overprint.js').then((m) => m.overprint));
+
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
@@ -142,6 +144,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
     shelf(el, ctx) {
       const { h } = kit, bare = ctx.alone && !ctx.bare, beside = bare ? 0 : 104, plate = (w, high) => Math.min(w - beside, high / 1.5);
@@ -162,7 +165,8 @@ kit.registerTheme({
         lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
     },
-    ornament(el) {
+    ornament(el, { surface }) {
+      if (surface === 'discovery') { const go = () => overprint(document.getElementById('main')), wait = overprint.coming(); if (wait) wait.then(go, () => {}); else go(); } // the two books of each discovery in the lists
       [['l', 't', 't'], ['r', 't', 't'], ['l', 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
         m.style[x === 'r' ? 'right' : 'left'] = '20px'; // clear of the bar that scrolls
@@ -179,6 +183,7 @@ kit.registerTheme({
     },
   },
   decorate(main) {
+    if (/^f\//.test(kit.state.route?.arg || '')) import('./range.js').then((m) => m.range(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
   },
 });

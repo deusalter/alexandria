@@ -6,3 +6,11 @@ export function strand(g, { from, to, half, seed, unit: u }) {
   g.append(kit.shape('path', { d: ring(1.2), fill: 'currentColor', 'fill-opacity': .12, stroke: 'currentColor', 'stroke-width': .8 * u })); for (const part of [2.9, 4.6]) g.append(kit.shape('path', { d: ring(part), fill: 'currentColor', 'fill-opacity': .14, stroke: 'currentColor', 'stroke-width': .55 * u, opacity: .85 }));
   g.append(kit.shape('path', { d: `M${from.toFixed(1)} 0H${to.toFixed(1)}`, fill: 'none', stroke: 'currentColor', 'stroke-width': .9 * u, 'stroke-dasharray': `${7 * u} ${3 * u}` }));
 }
+
+/** Where you are: a fix, as it is laid down on a chart. */
+export function here(g, { height, unit: u }) {
+  const b = height / 2, put = (d, more) => g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': u, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...more }));
+  put(`M0 ${-b}V${-5.6 * u}M0 ${5.6 * u}V${b}M${-9 * u} 0H${-5.6 * u}M${5.6 * u} 0H${9 * u}`, { 'stroke-width': 1.2 * u, 'stroke-linecap': 'butt' });
+  put(`M${5.6 * u} 0A${5.6 * u} ${5.6 * u} 0 1 1 ${-5.6 * u} 0A${5.6 * u} ${5.6 * u} 0 1 1 ${5.6 * u} 0Z`, { 'stroke-width': 1.4 * u });
+  put('M0 0h.01', { 'stroke-width': 3 * u });
+}
