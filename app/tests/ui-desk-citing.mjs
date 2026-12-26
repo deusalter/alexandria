@@ -132,6 +132,27 @@ const checks = [
     await p.focus('.src-panel .pp-find'); await p.keyboard.press('Enter'); await p.waitForSelector('.src-panel .src.open'); const { sources } = await a.api('GET', '/api/scholar/sources'), mine = sources.filter((s) => s.title === 'Walden');
     equal([mine.length, mine[0]?.author?.[0]?.family], [1, 'Thoreau'], 'with who wrote it');
   }),
+  () => check('you write on while a book is cited for the first time, and every letter stands where you typed it', async () => {
+    const { a, p, file } = await open('The joke is old', [PLATO]), walden = 'w-walden-and-on-the-duty-of-civil-disobedience';
+    fs.cpSync(new URL('../dev-archive/books/' + walden, import.meta.url), `${a.dir}/books/${walden}`, { recursive: true });
+    await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view); let go; const held = new Promise((r) => { go = r; }); await p.route('**/api/works/*/source', async (route) => { await held; await route.continue(); });
+    await put(p, 'is old'); await p.keyboard.type(' @wald', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await Promise.all([p.waitForRequest('**/api/works/*/source'), p.keyboard.press('Enter')]);
+    await p.keyboard.type(', and'); go(); await p.waitForFunction(() => /\[@thoreau/.test(AX.state.page.view.state.doc.toString())); await p.keyboard.type(' new.');
+    await within(() => /^The joke is old \[@thoreau[\w-]*\], and new\.$/.test(file()), () => file());
+  }),
+  () => check('a book put into a bracket that has its page already leaves you behind the bracket', async () => {
+    const { a, p, file } = await open('A store [@, 45]', [PLATO]), walden = 'w-walden-and-on-the-duty-of-civil-disobedience';
+    fs.cpSync(new URL('../dev-archive/books/' + walden, import.meta.url), `${a.dir}/books/${walden}`, { recursive: true });
+    await p.reload(); await p.waitForFunction(() => window.AX?.state.page?.view); await put(p, '[@'); await p.keyboard.type('wald', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Enter');
+    await p.waitForFunction(() => /\[@thoreau/.test(AX.state.page.view.state.doc.toString())); await p.keyboard.type(' and so on');
+    await within(() => /^A store \[@thoreau[\w-]*, 45\] and so on$/.test(file()), () => file());
+    // And at once, before the book is a source.
+    const b = await open('A store [@, 45]', [PLATO]); fs.cpSync(new URL('../dev-archive/books/' + walden, import.meta.url), `${b.a.dir}/books/${walden}`, { recursive: true });
+    await b.p.reload(); await b.p.waitForFunction(() => window.AX?.state.page?.view); let go; const held = new Promise((r) => { go = r; }); await b.p.route('**/api/works/*/source', async (route) => { await held; await route.continue(); });
+    await put(b.p, '[@'); await b.p.keyboard.type('wald', { delay: 10 }); await b.p.waitForSelector('.cite-offer:not([hidden])'); await Promise.all([b.p.waitForRequest('**/api/works/*/source'), b.p.keyboard.press('Enter')]);
+    await b.p.keyboard.type(' and 5'); go(); await b.p.waitForFunction(() => /\[@thoreau/.test(AX.state.page.view.state.doc.toString())); await b.p.keyboard.type(' more');
+    await within(() => /^A store \[@thoreau[\w-]*, 45\] and 5 more$/.test(b.file()), () => b.file());
+  }),
   () => check('references pasted from another program are added, and nothing asks the network', async () => {
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
     await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
