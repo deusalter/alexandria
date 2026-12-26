@@ -150,12 +150,12 @@ The shelf fills the window with however many books there are, and stands above o
 - every title can be read without choosing the book, at 13 or larger; one too long even for that ends after the words that fit, and the strip has it whole;
 - the chosen book is unmistakable, by more than its colour;
 - what is drawn means something, and it is one of these: thickness is length, height is height, growth or shade is how much you marked, a fill is how far you have read. Nothing is drawn that is not known;
-- a book you do not have yet (`offered`) is an outline of itself, with at most a breath of its colour;
+- a book you do not have yet (`offered`) is drawn as it would stand there, at less than half its strength, and in full while you choose it: undyed silk that takes its colour, a print that has only begun to come out. One of which only the name is known is an outline;
 - titles on one screen are one size, but for the longest; nothing is drawn behind them.
 
 ## The first time
 
-An empty archive opens on the Library with ten classics in outline. *Add your own* is the main act; *Add* fills a classic in where it stands; *Start writing* is there too. From the first book on, everything stands where it does in the Library. There is no tour, no welcome and no step to finish. The other empty places say their name and one act, and Reader sends you here.
+An empty archive opens on the Library with ten classics, faint. *Add your own* is the main act; *Add* fills a classic in where it stands; *Start writing* is there too. From the first book on, everything stands where it does in the Library. There is no tour, no welcome and no step to finish. The other empty places say their name and one act, and Reader sends you here.
 
 ## Adding books
 
