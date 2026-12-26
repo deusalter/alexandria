@@ -79,7 +79,8 @@ Separate things by space first, then by a thin line in `--rule`. Boxes, shadows 
 | An answer to the hand: under the pointer, pressed, chosen | Something opens or closes in its place | Things travel: a shelf in a new order, an agent's rearrangement |
 
 - Things that stay on the screen move to where they are going. They do not fade out and in.
-- What a person opens comes from what they pressed. What an agent changes moves slowly enough to be followed, all of it together, once.
+- Another place comes in the theme's own manner in 300 ms, and is there to be used from the first moment. Another light, or another theme, is laid over the old one in 600 ms.
+- What a person opens comes from what they pressed: the page of a book grows out of the place where the book stands. What an agent changes moves slowly enough to be followed, all of it together, once.
 - Nothing moves beside text that is being read or written. Nothing moves by itself, except the graph.
 - A theme chooses the easing (`--ease`), not the time. With reduced motion all three are zero, and the end state is there at once.
 
@@ -150,12 +151,12 @@ The shelf fills the window with however many books there are, and stands above o
 - every title can be read without choosing the book, at 13 or larger; one too long even for that ends after the words that fit, and the strip has it whole;
 - the chosen book is unmistakable, by more than its colour;
 - what is drawn means something, and it is one of these: thickness is length, height is height, growth or shade is how much you marked, a fill is how far you have read. Nothing is drawn that is not known;
-- a book you do not have yet (`offered`) is an outline of itself, with at most a breath of its colour;
+- a book you do not have yet (`offered`) is drawn as it would stand there, at less than half its strength, and in full while you choose it: undyed silk that takes its colour, a print that has only begun to come out. One of which only the name is known is an outline;
 - titles on one screen are one size, but for the longest; nothing is drawn behind them.
 
 ## The first time
 
-An empty archive opens on the Library with ten classics in outline. *Add your own* is the main act; *Add* fills a classic in where it stands; *Start writing* is there too. From the first book on, everything stands where it does in the Library. There is no tour, no welcome and no step to finish. The other empty places say their name and one act, and Reader sends you here.
+An empty archive opens on the Library with ten classics, faint. *Add your own* is the main act; *Add* fills a classic in where it stands; *Start writing* is there too. From the first book on, everything stands where it does in the Library. There is no tour, no welcome and no step to finish. The other empty places say their name and one act, and Reader sends you here.
 
 ## Adding books
 

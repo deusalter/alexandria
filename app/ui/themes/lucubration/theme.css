@@ -294,8 +294,10 @@ html[data-theme=lucubration] .luc-rule { position: absolute; left: calc(var(--ed
 html[data-theme=lucubration] .st-book.yours { color: #F2DDB4; background: repeating-linear-gradient(180deg, rgba(244, 198, 128, .12) 0 1px, transparent 1px 4px), linear-gradient(90deg, #352311 0%, #6A4922 50%, #352311 100%); }
 html[data-theme=lucubration][data-light=day] .st-book.yours { color: #3B2A16; background: repeating-linear-gradient(180deg, rgba(90, 60, 25, .16) 0 1px, transparent 1px 4px), linear-gradient(90deg, #CCB38A 0%, #E4D0A8 50%, #C6AB80 100%); }
 html[data-theme=lucubration] .st-book.yours .st-spine { font-family: var(--f-you); }
-html[data-theme=lucubration] .st-book.offered { background: none !important; color: var(--ground-ink) !important; outline: 1px dashed color-mix(in srgb, var(--ground-ink) 55%, transparent); outline-offset: -1px; box-shadow: none; } html[data-theme=lucubration] .st-book.offered .luc-ember { display: none; }
-html[data-theme=lucubration] .st-book.offered[aria-selected=true] { outline: calc(1.5 * var(--u)) solid var(--accent); }
+/* One you may add stands where the light hardly reaches, until it is looked at. */
+html[data-theme=lucubration] .st-book.offered { --veil: color-mix(in srgb, var(--ground) 76%, transparent); color: var(--ground-ink); } html[data-theme=lucubration] .st-book.offered:is(:hover, [aria-selected=true]) { --veil: transparent; color: var(--own); } html[data-theme=lucubration] .st-book.offered .luc-ember { display: none; }
+html[data-theme=lucubration] .st-book.unknown { background: none !important; color: var(--ground-ink) !important; outline: 1px dashed color-mix(in srgb, var(--ground-ink) 55%, transparent); outline-offset: -1px; box-shadow: none; }
+html[data-theme=lucubration] .st-book.unknown[aria-selected=true] { outline: calc(1.5 * var(--u)) solid var(--accent); }
 
 /* ---------- Reading page (Reader & Studio) ---------- */
 html[data-theme=lucubration] .reading-body {
@@ -1127,3 +1129,5 @@ html[data-theme=lucubration] .book .margin.right:not(.brim) > .fnote { left: 14p
 
 /* People: the lamp lights the whole sheet */
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
+/* How another place, or another light, comes: the light spreads from the candle. */
+html[data-theme=lucubration] .comes, html[data-theme=lucubration][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 62% 58%, #000 calc(var(--laid) * 190% - 70%), transparent calc(var(--laid) * 190%)); }
