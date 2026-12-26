@@ -43,4 +43,9 @@ await check('forced colours show the plain lines, and another look has nothing o
   const p = await open(a, 'day', { forcedColors: 'active' }); await p.waitForFunction(() => document.querySelector('.gl-verses')); ok(await p.evaluate(() => getComputedStyle(document.querySelector('.gl-verses')).display === 'none' && getComputedStyle(document.querySelector('.fe i')).opacity !== '0'), 'the lines are seen');
   const q = await open(a); await drawn(q, DAYS.length); await q.evaluate(() => AX.userSetTheme('mordant', { quiet: true })); await q.waitForFunction(() => document.documentElement.dataset.theme === 'mordant' && ![...document.querySelectorAll('.gl-verses')].some((x) => x.getClientRects().length) && [...document.querySelectorAll('.fe i')].length && [...document.querySelectorAll('.fe i')].every((i) => getComputedStyle(i).opacity !== '0'));
 });
+await check('no script and no mark of Markdown takes a day away, and the words stay as they are', async () => {
+  const at = await t.archive(), files = [['2025-05-20', 'نزل المطر طوال الليل ولم نخرج من البيت.'], ['2025-05-18', '一晩中雨が降り、私たちは家から出なかった。'], ['2025-04-05', 'रात भर बारिश होती रही।'], ['2025-03-05', '- [ ] **tea** [[Notes/Salt|salt]]'], ['2025-02-04', '![[photo.png]]']].map(([d, words]) => { day(at.dir, d, 10); const f = path.join(at.dir, 'memory/yours', d + '-entry.md'); fs.writeFileSync(f, fs.readFileSync(f, 'utf8').replace(/stone[^]*$/, words + '\n')); return [f, fs.readFileSync(f, 'utf8')]; });
+  const p = await open(at); await p.waitForFunction(() => document.querySelector('.gl-verses > canvas')); const all = await reach(p); ok(all.length >= 4, 'a line for every day with words: ' + all.length); for (const l of all) ok(l.reach > l.long * .8 && l.reach < l.long + 4, JSON.stringify(l));
+  for (const [f, was] of files) ok(fs.readFileSync(f, 'utf8') === was, 'a file was changed');
+});
 await t.finish();

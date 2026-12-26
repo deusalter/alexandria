@@ -10,10 +10,10 @@ const LEFT = 34, RIGHT = 24; // how far the drawing goes past the column, for th
 function wordsOf(ids, list) {
   let all = '';
   for (const id of ids) {
-    const x = kit.A.get(id), row = list.querySelector(`.db-day[data-id="${CSS.escape(id)}"]`), text = x ? [].concat(x.text || x.note || x.quote || []).join(' ') : [...(row?.querySelectorAll('textarea') || [])].map((f) => f.value).join(' ') || row?.querySelector('.db-text')?.textContent || '';
-    all += ' ' + text.slice(0, 600); if (all.length > 600) break;
+    const x = kit.A.get(id), row = list.querySelector(`.db-day[data-id="${CSS.escape(id)}"]`), text = x ? [].concat(x.text || x.note || x.quote || []).join('\n') : [...(row?.querySelectorAll('textarea') || [])].map((f) => f.value).join('\n') || row?.querySelector('.db-text')?.textContent || '';
+    all += '\n' + text.slice(0, 600); if (all.length > 600) break;
   }
-  return all.replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/[#*_`>~|[\]]+/g, '').replace(/\s+/g, ' ').trim();
+  return all.normalize('NFC').replace(/^\s*(?:[-+*]|\d+[.)])\s+(?:\[.\]\s)?/gm, '').replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1').replace(/[#*_`>~|[\]]+/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** How far apart the verses may stand, so that a few can be read and many still have room. */
@@ -31,7 +31,8 @@ function draw(el, red, edge, list, u) {
   const stanzas = []; let now = null; for (const x of edge.children) if (x.tagName !== 'I') now = null; else { if (!now) stanzas.push(now = []); now.push({ y: x.offsetTop + .5, long: x.offsetWidth, ids: x.dataset.days.split(' ') }); }
   for (const lines of stanzas) {
     lines.forEach(({ y, long, ids }, i) => {
-      const signs = [...wordsOf(ids, list)], first = !i && /[\p{L}\p{N}]/u.test(signs[0] || '') ? signs.shift() : '', base = y + px * .24; pen.font = font; let n = Math.min(signs.length, Math.floor(long / px * 5)), wide = 0; const width = (k) => pen.measureText(signs.slice(0, k).join('')).width;
+      // Only letters that stand alone can be taken from their word.
+      const signs = [...wordsOf(ids, list)], first = !i && /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\d]/u.test(signs[0] || '') ? signs.shift() : '', base = y + px * .24; pen.font = font; let n = Math.min(signs.length, Math.floor(long / px * 5)), wide = 0; const width = (k) => pen.measureText(signs.slice(0, k).join('')).width;
       // As many letters as there is room for; they are set a little apart, so that the last one ends the line.
       if (width(n) > long) { let a = 0; while (n - a > 1) { const m = (a + n) >> 1; if (width(m) > long) n = m; else a = m; } n = a; }
       if (n < signs.length && signs[n] !== ' ') { const whole = signs.lastIndexOf(' ', n); if (whole > 0 && width(whole) > long * .84) n = whole; } while (n && signs[n - 1] === ' ') n--;
