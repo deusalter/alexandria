@@ -13,10 +13,11 @@ import { coming, currentTheme, slot } from './themes.js';
 let kept = null;
 
 const two = n => String(n).padStart(2, '0');
-/** The days of a month on which you wrote in a manuscript or in Your memory, as numbers. Said at once as it was last known, and again when it is another. */
+/** The days of a month on which you wrote in a manuscript, in a note or in Your memory, as numbers. Said at once as it was last known, and again when it is another. */
 function wrote(now, say) {
   const stem = now.getFullYear() + '-' + two(now.getMonth() + 1), had = store.get('month.wrote', null), known = had?.month === stem ? had.days : null, days = new Set(), of = at => { const d = new Date(String(at).length === 10 ? at + 'T12:00' : at); /* a day alone is a day where you are */ return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() ? d.getDate() : 0; };
   for (const m of A.memories) if (m.voice !== 'correspondent' && m.kind !== 'letter') days.add(of(m.date));
+  const noted = store.get('notes.days', null); if (noted?.month === stem) noted.days.forEach(d => days.add(d));
   const touched = A.manuscripts.filter(m => !m.updatedAt || new Date(m.updatedAt) >= new Date(now.getFullYear(), now.getMonth(), 1));
   if (known) say(known);
   Promise.all(touched.map(m => api('GET', `/api/manuscripts/${encodeURIComponent(m.id)}/days?from=${stem}-01`).then(got => got.days.forEach(d => { if (d.written || d.untold?.added) days.add(+d.day.slice(8)); }), () => {}))).then(() => {
@@ -30,14 +31,14 @@ on('theme', () => requestAnimationFrame(() => document.fonts.ready.then(() => { 
 
 /** Lays it into the sheet. now: the day. Returns what draws it, and what takes its height away while the words are laid out. */
 export function month(page, sheet, now, side) {
-  const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null;
+  const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null, told; const there = new Promise(r => { told = r; }); // when it stands there, or nothing will
   page.style.setProperty('--grown', (day - 1) / (days - 1)); sheet.prepend(el);
   // The page is as tall as its words; the drawing is measured by them and never holds it open.
   const flatten = () => { el.style.height = 0; };
   const draw = () => {
     if (!written) return;
-    flatten(); const w = sheet.clientWidth, height = Math.max(sheet.clientHeight, sheet.scrollHeight); el.style.height = height + 'px'; if (!w || !el.isConnected || !currentTheme().slots?.month || !el.checkVisibility()) return;
-    if (height < 340 * scale) { el.replaceChildren(); el.classList.remove('is-drawn'); drawn = ''; return; } // too low for a drawing that stands clear of the words
+    flatten(); const w = sheet.clientWidth, height = Math.max(sheet.clientHeight, sheet.scrollHeight); el.style.height = height + 'px'; if (!w || !el.isConnected || !currentTheme().slots?.month || !el.checkVisibility()) return told();
+    if (height < 340 * scale) { el.replaceChildren(); el.classList.remove('is-drawn'); drawn = ''; return told(); } // too low for a drawing that stands clear of the words
     const late = coming('month'); if (late) { late.then(draw, e => console.error('month', e)); return; }
     const from = sheet.getBoundingClientRect(), box = x => { const r = x?.getBoundingClientRect(); return r && r.width ? { x: r.left - from.left, y: r.top - from.top + sheet.scrollTop, w: r.width, h: r.height } : null; };
     const head = box(sheet.querySelector('.mn-day')), lead = box(sheet.querySelector('.mn-lead')), rest = box(sheet.querySelector('.mn-rest')); if (!lead) return;
@@ -45,12 +46,12 @@ export function month(page, sheet, now, side) {
     const left = side === 'l', free = left ? { x: head.x + head.w, y: 0, w: w - head.x - head.w, h: height } : { x: 0, y: 0, w: head.x, h: height };
     const ctx = { w, h: height, u: scale, night: state.light === 'night', seed: now.getFullYear() * 12 + now.getMonth(), day, days, month: now.getMonth(), year: now.getFullYear(), left, free, head, lead: letters([sheet.querySelector('.mn-lead')]) || lead, rule: rest ? rest.y : null, wrote: written };
     const worn = getComputedStyle(el), key = state.theme + ['--ground', '--ink', '--accent'].map(c => worn.getPropertyValue(c)) + JSON.stringify(ctx); if (key === drawn) return;
-    drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn');
+    drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn'); told();
     if (store.get('month.seen', '') !== now.toDateString()) { store.set('month.seen', now.toDateString()); el.classList.add('is-new'); } // today's piece comes to it before your eyes, once
   };
   again.set(el, draw);
   document.fonts.ready.then(() => wrote(now, days => { written = days; draw(); }));
-  return { draw, flatten };
+  return { draw, flatten, there };
 }
 
 /** In how many lines so many pieces stand largest in a box. of: how large a piece may be with so many lines and so many in each. */

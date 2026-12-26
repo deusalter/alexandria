@@ -1,10 +1,13 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
-import { api } from '../archive.js';
-import { afterYou, emit } from '../bus.js';
+import { agentName, api } from '../archive.js';
+import { afterYou, emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
+import { coming, slot } from '../themes.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
 import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
@@ -26,6 +29,8 @@ function picture(path, more) {
   window.__alexandriaLoadImage(img, raw(path));
   return img;
 }
+/** What a file is called while its note has no name. */
+const NAMELESS = /^Untitled( \d+)?$/;
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 /* P.beside, when it stands beside another page (mind/note-beside.js): what is told there and not in the address. */
 export async function note(P, at) {
@@ -42,6 +47,7 @@ export async function note(P, at) {
   } catch (e) {
     arrived();
     if (!P.page.isConnected) return;
+    if (e.data?.now) return lead(e.data.now, { replace: true }, at); // it has another name since
     if (P.beside && e.status === 404) return P.beside.none();
     if (e.status === 404) return void P.page.append(nothing('This note is not here any more', h('a', { class: 'primary', href: toFolder(P.folder) }, 'Back to the folder')));
     const said = h('div', { class: 'mind-empty' }, h('p', null, 'This note could not be read.'), b('Try again', () => (said.remove(), note(P, at)), 'main big'));
@@ -50,7 +56,9 @@ export async function note(P, at) {
   }
   arrived();
   if (!P.page.isConnected) return;
+  if (P.path && !mine && n.path && n.path !== P.path) return lead(n.path, { replace: true }, at); // a card of a canvas had the name it has in the vault: what you write goes to the one it has here
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
+  if (n.frontMatter?.['excalidraw-plugin'] && !mine && (await asDrawing(P, n))) return;
   if (P.path) wasIn(P.path);
   // Ask is about it, under the name it has by then.
   if (!P.beside) state.about = { get ref() { return P.path && P.page.isConnected ? 'note:' + P.path : null; }, get title() { return P.path ? stem(P.path) : ''; } };
@@ -60,7 +68,7 @@ export async function note(P, at) {
     timer = null,
     pace = { since: 0 }, // see patience
     given = null, // what a template wrote into a new note: there is no file until you write
-    untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
+    untitled = mine ? mine.untitled : !P.path || (NAMELESS.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -71,6 +79,7 @@ export async function note(P, at) {
   };
   const { learn: learned, find: resolved } = linksOf(n.outgoingLinks);
   const spot = target => (target.includes('#') ? '?at=' + encodeURIComponent(target.slice(target.indexOf('#') + 1)) : '');
+  const leads = new WeakMap(); // each link on the page: what is written in it
   const link = (target, shown) => {
     target = target.trim();
     const l = resolved(target),
@@ -78,7 +87,7 @@ export async function note(P, at) {
       day = l && !path && dayAt(target),
       at = target.indexOf('#'),
       here = !at || (at > 0 && !!path && path === P.path); // in this note: it goes there each time, and nothing is read again
-    return h(
+    const a = h(
       'a',
       {
         class: 'wl' + (l && !path && !day ? ' new' : ''),
@@ -99,6 +108,8 @@ export async function note(P, at) {
       },
       shown,
     );
+    leads.set(a, target);
+    return a;
   };
   /** The folder that ./ and ../ lead to from this one, never above the first. */
   const walk = (home, way) => {
@@ -152,7 +163,7 @@ export async function note(P, at) {
         resolveLocal: resolved,
         baseCtx: ctx,
       }),
-    base: text => writtenBase(text, P.path, ctx),
+    base: (text, how) => writtenBase(text, P.path, ctx, how),
     up: () => title.focus(),
     down: () => names.first(),
   };
@@ -252,29 +263,45 @@ export async function note(P, at) {
       if (!moved) continue;
       const path = P.path && newName(P.path, moved),
         folder = path ? parent(path) : newName(P.folder, moved);
-      if (!path && folder === null) continue;
-      P.folder = folder;
-      let now = null;
-      if (path) {
-        P.path = path;
-        now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
-        // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
-        if (now && (now.content === saved || body.text() === saved)) {
-          if (now.content !== saved) body.set(now.content);
-          saved = now.content;
-          mtime = now.mtimeMs;
-          rev = now.rev || null;
-        }
-      }
-      if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
-      if (nowOpen() !== P) continue;
-      replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
-      P.redrawColumn(true);
-      if (now) {
-        learn(now); // its links lead where the notes are now
-        aside.say(now);
+      if (path || folder !== null) await lies(path, folder);
+    }
+  }
+  /* From now on it is saved there. */
+  async function lies(path, folder) {
+    P.folder = folder;
+    let now = null;
+    if (path) {
+      const same = title.value === called(); // or you are giving it one here, and that is next
+      P.path = path;
+      P.work?.find();
+      if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
+      if (same) sayName();
+      now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
+      // Links in it may follow the move. That is taken over, unless you have written since: then both are kept.
+      if (now && (now.content === saved || body.text() === saved)) {
+        if (now.content !== saved) body.set(now.content);
+        saved = now.content;
+        mtime = now.mtimeMs;
+        rev = now.rev || null;
       }
     }
+    if (P.beside && path && P.page.isConnected) P.beside.named(P.path); // what it stands beside keeps the new name
+    if (nowOpen() !== P) return;
+    replace(P.path ? toNote(P.path) : [HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+    P.redrawColumn(true);
+    if (now) {
+      learn(now); // its links lead where the notes are now
+      aside.say(now);
+    }
+  }
+  /* Another window, another computer or another program gave it another name. */
+  async function calledNow(path) {
+    const was = P.path;
+    wasIn(path, was);
+    lastWroteMoved(was, path);
+    renamed(place => newName(place, { from: was, to: path }));
+    await lies(path, parent(path));
+    if (nowOpen() === P) P.leaf.setAttribute('aria-label', placeName(state.route));
   }
   /** The page stays as it is under your hands, and goes by the name its file has now. */
   function placed() {
@@ -307,7 +334,9 @@ export async function note(P, at) {
       saved = text;
       learn(s.note);
       aside.say(s.note);
+      if (owed.length) import('../../team/noted.js').then(m => m.stepAside(api, owed.splice(0))).then(() => P.work?.load());
     } catch (e) {
+      if (e.data?.now) return calledNow(e.data.now).then(write);
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
@@ -315,6 +344,7 @@ export async function note(P, at) {
         timer = setTimeout(save, 4000);
         return;
       }
+      if (e.status === 409 && (await meet().catch(() => false))) return;
       try {
         const { note: mine } = await beside(text),
           naming = title.value !== called(); // the name you are giving it is asked for next
@@ -338,6 +368,24 @@ export async function note(P, at) {
       }
     }
   }
+  /* An agent you asked for work has written in it while you were writing: both stand on the page, and where it wrote in the
+     same paragraph, yours. True when that is what happened. */
+  async function meet() {
+    const { note: now } = await ask('/api/notes/file', { path: P.path }), team = await import('../../team/noted.js'),
+      got = now.content != null && (await team.meetNote(api, { path: P.path, was: saved, now: now.content, mine: () => body.text() }));
+    if (!got) return false;
+    if (body.follow(got.text)) {
+      saved = now.content;
+      mtime = now.mtimeMs;
+      rev = now.rev || null;
+      owed.push(...got.waits);
+      P.work?.load();
+    }
+    clearTimeout(timer);
+    timer = setTimeout(save, 300); // it is saved with yours in it, or tried again when your press is over
+    return true;
+  }
+  const owed = [];
   /* The file changed somewhere else. While all you wrote is saved, the page follows it (sheet.js). What is not saved yet
      meets it in write(). */
   let emptied = false; // it was found empty, and is looked at once more before you see that
@@ -348,6 +396,7 @@ export async function note(P, at) {
     try {
       now = (await ask('/api/notes/file', { path: P.path })).note;
     } catch (e) {
+      if (e.data?.now) await calledNow(e.data.now);
       return; // it is gone: yours stays on the page, and is kept when you write in it
     }
     // Some programs empty a file before they write it anew.
@@ -382,17 +431,26 @@ export async function note(P, at) {
     drawn = drawnOf(now);
     closed = now.allowAgents === false;
     emit('notes:changed', { words: drawn === was });
+    P.relink(now);
+  }
+  /** Each link leads where it does now: the note it names can have come, gone or moved since the page was drawn. */
+  P.relink = now => {
     n.embeds = now.embeds || n.embeds;
     learned(now.outgoingLinks);
-    for (const x of body.el.querySelectorAll('a[data-to]')) {
-      const l = resolved(x.dataset.to);
-      if (l && (l.resolvedPath || !x.classList.contains('new'))) x.replaceWith(link(x.dataset.to, [...x.childNodes]));
+    for (const x of body.el.querySelectorAll('a.wl')) {
+      const to = leads.get(x),
+        a = to != null && resolved(to) && link(to);
+      if (!a || (a.getAttribute('href') === x.getAttribute('href') && a.classList.contains('new') === x.classList.contains('new'))) continue;
+      const had = x === document.activeElement;
+      a.append(...x.childNodes);
+      x.replaceWith(a);
+      if (had) a.focus({ preventScroll: true });
     }
     for (const x of body.el.querySelectorAll('[data-embed]')) {
       const el = ctx.embed(x.dataset.embed, x.dataset.alt);
       if (!el.dataset.embed) x.replaceWith(el);
     }
-  }
+  };
   /** What you wrote, as a note of its own next to the one that changed. */
   async function beside(text) {
     return api('POST', '/api/notes/beside', { path: P.path, content: text, closed });
@@ -437,6 +495,7 @@ export async function note(P, at) {
     sayName(asked);
     learn(made.note);
     aside.say(made.note);
+    P.work?.find();
     forget(P.folder);
     if (P.beside) return P.beside.named(P.path);
     if (nowOpen() !== P) return nowOpen()?.redrawColumn?.(true);
@@ -487,6 +546,7 @@ export async function note(P, at) {
       lastWroteMoved(P.path, to);
       renamed(place => newName(place, { from: P.path, to }));
       P.path = to;
+      P.work?.find();
       untitled = false;
       sayName(asked);
       forget();
@@ -532,6 +592,7 @@ export async function note(P, at) {
     }
   });
   title.addEventListener('blur', () => inTurn(() => rename(true)));
+  const worked = h('button', { type: 'button', class: 'ns-work', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => P.work?.begin(), ...keyed('Alt K', 'Ask for work') }, 'Work');
   const scroll = h(
     'div',
     { class: 'ns scroller' },
@@ -540,6 +601,7 @@ export async function note(P, at) {
       { class: 'ns-head' },
       heading,
       title,
+      !P.beside && worked,
       !P.beside && h(
         'button',
         {
@@ -551,10 +613,11 @@ export async function note(P, at) {
           onclick: e => {
             const button = e.currentTarget,
               asTemplate = kind => P.save().then(() => {
-                const own = P.path && !/^Untitled( \d+)?$/.test(stem(P.path)) ? stem(P.path) : '';
+                const own = P.path && !NAMELESS.test(stem(P.path)) ? stem(P.path) : '';
                 return useAsTemplate(kind, { name: title.value.trim() || own, content: body.text() });
               });
             openMenu(button, [
+              ...(P.work && worked.hidden ? [{ label: 'Ask for work', act: () => P.work.begin() }] : []),
               {
                 label: 'Move',
                 act: () => P.save().then(() => P.path && startMoving(P.path)),
@@ -577,13 +640,26 @@ export async function note(P, at) {
     h('div', { class: 'ns-body' }, body.el, names),
   );
   P.leaf.append(scroll);
+  // Its height is measured again whenever it has another width: a narrower window, or a word that has come to stand beside it.
   fit();
+  let broad = title.clientWidth;
+  const sized = new ResizeObserver(() => title.clientWidth !== broad && ((broad = title.clientWidth), fit()));
+  sized.observe(title);
+  P.stop.push(() => sized.disconnect());
   document.fonts.ready.then(fit);
   const aside = margin(P, n, scroll, body.el, body.written),
     heads = outline(P.col, scroll, body, () => sameName(body.el, P));
   P.unfold = heads.draw;
   P.stop.push(heads.stop);
   P.words = body;
+  if (!P.beside) {
+    // Work asked of an agent on this note, and what came back of it (team/noted.js).
+    Promise.all([import('../../team/noted.js'), import('../ask.js'), import('../page.js')]).then(([team, { agentsHere }, { agentGloss }]) => {
+      if (left || !P.page.isConnected) return;
+      P.work = team.makeNoted({ api, col: P.col, body, scroll, path: () => P.path, save: () => P.save(), follow: () => P.follow(), belongs: yes => { worked.hidden = !yes; }, home: () => (worked.hidden ? body.el : worked), agentsHere, agentName, gloss: agentGloss, store, slot, coming, go, say: text => toast(text, 5000) });
+      P.stop.push(P.work.destroy, on('elsewhere', ({ changes }) => (!changes || changes.some(c => c.kind === 'asked')) && P.work.load()));
+    }, () => {});
+  }
   if (!P.beside && justMade(P.path)) body.start();
   P.leave = () => (document.activeElement === title ? unnamed() : body.close()); // Esc, wherever you are in it
   if (!P.path) title.focus({ preventScroll: true });
@@ -655,22 +731,25 @@ export async function note(P, at) {
     removeEventListener('beforeunload', leaving);
   }
 }
-/** Anything that is not a note: a picture, or its name and a way to have it. */
-function file(P, n) {
-  const name = P.path.split('/').pop();
-  const save = async () => {
+/** A drawing takes the whole table. False when it cannot be read: then it is a note like any other. */
+const asDrawing = (P, n) => import('./drawing-page.js').then(m => !P.page.isConnected || m.drawingPage(P, n, { saveCopy: saverOf(P) }), () => false);
+const saverOf = P => async () => {
     try {
       const got = await fetch(raw(P.path));
       if (!got.ok) throw new Error('This file could not be read.');
       const url = URL.createObjectURL(await got.blob());
-      h('a', { href: url, download: name }).click();
+      h('a', { href: url, download: P.path.split('/').pop() }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) {
       failed(e);
     }
   };
+/** Anything that is not a note: a picture, or its name and a way to have it. */
+function file(P, n) {
+  const name = P.path.split('/').pop(),
+    save = saverOf(P);
   const only = head => h('div', { class: 'mind-empty' }, h('p', head ? { role: 'heading', 'aria-level': '1' } : null, name), b('Save a copy', save, 'main big'));
-  if (!/\.(pdf|canvas)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these two have their heading in sight
+  if (!/\.(pdf|canvas|excalidraw)$/i.test(name)) P.leaf.append(h('h1', { class: 'sr-only' }, name)); // these have their heading in sight
   let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
     const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
@@ -710,15 +789,33 @@ function file(P, n) {
       };
       leaf.append(h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, called(name)), turn, b('Save a copy', save)), h('div', { class: 'sheet' }, shown, words));
     }).catch(() => P.page.isConnected && leaf.replaceWith(only()));
+  } else if (/\.excalidraw$/i.test(name)) {
+    fetch(raw(P.path))
+      .then(got => (got.ok ? got.text() : Promise.reject()))
+      .then(text => asDrawing(P, { ...n, content: text }))
+      .catch(() => false)
+      .then(shown => shown || !P.page.isConnected || (P.leaf.append(only(true)), margin(P, n, turns, null)));
+    return;
   } else if (SOUND.test(name) || FILM.test(name) || VALUES.test(name)) {
     const leaf = (turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.\w+$/, '')), b('Save a copy', save))));
     P.leaf.append(leaf);
-    if (VALUES.test(name))
-      fetch(raw(P.path))
-        .then(got => (got.ok ? got.text() : Promise.reject()))
-        .then(text => tableOf(text, name))
+    if (VALUES.test(name)) {
+      const read = () => fetch(raw(P.path)).then(got => (got.ok ? got.text() : Promise.reject()));
+      let shown, was;
+      const first = read()
+        .then(text => tableOf((was = text), name))
         .catch(() => h('p', { class: 'md-embed-lost' }, 'This file could not be read.'))
-        .then(el => leaf.append(el));
+        .then(el => leaf.append((shown = el)));
+      // Written in another program while it is open here: it follows. A file that is gone, or empty while it is written anew, leaves it as it is.
+      P.follow = async () => {
+        await first;
+        const now = await read().catch(() => '');
+        if (!now || now === was) return;
+        const next = tableOf((was = now), name);
+        shown.replaceWith(next);
+        shown = next;
+      };
+    }
     else leaf.append(player(raw(P.path), name, P.stop));
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
   margin(P, n, turns, null);

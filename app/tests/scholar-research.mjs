@@ -623,6 +623,10 @@ await check('A question goes to another project with all that stands under it, a
     await moveResearchQuestion(dir, to.id, 'rn-001', from.id); const after = await read(from), same = (x) => x.replaceAll(claim.id, 'rn-002'); assert.deepEqual(Object.values(after).map(same).sort(), Object.values(before).sort(), 'as it was'); assert.equal((await listResearchNotes(dir, to.id)).length, 1);
     await assert.rejects(() => moveResearchQuestion(dir, from.id, claim.id, to.id), (x) => x.statusCode === 400); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', 'nowhere'), (x) => x.statusCode === 404); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', from.id), (x) => x.statusCode === 400);
 
+    // A book you had added goes along with what an agent did not find in it, and no line is made up.
+    await fs.writeFile(at(from, 'project.json'), JSON.stringify({ ...JSON.parse(await fs.readFile(at(from, 'project.json'), 'utf8')), tableSources: ['w-x', 'w-y'] })); await fs.writeFile(at(from, 'notes', 'rn-7.md'), '---\nid: rn-7\nkind: claim\ntitle: By hand\nparentId: rn-001\n---\n');
+    await moveResearchQuestion(dir, from.id, 'rn-001', to.id); assert.deepEqual(JSON.parse(await fs.readFile(at(to, 'project.json'), 'utf8')).tableSources, ['w-x']); assert.equal((await read(to))['rn-7.md'], `---\nid: rn-7\nkind: claim\ntitle: By hand\nparentId: rn-001\nprojectId: ${to.id}\n---\n`); await moveResearchQuestion(dir, to.id, 'rn-001', from.id);
+
     // A file that cannot go: those that went come back.
     const whole = await read(from); await fs.mkdir(at(to, 'notes', `${e.id}.md`)); await assert.rejects(() => moveResearchQuestion(dir, from.id, 'rn-001', to.id)); assert.deepEqual(await read(from), whole); assert.equal((await listResearchNotes(dir, to.id)).length, 1);
   });

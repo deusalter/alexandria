@@ -1,6 +1,8 @@
 /* Words that save themselves. Before the app closes its window it asks for all of them (`alexandria:keep`):
    `data-keeping` stands on the page until they are in their files, and says `failed` when they are not.
    A field marked `data-kept` is one of these, so nobody has to be asked about it. */
+import { emit } from '../bus.js';
+
 const all = new Set();
 /** flush: saves what is left and says false when it could not. Returns a way to take it back. */
 export function keeps(flush) {
@@ -21,6 +23,7 @@ export function leaves(place, page) {
 }
 /** Files took other names, and the pages you left go by them. by: the new place of one, or null. */
 export function renamed(by) {
+  emit('notes:renamed', { by });
   for (const [place, page] of [...behind]) {
     const to = by(place);
     if (!to || to === place) continue;

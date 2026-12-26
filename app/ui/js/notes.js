@@ -2,7 +2,7 @@
 import { A, api, putNote } from './archive.js';
 import { h } from './dom.js';
 import { sayUndo } from './mind/undo.js';
-import { toast } from './pieces.js';
+import { nowhere, toast } from './pieces.js';
 import { state } from './state.js';
 import { dropEntry, keepEntry } from '../reader/unsaved.js';
 
@@ -134,6 +134,14 @@ function sendLeft(a, note) {
   }));
 }
 
+/** The list is drawn again after what you did, a moment later: the keyboard goes on from the button found() names, unless you
+    have gone to something else meanwhile. */
+function goOn(row, found, until = performance.now() + 2000) {
+  const to = row.isConnected ? null : found();
+  if (to) { if (nowhere()) to.focus({ preventScroll: true }); } else if (performance.now() < until) setTimeout(() => goOn(row, found, until), 30);
+}
+const buttonOf = (id, cls) => document.querySelector(`[data-id="${CSS.escape(id)}"] ${cls}`);
+
 /** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
     done() draws the list again. */
 export function noteActions(a, row, done) {
@@ -147,9 +155,9 @@ export function noteActions(a, row, done) {
       value: a.note || '', label: 'Edit note', placeholder: 'Your note…', cls: 'live-hn-input', empty: 'Write a note first, or use Delete to remove.',
       cancel: () => { over = true; close(); edit.focus(); },
       save: async note => {
-        over = true;
-        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; throw e; }
-        done(); toast('Note saved.');
+        over = true; const { rev } = a;
+        try { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); } catch (e) { over = false; if (box.isConnected) throw e; over = true; return sendLeft(a.rev === rev ? a : { ...a, rev }, note); } // you have gone elsewhere: it is kept, and sent again; what you wrote there since is not written over
+        done(); goOn(row, () => buttonOf(a.id, '.live-note-act')); toast('Note saved.');
       },
       changed: () => form.focus(), // what went wrong is said below it
     });
@@ -192,7 +200,9 @@ export function noteActions(a, row, done) {
       }
       const entry = { id: a.id, trash: res?.trash || null, workId: res?.workId || a.workId || null, done, restored: false };
       removedNotes.push(entry);
+      const all = [...document.querySelectorAll('.live-note-del')], i = all.indexOf(del), next = (all[i + 1] || all[i - 1])?.closest('[data-id]')?.dataset.id;
       done();
+      goOn(row, () => (next ? buttonOf(next, '.live-note-del') : document.getElementById('main')));
       sayUndo(a.note ? 'Note removed.' : 'Mark removed.', () => restoreRemoved(entry));
     });
   }, 'live-note-act live-note-del');

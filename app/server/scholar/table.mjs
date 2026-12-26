@@ -20,7 +20,7 @@ import {
 import { loadSourceBlock } from './quotations.mjs';
 import { getStyleXml } from './styles.mjs';
 import { createCslProcessor } from './csl-engine.mjs';
-import { assertSafeId, isNameless, shortTitleAlone } from './util.mjs';
+import { assertSafeId, isNameless, peopleOf, shortTitleAlone } from './util.mjs';
 import { escapeXml, smartenText } from '../export/markdown-ast.mjs';
 import { buildZip } from '../export/zip.mjs';
 import {
@@ -41,6 +41,8 @@ const MAX_EXCERPTS_PER_BOOK = 12;
 const MAX_BOOK_EXCERPT_CHARS = 10_000;
 const MAX_BLOCK_SNIPPET_CHARS = 950;
 const PROPOSE_TIMEOUT_MS = 90_000;
+/** After one of these an agent answers nothing else either, until you have done something or some time has gone. */
+const NO_USE_GOING_ON = new Set(['quota', 'signed_out', 'not_installed', 'offline']);
 
 const SYNTHETIC_EDITION_RE = /^(?:pdf|word|docx?|html?|xhtml|markdown|md|plain\s*text|txt|rtf|odt|epub|mobi|azw3?|e-?book)(?:\s+(?:file|format|version|edition|ed\.?))?$/i;
 
@@ -107,35 +109,19 @@ function yearOfSource(source) {
 function syntheticCslFromWorkMeta(workId, meta) {
   const rawEdition = typeof meta?.edition === 'string' ? meta.edition.trim() : '';
   const keepEdition = rawEdition && !SYNTHETIC_EDITION_RE.test(rawEdition) && !/\b(?:epub|project gutenberg)\b/i.test(rawEdition);
-  const parsePerson = (str) => {
-    if (!str || typeof str !== 'string') return [];
-    return str
-      .split(/\s*(?:;|,\s+and\s+|\s+and\s+)\s*/i)
-      .map((part) => part.trim())
-      .filter(Boolean)
-      .map((name) => {
-        if (name.includes(',')) {
-          const [family, ...rest] = name.split(',');
-          return { family: family.trim(), given: rest.join(',').trim() };
-        }
-        const words = name.split(/\s+/);
-        if (words.length === 1) return { literal: name };
-        return { family: words[words.length - 1], given: words.slice(0, -1).join(' ') };
-      });
-  };
   const yearNum = meta?.year != null && meta.year !== '' ? Number(meta.year) : null;
   const item = {
     id: workId,
     type: meta?.kind === 'article' ? 'article-journal' : 'book',
     title: meta?.title || workId,
   };
-  const authors = parsePerson(meta?.author);
+  const authors = peopleOf(meta?.author);
   if (authors.length) item.author = authors;
   const short = shortTitleAlone(meta?.short, meta?.title, authors);
   if (short && short !== meta.title) item['title-short'] = short;
-  const editors = parsePerson(meta?.editor);
+  const editors = peopleOf(meta?.editor);
   if (editors.length) item.editor = editors;
-  const translators = parsePerson(meta?.translator);
+  const translators = peopleOf(meta?.translator);
   if (translators.length) item.translator = translators;
   if (keepEdition) item.edition = rawEdition;
   if (meta?.publisher) item.publisher = meta.publisher;
@@ -1429,6 +1415,8 @@ export async function runTableProposals(
         summary.completed += 1;
         summary.results.push(resObj);
         emit('cell', resObj);
+        // It would say the same of every other cell: they are left as they are, to be asked for later.
+        if (NO_USE_GOING_ON.has(err?.errorCode)) break;
         continue;
       }
 
@@ -1445,7 +1433,7 @@ export async function runTableProposals(
           questionId: cell.questionId,
           status: 'rejected',
           agent: plan.agent,
-          reason: 'Agent reply was not valid structured JSON.',
+          reason: `${plan.agentName} gave no answer that can be read.`,
         };
         summary.rejected += 1;
         summary.completed += 1;
@@ -1512,7 +1500,7 @@ export async function runTableProposals(
           questionId: cell.questionId,
           status: 'rejected',
           agent: plan.agent,
-          reason: 'Proposed passage did not match the book text verbatim.',
+          reason: 'The words it gave do not stand in the book.',
         };
         summary.rejected += 1;
         summary.completed += 1;

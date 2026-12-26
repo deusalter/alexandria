@@ -11,6 +11,8 @@ import {
 } from '../fs-atomic.mjs';
 import { momentNumber } from '../given-ids.mjs';
 import { chapterFilesOf } from '../manuscripts/paths.mjs';
+import { chaptersIn, partsOf } from '../import/place-marks.mjs';
+import { passageNow, plainOf, wordsOfBook } from '../import/same-words.mjs';
 
 const ARCHIVE_LOCKS = new Map();
 
@@ -155,6 +157,10 @@ export async function loadSourceBlock(archiveDir, { workId, textId, blockId }) {
     return { exists: false, reason: `Work "${workId}" not found in archive.` };
   }
 
+  if (blockId && meta.moved?.[blockId] && blockId !== meta.moved[blockId]) { // it is in another chapter since the book was read in again
+    const now = meta.moved[blockId], there = await loadSourceBlock(archiveDir, { workId, textId: now.split(':')[0], blockId: now });
+    if (there.exists) return there;
+  }
   const textDir = safeResolve(bookDir, 'text');
   const files = (await safeReadDir(textDir))
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
@@ -747,6 +753,36 @@ export async function deleteQuotation(archiveDir, id) {
   });
 }
 
+/** What the books say, each read once for all the quotations looked at together. */
+export function shelfOf(archiveDir) {
+  const books = new Map();
+  const read = async (workId) => {
+    const dir = safeResolve(archiveDir, 'books', workId), meta = await safeReadJson(safeResolve(dir, 'meta.json')), chapters = await chaptersIn(safeResolve(dir, 'text')), parts = partsOf(chapters);
+    let all = null; return { blocks: new Map(parts.map((p) => [p.id, p])), moved: meta.data?.moved || {}, all: () => (all ||= wordsOfBook(parts)) };
+  };
+  return Object.assign((workId) => { if (!books.has(workId)) books.set(workId, read(workId)); return books.get(workId); }, { archiveDir });
+}
+
+/** Whether the marker still says what the record of it says. Changed by hand, it is taken at its word. */
+const samePlace = (ref, rec) => Boolean(rec?.quote) && ref.blockId === rec.blockId && (ref.start ?? null) === (rec.start ?? null) && ref.workId === rec.workId;
+
+/**
+ * Where the words of a quotation stand now. `quote` are those that were copied; without them only a paragraph that is not here
+ * any more is looked for, by what stands in the draft.
+ */
+async function standsNow(shelf, block, ref, rec, said) {
+  if (!ref.workId || !isSafeId(ref.workId) || !ref.blockId) return null;
+  const quote = samePlace(ref, rec) ? rec.quote : block.exists ? '' : said; if (!String(quote || '').trim()) return null;
+  if (block.exists && ref.start != null && block.blockId === ref.blockId && block.text.startsWith(quote, ref.start)) return null; // where it was
+  const p = passageNow({ block: ref.blockId, start: ref.start, quote }, await shelf(ref.workId)); if (!p || p.table) return { gone: true }; // of a table nothing is quoted
+  const there = await loadSourceBlock(shelf.archiveDir, { workId: ref.workId, textId: p.textId, blockId: p.target }); if (!there.exists) return { gone: true };
+  if (p.apart) return { ...p, block: { ...there, text: p.quote, whole: there.text }, start: 0, end: p.quote.length, at: p.start };
+  // The paragraphs of a printed note are further apart here.
+  const start = there.text.startsWith(p.quote, p.start) ? p.start : Math.max(0, there.text.indexOf(p.quote)); return { ...p, start, end: start + p.quote.length, block: there };
+}
+
+const GONE = 'These words are not in the book any more.';
+
 /**
  * Resolve a quotation id or `<!-- ax-quote ... -->` marker back to its live source passage in the Reader.
  */
@@ -754,25 +790,24 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
   const str = String(idOrMarker || '').trim();
   if (!str) throw httpError(400, 'Quotation id or marker is required.');
 
-  let ref = null;
+  let ref = null, rec = null;
   if (str.startsWith('<!--')) {
     ref = parseSingleQuotationMarker(str);
     if (!ref) throw httpError(400, 'Invalid quotation marker.');
-    if (ref.id && (!ref.workId || !ref.blockId)) {
-      const saved = await getQuotation(archiveDir, ref.id);
-      if (saved) ref = { ...saved, ...ref };
+    if (ref.id) {
+      const saved = await getQuotation(archiveDir, ref.id).catch(() => null);
+      if (saved) { rec = saved; ref = { ...saved, ...Object.fromEntries(Object.entries(ref).filter(([, v]) => v != null)) }; }
     }
   } else {
     const saved = await getQuotation(archiveDir, str);
     if (!saved) throw httpError(404, `Quotation "${str}" not found.`);
-    ref = saved;
+    ref = rec = saved;
   }
 
-  const block = await loadSourceBlock(archiveDir, {
-    workId: ref.workId,
-    textId: ref.textId,
-    blockId: ref.blockId,
-  });
+  let block = await loadSourceBlock(archiveDir, { workId: ref.workId, textId: ref.textId, blockId: ref.blockId });
+  const now = await standsNow(shelfOf(archiveDir), block, ref, rec, '');
+  if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+  else if (now && !now.gone) { ref = { ...ref, start: now.at ?? now.start, end: now.apart ? now.block.whole.length : now.end }; block = now.apart ? { ...now.block, text: now.block.whole } : now.block; }
 
   const resolvedTextId = block.exists ? block.textId : ref.textId;
   const resolvedBlockId = block.exists ? block.blockId : ref.blockId;
@@ -877,6 +912,7 @@ export async function verifyQuotations(
 ) {
   const results = [];
   const warnings = [];
+  const shelf = shelfOf(archiveDir);
 
   async function checkMarkerList(markers, locationMeta) {
     for (const marker of markers) {
@@ -896,19 +932,25 @@ export async function verifyQuotations(
         }
       }
 
-      const block = await loadSourceBlock(archiveDir, {
+      let block = await loadSourceBlock(archiveDir, {
         workId: ref.workId,
         textId: ref.textId,
         blockId: ref.blockId,
       });
+      const from = ref, now = await standsNow(shelf, block, ref, savedRecord, marker.extractedQuote);
+      if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+      else if (now && !now.gone) {
+        ref = { ...ref, textId: now.textId, blockId: now.target, start: now.start, end: now.end };
+        block = now.block;
+      }
 
       if (!block.exists) {
         results.push({
           id: ref.id || null,
           status: 'source_missing',
           workId: ref.workId,
-          textId: ref.textId,
-          blockId: ref.blockId,
+          textId: from.textId,
+          blockId: from.blockId,
           page: ref.page || null,
           actual: marker.extractedQuote || '',
           expected: null,
@@ -954,6 +996,8 @@ export async function verifyQuotations(
           break;
         }
       }
+      if (now && cmp.status === 'changed' && !now.mended && plainOf(actualQuote) === plainOf(now.quote)) cmp = { status: 'whitespace_diff', expected: now.quote, reason: 'Quotation matches source only after normalizing whitespace or quotation marks.' }; // printed otherwise since
+      if (now) cmp = { ...cmp, shifted: cmp.status !== 'changed', foundStart: now.at ?? now.start, foundEnd: now.end + (now.at ?? 0) };
       results.push({
         id: ref.id || null,
         status: cmp.status,
@@ -1027,11 +1071,14 @@ export async function verifyQuotations(
         if (chapterId && rec.chapterId !== chapterId) continue;
         if (seenRecordIds.has(rec.id)) continue;
 
-        const block = await loadSourceBlock(archiveDir, {
+        let block = await loadSourceBlock(archiveDir, {
           workId: rec.workId,
           textId: rec.textId,
           blockId: rec.blockId,
         });
+        const now = await standsNow(shelf, block, rec, rec, '');
+        if (now?.gone && block.exists) block = { exists: false, reason: GONE };
+        else if (now && !now.gone) block = now.block;
         if (!block.exists) {
           results.push({
             id: rec.id,
@@ -1047,11 +1094,12 @@ export async function verifyQuotations(
           });
           continue;
         }
-        const cmp = compareQuoteToBlock(rec.quote, block.text, rec.start, rec.end);
+        const cmp = compareQuoteToBlock(rec.quote, block.text, now ? now.start : rec.start, now ? now.end : rec.end);
+        if (now && cmp.status === 'changed' && !now.mended) Object.assign(cmp, { status: 'whitespace_diff' }); // printed otherwise since
         results.push({
           id: rec.id,
           status: cmp.status,
-          shifted: Boolean(cmp.shifted),
+          shifted: Boolean(cmp.shifted || (now && cmp.status !== 'changed')),
           workId: block.workId,
           textId: block.textId,
           blockId: block.blockId,
