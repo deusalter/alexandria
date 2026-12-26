@@ -34,7 +34,10 @@ await check('on the second quiet morning another book leads the page, and Enter 
   await toEnd(p); await p.evaluate(() => AX.store.set('morning', null));
   await day(1); await go(p, '#reader/' + BOOK); await active(p, 3); await day(2);
   equal(await p.locator('.mn-it').evaluateAll((all) => all.map((e) => e.dataset.id)), ['morning:shelf', 'morning:reading'], 'what stands there'); ok(!/phaedrus/.test(await p.locator('[data-id="morning:shelf"]').getAttribute('href')), 'the book you are reading leads');
-  await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#reader/')); await p.waitForFunction(() => AX.state.page?.id === 't-phaedrus-2'); await p.close();
+  // The same when you were on the shelf last, and not in the book you have finished.
+  const page = await p.evaluate(() => AX.store.get('morning', null)), enter = async () => { await p.keyboard.press('Enter'); await p.waitForFunction(() => location.hash.startsWith('#reader/')); await p.waitForFunction(() => AX.state.page?.id?.startsWith('t-')); equal(await p.evaluate(() => AX.state.page.id), 't-phaedrus-2', 'Enter'); };
+  await go(p, '#library'); await p.waitForSelector('.page.library'); await go(p, '#morning'); await p.waitForSelector('.morning.is-set [data-id="morning:shelf"]'); equal(await p.evaluate(() => AX.store.get('lastPlace', '')), '#library', 'where you were'); await enter();
+  await go(p, '#reader/' + BOOK); await active(p, 3); await p.evaluate((x) => AX.store.set('morning', x), page); await go(p, '#morning'); await p.waitForSelector('.morning.is-set [data-id="morning:shelf"]'); await enter(); await p.close();
 });
 await check('near the end is not the end: in a long book the last chapter goes on where you stopped; its last page counts, scrolled and turned', async () => {
   const L = 't-moby-dick-135', p = await t.page('#reader/' + L), label = async () => { await go(p, '#library/w-moby-dick'); await p.waitForSelector('.lib-go .primary'); return way(p).innerText(); };
