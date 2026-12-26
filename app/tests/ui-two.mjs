@@ -466,7 +466,7 @@ try {
     await settled();
     equal([await text('.du-about'), await page.locator('.du-about').evaluate(a => [a.classList.contains('mk-you'), a.classList.contains('mk-book'), a.getAttribute('href')])], [`“${words}”`, [true, false, '#studio/ms-room/01']], 'The words it is about are yours');
     await page.locator('.du-book .leaf.own .lf-words').waitFor();
-    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.locator('.du-book .lf-head').getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01'], 'The draft lies between them, open where the words are, and leads back to them');
+    equal([await text('.du-book .lf-words'), await text('.du-book .lf-book'), await page.locator('.du-book .lf-p').count(), await page.getByRole('link', { name: 'Open in the Studio' }).getAttribute('href')], ['She turned the lamp down before the boat came in,', 'The Lamp Room', 5, '#studio/ms-room/01?at=' + encodeURIComponent('She turned the lamp down before the boat came in')], 'The draft lies between them, open where the words are, and leads back to them');
     equal(await page.locator('.du-about').evaluate(a => getComputedStyle(a).fontFamily === getComputedStyle(document.querySelector('.du-q')).fontFamily), true, 'Your words are in your typeface');
     equal(await page.locator('.du-point.on .ec-acts').count(), 0, 'Take where nothing can be kept');
     await page.keyboard.press('k');
@@ -493,11 +493,11 @@ try {
       const { A } = await import('/ui/js/archive.js'), { leaf } = await import('/ui/js/mind/join.js'), chapter = A.get('ms-room/01'), was = chapter.text;
       chapter.text = ['Before.', '<!-- Is this', '', 'too much? -->', 'Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty.', 'After it.', '<!-- never ended', 'To the end.'];
       try {
-        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), el.querySelector('.lf-head').getAttribute('href')]; };
+        const of = (n) => { const el = leaf(n, 'l'); return [el.querySelector('.lf-words').textContent.replace(/\s+/g, ' '), el.querySelectorAll('.lf-p').length, /too|ended|<!|-->/.test(el.textContent), decodeURIComponent(el.querySelector('.lf-head').getAttribute('href'))]; };
         return [of({ ref: 'ms-room/01', quote: 'Clara lowered the wick while the ferry hung off the jetty.' }), of({ ref: 'ms-room/01:5', quote: 'the wick while the ferry' })];
       } finally { chapter.text = was; }
     });
-    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01'], ['the wick while the ferry', 3, false, '#studio/ms-room/01']], 'The leaf');
+    equal(leaves.map(([words, ...rest]) => [words.replace(/\[?\^?1\]?(?= )/, ''), ...rest]), [['Clara lowered the wick while the ferry hung off the jetty.', 3, false, '#studio/ms-room/01?at=Clara **lowered** the wick[^1] <!-- too abrupt? --> while the ferry hung off the jetty'], ['the wick while the ferry', 3, false, '#studio/ms-room/01?at=the wick[^1] <!-- too abrupt? --> while the ferry']], 'The leaf, and the way to the words as they are written');
   });
 
   await check('two who agree in everything: it stands once between their names, and is still heard at every point', async () => {
