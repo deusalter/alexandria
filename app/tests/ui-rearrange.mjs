@@ -1074,7 +1074,8 @@ try {
       const had = await said();
       answer();
       await until('the answer beside ' + what, n => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length > n, had);
-      await waitForCondition(async () => { at = await here('.margin.left .gloss'); return at.words && at.card; }, '').catch(() => {});
+      await page.waitForTimeout(760); // and stays there: a page that turns a moment later takes it away
+      at = await here('.margin.left .gloss');
       must(at.words && at.card, `${what}: the answer is on another page: ${JSON.stringify(at)}`);
       return page.evaluate(() => [...document.querySelectorAll('.book .asked:not([data-old])')].map(m => m.textContent).join('').replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));
     };
