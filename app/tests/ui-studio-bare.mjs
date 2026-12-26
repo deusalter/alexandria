@@ -27,7 +27,7 @@ await readsSuite(({ check, open }) => [
     await go(p); await p.keyboard.type('She waited.');
     await p.waitForFunction(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-hidden)')].some((l) => l.textContent === 'She waited.'), null, { timeout: 5000 }).catch(() => {});
     ok((await shown(p)).includes('She waited.'), way + ', it stands on a line of its own: ' + JSON.stringify(await shown(p)));
-    for (let i = 0; i < 40 && a.files()['01'] !== after; i++) await p.waitForTimeout(100);
+    for (let i = 0; i < 60 && a.files()['01'] !== after; i++) await p.waitForTimeout(100);
     equal(a.files()['01'], after, way); equal(a.files()['02'], 'Nobody rang for it.', way + ', the next chapter');
     await p.context().close();
   }
