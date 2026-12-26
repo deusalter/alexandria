@@ -550,6 +550,7 @@ try {
     equal(await page.locator('.dl-notice:visible, .dl-again:visible').count(), 0, 'While you write on');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Agents may read it' }).waitFor(); // refused in earnest first: the next refusal is made up
     await page.route('**/api/two', r => r.fulfill({ status: 403, json: { error: 'Your question holds words marked never to be sent to agents.' } }), { times: 1 });
     await page.getByRole('button', { name: 'Agents may read it' }).click();
     await page.locator('.dl-notice', { hasText: 'holds words' }).waitFor();
