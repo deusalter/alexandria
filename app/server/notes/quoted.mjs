@@ -111,7 +111,7 @@ const after = (s) => {
   return full ? full[0] : t.slice(0, AFTER).replace(/[\s,;:]+\S*$/, '') + '…';
 };
 const before = (s) => {
-  const t = s.trim().replace(/\s*[“„«»"‘‚(]+$/u, ''); // the mark that opens what you quote is not left hanging
+  const t = s.trim().replace(/(?:^|\s+)[“„«"‘‚(]+$/u, ''); // the mark that opens what you quote is not left hanging; one that closes stands at its word
   if (!WORDS.test(t)) return '';
   if (t.length <= AFTER) return t;
   return '…' + t.slice(-AFTER).replace(/^\S*\s+/, '');
