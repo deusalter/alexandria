@@ -46,7 +46,7 @@ export const spelled = (w, grows, sign = '') => {
 /** One word that may be printed with a hyphen in it: to-day, e-mail, whale-ship. HYPHEN may stand between its letters. */
 export const mayPart = w => /^\p{L}{4,}$/u.test(w), HYPHEN = '[-\\u2010\\u2011]?', PARTED = /[-\u2010\u2011]/;
 /** And the other way about: typed with a hyphen, printed with none or with a space (e-mail, ice-cream). */
-const HYPHENED = /[\p{L}\p{N}]-[\p{L}\p{N}]/u, OR_NONE = '[-\\u2010-\\u2015\\u05be\\s]?';
+const HYPHENED = /[\p{L}\p{N}]-[\p{L}\p{N}]/u, OR_NONE = `[^${WORD}]{0,3}`;
 /** A word typed without the apostrophe it is printed with, as [before it, after it], or null: O'Brien, D'Arcy, don't. */
 export const elided = w => (/^o\p{L}{3,}$|^d\p{L}{4,}$/u.test(w) ? [w[0], w.slice(1)] : /^(?:ai|are|ca|could|did|do|does|had|has|have|is|might|must|need|should|was|were|wo|would)nt$/.test(w) ? [w.slice(0, -1), 't'] : null);
 /** One word as a regular expression finds it, however its hyphen or apostrophe is printed. */
