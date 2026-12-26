@@ -46,7 +46,7 @@ try {
   });
   await runner.check('along a long list each has its sheet, and the discoveries are asked for once more only', async () => {
     await open('dismissed'); await page.waitForSelector('.p-two'); for (const top of [900, 2000, 9999]) { await page.evaluate((y) => { document.querySelector('.ix-view').scrollTop = y; }, top); await waitForCondition(async () => page.evaluate(() => [...document.querySelectorAll('.ix-body > .ix-row')].every((r) => r.querySelector('.p-two[data-printed]'))), 'rows without a sheet', 3000); }
-    must(asked.filter((u) => /\/api\/discoveries\?/.test(u)).length <= 2, 'asked ' + asked.filter((u) => /\/api\/discoveries\?/.test(u)).length + ' times');
+    const all = asked.filter((u) => /\/api\/discoveries\?/.test(u)); must(all.length <= 3, `asked ${all.length} times`); // by the page, by its sheets, and once more when the archive says meanwhile that it changed
   });
   await runner.check('three with ordinary titles stand whole on the page, as they do without sheets', async () => {
     const names = ['What the surveyor measures and the reader forgets', 'A debt to the dead that no one living can repay', 'Every coast is longer than the chart that shows it']; names.forEach((t, i) => put(100 + i, [.9, .7, .5][i], 'contested', pair, t));

@@ -17,7 +17,7 @@ const mkRnd = s => () => {
 };
 
 // Authentic 5-stop natural-dyed silk ramps (ported from 09-wildcard/silk.js)
-const DYES = {
+export const DYES = {
   lapis:   ['#10174d', '#1023a9', '#2d4fe6', '#7d93fd', '#d4e2ff'],
   violet:  ['#2b0c43', '#5f1893', '#9a4dea', '#c395fc', '#efd6ff'],
   ink:     ['#0a0a21', '#1a1940', '#282865', '#7473a7', '#bdcaff'],
@@ -58,6 +58,7 @@ const KIND_DYE = {
   'memory arts': 'scarlet', archive: 'scarlet', reference: 'scarlet', art: 'scarlet',
 };
 const kindDye = w => w.mine ? 'rose' : (KIND_DYE[w.kind] || 'lime');
+export const dyeOf = w => (w ? kindDye(w) : 'rose');   // a manuscript is yours
 
 // Consistent hank facts derived directly from corpus fields
 function hankFacts(w, refTime) {
@@ -307,6 +308,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "Jacquard 24"', '0123456789')]).then(([m]) => m.day(tintRgb))),
+    opening: kit.later(() => import('./opening.js').then(m => m.opening)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.

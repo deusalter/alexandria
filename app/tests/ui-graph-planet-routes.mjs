@@ -58,12 +58,15 @@ try {
     });
   });
 
-  await runner.check('Planet boots, draws routes and labels, and stays smooth while dragging and zooming', async () => {
+  const arrive = async () => {
     await page.goto(`${srv.baseUrl}/ui/graphs/planet/index.html?embed=1&hosted=1&hud=1&calm=0.2`, {
       waitUntil: 'domcontentloaded',
       timeout: 60000,
     });
     await page.waitForFunction(() => window.__graphReady === true, null, { timeout: 45000 });
+  };
+  await runner.check('Planet boots, draws routes and labels, and stays smooth while dragging and zooming', async () => {
+    await arrive();
     await page.waitForSelector('canvas', { timeout: 5000 });
 
     const box = await page.locator('canvas').boundingBox();
@@ -94,6 +97,7 @@ try {
   });
 
   await runner.check('Planet sheet projection (morph) and agent expedition ink render without errors', async () => {
+    await arrive(); // seen from where you first see it: how far the check before turned it depends on the computer, and the route can lie out of sight
     const firstRouteLeg = await page.evaluate(() => (window.__planet?.W?.routes?.length > 0 ? 0 : -1));
     ok(firstRouteLeg === 0, 'expected at least one route on Planet to ink an expedition');
     const reply = await page.evaluate((leg) => new Promise((resolve) => {
