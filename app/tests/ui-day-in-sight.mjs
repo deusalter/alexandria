@@ -45,6 +45,13 @@ try {
     await runner.check(`${theme}: one that came while you were in Settings, when you go back`, async () => { await to('h-2025-02-10'); await moved(async (t) => { await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); await post(t); await page.waitForTimeout(700); await page.goBack(); await page.waitForSelector('.db.scroller'); }); });
     await runner.check(`${theme}: another light`, async () => { await to('h-2025-02-10'); await moved(async (t) => { await post(t); await waitInPage(page, (t) => document.querySelector('.db.scroller')?.textContent.includes(t), t); await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); }); });
   }
+  await runner.check('a folder you left at its top is at its top when you come back, whatever you had opened in it before', async () => {
+    for (let n = 100; n < 180; n++) { fs.mkdirSync(path.join(dir, 'memory/notes/Harbour'), { recursive: true }); fs.writeFileSync(path.join(dir, `memory/notes/Harbour/Mole ${n}.md`), 'The lamp is out.\n'); }
+    const top = () => page.evaluate(() => document.querySelector('.fp')?.scrollTop), rows = () => waitInPage(page, () => document.querySelectorAll('.fp-row').length === 80), settle = () => page.evaluate(async () => { for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame); });
+    await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/f/Harbour`); await rows();
+    await page.evaluate(() => document.querySelectorAll('.fp-row')[60].scrollIntoView()); await settle(); await page.evaluate(() => document.querySelectorAll('.fp-row')[62].click()); await page.waitForSelector('.ns'); await page.goBack(); await rows(); await settle(); if (await top() < 1000) throw new Error('you are not back at the note you opened: ' + await top());
+    await page.evaluate(() => { document.querySelector('.fp').scrollTop = 0; }); await settle(); await page.evaluate(() => { location.hash = '#settings'; }); await page.waitForSelector('.page.settings'); await page.goBack(); await rows(); await settle(); if (await top()) throw new Error('you are at ' + await top());
+  });
   await runner.check('no errors in the page', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
   await browser?.close();
