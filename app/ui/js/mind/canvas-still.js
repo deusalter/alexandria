@@ -44,7 +44,8 @@ export function canvasStill(P, path, text, picture) {
       pic.addEventListener('error', () => pic.src || body.replaceChildren(stem(file))); // it is not there: its name
       box.classList.add('is-picture');
       body.append(pic);
-    } else if (file) {
+    }
+    else if (file) {
       box.append(h('div', { class: 'cv-node-head' }, stem(file) + (at ? ' › ' + at.replace(/^#\^?/, '') : '')));
       if (isNote(file))
         ask('/api/notes/file', { path: file }).then(
