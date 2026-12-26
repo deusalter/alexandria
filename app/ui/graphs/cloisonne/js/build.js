@@ -15,11 +15,39 @@ const GA = Math.PI * (3 - Math.sqrt(5));
 function rng(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const hash = (i) => { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; };
 
-// Deep stained-glass jewel tones for blooms so glass stays rich under backlight. sRGB hex.
+// Deep stained-glass jewel tones for blooms so glass stays rich under backlight. sRGB hex. The first ten can be told apart at a glance;
+// the others are further sheets of those colours, for a larger library.
 const LIVE_GLASS = [
-  '#9a0b26', '#5c2a9a', '#b8780c', '#d0480c', '#145e2c', '#1a2f96', '#c8380e', '#a2164f',
-  '#006c76', '#2149b0', '#8f4c12', '#0a8592', '#760e1e', '#561f62', '#6e8212', '#2d7c36',
+  '#9a0b26', '#5c2a9a', '#b8780c', '#145e2c', '#1a2f96', '#d0480c', '#006c76', '#a2164f',
+  '#6e8212', '#8f4c12', '#2149b0', '#c8380e', '#2d7c36', '#561f62', '#0a8592', '#760e1e',
 ];
+/** How different two sheets are to the eye: their distance in Oklab, the hue counting most. */
+const lab = LIVE_GLASS.map((h) => {
+  const [r, g, b] = hexToRgb(h).map((v) => v ** 2.2), l = Math.cbrt(0.4122 * r + 0.5363 * g + 0.0815 * b), m = Math.cbrt(0.2119 * r + 0.6807 * g + 0.1074 * b), s = Math.cbrt(0.0883 * r + 0.2817 * g + 0.63 * b);
+  return [0.4 * (0.2105 * l + 0.7936 * m - 0.0041 * s), 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+});
+export const apart = (a, b) => Math.hypot(lab[a][0] - lab[b][0], lab[a][1] - lab[b][1], lab[a][2] - lab[b][2]);
+const ALIKE = 0.1;
+/** The sheet each book is cut from: a colour of its own as long as there are any, and never one like that of a book beside it. */
+export function chooseGlass(blooms) {
+  const taken = [], used = LIVE_GLASS.map(() => 0);
+  for (const [c, at] of blooms.entries()) {
+    if (at.opal) { taken.push(c % LIVE_GLASS.length); continue; }
+    const rate = (k) => {
+      let least = 1;
+      for (const [o, by] of taken.entries()) if (!blooms[o].opal) {
+        const beside = Math.hypot(at.x - blooms[o].x, at.y - blooms[o].y) < (at.r + blooms[o].r) * 1.35;
+        least = Math.min(least, apart(k, by) + (beside ? 0 : ALIKE * 0.8));
+      }
+      return Math.min(least, ALIKE * 1.5) - used[k] * 1e-3;   // different enough is enough: then they take turns
+    };
+    let best = 0;
+    for (let k = 1; k < LIVE_GLASS.length; k++) if (rate(k) > rate(best) + 1e-9) best = k;
+    used[best]++;
+    taken.push(best);
+  }
+  return taken;
+}
 
 function hexToRgb(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
 function rgbToHsl([r, g, b]) {
@@ -472,9 +500,10 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
 
   // ---------------------------------------------------------------- colour
   const col = new Float32Array(S * 3);
-  const clBase = [];
   const opal = g.clusters.map((c) => c.kind === 'folder');   // your own notes are the white glass, each folder with a breath of its own colour
-  for (let c = 0, book = 0; c < C; c++) clBase.push(hexToRgb(LIVE_GLASS[(opal[c] ? c : book++) % LIVE_GLASS.length]));
+  // when an agent moves the blooms, each keeps the glass it was cut from
+  localOut.glass = local?.glass || chooseGlass(opal.map((o, c) => ({ opal: o, x: cx[c], y: cy[c], r: clR[c] })));
+  const clBase = localOut.glass.map((k) => hexToRgb(LIVE_GLASS[k]));
   for (let i = 0; i < N; i++) {
     const c = cl[i]; const hsl = rgbToHsl(clBase[c]);
     const lh = hash(lot[i] * 31 + 7), ch = hash(i * 13 + 5);

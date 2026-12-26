@@ -20,7 +20,7 @@
 .press .menu-word { display: inline-block; padding: 0; overflow: visible; } .press .menu-word > button { font: inherit; font-size: var(--t-3); color: inherit; padding: 0; min-height: calc(28 * var(--u)); } .press-ask .menu-word { min-width: 0; padding-block: var(--s-1); } .press-ask .menu-word > button { display: inline-flex; align-items: center; justify-content: flex-end; white-space: normal; overflow-wrap: anywhere; text-align: end; text-wrap: balance; } .press-ask .menu-word svg { flex: none; }
 .press-do { position: relative; display: flex; align-items: center; gap: var(--s-4); margin-top: var(--s-4); flex: none; } .press-do .primary { min-width: calc(120 * var(--u)); justify-content: center; } .making .press-do::after { content: ""; position: absolute; left: 0; right: 0; bottom: calc(var(--s-2) * -1); height: 1px; }
 .press-say { margin: var(--s-3) 0 0; min-height: calc(40 * var(--u)); font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); overflow-wrap: anywhere; flex: none; } .failed .press-say { color: var(--ground-ink); }
-@media (max-height: 740px) { .press-side { padding-top: var(--s-4); } .press-kinds, .press-asks { margin-top: var(--s-3); } }
+@media (max-height: 46.25em) { .press-side { padding-top: var(--s-4); } .press-kinds, .press-asks { margin-top: var(--s-3); } }
 @media (prefers-reduced-motion: reduce) { .press-wait, .making .press-do::after { animation: none; background-size: 100% 1px; } }
 
 /* The reading table, on one long sheet: as Word will have it. */
@@ -29,5 +29,7 @@
 .press-sheet table { border-collapse: collapse; min-width: 100%; border-block: 1px solid #4a433d; } .press-sheet :is(th, td) { min-width: calc(130 * var(--u)); max-width: calc(260 * var(--u)); padding: var(--s-2); text-align: left; vertical-align: top; font-weight: 400; border: solid #d6cfc4; border-width: 1px 0 0 1px; } .press-sheet tr > :first-child { border-left: 0; } .press-sheet thead th { border-top: 0; background: rgb(74 67 61 / .075); font-weight: 700; }
 .press-sheet th span { display: block; font-weight: 700; font-style: italic; } .press-sheet td p span { display: block; font-size: .9em; color: #3d3732; } .press-sheet small, .press-sheet cite { display: block; font-size: .9em; font-style: normal; color: #5c544d; } .press-sheet cite i { margin-left: .6em; font-style: normal; color: #7a5c3e; } .press-sheet td p { margin: 0 0 var(--s-2); } .press-sheet td p:last-child { margin: 0; }
 .press-sheet.bare { font-family: var(--f-mono); } .press-sheet.bare :is(thead th, th span) { background: none; font-weight: 400; font-style: normal; } .press-sheet.bare table { border-color: #d6cfc4; }
-@media (max-width: 859px) { .press-sheet { padding: var(--s-4); } .press-sheet :is(th, td) { min-width: calc(108 * var(--u)); } }
+@media (max-width: 53.6875em) { .press-sheet { padding: var(--s-4); } .press-sheet :is(th, td) { min-width: calc(108 * var(--u)); } }
 @media (forced-colors: active) { .press-track::before { background: CanvasText; forced-color-adjust: none; } }
+/* In a very narrow window the pages stand above the choices, and all of it scrolls as one. */
+@media (max-width: 34.9375em) { .page.press { display: block; overflow: hidden auto; } .press-stage { height: calc(320 * var(--u)); } .press-side { overflow: visible; } }
