@@ -23,14 +23,15 @@ function standIn(runs, texts) {
   return got;
 }
 const strings = (x) => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).flatMap(strings) : []), chapterOf = (ref) => ref.split('/').slice(0, 2).join('/');
-/** What it was given of your own texts for this work, word for word as it was written down when it went out, and what it wrote into the novel itself; null when that is not known any more. went: what went out to an agent, the last first. */
+const TOLD = /^- (?:you saw in \[|your page \[note:|[^\n]*: (?:your change|your proposal|the writer took) )/;       // a line about earlier work: its words are not the novel's
+/** What it was given of your own texts for this work, word for word as it was written down when it went out; null when that is not known any more. went: what went out to an agent, the last first. */
 async function given(archiveDir, ms, b, went, yours) {
   const here = (x) => x.threadId === `${ms}/${b.id}`, agents = new Set([b.agent, ...(b.agents || [])]), lists = [...agents].map((a) => went.get(a)), own = lists.flat().filter(here), until = b.ended || (b.state === 'running' ? '~' : b.at || ''); if (!own.length) own.push(...await listOutbound(archiveDir, { threadId: `${ms}/${b.id}` }));
   if (!own.length || lists.some((l) => l.length >= 1000 && l.at(-1).at > b.asked)) return null;
-  return [...own, ...lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until)].flatMap((x) => x.items || []).filter((i) => i.kind !== 'request' && yours(i.ref || '')).map((i) => i.text || '').concat(b.changes.map((c) => c.instead || ''));
+  return [...own, ...lists.flat().filter((x) => x.place === 'mcp' && x.at >= b.asked && x.at <= until)].flatMap((x) => x.items || []).filter((i) => i.kind !== 'request' && i.kind !== 'work' && yours(i.ref || '')).map((i) => i.text || '').filter((t) => !TOLD.test(t));
 }
 /**
- * Of every piece of earlier work: { kept, bare(text) }. kept: something it was given is a note to yourself now. bare: a text without the
+ * Of every piece of earlier work: { kept, bare(text) }. kept: something it was given, or wrote into the novel, is a note to yourself now. bare: a text without the
  * words, three or more in a row, that stood in the novel then and do not now. texts: what agents may read today, by its reference;
  * also: what else of the novel is no secret, such as the names of its chapters.
  */
@@ -40,7 +41,7 @@ export async function pastOf(archiveDir, ms, chain, texts, also = []) {
   for (const b of chain) {
     const got = await given(archiveDir, ms, b, went, yours), read = (got || []).map(wordsOf), looked = new Set(), gone = new Set();
     const learn = (runs) => { const fresh = new Set([...runs].filter((r) => !looked.has(r))); if (!fresh.size) return; const stand = standIn(fresh, open), then = standIn(fresh, read); for (const r of fresh) { looked.add(r); if ((then.has(r) || held.has(r)) && !stand.has(r)) gone.add(r); } }; learn(new Set(strings([b.ask, b.say, b.changes, b.found]).flatMap((s) => [...runsOf(s)])));       // all at once, for the novel is long
-    out.set(b.id, { kept: !got || [...standIn(held, read)].some((r) => !there.has(r)), bare(text) {
+    out.set(b.id, { kept: !got || [...standIn(held, [...read, ...b.changes.map((c) => wordsOf(c.instead || ''))])].some((r) => !there.has(r)), bare(text) {
       learn(runsOf(text)); const all = [...text.matchAll(WORD)], w = all.map((m) => m[0].toLowerCase()), off = new Array(w.length).fill(false); for (let i = 0; i < w.length; i++) for (let k = i + 1, r = w[i]; k < w.length && k < i + LONGEST; k++) { r += ' ' + w[k]; if (k - i + 1 >= AT_LEAST && gone.has(r)) off.fill(true, i, k + 1); }
       let s = '', at = 0; for (let i = 0; i < w.length; i++) if (off[i]) { let k = i; while (off[k + 1]) k++; s += text.slice(at, all[i].index) + '…'; at = all[k].index + all[k][0].length; i = k; } return s + text.slice(at);
     } });
