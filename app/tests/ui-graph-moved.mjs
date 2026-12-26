@@ -97,6 +97,38 @@ async function nearer(srv) {
   }
 }
 
+/** What stands up is pressed where it is seen, and not where it lies on the map. */
+async function pressed(srv) {
+  const { page, close } = await open(srv);
+  try {
+    const [tall, wrong] = await page.evaluate(() => {
+      const all = window.__pf.shapes(), own = i => window.__pf.pressed(all[i][0], all[i][1] - all[i][2]);
+      // One that stands in front of another is pressed there itself.
+      const before = i => all.some(([x, y, up], k) => k !== i && Math.abs(x - all[i][0]) < 40 && y > all[i][1] && y - up < all[i][1] - all[i][2] + 40);
+      return [Math.max(...all.map(s => s[2])), all.map((_, i) => i).filter(i => own(i) !== i && !before(i))];
+    });
+    must(tall > 20, 'the land lies flat');
+    must(!wrong.length, `the tips of the islands ${wrong} are another's, or nobody's`);
+  } finally {
+    await close();
+  }
+}
+/** An agent may push the books apart until one stands at the edge of the window or beyond it: the page goes on, and one Step back is where it was. */
+async function parted(srv) {
+  const { page, errors, rests, close } = await open(srv);
+  try {
+    const names = await page.evaluate(() => window.__pf.shapes().map((_, i) => window.__pf.titles().find(t => t.of === i)?.name).filter(Boolean));
+    must(names.length > 5, 'too few names');
+    for (const motif of names) for (const d of [0.2, 0.3, 0.4]) {
+      await page.evaluate(([motif, d]) => window.graph.direct([{ verb: 'part', target: { motif }, params: { d } }]), [motif, d]);
+      await page.waitForFunction(() => window.graph.resting(), null, { timeout: 20000 }).catch(() => { throw new Error(`parted from ${motif} by ${d}, the page answers no more`); });
+    }
+    must(!errors.length, errors.join('; '));
+  } finally {
+    await close();
+  }
+}
+
 const dirs = [];
 try {
   browser = await launchBrowser();
@@ -108,6 +140,8 @@ try {
     try {
       await runner.check(`${name}: names and ways keep their places while it is dragged`, () => dragged(srv));
       await runner.check(`${name}: the land rises and sinks at different distances`, () => nearer(srv));
+      await runner.check(`${name}: an island is pressed where it is seen`, () => pressed(srv));
+      if (name === 'ten books') await runner.check(`${name}: pushed apart by an agent, to the edge and beyond`, () => parted(srv));
     } finally {
       await srv.stop();
     }

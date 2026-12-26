@@ -1,7 +1,8 @@
 /* Settings, Agents: what one may be asked while you write, what they may read, and what was sent to them. */
-import { A, agentName, api, chapterOf, date, known as knownOf } from '../archive.js';
+import { A, agentName, api, date, isChapter, known as knownOf } from '../archive.js';
 import { on, pressing } from '../bus.js';
 import { h } from '../dom.js';
+import { calledOf } from '../mind/dates.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, pick, roam, toast, unread } from '../pieces.js';
 import { hrefFor } from '../router.js';
@@ -30,8 +31,9 @@ function over(ref) {
     if (ref !== FOLDER + '.') out.push(FOLDER + '.');
     out.push('all:linked-notes', 'all:notes', 'all:memory');
   } else if (A.typeOf(ref) === 'memory') out.push('all:memory');
-  else if (A.typeOf(ref) === 'manuscript') out.push('all:manuscripts');
+  else if (ref.startsWith('ms-')) out.push('all:manuscripts');
   else if (A.typeOf(ref) === 'annotation') out.push('all:notes');
+  else if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) out.push('all:agent-memory');
   return out;
 }
 /** The rules, asked the way the server asks them: the nearest one counts, and private counts first. */
@@ -41,6 +43,11 @@ function reader(rules) {
   const alike = new Set(Object.keys(rules.alike || {}).map(low)); // private because of a page they may be a copy of
   const own = ref => shut.has(low(ref)) || open.has(low(ref));
   return { may: ref => (!own(ref) && alike.has(low(ref)) ? false : first([ref, ...over(ref)])), mayAbove: ref => first(over(ref)) };
+}
+/** Opens one thing to agents, also where something over it is private. */
+export async function letRead(ref, name) {
+  const at = '/api/privacy/exclusions'; await api('DELETE', at + '?' + new URLSearchParams({ ref }));
+  if (!reader(await api('GET', at)).may(ref)) await api('POST', at, { ref, label: name, allow: true });
 }
 function named(ref, label, vaults) {
   if (SCOPES[ref]) return { ref, name: SCOPES[ref], under: '' };
@@ -56,7 +63,7 @@ function named(ref, label, vaults) {
   }
   if (kind === 'work') return { ref, name: x.title, under: 'Book' + (x.author ? ' by ' + x.author : '') };
   if (kind === 'manuscript') return { ref, name: x.title, under: 'Manuscript' };
-  if (kind === 'memory') return { ref, name: x.title || date(x.date), under: ['Day', x.title && x.title !== date(x.date) ? date(x.date) : ''].filter(Boolean).join(', ') };
+  if (kind === 'memory') return { ref, name: calledOf(x) || date(x.date), under: ['Day', calledOf(x) ? date(x.date) : ''].filter(Boolean).join(', '), also: x.title };
   return { ref, name: x?.title || label || called({ ref }).title, under: '' };
 }
 const LIMIT = 12, MORE = 200; // how many stand there at first, and how many come with a press when there are too many for one
@@ -110,7 +117,7 @@ export function mayRead(host, changed = () => {}) {
     const said = new Map([...Object.keys(rules.alike || {}).map(ref => ({ ref, label: '' })), ...rules.items, ...rules.allow].map(x => [low(x.ref), x]));
     let refs;
     if (words.length) {
-      const fits = x => { const t = (x.name + ' ' + x.under).toLowerCase(); return words.every(w => t.includes(w)); };
+      const fits = x => { const t = [x.name, x.under, x.also].join(' ').toLowerCase(); return words.every(w => t.includes(w)); };
       refs = [...A.works.map(w => w.id), ...A.manuscripts.map(m => m.id), ...await filed(), ...A.memories.map(m => m.id)];
       if (mine !== turn) return;
       refs = refs.map(ref => named(ref, '', vaults)).filter(fits);
@@ -151,6 +158,7 @@ export function writing(host) {
       h('button', { type: 'button', role: 'radio', 'data-id': may ? 'yes' : 'no', 'aria-checked': String(now.allowed === may), tabindex: (now.allowed ?? false) === may ? 0 : -1, onclick: () => { if (wanted !== may) set(may ? { allowed: may, agent: now.agent } : { allowed: may }); } }, label)));
     roam(answer, () => {});
     const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
+    host.dataset.asks = now.agent;
     host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, (now.allowed ? says : asks)(now.agent)), answer),
       ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
     if (held) host.querySelector(held)?.focus({ preventScroll: true });
@@ -178,6 +186,7 @@ export function discoveries(host) {
     const answer = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Discoveries' }, MODES.map(([id, label]) =>
       h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(mode === id), tabindex: mode === id ? 0 : -1, onclick: () => { if (mode !== id || s.mode !== id) set(id); } }, label)));
     roam(answer, () => {});
+    host.dataset.asks = s.agent;
     host.replaceChildren(h('div', { class: 'see-finding' }, h('p', null, s.asks ? looks.question(s) : looks.statement(s)), answer));
     if (held) host.querySelector(`[data-id=${held}]`)?.focus({ preventScroll: true });
   };
@@ -193,15 +202,17 @@ export function discoveries(host) {
 const clock = at => { const d = new Date(at); return isNaN(d) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayOf = r => { const d = new Date(r.at); return isNaN(d) ? r.date : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SORTS = [[/^[tp]-/, 'A passage'], [/^a-/, 'Your note'], [/^h-/, 'A day'], [/^ms-/, 'A manuscript'], [/^w-/, 'A book'], [/^s-/, 'What was said before']];
+/** The chapter that something sent is, or is in: also for a footnote, and for a chapter sent whole. */
+const within = ref => { const id = String(ref || '').split(/[:#]/)[0]; return isChapter(id) ? id : null; };
 /** What something that was sent is called, and the book it is in. Our own numbers for it say nothing to you. */
 function called(x) {
-  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(chapterOf(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
+  const ref = x.ref || '', it = A.get(ref), text = A.get(ref.split(/[:#]/)[0]) || (x.title && x.title !== ref ? null : knownOf(within(ref))), book = (A.get(x.workId) || A.get(it?.workId) || A.get(text?.workId) || {}).title || '';
   const sort = SORTS.find(([is]) => is.test(ref))?.[1] || '', by = x.kind === 'conversation-turn' && /^(\w[\w-]*) \(turn-/.exec(x.title || '')?.[1];
   const title = /^a-/.test(ref) ? sort + (book ? ' in ' + book : '')
     : x.kind === 'archive-context' ? 'From your archive' : /-question$/.test(x.kind || '') ? 'Your question'
     : x.kind === 'anchor' && book ? [book, text?.title].filter(Boolean).join(' · ')
     : by ? (/^(reader|you)$/i.test(by) ? 'You' : agentName(agentOf(by)))
-    : x.title && x.title !== ref ? x.title : it?.title || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
+    : x.title && x.title !== ref ? x.title : (it !== text && it?.title) || [book, text?.title, text && /:\d+$/.test(ref) ? '¶' + ref.split(':')[1] : ''].filter(Boolean).join(' · ') || sort || ref;
   return { title, book };
 }
 /** What was kept back: the book you closed, or what was in the way of a rule. */
@@ -290,9 +301,9 @@ export function sent(host) {
     return h('div', { class: 'see-entry' }, say, body);
   }
   const passages = items => together(items.flatMap(x => (isIts(x) ? yoursIn(x) : [x])), called).map(({ name, items: its }) => {
-    const href = its[0].ref && hrefFor(its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
+    const href = its[0].ref && hrefFor(within(its[0].ref) ? its[0].ref.replace('#', ':') : its[0].ref), of = h(href ? 'a' : 'span', { class: 'see-of', href }, name);
     // The chapter may still be on its way.
-    const chapter = chapterOf(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
+    const chapter = within(its[0].ref), off = chapter && !A.get(chapter) && on('archive:named', ({ id }) => { if (id === chapter) { of.textContent = together(its, called)[0].name; off(); } });
     return h('div', { class: 'see-passage' }, of, its.map(x => h('p', null, x.text || x.excerpt || '')));
   });
   going = load();

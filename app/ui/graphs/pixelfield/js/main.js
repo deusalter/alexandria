@@ -73,8 +73,9 @@ const [SX, SPREAD] = (() => {
   for (let i = 0; i < N; i++) { const c = comm[i]; X[i] += gx[c] * (SX - 1); Y[i] += gy[c] * (SPREAD - 1); } }
 for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 1]; }
 
-// rank by weight (the order in which particles resolve out of the tone)
-const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
+// the order in which particles resolve out of the tone: the books, then what is in them, each by weight
+const isBook = (i) => TYPES[T.nodeType[i]] === 'work', BOOKS = g.nodes.reduce((n, _, i) => n + isBook(i), 0);
+const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => isBook(b) - isBook(a) || T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
 const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toLocaleDateString('sv'));
@@ -442,6 +443,13 @@ function tierOf(i) {
 }
 /** Where a thing is seen: at its place on the map, and as much further up as it stands. */
 const seenAt = (v, i) => { const [x, y] = toBuf(v, X[i], Y[i]); return [x, hill.css ? y - Math.round(tierOf(i) * hill.css / bufToCss(v, 1)) : y]; };
+/** The same of what the land under the pointer is (landUnder): a book, or the middle of a shape. */
+const landSeen = (v, at) => { if (at.i >= 0) return seenAt(v, at.i); const [x, y] = toBuf(v, at.x, at.y); return [x, hill.css ? y - Math.round(stepOf(toneOn(at.x, at.y)) * hill.css / bufToCss(v, 1)) : y]; };
+/** The place on the map that is seen at a point of the window: the highest land that stands before it (heightAt in gl.js). */
+function groundAt(sx, sy) {
+  if (hill.css) for (let k = 6; k > 0; k--) for (let h = k; h > k - 1; h -= 0.25) { const at = toWorld(sx, sy + h * hill.css); if (stepOf(toneOn(at[0], at[1])) >= k) return at; }   // its level, and then its face
+  return toWorld(sx, sy);
+}
 
 // ------------------------------------------------------------------ renderer
 const canvas = $('#gl');
@@ -514,6 +522,7 @@ function handleResize() {
 const cam = { x: 0, y: 0, logZ: 0, tLogZ: 0, vx: 0, vy: 0, anchor: null, drag: false, fly: null, keys: new Set() };
 let z0 = 1, home = { x: 0, y: 0, z: 1 };
 const foot = () => (HOSTED ? Math.min(64, Hc * 0.12) : 0);   // the app's line stands there, over the plate: nothing that is written lies under it
+let below = 0;   // how much of the foot the app says it covers
 const zoom = () => Math.exp(cam.logZ);
 function fit(snap) {
   const x0 = Math.min(world.fx0, world.mx0 ?? world.fx0), x1 = Math.max(world.fx1, world.mx1 ?? world.fx1);
@@ -543,7 +552,7 @@ const Pdev = (P) => Math.max(1, Math.round(P * dpr));
 function semantics(r, P) {
   const L2 = Math.log2(Math.max(r, 1e-3));
   const fieldW = Math.max(0.24, 1 - smooth(0.85, 3.2, L2));
-  const showCount = N === 0 ? 0 : (N <= 34 ? N : clamp(Math.round(34 * Math.pow(2, Math.max(0, L2 - 0.15) * Math.log2(N / 34) / 2.1)), 34, N));
+  const showCount = N === 0 ? 0 : (N <= 34 ? N : clamp(Math.round(34 * Math.pow(2, Math.max(0, L2 - 0.15) * Math.log2(N / 34) / 2.1)), P <= 2 ? Math.max(34, BOOKS) : 34, N));   // one step nearer, no book is missing
   const edgeCount = P === 1 ? Math.round(rest.length * Math.pow(smooth(1.7, 2.9, L2), 1.05)) : 0;   // single edges belong to the finest grain only; at 1:2 a hub would print as a starburst
   let sizeMin = 1, sizeK = 1.6;
   if (P === 2) { sizeMin = 1; sizeK = 3.1; }
@@ -676,19 +685,39 @@ async function wear(composition) {
   made = look; if (c) Object.assign(R.made, lines);
   applyPalette(); return true;
 }
+// The letters each face has, as far as ui/fonts/fonts.css gives them out (of Departure Mono not the Greek ones). A name with any other is set in one that has them, whole, large enough to be read without greys.
+const HAS = {
+  '"Tiny5"': /^[ -~\u00a0-\u0182\u0218-\u021b\u1e00-\u1e95\u1e9e\u2013\u2014\u2018-\u201a\u201c-\u201e\u2020\u2022\u2026\u2032\u2033\u2039\u203a\u20ac\u2122\u2191\u2193]*$/,
+  '"Departure Mono"': /^[ -~\u00a0-\u017f\u0218-\u021b\u0400-\u045f\u0490\u0491\u1e80-\u1e85\u1e9e\u2010\u2013-\u2015\u2018-\u201a\u201c-\u201e\u2020-\u2022\u2026\u2030\u2032\u2033\u2039\u203a\u20ac\u2116\u2122\u2190-\u2193]*$/,
+  '"Redaction 35", "Redaction"': /^[ -~\u00a0-\u00ff\u0131\u0152\u0153\u2013\u2014\u2018-\u201a\u201c-\u201e\u2022\u2026\u2039\u203a\u20ac\u2122]*$/,
+};
+const nameOf = (c) => fitName(c.name, 48);   // a name longer than the sheet is wide would find no place on it
+/** In capitals, if a pixel face has them: elsewhere they are not the custom, or cost a word its accents. */
+const caps = (text) => (HAS[LABEL_FONT].test(text) || HAS['"Tiny5"'].test(text) ? text.toUpperCase() : text);
+/** The small capitals of the coarse grains, printed two or three pixels to one; what they lack is printed one to one. */
+function coarse(text, mode, col) {
+  const big = Wc >= 2100 ? 3 : 2, b = makeBitmap(caps(text), '"Tiny5"', 8, mode, col);
+  return { ...b, sc: b.other ? 1 : big };
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
   let b = bmpCache.get(key); if (b) return b;
+  const other = !HAS[font].test(text = text.normalize('NFC'));
+  if (other) {
+    if (font === TITLE_FONT) font = '"Literata", serif';
+    else { px = font === LABEL_FONT ? Math.round(px * 1.45) : Wc >= 2100 ? 24 : 16; font = 'sans-serif'; }
+  }
   const m = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   m.font = `${weight} ${px}px ${font}`;
-  const w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * 1.5) + 4;
+  // Departure Mono is drawn for 11 pixels: at the 13 and 15 of a large window its strokes lie between two, and are taken when fainter
+  const dark = other || (font === LABEL_FONT && px !== 11) ? 110 : 170, w = Math.ceil(m.measureText(text).width) + 6, h = Math.ceil(px * (other ? 2 : 1.5)) + 4, base = Math.round(px * (other ? 1.3 : 1.08)) + 1;
   m.canvas.width = w; m.canvas.height = h;
   m.font = `${weight} ${px}px ${font}`; m.fillStyle = '#000'; m.textBaseline = 'alphabetic';
-  m.fillText(text, 3, Math.round(px * 1.08) + 1);
+  m.fillText(text, 3, base);
   const src = m.getImageData(0, 0, w, h).data, mask = new Uint8Array(w * h);
   let minY = h, maxY = 0, minX = w, maxX = 0;
-  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= 170) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
+  for (let i = 0; i < w * h; i++) if (src[4 * i + 3] >= dark) { mask[i] = 1; const yy = (i / w) | 0, xx = i % w; minY = Math.min(minY, yy); maxY = Math.max(maxY, yy); minX = Math.min(minX, xx); maxX = Math.max(maxX, xx); }
   if (maxY < minY) { minY = 0; maxY = 0; minX = 0; maxX = 0; }
   const ink = hexRgb(color || p.ink), paper = hexRgb(p.paper);
   if (mode === 'plate') {
@@ -704,13 +733,13 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
       d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255;
     }
     o.putImageData(img, 0, 0);
-    b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - minY + padY };
+    b = { c: out, w: ow, h: oh, baseline: base - minY + padY, other };
     bmpCache.set(key, b);
     if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
     return b;
   }
   const pad = mode === 'tab' || mode === 'halo2' ? 2 : 1;
-  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' ? Math.round(px * 1.12) + 1 : maxY) + pad);
+  const x0 = Math.max(0, minX - pad), x1 = Math.min(w - 1, maxX + pad), y0 = Math.max(0, (mode === 'tab' && !other ? Math.round(px * 0.1) : minY) - pad), y1 = Math.min(h - 1, (mode === 'tab' && !other ? Math.round(px * 1.12) + 1 : maxY) + pad);
   const ow = x1 - x0 + 1, oh = y1 - y0 + 1;
   const out = document.createElement('canvas'); out.width = ow; out.height = oh;
   const o = out.getContext('2d'), img = o.createImageData(ow, oh), d = img.data;
@@ -720,13 +749,13 @@ function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' *
     if (mask[i]) c = ink;
     else if (mode === 'tab') c = paper;
     else { // halo: 1-px dilation in paper (halo2: 2 px)
-      const hr = mode === 'halo2' ? 2 : 1;
+      const hr = mode === 'halo2' ? 2 : mode === 'bare' ? 0 : 1;
       for (let a = -hr; a <= hr && !c; a++) for (let bb = -hr; bb <= hr; bb++) { const X2 = sx + a, Y2 = sy + bb; if (X2 >= 0 && Y2 >= 0 && X2 < w && Y2 < h && mask[Y2 * w + X2]) { c = paper; break; } }
     }
     if (c) { d[k] = c[0]; d[k + 1] = c[1]; d[k + 2] = c[2]; d[k + 3] = 255; }
   }
   o.putImageData(img, 0, 0);
-  b = { c: out, w: ow, h: oh, baseline: Math.round(px * 1.08) + 1 - y0 };
+  b = { c: out, w: ow, h: oh, baseline: other ? (oh >> 1) + 4 : base - y0, other };   // what else has no capitals to go by stands in the middle
   bmpCache.set(key, b);
   if (bmpCache.size > 1600) bmpCache.delete(bmpCache.keys().next().value);
   return b;
@@ -826,6 +855,7 @@ function drawOverlay(v, sem, now) {
     if (f.x > 1) occ.push([0, 0, f.x * s, v.h]); if (f.x + f.w < Wc - 1) occ.push([(f.x + f.w) * s, 0, v.w, v.h]);
     if (f.y > 1) occ.push([0, 0, v.w, f.y * s]); if (f.y + f.h < Hc - 1) occ.push([0, (f.y + f.h) * s, v.w, v.h]);
   }
+  if (below) occ.push([0, v.h - below * dpr / v.pd, v.w, v.h]);   // the app's line lies over the sheet there
   const own = notesAt?.(); if (own) occ.push(own.map((n) => n * dpr / v.pd)); // the page of your notes
   const hit = (r, list = occ) => list.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const letterOcc = [];
@@ -909,11 +939,10 @@ function drawOverlay(v, sem, now) {
     const labelPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
     const minorBmp = (c) => {
       if (v.P >= 4) {
-        const sc = Wc >= 2100 ? 3 : 2;
-        const b = makeBitmap(c.name.toUpperCase(), '"Tiny5"', 8, 'tab');
-        return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+        const b = coarse(nameOf(c), 'tab');
+        return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
       }
-      const b = makeBitmap(c.name.toUpperCase(), LABEL_FONT, labelPx, 'tab');
+      const b = makeBitmap(caps(nameOf(c)), LABEL_FONT, labelPx, 'tab');
       return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K) };
     };
     const laid = [], land = ARR.anim ? null : landAt(sem);
@@ -938,7 +967,7 @@ function drawOverlay(v, sem, now) {
         const sizes = [...new Set([cssPx, Math.max(22, Math.round(cssPx * 0.9))])];
         for (const px of sizes) {
           options.push(() => {
-            const b = makeBitmap(c.name, TITLE_FONT, px, 'plate', null, 700);
+            const b = makeBitmap(nameOf(c), TITLE_FONT, px, 'plate', null, 700);
             return { ...b, k: K, sc: 1, w: Math.ceil(b.w / K), h: Math.ceil(b.h / K), tag: 'T' + px };
           });
         }
@@ -1045,10 +1074,11 @@ function drawOverlay(v, sem, now) {
     }
   } else if (v.P === 1 && !sortActive && !state.ambient && !hasAlone()) {
     // At 1:1 grain, anchor a quiet motif header so the reader always knows which continent they are inside
-    const ctxC = selected >= 0 ? comm[selected] : nearestCluster(cam.x, cam.y);
+    // (The app's card says it of what you chose, and by the book it is in: the shape may be named after another.)
+    const ctxC = selected < 0 ? nearestCluster(cam.x, cam.y) : HOSTED ? -1 : comm[selected];
     if (ctxC >= 0 && begun(ctxC) > 0.5) {
       const hdrPx = Math.max(22, Math.round(Math.min(Wc, Hc) * 0.028));
-      const b = makeBitmap(CL[ctxC].name, TITLE_FONT, hdrPx, 'plate', null, 700);
+      const b = makeBitmap(nameOf(CL[ctxC]), TITLE_FONT, hdrPx, 'plate', null, 700);
       const cxH = lastFree ? (lastFree.x + lastFree.w / 2) * dpr / v.pd : v.w / 2;
       const hx = Math.round(clamp(cxH - b.w / 2, 10, v.w - b.w - 10));
       const hy = EMBED ? 12 : 30;
@@ -1076,9 +1106,8 @@ function drawOverlay(v, sem, now) {
       const tX = dx > 0 ? (x1 - fx) / dx : dx < 0 ? (x0 - fx) / dx : Infinity, tY = dy > 0 ? (y1 - fy) / dy : dy < 0 ? (y0 - fy) / dy : Infinity;
       const t = Math.min(tX, tY); if (!isFinite(t) || t <= 0) continue;
       const ex = fx + dx * t, ey = fy + dy * t;
-      const sc = v.P >= 4 ? (Wc >= 2100 ? 3 : 2) : 1;
       const offPx = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
-      const rawB = v.P >= 4 ? makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, '"Tiny5"', 8, 'tab', pal().ink) : makeBitmap(`${CL[c].name.toUpperCase()} ${o.n}`, LABEL_FONT, offPx, 'tab', pal().ink);
+      const said = `${nameOf(CL[c])} ${o.n}`, rawB = v.P >= 4 ? coarse(said, 'tab', pal().ink) : makeBitmap(caps(said), LABEL_FONT, offPx, 'tab', pal().ink), sc = rawB.sc || 1;
       const bw = Math.ceil((rawB.w * sc) / K), bh = Math.ceil((rawB.h * sc) / K);
       if (bw > x1 - x0) continue;
       const px = clamp(ex - bw / 2, x0, x1 - bw), py = clamp(ey - bh / 2, y0, y1 - bh), page = own?.map((n) => n * dpr / v.pd);
@@ -1118,7 +1147,7 @@ function drawOverlay(v, sem, now) {
       if (placedMotifs.has(comm[i]) && T.nodeType[i] === 7) return true;
       return placedMotifNames.has(nameThere(i).trim().toLowerCase());
     };
-    const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? 20 : 32);
+    const max = state.ambient ? (v.P === 2 ? 8 : 12) : (v.P === 2 ? clamp(Math.round(Wc * Hc / 32000), 20, 48) : 32);
     const labelPos = (bx, by, s, b, side, marked = false) => {
       const gap = (s >> 1) + (marked ? (v.P >= 4 ? 6 : 9) : (v.P >= 4 ? 4 : 3));
       const midY = K > 1 ? Math.round(by - b.h / 2) : Math.round(by - 0.5 - b.baseline + 4);
@@ -1152,7 +1181,7 @@ function drawOverlay(v, sem, now) {
       const seen = new Set();
       for (const i of want) {
         if (seen.has(i) || plan.length >= cap) continue; seen.add(i);
-        if (isDupMotif(i)) continue;
+        if (isDupMotif(i) || (v.P === 2 && !focOn && plan.length >= 20 && !isBook(i))) continue;   // the last places are for books
         const s = sizeOf(i, sem, focOn); if (!s) continue;
         if (focOn && focus[i] < 150 && i !== hover) continue;
         const [bx, by] = seenAt(v, i);
@@ -1195,6 +1224,21 @@ function drawOverlay(v, sem, now) {
     }
   } else { shownLabels.clear(); labelPlan = []; }
   drawArrangement(v, K, letterOcc);
+  nameLand(v, K, placedMotifNames, letterOcc);
+}
+/** From afar few names have room: the land under your hand says its own, in paper on ink, and over everything else. */
+function nameLand(v, K, written, letters) {
+  const far = v.P >= 4, at = state.land || (far && hover >= 0 && selected < 0 && !hasAlone() && !sortedOut() ? { i: hover, name: g.nodes[hover].label || g.nodes[hover].id, x: X[hover], y: Y[hover] } : null);
+  state.named = null;
+  if (!at || state.ambient || cam.drag || written.has(at.name.trim().toLowerCase()) || shownLabels.has(at.i)) return;
+  const b = txt(v, fitName(at.name, 54), pal().paper, 'bare'), [bx, by] = landSeen(v, at), px = far ? 2 : 4, w = b.w + 2 * px, h = b.h + 2 * px, off = far ? 5 : 12;
+  const places = [[bx - w / 2, by - off - h], [bx - w / 2, by + off], [bx + off, by - h / 2], [bx - off - w, by - h / 2]]
+    .map(([x, y]) => [Math.round(clamp(x, 2, Math.max(2, v.w - w - 2))), Math.round(clamp(y, 2, Math.max(2, v.h - h - 2 - foot() * dpr / v.pd)))]);
+  const lies = ([x, y]) => letters.reduce((n, o) => n + (x < o[2] && x + w > o[0] && y < o[3] && y + h > o[1]), 0) + 9 * (Math.abs(bx - x - w / 2) < w / 2 + 3 && Math.abs(by - y - h / 2) < h / 2 + 3);
+  const [x, y] = places.reduce((a, q) => (lies(q) < lies(a) ? q : a));
+  octx.fillStyle = pal().ink; octx.fillRect(x, y, w, h);
+  drawTxt(b, x + px, y + px, K);
+  state.named = { name: at.name, box: [x, y, x + w, y + h] };
 }
 function shortLabel(i, ctxNode = -1) {
   let s = g.nodes[i].label || g.nodes[i].id;
@@ -1375,8 +1419,9 @@ function pickNode(sx, sy) {
   }
   return best;
 }
+const booksOf = Array.from({ length: C }, () => []); for (let i = 0; i < N; i++) if (isBook(i)) booksOf[comm[i]].push(i);
 function clusterAt(sx, sy) {
-  const [wx, wy] = toWorld(sx, sy); let best = -1, bd = Infinity;
+  const [wx, wy] = groundAt(sx, sy); let best = -1, bd = Infinity;
   for (const c of CL) { const d = Math.hypot(wx - c.x, wy - c.y) / Math.max(c.r, c.core || 20, 20); if (d < 1.15 && d < bd && begun(c.k) > 0.5) { bd = d; best = c.k; } }
   return best;
 }
@@ -1388,6 +1433,19 @@ function titleAt(sx, sy) {
   }
   return -1;
 }
+/** What the land under the pointer is: the book of it that is nearest, or the shape itself where there is none; null out at sea. */
+function landUnder(sx, sy) {
+  const v = state.view; if (!v || titleAt(sx, sy) >= 0) return null;
+  const [wx, wy] = groundAt(sx, sy); let i = -1, bd = 12; const up = 6 * hill.css / zoom(), by = toWorld(sx, sy)[1], near = 14 / zoom();
+  for (const all of booksOf) for (const k of all) {
+    if (Math.abs(X[k] - wx) > near || Y[k] < by - near || Y[k] > by + up + near || !isThere(k)) continue;
+    const [px, py] = seenAt(v, k), d = Math.hypot(bufToCss(v, px) - sx, bufToCss(v, py) - sy); if (d < bd) { bd = d; i = k; }
+  }   // one you point at, where it is seen, though it lies outside its shape
+  const c = i < 0 ? clusterAt(sx, sy) : comm[i]; if (c < 0) return null;
+  if (i < 0) bd = Infinity;
+  if (i < 0) for (const k of booksOf[c]) { const d = Math.hypot(X[k] - wx, Y[k] - wy); if (d < bd && isThere(k)) { bd = d; i = k; } }
+  return { i, name: i < 0 ? CL[c].name : g.nodes[i].label || CL[c].name, x: i < 0 ? CL[c].x : X[i], y: i < 0 ? CL[c].y : Y[i] };
+}
 function isAwayFromHome() {
   if (!state.loaded || ARR.st.sort || ARR.pressShifted) return false;
   return ratio() > 1.25 || Math.hypot(cam.x - home.x, cam.y - home.y) > 90 || selected >= 0;
@@ -1396,8 +1454,13 @@ function isAwayFromHome() {
 // ------------------------------------------------------------------ interaction
 let down = null, lastMove = 0, hoverT = 0, pendingHover = -1, lastWheelAt = 0;
 const wheelGesture = { tLast: 0, startLvl: 1 };
+// Whoever turns the wheel here is here: the keys come along, unless they are at work in the app, as in Find.
+function takeKeys() {
+  if (!app || document.hasFocus()) return;
+  try { const at = window.parent.document.activeElement; if (!at || at === window.parent.document.body || at.id === 'main') window.focus(); } catch {}
+}
 canvas.addEventListener('wheel', (e) => {
-  e.preventDefault(); exitAmbient();
+  e.preventDefault(); exitAmbient(); takeKeys();
   cam.fly = null; cam.brought = false;
   const now = performance.now();
   lastWheelAt = now;
@@ -1465,6 +1528,7 @@ function click(sx, sy) {
     if (mine.held || selected >= 0 || linkEdge >= 0 || pickLink(sx, sy) >= 0) { app.pressed(-1, sx, sy); return; }
     const tc = titleAt(sx, sy); if (tc >= 0 && ratio() < 2.2) { flyCluster(tc); return; }
     const c = clusterAt(sx, sy); if (c >= 0 && ratio() < 2.2) { flyCluster(c); return; }
+    if (c < 0 && ratio() > 1.25 && ratio() < 2.6) resetView();   // pressing land brings you there; pressing the sea around it takes you back
     return;
   }
   const tc = titleAt(sx, sy);
@@ -1550,6 +1614,8 @@ addEventListener('keydown', (e) => {
     case 'c': case 'C': cyclePalette(); break;
   }
 });
+// In the app, Escape lets go of what you chose (hosted.js); with nothing chosen it takes you back to the whole sheet. The app's own come first.
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && app && !mine.held && linkEdge < 0 && isAwayFromHome() && selected < 0 && !e.target.closest?.('#legend')) { cam.brought = false; resetView(); } });
 addEventListener('keyup', (e) => {
   cam.keys.delete(e.key); cam.keys.delete(e.key.toLowerCase());
   if (e.key === 'Shift') state.loupe = false;
@@ -2118,9 +2184,11 @@ function frame(now, dt, wind) {
     if (h !== pendingHover) { pendingHover = h; hoverT = now; }
     if (now - hoverT > 70 && h !== hover) { hover = h; if (selected < 0 && !hasAlone()) syncFocus(); }
     const clickable = h >= 0 || (app && pickLink(state.pointer[0], state.pointer[1]) >= 0) || (ratio() < 2.2 && (titleAt(state.pointer[0], state.pointer[1]) >= 0 || clusterAt(state.pointer[0], state.pointer[1]) >= 0));
+    state.land = h < 0 && hover < 0 && selected < 0 && !hasAlone() && !sortedOut() && ratio() < 2.2 ? landUnder(state.pointer[0], state.pointer[1]) : null;
     const cur = clickable ? 'pointer' : 'crosshair';
     if (cur !== lastCursor) { lastCursor = cur; canvas.style.cursor = cur; }
-  } else if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
+  } else state.land = null;
+  if (!state.pointer && hover >= 0 && state.fromNode == null) { hover = -1; if (selected < 0 && !hasAlone()) syncFocus(); }
   if (selected < 0 && !hasAlone() && focusNode >= 0 && shownP > 2 && state.fromNode == null) syncFocus();
 
   // decoration clock (12 fps steps)
@@ -2136,6 +2204,7 @@ function frame(now, dt, wind) {
   const marks = [];
   if (state.loaded) {
     if (hover >= 0 && hover !== selected && !hasAlone()) { const s = sizeOf(hover, gs, focusOn) || 1; const [bx, by] = seenAt(gv, hover); marks.push({ x: bx, y: by, size: s + 6 + ((s + 6) % 2 ? 0 : 1), idx: IDX.INK }); }
+    else if (state.land?.i >= 0) { const [bx, by] = landSeen(gv, state.land); marks.push({ x: bx, y: by, size: (sizeOf(state.land.i, gs, focusOn) || 1) + 6, idx: IDX.INK }); }
     const mNodes = linkEdge >= 0 ? [src[linkEdge], dst[linkEdge]] : (selected >= 0 ? [selected] : []);
     for (const ni of mNodes) { const s = sizeOf(ni, gs, focusOn) || 1; const [bx, by] = seenAt(gv, ni); const sz = s + (fine >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
@@ -2362,6 +2431,8 @@ function layoutSorted(key, WX, WY) {
 }
 
 // --- transitions
+/** An agent has laid everything out in columns: then there is no land. */
+const sortedOut = () => !state.original && (!!ARR.st.sort || !!ARR.anim?.isSort);
 function arrQuiet() { return !state.original && (!!ARR.st.sort || !!(ARR.anim && ARR.anim.isSort)); }
 function setList(list, ms, opts = {}) {
   const prevInk = ARR.st.ink ? ARR.st.ink.id : null, oldCols = palCols(pal()), prevSort = !!ARR.st.sort;
@@ -2484,9 +2555,8 @@ function agentStroke(ctx, a, x0, y0, x1, y1, avoid = []) {
 const txt = (v, s, col, mode = 'tab') => {
   const K = v.P <= 8 ? v.P : 4;
   if (v.P >= 4) {
-    const sc = Wc >= 2100 ? 3 : 2;
-    const b = makeBitmap(s.toUpperCase(), '"Tiny5"', 8, mode, col);
-    return { ...b, k: K, sc, w: Math.ceil((b.w * sc) / K), h: Math.ceil((b.h * sc) / K) };
+    const b = coarse(s, mode, col);
+    return { ...b, k: K, w: Math.ceil((b.w * b.sc) / K), h: Math.ceil((b.h * b.sc) / K) };
   }
   const px = Wc >= 2200 ? 15 : (Wc >= 1850 ? 13 : 11);
   const b = makeBitmap(s, LABEL_FONT, px, mode, col);
@@ -3227,6 +3297,7 @@ const joinApp = () => mine.join({
   chooseLink: (e) => { linkEdge = e; if (e < 0 && selected < 0) lastFree = null; syncFocus(); }, freed: (free) => { lastFree = free; }, light: (set) => { litSet = set; syncFocus(); },
   bring: (list, free) => bringPoints(list.map((i) => [X[i], Y[i]]), free),
   at(i) { if (i < 0 || i >= N || !state.view || !isThere(i)) return null; const v = state.view, [bx, by] = seenAt(v, i), sx = bufToCss(v, bx), sy = bufToCss(v, by); return sx >= 0 && sx <= Wc && sy >= 0 && sy <= Hc ? [sx, sy] : null; },
+  below: (px) => { below = px; lastDeclutter = 0; },
   view: () => { if (syncFly()) sched.wake(); return { x: cam.x, y: cam.y, logZ: cam.logZ }; },
   giveBack: (v) => { cam.brought = false; lastFree = null; flyTo(v.x, v.y, Math.exp(v.logZ), { ms: 600 }); },
   move: (dx, dy) => { cam.brought = false; cam.fly = null; cam.x += dx * Wc / zoom(); cam.y += dy * Hc / zoom(); },
@@ -3297,7 +3368,10 @@ function applyInitialView() {
 window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.ref || n.id) === id)], aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
   get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
+  books: () => booksOf.flat().map((i) => ({ name: g.nodes[i].label, at: seenAt(state.view, i).map((b) => bufToCss(state.view, b)) })),
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
+  named: () => state.named && { name: state.named.name, box: state.named.box.map((b) => bufToCss(state.view, b)) },
+  labels: () => labelPlan.map(([i]) => ({ name: g.nodes[i].label, type: g.nodes[i].type })),
   propose: (agent) => startProposal(performance.now(), agent),
   /** The names of books that are written over the page of your notes: none. */
   atEdge: () => state.atEdge.map((q) => q.map((n) => bufToCss(state.view, n))),
@@ -3305,9 +3379,13 @@ window.__pf = { R, frame: 0, light: (id) => focus[g.nodes.findIndex((n) => (n.re
   dismissProposal, acceptProposal,
   blinking: () => { let c = 0; for (let i = 0; i < N; i++) if (attr[4 * i + 3] >> 5) c++; return c; },
   screenOf: (ref) => { const f = findFocus(ref, true); if (!f || f.node == null) return null; const v = state.view; const [bx, by] = seenAt(v, f.node); return [bufToCss(v, bx), bufToCss(v, by)]; },
+  /** A name as it is written, small and large: how wide, how high, and how much of it is ink. */
+  print: (name) => [coarse(name, 'plate'), makeBitmap(name, LABEL_FONT, 11, 'plate'), makeBitmap(name, LABEL_FONT, 13, 'plate'), makeBitmap(name, TITLE_FONT, 24, 'plate', null, 700)].map((b) => { const d = b.c.getContext('2d').getImageData(0, 0, b.w, b.h).data; let k = 0; const p = hexRgb(pal().ink)[0]; for (let i = 0; i < d.length; i += 4) k += d[i] === p; return { w: b.w, h: b.h, ink: k, other: b.other }; }),
   titles: () => (state.titleHits || []).map((t) => ({ name: CL[t.c].name, of: t.c, stepped: !!t.stepped, box: [t.x0, t.y0, t.x1, t.y1].map((b) => bufToCss(state.view, b)) })),
   /** The middle of each shape in the window, and how far further up it is seen. */
   shapes: () => CL.map((c) => [...toBuf(state.view, c.x, c.y).map((b) => bufToCss(state.view, b)), stepOf(toneOn(c.x, c.y)) * hill.css]),
+  /** Which shape is pressed at a point of the window. */
+  pressed: (x, y) => clusterAt(x, y),
   /** How high the highest land is seen, and the ways between the books as they lie in the window. */
   high: () => 6 * hill.css, notes: () => notesAt?.() || null, ways: () => AGG.ties.map((o) => ({ of: [CL[o.a].name, CL[o.b].name], n: o.n, way: o.way && o.verts.map(([x, y]) => toBuf(state.view, x, y).map((b) => bufToCss(state.view, b))) })),
   years: () => { const c = {}; for (let i = 0; i < N; i++) c[T.nodeYear[i]] = (c[T.nodeYear[i]] || 0) + 1; return c; } };
@@ -3353,8 +3431,10 @@ mine.place(page({
   bring: (own, free, books, unit) => bringPoints([...own, ...books.map((i) => [X[i], Y[i]])], free, 13 / unit),
 }), { after: canvas, sched });
 
-Promise.race([document.fonts.load('11px "Departure Mono"'), new Promise((r) => setTimeout(r, 1500))])
-  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"'), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
+// A face comes in parts, and only for the letters it is asked for: once a name has been set without its own, it would stay so.
+const LETTERS = [...new Set(g.nodes.map((n) => n.label || '').concat(g.clusters.map((c) => c.name || '')).join('') + 'Aa')].flatMap((l) => [l, l.toUpperCase()]).join('');
+Promise.race([document.fonts.load('11px "Departure Mono"', LETTERS), new Promise((r) => setTimeout(r, 1500))])
+  .then(() => Promise.race([Promise.all([document.fonts.load('12px "Redaction"'), document.fonts.load('700 12px "Redaction"'), document.fonts.load('24px "Redaction 35"'), document.fonts.load('700 24px "Redaction 35"'), document.fonts.load('8px "Tiny5"', LETTERS), document.fonts.load('700 24px "Literata"', LETTERS), document.fonts.load('40px "Redaction 50"'), document.fonts.load('30px "Redaction 10"'), document.fonts.load('17px "Literata"')]), new Promise((r) => setTimeout(r, 1500))]))
   .then(() => sched.loop(frame));
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); $('#fail').hidden = false; $('#fail .why').textContent = 'The graphics context was lost. Reload to print the plate again.'; });
 

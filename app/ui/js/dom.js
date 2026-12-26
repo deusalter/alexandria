@@ -26,7 +26,7 @@ export function looks(name, before = 'search') {
     const link = h('link', { rel: 'stylesheet', href: `css/${name}.css`, onload: done });
     link.onerror = () => { link.remove(); sheets.delete(name); fail(new Error(`css/${name}.css did not come`)); };
     const after = ORDER.includes(name) ? ORDER.slice(ORDER.indexOf(name) + 1) : [];
-    document.querySelector([...after, before].map(x => `link[href="css/${x}.css"]`).join()).before(link);
+    document.querySelector([...after, before].map(x => `link[href="css/${x}.css"], link[data-lazy="css/${x}.css"]`).join()).before(link);
   }));
   return sheets.get(name);
 }

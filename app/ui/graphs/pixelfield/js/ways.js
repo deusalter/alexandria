@@ -8,7 +8,7 @@ const TURN = 3, CROSS = 4, NEAR = 1.2, HID = 8; // a bend, a crossing, a step al
     [{ a, b, n }], the strongest first where not all find a way; far: how much longer than straight one may be; cross: whether one may cross another; shut: [[x0, y0, x1, y1]…] is kept free. Gives each pair its corners [[x, y]…], or null; a generator, so that it can be done a little at a time. */
 export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell, box, most = 60, far = 2.4, cross = true, shore = 0.07 }) {
   const W = Math.max(8, Math.floor(box.w / cell)), H = Math.max(8, Math.floor(box.h / cell)), x0 = box.x - ((W * cell) - box.w) / 2, y0 = box.y - ((H * cell) - box.h) / 2;
-  const mid = (c) => [x0 + ((c % W) + 0.5) * cell, y0 + (Math.floor(c / W) + 0.5) * cell], at = (x, y) => Math.floor((y - y0) / cell) * W + Math.floor((x - x0) / cell);
+  const mid = (c) => [x0 + ((c % W) + 0.5) * cell, y0 + (Math.floor(c / W) + 0.5) * cell], at = (x, y) => { const i = Math.floor((x - x0) / cell), j = Math.floor((y - y0) / cell); return i >= 0 && j >= 0 && i < W && j < H ? j * W + i : -1; }; // −1: beyond the box
   // whose land a cell is (−1: the sea). A coast belongs to the nearest book.
   const whose = new Int32Array(W * H).fill(-1), coast = new Uint8Array(W * H), hid = new Uint8Array(W * H);
   for (let c = 0; c < W * H; c++) {
@@ -17,7 +17,7 @@ export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell
     let near = -1, far = Infinity; books.forEach((b, k) => { const d = Math.hypot(b.x - x, b.y - y); if (d < far) { far = d; near = k; } });
     whose[c] = near;
   }
-  books.forEach((b, k) => { const c = at(b.x, b.y); if (c >= 0 && c < W * H) whose[c] = k; });
+  books.forEach((b, k) => { const c = at(b.x, b.y); if (c >= 0) whose[c] = k; });
   for (let c = 0; c < W * H; c++) if (whose[c] === -1) for (const [dx, dy] of STEP) { const x = c % W + dx, y = Math.floor(c / W) + dy; if (x >= 0 && y >= 0 && x < W && y < H && whose[y * W + x] >= 0) coast[c] = 1; }
   const used = new Uint8Array(W * H); // 1: a way runs across, 2: up and down, 4: one bends or ends here
   const cost = new Float32Array(W * H * 4), from = new Int32Array(W * H * 4), stamp = new Int32Array(W * H * 4); let round = 0;
@@ -27,7 +27,8 @@ export function* lay({ books, pairs, land, hidden = () => false, shut = [], cell
   function find(p) {
     round++; heap.length = 0; const A = books[p.a], B = books[p.b], rest = (c) => { const [x, y] = mid(c); return Math.max(0, (Math.abs(x - B.x) + Math.abs(y - B.y)) / cell - reach[p.b]); };
     const see = (s, v, f) => { if (stamp[s] === round && cost[s] <= v) return; stamp[s] = round; cost[s] = v; from[s] = f; push([v + rest(s >> 2), s]); };
-    const start = at(A.x, A.y); for (let d = 0; d < 4; d++) see(start * 4 + d, 0, -1);
+    const start = at(A.x, A.y); if (start < 0 || at(B.x, B.y) < 0) return null; // one that lies beyond the box has no way
+    for (let d = 0; d < 4; d++) see(start * 4 + d, 0, -1);
     while (heap.length) {
       const [, s] = pop(), c = s >> 2, d = s & 3, v = cost[s]; if (stamp[s] === -round) continue;
       if (whose[c] === p.b) { const cells = []; for (let q = s; q >= 0; q = from[q]) if (cells.at(-1) !== q >> 2) cells.push(q >> 2); return cells.reverse(); }

@@ -26,7 +26,7 @@ export function makeDisagreements(o) {
       ctrl, otherwise: 'message', letGoBy: left && left + 5000, onFail: (m) => over(m), unfinished: () => over('The answer was broken off.'),
       onEvent(kind, data) {
         if (dead) return true; if (kind === 'started') { it.text = `${says} is reading ${data.places} places.`; o.drawn(); } else if (kind === 'found') { it.added++; list = [...list, data.disagreement]; }
-        else if (kind === 'done') { over(it.added ? `${says} found ${many(it.added)}.` : `${says} found no contradiction.`); return true; } return false;
+        else if (kind === 'done') { over(it.added ? `${says} found ${many(it.added)}.` : data.dropped ? `${says} answered, but not in words that stand here.` : `${says} found no contradiction.`); return true; } return false;
       },
     });
   }

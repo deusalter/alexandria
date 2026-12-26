@@ -1,5 +1,7 @@
 import { notifyArchiveChanged } from '../archive.mjs';
 import { invalidateFallbackSourcesCache } from '../export/scholar-citations.mjs';
+import { bringLeftOut } from '../check/index.mjs';
+import { askAgain, leaveOut, takeLeftOut } from '../import/left-out.mjs';
 import {
   updateWorkMeta,
   listCollectionsAndTags,
@@ -8,6 +10,8 @@ import {
   restoreWork,
 } from '../import/works.mjs';
 import { marksBack, placeMarksIn } from '../import/place-marks.mjs';
+import { passageNow } from '../import/same-words.mjs';
+import { shelfOf } from '../scholar/quotations.mjs';
 
 export const routes = [
   {
@@ -43,6 +47,42 @@ export const routes = [
       const result = go === 'back' ? { moved: await marksBack(archiveDir, params.id) } : await placeMarksIn(archiveDir, params.id, { again: true });
       await notifyArchiveChanged(archiveDir, ['notes']).catch(() => {});
       sendJson(res, 200, result);
+    },
+  },
+  {
+    // Where words of this book that something keeps the place of stand now.
+    method: 'POST',
+    path: '/api/works/:id/passage',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson, httpError }) {
+      const { block, start, quote } = (await readJsonBody(req)) || {}; if (typeof block !== 'string' || typeof quote !== 'string' || !quote.trim() || quote.length > 20000) throw httpError(400, 'block and quote are needed.');
+      const p = passageNow({ block, start: Number.isInteger(start) ? start : null, quote }, await shelfOf(archiveDir)(params.id));
+      sendJson(res, 200, { passage: p && { textId: p.textId, block: p.target, start: p.start, end: p.end, ...(p.apart ? { to: p.to, until: p.until } : {}), ...(p.mended ? { mended: true } : {}) } });
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await takeLeftOut(archiveDir, params.id);
+      await notifyArchiveChanged(archiveDir, [`books/${params.id}`]).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/works/:id/added',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson, httpError }) {
+      await askAgain(archiveDir, params.id);
+      const [given] = await bringLeftOut(archiveDir, { dirs: [`books/${params.id}`] });
+      if (!given) {
+        await leaveOut(archiveDir, params.id);
+        await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+        throw httpError(409, 'It could not be brought back.');
+      }
+      sendJson(res, 200, { ok: true });
     },
   },
   {

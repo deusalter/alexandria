@@ -62,6 +62,15 @@ for (const [count, r, least, shut] of [[4, 90, 1, [[560, 250, 700, 400]]], [13, 
   }));
   console.log(`  ok    ${count} books: ${laid.length} of ${given.pairs.length} pairs have a way of their own`);
 }
+// A book that was moved out of the window, a little or a good deal, on any side: the search ends, and what is still there keeps its ways.
+for (const [x, y] of [30, 300, 570].flatMap((x) => [-300, -25, -5, 405, 415, 700].map((y) => [x, y])).concat([30, 200, 370].flatMap((y) => [-300, -5, 605, 900].map((x) => [x, y])), [[NaN, 30]])) {
+  for (const [a, b] of [[0, 1], [1, 0]]) {
+    const all = lay({ books: [{ x, y }, { x: 45, y: 45 }, { x: 545, y: 345 }], pairs: [{ a, b, n: 3 }, { a: 1, b: 2, n: 1 }], land: () => 0, cell: 10, box: { x: 0, y: 0, w: 600, h: 400 } });
+    let step = all.next(); while (!step.done) step = all.next();
+    assert.deepEqual(step.value.map((way) => !!way), [false, true], `a book at ${x}, ${y}`);
+  }
+}
+console.log('  ok    a book beyond the window has no way, and the others keep theirs');
 assert.deepEqual(ways({ ...sea(4, 90), pairs: [] }).found, []);
 assert.deepEqual(ways({ books: [], pairs: [], land: () => 0, cell: CELL, box: BOX }).found, []);
 console.log('failed: 0');
