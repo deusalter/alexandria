@@ -32,6 +32,12 @@ await check('a book that says its language by name is broken by the rules of tha
   return whole;
 }, []);
 
+await check('a paragraph that names its language in an unusual way is of that language', async () => {
+  const { openBook } = await import('/ui/reader/book.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js'), work = { id: 'w', language: 'English' }, text = { id: 't', workId: 'w', title: 'One' }, A = { get: (id) => ({ w: work, t: text })[id], isWorkTextsLoaded: () => true, texts: [text], annotationsOn: () => [] };
+  const c = await openBook({ A, chapter: async () => ({ ...text, blocks: ['fra', 'de_DE', 'iw', 'AR ', 'fr', 'no such code', undefined].map((lang, i) => ({ id: 'b' + i, kind: 'p', text: 'One.', ...(lang && { lang }) })) }) }, 't').load('t');
+  return [c.blocks.map((b) => b.lang ?? null), (await hyphenatorFor(c.blocks[0].lang)).breaks('appartements').length > 0];
+}, [['fr', 'de-DE', 'he', 'ar', 'fr', 'no such code', null], true]);
+
 await check('a dash ends a line and never begins one, and one that brings in a name goes with it', async () => {
   const { setBlock, setNote } = await import('/ui/reader/set.js'), box = document.createElement('div'); box.className = 'book'; box.style.cssText = 'position: absolute; font-size: 20px'; document.body.append(box); await document.fonts.ready;
   const top = (el, i) => { const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode()); i -= n.data.length) if (i < n.data.length) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().top; } };
@@ -414,6 +420,30 @@ await Promise.all([
       for (let i = 0; i < 3; i++) { const x = await look(p); ok(x.here, 'paragraphs begin here'); equal([x.lost, x.over], [[], 0], `${chapters[0].id} at ${w}, page ${i + 1}`); drawn += x.drawn; await p.evaluate(() => flow.turn(1)); await rest(p); }
       ok(drawn, 'some of them stand beyond the edge');
       await p.evaluate(() => flow.setType({ numbers: false })); await rest(p); equal((await look(p)).drawn, 0, 'none when you want none'); await p.evaluate(() => flow.setType({ numbers: true, turned: false })); await rest(p); equal((await look(p)).drawn, 0, 'and none twice where the text scrolls'); await p.close();
+    }
+  }),
+  t.runner.check('a quotation that names its source is set as a whole like one that does not, and no word of it is divided over a turn', async () => {
+    const said = 'The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single considerable figure, and extraordinary circumstances notwithstanding they carried their instruments homeward through interminable afternoons of unremarkable drizzle. '.repeat(3).trim();
+    const c = { id: 'x-9', title: 'Said', lang: 'en', blocks: Array.from({ length: 24 }, (_, i) => ({ id: 'x-9:' + i, kind: i % 2 ? 'quote' : 'p', text: said.slice(0, said.length - i * 7), ...(i % 4 === 1 && { attribution: i % 8 === 1 ? 'Clara Fenwick, Letters' : 'Clara Fenwick, in a letter to the keeper of the light on the outer skerries, written in the winter after the great storm' }) })) };
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      const p = await run({ w, h, chapters: [c] }, { turned: true }, 0); const got = await p.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), P = flow.active, all = [...P.blocks.values()].filter((x) => x.b.kind === 'quote'), one = flow.geo.measure + flow.geo.fold, x0 = P.col.getBoundingClientRect().left, leaf = (r) => Math.floor((r.left - x0 + flow.geo.fold / 2) / one), out = { loose: [], words: [], lines: [], cut: [] };
+        for (const { el, b } of all) {
+          if (!el._held?.length) out.loose.push(b.id); const by = el.querySelector('.attribution'); if (by && by.textContent !== b.attribution) out.words.push(b.id);
+          for (const at of [0, 200, b.text.length - 12]) if (rangeOf(el, at, at + 10).toString().replaceAll('\u00AD', '').replaceAll('\u00A0', ' ') !== b.text.slice(at, at + 10)) out.words.push(b.id + ' ' + at);
+          const boxes = el.getClientRects(), lines = Math.round(boxes[0].height / parseFloat(getComputedStyle(el).lineHeight)); if (boxes.length === 1 && lines !== el._lines) out.lines.push([b.id, lines, el._lines]);
+          for (const m of b.text.matchAll(/\S+/g)) { const a = rangeOf(el, m.index, m.index + 1).getClientRects()[0], z = [...rangeOf(el, m.index + m[0].length - 1, m.index + m[0].length).getClientRects()].at(-1); if (leaf(a) >> (flow.geo.spread ? 1 : 0) !== leaf(z) >> (flow.geo.spread ? 1 : 0)) out.cut.push(b.id + ' ' + m[0]); }
+        } return out; });
+      equal(got, { loose: [], words: [], lines: [], cut: [] }, 'at ' + w); await p.close();
+    }
+  }),
+  t.runner.check('the first page of a PDF opens with a large letter on pages that turn too, and its printed number stands over it, clear of the name', async () => {
+    const text = 'The surveyors worked in calm weather, measuring twice across the grey channel before trusting a single figure. '.repeat(8), c = { id: 'x-10', title: 'Printed', lang: 'en', blocks: Array.from({ length: 12 }, (_, i) => ({ id: 'x-10:' + i, kind: 'p', text, page: 1 + (i >> 1), pageLabel: String(1 + (i >> 1)) })) };
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) for (const turned of [true, false]) {
+      const p = await run({ w, h, chapters: [c] }, { turned }, 0); const got = await p.evaluate(async () => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), P = flow.active, el = P.blocks.get('x-10:0').el, r = document.createRange(), box = (e) => { r.selectNodeContents(e); return r.getBoundingClientRect(); }, T = rangeOf(el, 0, 1).getBoundingClientRect(), no = el.querySelector('.leaf-no').getBoundingClientRect(), name = box(P.col.querySelector('.text-title')), first = rangeOf(el, 1, 4).getBoundingClientRect(), c = P.col.getBoundingClientRect();
+        return { large: first.left - T.left > flow.geo.line, seen: !flow.type.turned || (no.left >= c.left - 1 && no.top >= name.bottom - 1 && no.bottom <= first.top + 6) }; });
+      equal(got, { large: true, seen: true }, `at ${w}, turned ${turned}`); await p.close();
     }
   }),
 ]);
