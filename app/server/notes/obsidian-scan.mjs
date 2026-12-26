@@ -1480,7 +1480,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   }
   for (const [owner, chapters] of drafts) {
     const folder = vaultEntry.manuscriptsByFolder?.[owner] ? owner : await movedFolder(archiveDir, vaultEntry, chapters, { folders: drafts, there });
-    const was = folder === null ? [] : await whereTheyWere(archiveDir, vaultEntry.manuscriptsByFolder[folder], vaultManifest, chapters, there);
+    const was = folder === null ? [] : await whereTheyWere(archiveDir, vaultEntry.manuscriptsByFolder[folder], vaultManifest, chapters, there, { byWords: folder !== owner });
     if (folder !== null) for (const f of chapters) if (known[f.relPath]?.action === 'manuscript') delete known[f.relPath];
     for (const [now, then] of was) known[now] = vaultManifest[then];
   }
