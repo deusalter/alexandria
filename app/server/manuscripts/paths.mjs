@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { contentRevision, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
+import { archiveQueueKey, enqueueWrite } from '../write-turns.mjs';
 import { joinShared } from './shared-numbers.mjs';
 import { listTrashedChapterNs, listTrashedChapterRevs } from './trash.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, numberInName, originalNameOf } from '../sync/names.mjs';

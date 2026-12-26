@@ -33,6 +33,9 @@ import { goesBy, nameOfFile, nameOfGone, newName } from './manuscripts/chapter-n
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, setExclusion, takenEntryIds } from './memory/privacy.mjs';
 import { closeUnsure, openChapters, wordsKept } from './notes/privacy.mjs';
 import { areDeeds, laid } from '../ui/js/laid.js';
+import { archiveQueueKey, enqueueWrite, writeQueues } from './write-turns.mjs';
+
+export { archiveQueueKey, enqueueWrite };
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -45,35 +48,6 @@ const ALLOWED_ANNOTATION_KINDS = new Set([
 
 const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
 const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
-
-const writeQueues = new Map();
-
-/**
- * Serialize async write operations sharing a resource key so concurrent
- * read-modify-write sequences never interleave or drop updates.
- */
-export function enqueueWrite(key, fn) {
-  const k = String(key).toLowerCase();
-  const prev = writeQueues.get(k) || Promise.resolve();
-  const run = prev.then(() => fn());
-  const tail = run
-    .then(
-      () => {},
-      () => {}
-    )
-    .finally(() => {
-      if (writeQueues.get(k) === tail) {
-        writeQueues.delete(k);
-      }
-    });
-  writeQueues.set(k, tail);
-  return run;
-}
-
-export function archiveQueueKey(archiveDir, scope) {
-  const resolved = path.resolve(archiveDir);
-  return `${resolved.toLowerCase()}::${String(scope).toLowerCase()}`;
-}
 
 function httpError(statusCode, message) {
   const err = new Error(message);
