@@ -1048,6 +1048,8 @@ html[data-theme=tacet] #finder :is(.fi-text, .fi-line).mk-you { color: var(--ink
 /* Who is in it is not a place in the text: there is nothing to follow at the edge. */
 html[data-theme=tacet] .writing-page.names .t-playhead-rail { visibility: hidden; }
 
+html[data-theme=tacet] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
+
 /* Nothing here yet (nothing.js): what you press is the rest, and hangs from the second line. */
 html[data-theme=tacet] .nothing { --no-y: 53%; }
 /* Its thread runs over pale paper by day: it takes some of the ink its name is written in. */
