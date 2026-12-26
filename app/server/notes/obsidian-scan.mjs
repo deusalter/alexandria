@@ -13,7 +13,7 @@ import {
 import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { ONLY_CHAPTERS } from './chapter-names.mjs';
 import { besideChapters, booksInParts, holdsBooks, isAside } from './novel-folders.mjs';
-import { longformOf, notListed } from './longform.mjs';
+import { byFolder, longformOf, notListed } from './longform.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import { homesOf, movedFolder, whereTheyWere } from './chapters-moved.mjs';
@@ -816,7 +816,7 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   const orderMap = new Map();
   if (Array.isArray(explicitOrder) && explicitOrder.length > 0) {
     explicitOrder.forEach((raw, idx) => {
-      const norm = String(raw).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+      const norm = String(raw).replace(/\\/g, '/').replace(/^\/+/, '').normalize('NFC').toLowerCase();
       if (!orderMap.has(norm)) orderMap.set(norm, idx);
     });
   }
@@ -824,10 +824,10 @@ export function orderManuscriptChapters(chapterItems, explicitOrder = null) {
   const getExplicitIdx = (item) => {
     if (orderMap.size === 0) return null;
     const checks = [
-      item.relPath.toLowerCase(),
-      item.name.toLowerCase(),
-      item.stem.toLowerCase(),
-    ];
+      item.relPath,
+      item.name,
+      item.stem,
+    ].map((k) => k.normalize('NFC').toLowerCase());
     for (const k of checks) {
       if (orderMap.has(k)) return orderMap.get(k);
     }
@@ -1435,7 +1435,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const books = booksInParts(orderedFolders.filter(Boolean), { notesIn, isReading, isBook: (fp) => MANUSCRIPT_FOLDER_RE.test(path.posix.basename(fp)) });
   const isIn = (fp, folder) => fp === folder || !folder || fp.startsWith(`${folder}/`);
   /** What a folder is in a book kept in folders, when its files by themselves do not say it. */
-  const longforms = inspected.map((f) => f.longform).filter((x) => x?.folder && x.order.some((rel) => there.has(rel)));
+  const longforms = byFolder(inspected.map((f) => f.longform).filter((x) => x?.folder && x.order.some((rel) => there.has(rel))));
   const inBook = (fp, its) => {
     if (longforms.some((x) => x.folder === fp)) return { suggest: 'manuscript', chapters: null };
     const up = [...suggestionByFolder].filter(([f, x]) => f && f !== fp && isIn(fp, f) && x.suggest === 'manuscript').map(([f]) => f)[0], book = [...books.keys()].find((b) => isIn(fp, b));

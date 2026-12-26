@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { posix } from 'node:path';
 import { parseMarkdown } from './markdown.mjs';
 
-const HEAD_BYTES = 4096;
+const HEAD_BYTES = 64 * 1024;
 
 /** What an index note says of its novel, or null: `{ index, folder, title, order: the scenes as paths in the vault }`. */
 export function longformOf(relPath, data) {
@@ -14,10 +14,15 @@ export function longformOf(relPath, data) {
   if (at.startsWith('..')) return null;
   const folder = at === '.' ? '' : at.replace(/\/+$/, '');
   // A scene under another one is a list in the list: "- - Quay".
-  const names = said.scenes.filter((x) => typeof x === 'string' || typeof x === 'number').map((x) => String(x).replace(/^(?:-\s+)+/, '').trim()).filter(Boolean);
+  const names = said.scenes.filter((x) => typeof x === 'string' || typeof x === 'number').map((x) => String(x).replace(/^(?:-\s+)+/, '').trim().replace(/^(["'])(.*)\1$/, '$2')).filter(Boolean);
   if (!names.length) return null;
   const title = typeof said.title === 'string' ? said.title.trim() : '';
   return { index: relPath, folder, title: title || null, order: names.map((name) => `${folder ? `${folder}/` : ''}${name}.md`) };
+}
+
+/** Two indexes for one folder, as one for each part, are read one after the other: one for each folder. */
+export function byFolder(longforms) {
+  return [...Map.groupBy(longforms, (x) => x.folder).values()].map((all) => ({ ...all[0], order: [...new Set(all.flatMap((x) => x.order))] }));
 }
 
 /** Which of the notes of this novel are not in it: the index, and what its list does not name. None when nothing would be left. */
@@ -27,23 +32,24 @@ export function notListed(longform, files) {
   return new Set(out.length < files.length ? out : []);
 }
 
-/** The index of the manuscript in `owner`: in that folder, or beside it. */
+/** What the index says of the manuscript in `owner`: it lies in that folder, or in one round it. */
 export async function longformFor(owner, files) {
   if (!owner) return null;
+  const found = [];
   for (const f of files) {
-    if (!f.isMarkdown || (f.folder !== owner && f.folder !== (owner.includes('/') ? posix.dirname(owner) : ''))) continue;
+    if (!f.isMarkdown || !(f.folder === owner || !f.folder || owner.startsWith(`${f.folder}/`))) continue;
     let file = null;
     try {
       file = await fs.open(f.absPath, 'r');
       const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
       if (!/^longform[ \t]*:/m.test(buffer.toString('utf8', 0, bytesRead))) continue;
       const its = longformOf(f.relPath, parseMarkdown(await fs.readFile(f.absPath, 'utf8')).frontMatter?.data);
-      if (its && (its.folder === owner || its.folder.startsWith(`${owner}/`))) return its;
+      if (its && (its.folder === owner || its.folder.startsWith(`${owner}/`))) found.push(its);
     } catch {
       // Not to be read: then the names of the files say the order.
     } finally {
       await file?.close().catch(() => {});
     }
   }
-  return null;
+  return byFolder(found)[0] || null;
 }

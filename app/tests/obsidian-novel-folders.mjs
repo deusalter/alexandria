@@ -105,6 +105,9 @@ try {
   await comes('the scenes of Longform come in its order, under its title, and what its list does not name is a note',
     [['Bell/Index.md', index(['Fog', 'Arrival', '- Quay', 'Boat'])], 'Bell/Arrival.md', 'Bell/Boat.md', 'Bell/Fog.md', 'Bell/Quay.md', 'Bell/Cut.md', 'Bell/Characters/Anna.md'],
     { 'The Drowned Bell': [[], '1 Fog', '1 Arrival', '1 Quay', '1 Boat'] }, ['Bell/Characters/Anna.md', 'Bell/Cut.md', 'Bell/Index.md']);
+  await comes('Longform: scenes two folders down, names in quotes, accents, and an index for each part', [
+    ['Bell/One.md', index(['Fog', '- "3"', 'Caf\u00e9'], 'text/draft')], ['Bell/Two.md', index(['Boat'], 'text/draft')],
+    ...['Boat', 'Fog', '3', 'Cafe\u0301', 'Cut'].map((x) => `Bell/text/draft/${x}.md`)], { 'The Drowned Bell': [[], '1 Fog', '1 3', '1 Cafe\u0301', '1 Boat'] }, ['Bell/One.md', 'Bell/Two.md', 'Bell/text/draft/Cut.md']);
   await check('another order in Longform comes with the next move, with the scenes in a folder of their own', async () => {
     const v = await vaultOf([['Bell/Index.md', index(['Fog', 'Arrival'], 'scenes')], 'Bell/scenes/Arrival.md', 'Bell/scenes/Fog.md']);
     assert.deepEqual((await v.move()).books, { 'The Drowned Bell': [[], '1 Fog', '1 Arrival'] });
