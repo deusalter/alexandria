@@ -81,7 +81,6 @@ const ctx = {
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
-let unplaced = null; // the part that scrolls, until it has been taken there
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
 let landed = null; // until the frame after that: whether you are where it put you, which may be short of there
 let named = ''; // the place last said
