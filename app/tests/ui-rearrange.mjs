@@ -559,6 +559,9 @@ try {
       turned = now.x;
     }
     must(turned > 0, 'the chapter is on one page only');
+    // Where you go by keyboard is your place: a face that comes late has the page set anew on it, not on the one you began at.
+    await page.evaluate(() => { document.activeElement.closest('.column').dataset.at = document.activeElement.closest('.column').scrollLeft; document.fonts.dispatchEvent(new Event('loadingdone')); });
+    must(await page.evaluate(() => { const c = document.activeElement.closest('.column'); return Math.abs(c.scrollLeft - c.dataset.at) < 2; }), 'set anew, another page is open');
     // The page is set anew just as the keyboard goes on, and stands where it stood: it is turned all the same.
     await page.locator('.shut').first().focus();
     await page.waitForFunction(() => document.activeElement.closest('.column').scrollLeft === 0);

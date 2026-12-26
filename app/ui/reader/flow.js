@@ -561,13 +561,15 @@ export function makeFlow(scroller, o) {
   scroller.addEventListener('scroll', onScroll, { passive: true });
   // Turned: what the keyboard reaches on another page, a footnote's mark for one, the browser brings into view by itself,
   // and the pages stand cut in two. The page it is on is opened instead.
+  /** You went there by keyboard: that is your place now, and not the words that were held before. */
+  function reach(P, el) { held = null; reveal(P, el); }
   const onFocus = (e) => {
     const P = active, el = e.target; if (!type.turned || !P || el === P.col || !P.col.contains(el)) return;
     requestAnimationFrame(() => {
       if (dead || active !== P || document.activeElement !== el) return;
       const parts = [...el.getClientRects()];   // a paragraph may begin on the page before. Set anew meanwhile, the page stands where it stood, and nothing of it may be there
       if (!sliding && Math.abs(P.col.scrollLeft - to(P, sheet)) < 2 && (!parts.length || parts.some((r) => sheetOf(P, r) === sheet))) return;
-      held = null; reveal(P, el);
+      reach(P, el);
     });
   };
   scroller.addEventListener('focusin', onFocus);
@@ -581,6 +583,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { resized(); });
   scroller.parentElement.classList.toggle('turning', type.turned); geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; lie(); ro.observe(scroller);
 
-  return { go, turn, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
+  return { go, turn, edge, place, rejoin, settle, unfold, stay, setType, reflow, reveal, reach, add, drop, swap, replaceBlock, updateChapter, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); above.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('focusin', onFocus); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }

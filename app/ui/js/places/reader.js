@@ -82,7 +82,7 @@ export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${sr
 // A line of a folded chapter was opened: the page is laid again, on the same words. Where pages turn, the keyboard turns them too.
 const lay = {
   opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.unfold(P); },
-  at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
+  at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reach(P, el); },
 };
 const choose = () => h('button', { type: 'button', class: 'primary', onclick: () => go('#library') }, 'Choose a book');
 /** Before you have a book: some lie open at their first page (first-book.js), fetched only then. Returns what to do when you leave. */
