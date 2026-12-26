@@ -39,7 +39,7 @@ for (const [w, h] of SIZES) await check(`where pages turn, the answer stands on 
   const first = await p.evaluate(() => AX.state.page.flow.place().sheet), here = { head: 0, before: 0, after: 'out of sight', lost: 0, long: 'out of sight' }, next = { head: 'out of sight', before: 'out of sight', after: 0, lost: 'out of sight', long: 0 };
   equal(first, 1, 'the first page'); equal(await all(), here, 'where the paragraph begins'); await turn(p, 1); equal(await all(), next, 'where it goes on');
   // Opened there and closed again it is where it was.
-  await p.locator('.margin.left .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg .dl-line'); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
+  await p.locator('.margin.left .gloss:not([hidden]) .gloss-toggle').first().click(); await p.waitForSelector('.dlg'); /* where no agent is installed there is no line to write in */ await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await settle(p);
   equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 2, 'both are still there'); await turn(p, -1); equal(await p.locator('.margin.left .gloss:not([hidden])').count(), 3, 'and the others on the page before');
 });
 await check('on two pages, the number of an answer stands before the line of its words, outside of the text', async () => {
