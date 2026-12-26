@@ -543,6 +543,42 @@ export function isStanzaContainer(node) {
   return classes.some((c) => /^(stanza|lg|linegroup|verse-stanza)$/.test(c));
 }
 
+// One line of a poem in a paragraph of its own, as the books of some makers have it: <p class="line">.
+const VERSE_LINE_RE = /^(?:(?:poem|poetry|verse|stanza)[-_]?(?:line|l)|line|l|verse|poem|poetry)(?:[-_]?(?:\d+|first|last|start|end|indent(?:ed)?))?$/;
+const VERSE_BEGINS_RE = /^(?:.*[-_])?(?:first|start|begin|top|new[-_]?stanza|stanza[-_]?(?:start|first|begin|break))$/;
+
+function isVerseLine(node) {
+  if (tagName(node) !== 'p' || !getClasses(node).some((c) => VERSE_LINE_RE.test(c))) return false;
+  if (countElements(node, (el) => el !== node && (/^(?:br|img|svg)$/.test(tagName(el)) || BLOCK_DESCENDANT_TAGS.has(tagName(el))))) return false;
+  const text = collapseProseWhitespace(extractPlainTextSimple(node));
+  return text.length > 0 && text.length <= 90 && !/^\d+(?::\d+)?\s/.test(text);   // "3 And God said": a verse of the Bible is a paragraph
+}
+
+/**
+ * The paragraphs from children[at] on that are lines of one poem, as one box of lines, or null when they are fewer than
+ * three. An empty paragraph between two, or a class that says a stanza begins, parts the stanzas.
+ */
+function poemOfLines(children, at, belongs) {
+  const lines = [];
+  let end = at;
+  let gap = false;
+  for (let i = at; i < children.length; i++) {
+    const ch = children[i];
+    if (!isElement(ch)) { if (ch.type === 'text' && ch.data.trim()) break; continue; }
+    if (tagName(ch) === 'p' && belongs(ch) && !countElements(ch, (el) => el !== ch) && !extractPlainTextSimple(ch).trim()) { gap = true; continue; }
+    if (!isVerseLine(ch) || !belongs(ch)) break;
+    lines.push({ ch, begins: lines.length > 0 && (gap || getClasses(ch).some((c) => VERSE_BEGINS_RE.test(c))) });
+    gap = false;
+    end = i;
+  }
+  if (lines.length < 3) return null;
+  const br = () => ({ type: 'tag', name: 'br', attribs: {}, children: [] });
+  // The break stands between the lines now, so their own class must not end them a second time. How far one is set in stays.
+  const attribsOf = (ch) => ({ ...ch.attribs, class: getClasses(ch).flatMap((c) => (!VERSE_LINE_RE.test(c) ? [c] : /indent/.test(c) ? ['indent'] : [])).join(' ') });
+  const box = { type: 'tag', name: 'div', attribs: {}, children: lines.flatMap(({ ch, begins }, i) => [...(i ? [br()] : []), ...(begins ? [br()] : []), { type: 'tag', name: 'span', attribs: attribsOf(ch), children: ch.children, parent: ch.parent }]) };
+  return { box, end };
+}
+
 export function isLetterElement(node) {
   if (!isElement(node)) return false;
   const tag = tagName(node);
@@ -3402,7 +3438,9 @@ export function extractHtmlDocument(html, {
       }
     };
 
+    let poemEnd = -1;
     for (const [at, ch] of container.children.entries()) {
+      if (at <= poemEnd) continue;   // read with the poem it stands in
       if (ch.type === 'text') {
         inlineBuf.push(ch);
         continue;
@@ -3410,6 +3448,13 @@ export function extractHtmlDocument(html, {
       if (!isElement(ch)) continue;
       const t = tagName(ch);
       if (FORBIDDEN_TAGS.has(t)) continue;
+      const poem = isVerseLine(ch) && poemOfLines(container.children, at, (n) => !footnoteNodeSet.has(n) && !isPgBoilerplateNode(n) && !isTocNavNode(n));
+      if (poem) {
+        flushInline();
+        emitSingleVerseNode(poem.box, false, curDir, curLang);
+        poemEnd = poem.end;
+        continue;
+      }
       // What follows it at once: words standing between would be the ones it begins,
       // but empty anchors and page-number markers do not stand in the way.
       const isSkipBetween = (c) => {
