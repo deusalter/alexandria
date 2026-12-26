@@ -1,4 +1,5 @@
 /* Alexandria's interface. The themes register themselves, in the order the menu shows them; then it starts. */
+import { askBox } from './ask-box.js'; // first: while a question is up it hears every key before anything else does
 import '../themes/mordant/theme.js';
 import '../themes/zwischenraum/theme.js';
 import '../themes/proof/theme.js';
@@ -21,7 +22,6 @@ import { store } from './store.js';
 import { go, redraw } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
-import { askBox } from './ask-box.js';
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });

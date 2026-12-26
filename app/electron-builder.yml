@@ -20,6 +20,7 @@ files:
   - desktop/**/*
   - "!desktop/launch.mjs"
   - "!desktop/installer.nsh"
+  - "!desktop/installer-art/**"
   - "!desktop/before-pack.cjs"
   - "!desktop/after-pack.cjs"
   - "!desktop/icons/*.icns"
@@ -122,6 +123,10 @@ nsis:
   installerIcon: desktop/icons/app.ico
   uninstallerIcon: desktop/icons/app.ico
   installerHeaderIcon: desktop/icons/app.ico
+  # Drawn by scripts/installer-art.mjs before the pack; installer.nsh takes the size that fits the screen.
+  installerHeader: desktop/installer-art/head-100.bmp
+  installerSidebar: desktop/installer-art/side-100.bmp
+  uninstallerSidebar: desktop/installer-art/side-100.bmp
   include: desktop/installer.nsh
   artifactName: Alexandria-Setup-${version}-${arch}.${ext}
 
