@@ -264,10 +264,23 @@ function buildKnotGlyph(status, hero) {
   return svg;
 }
 
+// The two books of a discovery are sewn together in the list of them (seam.js).
+let seams = null;
+async function pairs(list) { const { sew } = await (seams ||= import('./seam.js').catch(() => (seams = null, {}))); if (list.isConnected) sew?.(list, tintRgb, kindDye); }
+
 let edges = null;
-async function edge(main, night) {
+async function edge(main) {
   const leaf = main.querySelector('.nt-leaf'), arg = kit.state.route?.arg; if (!leaf) return;
-  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) leaf.style.setProperty('--sv-band', band(tintRgb, weave(arg), night));
+  const { band, weave } = await (edges ||= import('./band.js').catch(() => (edges = null, {}))); if (band && leaf.isConnected) for (const light of ['day', 'night']) leaf.style.setProperty('--sv-' + light, band(tintRgb, weave(arg), light === 'night')); // both: the light can change while the sheet stays
+}
+
+// The contents of a book or a draft hang beside their cloth (cloth.js), fetched when they are first opened.
+let cloths = null, looked = null;
+const LISTED = '.page-panel[aria-label=Contents]:not([hidden])';
+function contents(main) {
+  const open = async () => { const panel = kit.state.theme === 'selvedge' && main.querySelector(LISTED); if (!panel) return; const { hang } = await (cloths ||= import('./cloth.js').catch(() => (cloths = null, {}))); if (panel.isConnected && !panel.hidden) hang?.(panel, tintRgb, kindDye); };
+  if (looked !== main) { looked = main; new MutationObserver(open).observe(main, { subtree: true, attributes: true, attributeFilter: ['hidden'] }); }
+  open();
 }
 
 kit.registerTheme({
@@ -294,6 +307,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing(tintRgb))),
     month: kit.later(() => import('./month.js').then((m) => m.month(tintRgb))),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Every book is a hank of dyed silk on a rod, thicker for a longer book, with a ticket for its title.
     shelf(el, ctx) {
       const { h } = kit, now = Date.now(), rod = 12; if (ctx.plate) el.dataset.svDye = kindDye(ctx.all[0]);
@@ -347,7 +361,7 @@ kit.registerTheme({
       // Weft picks for your notes (right margin or inline)
       if (P.items && P.items.right && P.items.right.length) {
         P.items.right.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-you');
+          if (it._shown) addPick(it._y, 'pick-you');
         });
       } else if (P.col) {
         const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
@@ -360,7 +374,7 @@ kit.registerTheme({
       // Weft picks for agent glosses (left margin)
       if (P.items && P.items.left) {
         P.items.left.forEach(it => {
-          if (it._y != null) addPick(it._y, 'pick-' + (it.agent || 'claude'));
+          if (it._shown) addPick(it._y, 'pick-' + (it.agent || 'claude'));
         });
       }
 
@@ -397,7 +411,8 @@ kit.registerTheme({
     const isNight = ctx.light === 'night';
 
     // In Notes the sheet is a cloth, and has the edge of its folder (band.js).
-    if (ctx.surface === 'human-memory') edge(main, isNight);
+    if (ctx.surface === 'human-memory') edge(main);
+    if (ctx.surface === 'reader' || ctx.surface === 'studio') contents(main);
 
     const cited = ctx.surface === 'sources' && main.querySelector('.page.sources > .pp-list'); if (cited) aged(cited);
 
@@ -416,6 +431,8 @@ kit.registerTheme({
       bar.innerHTML = '';
       bar.append(buildCatenarySVG(c, agent, isNight));
     });
+
+    const sewn = ctx.surface === 'discovery' && main.querySelector('.ix'); if (sewn) pairs(sewn);
 
     // 3. Discoveries: greyscale-safe knot status glyphs on list rows & title
     if (ctx.surface === 'discovery') {
