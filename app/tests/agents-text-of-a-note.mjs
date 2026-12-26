@@ -183,9 +183,9 @@ try {
   });
   await check('a note that many others lead to is read at once', async () => {
     for (let i = 0; i < 1200; i += 1) put(`${N}Many/N${i}.md`, `Of day ${i}. <!-- a -->\n\n${i % 2 ? 'See [[Hub]].' : '%% [[Hub]] %%'}\n`); put(`${N}Hub.md`, 'The hub.\n');
-    await ensureNoteIndexReady(dir, { force: true });
-    const { readFile } = fs.promises; let read = 0; fs.promises.readFile = (...a) => { read += 1; return readFile.apply(fs.promises, a); };
-    try { const { note } = await readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null); assert.equal(note.backlinks.length, 600); } finally { fs.promises.readFile = readFile; } assert.ok(read < 50, `${read} files read`);
+    await ensureNoteIndexReady(dir, { force: true }); await ensureNoteIndexReady(dir, { upToDate: true });
+    const { readFile } = fs.promises, read = []; fs.promises.readFile = (...a) => { read.push(path.relative(dir, String(a[0]))); return readFile.apply(fs.promises, a); };
+    try { const { note } = await readAllowedLinkedNote(dir, 'Hub.md', { items: [] }, null); assert.equal(note.backlinks.length, 600); } finally { fs.promises.readFile = readFile; } assert.ok(read.length < 50, `${read.length} files read: ${read.slice(0, 5).join(', ')}; ${new Set(read).size} different`);
     fs.rmSync(path.join(dir, N, 'Many'), { recursive: true, force: true }); fs.rmSync(path.join(dir, N, 'Hub.md'));
   });
   await check('the files are as they were', () => { const now = files(); for (const [f, text] of Object.entries(before)) assert.equal(now[f], text, f); assert.ok(Object.values(before).some((t) => t.includes('zqseveral'))); });
