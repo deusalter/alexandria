@@ -473,6 +473,13 @@ function entryQueryScore(entry, needle) {
   return entry.foldedRest.includes(needle) ? 30 : 0;
 }
 
+// What the Reader can open, and which of several is opened first.
+const READS = ['.pdf', '.epub', '.docx', '.md', '.txt', '.html', '.htm'];
+/** The files that came with a source and can be read, the best first. */
+export const readableFiles = (source) => (source?.['x-alexandria']?.attachments || [])
+  .map((file) => ({ file, at: READS.indexOf(path.extname(String(file?.filename || '')).toLowerCase()) }))
+  .filter((x) => x.at >= 0).sort((a, b) => a.at - b.at).map((x) => x.file);
+
 /**
  * Concise picker row for Studio citation autocomplete: { key, id, author, year, title, type }.
  */
@@ -491,6 +498,7 @@ export function formatSourcePickerRow(source) {
     title: source.title || '',
     type: source.type || 'document',
     workId: source['x-alexandria']?.workId || null,
+    ...(readableFiles(source).length ? { file: true } : {}), // it came with one that can be read
   };
 }
 
@@ -1222,6 +1230,32 @@ function isSameWork(existing, candidate) {
   return eYear === cYear;
 }
 
+const everyName = (src) => (src.author || []).map((n) => foldText(formatNamePlain(n)).split(/\s+/).sort().join(' ')).sort().join('|');
+/** Whether two entries for one file say the same of it, as far as both say something. */
+function agree(a, b) {
+  const years = [a, b].map((s) => extractYear(s.issued) ?? extractYear(s['original-date']));
+  return normField(a.title) !== '' && normField(a.title) === normField(b.title) && everyName(a) === everyName(b) && (years.includes(undefined) || years.includes(null) || years[0] === years[1])
+    && translatorsKey(a) === translatorsKey(b) && !(a.edition && b.edition && normField(a.edition) !== normField(b.edition));
+}
+/** A paper often says nothing of its year or its journal: then its title and everybody who wrote it tell what it is. */
+const saysNoYearOf = (existing, candidate) => !candidate.issued && !candidate['original-date'] && everyName(candidate) !== '' && agree(existing, candidate);
+
+/** Whether one of the files that came with a source is this book's own. */
+async function cameWithFile(archiveDir, source, meta) {
+  if (source.type === 'chapter' && normField(source.title) !== normField(meta.title)) return false; // the file may be the whole volume
+  const print = typeof meta.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase();
+  if (!print) return false;
+  const own = (await safeReadDir(safeResolve(archiveDir, 'books', meta.id))).find((e) => e.isFile() && /^source\.[^.]+$/i.test(e.name));
+  const size = own && (await safeStatPath(safeResolve(archiveDir, 'books', meta.id, own.name)))?.size;
+  for (const file of readableFiles(source)) {
+    if (size && file.size && file.size !== size) continue;
+    try {
+      if (crypto.createHash('sha256').update(await fs.readFile(safeResolve(archiveDir, 'scholar', 'files', source.id, file.filename))).digest('hex') === print) return true;
+    } catch { /* it is not here any more */ }
+  }
+  return false;
+}
+
 async function renameDirCaseSafe(oldDir, newDir) {
   if (oldDir === newDir) return;
   const parent = path.dirname(newDir);
@@ -1517,7 +1551,7 @@ function whatIsMissing(existing, candidate) {
 export async function importSingleSource(
   archiveDir,
   input,
-  { onDuplicate = 'rename', batchCreatedIds = null, batchIndex = null, replaceAttachments = false, withFiles = false } = {}
+  { onDuplicate = 'rename', batchCreatedIds = null, batchIndex = null, replaceAttachments = false, withFiles = false, book = null } = {}
 ) {
   return withArchiveLock(archiveDir, async () => {
     const preDirStat = await safeStatPath(sourcesDir(archiveDir));
@@ -1540,6 +1574,24 @@ export async function importSingleSource(
     }
 
     let replacedId = null;
+
+    // The file it brings is a book of your Library that you have cited already, under the same name: it is that source, under
+    // the key your drafts use, and is given what it lacks. Nothing that stands there is changed but how a name is parted
+    // ("Echeverría Ruiz, Marta") and what kind of work it is, as long as you have not set them yourself; and where the two say different things they stay two.
+    if (!matchedExisting && book) {
+      const [cited, ...others] = await listSources(archiveDir, { workId: book });
+      if (cited && !others.length && !cited['citation-key'] && !cited['x-alexandria']?.importedFrom && agree(cited, normalized)) {
+        const asBook = (await sourceFromWork(archiveDir, book, { save: false })).source, untouched = (k) => JSON.stringify(cited[k]) === JSON.stringify(asBook[k]);
+        const emptied = new Set(cited['x-alexandria']?.emptied || []), given = ['type', 'author', ...STRING_FIELDS, ...NAME_FIELDS, ...DATE_FIELDS].filter((k) => normalized[k] != null && !emptied.has(k) && (cited[k] == null || cited[k].length === 0 || (((k === 'type' && normalized.type !== 'document') || k === 'author') && untouched(k))));
+        const saved = normalizeSource({ ...Object.fromEntries(given.map((k) => [k, normalized[k]])), ...(hasExplicitId && rawKey !== cited.id ? { 'citation-key': rawKey } : {}), 'x-alexandria': { ...cited['x-alexandria'], importedFrom: input?.['x-alexandria']?.importedFrom } }, { existingId: cited.id, existing: cited });
+        await atomicWriteJson(sourceFilePath(archiveDir, saved.id), saved);
+        const newGen = bumpArchiveGeneration(archiveDir);
+        idx.update(saved, newGen);
+        await syncCacheAfterWrite(archiveDir, { saved, newGen, preDirStat });
+        return { source: saved, replacedId: null };
+      }
+      if (!cited && !(normalized.type === 'chapter' && normField(normalized.title) !== normField((await readJsonIfExists(safeResolve(archiveDir, 'books', book, 'meta.json'), null).catch(() => null))?.title))) normalized['x-alexandria'].workId = book;
+    }
 
     // A book of your Library, cited before this list came: the list's entry is that source, which takes its key and what
     // else it says. One that brings files stays by itself, so that none of them is left behind.
@@ -1719,8 +1771,9 @@ function isSyntheticEditionLabel(edition) {
 
 /**
  * Create (or return existing) CSL-JSON source linked to a book in the Library (<archive>/books/<workId>/meta.json).
+ * Without `create` it is only tied to the source that it is already, and `source` is null when there is none.
  */
-export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
+export async function sourceFromWork(archiveDir, workId, { save = true, create = true } = {}) {
   assertSafeId(workId, 'workId');
   const metaPath = safeResolve(archiveDir, 'books', workId, 'meta.json');
   const meta = await readJsonIfExists(metaPath, null);
@@ -1790,10 +1843,15 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     // The same book may stand here already, from a list you brought in: then it is that one, and there is no second.
     const input = buildInput();
     const asSource = normalizeSource(input, { existingIds: new Set() });
-    const same = (await listSources(archiveDir)).filter((s) => isSameWork(s, asSource));
+    const all = await listSources(archiveDir), free = all.filter((s) => !s['x-alexandria']?.workId);
+    let same = [];
+    for (const s of free) if (await cameWithFile(archiveDir, s, { ...meta, id: workId })) same.push(s);
+    if (same.length !== 1) same = all.filter((s) => isSameWork(s, asSource));
+    if (!same.length) same = all.filter((s) => saysNoYearOf(s, asSource));
     if (same.length === 1 && !same[0]['x-alexandria']?.workId) {
       return { source: await updateSourceUnlocked(archiveDir, same[0].id, { workId }), created: false };
     }
+    if (!create) return { source: null, created: false };
     const created = await createSourceUnlocked(archiveDir, input, { renameOnDuplicate: true });
     return { source: created, created: true };
   });
