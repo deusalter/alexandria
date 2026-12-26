@@ -11,7 +11,11 @@ export const routes = [
     method: 'POST', path: '/api/manuscripts/:id/suggestions/ask', paramLabels: labels,
     async handler(req, res, { archiveDir, params, readJsonBody }) {
       const body = (await readJsonBody(req)) || {}, run = goOn(archiveDir, res, { name: body.run, draft: params.id }); let open = false;
-      const begin = () => { open = true; run.open(res); }, tell = (event, data) => run.tell(event, event === 'started' ? { agent: body.agent, ...data } : data);
+      const begin = () => { open = true; run.open(res); }, tell = (event, data) => {
+        // Whoever comes back is told how far it has read, and how much it has said.
+        if (event === 'suggestion') run.turn.added++; else if (event === 'read') run.turn.done = data.done;
+        return run.tell(event, event === 'started' ? { agent: body.agent, added: 0, done: 0, ...data } : data);
+      };
       try { const got = await askForSuggestions(archiveDir, params.id, body, { signal: run.signal, open: begin, tell }); if (run.signal.aborted) tell('error', { message: 'Stopped.', code: 'stopped', added: got.added }); else tell('done', got); }
       catch (e) { if (!open) throw e; tell('error', { message: e.message, code: e.errorCode || 'cli_error', added: e.added || 0 }); }
       finally { run.end(); }

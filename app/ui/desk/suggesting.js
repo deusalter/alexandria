@@ -144,12 +144,12 @@ export function makeSuggesting(room) {
   function hear(who, named) {
     const ctrl = new AbortController(), name = room.agentName(who), it = run = { name: named, text: name + ' is reading.', added: 0, pieces: 1, stop() { ctrl.abort(); stopRun(named).catch((e) => room.say(e.message)); over(it.added ? `Stopped. ${many(it.added, 'suggestion')}.` : 'Stopped.'); } };
     const over = (text, bad) => { if (run !== it) return; run = null; if (dead) return; if (bad) trouble = text; strip.draw(); room.say(text, it.added ? { word: 'Next', fn: () => next(1) } : null); }, reading = () => { if (run === it && !dead) { strip.draw(); room.say(it.text, { word: 'Stop', fn: () => it.stop() }, true); } };
-    it.over = over; it.begin = (payload, from) => { if (payload) reading(); room.hear(from, payload, {
+    const far = (n) => `${name} has read ${n} of ${it.pieces}.`; it.over = over; it.begin = (payload, from) => { if (payload) reading(); room.hear(from, payload, {
       ctrl, otherwise: 'message', onFail(m, said) { if (payload || said?.code) return over(m, said?.code !== 'stopped'); run = null; if (!dead) start(); /* over before it was heard: what came of it is in the archive */ }, unfinished: () => over('The answer was broken off.', true),
       onEvent(kind, data) {
         if (dead) return true;
-        if (kind === 'started') { it.pieces = data.pieces; if (!payload) reading(); } else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
-        else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = `${name} has read ${data.done} of ${it.pieces}.`; reading(); }
+        if (kind === 'started') { it.pieces = data.pieces; if (!payload) { it.added = data.added || 0; if (data.done) it.text = far(data.done); reading(); } } else if (kind === 'suggestion') { it.added++; room.view().dispatch({ effects: put.of({ items: [data.suggestion], gone: data.gone || [] }) }); }
+        else if (kind === 'read' && it.pieces > 1 && data.done < it.pieces) { it.text = far(data.done); reading(); }
         else if (kind === 'done') { it.added = Math.max(it.added, data.added || 0); if (!payload) start(); over(it.added ? `${name} made ${many(it.added, 'suggestion')}.` : data.dropped ? `${name} answered, but not about words that stand here.` : `${name} would change nothing.`); return true; }
         return false;
       },
