@@ -1,12 +1,13 @@
 /* The edge of days: a page's earlier versions as the fore-edge of a book. One line for each, as long as the page was
    then, the newest at the top: dark at its end by what that day added, with a faint end after it where words went. It never scrolls: when there are more than fit, the far ones lie close together, and
    open where the pointer or the chosen one is. Up and Down go a version at a time, Page Up and Page Down a month. */
+import { enc } from './address.js';
 import { h } from './dom.js';
 
 const MONTHS = 'January February March April May June July August September October November December'.split(' ');
 const ROW = 22, BIG = 46, GAP = 10, NAME = 22, REST = 90, RAMP = [22, 22, 22, 18, 13, 8, 5]; // in units of the page; RAMP by how far a line is from the open one
 /** The address of a page's earlier days, by where its file is. version: the one to open at. */
-export const daysHref = (path, version = null) => '#days/' + path.split('/').map(encodeURIComponent).join('/') + (version ? `?v=${encodeURIComponent(version)}&on=${encodeURIComponent(version)}` : ''); // on: the page that had this name on that day
+export const daysHref = (path, version = null) => '#days/' + enc(path) + (version ? `?v=${encodeURIComponent(version)}&on=${encodeURIComponent(version)}` : ''); // on: the page that had this name on that day
 let edges = 0;
 const two = n => String(n).padStart(2, '0');
 

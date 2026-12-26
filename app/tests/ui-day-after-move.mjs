@@ -106,7 +106,7 @@ try {
     await page.reload(); // the draft came by the route, not through this page
     await page.waitForSelector('.writing-page .ed-says');
     await page.locator('.writing-page .ed-says').click(); // open
-    await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .ed-props')].some((l) => l.textContent === 'type: chapter'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.writing-page .ed-props')].some((l) => !l.matches('.ed-hidden') && l.textContent === 'type: chapter'));
     const set = await page.evaluate(() => {
       const size = (sel) => parseFloat(getComputedStyle(document.querySelector(sel)).fontSize);
       return { props: [...document.querySelectorAll('.writing-page .ed-props')].map((l) => l.textContent), small: size('.writing-page .ed-props') < size('.writing-page .ed-p') };

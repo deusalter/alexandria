@@ -1,5 +1,6 @@
 // Who and what a manuscript names, each a line through the whole of it: from where it enters to where it is last seen, thick
 // where it is much on the page. Found in the text; what you say of it stands. Choosing one opens it and shows the place.
+import { enc } from '../js/address.js';
 import { afterYou, onFiles } from '../js/bus.js';
 import { shape } from '../js/dom.js';
 import { h } from '../reader/set.js';
@@ -21,7 +22,7 @@ export function makePeople(o) {
 
   // ---- who of them has a note of yours ----
   // The name is the way to it, and its picture stands under the name. Asked again whenever the names have been counted.
-  let notes = {}, meeting = 0; const noteOf = (l) => (l.kind === 'people' && Object.hasOwn(notes, l.name) ? notes[l.name] : null), toNote = (n) => '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/');
+  let notes = {}, meeting = 0; const noteOf = (l) => (l.kind === 'people' && Object.hasOwn(notes, l.name) ? notes[l.name] : null), toNote = (n) => '#human-memory/n/' + enc(n.path);
   async function meet() {
     const mine = ++meeting, got = await o.api('GET', url + '/notes').then((r) => r.notes, () => null); if (mine !== meeting || !got || JSON.stringify(got) === JSON.stringify(notes)) return; notes = got; if (!open || !data || !rows.length) return;
     const was = more.contains(document.activeElement) ? document.activeElement : null, typed = more.querySelector('.pl-add'), alike = () => (was.matches('.pl-add') ? more.querySelector('.pl-add') : [...more.querySelectorAll('button, a')].find((b) => b.className === was.className && b.textContent === was.textContent) || list);

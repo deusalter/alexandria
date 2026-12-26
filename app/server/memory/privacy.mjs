@@ -1,3 +1,4 @@
+import { looseRef, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -39,7 +40,7 @@ function httpError(statusCode, message) {
 
 function normalizeRef(raw) {
   if (typeof raw !== 'string') return '';
-  let s = raw.trim();
+  let s = wholeRef(raw);
   if (s.startsWith('note:') || s.startsWith('note-folder:')) {
     const colon = s.indexOf(':');
     const prefix = s.slice(0, colon + 1);
@@ -925,11 +926,12 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   if (items.length === 0) return null;
 
   const byExcluded = new Map();
-  const byExcludedNoteLower = new Map();
+  const byExcludedNoteLower = new Map(), loose = new Map();
   for (const x of items) {
     byExcluded.set(x.ref, x);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
       byExcludedNoteLower.set(x.ref.toLowerCase(), x);
+      loose.set(looseRef(x.ref), x);
     }
   }
 
@@ -957,7 +959,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
+      return byExcludedNoteLower.get(candidate.toLowerCase()) || (!findAllowed(candidate) && loose.get(looseRef(candidate))) || null;
     }
     return null;
   };
@@ -1039,11 +1041,14 @@ function isAfter(when, since) {
  * now, a reference means that; but one that was kept from before (`{ kept: true, at }`) means the private one.
  */
 function matchFormer(ref, archiveMap, { kept = false, at = null } = {}) {
-  const [, kind, rel] = /^(note|note-folder):([^#]+)/i.exec(ref || '') || [];
+  const [, kind, rel] = /^(note|note-folder):(.+)/is.exec(ref || '') || [];
   if (!rel || !archiveMap?.former?.size) return null;
-  const parts = rel.toLowerCase().split('/');
-  const ways = [`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : [])];
-  for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
+  const ways = [];
+  for (const its of new Set([rel, withoutPlace(rel), rel.split('#')[0]])) { // a `#` is part of a name, or begins a place in the note
+    const parts = its.toLowerCase().split('/');
+    ways.push(`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : []));
+    for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
+  }
   const means = (its) => its && (!its.here || (kept && !isAfter(at, its.at)));
   return ways.some((way) => means(archiveMap.former.get(way))) ? { ref, kind: kind === 'note' ? 'linked-note' : 'note-folder', label: '', former: true } : null;
 }
