@@ -121,6 +121,8 @@ export function mount(main, route, shell) {
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
+  // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
+  if (route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
     get page() { return it.page; },

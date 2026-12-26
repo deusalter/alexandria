@@ -34,8 +34,11 @@ kit.registerTheme({
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('100px "IM Fell Double Pica"', '0123456789')]).then(([m]) => m.day)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     furniture: vine,
   },
+  decorate(main, { surface, light }) { if (surface === 'human-memory') import('./margin.js').then((m) => m.margin(main, light === 'night'), () => {}); },
 });

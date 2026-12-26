@@ -491,51 +491,73 @@ export async function closeAsBefore(archiveDir, fromRel, toRel, isFolder, was) {
 }
 
 /**
- * Update explicit privacy rules when a note or folder is renamed/moved so
- * exclusions stay attached to the moved content. A permission goes along with
- * another name, and ends when it is moved into a folder that is private.
+ * The rules when `fromRel` is called `toRel`, the same ones when none is about it. A permission goes along with another
+ * name, and ends when it is moved into a folder that is private. `left`: the files that stay in the folder of a note.
  */
-export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
-  return withRules(archiveDir, async () => {
-    const doc = await readPrivacyDoc(archiveDir);
-    const stays = sameName(fromRel) !== sameName(toRel) && (await onDisk(safeResolve(archiveDir, 'memory', 'notes'), fromRel)).length > 0;
-    const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays), fromRel, toRel));
-    let changed = moved.items !== doc.items || moved.allow !== doc.allow;
-    const items = [...moved.items];
-    const allow = [...moved.allow];
+function rulesAfter(doc, fromRel, toRel, isFolder, left, stays) {
+  const moved = withoutHidden(closedWhereItIs(movedRules(withoutHidden(doc), fromRel, toRel, isFolder, stays), fromRel, toRel));
+  const items = [...moved.items], own = sameName(`note:${fromRel}`);
 
-    // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing.
-    const { allowed, matchedRule } = isFolder ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
-    if (!allowed && matchedRule.startsWith('note:') && sameName(matchedRule) !== sameName(`note:${fromRel}`)) {
-      items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
-      changed = true;
-    }
+  // A copy that is private because of its note takes a rule of its own along: elsewhere its name says nothing. In other letters it says the same.
+  const { allowed, matchedRule } = isFolder || sameName(fromRel) === sameName(toRel) ? { allowed: true } : evaluateAgentAccess(doc, fromRel);
+  if (!allowed && matchedRule.startsWith('note:') && sameName(matchedRule) !== own) {
+    items.push({ ref: `note:${toRel}`, kind: 'linked-note', label: toRel, added: todayIso() });
+  }
+  // The rule goes with the note; copies a sync program made of it that stay behind stay private.
+  if (!isFolder && doc.items.some((x) => sameName(x.ref) === own)) items.push(...copiesLeft({ items, allow: moved.allow }, fromRel, left));
 
-    if (!changed) return;
-
-    // The rule goes with the note; copies a sync program made of it stay behind, and stay private.
-    const from = sameName(`note:${fromRel}`);
-    if (!isFolder && doc.items.some((x) => sameName(x.ref) === from)) {
-      const root = safeResolve(archiveDir, 'memory', 'notes');
-      for (const folder of await onDisk(root, path.posix.dirname(fromRel))) {
-        const names = await fs.readdir(path.join(root, folder)).catch(() => []);
-        items.push(...copiesLeft({ items, allow }, fromRel, names.map((name) => (folder ? `${folder}/${name}` : name))));
-      }
-    }
-
-    items.sort((a, b) => a.ref.localeCompare(b.ref));
-    allow.sort((a, b) => a.ref.localeCompare(b.ref));
-    const next = {
-      ...doc,
-      version: 1,
-      updated: new Date().toISOString(),
-      items,
-      ...(allow.length ? { allow } : {}),
-    };
-    if (!allow.length) delete next.allow;
-
-    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
-    await atomicWriteJson(filePath, next);
-    rulesChanged.emit('change', archiveDir);
-  });
+  const same = moved.items === doc.items && moved.allow === doc.allow && items.length === doc.items.length;
+  return same ? doc : { ...doc, items, allow: moved.allow };
 }
+
+/** The rules of `doc` after all of `moves`. `areDone`: what still has an old name then is another one, spelled another way. */
+async function rulesAfterAll(archiveDir, doc, moves, areDone = false) {
+  const root = safeResolve(archiveDir, 'memory', 'notes'), going = new Set(moves.flatMap(([from, to]) => [from, to])), left = [], stays = new Set();
+  for (const folder of moves[0][2] ? [] : await onDisk(root, path.posix.dirname(moves[0][0]))) {
+    left.push(...(await fs.readdir(path.join(root, folder)).catch(() => [])).map((name) => (folder ? `${folder}/${name}` : name)).filter((rel) => !going.has(rel)));
+  }
+  for (const [from, to] of areDone ? moves : []) if (sameName(from) !== sameName(to) && (await onDisk(root, from)).length) stays.add(from);
+  return moves.reduce((rules, [from, to, isFolder]) => rulesAfter(rules, from, to, isFolder, left, stays.has(from)), doc);
+}
+
+async function writeMoved(archiveDir, { items, allow, ...rest }) {
+  const byRef = (a, b) => a.ref.localeCompare(b.ref);
+  const next = { ...rest, version: 1, updated: new Date().toISOString(), items: [...items].sort(byRef), ...(allow.length ? { allow: [...allow].sort(byRef) } : {}) };
+  await atomicWriteJson(safeResolve(archiveDir, ...EXCLUSIONS_REL), next);
+  rulesChanged.emit('change', archiveDir);
+}
+
+/**
+ * Before notes or a folder get other names: what is private stands at both names, so that nothing depends on how far the
+ * move comes. `moves` are `[from, to, isFolder]`, of a note and its versions, or of one folder. `writeDown` is given what
+ * this adds and takes away before it is done, for `rulesBack`. This one and the next two are called in one `withRules`
+ * with the move itself: who learns the rules in between would take a rule whose note is not there yet for one that is lost.
+ */
+export async function rulesAtBothNames(archiveDir, moves, writeDown) {
+  const doc = await readPrivacyDoc(archiveDir);
+  // What was allowed to another one that had the new name is not allowed to this one.
+  const others = moves.map(([from, to, isFolder]) => [isWithin(to, isFolder, sameName), isWithin(from, isFolder, openedName)]);
+  const ends = doc.allow.filter((x) => others.some(([its, was]) => its(x.ref) && !was(x.ref)));
+  const before = ends.length ? { ...doc, allow: doc.allow.filter((x) => !ends.includes(x)) } : doc;
+  const said = new Set(doc.items.map((x) => sameName(x.ref)));
+  const more = (await rulesAfterAll(archiveDir, before, moves)).items.filter((x) => !said.has(sameName(x.ref)));
+  if (!more.length && !ends.length) return;
+  await writeDown({ items: more.map((x) => x.ref), allow: ends });
+  await writeMoved(archiveDir, { ...before, items: [...doc.items, ...more] });
+}
+
+/** Nothing has its new name: what `rulesAtBothNames` added is taken away again, and what it took away is back. */
+export async function rulesBack(archiveDir, { items, allow }) {
+  const doc = await readPrivacyDoc(archiveDir), said = new Set(doc.allow.map((x) => x.ref));
+  const next = { ...doc, items: doc.items.filter((x) => !items.includes(x.ref)), allow: [...doc.allow, ...allow.filter((x) => !said.has(x.ref))] };
+  if (next.items.length !== doc.items.length || next.allow.length !== doc.allow.length) await writeMoved(archiveDir, next);
+}
+
+/** All of `moves` have their new names, and the rules stand at those only. Done twice, it changes nothing more. */
+export async function rulesAlong(archiveDir, moves) {
+  const doc = await readPrivacyDoc(archiveDir), after = await rulesAfterAll(archiveDir, doc, moves, true);
+  if (after !== doc) await writeMoved(archiveDir, after);
+}
+
+/** Update explicit privacy rules when a note or folder is renamed/moved so exclusions stay attached to the moved content. */
+export const updatePrivacyForMove = (archiveDir, fromRel, toRel, isFolder) => withRules(archiveDir, () => rulesAlong(archiveDir, [[fromRel, toRel, isFolder]]));

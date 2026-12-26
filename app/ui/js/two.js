@@ -1,5 +1,6 @@
 /* One page with two versions, from two computers: where they agree and where they part, and one page out of both.
    Nothing here touches the screen, so it can be tested by itself. */
+import { cutting } from './cut.js';
 
 /** The lines both have, and the places they part: [{ same: 'text' } | { mine: 'text' | null, theirs: 'text' | null }], in order.
     diff is the server's, line by line. null is "nothing here", which is not the same as an empty line. */
@@ -21,17 +22,54 @@ export function forks(diff) {
   return out.map(x => (x.same ? { same: joined(x.same) } : { mine: joined(x.mine), theirs: joined(x.theirs) }));
 }
 
+const POINT = /^\s*([-*+>|]|\d+[.)])/;
+function count(texts, cut) {
+  const n = new Map();
+  for (const t of texts) if (t) for (const line of t.split('\n')) for (const { key: s } of cut(line).all) n.set(s, (n.get(s) || 0) + 1);
+  return n;
+}
+
+/** Sentences that follow one another are one piece: [[from, to], …]. */
+const runs = its => its.reduce((all, s) => { const last = all.at(-1); if (last?.[1] === s.from) last[1] = s.to; else all.push([s.from, s.to]); return all; }, []);
+
 /** One page: what both have, and at each fork what you took. picks[i] is { mine, theirs }, for the i-th fork.
-    Where you took nothing yet both are kept, so that nothing is lost without your saying so. */
+    Where you took nothing yet both are kept, so that nothing is lost without your saying so. Nor is a sentence that both
+    have, in two places: neither of them took it out, so it stays where you left it when it would be nowhere else. */
 export function together(parts, picks = []) {
   let i = 0;
-  return parts.flatMap(x => {
-    if ('same' in x) return [x.same];
-    const p = picks[i++], open = !p || (!p.mine && !p.theirs);
-    const took = [open || p.mine ? x.mine : null, open || p.theirs ? x.theirs : null].filter(t => t !== null);
+  const all = parts.map(x => {
+    if ('same' in x) return { took: [x.same], left: [] };
+    const p = picks[i++], open = !p || (!p.mine && !p.theirs), sides = [[x.mine, open || p.mine], [x.theirs, open || p.theirs]].filter(([t]) => t !== null);
+    return { took: sides.filter(s => s[1]).map(s => s[0]), left: sides.filter(s => !s[1]).map(s => s[0]) };
+  });
+  const lost = new Map(); // a sentence of both → how often it is missing
+  const cut = all.some(x => x.left.length) ? cutting(parts.flatMap(x => ('same' in x ? [x.same] : [x.mine, x.theirs]))) : null;
+  if (cut) {
+    const there = count(all.flatMap(x => x.took), cut), theirs = count(parts.map(x => x.same ?? x.theirs), cut);
+    for (const [s, n] of count(parts.map(x => x.same ?? x.mine), cut)) { const missing = Math.min(n, theirs.get(s) || 0) - (there.get(s) || 0); if (missing > 0) lost.set(s, missing); }
+  }
+  /** What of a passage you left has to stay. */
+  const kept = text => {
+    const out = [];
+    for (const line of text.split('\n')) {
+      const { all: its, words } = cut(line), stay = its.filter(({ key }) => lost.get(key) > 0 && lost.set(key, lost.get(key) - 1));
+      if (stay.length) out.push(stay.length === its.length ? line : runs(stay).map(([from, to]) => words(from, to)).join(' ')); else if (!line.trim() && out.length && out.at(-1).trim()) out.push('');
+    }
+    return out.join('\n').trimEnd();
+  };
+  const out = []; let again = false; // the last one was kept
+  const put = (text, isKept = false) => {
+    const last = out.length ? out.at(-1).split('\n').at(-1) : '';
+    if ((isKept || again) && last.trim() && text.split('\n')[0].trim() && !(POINT.test(last) && POINT.test(text))) out.push('');
+    out.push(text); again = isKept;
+  };
+  for (const { took, left } of all) {
     // Two paragraphs stay two; the points of a list, and lines of a table, stay under each other.
-    return took.length === 2 && took.every(t => t.trim() && !/^\s*([-*+>|]|\d+[.)])/.test(t)) ? [took[0], '', took[1]] : took;
-  }).join('\n');
+    if (took.length === 2 && took.every(t => t.trim() && !POINT.test(t))) took.splice(1, 0, '');
+    for (const t of took) put(t);
+    for (const t of lost.size ? left : []) { const stays = kept(t); if (stays) put(stays, true); }
+  }
+  return out.join('\n');
 }
 
 /** Spaces at either end of what is marked are not marked, unless they are all that differs. */

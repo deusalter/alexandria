@@ -9,7 +9,7 @@ At most three things beside the month, and only those there are. Nothing is said
 | Thing | Where it comes from | Opens |
 | --- | --- | --- |
 | **The sentence you stopped writing at** | Your draft, or a note or a day of yours if you wrote there last, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret. A few words that begin a paragraph have the end of the one above before them, softly. A chapter that has only its name stands by its name. The words of a note are never sent to an agent for this | The Studio, the note or the day, there |
-| **The page you stopped reading at** | Your book, from the word you had reached to the end of a sentence; what is before it in that sentence, or the sentence before, is soft, because you have read it. A sentence too long for the page ends with a line of verse or at a semicolon; if it has neither, the next one stands there. A book of scanned pages: its name and the page | The Reader, there |
+| **The page you stopped reading at** | Your book, or, when you have read that to its end, the other one you are in or have not begun: from the word you had reached to the end of a sentence; what is before it in that sentence, or the sentence before, is soft, because you have read it. A sentence too long for the page ends with a line of verse or at a semicolon; if it has neither, the next one stands there. A book of scanned pages: its name and the page | The Reader, there |
 | **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
 | **What you marked** | A passage you marked some time ago, as it stands in its book: the words round it soft, your mark on it as the theme draws your marks, and your note under it, in your hand | The Reader, there |
 | **Something you wrote some time ago** | One of your notes or days, on a day on which no mark comes back and no more than two other things stand: its first passage of some length, in your hand, without a caret; its name, and the day where you wrote one. Never a task, a heading, or what you quoted in it | The note or the day |
@@ -62,9 +62,9 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 - Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, what you marked leads, and there are as many marks as there is room for. When none comes back, another book of yours stands open at its first page, or an older note of yours stands there, in turns, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
 - A place you stopped at stands on three mornings as you left it. Then it rests, so that a draft you have put aside does not look at you every day. It is back once you have been there; `Enter` goes there as before.
 - A question is not asked twice, and a discovery that has led does not lead again.
-- No passage stands on the page twice. A discovery about the paragraph you stopped in waits until you have read on. What leads stays, then the book you are in, then a mark; what was found gives way. On a page an agent made, what it chose stays.
+- No passage stands on the page twice. A discovery about the paragraph you stopped in, or about the sentence you stopped writing at, waits until you have gone on. What you wrote last stays, then what leads, then the book you are in, then a mark; what was found gives way, and counts as not shown. On a page an agent made, what it chose stays. A sentence among the soft words round a passage is left out where it stands elsewhere on the page. The same passage: six words in a row, or all of a shorter one; a phrase of three words is none.
 - With more than three things to show, what was found, a mark and an old question of yours take turns. What is left out counts as not shown.
-- During one day the page stays as it was made. Only the two places where you stopped move with you.
+- During one day the page stays as it was made. Only the two places where you stopped move with you, and in the evening what you wrote leads.
 
 An agent chooses the same things that the app chooses by rule: what leads, the sides, the order, which discovery, and it writes the question and says which words it is about. It cannot add a kind of thing, change a word of yours or of a book, or put in anything that does not open. Its page is a change made by its hand like any other: signed in the bar, in the list under `H`, and one *Step back* gives the page the app made.
 
@@ -106,15 +106,29 @@ Which mark, and when, is chosen by `server/scholar/returns.mjs`: one that speaks
 Which one is chosen by `server/older-note.mjs`, which passage of it by `passageIn` in `js/morning.js`.
 
 - First one written on this day of another year; else any, in another order each day. Not one you were just in or wrote this week. Where your notes have just come in, all their files are new, and the week does not count.
-- Not what others wrote (a clipping, a page with an author or a source), not a template, a board or a drawing. A page of nothing but tasks, links or a table has no passage, and does not take the place of one that has.
+- Not what others wrote (a clipping, a page with an author or a source, what a reading app wrote out of a book), not a template, a board or a drawing. A page of nothing but tasks, links, fields, short lines or a table has no passage, and does not take the place of one that has.
 - The note you go on writing in stands there once, as what you wrote last. When the note of the day is gone, another comes.
 - What you keep from agents comes only when nothing else does. No agent is given the words, whichever it is; of the page it is told that a passage stands there.
 - It holds for the day, also when you give the note another name. When you change the note, the page has it as it is then.
 - A page an agent makes leaves it out, as it leaves out another book.
 
+## In the evening
+
+At eleven at night, after a day of writing, a page that says where you stopped yesterday is no longer right. It is still the page of the day, and nothing else has to be drawn for it. **What you wrote that day leads**, not only the sentence you stopped at. (`js/evening.js`)
+
+- It is set to be read, in two columns when there is much of it: as much as there is room for, from a whole sentence on, up to where you stopped, where the caret stands. The sentence you went on from in the morning is soft, because it was there before. More room between two paragraphs says that something older stands between them.
+- It is only the text you were in last: the chapter, the note or the day. Never several, and nothing out of another.
+- What was written that day is what was not in the text the day began with: every sitting in a draft begins with a version, and the history has a copy of your pages from each day. The two are laid side by side, sentence by sentence, in their order: "No." is new where the scene has one more of it, though the book is full of them. A sentence put right, by hand or by *Replace*, is still the old one; a long one that was moved, also from another chapter, too. Quotations, tasks and headings are left out.
+- A note that was empty when you began to write in it that day is all of that day. Of another the app keeps, when you first write in it that day, a number for each sentence that stood there (`js/said.js`): the copy of the day may be made after you have begun, and the one before it lacks what you wrote later that day. Where there are no such numbers the copy of the day counts, or else the last one before it.
+- When it cannot be told, the page stands as it did in the morning; also when a page or more was pasted in at once that day, or something came from an agent, and with less than forty words. Less than a page that you paste counts as yours, as it does everywhere in the app.
+- The evening begins when your days at that draft usually end, by the last fourteen of them, never before five or after two; at eight, as long as there are fewer than five, and for notes and days. It is over at four, with the day.
+- The rest of the page stays, but for an older note. If you have asked an agent for another page since, that one stands.
+- It opens by itself once an evening, when you start the app, and one `Enter` is in that text, also when you were somewhere else last. A window that stands open is never taken from you. *Where you stopped* in Settings holds for it too.
+- The sentence you stopped at has its morning all the same: the page of the next day does not count the evening.
+
 ## Coming and going
 
-- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
+- It opens the first time you start the app on a day. A day begins at four in the morning. Later starts go where you left off, but for one in the evening. A window that was left open over night does the same when you come back to it, unless you are in the middle of something: a field with the keyboard in it, a question, a menu. Then you stay there, and `0` brings the page.
 - `Enter` goes on where you stopped. The arrows go from one thing to the next.
 - `0`, and the name Alexandria in the bar, come back to it.
 - Settings, *Look*, *Opens at*: *The morning page* or *Where you stopped*.

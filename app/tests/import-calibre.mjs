@@ -6,6 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { sealFor } from '../server/import/own-queue.mjs';
 import { startServer } from '../server/index.mjs';
 import { dryRunCalibreLibrary, runCalibreImport, findCalibreLibraryPath } from '../server/import/calibre.mjs';
 import { getImportQueue } from '../server/import/queue.mjs';
@@ -465,6 +466,7 @@ async function main() {
         mode: 'normal',
         replaceWorkId: null,
       });
+      qRaw.items.at(-1).seal = (await sealFor(archiveDir))(qRaw.items.at(-1)); // as the queue writes it down for itself
       await fs.writeFile(queueFile, JSON.stringify(qRaw, null, 2), 'utf8');
 
       srv = await startServer({ port: 0, archiveDir });
