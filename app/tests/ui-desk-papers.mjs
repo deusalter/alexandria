@@ -49,6 +49,17 @@ try {
       await page.goto('about:blank');
     }
   });
+  await runner.check('a paper that prints no numbers has the pages of its journal when it has as many, and else its own', async () => {
+    const sheet = (n) => lines(['The buoys were counted once more', ...Array.from({ length: 12 }, (_, i) => `on day ${n}, and the sum was the same as before, line ${i}`)]);
+    const buoys = (title) => typed([sheet('one'), sheet('two'), sheet('three')], { title }), z = new AdmZip(), said = { 'Three Buoys': '304-6', 'Three Buoys More': '10--19' };
+    z.addFile('l/l.bib', Buffer.from(Object.entries(said).map(([t, p], i) => entry('buoy' + i, t, 'Orne, Jo', `${i}/b.pdf`).replace('41--58', p)).join(''))); Object.keys(said).forEach((t, i) => z.addFile(`l/files/${i}/b.pdf`, buoys(t)));
+    await call('POST', '/api/scholar/import?onDuplicate=complete', z.toBuffer(), { 'Content-Type': 'application/zip' });
+    for (const [key, page] of [['buoy0', '305'], ['buoy1', '2']]) {
+      const { workId } = await call('POST', `/api/scholar/sources/${key}/read`, {}), dir = path.join(srv.archiveDir, 'books', workId, 'text'), blocks = fs.readdirSync(dir).flatMap((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).blocks);
+      const block = blocks.find((b) => b.text.includes('on day two')), at = block.text.indexOf('on day two');
+      equal((block.pageBreaks || []).filter((x) => x.offset <= at).at(-1)?.pageLabel ?? block.pageLabel, page); // what a quotation from there is cited by
+    }
+  });
   await runner.check('and from a citation in what you write', async () => {
     const [salty] = await titled('Salt'); await call('DELETE', `/api/works/${salty['x-alexandria'].workId}`); await call('PATCH', `/api/scholar/sources/${salty.id}`, { workId: null });
     const { manuscript } = await call('POST', '/api/manuscripts', { title: 'Brine', kind: 'essay' }); await call('PUT', `/api/manuscripts/${manuscript.id}/chapters/1`, { title: 'Brine', text: `It was weighed twice [@${salty.id}, 41].` });

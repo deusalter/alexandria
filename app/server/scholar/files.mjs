@@ -33,13 +33,21 @@ async function bring(archiveDir, id) {
     try { buffer = await fs.readFile(safeResolve(archiveDir, 'scholar', 'files', source.id, file.filename)); } catch { last ||= httpError(404, 'The file is not in the archive any more.'); continue; }
     let work = (await findDuplicateWork(archiveDir, { sourceHash: crypto.createHash('sha256').update(buffer).digest('hex') }))?.match, created = false;
     if (!work) {
-      try { ({ work } = await importBuffer(archiveDir, buffer, file.filename)); } catch (err) { last = err; continue; }
+      try { ({ work } = await importBuffer(archiveDir, buffer, file.filename, { within: pagesOf(source) })); } catch (err) { last = err; continue; }
       created = true;
       ({ work } = await updateWorkMeta(archiveDir, work.id, namesFrom(source)));
     }
     return { source: await updateSource(archiveDir, source.id, { workId: work.id }), work, created };
   }
   throw last;
+}
+
+/** Where the paper stands in its journal: `{ from, to }`, or null when that is not said in two plain numbers. */
+function pagesOf(source) {
+  const [, from, to] = /^\s*(\d+)\s*[-–—]+\s*(\d+)\s*$/.exec(source.page || '') || [];
+  if (!from) return null;
+  const last = to.length < from.length ? from.slice(0, from.length - to.length) + to : to; // 304-45
+  return { from: Number(from), to: Number(last) };
 }
 
 /** What the source says of itself counts for more than what a PDF says. */

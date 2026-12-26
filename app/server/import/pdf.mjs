@@ -1506,7 +1506,7 @@ const EXPLICIT_RUNNING_HEAD_RE = /^(?:cite\s+as:|page\s+\d+|p\.\s*\d+|\d+\s+u\.\
 // Detect repeated running headers/footers and standalone page numbers across all pages.
 // Handles generous top margins (e.g. Supreme Court "Cite as:" at ~15-19% from top) while
 // refusing to delete repeated body prose on narrow-margin pages!
-function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
+function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels, within = null) { // within: { from, to }, the pages of its journal, where they are known
   // Compute typical body line spacing & font size across pages
   const allSteps = [];
   const allSizes = [];
@@ -1644,6 +1644,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
   }
 
   const edges = [];
+  let printed = false;
   const steps = new Map(); // how far a page's number is from its place in the file -> on how many pages
   const counted = (pg, n) => steps.set(pg.page - n, (steps.get(pg.page - n) || 0) + 1);
 
@@ -1679,6 +1680,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
     }
 
     pg.pageLabel = pdfLabel || detectedNum || '';
+    printed ||= Boolean(detectedNum || (pdfLabel && pdfLabel !== String(pg.page)));
     pg.lines = kept;
     if (!pg.pageLabel) edges.push({ pg, atEdge });
     else if (/^\d+$/.test(pg.pageLabel)) counted(pg, pg.pageLabel);
@@ -1688,8 +1690,12 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
   for (const { pg, atEdge } of edges) for (const n of new Set(atEdge)) counted(pg, n);
   for (const { pg, atEdge } of edges) {
     const best = atEdge.sort((a, b) => steps.get(pg.page - b) - steps.get(pg.page - a))[0];
-    pg.pageLabel = best && steps.get(pg.page - best) > 1 ? best : String(pg.page);
+    const found = best && steps.get(pg.page - best) > 1;
+    pg.pageLabel = found ? best : String(pg.page);
+    printed ||= Boolean(found);
   }
+  // No page says its number, and there are as many as the paper has in its journal: they are those.
+  if (!printed && within && within.to - within.from + 1 === pages.length) for (const pg of pages) pg.pageLabel = String(within.from + pg.page - 1);
 }
 
 const LEGAL_CITE_RE = /^\d+\s+U\.\s*S\.\s+\d|^\d+\s+F\.\s*(?:2d|3d|4th|Supp)/i;
@@ -3180,7 +3186,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
 
     // Determine running headers/footers and page labels.
     const scanParts = (await isScan(doc, pdfjsLib)) ? readScan(pages, pdfPageLabels) : null;
-    if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
+    if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels, options.within);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
     const emptyTextPages = pages.filter(
