@@ -20,6 +20,8 @@ book('letters', 'On Letters', [
   [plain, 'I cannot help feeling that writing is unfortunately like a painting; for its creations have the attitude of life, and yet if you ask them a question they preserve a solemn silence.', plain],
   [plain, 'This gift of yours will breed forgetfulness in those who learn their letters.', plain],
   [plain, 'Midway along the road of our life I came to myself in a forest dark.', plain],
+  [plain, 'It is a sin to let ambition near the lamp.', plain],
+  [plain, 'A sinister ambition, and an ambition without end.', 'The sin was his.'],
 ]);
 book('harbour', 'The Harbour', [
   [far('They would paint the hulls in silence.', 'He stays until the tide.', 'She went on writing.')],
@@ -39,6 +41,9 @@ try {
   });
   await check('an answer whose last word has an ending of its own is not put behind the rest', async () => {
     equal(await first('learn letters breed forget'), 't-letters-2:2');
+  });
+  await check('a last word of three letters is not answered first by longer ones that begin with it', async () => {
+    equal(await first('ambition is a sin'), 't-letters-4:2');
   });
   await check('three words of four are enough when the fourth, remembered otherwise, is the rarest', async () => {
     equal(await first('halfway through life in a dark forest'), 't-letters-3:2');
