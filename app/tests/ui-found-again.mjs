@@ -40,6 +40,11 @@ try {
     await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement === document.body); await said(p, 'The Toll');
   }),
 
+  () => check('D says whether it is day or night now', async () => {
+    const p = await t.page('#library', { ready: '.page.library', query: '?nohint&theme=mordant', init: listen }), light = () => p.evaluate(() => document.documentElement.dataset.light), was = await light();
+    await p.keyboard.press('d'); await said(p, was === 'day' ? 'Night' : 'Day'); await p.waitForFunction((l) => document.documentElement.dataset.light !== l, was);
+  }),
+
   () => check('in high contrast every field has a ring: a note, a title, and the panels of the Studio', async () => {
     const ringed = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); e.focus(); const s = getComputedStyle(e); return document.activeElement === e && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2; }, sel);
     let p = await t.page('#reader/t-keeper-4'); await p.emulateMedia({ forcedColors: 'active' }); await note(p, 'Mine too'); ok(await ringed(p, '.note .nt'), 'the note'); await p.keyboard.press('Escape'); await p.keyboard.press('f'); await p.waitForSelector('.page-panel:not([hidden]) .pp-find'); ok(await ringed(p, '.page-panel:not([hidden]) .pp-find'), 'Search in the book');
