@@ -1301,13 +1301,13 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
     }
 
     try {
-      if (action === 'add' && isAboutThePerson(act)) {
+      if ((action === 'add' || action === 'revise') && isAboutThePerson(act)) {
         refused.push({ action, reason: 'About the reader, not the work.' });
       } else if (action === 'add') {
         const entry = await addMemoryEntry(archiveDir, agent, act);
         applied.push({ action: 'add', entry });
       } else if (action === 'revise' && act.id) {
-        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act);
+        const entry = await reviseMemoryEntry(archiveDir, agent, act.id, act, { byAgent: true });
         applied.push({ action: 'revise', entry });
       } else if (withdraws && (act.id || act.claim)) {
         const meant = await entryToWithdraw(archiveDir, agent, act);

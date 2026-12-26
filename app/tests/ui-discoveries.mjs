@@ -345,19 +345,20 @@ try {
   });
 
   await runner.check('looking between two books hands you what was found', async () => {
+    await page.evaluate(() => (ALEXANDRIA.works = [...ALEXANDRIA.works, { ...ALEXANDRIA.works[1], id: 'w-third', title: 'A third book', short: 'Third' }])); // between two there is nothing to choose
     await page.goto(page.url().replace(/#.*/, '#discovery/look'));
     await page.waitForSelector('.pick');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
-    await page.locator('.pick').nth(1).getByRole('radio').nth(1).click();
+    const books = await page.locator('.pick').nth(1).locator('.sp').allInnerTexts(); // on the left what you wrote lies above them
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(0).click();
     await page.click('text=Look between them');
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
-    await page.locator('.pick').nth(1).getByRole('radio').nth(2).click();
+    await page.locator('.pick').nth(1).locator('.sp').nth(1).click();
     await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
-    const names = await page.locator('.pick').nth(1).getByRole('radio').allInnerTexts();
-    await page.keyboard.type(names[1].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[1], 'the letters did not go to the book');
+    await page.keyboard.type(books[0].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[0], 'the letters did not go to the book');
     await page.keyboard.press('ArrowDown');
-    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[2], 'the arrow did not go on from it');
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === books[1], 'the arrow did not go on from it');
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');
@@ -434,18 +435,22 @@ try {
   });
 
   await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
-    await page.click('text=Look now');
-    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
     await page.evaluate(() => {
       window.gone = ALEXANDRIA.works;
-      const third = { ...gone[1], id: 'w-third', title: 'A third book', short: 'Third' };
-      ALEXANDRIA.works = [gone[1], third];
+      const more = n => ({ ...gone[1], id: 'w-' + n, title: `A ${n} book`, short: n });
+      ALEXANDRIA.works = [...gone, more('third'), more('fourth')];
+    });
+    await page.click('text=Look now');
+    await page.locator('.pick').nth(0).locator('.sp').nth(0).click();
+    await page.evaluate(() => {
+      ALEXANDRIA.works = ALEXANDRIA.works.slice(1);
       location.hash = '#library';
     });
     await page.waitForSelector('.finds', { state: 'detached' });
     await page.evaluate(() => (location.hash = '#discovery/look'));
     await page.waitForSelector('.pick');
-    must((await page.locator('.pick').nth(0).locator('.on').textContent()) === 'Any book', 'the side is not open');
+    const open = await page.locator('.pick').nth(0).locator('.on').textContent();
+    must(['All you wrote', 'Any book'].includes(open), `the side is not open: ${open}`);
     await page.evaluate(() => (ALEXANDRIA.works = window.gone));
     items = [make(1), make(2, { status: 'kept' })];
     await at('discovery');
@@ -522,6 +527,52 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await find())[0] === '', 'coming back later, an old word stands in Find');
+  });
+
+  await runner.check('an agent’s straight quotation marks are set as in a book, and yours stand as you typed them', async () => {
+    const answers = [{ agent: 'claude', text: "It's twelve fathoms." }];
+    items = [make(1, { title: "The bay's \"other\" shore", thesis: "It's a coast.", wrongIf: "If it isn't.", status: 'contested', response: { text: "It isn't." }, answers })];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-answer');
+    const said = await page.evaluate(() => ['.th-title', '.th-say p', '.th-doubt', '.th-reply', '.th-answer p'].map(s => document.querySelector(s).textContent));
+    const set = ['The bay’s “other” shore', 'It’s a coast.', 'If it isn’t.', "It isn't.", 'It’s twelve fathoms.'];
+    must(said.every((x, i) => x.endsWith(set[i])), `quotation marks: ${JSON.stringify(said)}`);
+  });
+
+  await runner.check('the points a thread ends in can be seen on both sheets, in every theme, by day and by night', async () => {
+    const faint = await page.evaluate(async () => {
+      const { wear, themeOrder } = await import('/ui/js/themes.js'), found = [];
+      const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+      const light = colour => {
+        pen.fillStyle = colour;
+        pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map(v => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+      };
+      for (const theme of themeOrder)
+        for (const by of ['day', 'night']) {
+          wear(theme, by);
+          const sheet = light(getComputedStyle(document.querySelector('.leaf.l')).backgroundColor);
+          for (const agent of ['claude', 'codex', 'antigravity']) {
+            document.querySelector('.join').dataset.agent = agent;
+            const point = light(getComputedStyle(document.querySelector('.threads circle')).fill);
+            const apart = Math.max(point, sheet) / Math.min(point, sheet);
+            if (apart < 3) found.push(`${theme} ${by} ${agent} ${apart.toFixed(2)}`);
+          }
+        }
+      return found;
+    });
+    must(!faint.length, faint.join(', '));
+  });
+
+  await runner.check('two pages side by side begin on one line, however long the name of a chapter is', async () => {
+    const begin = () => page.evaluate(() => ['.leaf.l', '.leaf.r'].map(x => Math.round(document.querySelector(`${x} .lf-view`).getBoundingClientRect().top)));
+    const before = await begin();
+    await page.evaluate(() => {
+      document.querySelector('.leaf.r .lf-chapter').textContent = 'Of the many ways in which a name may be too long to stand on a single line beside a book';
+    });
+    const after = await begin();
+    must(before[0] === before[1] && after[0] === after[1] && after[1] > before[1] + 8, `they begin at ${before}, and with a long name at ${after}`);
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));

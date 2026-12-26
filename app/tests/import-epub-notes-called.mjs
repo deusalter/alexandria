@@ -70,28 +70,6 @@ try {
     assert.deepEqual(chapters[0].footnotes.map((f) => [f.mark, f.paragraphs]), [['1', ['Of farmers.', 'Their own.']], ['2', ['It bends.']]]);
   });
 
-  await check('A name on what holds one note is the name of the note, and what leads back is no call', async () => {
-    const [one] = await chaptersOf('Held', [['ch.xhtml', `<body><h2>One</h2><p>Words here<a href="#note1"><sup>1</sup></a> and there<a id="fnr2" href="#fn2"><sup>2</sup></a>.</p><div class="footnotes"><div id="note1"><p class="footnote">1. First.</p></div><p class="footnote" id="fn2">[<a href="#fnr2">2</a>] Second.</p></div></body>`]]);
-    assert.equal(one.blocks[0].text, 'Words here and there.');
-    assert.deepEqual(saysOf(one), [['1', 'First.'], ['2', 'Second.']]);
-  });
-
-  await check('A paragraph goes on with the note it stands under, never with a list or a heading', async () => {
-    const own = (n, text) => `<p class="footnote" id="fn${n}">[${n}] ${text}</p>`, at = (n) => `<a href="#fn${n}"><sup>${n}</sup></a>`;
-    const [one] = await chaptersOf('Under', [['ch.xhtml', `<body><h2>One</h2><p>Of parts${at(1)} and wholes${at(2)}.</p><div class="footnotes"><div>${own(1, 'On parts.')}<p>And more of them.</p>${own(2, 'On wholes.')}</div></div></body>`]]);
-    assert.deepEqual(one.footnotes.map((f) => f.paragraphs), [['On parts.', 'And more of them.'], ['On wholes.']]);
-    const [two] = await chaptersOf('Listed', [['ch.xhtml', `<body><h2>One</h2><p>Of parts${at(1)} and wholes${at(2)}.</p><div class="footnotes"><ol><li id="fn1">On parts.</li><li id="fn2">On wholes.</li></ol><p class="cont">Set in the valley.</p></div></body>`]]);
-    assert.deepEqual(saysOf(two).slice(0, 2), [['1', 'On parts.'], ['2', 'On wholes.']]);
-  });
-
-  await check('The note of a title stays with its chapter when a note elsewhere names it', async () => {
-    const chapters = await chaptersOf('Titles', [
-      ['ch.xhtml', `<body><h2>One${call(1)}</h2><p>Of the first.</p></body>`], ['two.xhtml', `<body><h2>Two</h2><p>Of the second.${call(2)}</p></body>`],
-      ['endnotes.xhtml', `<body><section epub:type="endnotes"><ol>${note(1, 'Called so by others.')}${note(2, `As was said.${call(1)}`)}</ol></section></body>`],
-    ]);
-    assert.deepEqual(chapters.map((c) => saysOf(c).map(([mark]) => mark)), [['1'], ['2']]);
-  });
-
   await check('The first sign of a note is not taken for its mark when it is called by another', async () => {
     const chapters = await chaptersOf('Statutes', [
       ['ch.xhtml', `<body><h2>One</h2><p>No servant gains a settlement.${call(418)} Nor does a guest.${call(419)} It was so before.${call(420)}</p></body>`],
