@@ -93,6 +93,8 @@ export async function findSpoiled(base, { files, past, known = {}, own = {}, lef
       const code = await compare({ rel, page, was, now, is, then });
       // Written over by you, with a copy kept. One that is older than what the app wrote last says nothing of what came after.
       if (!code || (await past.trash()).knows(rel, Math.max(since(was), when + 1), { copies: true })) continue;
+      // Emptied by an earlier version of the app, which took out one record after the other: what is remembered here does not say so.
+      if (code === 'empty' && !page && await (await past.trash()).records(rel, marksIn(then).map((m) => m.id), since(was))) continue;
       spoiled[rel] = { code, ...entry(was), stamp, ...(after ? { after } : {}) };
       break;
     }

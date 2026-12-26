@@ -19,7 +19,7 @@ try {
   context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(context, srv);
 
   await runner.check('a page with nothing on it has one warp, and the band at the left is not a second one', async () => {
-    const p = await open('#reader', '.nothing'); equal(await seen(p, '.sv-orn-warp'), 0, 'bands beside the warp'); equal(await p.evaluate(() => Math.round(document.querySelector('.nothing').getBoundingClientRect().left)), 0, 'where the warp begins'); await p.close();
+    const p = await open('#days', '.nothing'); equal(await seen(p, '.sv-orn-warp'), 0, 'bands beside the warp'); equal(await p.evaluate(() => Math.round(document.querySelector('.nothing').getBoundingClientRect().left)), 0, 'where the warp begins'); await p.close();
   });
   await runner.check('a book nobody knows is a hank in outline, its foot above its name', async () => {
     const p = await open('#library/classics', '.sv-outline', (page) => page.route('**/api/starters', async (r) => { if (r.request().method() !== 'GET') return r.continue(); const was = await r.fetch(), got = await was.json(); for (const b of [...got.books, got.guide]) delete b?.pages; await r.fulfill({ response: was, json: got }); })), all = await p.evaluate(() => [...document.querySelectorAll('.st-book')].filter((b) => b.querySelector('.sv-outline')).map((b) => { const line = b.querySelector('.sv-outline path').getBoundingClientRect(), name = b.querySelector('.sv-title').getBoundingClientRect(); return { high: line.height, clear: name.top - line.bottom }; }));
