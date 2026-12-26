@@ -1277,7 +1277,8 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     ctx.chapterUsedFootnotes = new Set();
     ctx.chapterImageAltCount = 0;
 
-    if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
+    const opensPart = ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart;
+    if (opensPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
       const partLabel = isPartHeading(rawPartTitle, { asHeading: true })
@@ -1301,7 +1302,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
         bodyParas.push(renderParagraph(headingRuns, {
           pStyle: 'Heading1',
           way: titleWay,
-          pageBreakBefore: idx > 0,
+          pageBreakBefore: idx > 0 || opensPart, // the first part has a page of its own, like the others
         }));
       } else if (chTitle) {
         const headingRuns = headingInlines
