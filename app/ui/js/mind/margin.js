@@ -165,17 +165,20 @@ export function margin(P, n, scroll, body, written = () => null) {
       failed(e.status === 409 ? new Error('That note has changed since, so it was left as it is.') : e);
     }
   }
-  /** What leads here, and what only names it, as they are now. */
+  /** What it leads to, what leads here, and what only names it, as they are now. */
   async function changed() {
     emit('notes:changed');
     await again();
   }
   async function again() {
-    const path = P.path;
+    const path = P.path,
+      was = last;
     if (!path) return;
     const { note } = await ask('/api/notes/file', { path });
     if (path !== P.path || !box.isConnected) return;
-    say({ ...last, backlinks: note.backlinks });
+    if (was !== last) return again(); // you saved meanwhile: the answer may not know a link you have just written
+    P.relink?.(note);
+    say({ ...last, outgoingLinks: note.outgoingLinks, backlinks: note.backlinks });
     await mentions();
   }
   const hrefOf = a => a.getAttribute('href').split('?')[0],
