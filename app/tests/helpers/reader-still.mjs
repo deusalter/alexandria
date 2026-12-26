@@ -15,7 +15,7 @@ await check('a sheet that comes while you read leaves the words alone', async ()
   const come = await styled(p, async () => { n = await p.evaluate(async () => { const late = [...document.querySelectorAll('link[data-lazy]')].filter((l) => !l.getAttribute('href')); await Promise.all(late.map((l) => new Promise((done, no) => { l.onload = done; l.onerror = no; l.href = l.dataset.lazy; }))); return late.length; }); await still(p); });
   ok(n > 5, n + ' sheets came late'); ok(come.sum < all / 4, come.why); await p.close();
 });
-await check('in every theme a list opened and closed, words chosen, a hand over the margin and a page turned touch only what they change', async () => {
+await check('in every theme a list opened and closed, words chosen and marked, a note begun, a hand over the margin and a page turned touch only what they change', async () => {
   const p = await t.page('#reader/' + ID), wrong = []; let turned = false; await p.waitForFunction(() => [...document.querySelectorAll('link[data-lazy]')].every((l) => l.sheet?.cssRules.length)); equal(THEMES.length, half ? 5 : 6, 'themes');
   const lie = async (yes) => { if (yes !== turned) await p.evaluate((yes) => { AX.state.page.flow.setType({ turned: yes }); }, turned = yes); await still(p); await still(p); };
   for (const theme of THEMES) {
@@ -26,6 +26,12 @@ await check('in every theme a list opened and closed, words chosen, a hand over 
       await less('a list', all / 2, async () => { await p.keyboard.press('c'); await p.waitForSelector('.page-panel:not([hidden])'); await still(p); await p.keyboard.press('Escape'); await p.waitForSelector('.page-panel', { state: 'hidden' }); await still(p); });
       await less('the margin', all / 20, async () => { for (const x of [60, 1200]) for (const y of [200, 400, 600]) { await p.mouse.move(x, y); await still(p); } });
       await less('words', all / 8, async () => { await p.mouse.move(520, 400); await p.mouse.down(); await p.mouse.move(640, 430, { steps: 4 }); await p.mouse.up(); await still(p); await p.keyboard.press('Escape'); await p.mouse.click(600, 300); await still(p); });
+      // One paragraph is set again then, and the others need not know: a rule that begins at any element ("* + *", "p + p") would have all of them asked.
+      // What a theme draws beside the page is drawn anew each time, and is not counted against it.
+      const [words, drawn] = await p.evaluate((id) => ['.column', '.furniture'].map((x) => document.querySelectorAll(`.book[data-text="${id}"] ${x} *`).length), ID);
+      const choose = async (n) => { await p.evaluate(async (id) => { const { rangeOf } = await import('/ui/reader/offsets.js'), s = getSelection(), el = document.querySelector(`[data-block="${id}"]`); el.scrollIntoView({ block: 'center' }); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r)))); s.removeAllRanges(); s.addRange(rangeOf(el, 5, 40)); }, `${ID}:${n}`); await p.waitForSelector('.selbar:not([hidden])'); }, n = THEMES.indexOf(theme) * 2 + 5;
+      await choose(n); await still(p); await less('a mark', words / 2 + drawn * 3, async () => { await p.keyboard.press('m'); await p.waitForSelector(`[data-block="${ID}:${n}"] mark`); await still(p); });
+      await choose(n + 1); await still(p); await less('a note', words / 2 + drawn * 5, async () => { await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await still(p); }); await p.keyboard.press('Escape'); await p.evaluate(() => { document.activeElement.blur(); getSelection().removeAllRanges(); }); await still(p);
     };
     const pages = async () => { await lie(true); await less('five pages', all * .7, async () => { for (let i = 0; i < 5; i++) { await p.evaluate(() => AX.state.page.flow.turn(1)); await still(p); } });
       if (theme === 'selvedge') { const [ticks, beside] = await p.evaluate(() => [document.querySelectorAll('.book.reading-now .sv-weft-pick').length, document.querySelectorAll('.book.reading-now .margin > :not([hidden])').length]); if (ticks !== beside) wrong.push(`selvedge: ${ticks} ticks on the edge for ${beside} notes on the page`); }
