@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
-import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { authenticateContext, dressAll, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
 import { fold, marked, termsOf } from '../ui/js/match.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
@@ -25,6 +25,7 @@ const found = async (text) => { const got = await type(text); return await page.
 
 try {
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+  await dressAll(page); // some checks below put the page in other themes by hand, and count the themes whose sheets are on it
 
   await runner.check('a book, a person, a chapter, a place and a command are found by name', async () => {
     for (const [q, want] of [['soundings', /^The Northern Soundings/], ['fenwick', /^The Northern Soundings Clara Fenwick/], ['white paper', /White Paper/], ['disc', /^Discoveries 5/], ['next th', /^Next theme T/], ['field', /^Field Notes on Ice/]]) { const r = await type(q); ok(want.test(r[0]), `${q}: ${r[0]}`); }
@@ -283,6 +284,9 @@ try {
     for (const [text, typed, want] of [['Ο λόγος και ἀλήθεια.', 'αληθεια', 'ἀλήθεια'], ['Ο λόγος και ἀλήθεια.', '"λογος και"', 'λόγος και'], ['ἐν ἀρχῇ ἦν ὁ λόγος'.normalize('NFD'), 'αρχη', 'ἀρχῇ'.normalize('NFD')], ['هٰذَا كِتَابٌ قَدِيمٌ', 'كتاب', 'كِتَابٌ'], ['هٰذَا كِتَابٌ قَدِيمٌ', '"كتاب قديم"', 'كِتَابٌ قَدِيمٌ'],
       ['كتاب قديم', 'كِتَاب', 'كتاب'], ['شَلوم שָׁלוֹם עֲלֵיכֶם', 'שלום', 'שָׁלוֹם'], ['شَלום שָׁלוֹם', '"שלו"', ''], ['Ёлка и йод', 'елка', 'Ёлка'], ['Ёлка и йод', 'иод', '']])
       ok(said(text, typed) === want, `${typed} in ${text}: ${said(text, typed)}`);
+    // Letters in pieces, as another computer can hand them over: in what is typed, and in the text.
+    for (const word of ['край', '한국어', 'がっこう', 'Việt'])
+      for (const [text, typed] of [[word, word.normalize('NFD')], [word.normalize('NFD'), word]]) ok(said(`${text}.`, typed).normalize('NFC') === word, `${word} in pieces: ${said(`${text}.`, typed)}`);
     for (const [q, expectMark] of [['край', 'край'], ['한국어', '한국어'], ['がっこう', 'がっこう'], ['λόγος', 'λόγος'], ['ΛΌΓΟΣ', 'λόγος'], ['λογος', 'λόγος']]) {
       const hits = await type(q);
       ok(hits.some((r) => r.includes(expectMark)), `Search missed ${q}: ${hits.join(' / ')}`);
@@ -290,6 +294,32 @@ try {
       ok(mark === expectMark, `Wrong highlight for ${q}: ${mark}`);
     }
     await page.keyboard.press('Escape');
+  });
+  await runner.check('a word whose letters are kept in pieces, as a Mac can hand them over, is found in your days, notes and files, however it is typed', async () => {
+    const pieces = (s) => s.normalize('NFD');
+    await post('/api/memory', { title: 'Birds over the port', body: pieces('Первая чайка над портом.') });
+    await post('/api/annotations', { textId: book.texts[0], block: `${book.texts[0]}:1`, start: 22, end: 26, quote: 'mark', kind: 'note', note: pieces('Здесь сидела чайка.') });
+    await post('/api/notes/file', { path: 'Coast/Two towers.md', content: pieces('Старая чайка вернулась.\n') });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    for (const typed of ['чайка', pieces('чайка')]) {
+      const how = typed === 'чайка' ? 'whole' : 'in pieces', all = async () => (await type(typed)).map((r) => r.normalize('NFC'));
+      await waitForCondition(async () => { const got = await all(); return ['Первая чайка', 'сидела чайка', 'Старая чайка'].every((w) => got.some((r) => r.includes(w))); }, `typed ${how}, not all three are found`);
+      const marks = await page.locator('.fi-hit:has(mark)').evaluateAll((all) => all.map((r) => [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')));
+      ok(marks.length === 3 && marks.every((m) => m === 'чайка'), `typed ${how}, marked are: ${marks.join(' / ')}`);
+      ok(!(await rows()).some((r) => r.includes('…')), `typed ${how}, a line says that something was left out before it: ` + (await rows()).join(' / '));
+      for (let i = 0; i < 3; i++) { if (i) await page.keyboard.press('ArrowDown'); await page.waitForFunction(() => [...document.querySelectorAll('.fi-see mark')].some((m) => m.textContent.normalize('NFC') === 'чайка')); }
+    }
+    // The note whose name is in pieces is the one you type, and none is made beside it.
+    await post('/api/notes/file', { path: `Coast/${pieces('Чайки')}.md`, content: 'Three of them.\n' }); await type('чайки'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Чайки')), 'the note is not found by its name');
+    ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one of its name is offered'); await page.keyboard.press('Escape');
+    // Find in Notes, with the same words kept whole beside those in pieces.
+    await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
+    for (const typed of ['чайка', pieces('чайка')]) {
+      await page.fill('.nc-find', ''); await page.waitForSelector('.nc-hit', { state: 'detached' }); await page.fill('.nc-find', typed); let got = [];
+      const want = ['Вторая', 'Новая', 'Первая', 'Старая'], found = () => page.locator('.nc-hit').evaluateAll((all) => all.map((r) => [r.innerText.normalize('NFC'), [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')]));
+      await waitForCondition(async () => { got = await found(); return got.length === 4; }, '').catch(() => {}); ok(want.every((w) => got.some(([said, marks]) => said.includes(w + ' чайка') && marks === 'чайка')), `Find, typed ${typed === 'чайка' ? 'whole' : 'in pieces'}: ${JSON.stringify(got)}`);
+    }
   });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^(The Northern Soundings|Café Émigré|Lamps|World Scripts)/.test(x)), 'the book you were in is not there: ' + r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
@@ -438,7 +468,7 @@ try {
     const start = block.text.indexOf('tumblers'), { annotation } = await post('/api/annotations', { textId, block: block.id, start, end: start + 'tumblers of the lock'.length, quote: 'tumblers of the lock', kind: 'mark' });
     const beside = block.text.indexOf('filed by hand');
     await post('/api/annotations', { textId, block: block.id, start: beside, end: beside + 'filed by hand'.length, quote: 'filed by hand', kind: 'note', note: 'Ask the locksmith.' });
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library');
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.page.library');
     const under = () => page.locator('#finder .fi-list > *').evaluateAll((all) => { let head = ''; return all.flatMap((el) => (el.className === 'fi-group' ? ((head = el.textContent), []) : [head + ' | ' + el.innerText.replace(/\s+/g, ' ').trim()])); });
     await type('tumblers'); const found = await under(), mine = found.findIndex((r) => r.startsWith('Marked | tumblers of the lock The Cordwainers, Awls'));
     ok(mine >= 0, found.join(' / '));
@@ -558,7 +588,7 @@ try {
     await waitForCondition(async () => (await type('wherry')).filter((r) => /Tide Tables/.test(r)).length === 2, 'its two chapters are not found');
     const line = page.locator('.fi-see .whole-book'), says = (k) => line.getAttribute('aria-' + k), chapter = () => page.locator('.fi-title').innerText(), row = () => page.locator('.fi-hit[aria-selected=true]').innerText();
     await page.waitForSelector('.whole-here path'); ok(await says('valuemax') === '3' && await says('label') === 'wherry in Tide Tables', `${await says('valuemax')}, ${await says('label')}`);
-    await type('whery'); ok(await page.locator('.fi-instead span').textContent() === 'wherry', 'a letter missed is not put right'); await waitForCondition(async () => await line.count() && await says('label') === 'wherry in Tide Tables' && await says('valuemax') === '3', 'a letter missed takes the line away, or it shows what you typed'); await type('wherry'); await page.waitForSelector('.whole-here path');
+    await type('lantrn'); ok(await page.locator('.fi-instead span').textContent() === 'lantern', 'a letter missed is not put right'); for (let i = 0; i < 24 && !await line.count(); i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(200); } ok(await line.count() && /^lantern in /.test(await says('label')) && Number(await says('valuemax')) > 0, 'a letter missed takes the line away, or it shows what you typed'); await type('wherry'); await page.waitForSelector('.whole-here path');
     await line.focus(); await page.keyboard.press('Home'); await waitForCondition(async () => /came in/.test(await seen()), 'not the first place'); ok(await says('valuetext') === 'Flood, 1 of 3', await says('valuetext'));
     await page.keyboard.press('ArrowRight'); await waitForCondition(async () => await says('valuenow') === '2' && await page.locator('.fi-text').first().innerText().then((t) => /left again/.test(t)), 'the second is not the next: ' + await seen());
     ok(await line.evaluate((e) => e === document.activeElement), 'the keyboard has left the line');
@@ -571,6 +601,25 @@ try {
     await line.focus(); await page.keyboard.press('Home'); // its chapters each begin with paragraph 0
     for (const [i, words] of [/^He had one/, /^The skiff was gone/, /^A skiff smells/, /^No skiff without/].entries()) { if (i) await page.keyboard.press('ArrowRight'); await waitForCondition(async () => words.test(await page.locator('.fi-text').first().innerText()) && await says('valuenow') === String(i + 1), `not its place ${i + 1}: ${await says('valuetext')}, ${await seen()}`); }
     const drawing = () => page.locator('.whole-own').innerHTML(), before = await drawing(); await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet')); await page.keyboard.press('Control+k'); await page.waitForSelector('.whole-here path', { state: 'attached' }); /* a stave has no height */ ok(await drawing() !== before, 'another theme shows the line of the last one'); await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
+    // Down the list from the line, to what is in no book: the keyboard is where you type again. Another theme meanwhile, and the line is in its hand when you are back.
+    await post('/api/notes/file', { path: 'Coast/Slip.md', content: 'A skiff lies there.\n' }); await waitForCondition(async () => { await type('slip'); return (await type('skiff')).some((r) => /\bSlip\b/.test(r)); }, 'the note is not found');
+    const all = await rows(), piece = all.findIndex((r) => /Ferrymen/.test(r)), slip = all.findIndex((r) => /\bSlip\b/.test(r)), go = async (n) => { for (let i = 0; i < Math.abs(n); i++) await page.keyboard.press(n > 0 ? 'ArrowDown' : 'ArrowUp'); };
+    await go(piece); await page.waitForSelector('.whole-here path'); const mine = await drawing(); await line.focus(); await go(slip - piece); await waitForCondition(async () => /\bSlip\b/.test(await row()) && !await line.count(), 'not down to the note: ' + await row());
+    ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is lost: ' + await page.evaluate(() => document.activeElement.tagName));
+    await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('tacet')); await go(piece - slip); await page.waitForSelector('.whole-here path', { state: 'attached' }); ok(await drawing() !== mine, 'back at the book, its line is the last theme’s'); await page.evaluate(async () => (await import('/ui/js/themes.js')).setTheme('mordant'));
+    // Back at the first place in a chapter, it stands at the top, however far you had read at the second.
+    await post('/api/drafts/import', { title: 'Reefs', kind: 'novel', chapters: [{ title: 'Skerry', text: ['The skerry was bare.', ...Array(9).fill('Birds came and went over the grey water all that morning.'), 'They named the skerry later.', ...Array.from({ length: 14 }, (_, i) => `On day ${i + 1} the skerry was hidden again. ${'Nobody had been there, and nobody went there for a long time after that. '.repeat(4)}`)].join('\n\n') }] });
+    await anew(); await waitForCondition(async () => (await type('skerry')).some((r) => /Reefs/.test(r)), 'the long chapter is not found'); await page.waitForSelector('.whole-here path'); await line.focus(); await page.keyboard.press('Home'); await page.keyboard.press('ArrowRight');
+    await waitForCondition(async () => /^They named/.test(await page.locator('.fi-text').first().innerText()), 'not at the second'); await page.evaluate(() => { document.querySelector('.fi-see').scrollTop = 240; }); ok(await page.evaluate(() => document.querySelector('.fi-see').scrollTop) > 100, 'too short to scroll');
+    await page.keyboard.press('ArrowLeft'); await waitForCondition(async () => /^The skerry was/.test(await page.locator('.fi-text').first().innerText()), 'not back at the first'); ok(await page.evaluate(() => document.querySelector('.fi-see').scrollTop) < 2, 'it is still scrolled');
+    // An agent's name is read on the page in every theme.
+    const faint = await page.evaluate(async () => {
+      const { themeOrder, wear } = await import('/ui/js/themes.js'), { theme, light } = document.documentElement.dataset, see = document.querySelector('.fi-see'), out = [], c = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const lum = (color) => { c.fillStyle = '#000'; c.fillStyle = color; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].map((x) => (x / 255 <= .03928 ? x / 255 / 12.92 : ((x / 255 + .055) / 1.055) ** 2.4)); return .2126 * r + .7152 * g + .0722 * b; };
+      const under = (el) => { for (; el; el = el.parentElement) { const { backgroundColor: b } = getComputedStyle(el); if (!/, 0\)$|transparent/.test(b)) return b; } return '#fff'; };
+      for (const id of themeOrder) for (const l of ['day', 'night']) { wear(id, l); for (const agent of ['claude', 'codex', 'antigravity']) { const t = document.createElement('h2'); t.className = 'fi-title voice'; t.dataset.agent = agent; t.textContent = 'Tides'; see.append(t); const [a, b] = [lum(getComputedStyle(t).color), lum(under(see))].sort((x, y) => y - x), r = (a + .05) / (b + .05); t.remove(); if (r < 3) out.push([id, l, agent, r.toFixed(2)].join(' ')); } }
+      wear(theme, light); return out;
+    }); ok(!faint.length, 'too faint: ' + faint.join(', '));
     const own = await page.evaluate(() => ['duo-spread', 'desk-beside', 'near'].filter((c) => { const e = document.createElement('div'); e.className = c + ' whole'; e.append('x'); document.body.append(e); const sheet = [...document.styleSheets].find((s) => /search\.css/.test(s.href)), of = () => { const s = getComputedStyle(e); return [s.position, s.height, s.cursor].join(); }, there = of(); sheet.disabled = true; const without = of(); sheet.disabled = false; e.remove(); return there !== without; })); ok(!own.length, 'Search dresses what is not its own: ' + own);
     await type('harbourmaster'); await waitForCondition(async () => /spoke of lanterns/.test(await seen()), 'the note is not shown'); ok(!await line.count(), 'a line over a note'); await page.keyboard.press('Escape');
   });

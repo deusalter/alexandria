@@ -1,7 +1,9 @@
 /* What stands beside a note: the notes it leads to, the books it quotes, the sentences that lead to it, and those that only name it. */
 import { A, api } from '../archive.js';
-import { emit } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { formulas } from '../formula.js';
+import { draftsOf } from './drafts.js';
 import { ask, b, called, isNote, opening, stem, toNote } from './folders.js';
 import { failed, sayUndo } from './undo.js';
 
@@ -26,6 +28,7 @@ export function margin(P, n, scroll, body, written = () => null) {
     if (body && P.path && calledBy() !== asked) {
       named = []; // a new name is written in other places
       mentions();
+      comesIn();
     }
     const seen = new Map();
     out = [];
@@ -39,11 +42,12 @@ export function margin(P, n, scroll, body, written = () => null) {
       const ways = [l.raw];
       seen.set(path, ways);
       const href = toNote(path),
+        said = opening(l.opening || '').trim(),
         el = h(
           'a',
           { class: 'mg-to', href },
           h('span', { class: 'mg-title' }, l.title || called(path)),
-          l.opening ? h('span', { class: 'mg-say' }, opening(l.opening)) : null,
+          said ? h('span', { class: 'mg-say' }, said) : null,
         ),
         lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
       for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
@@ -92,6 +96,7 @@ export function margin(P, n, scroll, body, written = () => null) {
           box.querySelectorAll('.mg-at')[FEW]?.focus();
         }, 'mg-more'),
       });
+    into.unshift(...drafts);
     // Drawn again, the keyboard stays on what it was on, or else where it was, and nothing moves under you.
     const had = document.activeElement,
       at = [...box.querySelectorAll('a, button')].indexOf(had),
@@ -110,6 +115,8 @@ export function margin(P, n, scroll, body, written = () => null) {
   }
   const whatIs = x => [x.classList[0], x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent].join();
   let pages = [], // where in your books its quotations stand
+    drafts = [], // the chapters of your drafts in which the one it is about comes
+    askedBooks = 0,
     more = false,
     allNamed = false,
     named = [], // where its name is written in other notes without a link
@@ -119,9 +126,17 @@ export function margin(P, n, scroll, body, written = () => null) {
   /** The page of the book each quotation is from. A note without one asks for nothing that takes time. */
   async function quotations() {
     const path = P.path,
+      mine = ++askedBooks, // an older answer may come after a newer one
       got = path && (await ask('/api/notes/passages', { path }).catch(() => null));
-    if (!got || path !== P.path || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
+    if (!got || path !== P.path || mine !== askedBooks || JSON.stringify(got.passages) === JSON.stringify(pages)) return;
     pages = got.passages;
+    say(last);
+  }
+  async function comesIn() {
+    const path = P.path,
+      got = path ? await draftsOf(path) : [];
+    if (path !== P.path || (!got.length && !drafts.length)) return;
+    drafts = got;
     say(last);
   }
   async function mentions() {
@@ -251,6 +266,12 @@ export function margin(P, n, scroll, body, written = () => null) {
   say(n);
   if (body) {
     quotations();
+    // A book that comes while the note is open, and all of them when they are read for the first time.
+    let wait = 0;
+    const off = on('elsewhere', ({ changes }) => {
+      if (!changes || changes.some(c => /^(?:index|work|text)$/.test(c.kind))) wait ||= setTimeout(() => ((wait = 0), quotations()), 400);
+    });
+    P.stop.push(() => (off(), clearTimeout(wait)));
     sameName(body, P);
     // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
     const grows = new ResizeObserver(() => (cancelAnimationFrame(frame), place())), // in the same frame, so that nothing is seen to lag behind
@@ -350,8 +371,8 @@ const LET_GO = ['pointerup', 'pointercancel', 'blur'];
 const FEW = 4; // sentences that lead here before the rest wait behind a line
 
 /** A sentence with the words in it that lead here, or could. */
-const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, plainLink(text.slice(start, stop))), plainLinks(text.slice(stop))];
-const plainLinks = s => s.replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
+const quoted = (text, start, stop) => [plainLinks(text.slice(0, start)), h('u', null, formulas(plainLink(text.slice(start, stop)))), plainLinks(text.slice(stop))];
+const plainLinks = s => formulas(s).replace(/!?\[\[[^\]]+\]\]|!?\[[^\]]*\]\([^)]*\)/g, plainLink);
 const plainLink = s => {
   const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
   if (m) {
