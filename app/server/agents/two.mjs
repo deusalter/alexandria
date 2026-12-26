@@ -13,7 +13,7 @@ import { enterArchiveRequest } from '../archive-gate.mjs';
 import { extractJsonObjectWithPredicate } from '../connections/judge.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { pointedAt } from '../memory/as-given.mjs';
+import { pointedAt, pointedAtNow } from '../memory/as-given.mjs';
 import { markUnsent, previewOutbound, recordOutbound } from '../memory/index.mjs';
 import { disputeProposedNote } from '../memory/proposals.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
@@ -305,9 +305,12 @@ const itemsOf = (thread, question, passages) => [
   ...passages.map((p) => ({ ref: p.ref, workId: p.workId || undefined, kind: p.textId ? 'block' : p.draft ? 'chapter' : 'linked-note', title: p.title, text: p.whole })),
 ];
 
+/** A conversation, with the words it is about as they may go now. */
+const asOfNow = async (archiveDir, id) => { const thread = await getConversation(archiveDir, id); return thread && { ...thread, anchor: await pointedAtNow(archiveDir, thread.anchor) }; };
+
 /** One agent answers alone. */
 async function answer(archiveDir, id, agent, signal) {
-  const thread = await getConversation(archiveDir, id);
+  const thread = await asOfNow(archiveDir, id);
   const { at, question } = lastRound(thread);
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });
   const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
@@ -330,7 +333,7 @@ const STANCES = new Map([['agree', 'agree'], ['disagree', 'disagree'], ['cannot 
 
 /** One agent reads the others' claims. A claim it says nothing of has no word of it. → { said: Map of 'turn/claim' → word, of, outboundId } */
 async function read(archiveDir, id, agent, signal) {
-  const thread = await getConversation(archiveDir, id);
+  const thread = await asOfNow(archiveDir, id);
   const { question, answers } = lastRound(thread), me = answers.find((t) => t.by === agent);
   const others = unreadBy(me, answers), claims_ = others.flatMap((t) => t.claims.map((c) => ({ at: `${t.id}/${c.id}`, text: c.text }))).map((c, i) => ({ ...c, id: `c${i + 1}` }));
   await mayBeSent(archiveDir, { prompt: question.text, anchor: thread.anchor, place: thread.place });

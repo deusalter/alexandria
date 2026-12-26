@@ -11,6 +11,7 @@ import '../themes/selvedge/theme.js';
 import '../themes/tacet/theme.js';
 import '../themes/lucubration/theme.js';
 import { announce } from './check.js';
+import './names.js';
 import { run } from './commands.js';
 import { listen } from './live.js';
 import { keeps } from './mind/keeping.js';

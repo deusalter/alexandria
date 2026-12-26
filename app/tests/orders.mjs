@@ -167,7 +167,7 @@ const ORDERS = {
     'Make the lines further apart', 'Could the page be a bit warmer?', 'Can it be darker?', 'Make it darker and hide the navigation', 'Hide the margins and the navigation',
     'Make it darker, it hurts my eyes', 'Is it possible to make the text larger?', 'Show my notes on the harbour beside this chapter', 'I want the dark theme', 'The type larger, please',
     'Undo the last change', 'Notes in dark mode', 'Put this page in dark mode', 'Show me the margins', 'Make the text larger in the reader', 'Hide the sidebar',
-    'Make it darker so I can read in bed', 'Undo that, I liked it before', 'Make the page darker, my eyes are tired', 'Hide the margins and the navigation, I want only the words',
+    'Bigger, the prose is hard to read', 'Night mode, it suits the mood', 'Make it darker so I can read in bed', 'Undo that, I liked it before', 'Make the page darker, my eyes are tired', 'Hide the margins and the navigation, I want only the words',
     "Make the page darker, it's too bright for night reading", 'switch to the dark theme please', 'Can you make the column wider so the lines are longer?',
     'hide the side panel while I read', 'show the notes next to the page, not under it', 'make the line spacing looser', 'change the background to warm cream', 'undo that last change',
     'Make it calmer, less contrast, the white is too sharp', 'Turn the line spacing up a notch because the words are running together',
@@ -198,7 +198,7 @@ const ORDERS = {
     'Move my note about yesterday above the question', 'make the question smaller so the page feels less formal', 'Put the draft above the book so I write before I read',
   ],
   memory: [
-    'Only contested', 'Show the dismissed', 'By confidence', 'Strongest first', 'Clear the filter', 'Hide the dismissed', 'show only the beliefs that are still proposed',
+    'Only contested', 'Hide all your weak beliefs', 'Show the dismissed', 'By confidence', 'Strongest first', 'Clear the filter', 'Hide the dismissed', 'show only the beliefs that are still proposed',
     'Turn the memory page dark, please', 'show me the memories that are confirmed only', 'switch memory to the dark theme', 'filter memory to my reading habits',
     "Show only the beliefs I haven't corrected yet", 'Filter memory to the beliefs from the last month', 'switch the memory screen to the light theme',
   ],
