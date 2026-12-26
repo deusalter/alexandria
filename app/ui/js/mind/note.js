@@ -7,7 +7,7 @@ import { go, placeName, replace } from '../router.js';
 import { state } from '../state.js';
 import { dayAt, iso, toDay } from './daybook.js';
 import { HOME, ask, b, called, enc, fileName, forget, isNote, linksFollowed, movesAhead, newName, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote, lastNotes, lastWroteMoved, wasIn, wroteIn, justMade } from './folders.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { amidst, comeBack, keeps, leaves, patience, renamed } from './keeping.js';
 import { margin, sameName } from './margin.js';
 import { FILM, player, SOUND, tableOf, VALUES } from './media.js';
 import { daysHref } from '../edge.js';
@@ -58,6 +58,7 @@ export async function note(P, at) {
     back = null,
     busy = null,
     timer = null,
+    pace = { since: 0, last: 0 }, // see patience
     given = null, // what a template wrote into a new note: there is no file until you write
     untitled = mine ? mine.untitled : !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
   const web = s => /^(https?|mailto):/i.test(s);
@@ -176,7 +177,7 @@ export async function note(P, at) {
     onChange: () => {
       names.sync();
       clearTimeout(timer);
-      timer = setTimeout(save, 700);
+      timer = setTimeout(save, patience(pace), true);
     },
     complete: async q => {
       // Nothing typed yet: the notes you were in last, and if there are none, the first by name.
@@ -238,9 +239,11 @@ export async function note(P, at) {
         if (left && safe()) finish();
       }));
   };
-  function save() {
+  /** going: you may be in the middle of writing. */
+  function save(going) {
     clearTimeout(timer);
-    return inTurn(write);
+    pace.since = 0;
+    return inTurn(() => write(going));
   }
   /* Its folder, or the note itself, took another name while it was open: from now on it is saved there. */
   P.shift = () => inTurn(shift);
@@ -275,8 +278,9 @@ export async function note(P, at) {
     }
   }
   /* Saves what is on the page. If the file changed somewhere else meanwhile, both versions are kept. */
-  async function write() {
+  async function write(going) {
     if (moves.any()) await shift();
+    pace.since = 0;
     const text = body.text();
     if (!P.path) return make(text);
     if (text === saved) return;
@@ -299,11 +303,24 @@ export async function note(P, at) {
       if (![404, 409, 422].includes(e.status)) {
         toast('Not saved yet. Trying again.');
         late = true;
-        timer = setTimeout(save, 4000);
+        clearTimeout(timer);
+        timer = setTimeout(save, 4000, true);
+        return;
+      }
+      if (going && amidst(pace)) {
+        late = true;
+        clearTimeout(timer);
+        timer = setTimeout(save, 700, true);
         return;
       }
       try {
         const { note: mine } = await beside(text);
+        // What you wrote meanwhile goes there too.
+        P.path = mine.path;
+        mtime = mine.mtimeMs;
+        rev = mine.rev || null;
+        title.value = called();
+        fit();
         saved = text;
         late = false;
         forget();
@@ -398,7 +415,8 @@ export async function note(P, at) {
         .finally(() => (sent = null));
     } catch (e) {
       toast('Not saved yet. Trying again.');
-      timer = setTimeout(save, 4000);
+      clearTimeout(timer);
+      timer = setTimeout(save, 4000, true);
       return;
     }
     P.path = made.note.path;
