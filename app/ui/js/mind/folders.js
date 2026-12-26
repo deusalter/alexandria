@@ -9,7 +9,7 @@ import { hand } from '../hand.js';
 import { go, hrefFor, redraw } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { fold, holds, termsOf } from '../match.js';
+import { fold, holds, sameName, termsOf } from '../match.js';
 import { iso, longDate } from './dates.js';
 import { allMarks, booksOf, finder, pieces } from './marks.js';
 import { announce, nothing, nowhere, toast } from '../pieces.js';
@@ -423,14 +423,16 @@ export function column(P) {
   };
   draw();
 }
+const within = (path, folder) => sameName(path).startsWith(sameName(folder) + '/');
 /** Private closes everything inside as well. Opening leaves a private folder inside it private, unless you say all. */
 async function mayRead(P, allowAgents, all) {
   try {
-    const { folders } = await api('GET', '/api/notes/privacy'),
+    const { folders, notes } = await api('GET', '/api/notes/privacy'),
       inside = folders
-        .filter(f => f.folder.startsWith(P.folder + '/') && (allowAgents ? all && !f.allowAgents : f.allowAgents))
+        .filter(f => within(f.folder, P.folder) && (allowAgents ? all && !f.allowAgents : f.allowAgents))
         .sort((x, y) => x.folder.length - y.folder.length);
     await api('PUT', '/api/notes/privacy', { folders: [P.folder, ...inside.map(f => f.folder)].map(folder => ({ folder, allowAgents })) });
+    if (!allowAgents) for (const n of notes) if (n.allowAgents && within(n.path, P.folder)) await api('DELETE', '/api/privacy/exclusions?' + new URLSearchParams({ ref: n.ref, allow: '1' }));
     forget();
     await P.redrawColumn();
   } catch (e) {
@@ -445,7 +447,7 @@ const newFolder = P =>
 async function folderMenu(P, button) {
   const at = P.at,
     { folders } = await ask('/api/notes/privacy').catch(() => ({ folders: at.folders.map(f => ({ folder: f.path, ...f })) })),
-    shut = folders.some(f => f.folder.startsWith(P.folder + '/') && !f.allowAgents);
+    shut = folders.some(f => within(f.folder, P.folder) && !f.allowAgents);
   if (!button.isConnected) return;
   openMenu(button, [
     {
@@ -575,13 +577,13 @@ export async function throwAway(path, then) {
 
 /* A sentence that has ended, with the quotation marks that close it in any language: “…” „…“ »…« « … » 「…」 */
 const ENDED = /[.!?…。！？؟۔।](?:["'”’“‘»«›‹)\]）」』】》]|\s[»›])*$/;
-/** How a note begins, as read. The server keeps its first 140 letters: a word or a link that was cut there is left out. */
+/** How a note begins, as read. The server keeps its first 140 letters: a word, a link or an address that was cut there is left out. */
 /** A letter that came in pieces is one again. */
 const entire = s => String(s || '').normalize('NFC');
 export const opening = s => {
   if (s.length < 139 || /[.!?…"”’)]$/.test(s)) return asRead(s);
   const [away, back] = putAway(s, true),
-    whole = back(withoutMarks(away.replace(/,?\s*(!?\[\[?[^\]]*|\s\S{1,30})$/, ''))).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
+    whole = back(withoutMarks(away.replace(/,?\s*(!?\[\[?[^\]]*|\s(?:\S{1,30}|\S*(?::\/\/|@|\w\.\w+\/)\S*|www\.\S*))$/, ''))).replace(/(\s[«“„‘"'([]*)+$/, ''); // nor a quotation that only begins there
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
