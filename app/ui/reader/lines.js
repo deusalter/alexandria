@@ -33,7 +33,7 @@ function placesIn(el, wide) {
   }
   (function walk(p) {
     for (const n of p.childNodes) {
-      if (n.nodeType === 3) text(n); else if (n.nodeType !== 1 || n.matches('.pn, .leaf-no')) continue;
+      if (n.nodeType === 3) text(n); else if (n.nodeType !== 1 || n.matches('.pn, .leaf-no, .attribution')) continue;
       else if (n.matches('.fnref')) { const c = getComputedStyle(n); x += n.getBoundingClientRect().width + parseFloat(c.marginLeft) + parseFloat(c.marginRight); }
       else if (n.matches('[data-x], br, ruby, img, button')) fine = false;
       else { const was = key; chain.push(n); key += '>' + n.tagName + '.' + n.className; walk(n); chain.pop(); key = was; }
@@ -74,6 +74,9 @@ function behind(el, P) {
   const i = P.findIndex((p) => p.node && offsetAt(el, p.node, p.at) === (p.kind === ' ' ? a - 1 : a)); if (i < 0 || !y(a)) return null;
   const less = Math.max(0, y(a).left - [...el.getClientRects()].findLast((r) => r.left <= y(a).left + 1).left); return { P: P.slice(i), less: el.classList.contains('drop') && less > 1 ? [less, less] : [0] };
 }
+
+// The source of a quotation stands below it in lines of its own: they are no part of its words, but its boxes are higher by them.
+const below = (el) => { const by = el.querySelector(':scope > .attribution'); return by ? Math.round([...by.getClientRects()].reduce((n, r) => n + r.height, 0) / parseFloat(getComputedStyle(by).lineHeight)) || 0 : 0; };
 
 export function makeLines() {
   let known = new Map(), face = '';
@@ -118,7 +121,7 @@ export function makeLines() {
         for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
         el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
         for (const g of el._held) g.long = g.node.length;
-        el._lines = ends.length + one; el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
+        el._lines = ends.length + one + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
       }
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
       const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
