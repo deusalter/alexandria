@@ -550,7 +550,11 @@ try {
     equal(await page.locator('.dl-notice:visible, .dl-again:visible').count(), 0, 'While you write on');
     await page.keyboard.press('Backspace');
     await page.keyboard.press('Enter');
+    await page.route('**/api/two', r => r.fulfill({ status: 403, json: { error: 'Your question holds words marked never to be sent to agents.' } }), { times: 1 });
     await page.getByRole('button', { name: 'Agents may read it' }).click();
+    await page.locator('.dl-notice', { hasText: 'holds words' }).waitFor();
+    equal([await page.evaluate(() => document.activeElement.className), await page.locator('.dl-again:visible').count()], ['dl-line mk-you', 0], 'Refused once more, the keyboard');
+    await page.keyboard.press('Enter');
     await page.locator('.du-q', { hasText: 'Who put the lamp out?' }).waitFor();
     await settled();
     equal((await send('GET', '/api/privacy/exclusions')).allow.map(x => x.ref), ['note:Harbour/The keeper.md'], 'What was opened');
