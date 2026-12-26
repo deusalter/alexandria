@@ -23,7 +23,8 @@ await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#lib
 await page.waitForSelector('#main *');
 
 const said = () => page.evaluate(() => { const l = document.querySelector('.name-said'); return l?.matches(':popover-open') ? l.textContent : null; });
-const shows = (text) => page.waitForFunction((t) => { const l = document.querySelector('.name-said'); return !!l?.matches(':popover-open') && l.textContent === t; }, text);
+const state = () => page.evaluate(() => JSON.stringify({ label: document.querySelector('.name-said')?.textContent ?? null, open: !!document.querySelector('.name-said')?.matches(':popover-open'), two: document.getElementById('two')?.getAttribute('title') ?? null, under: [...document.querySelectorAll(':hover')].map((e) => e.id || e.tagName).slice(-3), box: document.getElementById('two')?.getBoundingClientRect().toJSON() }));
+const shows = (text) => page.waitForFunction((t) => { const l = document.querySelector('.name-said'); return !!l?.matches(':popover-open') && l.textContent === t; }, text).catch(async () => { throw new Error(`no “${text}” came: ${await state()} at ${new Error().stack.split('\n')[2]?.trim()}`); });
 const of = (id) => page.evaluate((i) => { const e = document.getElementById(i); return { title: e.getAttribute('title'), label: e.getAttribute('aria-label'), described: e.getAttribute('aria-description') }; }, id);
 // Buttons of our own over whatever the page holds, so that the checks do not hang on any one screen.
 const put = () => page.evaluate(() => {
