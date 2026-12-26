@@ -38,6 +38,10 @@ try {
     // Where both say the same, the kind and the name that you set yourself stay too, and what is missing comes.
     await call('PATCH', `/api/scholar/sources/${source.id}`, { type: 'report', issued: null, author: [{ literal: 'Edna Tor' }] }); await bringing(['same', 'River Essays', 'Tor, Edna']);
     const kept = (await sources()).find((s) => s.id === source.id); equal(kept.type, 'report'); equal(kept.author[0].literal, 'Edna Tor'); equal(kept['container-title'], 'Harbour Studies');
+    // A list that does not say what kind of work it is takes the kind from nothing.
+    const z = new AdmZip(); z.addFile('l/l.bib', Buffer.from(entry('vague', 'River Essays', 'Tor, Edna', '1/v.pdf').replace('@article', '@misc'))); z.addFile('l/files/1/v.pdf', volume); const book = await call('POST', `/api/works/${river.id}/source`, {});
+    await call('DELETE', `/api/scholar/sources/${book.source.id}`); const { source: anew } = await call('POST', `/api/works/${river.id}/source`, {}); await call('PATCH', `/api/scholar/sources/${anew.id}`, { issued: null });
+    await call('POST', '/api/scholar/import?onDuplicate=complete', z.toBuffer(), { 'Content-Type': 'application/zip' }); const one = (await sources()).find((s) => s.id === anew.id); equal(one.type, anew.type); equal(one['citation-key'], 'vague'); equal(anew.id, source.id);
     for (const s of now) if (['mud', 'fish', 'other', 'later', source.id].includes(s.id)) await call('DELETE', `/api/scholar/sources/${s.id}`); await call('DELETE', `/api/works/${river.id}`);
   });
   await runner.check('a list that comes after the book is tied to it, and quoting from the book makes no second source', async () => {
