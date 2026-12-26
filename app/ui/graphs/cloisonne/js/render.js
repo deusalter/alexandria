@@ -561,10 +561,12 @@ void main(){
   col *= 1.0 + 0.45 * lift;
   // where a name stands the enamel is fired deeper, in its own colour, but for a light edge along the wire: it is read on the glass itself.
   // However bright the light is, it stays so deep that ivory letters stand 4.5:1 on it. White glass is fired deeper only under the name of a book:
-  // the names in it are dark, and however little light there is, it stays so light that they can be read.
+  // the names in it are dark, and however little light there is, it stays so light that they can be read. A colour that is nearly grey is
+  // fired longest: deep, it would look black beside the others.
   float deep = paleCell > 0.5 && ink > 0.01 ? 0.0 : max(under, ink), named = dot(col, vec3(0.2126, 0.7152, 0.0722));
   if (deep > 0.01){
-    vec3 hue = pow(max(col, 0.0) / max(max(col.r, max(col.g, col.b)), 1e-4), vec3(1.2));
+    vec3 hue = max(col, 0.0) / max(max(col.r, max(col.g, col.b)), 1e-4);
+    hue = pow(hue, vec3(mix(2.6, 1.2, smoothstep(0.25, 0.7, 1.0 - min(hue.r, min(hue.g, hue.b))))));
     float edge = mix(1.0, smoothstep(0.02, 0.13, gD / max(inPx, 1.0)), smoothstep(12.0, 26.0, inPx) * (1.0 - under));
     col = mix(col, hue * 0.055 * (1.0 - exp(-named / 0.055)) / max(dot(hue, vec3(0.2126, 0.7152, 0.0722)), 1e-3), min(deep * 1.25, 1.0) * edge);
   } else if (ink > 0.01) col += max(0.3 * recede - named, 0.0) * min(ink * 1.25, 1.0);
