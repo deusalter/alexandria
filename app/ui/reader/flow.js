@@ -55,7 +55,7 @@ export function makeFlow(scroller, o) {
     const c = P.page.classList;
     c.toggle('turned', type.turned); c.toggle('scrolled', !type.turned); c.toggle('spread', g.spread); c.toggle('narrow', g.narrow);
     c.toggle('ragged', type.edge === 'ragged'); c.toggle('numbered', !!type.numbers);
-    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; placeVerse(P); if (P.page.isConnected) compose(P);
+    P.body.style.paddingTop = g.top + 'px'; P.col.style.height = type.turned ? g.pageH + 'px' : ''; if (!type.turned) large(P); placeVerse(P); if (P.page.isConnected) compose(P);
     // The opening takes whole lines, so facing pages keep one set of baselines.
     const head = P.col.querySelector('.text-head'); head.style.marginBottom = ''; if (P.page.isConnected) { const below = parseFloat(getComputedStyle(head).marginBottom) || 0, r = (head.getBoundingClientRect().height + below) % g.line; if (r) head.style.marginBottom = below + (r < 1 ? -r : g.line - r) + 'px'; }   // to the hair: a quarter of a pixel too much, and the last line of the page goes over
   }
@@ -347,19 +347,33 @@ export function makeFlow(scroller, o) {
   function anew(P) { const y = P.col.style, was = y.height, x = P.col.scrollLeft; y.height = geo.pageH - geo.line + 'px'; P.col.getBoundingClientRect(); y.height = was; P.col.getBoundingClientRect(); P.col.scrollLeft = x; }
   // A picture that just does not fit under the words before it would leave them alone on their page, and go over to the next. It is drawn
   // smaller where it keeps more than half its size by that. And it takes whole lines, so that those beside and under it stay level.
-  const HALF = .55;
-  function pictures(P) {
-    const all = [...P.col.querySelectorAll(':scope > .plate.sized:not(.leaf-plate)')]; if (!all.length) return; for (const el of all) { el.style.removeProperty('--pic-h'); el.style.paddingBlock = ''; }
-    const whole = (el) => { const r = el.getBoundingClientRect().height % geo.line; el.style.paddingBlock = r > .5 ? (geo.line - r) / 2 - .01 + 'px' : ''; }, foot = P.col.getBoundingClientRect().top + geo.pageH;
-    for (const el of all) {
-      whole(el); const above = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getBoundingClientRect(); if (!above || Math.abs(above.left - at.left) < geo.measure) continue;   // it stands under them already
-      const img = el.querySelector('img').getBoundingClientRect().height, room = Math.floor((foot - above.bottom + .5) / geo.line) * geo.line - (parseFloat(getComputedStyle(el.previousElementSibling).marginBottom) || geo.line);
-      el.style.paddingBlock = ''; const to = room - (el.getBoundingClientRect().height - img); if (to >= img * HALF && to >= geo.line * 5) { el.style.setProperty('--pic-h', to - .5 + 'px'); whole(el); if (Math.abs(el.getBoundingClientRect().left - above.left) >= geo.measure) el.style.removeProperty('--pic-h'); }
-      whole(el);
+  // Every one of them moves all that come after. So where they will stand is reckoned for all at once, in lines, and then seen: a chapter
+  // with three hundred is laid as often as one with three.
+  const HALF = .55, ROUNDS = 5, platesOf = (P) => [...P.col.querySelectorAll(':scope > .plate.sized:not(.leaf-plate)')];
+  const large = (P) => { for (const el of platesOf(P)) { el.style.removeProperty('--pic-h'); el.style.paddingBlock = ''; delete el._full; } };
+  function pictures(P, again = false) {
+    const all = platesOf(P); if (!all.length) return; const L = geo.pageH / geo.line, even = (h) => { const r = h % geo.line; return r > .5 ? geo.line - r : 0; };
+    if (!again) { large(P); for (const [el, high, own] of all.map((el) => [el, el.querySelector('img').getBoundingClientRect().height, el.getBoundingClientRect().height])) el._full = { high, more: own - high, to: null }; }
+    const draw = (el) => { const { high, more, to } = el._full, pad = even((to ?? high) + more); if (to == null) el.style.removeProperty('--pic-h'); else el.style.setProperty('--pic-h', to + 'px'); el.style.paddingBlock = pad ? pad / 2 - .01 + 'px' : ''; };
+    const lines = ({ high, more, to }) => Math.round(((to ?? high) + more + even((to ?? high) + more)) / geo.line);
+    /** Where each stands, and where what is above it ends: so many lines from the first page's top. */
+    const look = () => { const c = P.col.getBoundingClientRect(), x0 = Math.abs(P.col.scrollLeft), at = (r, y) => Math.round((rtl(P) ? c.right - r.right : r.left - c.left) / (geo.measure + geo.fold) + x0 / (geo.measure + geo.fold) - .2) * L + (y - c.top) / geo.line;
+      return all.map((el) => { const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), r = el.getBoundingClientRect(); return { above: up ? at(up, up.bottom) : 0, top: at(r, r.top), foot: at(r, r.bottom) }; }); };
+    /** What becomes of one under so many lines of room: its size, or null where it is as large as it can be; false when it goes over. */
+    const fit = (f, room) => { if (lines({ ...f, to: null }) <= room) return null; const to = Math.floor(room) * geo.line - f.more - .5; return to >= f.high * HALF && to >= geo.line * 5 ? to : false; };
+    const roomAt = (above) => L - (((above - .05) % L + L) % L + .05) - 1;
+    if (!again) all.forEach(draw);
+    for (let round = 0; round < ROUNDS; round++) {
+      const now = look(), i = now.findIndex((x, i) => { const f = all[i]._full, want = fit(f, roomAt(x.above) + .1), over = Math.floor(x.top / L + .01) > Math.floor((x.above - .05) / L); return want === false ? f.to != null : over || Math.abs((want ?? f.high) - (f.to ?? f.high)) > 1; }); if (i < 0) return;
+      let foot = null; for (let n = i; n < all.length; n++) {   // those before it stand where they should
+        const f = all[n]._full, above = foot == null ? now[n].above : foot + now[n].above - now[n - 1].foot, to = fit(f, roomAt(above) + .1); f.to = to || null;
+        foot = (to === false ? Math.ceil((above - .05) / L) * L : above + 1) + lines(f); draw(all[n]);
+      }
     }
+    const now = look(); all.forEach((el, i) => { if (el._full.to != null && now[i].top % L < .1) { el._full.to = null; draw(el); } });   // smaller for nothing
   }
   function count(P) {
-    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); pictures(P); level(P); keepWhole(P);
+    P.col.querySelector(':scope > .blank')?.remove(); P.page.style.removeProperty('--sink'); anew(P); pictures(P); level(P); keepWhole(P); pictures(P, true);
     const one = geo.measure + geo.fold; let n = Math.max(1, Math.round((P.col.scrollWidth + geo.fold) / one));
     if (geo.spread && n % 2) { P.col.append(h('div', { class: 'blank' })); P.pages = n; return Math.ceil(n / 2); }
     P.pages = n; return geo.spread ? n / 2 : n;
