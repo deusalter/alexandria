@@ -8,7 +8,10 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
+import { UNSPACED } from '../ui/js/match.js';
 import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
+import { wordsOnly } from '../ui/js/mind/drawing-read.js';
+import { safePath } from './notes/safe-names.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
 import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
@@ -20,7 +23,7 @@ import { sourceFileChanged } from './scholar/sources.mjs';
 import { madeOf } from './sync/made.mjs';
 import { watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -44,7 +47,6 @@ function saidByTwo(s) {
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
-const CJK_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/u;
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 const MEMORY_DIRS = ['memory/yours', 'memory/her'];
@@ -562,7 +564,7 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const stem = ext ? fileName.slice(0, -ext.length) : fileName;
 
   let fm = {};
-  let body = String(raw || '');
+  let body = wordsOnly(String(raw || ''), { links: true });
   if (ext === '.md') {
     const parsed = parseFrontMatter(body);
     fm = parsed.fm;
@@ -1125,7 +1127,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   content,
   content='',
   contentless_delete=1,
-  tokenize='unicode61 remove_diacritics 2'
+  tokenize="unicode61 remove_diacritics 2 categories 'L* N* Co Mn Mc'"
 );
 
 CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
@@ -1573,9 +1575,9 @@ export class ArchiveIndex extends EventEmitter {
         ? fullContent.slice(0, 520)
         : fullContent;
     const hasCjk =
-      CJK_RE.test(fullContent) ||
-      (typeof ftsTitle === 'string' && CJK_RE.test(ftsTitle)) ||
-      (typeof ftsAuthor === 'string' && CJK_RE.test(ftsAuthor))
+      UNSPACED.test(fullContent) ||
+      (typeof ftsTitle === 'string' && UNSPACED.test(ftsTitle)) ||
+      (typeof ftsAuthor === 'string' && UNSPACED.test(ftsAuthor))
         ? 1
         : 0;
     const prev = this._stmts.getSearchDocId.get(refKey);
@@ -4934,12 +4936,14 @@ export class ArchiveIndex extends EventEmitter {
       }
       const { ids, targets } = this._stmts.noteLinkTargets.get();
       const idList = JSON.parse(ids), wanted = new Set();
-      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target))) wanted.add(idList[i]); });
+      JSON.parse(targets).forEach((target, i) => { if (names.has(lastName(target)) || names.has(lastName(safePath(String(target || ''))))) wanted.add(idList[i]); });
       for (const { id } of changed) for (const l of this._stmts.noteLinkIdsBySrc.all(id)) wanted.add(l.id);
       links = [...wanted].map((id) => this._stmts.noteLinkById.get(id));
     } else links = this._stmts.allNonExternalNoteLinks.all();
     for (const lnk of links) {
-      const res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
+      let res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
+      const safe = res.status === 'unresolved' ? safePath(lnk.target_raw || '') : '';
+      if (safe && safe !== lnk.target_raw) res = resolveTarget(lnk.src_id, safe, lnk.kind); // [[What is time?]] is called What is time here
       if (res.targetId !== lnk.target_id || res.status !== lnk.status) {
         this._stmts.updateNoteLinkResolution.run(res.targetId, res.status, lnk.id);
       }
@@ -5779,7 +5783,7 @@ export class ArchiveIndex extends EventEmitter {
       } else {
         const rel = toPosixRel(String(filename));
         if (isIgnoredWatchPath(rel)) return;
-        if (rel === 'privacy/exclusions.json' || rel.startsWith('memory/notes/')) this.emit('notes-or-rules');
+        if (rel === 'privacy/exclusions.json' || rel.startsWith('memory/notes/')) this.emit('notes-or-rules', rel);
         if (this._coldIndexing.active && (rel === 'books' || rel.startsWith('books/'))) return;
         this._watchDirtyPaths.add(rel);
       }

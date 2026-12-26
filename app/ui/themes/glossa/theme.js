@@ -125,4 +125,8 @@ kit.registerTheme({
       el.append(svg);
     },
   },
+
+  decorate(main) {
+    if (/^f\//.test(kit.state.route?.arg || '')) import('./commentary.js').then((m) => m.commentary(main), () => {});
+  },
 });
