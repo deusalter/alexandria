@@ -36,7 +36,7 @@ const put = () => page.evaluate(() => {
   document.body.append(box);
 });
 const away = () => page.mouse.move(900, 700);
-const unshown = () => page.waitForFunction(() => !document.querySelector('.name-said')?.matches(':popover-open'));
+const unshown = () => page.waitForFunction(() => !document.querySelector('.name-said')?.matches(':popover-open')).catch(async () => { throw new Error(`the label stayed: ${await state()} at ${new Error().stack.split('\n')[2]?.trim()}`); });
 
 try {
   await runner.check('names: under the pointer the title is lent to one label, and given back', async () => {
@@ -107,8 +107,8 @@ try {
       window.__moving = true;
     }).then(() => { window.__moving = false; }));
     await shows('A second one');
-    await page.evaluate(() => { document.getElementById('probe').style.top = '304px'; });
-    await unshown();
+    await page.evaluate(() => { window.__toggles = []; document.querySelector('.name-said').addEventListener('toggle', (e) => window.__toggles.push([e.newState, Math.round(performance.now())])); window.__from = Math.round(performance.now()); document.getElementById('probe').style.top = '304px'; });
+    await unshown().catch(async (e) => { throw new Error(`${e.message} ${await page.evaluate(() => JSON.stringify([window.__from, window.__toggles]))}`); });
     await shows('A second one');
     await away();
   });
