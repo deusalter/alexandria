@@ -37,6 +37,7 @@ await planetBooksSuite(async ({ check, page, graph, rest, names, down }) => {
 
   await check('pressing the name of a book opens its card', async () => {
     await page.keyboard.press('0');
+    await graph.waitForFunction(() => window.__planet.C.D > 2); // the app hands the key on: until then it rests where it was
     await rest();
     await page.mouse.move(640, 20);
     // beside the globe, where there is nothing but the name

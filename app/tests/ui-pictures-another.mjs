@@ -18,6 +18,9 @@ await againSuite(async ({ check, page, middle, painted, paints, back, wears }) =
     await page.waitForTimeout(760);
     await page.keyboard.press('Delete');
     await page.waitForFunction(t => ![...document.querySelectorAll('.sh-title')].some(e => e.textContent === t), LONG.title);
+    // The word of it lies over the choice of a graph in a window this small, and goes after eight seconds.
+    await page.waitForFunction(() => /is in the trash/.test(document.getElementById('toast').textContent));
+    await page.evaluate(() => (document.getElementById('toast').hidden = true));
     await paints({ ...LONG, colours: { coal: '#200604', moss: '#2c8a5c' }, pane: { colour: 'moss' } });
     await middle(LONG.title);
     must((await src()) !== first, 'it has the address of the old one');
