@@ -20,6 +20,7 @@ import { store } from './store.js';
 import { go, redraw } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
+import { askBox } from './ask-box.js';
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
@@ -39,6 +40,10 @@ keeps(() => Promise.race([store.settled(), new Promise(r => setTimeout(r, 1500))
 window.alexandriaDesktop?.onMemoryAdded?.(({ id }) => {
   refresh(id ? [{ kind: 'memory', action: 'added', id }] : []).catch(() => {});
 });
+
+window.alexandriaDesktop?.onRightMenu?.((menu, choose) => import('./right-menu.js').then(m => m.rightMenu(menu, choose), () => {}));
+
+window.alexandriaDesktop?.onQuestion?.(askBox); // the module is here from the start: the question may be that the archive stopped answering
 
 start();
 listen();

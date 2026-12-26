@@ -20,11 +20,12 @@ import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entrie
 export { naturalSort };
 import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 import { sourceFileChanged } from './scholar/sources.mjs';
+import { isAnswering } from './agents/going-on.mjs';
 import { wordsOn } from '../ui/js/mind/words-on.js';
 import { madeOf } from './sync/made.mjs';
 import { watchFolder, watchTree } from './watch-tree.mjs';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 /** Where two agents disagree first, in the last answers there are: { by, text, against }. Null when they do not. */
 function partingOf(s) {
@@ -46,6 +47,17 @@ function saidByTwo(s) {
   return turns.slice(first + 1).flatMap((t) => (t?.by === 'you'
     ? [line('you', t.text)]
     : (Array.isArray(t?.claims) ? t.claims : []).flatMap((c) => [line(t.by, c?.text), ...wordsOn(c).map((w) => line(w.by, w.why))]))).filter(Boolean);
+}
+/** The last question and what came of it, when an answer to it was stopped or failed, or is still coming: { from: which turn it is, turns }. */
+function brokeOff(s) {
+  const turns = Array.isArray(s.turns) ? s.turns : [], from = turns.findLastIndex((t) => t?.by === 'you'), last = turns.slice(from);
+  if (from < 0 || !last.some((t) => ['stopped', 'failed', 'streaming'].includes(t?.status))) return null;
+  return { from, turns: last.filter(Boolean).map((t) => ({ by: safeToString(t.by), text: safeToString(t.text), status: safeToString(t.status) || 'done' })) };
+}
+/** An answer that nobody is giving any more was broken off: the app ended before it could be said. */
+function nowOrNever(archiveDir, s) {
+  if (!s?.broke?.turns?.some((t) => t.status === 'streaming') || isAnswering(archiveDir, s.id)) return s;
+  return { ...s, broke: { ...s.broke, turns: s.broke.turns.map((t) => (t.status === 'streaming' ? { ...t, status: 'stopped' } : t)) } };
 }
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
@@ -4811,7 +4823,7 @@ export class ArchiveIndex extends EventEmitter {
         prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
-        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : {}),
+        ...(Array.isArray(s.two) ? { two: s.two.map((a) => safeToString(a)), parting: partingOf(s), response: saidByTwo(s) } : brokeOff(s) ? { broke: brokeOff(s) } : {}),
         residue: {
           gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],
@@ -5594,7 +5606,7 @@ export class ArchiveIndex extends EventEmitter {
     // 7. Summons
     const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
     sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const summons = sumRows.map((r) => cachedQuestion(r.data_json));
+    const summons = sumRows.map((r) => nowOrNever(this.archiveDir, cachedQuestion(r.data_json)));
 
     // 8. State
     const state = this.getState();

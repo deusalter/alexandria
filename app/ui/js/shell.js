@@ -1,7 +1,7 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
 import { goOnAdding } from './adding.js';
-import { askOnRedraw, askOpen } from './ask.js';
+import { askOnRedraw, askOpen, takeUp } from './ask.js';
 import { on } from './bus.js';
 import { commands, run, keyed } from './commands.js';
 import { h, twin } from './dom.js';
@@ -82,6 +82,7 @@ const ctx = {
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
+let landed = null; // until the frame after that: whether you are where it put you, which may be short of there
 let named = ''; // the place last said
 
 function drawOrnament() {
@@ -187,7 +188,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -211,9 +212,14 @@ function render(options = {}) {
   if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
-  if (scroller) scroller.scrollTop = 0;
-  // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  // Drawn again where you are, it stands there at once: what you scroll next goes on from there. Once more when the margins are laid out; on a
+  // slow computer that can be a while, and if you have moved by then you stay where you are.
+  if (scroller) scroller.scrollTop = keep || 0;
+  landed = null;
+  if (scroll != null && scroller && !state.place.arriving) {
+    const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
+    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  }
   document.body.classList.remove('quiet');
   // A place that is still being fetched is said, and takes the keyboard, when it is there.
   if (state.place.late) coming = true;
@@ -337,6 +343,7 @@ export async function start() {
   on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else drawAgain(); }); // Settings shows a theme by wearing it
   startRouter({ fresh, first });
   startUnsent();
+  takeUp().catch(e => console.error(e));
   goOnAdding();
   if (store.get('ten.coming', []).length) import('./places/classics.js').then(m => m.goOnWithTheTen()).catch(() => { /* at the next start */ }); // those of the ten that had not come when the window closed
   look();
