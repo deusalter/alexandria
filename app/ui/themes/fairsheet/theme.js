@@ -138,7 +138,9 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('600 100px "STIX Two Text"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.
     shelf(el, ctx) {
@@ -155,6 +157,9 @@ kit.registerTheme({
       });
     },
 
+    // ── Reader and Studio: every chapter in the list of contents has its coastal view (views.js), once there is a page to open it from.
+    furniture(el) { import('./views.js').then(m => m.watch(el.closest('#main') || document), () => {}); },
+
     // ── Ornament: Admiralty double neat line & outer-flank coastal washes ──
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
@@ -164,4 +169,6 @@ kit.registerTheme({
       el.append(frame);
     },
   },
+  // The days you wrote on lie beside your notes as a coast (days.js).
+  decorate(main, ctx) { if (ctx.surface === 'human-memory') import('./days.js').then(m => m.watch(main), () => {}); },
 });

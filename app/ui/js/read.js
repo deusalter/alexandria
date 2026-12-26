@@ -3,7 +3,7 @@
    as long as you stay where you were when you said it. */
 import { A } from './archive.js';
 import { on } from './bus.js';
-import { howFar, movedOn } from './how-far.js';
+import { finished, howFar, movedOn } from './how-far.js';
 import { store } from './store.js';
 
 const came = new WeakMap(); // for each book what the archive has of it, and what it says here
@@ -20,6 +20,8 @@ export function tell(w) {
   const kept = came.get(w), as = k => (kept && kept.said[k] === w[k] ? kept.had[k] : w[k] || undefined), had = { status: as('status'), progress: as('progress') };
   const word = readOn(w), said = howFar(had, placeIn(w), word); Object.assign(w, said); came.set(w, { had, said });
 }
+/** You are through with it: opening it is reading it again, from its beginning. */
+export const through = w => { tell(w); return finished(w, store.get('place.' + w.id, null), store.get('said.' + w.id, null)); };
 /** Every book does. */
 export const tellAll = () => A.works.forEach(tell);
 on('archive:changed', tellAll);

@@ -4,6 +4,7 @@ import { A, api, chapterOf, date, firstChapterOf } from './archive.js';
 import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
+import { through } from './read.js';
 import { bookName, hrefFor } from './router.js';
 import { store } from './store.js';
 import { calledOf } from './mind/dates.js';
@@ -27,9 +28,10 @@ export const madeFor = async day => (await api('GET', '/api/morning?day=' + day)
     go where you stopped, or it could only be yesterday's page again and no agent made another. Asked once, at the start. */
 export async function opensHere(now = new Date()) {
   const day = dayOf(now), before = store.get('opened', null), again = before === day;
-  if (!again) store.set('opened', day);
+  if (again) return opensLate(now);
+  store.set('opened', day);
   const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length) || store.get('last.note', null);
-  if (again || store.get('opens', 'morning') !== 'morning' || (!begun && !before)) return false; // the very first start is the Library's
+  if (store.get('opens', 'morning') !== 'morning' || (!begun && !before)) return false; // the very first start is the Library's
   const [back, older] = await given(day);
   if (!begun && !older.some(n => passageIn(n.content))) return false; // or once your notes are here, before you have read or written anything
   const made = plan(now, null, back, older);
@@ -41,6 +43,7 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 /** How long some words are, in words of a language that puts spaces between them. */
 const count = s => (s.match(/\S+/g) || []).length + Math.round((s.match(UNSPACED) || []).length * .4);
 const ENDED = /[.!?…。！？؟।]["”’'»」)\]*_]*$/;
+export const finished = s => ENDED.test(s);
 
 /** What a part is called, unless it is called what the whole is: a book of one chapter often says its title again, in capitals. */
 const partOf = (part, ...whole) => (part && !whole.some(w => w && part.localeCompare(w, undefined, { sensitivity: 'base' }) === 0) ? part : '');
@@ -89,6 +92,7 @@ export function brokenAt(text, at) {
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
 const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs() leaves it out
+export const lengthOf = s => count(s.replace(ASIDE, ''));
 /** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
 const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))
   .map(cuts => s => { const asides = [...s.matchAll(ASIDE)].map(m => [m.index, m.index + m[0].length]); return cuts(s).filter(([a, b]) => !asides.some(([from, to]) => a < to && b > from)); });
@@ -130,9 +134,9 @@ async function lastNote() {
 }
 function inNote() {
   const found = noted && brokenAt(...plainAt(noted.content, noted.at)), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
-  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], mark: `${day.id} ${hash(found.words)}`, ...found };
+  if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], from: { day: day.id, date: day.date, body: noted.content, at: noted.at }, mark: `${day.id} ${hash(found.words)}`, ...found };
   const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
-  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], mark: `${noted.path} ${hash(found.words)}`, ...found };
+  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], from: { path: noted.path, body: noted.content, at: noted.at }, mark: `${noted.path} ${hash(found.words)}`, ...found };
 }
 /** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */
 const writing = () => inNote() || inDraft();
@@ -151,7 +155,7 @@ function inDraft() {
   let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
   const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
-  return found && stopped(ms, c, found);
+  return found && stopped(ms, c, { from: { ms: ms.id, n: c.n, body, at }, ...found });
 }
 const stopped = (ms, c, found) => ({ kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title === found.words ? '' : partOf(c.title, ms.title), keys: ['last.studio', 'place.' + ms.id], mark: `${c.id} ${hash(found.words)}`, ...found });
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
@@ -170,11 +174,14 @@ const OFF = /^[ \t]*(?:(?:(?:[-*+]|\d{1,9}[.)])[ \t]+\[[^\]\n]\]|\[\^[^\]\n]+\]:
 const OVER = /(?:^(?![ \t]*(?:[-*+>|]|\d{1,9}[.)])[ \t])[ \t]*\S.*\n)+[ \t]*(?:=+|-{3,})[ \t]*$/gm; // a heading with a line drawn under it
 const SEE = /(?<=[.!?…。！？"”)][ \t]*)(?:see(?: also)?|cf\.?):?[ \t]+(?:\[\[[^\]\n]*\]\](?:,|[ \t]|and)*)+\.?[ \t]*$/gim; // "See [[another note]]." after the last sentence only points somewhere
 const BUSY = /https?:|www\.|::|\{\{|<%|\$\$|<\/?[a-z]/i; // an address, a field, a formula
+/** _Italics_ of a note as *italics*, every letter in its place. */
+export const starred = s => s.replace(/(?<![\p{L}\p{N}_*\\])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])/gu, (_, m, words) => '*'.repeat(m.length) + words + '*'.repeat(m.length));
+/** Your own words in a text of yours, without marks, quotations, tasks and headings, and where a place in it is then. */
+export const yoursAt = (text, at = 0) => plainAt(...without(text, at, OFF));
 /** A passage of a note, as it stands there without its marks: the first that has some length and ends as a sentence does, or else a shorter one, or a line that has no full stop. '' if there is none. */
 export function passageIn(text) {
   const front = MARKUP[1][0], ended = [], other = [];
-  const plain = plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OVER, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]
-    .replace(/(?<![\p{L}\p{N}_*\\])(_{1,3})(?=\S)([^_\n]+?)(?<=\S)\1(?![\p{L}\p{N}_])/gu, (_, m, words) => '*'.repeat(m.length) + words + '*'.repeat(m.length));
+  const plain = starred(plainAt(text.replace(/\r\n?/g, '\n').replace(front, '').replace(OVER, '').replace(OFF, '').replace(SEE, '').replace(/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+/gm, '\n'))[0]);
   for (const part of plain.split(/\n[ \t]*\n/)) {
     let words = '', wide = false; // lines broken by hand at a width are one paragraph; short ones are verse
     for (const line of part.split('\n').map(l => l.trim().replace(/(?:\s+#[^\s#]+)+$/, '')).filter(Boolean)) {
@@ -279,12 +286,13 @@ const pictures = w => !!w.scanned && !w.machineReading;
 const opening = w => ((w.toc || []).find(t => t.chars > 2000) || {}).textId || (w.anchorTexts || [])[0];
 /** Your books. The guide is one of them once you have marked something in it. */
 const books = () => { const marked = new Set(A.annotations.map(a => a.workId)); return A.works.filter(w => !w.guide || marked.has(w.id)); };
-/** The book you were last in, or the last that came. */
+/** The book you were last in, or the last that came. One you have read to its end gives way to the next one you are in, or have not begun. */
 function inHand() {
   const last = store.get('last.reader', null), was = last && workOf(last), been = w => store.when('place.' + w.id);
   // One that is gone: then the book you were in before it.
-  const begun = (was && String(was.id).startsWith('w-') && A.get(was.id)) || books().filter(been).sort((a, b) => been(b) - been(a))[0];
-  return { last, begun: !!begun, w: begun || books().sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] };
+  const pick = all => { const begun = (was && String(was.id).startsWith('w-') && all.includes(A.get(was.id)) && A.get(was.id)) || all.filter(been).sort((a, b) => been(b) - been(a))[0]; return { last, begun: !!begun, w: begun || all.sort((a, b) => (String(a.acquired) < String(b.acquired) ? 1 : -1))[0] }; };
+  const all = [...new Set([...books(), ...A.works.filter(w => was && w.id === was.id)])], on = pick(all.filter(w => !through(w)));
+  return on.w ? on : pick(all);
 }
 /** The paragraph of a book you stopped in. */
 const placeIn = () => { const { w } = inHand(); return w ? store.get('place.' + w.id, null)?.block || null : null; };
@@ -297,7 +305,7 @@ function reading() {
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {
-  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
+  const now = inHand().w, free = id ? A.works.filter(w => w.id === id) : books().filter(w => w !== now && !through(w) && !pictures(w) && opening(w) && !shown.has(w.id)), w = free[hash(day) % free.length];
   return w ? Object.assign(open('shelf', w, opening(w)), { id: w.id, href: hrefFor(w.id) }) : null;
 }
 
@@ -330,28 +338,53 @@ function marked(m) {
 }
 
 // ---------- what was found, and a question ----------
-/** Whether two passages have six words in a row in common, or all the words of a shorter one: then they are the same one, seen twice. */
+/** Whether two passages are the same one, seen twice: they have six words in a row in common, or all the words of a shorter one, unless it is only a phrase.
+    In a script without spaces twelve letters, or all of eight. */
 function same(a, b) {
-  const [x, y] = [a, b].map(s => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []), n = Math.min(6, x.length, y.length), rows = w => w.slice(0, w.length - n + 1).map((_, i) => w.slice(i, i + n).join(' ')).filter(s => s.length > 7), all = new Set(rows(x));
-  return n > 0 && rows(y).some(s => all.has(s));
+  const [x, y] = [a, b].map(s => s.replace(ASIDE, '').toLowerCase().replace(UNSPACED, ' $& ').match(/[\p{L}\p{N}]+/gu) || []), [most, few] = [a, b].every(s => s.search(UNSPACED) >= 0) ? [12, 8] : [6, 4];
+  const n = Math.min(most, x.length, y.length), rows = w => w.slice(0, w.length - n + 1).map((_, i) => w.slice(i, i + n).join(' ')), all = new Set(rows(x));
+  return n < few ? n > 0 && x.join(' ') === y.join(' ') : rows(y).some(s => all.has(s));
 }
-/** The passages of a book, or of yours, that a thing shows. */
-const shows = (t, big) => (t.kind === 'found' ? t.ends.map(e => e.words) : t.kind === 'marked' ? [t.a.quote] : t.kind === 'note' ? [t.words] : /^(reading|shelf)$/.test(t.kind) ? [t.said(big ? { most: 58 } : { least: 14, most: 32 }).next.join(' ')] : []);
-const KEPT = ['reading', 'marked', 'note', 'shelf', 'found'];
-/** No passage stands on the page twice. What leads stays, then the book you are in, then a mark, and what was found gives way: it is still where it was, and a mark comes back another day. */
+/** The passages of a book, or of yours, that a thing shows, and the soft words round them. */
+function shows(t, big) {
+  if (/^(reading|shelf)$/.test(t.kind)) { const on = t.said(big ? { most: 58 } : { least: 14, most: 32 }); return [[on.next.join(' ')], [on.before]]; }
+  if (t.kind === 'marked') { const on = big ? t.said() : {}; return [[t.a.quote], [on.before, on.after]]; }
+  if (t.kind === 'writing') return big && t.leaf ? [t.leaf(270).map(p => p.runs.map(r => r.words).join('')), []] : [[t.words], [t.before]];
+  return [t.kind === 'found' ? t.ends.map(e => e.words) : t.kind === 'note' ? [t.words] : [], []];
+}
+const KEPT = ['reading', 'marked', 'note', 'shelf', 'found'], place = t => /^(writing|reading)$/.test(t.kind);
+/** No passage stands on the page twice. What you wrote last stays, then what leads, then the book you are in, then a mark, and what was found gives way: it is still
+    where it was, and comes another day. A sentence that is only among the soft words round a passage is left out there. */
 function once(things, by) {
-  const had = [], out = new Set(), STAY = by ? ['found', ...KEPT] : KEPT; // on a page an agent made, what it chose stays
-  for (const t of [things[0], ...things.slice(1).sort((a, b) => STAY.indexOf(a.kind) - STAY.indexOf(b.kind))]) { const mine = shows(t, t === things[0]); if (mine.some(s => had.some(h => same(s, h)))) out.add(t); else had.push(...mine); }
+  const had = [], out = new Set(), STAY = by ? ['found', ...KEPT] : KEPT; // on a page an agent made, what leads and what it chose stays
+  const rank = t => (t.kind === 'writing' && !by ? -2 : t === things[0] ? -1 : t.kind === 'writing' ? 1.5 : STAY.indexOf(t.kind) + 1), twice = (a, b) => a.some(s => s && b.some(x => x && same(s, x)));
+  for (const t of [...things].sort((a, b) => rank(a) - rank(b))) {
+    const [mine, soft] = shows(t, t === things[0]);
+    if (had.some(x => !(place(t) && place(x.t)) && twice(mine, x.mine))) out.add(t); else had.push({ t, mine, soft }); // both places you stopped at stay, though you had written down what you read
+  }
+  for (const [i, { t, soft }] of had.entries()) { const others = had.flatMap((x, k) => (k === i ? [] : k < i ? [...x.mine, ...x.soft] : x.mine)); if (twice(soft, others)) bare(t, s => twice([s], others)); }
   return things.filter(t => !out.has(t));
+}
+/** Of the soft words round a passage only those stay that join it without a sentence that stands elsewhere. */
+function bare(t, elsewhere) {
+  const parts = (s = '') => sentences(s).map(at => s.slice(...at)), before = s => parts(s).reduce((had, x) => (elsewhere(x) ? '' : had + x), ''), after = s => { const all = parts(s), k = all.findIndex(elsewhere); return (k < 0 ? all : all.slice(0, k)).join('').trimEnd(); };
+  if (t.kind === 'writing') t.before = before(t.before);
+  else { const { said } = t; t.said = how => { const on = said(how); return { ...on, before: before(on.before), after: after(on.after) }; }; }
+}
+/** What gave way was not seen: it does not count as shown. */
+function unseen(gone) {
+  const kept = store.get('morning', null), pages = [kept?.page, kept?.page?.theirs].filter(Boolean); let some = false;
+  for (const t of gone) for (const p of pages) if (t.id && p[t.kind] === t.id) { delete p[t.kind]; some = true; }
+  if (some) store.set('morning', kept);
 }
 export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
     ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: partOf(t && t.title, name), yours: !/^[taw]-/.test(ref) }; }) };
 };
-function found(id, shown, here = null) {
-  // One that has the same words at both sides, or is about the paragraph you stopped in, stands there on another day.
-  const twice = d => { const [a, b] = (d.nodes || []).filter(n => n.quote); return !b || same(a.quote, b.quote) || a.ref === here || b.ref === here; };
+function found(id, shown, here = null, wrote = '') {
+  // One that has the same words at both sides, or is about the paragraph you stopped in or the sentence you stopped writing at, stands there on another day.
+  const twice = d => { const [a, b] = (d.nodes || []).filter(n => n.quote); return !b || same(a.quote, b.quote) || [a, b].some(n => n.ref === here || same(n.quote, wrote)); };
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id) && !twice(d)));
   const d = all.find(x => x.id === id) || all.sort((a, b) => (`${a.date} ${a.id}` < `${b.date} ${b.id}` ? 1 : -1))[0];
   return d && d.status !== 'dismissed' ? foundAs(d) : null;
@@ -427,7 +460,7 @@ function plan(now, by = null, back = null, older = []) {
   const shown = new Set(past.flatMap(p => [p.found, p.question, p.asked, p.shelf, p.note, p.theirs?.found]).filter(Boolean)), stood = (past.at(-1) || {}).stood || {};
   const places = [writing(), reading()].filter(Boolean), resting = places.filter(t => left(t, past));
   const wrote = places.filter(t => t.kind === 'writing' && !resting.includes(t)).map(t => `${t.before} ${t.words}`).join();
-  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown, placeIn()), question(page && page.question, shown, wrote)].filter(Boolean);
+  let things = [...places.filter(t => !resting.includes(t)), found(page && page.found, shown, placeIn(), wrote), question(page && page.question, shown, wrote)].filter(Boolean);
   const come = earlier(older, [things.find(t => t.kind === 'question')?.id, things.some(t => t.kind === 'writing') && noted && (noted.day || 'note:' + noted.path)]);
   if (!places.length && !things.length && !come) return null;
   const fresh = things.filter(t => !t.mark || t.mark !== stood[t.kind]);
@@ -488,13 +521,38 @@ export function keepMark(t, change) {
   const kept = store.get('morning', null), m = kept?.page?.marked?.find(x => x.id === t.id && x.work === t.work.id);
   if (m) { Object.assign(m, change); store.set('morning', kept); }
 }
+// ---------- in the evening ----------
+const isLate = now => now.getHours() >= 17 || now.getHours() < 4; // when it begins for you: evening.js
+let asked = null; // the start asks, and the page straight after it
+/** What you wrote last, with what of it you wrote today, or null: before the evening, or when it is little. Only the text you were in last is read for it. */
+function wroteToday(now) {
+  const t = writing(); if (!t?.from) return null;
+  if (!asked || now - asked.now > 5000 || asked.mark !== t.mark || asked.body !== t.from.body) asked = { now, mark: t.mark, body: t.from.body, got: import('./evening.js').then(m => m.writtenToday(t.from, now)).catch(() => null) };
+  return asked.got.then(leaf => leaf && { ...t, leaf });
+}
+/** Whether the app opens on this page once more: at the first start of an evening, when you have written that day. */
+async function opensLate(now) {
+  if (!isLate(now) || store.get('opens', 'morning') !== 'morning' || store.get('evening', null)?.day === dayOf(now)) return false;
+  const late = new Promise(done => { setTimeout(done, 1500); }); // you came to write, perhaps: it is not waited for longer
+  return !!(await Promise.race([lastNote().then(() => wroteToday(now)), late]));
+}
+/** The page of the day, late: what you wrote today leads, and all the rest stands as it did. If you have asked an agent for another page since, that one stays. */
+async function inEvening(made, now, by) {
+  const wrote = made && isLate(now) && await wroteToday(now); if (!wrote) return made;
+  const day = dayOf(now), laid = by ? hash(JSON.stringify(by)) : 0, kept = store.get('evening', null), morning = store.get('morning', null);
+  if (kept?.day !== day) store.set('evening', { day, laid }); else if (laid && laid !== kept.laid) return made;
+  // The sentence you stopped at has not had its morning yet, also when the page of this day is only made now.
+  if (morning?.page?.stood?.writing === wrote.mark) { const { writing: _, ...stood } = morning.page.stood; store.set('morning', { ...morning, page: { ...morning.page, stood } }); }
+  return { page: { ...made.page, lead: 'writing', side: 'l' }, things: [wrote, ...made.things.filter(t => !/^(writing|note)$/.test(t.kind) && !(t.kind === 'question' && t.id === wrote.from.day))].slice(0, FULL) }; // a question you asked that day stands among your words
+}
+
 /** What stands on the page now, for an agent that is asked to change it: which things, and only of an agent's own what and which. Not a
     word of yours or of a book is in it: what an agent may read of them, the server gives it (server/morning.mjs). */
 export let standing = null;
 /** Today's page with every word on it. by: how an agent composed it, if one did. */
 export async function today(now = new Date(), by = null) {
-  const made = plan(now, await withWords(by), ...(await given(dayOf(now))));
-  if (made) { await Promise.all(made.things.map(t => t.load && t.load())); made.things = once(made.things, by); }
+  const made = await inEvening(plan(now, await withWords(by), ...(await given(dayOf(now)))), now, by);
+  if (made) { await Promise.all(made.things.map(t => t.load && t.load())); const all = made.things; made.things = once(all, by); unseen(all.filter(t => !made.things.includes(t))); }
   standing = made && { side: made.page.side, things: made.things.map(t => ({ kind: /^(shelf|marked|note)$/.test(t.kind) ? 'passage' : t.kind, ...(t.agent ? { ref: t.about, words: t.words } : t.kind === 'found' ? { ref: t.id } : {}) })) };
   return made && { ...made.page, things: made.things };
 }
