@@ -568,6 +568,7 @@ html[data-theme=glossa] .gl-verses canvas { position: absolute; top: 0; left: ca
 html[data-theme=glossa] .gl-verses > canvas:not(.gl-leaf) { clip-path: var(--gl-out); }
 html[data-theme=glossa] .gl-seen { position: absolute; inset: 0; }
 html[data-theme=glossa] .fe[data-verses] { gap: var(--gl-gap, 2px); }
-html[data-theme=glossa] .fe[data-verses] .fe-year { margin-bottom: calc(6 * var(--u) - var(--gl-gap, 2px) / 2); } /* a name stands nearer to its own stanza than to the one above it */
+html[data-theme=glossa] .fe[data-verses] .fe-year { margin-bottom: calc(5 * var(--u) - var(--gl-gap, 2px) / 2); } /* a name stands nearer to its own stanza than to the one above it */
 html[data-theme=glossa] .fe[data-verses] i { opacity: 0; }
+html[data-theme=glossa] .fe[data-verses] + .fe-tip { margin-right: calc(34 * var(--u)); }
 @media (forced-colors: active) { html[data-theme=glossa] .gl-verses { display: none; } html[data-theme=glossa] .fe[data-verses] i { opacity: 1; } }
