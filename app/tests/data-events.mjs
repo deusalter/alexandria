@@ -839,6 +839,11 @@ async function run() {
         nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'After.md'), '# After\n');
         await until(() => has('After.md'), 'the new note is not listed');
         assert.ok(told < 200, `told of ${told} times`);
+        nodeFs.rmSync(notes, { recursive: true }); await until(() => !has('After.md'), 'it is still listed'); await new Promise((r) => setTimeout(r, 700)); // now the folder above is watched
+        nodeFs.rmSync(path.dirname(notes), { recursive: true }); await new Promise((r) => setTimeout(r, 700));
+        nodeFs.mkdirSync(notes, { recursive: true }); nodeFs.writeFileSync(path.join(notes, 'Again.md'), '# Again\n');
+        await until(() => has('Again.md'), 'after the folder above went too, the new note is not listed');
+        assert.ok(told < 400, `told of ${told} times`);
       } finally {
         nodeFs.watch = origWatch;
         await flushAndCloseNoteIndex(its);

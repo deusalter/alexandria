@@ -444,7 +444,15 @@ function awaitNotesRoot(archiveDir, key, entry) {
   try {
     const w = (entry.awaited = watchFolder(above, { persistent: false }, look));
     w.unref?.();
-    w.on('error', done);
+    w.on('error', () => {
+      done();
+      // That folder went too: the next one above it is watched.
+      setTimeout(() => {
+        if (dbCache.get(key) !== entry) return;
+        attachNotesWatcher(archiveDir, entry);
+        if (entry.watcher) triggerWatcherSync(archiveDir, key, entry);
+      }, 500).unref();
+    });
     if (fs.existsSync(root)) look(); // it came while we began
   } catch {
     // Non-fatal: the next look at the notes finds them
