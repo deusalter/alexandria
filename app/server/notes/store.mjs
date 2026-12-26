@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { tagsAsked } from '../../ui/js/mind/tags.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -45,6 +46,7 @@ import {
   queryBacklinks,
   queryOutgoingLinks,
   queryUnresolvedLinks,
+  filesTagged,
   queryListSearch,
   queryNamed,
   querySearchNotes,
@@ -806,9 +808,13 @@ export async function listNotes(
 
   const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
   const off = Math.max(0, Number(offset) || 0);
+  // #book is the tag, not the word: those that have it, and that say what else is typed.
+  const asked = among.length ? { tags: [] } : tagsAsked(q), tagged = asked.tags.length ? filesTagged(db, asked.tags) : null;
+  if (tagged && !asked.rest) sort = 'updated';
 
-  if (among.length || (typeof q === 'string' && q.trim())) {
-    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, q, {
+  if (among.length || (typeof q === 'string' && q.trim() && (!tagged || asked.rest))) {
+    const { total, rows } = among.length ? queryNamed(db, among) : queryListSearch(db, tagged ? asked.rest : q, {
+      tagged,
       folder: folderNorm,
       recursive,
       tag,
@@ -822,6 +828,7 @@ export async function listNotes(
       limit: cap,
       offset: off,
       q: (q || '').trim(),
+      ...(tagged ? { tagged: true } : {}),
       notes: rows.map((r) => ({
         id: `note:${r.path}`,
         path: r.path,
@@ -872,6 +879,11 @@ export async function listNotes(
     params.push(tLower);
   }
 
+  if (tagged) {
+    where.push(tagged.sql);
+    params.push(...tagged.params);
+  }
+
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const orderSql =
     sort === 'updated'
@@ -893,6 +905,7 @@ export async function listNotes(
     total: totalRow?.c || 0,
     limit: cap,
     offset: off,
+    ...(tagged ? { tagged: true } : {}),
     notes: rows.map((r) => ({
       id: `note:${r.path}`,
       path: r.path,
