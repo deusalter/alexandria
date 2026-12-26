@@ -38,7 +38,7 @@ export function makePanel(o) {
   }
   // Your own words are found too: they stand first, with those of the book they are about.
   function inNotes(q) {
-    const re = pattern(q); if (!re) return [];
+    const re = pattern(q, { parted: true }); if (!re) return [];
     return o.notes().flatMap((x) => { const m = x.note && [...x.note.matchAll(re)].filter((m) => m[0]); if (!m?.length) return []; let at = 0; const parts = m.flatMap((m) => { const out = [x.note.slice(at, m.index), h('b', null, m[0])]; at = m.index + m[0].length; return out; }); return [{ ...x, painted: [...parts, x.note.slice(at)] }]; });
   }
   const head = (id) => { const c = o.book.chapter(id); return h('div', { class: 'pp-head', role: 'presentation' }, printed([c?.label, c?.title].filter(Boolean).join('  '), o.book.lang)); };
