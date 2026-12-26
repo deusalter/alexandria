@@ -1,0 +1,262 @@
+#!/usr/bin/env node
+// The earlier days of a note that was renamed since: they are kept under the name it had, and shown under the one it has.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { mock } from 'node:test';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { copyToTrash } from '../server/fs-atomic.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, noteThatWas, restorePageVersion } from '../server/history/engine.mjs';
+import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
+import { moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
+
+let failed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${String(err?.message || err).replace(/\s+/g, ' ').trim()}`);
+  }
+}
+
+const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-history-renamed-'));
+const at = (day, hour = 9) => mock.timers.setTime(Date.parse(`2026-12-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:00:00`));
+mock.timers.enable({ apis: ['Date'], now: 0 });
+
+const N = 'memory/notes/';
+let count = 0;
+/** An archive with what a person does in it: writes, renames, and the copy that is made each morning. */
+async function archive() {
+  const dir = path.join(tmpRoot, String(++count));
+  await ensureArchiveLayout(dir);
+  const abs = (name) => path.join(dir, 'memory', 'notes', ...name.split('/'));
+  const history = async (name) => listPageHistory(dir, { relPath: N + name });
+  return {
+    dir,
+    history,
+    there: (name) => fs.readFile(abs(name), 'utf8').catch(() => null),
+    write: async (name, words) => { await fs.mkdir(path.dirname(abs(name)), { recursive: true }); await fs.writeFile(abs(name), words); },
+    rename: (from, to) => moveNoteOrFolder(dir, from, to),
+    morning: () => captureArchiveSnapshot(dir, { auto: true }),
+    /** The words of each earlier day that its page lists, the newest first. */
+    words: async (name) => {
+      const out = [];
+      for (const v of (await history(name)).versions) out.push((await getPageVersionDetail(dir, { relPath: N + name, versionId: v.id })).text);
+      return out;
+    },
+    /** Every file under history/ that says this. */
+    says: async (text) => {
+      const files = (await fs.readdir(path.join(dir, 'history'), { recursive: true, withFileTypes: true })).filter((e) => e.isFile());
+      const has = await Promise.all(files.map((e) => fs.readFile(path.join(e.parentPath, e.name), 'utf8').then((raw) => raw.includes(text))));
+      return files.filter((_, i) => has[i]).map((e) => e.name);
+    },
+  };
+}
+
+/** Written on the 1st and 2nd as Untitled, called The lamp on the evening of the 2nd, and written on since. */
+async function lamp() {
+  const a = await archive();
+  at(1); await a.write('Untitled.md', 'one\n'); await a.morning();
+  at(2); await a.write('Untitled.md', 'one two\n'); await a.morning();
+  at(2, 20); await a.rename('Untitled.md', 'The lamp.md'); await a.write('The lamp.md', 'one two three\n');
+  at(3); await a.morning();
+  return a;
+}
+
+try {
+  await check('a note that you renamed has the days from before, and they come back into it', async () => {
+    const a = await lamp();
+    assert.deepEqual(await a.words('The lamp.md'), ['one two three\n', 'one two\n', 'one\n']);
+    const first = (await a.history('The lamp.md')).versions.at(-1);
+    assert.equal((await restorePageVersion(a.dir, { relPath: `${N}The lamp.md`, versionId: first.id })).path, `${N}The lamp.md`);
+    assert.deepEqual([await a.there('The lamp.md'), await a.there('Untitled.md')], ['one\n', null]);
+  });
+
+  await check('the name it had leads to it, as from a day on which it had that name', async () => {
+    const a = await lamp();
+    const old = await a.history('Untitled.md');
+    assert.deepEqual([old.path, old.versions.length], [`${N}The lamp.md`, 3]);
+  });
+
+  await check('who asks for it by its old name is told the new one, but not once another note had that name', async () => {
+    const a = await lamp();
+    assert.deepEqual([await noteThatWas(a.dir, 'Untitled.md'), await noteThatWas(a.dir, 'The lamp.md'), await noteThatWas(a.dir, 'Never.md')], ['The lamp.md', null, null]);
+    at(3, 12); await a.write('Untitled.md', 'another\n'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'it is there');
+    await trashPath(a.dir, 'Untitled.md'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'thrown away');
+    assert.equal((await a.history('Untitled.md')).path, `${N}Untitled.md`);
+    const b = await lamp(); at(3, 12); await trashPath(b.dir, 'The lamp.md'); assert.equal(await noteThatWas(b.dir, 'Untitled.md'), null, 'it is gone itself');
+  });
+
+  await check('a new note with that name has its own days, and each is forgotten by itself', async () => {
+    const a = await lamp();
+    at(4); await a.write('Untitled.md', 'another\n'); await a.morning();
+    assert.deepEqual(await a.words('Untitled.md'), ['another\n']);
+    assert.equal((await a.words('The lamp.md')).length, 4);
+    await forgetHistoryPaths(a.dir, { relPath: `${N}Untitled.md` });
+    assert.deepEqual([(await a.words('Untitled.md')).length, (await a.words('The lamp.md')).length], [0, 4]);
+    at(5); await a.morning();
+    await forgetHistoryPaths(a.dir, { relPath: `${N}The lamp.md` });
+    assert.deepEqual([await a.words('Untitled.md'), await a.words('The lamp.md')], [['another\n'], []]);
+    assert.deepEqual([await a.says('The lamp'), await a.says('one two')], [[], []], 'nothing names it any more');
+  });
+
+  await check('also when its folder was renamed, and it was moved out of it', async () => {
+    const a = await archive();
+    at(1); await a.write('Things/Bell.md', 'one\n'); await a.write('Things/Rope.md', 'rope\n'); await a.morning();
+    at(1, 20); await a.rename('Things', 'Objects'); await a.write('Objects/Bell.md', 'one two\n'); at(2); await a.morning();
+    at(2, 20); await a.rename('Objects/Bell.md', 'Bell.md'); await a.write('Bell.md', 'one two three\n'); at(3); await a.morning();
+    assert.deepEqual(await a.words('Bell.md'), ['one two three\n', 'one two\n', 'one\n']);
+    assert.equal((await a.words('Objects/Rope.md')).length, 3);
+    assert.equal((await a.history('Things/Bell.md')).path, `${N}Bell.md`);
+  });
+
+  await check('and when you took the new name back', async () => {
+    const a = await lamp();
+    at(3, 20); await a.rename('The lamp.md', 'Untitled.md');
+    at(4); await a.morning();
+    assert.equal((await a.words('Untitled.md')).length, 4);
+  });
+
+  await check('when a day comes back on which it had the other name, it has its days under that', async () => {
+    const a = await lamp();
+    const first = (await a.history('The lamp.md')).versions.at(-1).id.slice('snap:'.length);
+    at(4); await restoreArchiveToDaySafe(a.dir, first, { keepNewerFiles: false });
+    assert.deepEqual([await a.there('Untitled.md'), await a.there('The lamp.md')], ['one\n', null]);
+    assert.deepEqual((await a.words('Untitled.md')).slice(-2), ['one two\n', 'one\n']);
+  });
+
+  await check('what was put aside under the name it had is its own, and not that of a new note', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'written over\n'); await copyToTrash(a.dir, path.join(a.dir, 'memory', 'notes', 'Untitled.md'));
+    at(1, 12); await a.write('Untitled.md', 'x\n'); await a.rename('Untitled.md', 'The lamp.md');
+    assert.deepEqual(await a.words('The lamp.md'), ['written over\n']);
+    at(1, 15); await a.write('Untitled.md', 'another\n');
+    assert.deepEqual([await a.words('Untitled.md'), await a.words('The lamp.md')], [[], ['written over\n']]);
+  });
+
+  await check('two notes that had the same two names, one after the other, are not mixed up', async () => {
+    const a = await archive();
+    at(1); await a.write('Untitled.md', 'first 1\n'); await a.morning(); at(1, 20); await a.rename('Untitled.md', 'Draft.md');
+    at(2); await a.write('Draft.md', 'first 2\n'); await a.morning(); at(2, 20); await a.rename('Draft.md', 'Finished.md');
+    at(3); await a.write('Untitled.md', 'second 3\n'); await a.morning(); at(3, 20); await a.rename('Untitled.md', 'Draft.md');
+    at(4); await a.write('Draft.md', 'second 4\n'); await a.morning();
+    assert.deepEqual(await a.words('Draft.md'), ['second 4\n', 'second 3\n']);
+    await forgetHistoryPaths(a.dir, { relPath: `${N}Draft.md` });
+    assert.deepEqual(await a.words('Finished.md'), ['first 2\n', 'first 2\n', 'first 2\n', 'first 1\n']);
+  });
+
+  await check('a day that comes late from another computer keeps the note whose name another has now, also when that one was forgotten', async () => {
+    const a = await archive(), days = path.join(a.dir, 'history', 'days'), away = path.join(a.dir, 'late');
+    at(1); await a.write('Untitled.md', 'lamp\n'); await a.morning();
+    await fs.mkdir(away); for (const f of await fs.readdir(days)) await fs.rename(path.join(days, f), path.join(away, f));
+    at(1, 20); await a.rename('Untitled.md', 'The lamp.md');
+    at(2); await a.write('Untitled.md', 'scratch\n'); await a.morning(); await forgetHistoryPaths(a.dir, { relPath: `${N}Untitled.md` });
+    for (const f of await fs.readdir(away)) await fs.rename(path.join(away, f), path.join(days, f));
+    assert.deepEqual([await a.words('The lamp.md'), await a.words('Untitled.md')], [['lamp\n', 'lamp\n'], []]);
+  });
+
+  /** The same archive on another computer; and what is only on one of them goes to the other, as a sync program brings it. */
+  const second = async (a) => { const b = await archive(); await fs.cp(a.dir, b.dir, { recursive: true, filter: (p) => !p.includes('.alexandria') }); return b; };
+  const bring = (from, to, what) => fs.cp(path.join(from.dir, 'history', what), path.join(to.dir, 'history', what), { recursive: true });
+  const renamesOf = async (a) => Object.fromEntries(await Promise.all((await fs.readdir(path.join(a.dir, 'history', 'renamed')).catch(() => [])).map(async (f) => [f, await fs.readFile(path.join(a.dir, 'history', 'renamed', f), 'utf8')])));
+
+  await check('forgotten on one computer, a note is taken out of the lines of the other by that one itself', async () => {
+    const a = await archive();
+    at(1); for (const n of ['A', 'B', 'Untitled']) await a.write(`${n}.md`, `${n} one\n`); await a.morning();
+    at(1, 20); await a.rename('A.md', 'A two.md'); await a.rename('Untitled.md', 'The lamp.md');
+    at(2); await a.write('A two.md', 'A two\n'); await a.write('The lamp.md', 'lamp two\n'); await a.morning();
+    const b = await second(a), was = await renamesOf(b), [[file, lines]] = Object.entries(was);
+    at(2, 12); await forgetHistoryPaths(b.dir, { relPath: `${N}The lamp.md` });
+    assert.deepEqual(await renamesOf(b), was, 'the file of the other computer'); assert.deepEqual(await b.words('The lamp.md'), []);
+    await bring(b, a, 'forgotten'); at(3); await a.morning();
+    assert.deepEqual([(await a.says('Untitled.md')).length, (await a.says('A two.md')).length > 0], [0, true]);
+    // Two versions of the file, whoever made them: a rename that both of them tell is one.
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', file.replace('.jsonl', '.sync-conflict-20261202-120500-COMPAAA.jsonl')), lines);
+    assert.deepEqual(await a.words('A two.md'), ['A two\n', 'A two\n', 'A one\n']);
+    at(4); await a.morning(); assert.equal((await a.says('Untitled.md')).length, 0);
+  });
+
+  await check('what was forgotten does not come up in a new note that has its old name, when a day comes late', async () => {
+    const a = await archive(), days = path.join(a.dir, 'history', 'days');
+    at(1); await a.write('Untitled.md', 'secret\n'); const b = await second(a); await a.morning(); await b.morning();
+    at(1, 20); await a.rename('Untitled.md', 'The lamp.md'); await a.write('The lamp.md', 'secret, two\n');
+    at(2); await a.write('Untitled.md', 'groceries\n'); await a.morning(); await forgetHistoryPaths(a.dir, { relPath: `${N}The lamp.md` });
+    await bring(b, a, 'days'); await bring(b, a, 'objects');
+    assert.equal((await fs.readdir(days)).length, 3);
+    assert.deepEqual([await a.words('Untitled.md'), await a.words('The lamp.md')], [['groceries\n'], []]);
+    at(4); await a.morning(); assert.deepEqual([await a.words('Untitled.md'), await a.says('secret\n')], [['groceries\n', 'groceries\n'], []]);
+  });
+
+  await check('nor does a new note have the days of one that you threw away under its next name', async () => {
+    const a = await lamp();
+    at(3, 12); const { trashed } = await trashPath(a.dir, 'The lamp.md');
+    at(4); await a.write('Untitled.md', 'groceries\n'); await a.morning();
+    assert.deepEqual(await a.words('Untitled.md'), ['groceries\n']);
+    await restoreTrash(a.dir, trashed.id); assert.equal((await a.words('The lamp.md')).length, 3, 'it has them when it comes back');
+  });
+
+  await check('the name it had leads to it also when its old folder was renamed after it was moved out', async () => {
+    const a = await archive();
+    at(1); await a.write('Things/Bell.md', 'one\n'); await a.write('Things/Rope.md', 'rope\n'); await a.morning();
+    at(1, 18); await a.rename('Things/Bell.md', 'Bell.md'); at(1, 20); await a.rename('Things', 'Objects'); at(3); await a.morning();
+    const old = await a.history('Things/Bell.md'); assert.deepEqual([old.path, old.versions.length], [`${N}Bell.md`, 2]);
+    assert.equal((await a.history('Things/Rope.md')).path, `${N}Objects/Rope.md`);
+    at(3, 12); await trashPath(a.dir, 'Bell.md'); assert.equal((await a.history('Things/Bell.md')).path, `${N}Things/Bell.md`, 'thrown away');
+  });
+
+  await check('renames and forgetting at the same moment keep every line that is to stay', async () => {
+    const a = await lamp();
+    for (const n of ['A', 'B', 'C', 'D']) await a.write(`${n}.md`, `${n}\n`);
+    at(3, 12); await Promise.all([...['A', 'B', 'C', 'D'].map((n) => a.rename(`${n}.md`, `${n} two.md`)), forgetHistoryPaths(a.dir, { relPath: `${N}The lamp.md` })]);
+    const lines = (await Promise.all((await fs.readdir(path.join(a.dir, 'history', 'renamed'))).map((f) => fs.readFile(path.join(a.dir, 'history', 'renamed', f), 'utf8')))).join('').trim().split('\n').map((l) => JSON.parse(l).to.slice(N.length));
+    assert.deepEqual(lines.sort(), ['A two.md', 'B two.md', 'C two.md', 'D two.md']);
+  });
+
+  await check('who asks for one that another program renamed is told its name too, but not of those that are alike', async () => {
+    const a = await archive(), rename = (from, to) => fs.rename(path.join(a.dir, 'memory', 'notes', from), path.join(a.dir, 'memory', 'notes', to)), where = async (...names) => Promise.all(names.map((n) => noteThatWas(a.dir, n)));
+    await fs.mkdir(path.join(a.dir, 'memory', 'notes', 'Things'), { recursive: true });
+    for (const n of ['A', 'B', 'C', 'Bell']) await a.write(`${n}.md`, `${n[0]}\n`); await a.write('Bell.md', 'It rings.\n');
+    const then = new Date('2026-12-01T08:00:00Z'); for (const n of ['A', 'B', 'C']) await fs.utimes(path.join(a.dir, 'memory', 'notes', `${n}.md`), then, then);
+    await syncNoteIndex(a.dir); for (const [from, to] of [['A.md', 'X.md'], ['B.md', 'Y.md'], ['C.md', 'Things/C.md'], ['Bell.md', 'Buoy.md']]) await rename(from, to); await syncNoteIndex(a.dir);
+    assert.deepEqual(await where('A.md', 'B.md', 'C.md', 'Bell.md', 'Buoy.md'), [null, null, 'Things/C.md', 'Buoy.md', null]);
+    await rename('Buoy.md', 'Sea bell.md'); await syncNoteIndex(a.dir); await a.rename('Sea bell.md', 'The bell.md'); assert.deepEqual(await where('Bell.md', 'Buoy.md', 'Sea bell.md'), ['The bell.md', 'The bell.md', 'The bell.md']);
+    await trashPath(a.dir, 'The bell.md'); assert.deepEqual(await where('Bell.md', 'Sea bell.md'), [null, null]);
+  });
+
+  await check('of several notes that had one name, it leads to the last one, whoever renamed that', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), where = () => noteThatWas(a.dir, 'Untitled.md');
+    const begin = async (words, day) => { await a.write('Untitled.md', words); await fs.utimes(abs('Untitled.md'), new Date(`2026-12-0${day}T08:00:00`), new Date(`2026-12-0${day}T08:00:00`)); await syncNoteIndex(a.dir); };
+    at(1); await begin('gulls\n', 1); await a.rename('Untitled.md', 'Gulls.md'); assert.equal(await where(), 'Gulls.md');
+    at(2); await begin('the terns\n', 2); await fs.rename(abs('Untitled.md'), abs('Terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Terns.md');
+    at(3); await begin('an auk\n', 3); await a.rename('Untitled.md', 'Auk.md'); assert.equal(await where(), 'Auk.md');
+    at(4); await fs.rename(abs('Terns.md'), abs('Sea terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Auk.md', 'the older one has another name again');
+    at(5); await begin('a skua\n', 5); await fs.rm(abs('Untitled.md')); await syncNoteIndex(a.dir); assert.equal(await where(), null, 'the last one is gone');
+  });
+
+  await check('a rename on another computer is known by its line, also when the file comes with other words', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), then = new Date('2026-12-01T08:00:00');
+    at(1); await a.write('Fog.md', 'fog\n'); await fs.utimes(abs('Fog.md'), then, then); await syncNoteIndex(a.dir);
+    await fs.mkdir(path.join(a.dir, 'history', 'renamed'), { recursive: true });
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), `${JSON.stringify({ at: '2026-12-02T20:00:00.000Z', from: `${N}Fog.md`, to: `${N}Sea fog.md` })}\n`);
+    at(3); await fs.rm(abs('Fog.md')); await a.write('Sea fog.md', 'fog at sea\n'); await syncNoteIndex(a.dir);
+    assert.equal(await noteThatWas(a.dir, 'Fog.md'), 'Sea fog.md');
+  });
+
+  await check('a line that has not arrived whole, or that leads out of the notes, is left aside', async () => {
+    const a = await lamp();
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), '{"at":"2026-12-02T10:00:00.000Z","from":"memory/notes/../../x.md","to":"memory/notes/The lamp.md"}\n{"at":"2026-12-02T1');
+    assert.equal((await a.words('The lamp.md')).length, 3);
+  });
+} finally {
+  mock.timers.reset();
+  await closeAllNoteIndexes?.();
+  await fs.rm(tmpRoot, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
+}
+
+console.log(`failed: ${failed}`);
+if (failed) process.exit(1);

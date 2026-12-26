@@ -485,6 +485,12 @@ async function run() {
       assert.ok(ch1.blocks[0].text.includes('بدأت الرحلة'));
     });
 
+    await check('the cover Project Gutenberg makes for a book without one is left out, and a real one stays', async () => {
+      const read = (name) => fs.readFile(path.join(STARTER_DIR, name)), cover = async (buf, name) => (await importEpubBuffer(await fs.mkdtemp(path.join(tmpArchive, 'covers-')), buf, name)).work.cover;
+      const phaedrus = await read('phaedrus.epub'), elsewhere = new AdmZip(phaedrus); elsewhere.updateFile('OEBPS/content.opf', Buffer.from(elsewhere.readAsText('OEBPS/content.opf').replace(/(www\.)?gutenberg\.org/g, 'example.org')));
+      assert.deepEqual((await Promise.all([cover(phaedrus, 'phaedrus.epub'), read('emerson-essays.epub').then((b) => cover(b, 'emerson-essays.epub')), read('urn-burial.epub').then((b) => cover(b, 'urn-burial.epub')), cover(elsewhere.toBuffer(), 'elsewhere.epub')])).map(Boolean), [false, false, true, true]);
+    });
+
     // 3. Real starter-library EPUBs: reader-like checks on real books
     await check('Real starter-library EPUBs open at real text, keep backmatter at end, preserve order, and do not fabricate labels', async () => {
       // Moby-Dick

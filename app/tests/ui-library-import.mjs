@@ -33,11 +33,12 @@ try {
   await runner.check('empty archive renders Library empty state without sample content', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint`, { waitUntil: 'load' });
     await page.waitForSelector('[data-empty]', { timeout: 6000 });
+    await page.waitForFunction(() => /Add your own/.test(document.getElementById('main').innerText), null, { timeout: 15000 }).catch(() => {});   // it comes with the first books, once their letters are here
     const txt = await page.locator('#main').innerText();
     if (/Ines Varley|The Unlit Coast/i.test(txt) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty real archive');
     }
-    if (!/Add your own/.test(txt)) throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120));
+    await page.getByRole('button', { name: 'Add your own' }).waitFor({ timeout: 6000 }).catch(() => { throw new Error('Expected a way to add your own, got: ' + txt.slice(0, 120)); }); // it comes with the ten, a moment after the page
   });
 
   // 2. Empty states on other places do not throw

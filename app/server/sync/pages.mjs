@@ -213,8 +213,10 @@ export async function copyIn(rel, dirAbs, name, siblingNames) {
  */
 export async function copiesLeftAlone(rootAbs, rels) {
   const gone = new Map(); // folder -> names that are no longer there
+  const here = new Set();
+  for (let i = 0; i < rels.length; i += 32) await Promise.all(rels.slice(i, i + 32).map(async (rel) => await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null) && here.add(rel)));
   for (const rel of rels) {
-    if (await fs.stat(path.join(rootAbs, ...rel.split('/'))).catch(() => null)) continue;
+    if (here.has(rel)) continue;
     const dir = path.posix.dirname(rel);
     if (!gone.has(dir)) gone.set(dir, []);
     gone.get(dir).push(path.posix.basename(rel));
