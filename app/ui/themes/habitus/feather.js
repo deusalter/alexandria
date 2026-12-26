@@ -9,7 +9,8 @@ const NS = 'http://www.w3.org/2000/svg', { max } = Math;
 export function feather(side) {
   const stalk = document.createElementNS(NS, 'svg'); stalk.setAttribute('class', 'hb-sp hb-arm'); stalk.setAttribute('aria-hidden', 'true'); stalk.setAttribute('style', '--px:1px;width:1px;height:1px'); let edge = null;
   const grow = () => {
-    const all = [...edge.children], u = kit.scale, x = 8 * u; if (!edge.offsetWidth || !all.some((c) => c.matches('i'))) { stalk.remove(); return; }
+    const all = [...edge.children], u = kit.scale, x = 8 * u; if (!edge.offsetWidth || !all.some((c) => c.matches('i'))) { stalk.remove(); edge.classList.remove('hb-grown'); return; }
+    edge.classList.add('hb-grown');   // not asked with :has(.hb-barb) i: that has every word of an open book styled again, in any theme
     // First everything is measured, then drawn.
     const at = all.map((c) => ({ c, line: c.matches('i'), month: c.matches('.fe-month, i.first'), year: c.matches('.fe-year:not(.fe-month)'), y: c.offsetTop, w: c.offsetWidth, h: c.offsetHeight, x: c.offsetLeft })), lines = at.filter((o) => o.line);
     // Months without a name of their own begin at their first line.

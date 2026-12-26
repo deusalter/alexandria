@@ -508,13 +508,14 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 
 /* A folder: the text, the rules, and across them its commentary (commentary.js). The text stands where it stood; the page goes on to the window's edge. */
 @media (min-width: 860px) {
+  /* What stands in the list is named: after a :has(…), "> *" has every word of an open book styled again, in any theme. */
   html[data-theme=glossa] .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
     --text: min(calc(800 * var(--u)), calc(100% - 244 * var(--u) - var(--s-6)));
     & > .nt-side { display: none; }
     & > .nt-leaf { grid-column: 2 / -1; box-shadow: -1px 0 0 var(--rule), -3px 0 0 var(--ground), -4px 0 0 var(--gl-faint); }
     & > .nt-leaf::after { content: ""; position: absolute; left: var(--text); inset-block: 0; width: 1px; background: var(--rule); box-shadow: 2px 0 0 var(--ground), 3px 0 0 var(--gl-faint); pointer-events: none; }
     & .fp { display: grid; grid-template-columns: var(--text) minmax(0, 1fr); grid-auto-rows: max-content; align-content: start; padding-right: 0; }
-    & .fp > * { grid-column: 1; margin-right: var(--s-6); }
+    & .fp > :where(.ns-title, .fp-row, .fp-lates, .fp-prints, .fp-files, .mbt, .gl-from) { grid-column: 1; margin-right: var(--s-6); }
     & .fp > .fp-row:has(+ .gl-from) { align-self: center; } /* a short note stands at the middle of its many names, at the point of the brace */
     & .fp > .gl-from { grid-column: 2; margin: calc(6 * var(--u)) 0 calc(6 * var(--u)) calc(14 * var(--u)); }
     @media (max-width: 1199px) { --text: calc(100% - 192 * var(--u) - var(--s-5)); }
@@ -524,7 +525,7 @@ html[data-theme=glossa] .mind .ns-title { padding-top: .16em; margin-top: -.16em
 @media (min-width: 1200px) and (max-width: 1539px) {
   html[data-theme=glossa] body.hand-open .nts:has(> .nt-leaf > .fp:not(.cs) > a.fp-row[href^="#human-memory/n/"]) {
     & > .nt-leaf::after { content: none; }
-    & .fp { display: block; padding-right: var(--s-6); } & .fp > * { margin-right: 0; } & .fp > .gl-from { margin: 0 0 var(--s-3) calc(116 * var(--u)); }
+    & .fp { display: block; padding-right: var(--s-6); } & .fp > :where(.ns-title, .fp-row, .fp-lates, .fp-prints, .fp-files, .mbt, .gl-from) { margin-right: 0; } & .fp > .gl-from { margin: 0 0 var(--s-3) calc(116 * var(--u)); }
   }
 }
 .gl-from { list-style: none; align-self: center; position: relative; margin: 0; padding: 0 0 0 calc(34 * var(--u)); font: italic 400 var(--t-3)/1.3 var(--f-you); color: var(--ink-you); }
