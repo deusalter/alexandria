@@ -7,7 +7,7 @@ import { atomicWriteJson, moveToTrash, safeResolve } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { getDraft } from '../manuscripts/draft.mjs';
 import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
-import { objectsIn } from '../manuscripts/suggestions.mjs';
+import { notReadable, objectsIn } from '../manuscripts/suggestions.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, stands } from '../../ui/desk/passage.js';
 import { closed, struck } from '../../ui/desk/withheld.js';
@@ -107,16 +107,16 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
     try {
       if (parts.length > 1) {
         const most = Math.max(2, Math.floor((MOST * places.length) / long(places) / parts.length)), keep = new Set();
-        for (const part of parts) await say(part, siftFor({ ...who, places: part, most }), objectsIn((o) => { for (const n of (Array.isArray(o.keep) ? o.keep : []).slice(0, most)) keep.add(n); })); places = places.filter((p) => keep.has(p.i));
+        for (const part of parts) { let chose = false; await say(part, siftFor({ ...who, places: part, most }), objectsIn((o) => { chose ||= Array.isArray(o.keep); for (const n of (Array.isArray(o.keep) ? o.keep : []).slice(0, most)) keep.add(n); })); if (!chose) throw new Error(notReadable(agent)); } places = places.filter((p) => keep.has(p.i));
       }
       if (places.length > 1) {
         // What you have said is meant goes along where both of its passages are among the places that are sent anyway.
         const goes = (s) => { const i = places.findIndex((p) => p.n === s.chapter), at = i < 0 ? -1 : stands(places[i].text, s), to = at + s.words.length; return at >= 0 && !places[i].open.slice(at, to).includes('\0') && places.some((p) => p.n === s.chapter && p.from <= at && p.to >= to); };
         const meant = (await read(archiveDir, id)).list.filter((d) => isOne(d) && d.state === 'meant' && keyOf(d.name) === keyOf(line.name) && goes(d.first) && goes(d.second)); let last = Promise.resolve(), wrong = null;
         // Kept before it is shown. One that is there already, or that the person has put away, is not brought again.
-        const keep = async (p) => { const d = await change(archiveDir, id, (list) => { if (list.some((x) => isOne(x) && samePair(x, p, places))) return null; const n = 1 + list.reduce((m, x) => Math.max(m, Number(/^d-(\d+)$/.exec(x?.id)?.[1]) || 0), 0), one = { id: 'd-' + String(n).padStart(4, '0'), agent, date: new Date().toISOString(), name: line.name, ...p, state: 'open' }; list.push(one); return one; }); if (d) { added++; tell('found', { disagreement: d }); } };
-        const take = objectsIn((o) => { for (const x of Array.isArray(o.disagreements) ? o.disagreements : [o]) { if (x?.none) continue; const p = pairOf(x, places); if (!p) { dropped++; continue; } last = last.then(() => keep(p)).catch((e) => { wrong ||= e; }); } });
-        try { await say(places, promptFor({ ...who, places, meant }), take); } finally { await last; } if (wrong) throw wrong;
+        let said = false; const keep = async (p) => { const d = await change(archiveDir, id, (list) => { if (list.some((x) => isOne(x) && samePair(x, p, places))) return null; const n = 1 + list.reduce((m, x) => Math.max(m, Number(/^d-(\d+)$/.exec(x?.id)?.[1]) || 0), 0), one = { id: 'd-' + String(n).padStart(4, '0'), agent, date: new Date().toISOString(), name: line.name, ...p, state: 'open' }; list.push(one); return one; }); if (d) { added++; tell('found', { disagreement: d }); } };
+        const take = objectsIn((o) => { said ||= Array.isArray(o.disagreements); for (const x of Array.isArray(o.disagreements) ? o.disagreements : [o]) { if (x?.none) { said = true; continue; } if (!x || typeof x !== 'object' || !('first' in x || 'second' in x)) continue; said = true; const p = pairOf(x, places); if (!p) { dropped++; continue; } last = last.then(() => keep(p)).catch((e) => { wrong ||= e; }); } });
+        try { await say(places, promptFor({ ...who, places, meant }), take); } finally { await last; } if (wrong) throw wrong; if (!said) throw new Error(notReadable(agent));       // that there is none is said, never silence
       }
     } catch (e) { throw signal?.aborted ? e : Object.assign(e, { added }); } finally { signal?.removeEventListener('abort', off); }
     return { added, dropped };

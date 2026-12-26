@@ -532,7 +532,7 @@ function compose(page) {
     tie();
   };
   keepSettled(spread, settle);
-  stack.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  stack.show();
   ready();
   line.look();
   if (!q.value) q.focus({ preventScroll: true });
