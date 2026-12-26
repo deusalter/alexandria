@@ -128,45 +128,47 @@ export const BOOT_LOADER_SCRIPT = `(function () {
     document.close();
   }
 
+  function kept() {
+    try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { return ''; }
+  }
+
+  // Opens the page with this token; it is kept once the server has taken it.
+  function opens(token) {
+    if (!token) return false;
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', window.location.pathname + window.location.search, false);
+      xhr.setRequestHeader('X-Alexandria-Token', token);
+      xhr.setRequestHeader('X-Alexandria-Shell', '1');
+      xhr.send();
+      if (xhr.status === 200 && xhr.responseText) {
+        try { window.localStorage.setItem(STORAGE_KEY, token); } catch (_e) {}
+        document.open();
+        document.write(xhr.responseText);
+        document.close();
+        return true;
+      }
+      if (xhr.status === 403 && token === kept()) {
+        try { window.localStorage.removeItem(STORAGE_KEY); } catch (_e) {}
+      }
+    } catch (_e) {}
+    return false;
+  }
+
   var token = '';
   var hash = window.location.hash || '';
   if (hash.indexOf(FRAG_PREFIX) === 0) {
     var raw = hash.slice(FRAG_PREFIX.length);
     var ampIdx = raw.indexOf('&hash=');
     var extracted = ampIdx >= 0 ? raw.slice(0, ampIdx) : raw;
-    var restHash = ampIdx >= 0 ? decodeURIComponent(raw.slice(ampIdx + 6)) : '';
+    var restHash = '';
+    try { restHash = ampIdx >= 0 ? decodeURIComponent(raw.slice(ampIdx + 6)) : ''; } catch (_e) {}
     try { token = decodeURIComponent(extracted); } catch (_e) { token = extracted; }
-    if (token) {
-      try { window.localStorage.setItem(STORAGE_KEY, token); } catch (_e) {}
-    }
     var cleanUrl = window.location.pathname + window.location.search + (restHash && restHash[0] === '#' ? restHash : '');
     try { window.history.replaceState(window.history.state, '', cleanUrl); } catch (_e) {}
   }
 
-  if (!token) {
-    try { token = window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { token = ''; }
-  }
-  if (!token) {
-    showLocked();
-    return;
-  }
-
-  try {
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', window.location.pathname + window.location.search, false);
-    xhr.setRequestHeader('X-Alexandria-Token', token);
-    xhr.setRequestHeader('X-Alexandria-Shell', '1');
-    xhr.send();
-    if (xhr.status === 200 && xhr.responseText) {
-      document.open();
-      document.write(xhr.responseText);
-      document.close();
-      return;
-    }
-    if (xhr.status === 403) {
-      try { window.localStorage.removeItem(STORAGE_KEY); } catch (_e) {}
-    }
-  } catch (_e) {}
+  if (opens(token) || opens(kept())) return;
   showLocked();
 })();
 `;
@@ -177,6 +179,15 @@ export const BOOT_LOADER_SCRIPT = `(function () {
 export const SESSION_CLIENT_SCRIPT = `(function () {
   'use strict';
   var STORAGE_KEY = 'alexandria.token';
+
+  // A start link opened where the app is open already: the page begins anew with it, and nothing remembers the address.
+  function anew(e) {
+    if (window.location.hash.indexOf('#alexandria-token=') !== 0) return;
+    e.stopImmediatePropagation();
+    if (e.type === 'hashchange') window.location.reload();
+  }
+  window.addEventListener('popstate', anew, true); // it comes first
+  window.addEventListener('hashchange', anew, true);
 
   var origFetch = window.fetch;
   if (typeof origFetch !== 'function') return;
@@ -216,9 +227,13 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
   var blobCache = new Map();
   var MAX_CACHED_BLOBS = 128;
 
-  window.__alexandriaLoadImage = function (imgEl, url) {
-    if (!imgEl || !url) return;
+  // afresh: its file is another one now. Without an element it is only forgotten.
+  window.__alexandriaLoadImage = function (imgEl, url, afresh) {
+    if (!url) return;
     var key = String(url);
+    if (afresh) blobCache.delete(key);
+    if (!imgEl) return;
+    imgEl.dataset.from = key;
     var pending = blobCache.get(key);
     if (!pending) {
       pending = window.fetch(key).then(function (res) {
@@ -236,9 +251,10 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
       }
       blobCache.set(key, pending);
     }
+    imgEl.alexandriaAsked = pending; // an older answer may come after a newer one
     pending.then(function (blobUrl) {
-      imgEl.src = blobUrl;
-    }).catch(function () { imgEl.dispatchEvent(new Event('error')); });
+      if (imgEl.alexandriaAsked === pending) imgEl.src = blobUrl;
+    }).catch(function () { if (imgEl.alexandriaAsked === pending) imgEl.dispatchEvent(new Event('error')); });
   };
 })();
 `;
