@@ -17,7 +17,7 @@ import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -35,17 +35,18 @@ const TABLE_EXTS = new Set(['.csv', '.tsv']);
 const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
 const openings = new Map(); // resolvedArchiveDir -> the opening that is under way
 const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
+const lookQueues = new Map(); // the same for those that look through all notes: they do not stand in the way of a write
 const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
 
 /**
  * Serialize archive note index and filesystem mutations per archive so background
  * syncs and concurrent writes can never race or drop newly created notes.
  */
-export function enqueueArchiveOp(archiveDir, fn) {
+export function enqueueArchiveOp(archiveDir, fn, line = archiveQueues) {
   const key = path.resolve(archiveDir);
-  const prev = archiveQueues.get(key) || Promise.resolve();
+  const prev = line.get(key) || Promise.resolve();
   const next = prev.then(fn, fn);
-  archiveQueues.set(key, next.catch(() => {}));
+  line.set(key, next.catch(() => {}));
   return next;
 }
 
@@ -303,10 +304,11 @@ async function openAnew(archiveDir, key, dbPath) {
     watchTimer: null,
     watchDirty: false,
     awaited: null,
+    restUntil: 0, // see lookSoon
     pendingWatchFiles: new Set(),
     pendingWatchUnknown: false,
-    recentInAppPaths: new Map(),
     lookup: null,
+    apart: new Set(), // the workers that read many notes now: { worker, meanwhile }
   };
   dbCache.set(key, entry);
   attachNotesWatcher(archiveDir, entry);
@@ -332,89 +334,42 @@ export function getCachedLookup(archiveDir, db) {
   }
   return buildLookupFromDb(db);
 }
-export function markInAppPath(archiveDir, relPath) {
-  const entry = dbCache.get(path.resolve(archiveDir));
-  if (!entry || !relPath) return;
-  const now = Date.now();
-  const norm = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
-  entry.recentInAppPaths.set(norm, now + 600);
-  const parent = path.posix.dirname(norm);
-  if (parent && parent !== '.') {
-    entry.recentInAppPaths.set(parent, now + 600);
-  }
-  if (entry.recentInAppPaths.size > 256) {
-    for (const [k, exp] of entry.recentInAppPaths) {
-      if (exp <= now) entry.recentInAppPaths.delete(k);
-    }
-  }
-}
 
-async function isBatchSelfEcho(archiveDir, entry, pendingFiles) {
+/**
+ * Whether the index holds these files as they are on the disk: then there is nothing to look for, as after each save in
+ * the app. Runs in the line of the writes, so no save is caught half done. What changes inside a folder is told under
+ * its own name; of the folder itself only its names are compared.
+ */
+async function isTakenIn(archiveDir, entry, pendingFiles) {
   const root = notesRootDir(archiveDir);
-  const now = Date.now();
-  const exact = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
-  const anyCase = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE lower(path) = ? LIMIT 1');
-  const lookup = (rel) => exact.get(rel) || anyCase.get(rel.toLowerCase()); // the second reads every row: only when the first finds nothing
+  const byPath = entry.db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const names = entry.db.prepare('SELECT name FROM files WHERE folder = ?');
+  const isFolder = entry.db.prepare('SELECT 1 FROM folders WHERE path = ?');
   for (const rel of pendingFiles) {
-    const keyLower = rel.toLowerCase();
-    const exp = entry.recentInAppPaths?.get(keyLower);
-    if (!exp || exp <= now) return false;
-    let absPath;
-    try {
-      absPath = safeResolve(root, rel);
-    } catch {
-      return false;
-    }
+    const row = byPath.get(rel);
     let st = null;
     try {
-      st = await fsp.lstat(absPath);
+      st = await fsp.lstat(safeResolve(root, rel));
     } catch (err) {
-      if (!err || err.code !== 'ENOENT') return false;
+      if (err?.code !== 'ENOENT') return false;
     }
     if (!st) {
-      // File removed on disk: self-echo only if already removed from index
-      const row = lookup(rel);
-      if (row) return false;
-      continue;
-    }
-    if (st.isDirectory()) {
-      // Parent directory mtime notification from atomicWriteFile on Windows: still check
-      // whether an external file appeared or changed inside this folder.
-      let dirEntries;
-      try {
-        dirEntries = await fsp.readdir(absPath, { withFileTypes: true });
-      } catch {
-        return false;
-      }
-      for (const ent of dirEntries) {
-        if (!ent.isFile()) continue;
+      if (row || isFolder.get(rel)) return false;
+    } else if (st.isDirectory()) {
+      if (rel && !isFolder.get(rel)) return false;
+      const known = new Set(names.all(rel).map((x) => x.name));
+      for (const ent of await fsp.readdir(safeResolve(root, rel), { withFileTypes: true })) {
         if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
-        const childRel = rel ? `${rel}/${ent.name}` : ent.name;
-        const childRow = lookup(childRel);
-        if (!childRow) return false;
-        let childSt;
-        try {
-          childSt = await fsp.lstat(path.join(absPath, ent.name));
-        } catch {
-          return false;
-        }
-        if (Math.round(childSt.mtimeMs) !== childRow.mtime_ms || childSt.size !== childRow.size) {
-          return false;
-        }
-      }
-      continue;
+        if (ent.isDirectory() ? !isFolder.get(rel ? `${rel}/${ent.name}` : ent.name) : ent.isFile() && !known.delete(ent.name)) return false;
     }
-    if (!st.isFile()) return false;
-    const row = lookup(rel);
-    if (!row) return false;
-    if (Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) {
-      return false;
-    }
+      if (known.size > 0) return false;
+    } else if (!row || Math.round(st.mtimeMs) !== row.mtime_ms || st.size !== row.size) return false;
   }
   return true;
 }
 
-function triggerWatcherSync(archiveDir, key, entry) {
+/** Looks through all notes, or, given a few `files`, only when one of them is not in the index yet. */
+function triggerWatcherSync(archiveDir, key, entry, files = null) {
   const latest = dbCache.get(key);
   if (!latest || latest !== entry) return;
   if (latest.bgSync) {
@@ -422,17 +377,50 @@ function triggerWatcherSync(archiveDir, key, entry) {
     return;
   }
   latest.watchDirty = false;
-  latest.bgSync = syncNoteIndex(archiveDir)
+  latest.bgSync = (async () => {
+    if (files && latest.lastSyncMs && await enqueueArchiveOp(archiveDir, () => isTakenIn(archiveDir, latest, files)).catch(() => false)) return null;
+    const began = Date.now();
+    try {
+      return await syncNoteIndex(archiveDir);
+    } finally {
+      latest.restUntil = Date.now() + Math.min((Date.now() - began) * 4, 5_000);
+    }
+  })()
     .catch(() => {})
     .finally(() => {
-      const c = dbCache.get(key);
-      if (!c || c !== entry) return;
-      c.bgSync = null;
-      if (c.watchDirty) {
-        c.watchDirty = false;
+      entry.bgSync = null; // also when the index was closed meanwhile: somebody may be waiting for this
+      if (dbCache.get(key) !== entry) return;
+      if (entry.watchDirty) {
+        entry.watchDirty = false;
         triggerWatcherSync(archiveDir, key, entry);
       }
     });
+}
+
+const MANY_FILES = 20;
+const cameByTheDozen = (entry) => entry.pendingWatchUnknown || entry.pendingWatchFiles.size > MANY_FILES;
+
+/**
+ * What the watcher told of is looked at when no more has come for a moment. For many files all are looked through, with a
+ * rest between while they go on coming.
+ */
+function lookSoon(archiveDir, key, entry) {
+  if (entry.watchTimer) clearTimeout(entry.watchTimer);
+  const soon = cameByTheDozen(entry) ? Math.max(120, entry.restUntil - Date.now()) : 120;
+  entry.watchTimer = setTimeout(() => {
+    const latest = dbCache.get(key);
+    if (!latest || latest !== entry) return;
+    latest.watchTimer = null;
+    if (latest.bgSync) {
+      latest.bgSync.finally(() => lookSoon(archiveDir, key, entry));
+      return;
+    }
+    const files = cameByTheDozen(latest) ? null : [...latest.pendingWatchFiles];
+    latest.pendingWatchFiles.clear();
+    latest.pendingWatchUnknown = false;
+    triggerWatcherSync(archiveDir, key, entry, files);
+  }, soon);
+  if (typeof entry.watchTimer.unref === 'function') entry.watchTimer.unref();
 }
 
 /** There are no notes yet, and no folder for them: the folder above is watched until somebody puts one there. */
@@ -464,7 +452,7 @@ function awaitNotesRoot(archiveDir, key, entry) {
 }
 
 function attachNotesWatcher(archiveDir, entry) {
-  if (!entry || entry.watcher) return;
+  if (!entry || entry.watcher || !isMainThread) return; // a worker reads once, and the app is told of what comes
   const root = notesRootDir(archiveDir);
   const key = path.resolve(archiveDir);
   if (!fs.existsSync(root)) return awaitNotesRoot(archiveDir, key, entry);
@@ -481,29 +469,7 @@ function attachNotesWatcher(archiveDir, entry) {
     } else {
       cur.pendingWatchUnknown = true;
     }
-    if (cur.watchTimer) clearTimeout(cur.watchTimer);
-    cur.watchTimer = setTimeout(() => {
-      const latest = dbCache.get(key);
-      if (!latest || latest !== entry) return;
-      latest.watchTimer = null;
-      const pendingFiles = [...latest.pendingWatchFiles];
-      const pendingUnknown = latest.pendingWatchUnknown;
-      latest.pendingWatchFiles.clear();
-      latest.pendingWatchUnknown = false;
-
-      if (!pendingUnknown && pendingFiles.length > 0) {
-        isBatchSelfEcho(archiveDir, latest, pendingFiles)
-          .then((selfEcho) => {
-            if (!selfEcho) triggerWatcherSync(archiveDir, key, entry);
-          })
-          .catch(() => {
-            triggerWatcherSync(archiveDir, key, entry);
-          });
-      } else {
-        triggerWatcherSync(archiveDir, key, entry);
-      }
-    }, 120);
-    if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+    lookSoon(archiveDir, key, cur);
   };
 
   try {
@@ -554,7 +520,7 @@ export function closeNoteIndex(archiveDir) {
     cached.watcher?.close();
     cached.awaited?.close();
   } catch {}
-  cached.apart?.terminate();
+  for (const { worker } of cached.apart) worker.terminate();
   try {
     cached.db.close();
   } catch {}
@@ -575,19 +541,7 @@ export async function flushAndCloseNoteIndex(archiveDir) {
 }
 
 export function closeAllNoteIndexes() {
-  for (const key of [...dbCache.keys()]) {
-    const cached = dbCache.get(key);
-    if (cached?.watchTimer) clearTimeout(cached.watchTimer);
-    if (cached?.watchRestartTimer) clearTimeout(cached.watchRestartTimer);
-    try {
-      cached?.watcher?.close();
-      cached?.awaited?.close();
-    } catch {}
-    try {
-      cached?.db?.close();
-    } catch {}
-    dbCache.delete(key);
-  }
+  for (const key of [...dbCache.keys()]) closeNoteIndex(key);
 }
 
 process.once('beforeExit', closeAllNoteIndexes);
@@ -1186,7 +1140,13 @@ function prepareStatements(db) {
   };
 }
 
+/** What the app writes while a worker reads: the worker does not know of it, and the links it touches are looked at again after that. */
+function meanwhile(archiveDir, what) {
+  for (const x of dbCache.get(path.resolve(archiveDir))?.apart || []) x.meanwhile.push(what);
+}
+
 function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = getCachedLookup(archiveDir, db)) {
+  meanwhile(archiveDir, onlySources ? { sourcePaths: onlySources } : { all: true });
   const linkRows = onlySources
     ? onlySources.flatMap((src) =>
         db.prepare(
@@ -1215,6 +1175,7 @@ function resolveLinksInDb(archiveDir, db, stmts, onlySources = null, lookup = ge
  * creating, modifying, renaming, or deleting a small set of notes.
  */
 function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], resolvedPaths = [], leafKeys = [] } = {}) {
+  meanwhile(archiveDir, { sourcePaths, resolvedPaths, leafKeys });
   const lookup = getCachedLookup(archiveDir, db);
   const seen = new Map();
   const addRows = (rows) => {
@@ -1256,9 +1217,10 @@ function resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths = [], reso
   }
 }
 
-/** Writes one after the other in short stretches: in between the app answers, and the other one that writes here can write. */
-async function inSlices(db, items, write) {
-  for (let i = 0; i < items.length; ) {
+/** Writes one after the other in short stretches, each when it is its `turn`: what you save comes in between. */
+async function inSlices(db, items, turn, write) {
+  for (let i = 0; i < items.length; )
+    await turn(() => {
     const until = performance.now() + SLICE_MS;
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -1269,8 +1231,7 @@ async function inSlices(db, items, write) {
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-    await new Promise(setImmediate);
-  }
+    });
 }
 
 function deleteFileFromDb(stmts, relPath) {
@@ -1286,53 +1247,126 @@ function deleteFileFromDb(stmts, relPath) {
 }
 
 /**
- * Many files at once. What each link leads to is worked out from all of them before the first is written, so that every
- * file stands there with its links right. Then the files that were here before are asked whether theirs lead elsewhere now.
- * `links_due` stands in the index until that is done: if this is cut short, the next reading does it.
+ * In the worker (read-many.mjs): everything that is new or changed is read, and written in short stretches. `turn` gives
+ * each of them its place in the line of the writes. What each link leads to is worked out from all files before the first is
+ * written, so that every file stands there with its links right. Then the files that were here before are asked whether
+ * theirs lead elsewhere now. `links_due` stands in the index until the app has taken it up: if this is cut short, the next
+ * reading does it all again.
  */
-async function writeMany(archiveDir, db, { folders, toDelete, parsed }) {
+export async function readMany(archiveDir, turn) {
+  const db = await openNoteIndex(archiveDir);
+  const { existing, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  const parsed = await parseAll(toParse, MAX_READ_CONCURRENCY);
   const stmts = prepareStatements(db);
-  const set = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
   const replaced = new Set([...toDelete, ...parsed.map((rec) => rec.path)]);
   const staying = db.prepare(LOOKUP_ROWS).all().filter((row) => !replaced.has(row.path));
   const lookup = lookupOf([...staying, ...parsed]);
+
+  const root = notesRootDir(archiveDir);
+  const onDisk = (rel, known) => {
   try {
-    await inSlices(db, [folders], () => {
-      set.run('links_due', '1');
-      stmts.clearFolders.run();
-      for (const fl of folders) stmts.upsertFolder.run(fl);
-    });
-    await inSlices(db, toDelete, (p) => deleteFileFromDb(stmts, p));
-    await inSlices(db, parsed, (rec) =>
-      writeFileRecordToDb(db, stmts, rec, (link) =>
-        resolveLinkTarget(lookup, { target: link.target, heading: link.heading, blockId: link.blockId, external: link.external }, rec.path)));
-    await inSlices(db, staying, (row) => resolveLinksInDb(archiveDir, db, stmts, [row.path], lookup));
-    await inSlices(db, [lookup], () => {
-      set.run('full_sync_done', '1');
-      db.prepare("DELETE FROM meta WHERE key = 'links_due'").run();
-    });
-  } finally {
-    invalidateCachedLookup(archiveDir);
+      const at = safeResolve(root, rel);
+      const st = fs.lstatSync(at);
+      return known || isCalled(fs.realpathSync.native(at), rel) ? st : null;
+    } catch {
+      return null;
   }
+  };
+  const rowOf = db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?');
+  const left = { resolvedPaths: [], leafKeys: new Set() };
+  /** What was written, moved or removed since it was read stays as it is in the index, and what leads to it is asked again. */
+  const isStill = (rel, rec) => {
+    const now = rowOf.get(rel);
+    const was = existing.get(rel);
+    if (now?.mtime_ms === was?.mtimeMs && now?.size === was?.size) {
+      const st = onDisk(rel, rec);
+      if (rec ? st && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st) return true;
+    }
+    left.resolvedPaths.push(rel);
+    if (rec) collectLeafKeysForRow(rec, left.leafKeys);
+    return false;
+  };
+  let addedOrUpdated = 0;
+  let deleted = 0;
+  await inSlices(db, [folders], turn, () => {
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('links_due', '1')").run();
+    for (const p of foldersWent) if (!onDisk(p)?.isDirectory()) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
+    for (const p of foldersCame) if (onDisk(p)?.isDirectory()) stmts.upsertFolder.run(p);
+  });
+  await inSlices(db, toDelete, turn, (p) => {
+    if (!isStill(p)) return;
+    deleteFileFromDb(stmts, p);
+    deleted++;
+  });
+  await inSlices(db, parsed, turn, (rec) => {
+    if (!isStill(rec.path, rec)) return;
+    writeFileRecordToDb(db, stmts, rec, (link) =>
+      resolveLinkTarget(lookup, { target: link.target, heading: link.heading, blockId: link.blockId, external: link.external }, rec.path));
+    addedOrUpdated++;
+  });
+  await inSlices(db, staying, turn, (row) => resolveLinksInDb(archiveDir, db, stmts, [row.path], lookup));
+  return { folders, addedOrUpdated, deleted, left: { resolvedPaths: left.resolvedPaths, leafKeys: [...left.leafKeys] } };
 }
 
-/** The same reading, done by a worker, while the app goes on. Resolves to what it did, or to null when it could not. */
-function readApart(archiveDir, entry) {
-  return new Promise((resolve) => {
-    let did = null;
+/** Has a worker read what is new, while the app goes on. Resolves to what it did, or to null when it could not. */
+async function readApart(archiveDir, inLine) {
+  const { apart } = indexOf(archiveDir);
+  const told = [];
+  const did = await new Promise((resolve) => {
+    let worker;
     try {
-      const worker = new Worker(new URL('./read-many.mjs', import.meta.url), { execArgv: ['--no-warnings'], workerData: archiveDir });
-      entry.apart = worker;
-      worker.on('message', (m) => (did = m));
+      worker = new Worker(new URL('./read-many.mjs', import.meta.url), { execArgv: ['--no-warnings'], workerData: archiveDir });
+    } catch {
+      return resolve(null);
+    }
+    const one = { worker, meanwhile: told };
+    let result = null;
+    let gone = false;
+    let ends = () => {}; // of the stretch it writes just now
+    apart.add(one);
+    worker.on('message', (m) => {
+      if (m === 'done') ends();
+      else if (m !== 'turn') result = m;
+      else
+        inLine(() => new Promise((done) => {
+          if (gone) return done();
+          ends = done;
+          worker.postMessage('go');
+        }));
+    });
       worker.on('error', (err) => console.error('The notes are read here, for the worker could not:', err.message));
       worker.on('exit', () => {
-        entry.apart = null;
-        resolve(did);
+      gone = true;
+      apart.delete(one);
+      for (const other of apart) other.meanwhile.push({ all: true }); // one that reads beside the line does not know what this one wrote in it
+      ends();
+      resolve(result);
       });
-    } catch {
-      resolve(null);
+  });
+  if (!did) return null;
+  await inLine(() => {
+    const { db } = indexOf(archiveDir);
+    const stmts = prepareStatements(db);
+    const all = [...told, did.left];
+    const each = (key) => [...new Set(all.flatMap((x) => x[key] || []))];
+    invalidateCachedLookup(archiveDir);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      if (all.some((x) => x.all)) resolveLinksInDb(archiveDir, db, stmts);
+      else resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: each('sourcePaths'), resolvedPaths: each('resolvedPaths'), leafKeys: each('leafKeys') });
+      linksDone(db);
+      db.exec('COMMIT');
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
     }
   });
+  return did;
+}
+
+/** The index is whole. */
+function linksDone(db) {
+  db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('full_sync_done', '1'); DELETE FROM meta WHERE key = 'links_due'");
 }
 
 async function mapConcurrent(items, limit, fn) {
@@ -1352,153 +1386,192 @@ async function mapConcurrent(items, limit, fn) {
 /**
  * Incrementally sync `<archive>/.alexandria/notes.db` with `<archive>/memory/notes/`.
  * Only reads & parses files whose `(mtimeMs, size)` changed since the last sync.
- * Uses the per-archive write generation and queue so concurrent creates/saves can
- * never be deleted or overwritten by a stale walk.
+ * The folder is looked through and read beside the writes, which wait only while a few files are taken in; a great many
+ * files are read by a worker. Whatever was written meanwhile is left as it is in the index, so that a create or save is
+ * never deleted or overwritten by a stale walk.
  */
 export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
-  const runSync = async () => {
-    const db = await openNoteIndex(archiveDir);
-    const { files, folders } = await walkNotesRoot(archiveDir);
+  return alreadyQueued ? lookThrough(archiveDir, true) : enqueueArchiveOp(archiveDir, () => lookThrough(archiveDir, false), lookQueues);
+}
 
-    const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
+/** What the folder has and the index has not, and the other way round. */
+async function compare(archiveDir, db) {
     const existing = new Map();
-    for (const r of existingRows) {
-      existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
-    }
-
+  for (const r of db.prepare('SELECT path, mtime_ms, size FROM files').all()) existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
+  const foldersBefore = new Set(db.prepare('SELECT path FROM folders').all().map((r) => r.path));
+  const { files, folders } = await walkNotesRoot(archiveDir);
     const seenPaths = new Set();
     const toParse = [];
-
     for (const f of files) {
       seenPaths.add(f.path);
       const prev = existing.get(f.path);
-      if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
-        toParse.push(f);
+    if (!prev || prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) toParse.push(f);
       }
-    }
-
-    const toDelete = [];
-    for (const p of existing.keys()) {
-      if (!seenPaths.has(p)) toDelete.push(p);
-    }
-
-    await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
-
-    const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
-    if (toParse.length === 0 && toDelete.length === 0 && !linksDue) {
-      const existingFolders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
-      const foldersUnchanged =
-        existingFolders.length === folders.length &&
-        existingFolders.every((p, idx) => p === folders[idx]);
-      if (!foldersUnchanged || !isFullSyncDone(db)) {
-        const stmts = prepareStatements(db);
-        db.exec('BEGIN IMMEDIATE');
-        try {
-          stmts.clearFolders.run();
-          for (const fl of folders) stmts.upsertFolder.run(fl);
-          db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-          db.exec('COMMIT');
-        } catch (err) {
-          try { db.exec('ROLLBACK'); } catch {}
-          throw err;
-        }
-      }
-      const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) {
-        entry.lastSyncMs = Date.now();
-        attachNotesWatcher(archiveDir, entry);
-      }
-      return { db, folders, addedOrUpdated: 0, deleted: 0 };
-    }
-
-    // Before the worker is sent out: what it notices stays with the worker.
-    if (toDelete.length && isMainThread) noticeRenames(archiveDir, existing, files);
-
-    const read = (did) => {
-      const entry = dbCache.get(path.resolve(archiveDir));
-      if (entry) {
-        entry.lastSyncMs = Date.now();
-        attachNotesWatcher(archiveDir, entry);
-      }
-      return { db, folders, ...did };
+  const onDisk = new Set(folders);
+  return {
+    existing,
+    files,
+    folders,
+    foldersCame: folders.filter((p) => !foldersBefore.has(p)),
+    foldersWent: [...foldersBefore].filter((p) => !onDisk.has(p)),
+    toParse,
+    toDelete: [...existing.keys()].filter((p) => !seenPaths.has(p)),
     };
-    if (isMainThread && toParse.length + toDelete.length > APART) {
-      const entry = dbCache.get(path.resolve(archiveDir));
-      const did = entry && (await readApart(archiveDir, entry));
-      if (!entry || dbCache.get(path.resolve(archiveDir)) !== entry) throw new Error('The archive was closed while its notes were being read.');
-      invalidateCachedLookup(archiveDir);
-      if (did) return read(did);
-    }
+}
 
-    const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+/** Reads these files, so many at a time. One that has just gone, or cannot be read now, is left out. */
+async function parseAll(files, readers) {
+  const parsed = await mapConcurrent(files, readers, async (f) => {
       try {
         return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
       } catch (err) {
-        if (
-          err &&
-          (err.code === 'ENOENT' ||
-            err.code === 'EBUSY' ||
-            err.code === 'EACCES' ||
-            err.code === 'EPERM' ||
-            err.code === 'ERR_FS_FILE_TOO_LARGE')
-        ) {
-          return null;
-        }
+      if (err && ['ENOENT', 'EBUSY', 'EACCES', 'EPERM', 'ERR_FS_FILE_TOO_LARGE'].includes(err.code)) return null;
         throw err;
       }
     });
-    const parsed = parsedRaw.filter(Boolean);
+  return parsed.filter(Boolean);
+}
 
-    const did = { addedOrUpdated: parsed.length, deleted: toDelete.length };
-    if (existing.size === 0 || linksDue || parsed.length + toDelete.length > 50) {
-      await writeMany(archiveDir, db, { folders, toDelete, parsed });
-      return read(did);
+/** Whether the file or folder found there has exactly this name: Windows and macOS find `Town` under `town` too. */
+const isCalled = (real, rel) => real.split(path.sep).join('/').endsWith('/' + rel);
+
+/**
+ * What other programs did to the files since the last look: a copy of your words is kept where one wrote over them, and a note
+ * that one renamed is known by both names. In the line of the writes, so that no save is caught half done, and in the app
+ * itself before a worker is sent out: what a worker notices stays with it. What the app moved, made or removed since the look
+ * is in the index already, and nobody else did it.
+ */
+async function whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }) {
+  await lookForYours(archiveDir, notesRootDir(archiveDir), toParse.filter((f) => !existing.has(f.path)));
+  if (toDelete.length === 0) return;
+  const inIndex = db.prepare('SELECT 1 FROM files WHERE path = ?');
+  const byUs = new Set(toDelete.filter((p) => !inIndex.get(p)));
+  const before = byUs.size ? new Map([...existing].filter(([p]) => !byUs.has(p))) : existing;
+  noticeRenames(archiveDir, before, files.filter((f) => existing.has(f.path) || !inIndex.get(f.path)));
+}
+
+async function lookThrough(archiveDir, alreadyQueued, mayApart = isMainThread) {
+  const inLine = alreadyQueued ? async (act) => act() : (act) => enqueueArchiveOp(archiveDir, act);
+  const db = await openNoteIndex(archiveDir);
+  const gen = getArchiveWriteGen(archiveDir);
+  const { existing, files, folders, foldersCame, foldersWent, toParse, toDelete } = await compare(archiveDir, db);
+  if (isMainThread) {
+    const same = await inLine(async () => indexOf(archiveDir).db === db && (await whatOthersDid(archiveDir, db, { existing, files, toParse, toDelete }), true));
+    if (!same) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+  }
+  const linksDue = Boolean(db.prepare("SELECT 1 FROM meta WHERE key = 'links_due'").get());
+  if (mayApart && (linksDue || toParse.length + toDelete.length > APART)) {
+    const did = await readApart(archiveDir, inLine);
+    const entry = indexOf(archiveDir);
+    if (!did || entry.db !== db) return lookThrough(archiveDir, alreadyQueued, Boolean(did)); // it could not, or another index was opened meanwhile
+    entry.lastSyncMs = Date.now();
+    attachNotesWatcher(archiveDir, entry);
+    return { db, folders: did.folders, addedOrUpdated: did.addedOrUpdated, deleted: did.deleted };
     }
 
-    const affectedLeafKeys = new Set();
-    const affectedResolved = new Set();
-    const affectedSources = new Set();
-    const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
-    for (const delPath of toDelete) {
-      affectedResolved.add(delPath);
-      collectLeafKeysForRow(prevMetaStmt.get(delPath), affectedLeafKeys);
-    }
-    for (const rec of parsed) {
-      affectedSources.add(rec.path);
-      affectedResolved.add(rec.path);
-      collectLeafKeysForRow(prevMetaStmt.get(rec.path), affectedLeafKeys);
-      collectLeafKeysForRow(rec, affectedLeafKeys);
+  // Beside what you do, a few at a time are read; nobody writes yet when the index is made.
+  const parsed = await parseAll(toParse, alreadyQueued || existing.size === 0 ? MAX_READ_CONCURRENCY : 4);
+
+  const root = notesRootDir(archiveDir);
+  const rowOf = (path) => db.prepare('SELECT mtime_ms, size FROM files WHERE path = ?').get(path);
+  const onDisk = async (rel, known) => {
+    const at = safeResolve(root, rel);
+    const st = await fsp.lstat(at).catch(() => null);
+    return st && (known || isCalled(await fsp.realpath(at).catch(() => ''), rel)) ? st : null;
+  };
+  /** What the app wrote, moved or removed since the look is in the index already, and stays as it is there. */
+  const isStill = async (rel, rec) => {
+    const now = rowOf(rel);
+    const was = existing.get(rel);
+    if (now?.mtime_ms !== was?.mtimeMs || now?.size !== was?.size) return false;
+    if (gen === getArchiveWriteGen(archiveDir)) return true;
+    const st = await onDisk(rel, rec);
+    return rec ? Boolean(st) && Math.round(st.mtimeMs) === rec.mtime_ms && st.size === rec.size : !st;
+  };
+  const all = existing.size === 0 ? parsed.length || 1 : TAKEN_AT_ONCE;
+  const todo = [...toDelete.map((path) => ({ path })), ...parsed.map((rec) => ({ path: rec.path, rec }))];
+  let addedOrUpdated = 0;
+  let deleted = 0;
+  for (let i = 0; i < todo.length; i += all) {
+    const some = todo.slice(i, i + all);
+    const taken = await inLine(async () => {
+      if (indexOf(archiveDir).db !== db) return null;
+      const still = await mapConcurrent(some, MAX_READ_CONCURRENCY, ({ path, rec }) => isStill(path, rec));
+      const now = some.filter((_, k) => still[k]);
+      takeIn(archiveDir, db, { recs: now.filter((x) => x.rec).map((x) => x.rec), gone: now.filter((x) => !x.rec).map((x) => x.path), every: existing.size === 0 });
+      return now;
+    });
+    if (!taken) return lookThrough(archiveDir, alreadyQueued, mayApart); // another index was opened meanwhile
+    for (const x of taken) x.rec ? addedOrUpdated++ : deleted++;
     }
 
+  const seen = new Set(folders);
+  const done = await inLine(async () => {
+    const entry = indexOf(archiveDir);
+    if (entry.db !== db) return false;
+    const isFolder = async (p) => gen === getArchiveWriteGen(archiveDir) ? seen.has(p) : Boolean((await onDisk(p))?.isDirectory());
+    const came = [];
+    const went = [];
+    for (const p of foldersCame) if (await isFolder(p)) came.push(p);
+    for (const p of foldersWent) if (!(await isFolder(p))) went.push(p);
+    if (came.length || went.length || linksDue || !isFullSyncDone(db)) {
     const stmts = prepareStatements(db);
     db.exec('BEGIN IMMEDIATE');
     try {
-      stmts.clearFolders.run();
-      for (const fl of folders) stmts.upsertFolder.run(fl);
-
-      for (const delPath of toDelete) deleteFileFromDb(stmts, delPath);
-      for (const rec of parsed) {
-        writeFileRecordToDb(db, stmts, rec);
+        for (const p of went) db.prepare('DELETE FROM folders WHERE path = ?').run(p);
+        for (const p of came) stmts.upsertFolder.run(p);
+        if (linksDue) resolveLinksInDb(archiveDir, db, stmts);
+        linksDone(db);
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
       }
-
-      invalidateCachedLookup(archiveDir);
-      resolveLinksForAffected(archiveDir, db, stmts, {
-        sourcePaths: [...affectedSources],
-        resolvedPaths: [...affectedResolved],
-        leafKeys: [...affectedLeafKeys],
+    }
+    entry.lastSyncMs = Date.now();
+    attachNotesWatcher(archiveDir, entry);
+    return true;
       });
-      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+  return done ? { db, folders, addedOrUpdated, deleted } : lookThrough(archiveDir, alreadyQueued, mayApart);
+}
+
+function indexOf(archiveDir) {
+  const entry = dbCache.get(path.resolve(archiveDir));
+  if (!entry) throw new Error('The index of the notes was closed.');
+  return entry;
+}
+
+const TAKEN_AT_ONCE = 50; // so many files at a time, and what you write comes in between
+
+/** Takes files that were read into the index, and those that are gone out of it. `every`: all links are looked at. */
+function takeIn(archiveDir, db, { recs, gone, every }) {
+  if (recs.length === 0 && gone.length === 0) return;
+  const leafKeys = new Set();
+  const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
+  if (!every) {
+    for (const p of gone) collectLeafKeysForRow(prevMetaStmt.get(p), leafKeys);
+    for (const rec of recs) {
+      collectLeafKeysForRow(prevMetaStmt.get(rec.path), leafKeys);
+      collectLeafKeysForRow(rec, leafKeys);
+    }
+  }
+  const stmts = prepareStatements(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const p of gone) deleteFileFromDb(stmts, p);
+    for (const rec of recs) writeFileRecordToDb(db, stmts, rec);
+    invalidateCachedLookup(archiveDir);
+    if (every) resolveLinksInDb(archiveDir, db, stmts, null);
+    else {
+      const sources = recs.map((rec) => rec.path);
+      resolveLinksForAffected(archiveDir, db, stmts, { sourcePaths: sources, resolvedPaths: [...gone, ...sources], leafKeys: [...leafKeys] });
+    }
       db.exec('COMMIT');
     } catch (err) {
       invalidateCachedLookup(archiveDir);
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-    return read(did);
-  };
-
-  if (alreadyQueued) return runSync();
-  return enqueueArchiveOp(archiveDir, runSync);
 }
 
 export function isFullSyncDone(db) {
@@ -1530,7 +1603,7 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
     if (!upToDate) await cached.firstLook;
   }
   if (upToDate && cached) {
-    if (cached.watchTimer) {
+    if (cached.watchTimer || cached.pendingWatchFiles.size || cached.pendingWatchUnknown) {
       // Files were written a moment ago: they are read now, and not when all has been quiet for a while.
       clearTimeout(cached.watchTimer);
       cached.watchTimer = null;
@@ -1543,6 +1616,17 @@ export async function ensureNoteIndexReady(archiveDir, { force = false, upToDate
 
   const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
   return { db, folders };
+}
+
+/**
+ * Before something that looks through all notes in the line of the writes: when many files are just coming, they are read
+ * here first, beside the line, and little is left to read there.
+ */
+export async function settleNotes(archiveDir) {
+  const key = path.resolve(archiveDir);
+  await lookQueues.get(key);
+  const entry = dbCache.get(key);
+  if (!entry?.lastSyncMs || entry.bgSync || cameByTheDozen(entry)) await ensureNoteIndexReady(archiveDir, { upToDate: true }).catch(() => {});
 }
 
 const PATIENCE_MS = 400;
@@ -1651,7 +1735,6 @@ function patchCachedLookup(archiveDir, prevRow, rec) {
 
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
-  markInAppPath(archiveDir, relPath);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
   const st = await fsp.stat(absPath);
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
@@ -1711,8 +1794,6 @@ export async function applyMoveIndexUpdate(
   } = {}
 ) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of deletedPaths) markInAppPath(archiveDir, p);
-  for (const p of updatedPaths) markInAppPath(archiveDir, p);
 
   const root = notesRootDir(archiveDir);
   const uniqueUpdated = [...new Set(updatedPaths)];
@@ -1811,7 +1892,6 @@ export async function applyMoveIndexUpdate(
  */
 export async function removeIndexedPaths(archiveDir, relPaths) {
   const db = await openNoteIndex(archiveDir);
-  for (const p of relPaths) markInAppPath(archiveDir, p);
   const prevMetaStmt = db.prepare('SELECT stem_lower, name_lower, aliases_json FROM files WHERE path = ?');
   const leafKeys = new Set();
   for (const p of relPaths) {

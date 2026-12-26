@@ -30,7 +30,7 @@ try {
   const elsewhere = (from, to) => { for (let i = 0; ; i++) try { return fs.renameSync(file(from), file(to)); } catch (e) { if (i > 40) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25); } }; // Windows, while somebody reads it
 
   await runner.check('back to a note that got its name when you left it', async () => {
-    await open('human-memory'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
+    await open('human-memory/notes'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
     await page.keyboard.type('The gulls came in before the wind.'); await page.waitForFunction(() => location.hash.endsWith('/n/Untitled.md'));
     await page.evaluate(() => { location.hash = '#library'; }); await waitForCondition(() => is('The gulls came in before the wind'), names());
     await page.goBack(); await at('The gulls came in before the wind'); await shows('The gulls came in');
@@ -41,7 +41,7 @@ try {
     await open('human-memory/n/Untitled.md'); await at('The gulls came in before the wind');
     fs.writeFileSync(file('Untitled'), 'Another one.\n'); await open('human-memory/n/Untitled.md'); await shows('Another one.');
     await page.evaluate(async () => { const { api } = await import('/ui/js/archive.js'); await api('DELETE', '/api/notes/file?path=Untitled.md'); });
-    await open('human-memory/n/Untitled.md'); await page.waitForSelector('text=This note is not here any more.');
+    await open('human-memory/n/Untitled.md'); await page.waitForSelector('text=This note is not here any more');
   });
 
   await runner.check('a note that another program renames while it is open keeps its page, and is written on there', async () => {
@@ -64,7 +64,7 @@ try {
     await waitForCondition(() => is('The bell at Skerry') === 'It rings by itself.\n', names()); await at('The bell at Skerry'); must(is('Buoy') === null && is('Bell') === null, 'there are two: ' + names());
   });
   const begun = async (words) => {
-    await open('human-memory'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
+    await open('human-memory/notes'); await page.waitForSelector('.nc-list'); await page.keyboard.press('n'); await page.waitForSelector('textarea.ns-title:focus'); await page.keyboard.press('Enter'); await page.waitForSelector('.md-edit:focus');
     await page.keyboard.type(words); await waitForCondition(() => is('Untitled')?.includes(words), names());
   };
   // Back waits until the page that was left has settled: what it did to the name is done by then.

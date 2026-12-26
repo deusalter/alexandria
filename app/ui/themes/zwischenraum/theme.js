@@ -30,6 +30,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // Tafel B: every run of books is a photograph pinned to the cloth, with a typed caption.
     shelf(el, ctx) {
       // Beside its details a book is no taller than the room they leave it, or its photograph would lie on them in a large window.
@@ -52,6 +53,9 @@ kit.registerTheme({
     // The room: a lamp's falloff on the cloth and a little grain. Never under the leaf.
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
+      // Beside what you threw away is the wall it hung on (bare.js). The room is drawn after the place that stands in it.
+      const trash = kit.state.route?.arg === 'trash' && ctx.surface === 'human-memory' && document.querySelector('#main .nts');
+      if (trash) import('./bare.js').then((m) => trash.isConnected && m.bare(trash), (e) => console.error('bare', e));
       const d = document.createElement('div'); d.className = 'z-lamp'; el.append(d);
     },
     // The leaf: the print the book lies on, spanning the text and your margin, pinned.
@@ -71,3 +75,8 @@ kit.registerTheme({
     },
   },
 });
+
+// Under the chapters of a book lie their strips of film (strip.js): fetched when its contents are opened for the first time, or are open when this theme is put on.
+const strips = (panel) => { if (panel && kit.state.theme === 'zwischenraum') import('./strip.js').then((m) => m.strip(panel), (e) => console.error('strip', e)); };
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('.pp-find')) strips(e.target.closest('.reading-host > .page-panel')); });
+new MutationObserver(() => strips(document.querySelector('.reading-host > .page-panel:not([hidden])'))).observe(document.documentElement, { attributeFilter: ['data-theme'] });

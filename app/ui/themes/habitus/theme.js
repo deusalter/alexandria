@@ -69,6 +69,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     /* ---------- 1. SHELF: THE CABINET ---------- */
     shelf(el, ctx) {
       const { h } = kit;
@@ -194,10 +195,17 @@ kit.registerTheme({
     if (buried) import('./buried.js').then((m) => m.buried(buried), (e) => console.error('buried', e));
 
     // Unique deterministic cut-paper silhouette per agent slip
+    // below; before that, the days beside your daybook and your marks become one arm of a feather star.
+    const days = ctx.surface === 'human-memory' && main.querySelector('.nts.days > .nt-side');
+    if (days) import('./feather.js').then((m) => m.feather(days), (e) => console.error('feather', e));
     main.querySelectorAll('.mk-agent[data-agent]').forEach((el, idx) => {
       const aid = el.dataset.agent;
       const key = (el.textContent || '').slice(0, 48) + '#' + idx;
       el.style.setProperty('--hb-cut', cutOf(aid, key));
     });
+
+    // Beside a folder, the colony of its notes.
+    const beside = ctx.surface === 'human-memory' && /^f\//.test(kit.state.route.arg || '') && main.querySelector('.nt-side');
+    if (beside) import('./colony.js').then((m) => m.colony(beside), (e) => console.error('colony', e));
   },
 });
