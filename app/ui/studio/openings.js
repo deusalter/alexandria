@@ -22,5 +22,12 @@ export function makeOpenings(o) {
     o.page.classList.toggle('name-at-head', over(seen.top, seen.top + 38)); o.page.classList.toggle('name-at-foot', over(seen.bottom - 38, seen.bottom));
     for (const [i, el] of drawn) if (!here.has(i)) { el.remove(); if (!st.field(places).some((e) => e.n === i)) { el._off?.(); drawn.delete(i); } }
   }
-  return { layer, place, clear() { clearTimeout(timer); for (const el of drawn.values()) { el._off?.(); el.remove(); } drawn.clear(); } };
+  /** Where something stands in the margin across it, what is drawn keeps to the column of the text; it comes back when that has gone. els: what stands there. */
+  let there = []; const late = new MutationObserver(() => { if (there.length) beside(there); }); late.observe(layer, { childList: true, subtree: true });       // a theme may lay its colour on later
+  function beside(els) {
+    there = els;
+    const boxes = els.map((e) => e.getBoundingClientRect()).filter((b) => b.height), all = [...drawn.values()].filter((el) => el.isConnected).map((el) => { const l = [...el.children].map((c) => [c, c.getBoundingClientRect()]); return [el, boxes.some((b) => l.some(([, c]) => b.right > c.left && b.top < c.bottom && b.bottom > c.top)), l, el.getBoundingClientRect().left]; });
+    for (const [el, is, l, left] of all) { if (is) { el.classList.add('gives'); for (const [c, b] of l) c.style.setProperty('--text-at', (left - b.left) / (el.currentCSSZoom || 1) + 'px'); } el.classList.toggle('beside', is); }
+  }
+  return { layer, place, beside, clear() { clearTimeout(timer); late.disconnect(); for (const el of drawn.values()) { el._off?.(); el.remove(); } drawn.clear(); } };
 }

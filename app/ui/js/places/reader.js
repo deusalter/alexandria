@@ -42,7 +42,7 @@ on('taken', () => {
     for (const P of (work.anchorTexts || []).map(id => flow.pageOf(id)).filter(Boolean)) {
       const both = i => i.el.dataset.taken || i.el.dataset.two;
       for (const i of P.items.left.filter(both)) flow.drop(P, i.el);
-      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id });
+      for (const g of saidBeside(P).filter(both)) flow.add(P, 'left', { el: g.el, anchor: P.blocks.get(g.target).el, block: g.target, quote: g.quote, agent: g.agent, kind: 'agent', summons: g.summons, said: g.id });
       flow.settle(P);
     }
   });

@@ -42,11 +42,11 @@ function namer(now, then, trashed) {
     if (top === 'books' && parts.length > 2) return book(area);
     if (top === 'notes' && parts.length === 2 && rel.endsWith('.jsonl')) return book(stem);
     if (top === 'manuscripts' && parts.length === 3) {
-      const list = `manuscripts/${area}/manuscript.json`, draft = word(json(await once(list))?.title) || plain(area);
+      const list = `manuscripts/${area}/manuscript.json`, about = json(await once(list)), draft = word(about?.title) || plain(area);
       if (rel === list) return { name: draft, of: null };
       for (const text of [await read.now(list), await read.then(list)]) {
-        const its = [json(text)?.chapters].flat().find((c) => c?.file === third);
-        if (its) return word(its.title) && { name: word(its.title), of: draft };
+        const all = [json(text)?.chapters].flat().filter(Boolean), its = all.find((c) => c.file === third);
+        if (its) return { name: word(its.title) || (about?.kind === 'essay' ? 'Untitled' : `Chapter ${all.indexOf(its) + 1}`), of: draft }; // counted as the Studio counts them, not by the number of its file
       }
       return null;
     }

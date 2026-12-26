@@ -10,7 +10,7 @@ import { assertManuscriptId, formatChapterId, formatChapterKey, manuscriptDir, m
 import { notReadable, objectsIn } from '../manuscripts/suggestions.mjs';
 import { previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { anchor, stands } from '../../ui/desk/passage.js';
-import { closed, struck } from '../../ui/desk/withheld.js';
+import { closed, given, struck } from '../../ui/desk/withheld.js';
 import { keyOf } from './cast.mjs';
 import { castFor } from './index.mjs';
 
@@ -95,13 +95,13 @@ export async function askForDisagreements(archiveDir, id, { agent: rawAgent, nam
   await assertAgentAllowedOnArchive(archiveDir, agent); const key = archiveDir + '::' + id; if (running.has(key)) throw httpError(409, 'An agent is reading this draft already.'); running.add(key);
   try {
     const [cast, { manuscript, texts }] = await Promise.all([castFor(archiveDir, id, { now: true }), getDraft(archiveDir, id)]), line = cast.lines.find((l) => [l.name, ...l.also].some((n) => keyOf(n) === keyOf(name))); if (!line) throw httpError(404, `“${name.trim()}” is not in the draft.`);
-    const all = (wide) => manuscript.chapters.flatMap((c) => { const k = formatChapterKey(c.n), text = plain(texts[k]?.text || ''), open = struck(text); return line.at[k] ? placesOf(open, line.at[k], wide).map(([from, to]) => ({ n: c.n, title: c.title || '', text, open, from, to, sent: closed(open.slice(from, to)).replace(/[\s\uE000-\uF8FF]+/g, ' ').trim() })).filter((p) => p.sent) : []; }), long = (list) => list.reduce((n, p) => n + p.sent.length + 8, 0);
+    const all = (wide) => manuscript.chapters.flatMap((c) => { const k = formatChapterKey(c.n), text = plain(texts[k]?.text || ''), open = struck(text); return line.at[k] ? placesOf(open, line.at[k], wide).map(([from, to]) => ({ n: c.n, title: given(c.title), text, open, from, to, sent: closed(open.slice(from, to)).replace(/[\s\uE000-\uF8FF]+/g, ' ').trim() })).filter((p) => p.sent) : []; }), long = (list) => list.reduce((n, p) => n + p.sent.length + 8, 0);
     let places = all(true); if (long(places) > MOST) places = all(false);
-    const items = [...new Set(places.map((p) => p.n))].map((n) => ({ ref: formatChapterId(id, n), manuscriptId: id, kind: 'chapter', title: places.find((p) => p.n === n).title || manuscript.title, text: places.filter((p) => p.n === n).map((p) => p.sent).join('\n') }));
+    const items = [...new Set(places.map((p) => p.n))].map((n) => ({ ref: formatChapterId(id, n), manuscriptId: id, kind: 'chapter', title: places.find((p) => p.n === n).title || given(manuscript.title), text: places.filter((p) => p.n === n).map((p) => p.sent).join('\n') }));
     const seen = await previewOutbound(archiveDir, { agent, prompt: line.name, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), sent = (list) => items.filter((x) => list.some((p) => formatChapterId(id, p.n) === x.ref)).map((x) => ({ ...x, text: list.filter((p) => formatChapterId(id, p.n) === x.ref).map((p) => p.sent).join('\n') }));
     if (seen.allowed === false) throw httpError(403, seen.blockedReason || 'This draft is not to be sent.'); places = places.filter((p) => !held.has(formatChapterId(id, p.n))).map((p, i) => ({ ...p, i: i + 1 })); if (!places.length) throw httpError(403, 'The places are in chapters that are never sent.'); if (places.length < 2) throw httpError(400, `${line.name} stands in one place only.`);
     const parts = [[]]; let size = 0; for (const p of places) { if (size + p.sent.length > MOST && parts.at(-1).length) { parts.push([]); size = 0; } parts.at(-1).push(p); size += p.sent.length + 8; }
-    const who = { agent, title: manuscript.title, name: line.name, also: line.also }, stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off, { once: true }); let added = 0, dropped = 0;
+    const who = { agent, title: given(manuscript.title), name: line.name, also: line.also }, stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off, { once: true }); let added = 0, dropped = 0;
     const say = async (list, prompt, onDelta) => { await recordOutbound(archiveDir, { agent, purpose: 'disagreements', place: 'studio', items: sent(list), promptChars: line.name.length }); await streamAgentReply({ agent, prompt, archiveDir, signal: stop.signal, onDelta, useMcp: false, timeoutMs: PATIENCE, runner }); };
     open(); tell('started', { places: places.length, calls: parts.length > 1 ? parts.length + 1 : 1, held: held.size });
     try {

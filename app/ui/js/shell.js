@@ -15,7 +15,7 @@ import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
-import { announce, breathing } from './pieces.js';
+import { announce, breathing, nothing } from './pieces.js';
 import { places } from './places/index.js';
 import { dayOf, opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
@@ -82,6 +82,7 @@ const ctx = {
   again: () => render({ restore: landing }),
 };
 let landing = null, booted = false, coming = false; // where the last drawing was to be scrolled to
+let landed = null; // until the frame after that: whether you are where it put you, which may be short of there
 let named = ''; // the place last said
 
 function drawOrnament() {
@@ -133,14 +134,21 @@ function whenHere(main, name, coming, options) {
     if (mine !== drawing) return;
     render({ ...options, waited: true, from, said });
     return state.place.arriving;
-  }, e => {
+  }, async e => {
     console.error(e);
+    // Whether the server is away or only this page did not come.
+    const there = await fetch('icon.png', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(800) }).then(r => r.ok, () => false);
     if (mine !== drawing) return;
     delete document.documentElement.dataset.first; // what went wrong is seen
     const asking = main.querySelector(':scope > .dl-dock'); // a question beside the place stays, with what you have typed in it
-    for (const x of [...main.childNodes]) if (x !== asking) x.remove();
-    main.prepend(h('p', { class: 'err' }, 'This place failed to load: ' + e.message));
-    setTimeout(() => { if (mine === drawing) render({ ...options, retrying: true, from, said }); }, 2000); // the server may only have been away; what it says stays meanwhile
+    const says = there ? 'This page could not be opened.' : 'Could not reach the local server.', again = () => { render({ ...options, retrying: true, from, said }); };
+    const stood = main.querySelector(':scope > .err');
+    if (stood?.querySelector('h1')?.textContent !== says) {
+      for (const x of [...main.childNodes]) if (x !== asking) x.remove();
+      const el = nothing(says, h('button', { type: 'button', class: 'primary', onclick: again }, 'Try again'));
+      el.classList.add('err'); main.prepend(el); announce(says);
+    }
+    setTimeout(() => { if (mine === drawing) again(); }, 2000); // the server may only have been away; what it says stays meanwhile
   });
   if (drawn !== name) { if (!options.retrying) leave(main); drawn = null; state.place = { late: true, arriving: done }; drawHead(); }
   return done;
@@ -187,7 +195,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -211,9 +219,14 @@ function render(options = {}) {
   if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
-  if (scroller) scroller.scrollTop = 0;
-  // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
-  if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  // Drawn again where you are, it stands there at once: what you scroll next goes on from there. Once more when the margins are laid out; on a
+  // slow computer that can be a while, and if you have moved by then you stay where you are.
+  if (scroller) scroller.scrollTop = keep || 0;
+  landed = null;
+  if (scroll != null && scroller && !state.place.arriving) {
+    const at = scroller.scrollTop, mine = landed = () => scroller.isConnected && scroller.scrollTop === at;
+    requestAnimationFrame(() => { if (landed === mine) landed = null; if (scroller.scrollTop === at) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
+  }
   document.body.classList.remove('quiet');
   // A place that is still being fetched is said, and takes the keyboard, when it is there.
   if (state.place.late) coming = true;
@@ -242,7 +255,7 @@ function render(options = {}) {
 
 function rememberPlace() {
   const r = state.route;
-  if (r.surface === 'settings' || r.surface === 'morning') return; // neither is where you stopped
+  if (['settings', 'morning', 'nowhere'].includes(r.surface)) return; // none of them is where you stopped
   if (store.get('lastPlace', null) !== r.hash) store.set('lastPlace', r.hash);
   if (store.get('lastPlaceState', null) !== r.state) store.set('lastPlaceState', r.state);
 }

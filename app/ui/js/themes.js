@@ -74,7 +74,7 @@ export function watched(name, change) {
     theme's sheet is here, so that it never stands bare. */
 export function wear(id, light) {
   state.theme = id; state.light = light;
-  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); };
+  const put = () => { Object.assign(document.documentElement.dataset, { theme: state.theme, light: state.light }); faces(); try { localStorage.setItem('alexandria.look', `${state.theme} ${state.light}`); } catch {} };
   const wait = dress(id);
   if (wait) wait.then(() => { if (state.theme === id) put(); }); else put(); // another may have been chosen meanwhile
 }
@@ -108,7 +108,8 @@ export function setLight(light, { transient = false } = {}) {
 export function toggleLight() {
   waits?.(); const t = currentTheme();
   if (t.conditions.length < 2) { toast(t.name + ' has one condition only: ' + t.conditions[0] + '.'); return; }
-  chooseLight(state.light === 'day' ? 'night' : 'day', turn);
+  const light = state.light === 'day' ? 'night' : 'day';
+  chooseLight(light, turn); announce(light === 'day' ? 'Day' : 'Night');
 }
 /** The person chooses a theme: it is kept at once, and it stands above any an agent chose. show: how the page comes to it (turn). */
 export function userSetTheme(id, { quiet = false, show = now } = {}) {

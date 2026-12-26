@@ -53,6 +53,21 @@ await check('a name that is also a word is tied by nobody but you', async () => 
   await p.locator('.mg-draft a').nth(1).waitFor();
   equal(await p.locator('.mg-draft a').allInnerTexts(), ['2The Inn', '3Tuesday'], 'the chapters');
 });
+await check('in every width, asking to look for contradictions stands clear of the passage and of what is said of the name', async () => {
+  await p.route('**/api/agents', (r) => r.fulfill({ json: ['claude', 'codex'].map((id) => ({ id, installed: true, version: '1' })) }));
+  for (const width of [1000, 1050, 1100, 1200, 1280, 1500]) {
+    await p.setViewportSize({ width, height: 800 });
+    await people('Ines');
+    await p.locator('.pl-ask button').first().waitFor();
+    for (let i = 0; i < 3; i++) {
+      const over = () => p.evaluate(() => { const box = (e) => e.getBoundingClientRect(), a = box(document.querySelector('.pl-ask')); return [...document.querySelectorAll('.pl-passage, .pl-face, .pl-index, .pl-kinds, .pl-also, .pl-never')].filter((e) => { const r = box(e); return r.width && a.left < r.right && a.right > r.left && a.top < r.bottom - 1 && a.bottom > r.top + 1; }).map((e) => e.className); });
+      equal(await over(), [], `${width} wide, place ${i + 1}`);
+      await p.keyboard.press('ArrowRight');
+      await p.waitForTimeout(60);
+    }
+  }
+  await p.unroute('**/api/agents');
+});
 await check('in a small window nothing lies over anything', async () => {
   await p.setViewportSize({ width: 700, height: 800 });
   await people('Ines');
