@@ -40,6 +40,12 @@ try {
     await p.keyboard.press('Escape'); await p.waitForFunction(() => document.activeElement === document.body); await said(p, 'The Toll');
   }),
 
+  () => check('in high contrast every field has a ring: a note, a title, and the panels of the Studio', async () => {
+    const ringed = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); e.focus(); const s = getComputedStyle(e); return document.activeElement === e && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2; }, sel);
+    let p = await t.page('#reader/t-keeper-4'); await p.emulateMedia({ forcedColors: 'active' }); await note(p, 'Mine too'); ok(await ringed(p, '.note .nt'), 'the note'); await p.keyboard.press('Escape'); await p.keyboard.press('f'); await p.waitForSelector('.page-panel:not([hidden]) .pp-find'); ok(await ringed(p, '.page-panel:not([hidden]) .pp-find'), 'Search in the book');
+    p = await t.page('#studio/ms-road/01', { ready: '.cm-content .cm-line' }); await p.emulateMedia({ forcedColors: 'active' }); await p.waitForFunction(() => document.activeElement.matches('.cm-content')); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel:not([hidden]) .pp-book'); ok(await ringed(p, '.desk-panel:not([hidden]) .pp-book'), 'the title of a manuscript'); ok(await ringed(p, '.desk-panel:not([hidden]) .pp-goal'), 'a number of words');
+    p = await t.page('#library/w-keeper/details', { ready: '#main textarea' }); await p.emulateMedia({ forcedColors: 'active' }); ok(await ringed(p, '#main textarea'), 'Details');
+  }),
   ]);
 } catch (e) { t.errors.push(e.stack || String(e)); }
 await t.finish();
