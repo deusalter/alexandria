@@ -26,6 +26,8 @@ const ALLOWED = [
   /^const BOOK = \/\\b\(\?:he\|she\|/,
   /^\s*const LONG = 230, INSIDE = .*, SAYS_WHO = \[/, // how a sentence names somebody
   /^const BEGINS = new Set\('what which who /,
+  /^const ASKS = new RegExp\(String\.raw`/, // what somebody says who wants something kept
+  /^const NOBODY = set\('he she they /, // no name
 ];
 
 let failed = 0;

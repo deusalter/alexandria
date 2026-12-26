@@ -353,7 +353,7 @@ try {
     await page.locator('.du-who.r .du-none').waitFor();
     equal(await text('.du-who.r .du-none > span:first-child'), 'Has not read the other answer. Codex had reached the limit of your plan.', 'Days later');
     const then = '2026-01-05T12:00:00.000Z', limit = when => `Codex has reached the limit of your plan. It is back ${when}. Try again then, or ask another agent.`;
-    equal(await page.evaluate(async ([a, b, then]) => { const { whyNow } = await import('/ui/js/why-now.js'); return [whyNow(a, new Date().toISOString()), whyNow(a, then), whyNow(b, new Date(Date.now() - 2 * 864e5).toISOString()), whyNow('Codex is signed out.', then)]; }, [limit('at 8pm'), limit('on Dec 29 at 8pm'), then]),
+    equal(await page.evaluate(async ([a, b, then]) => { const { whyNow } = await import('/ui/js/pieces.js'); return [whyNow(a, new Date().toISOString()), whyNow(a, then), whyNow(b, new Date(Date.now() - 2 * 864e5).toISOString()), whyNow('Codex is signed out.', then)]; }, [limit('at 8pm'), limit('on Dec 29 at 8pm'), then]),
       [limit('at 8pm'), 'Codex had reached the limit of your plan. Try again, or ask another agent.', limit('on Dec 29 at 8pm').replace('has', 'had'), 'Codex is signed out.'], 'In a conversation too, and a day that is named is kept');
   });
 

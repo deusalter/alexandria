@@ -110,7 +110,7 @@ export async function namingThem(archiveDir, reach, most = 12) {
 // ---- what goes further than you asked ----
 const CUTS = /(?<!\p{L})(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|leave out|take out|fewer words|less text|half as long|half (?:the|its) length|get rid of|drop|(?:take|leave)(?:\s+[^\s.,:;!?]+){1,6}\s+out|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weglass\p{L}*|coupe[rsz]?|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quita\p{L}*|elimin\p{L}*)(?!\p{L})/giu;
 const EVENTS = /^(?:cut|strike|trim|remove|delete|drop|take|leave|get)/i, BEFORE = /^(?:please|and|then|also|now|just|or|but|so|to|you|we|be|make|some|few|more|further|maybe|perhaps)$/i, NOT = /^(?:not|never|no|nothing|without|cannot|\p{L}+n['’]t|nicht|nichts|kein\p{L}*|nie|niemals|ohne|ne|sans|jamais|sin|nunca)$/iu, NONE = /^(?:nothing|none|no|nichts|nicht|kein\p{L}*|nada|rien)$/iu;
-/** Whether you ask for less. The word alone does not say so: "do not cut anything", "the cut on her hand". In doubt it is no, and what goes is only proposed. */
+/** Whether you ask for less. The word alone does not say so: "do not cut anything", "the cut on the hand". In doubt it is no, and what goes is only proposed. */
 export function asksForLess(ask) {
   for (const m of ask.matchAll(CUTS)) {
     const before = ask.slice(0, m.index).split(/[.,:;!?\n–—]/).at(-1).match(/[\p{L}'’]+/gu) || [], next = ask.slice(m.index + m[0].length).match(/^[^.,:;!?\n–—]*/)[0].match(/[\p{L}'’]+/gu) || [];
