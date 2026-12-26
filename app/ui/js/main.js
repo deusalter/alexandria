@@ -20,6 +20,7 @@ import { store } from './store.js';
 import { go, redraw } from './router.js';
 import { refresh } from './archive.js';
 import { setLight, toggleLight, userSetTheme } from './themes.js';
+import './names.js';
 
 // A file let go where nothing takes it: the browser would leave the app to show it.
 for (const kind of ['dragover', 'drop']) addEventListener(kind, (e) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
