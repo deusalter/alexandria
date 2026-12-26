@@ -653,7 +653,7 @@ function solder() {
 }
 const focusTarget = new Float32Array(1), focusShown = new Float32Array(1);
 let focusDirty = true;
-function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
+function initFocus() { W.fT = new Float32Array(W.S).fill(0.5); W.fS = new Float32Array(W.S).fill(0.5); W.inkT = new Float32Array(W.S); W.inkS = new Float32Array(W.S); W.deepT = new Float32Array(W.S); W.deepS = new Float32Array(W.S); W.deepBy = ''; W.rimT = new Float32Array(W.S); W.rimS = new Float32Array(W.S); }
 function neighbours(i) { const out = []; for (let k = W.off[i]; k < W.off[i + 1]; k++) out.push([W.adj[k], W.adjE[k]]); return out; }
 const alone = () => (state.link >= 0 ? new Set([W.src[state.link], W.dst[state.link]]) : state.selected < 0 ? state.lit : null);
 function applyFocus() {
@@ -692,11 +692,12 @@ function updateStateTex(dt) {
   for (let i = 0; i < W.S; i++) {
     let a = W.fS[i], b = W.fT[i]; if (a !== b) { a += (b - a) * k; if (Math.abs(b - a) < 0.004) a = b; else easing = true; W.fS[i] = a; changed = true; }
     let c = W.inkS[i], e = W.inkT[i]; if (c !== e) { c += (e - c) * k; if (Math.abs(e - c) < 0.004) c = e; else easing = true; W.inkS[i] = c; changed = true; }
+    let n = W.deepS[i], nt = W.deepT[i]; if (n !== nt) { n += (nt - n) * k; if (Math.abs(nt - n) < 0.004) n = nt; else easing = true; W.deepS[i] = n; changed = true; }
     let r = W.rimS[i], rt = W.rimT[i]; if (r !== rt) { r += (rt - r) * k; if (Math.abs(rt - r) < 0.004) r = rt; else easing = true; W.rimS[i] = r; changed = true; }
   }
   stateTexBusy = easing;
   if (!changed) return;
-  for (let i = 0; i < W.S; i++) { d[i * 4] = Math.round(W.fS[i] * 255); d[i * 4 + 1] = Math.round(W.inkS[i] * 255); d[i * 4 + 3] = Math.round(W.rimS[i] * 255); }
+  for (let i = 0; i < W.S; i++) { d[i * 4] = Math.round(W.fS[i] * 255); d[i * 4 + 1] = Math.round(W.inkS[i] * 255); d[i * 4 + 2] = Math.round(W.deepS[i] * 255); d[i * 4 + 3] = Math.round(W.rimS[i] * 255); }
   R.uploadState();
 }
 function updateHover(now) {
@@ -986,7 +987,7 @@ function titleLines(i, title, px, room) {
 }
 if (document.fonts) document.fonts.addEventListener('loadingdone', () => { textWCache.clear(); if (sched) sched.nudge(); });
 
-// bloom nameplates at far zoom: engraved pewter tablets soldered into the leading, never colliding or clipping
+// the names of the blooms at far zoom, never colliding or clipping: a folder of yours has a label, every other name stands on the enamel
 const nameEls = [], nameA = [], nameGoal = [], nameBox = [], nameWrap = [], nameRef = [];
 let nameFontsReady = false, namesFading = false;
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { nameFontsReady = true; nameRef.length = 0; textWCache.clear(); if (sched) sched.nudge(); });
@@ -1003,15 +1004,16 @@ function splitTwoLines(s) {
   return best;
 }
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
-/** The plate of each book, in the colour its bloom has now, as deep as enamel can be fired and still be that colour: ivory letters stand about 11:1 on it. */
-let nameDeep = [];
-function fireNames(col) {
-  const sum = Array.from({ length: W.C }, () => [0, 0, 0]);
-  for (let i = 0; i < W.N; i++) for (let k = 0; k < 3; k++) sum[W.cl[i]][k] += col[i * 3 + k];
-  nameDeep = sum.map((c) => {
-    const by = 0.02 / Math.max(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], 1e-6);
-    return `rgb(${c.map((x) => Math.round(255 * (x * by <= 0.0031308 ? x * by * 12.92 : 1.055 * Math.min(1, x * by) ** (1 / 2.4) - 0.055))).join(', ')})`;
-  });
+/** Every pane under the name of a book is fired deeper, in its own colour. */
+function fireUnderNames() {
+  const boxes = nameBox.flatMap((box, c) => (box && nameGoal[c] > 0 && W.g.clusters[c].kind !== 'folder' ? [[...box, nameGoal[c]]] : []));
+  const by = boxes.join(' ') + (boxes.length ? ` ${state.cx} ${state.cy} ${state.zoom}` : '');
+  if (W.deepBy === by) return;
+  W.deepBy = by; W.deepT.fill(0);
+  for (let i = 0; boxes.length && i < W.S; i++) {
+    const [x, y] = toScreen(W.incX[i], W.incY[i]), r = W.incR[i] * state.zoom * 1.1;
+    for (const [x0, y0, x1, y1, a] of boxes) if (Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)) < r) W.deepT[i] = Math.max(W.deepT[i], a);
+  }
 }
 const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
 function ensureNameRefs() {
@@ -1042,8 +1044,6 @@ function placeNames(occupied, alpha, panels = []) {
       host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
     }
   }
-  if (nameDeep.length !== W.C) fireNames(W.col); // until something is refired
-  for (let c = 0; c < W.C; c++) if (nameEls[c]._deep !== nameDeep[c]) nameEls[c].style.setProperty('--deep', nameEls[c]._deep = nameDeep[c]);
   const k = reduced ? 1 : 1 - Math.exp(-frameDt / 0.16);
   if (alpha <= 0.01) {
     state.nameRects = [];
@@ -1128,7 +1128,7 @@ function placeNames(occupied, alpha, panels = []) {
     if (el._fs !== fsStr) { el.style.fontSize = fsStr; el._fs = fsStr; }
     const trStr = `translate3d(${ok.x}px, ${ok.y}px, 0)`;
     if (el._tr !== trStr) { el.style.transform = trStr; el._tr = trStr; }
-    // exact soldered nameplate box for sharp seam/bloom cutout (no soft halo spillover)
+    // where wires and glow stop for the name
     nameBox[c] = [ok.x - 1, ok.y - 1, ok.x + ok.w + 1, ok.y + ok.h + 1];
   }
   state.nameRects = [];
@@ -1221,11 +1221,13 @@ function placeInscriptions(nameAlpha, panels = []) {
       el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
       el._q = !!q;
-      el._hdim = false;
+      el._hdim = el._pale = false;
       newlyAdded.push([i, el]);
     }
     const hdim = !!(hoverDimming && W.fT && W.fT[i] < 0.45);
     if (el._hdim !== hdim) { el.classList.toggle('hdim', hdim); el._hdim = hdim; }
+    const pale = !!W.opal[W.cl[i]] && !R.made; // white glass (render.js): the letters on it are dark
+    if (el._pale !== pale) { el.classList.toggle('pale', pale); el._pale = pale; }
     const wStr = boxW.toFixed(1) + 'px', hStr = boxH.toFixed(1) + 'px', tfsStr = tfs.toFixed(1) + 'px';
     if (el._w !== wStr) { el.style.width = wStr; el.style.paddingInline = side.toFixed(1) + 'px'; el._w = wStr; }
     if (el._h !== hStr) { el.style.height = hStr; el._h = hStr; }
@@ -1850,7 +1852,6 @@ function paint(snap, opts = {}) {
   const targetCol = new Float32Array(N * 3);
   if (snap.colRec) targetCol.set(snap.colRec.subarray(0, N * 3));
   else targetCol.set(W.col.subarray(0, N * 3));
-  fireNames(targetCol);
 
   const span = Math.max(W.bounds[2] - W.bounds[0], 1e-3);
   const origin = snap.sweepOrigin || (snap.spotCenter ? [snap.spotCenter[0], snap.spotCenter[1]] : [W.bounds[0] + span * 0.15, (W.bounds[1] + W.bounds[3]) * 0.5]);
@@ -3158,7 +3159,9 @@ function frame(now, dt, wind) {
   const panels = openPanelRects();
   const nameAlpha = 1 - smooth(1.6, 2.15, zf);
   const occ = placeInscriptions(nameAlpha, panels);
+  if (!(nameAlpha > 0.01)) nameGoal.fill(0);
   const placedNames = placeNames(occ, (state.ambient ? 0.9 : state.link >= 0 || state.lit ? 0.5 : 1) * nameAlpha, panels) || [];
+  fireUnderNames();
   positionTip();
   updateStateTex(dt);
   updateSweep(dt);
