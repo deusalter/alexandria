@@ -10,6 +10,7 @@ import { createNote, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
 import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
+import { sentenceOf } from '../ui/team/near.js';
 import { stretches, together } from '../ui/team/stand.js';
 
 /** A stand-in that hands these pieces in, in the form it was told. */
@@ -24,6 +25,11 @@ await check('a change is kept as small as it is, found again both ways, and neve
   equal([c('It was', 'x').problem, c('not in it', 'x').problem, c('A cold sea.', 'A wet sea.').problem, c('left[^1]', 'left').problem, c('Done.', 'Done [@plato].').problem, c('Done.', 'Done. <!-- x -->').problem, c('Done.', 'Done.').problem], ['twice', 'lost', 'held', 'held', 'held', 'held', 'same'], 'refused');
   const l = [{ id: 'a', ...c('It was late.', '') }, { id: 'b', ...c('It was cold.', 'It was "very" cold.\n\nSo.') }], x = layIn(t, l); ok(x.text.startsWith(' It was “very” cold.\n\nSo.\n\n>') || x.text.startsWith('It was “very” cold.\n\nSo.\n\n>'), 'laid in: ' + x.text.slice(0, 40)); equal(takeOut(x.text, x.done).text, t, 'and out');
   const p = 'One.\n\nTwo is here.\n\nThree.\n'; const g = { id: 'g', ...changeIn(p, { words: 'Two is here.', instead: '' }) }; equal(layIn(p, [g]).text, 'One.\n\nThree.\n', 'no hole is left'); equal(['Two is here.', 'Two'].map((w) => changeIn(p, { words: w, instead: w === 'Two' ? 'Then two' : w + ' So.' })).map((c) => [c.words, c.at]), [['here.', 13], ['Two', 6]], 'known by a word of its own paragraph'); equal(takeOut('One.\n\nThree.\n', [g]).text, p, 'and it comes back');
+});
+await check('a change is told in the sentence it stands in, as far as that is remembered', () => {
+  const t = '# Ines\n\nKeeper of the tally at [[The Sound]]. What she is afraid of: not the court. “Go,” he said. She went on along the wall until the last of the lamps was a long way behind her and the boards gave out.\n\n- She counts.\n', in_ = (words, instead) => sentenceOf(changeIn(t, { words, instead }, { note: true }));
+  equal(in_('not the court.', 'not the court, and not the sea.'), ['What she is afraid of: not the ', '.'], 'from its beginning to its end'); equal(in_('She counts.', 'She counts twice.'), ['She ', '.'], 'without the sign of a list'); equal(in_('“Go,” he said.', '“Go,” said Tobit.'), ['“Go,” ', '.'], 'not the one before');
+  equal(in_('last of the lamps', 'last lamp'), ['She went on along the wall until the last ', ' was a long way behind her and the boards gave…'], 'a long one is cut between two words'); equal(in_('boards gave out.', 'sand began.'), ['…the lamps was a long way behind her and the ', '.'], 'on either side'); equal(in_('She went on along', 'He ran along'), ['', ' along the wall until the last of the lamps…'], 'and one that begins with it has nothing before it');
 });
 await check('from the moment you ask it is at work, and never stands as stopped before it has begun', async () => {
   const a = await open(), states = new Set(); says(); for (let n = 0; n < 5; n++) { let over = false; const looks = (async () => { while (!over) for (const r of (await a.call('GET', '/asked')).asked) states.add(r.state); })(); await a.ask(); over = true; await looks; } equal([...states].sort(), ['done', 'running'], 'what was seen of it');
