@@ -97,6 +97,13 @@ await check('right before each of them is asked, what the others said is laid be
   says({ divides: SHARE, works: WHY, questions: [] }); await together(c, { ask, about, reads }); equal(seen.filter((x) => x.prompt.includes(HAT)).length, 3, 'and what you say yourself, now, goes to all of them');
   const d = await open({ texts: [ONE, TWO, HAT + '\n'] }), id = await stopsAt(d, 'questions', { divides: SHARE, works: WHY }, { ask, about, reads }); await d.save(3, kept(HAT) + '\n'); await goesOn(d, id); equal(seen.length, 0, 'nor when it was stopped between them');
 });
+await check('and also when a link, a sign or a remark stands between the words, on either side', async () => {
+  const SAID = 'She buried the baron under the old mill at midnight.', IN = ['She buried [[People/Baron|the baron]] under the [[World/Mill|old mill]] at midnight.', 'She buried the ba**ron**[^1] under the [old mill](mill.md) at&nbsp;midnight.'];
+  for (const [closed, said] of IN.flatMap((x) => [[x, SAID], [SAID, x]])) for (const closes of [true, false]) {
+    const c = await open({ notes: { 'Shut/One.md': closed + '\n' } }); says({ divides: ['@share Claude Code', 'Chapter 2: her reason to go.'], works: async () => { if (closes) await setExclusion(c.dir, 'note:Shut/One.md', true); return change(`${MS}/02`, 'Ines could not have said why.', 'Ines knew. ' + said); }, questions: [] });
+    const r = await together(c); equal([seen.map((x) => x.kind), /no longer open/.test(r.parts[0].unasked || '')], [closes ? ['divides', 'works'] : ['divides', 'works', 'questions'], closes], (closes ? 'closed while it was at work: ' : 'open: ') + said);
+  }
+});
 await check('a closed sentence in anything that one of them hands to another never goes out, and an open one shows what is handed on', async () => {
   const MARK = 'Nobody may ever know who rowed her home.', OPEN = 'Everybody in the village knew who rowed her home.', LAW = 'The Salt Assize/World/The salt law.md', a = await open({ texts: [ONE, TWO, 'Tobit slept. ' + kept(MARK) + '\n'] }), went = {}; let many = 0; equal((await a.call('PUT', '/belongs', { showFirst: true })).showFirst, true, 'nothing is written meanwhile');
   const work = { divides: DIVIDED, works: { claude: [...WHY, `@propose ${MS}/03`, '@words', 'Tobit slept.', '@instead', 'Tobit lay awake.', '@why', 'He knew.', '@story', 'Tobit: awake.', '@page What Ines knows', 'At nineteen.', '@why', 'It was missing.', '@gone note:' + LAW, '@why', 'Nobody reads it.', '@saw ' + MS + '/01', '@words', 'Ines counted the baskets.', '@why', 'She only writes.', '@say', 'Done.'], codex: [] }, questions: ['s1c1', 's1c2', 's1p1', 's1g1'].flatMap((x) => doubt(x, `${MS}/01`, 'Ines counted the baskets.', 'She counted.')) };
