@@ -133,11 +133,11 @@ async function bookBefore(archiveDir, id) {
   return last ? bookIn(path.join(trash, last.name)) : here;
 }
 
-/** For the book that is about to be written: { meta, texts } with the names it had, or null for one that is new. */
+/** For the book that is about to be written: { meta, texts } with the names it had, and the chapters that it had, `was`; or null for one that is new. */
 export async function keepNumbers(archiveDir, meta, texts) {
   const { was, before } = await bookBefore(archiveDir, meta.id); if (!was.length) return null;
   const names = namesKept(was, texts.map((t) => t.data), before);
   if ([...names].some(([a, b]) => a !== b)) { meta = renamed(meta, names); texts = texts.map((t) => ({ ...t, data: renamed(t.data, names) })); }
   const moved = whereItWent(was, texts.map((t) => t.data), before);
-  return { meta: Object.keys(moved).length ? { ...meta, moved } : meta, texts };
+  return { meta: Object.keys(moved).length ? { ...meta, moved } : meta, texts, was };
 }
