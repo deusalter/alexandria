@@ -59,8 +59,8 @@ export async function guideOpens() { const [{ title, body }] = await chapters();
 
 /** The guide as the first shelf draws it, before it is in the archive and after. newer: there is one, and yours stays as you changed it. */
 export async function guideFor(archiveDir) {
-  const have = await there(archiveDir);
-  return { name: 'guide', ...BOOK, workId: have?.id || null, newer: !!have && !have.later && have.edition !== (await edition()).name && await changed(archiveDir, have) };
+  const have = await there(archiveDir), all = await chapters(), long = all.reduce((n, c) => n + c.body.split(/\s+/).length, 0);
+  return { name: 'guide', ...BOOK, pages: Math.ceil(long / 300), chapterCount: all.length, workId: have?.id || null, newer: !!have && !have.later && have.edition !== (await edition()).name && await changed(archiveDir, have) };
 }
 
 const bookDir = (archiveDir, id) => path.join(archiveDir, 'books', id);

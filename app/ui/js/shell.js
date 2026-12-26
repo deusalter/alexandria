@@ -12,6 +12,7 @@ import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
+import { comes } from './mind/travel.js';
 import { drawFurniture } from './page.js';
 import { announce, breathing } from './pieces.js';
 import { places } from './places/index.js';
@@ -21,7 +22,7 @@ import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { placesFollow } from './went.js';
-import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
+import { decorate, drew, lightFor, slot, themeOrder, themes, wear } from './themes.js';
 import { drawUnsent, startUnsent } from './unsent.js';
 import { look } from './versions.js';
 
@@ -158,7 +159,7 @@ function render(options = {}) {
     if (!asked) { drawOrnament(); fitHead(); hand.applyLayout(); }
     return;
   }
-  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
+  const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
@@ -177,6 +178,9 @@ function render(options = {}) {
   decorate(main, { surface: r.surface, light: state.light });
   hand.applyLayout();
   if (stays) { document.body.classList.remove('quiet'); return; }
+  // How long it takes until it can be seen says whether there is time for movement (themes.js).
+  if (booted) drew(performance.now() - began); if (from !== r.surface && !document.documentElement.dataset.moves) comes(main, document.getElementById('ornament'));
+  if (booted) requestAnimationFrame(() => setTimeout(() => drew(performance.now() - began)));
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
@@ -246,20 +250,20 @@ function wireHead() {
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
   new MutationObserver(fitHead).observe(id('unsent'), { attributeFilter: ['hidden'], childList: true });
   new MutationObserver(fitHead).observe(id('heard'), { attributeFilter: ['hidden'], childList: true });
-  // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
+  // The server is told while you type, read or turn pages, so that nothing it does unasked goes on until you pause.
   let lastTypingPing = 0;
-  const noteTyping = () => {
+  const noteTyping = (e, looking) => {
     if (!location.protocol.startsWith('http')) return;
     const now = Date.now();
     if (now - lastTypingPing < 5000) return;
     lastTypingPing = now;
-    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(looking ? { looking } : {}) }).catch(() => {});
   };
+  // A graph moves by itself, and says so as long as it does (graphs/rest.js).
+  window.addEventListener('message', e => { if (e.data?.type === 'graph.moving' && e.origin === location.origin && document.documentElement.dataset.surface === 'graph') noteTyping(null, true); });
   document.addEventListener('input', noteTyping, true);
-  document.addEventListener('keydown', e => {
-    const t = e.target;
-    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) noteTyping();
-  }, true);
+  for (const kind of ['wheel', 'pointerdown']) document.addEventListener(kind, noteTyping, { capture: true, passive: true }); // you read, or turn a page
+  document.addEventListener('keydown', noteTyping, true);
 }
 
 /** Left open over night, the app opens the day when you come back to it, as a start does. What you are in the middle of is not taken from you:
