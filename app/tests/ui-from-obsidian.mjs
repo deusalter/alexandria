@@ -63,13 +63,15 @@ try {
 
   await runner.check('a day shown in a note has its words, or the part that was asked for', async () => {
     await at('human-memory/n/Home.md');
-    const shown = page.locator('.ns .sheet .md-embed');
-    await shown.nth(1).waitFor();
-    await waitForCondition(async () => (await shown.evaluateAll((all) => all.map((e) => e.innerText.trim()))).every(Boolean), 'one of them stays empty');
-    must(/^20 November 2026/.test(await shown.first().innerText()) && (await shown.first().innerText()).includes('Peas went in.'), await shown.first().innerText());
-    const part = await shown.locator('visible=true').filter({ hasText: 'Evening' }).last().innerText();
+    await page.locator('.ns .sheet .md-embed .md-embed img').waitFor(); // the picture of that day, which has no words
+    const shown = page.locator('.ns .sheet .md-embed:not([data-kind="image"])');
+    // By what stands there: a day further down that is not painted yet has no innerText.
+    const words = (all) => all.evaluateAll((els) => els.map((e) => e.textContent.trim()));
+    await waitForCondition(async () => (await words(shown)).every(Boolean), 'one of them stays empty');
+    const all = await words(shown), part = all.filter((t) => t.includes('Evening')).at(-1);
+    must(/^20 November 2026/.test(all[0]) && all[0].includes('Peas went in.'), all[0]);
     must(part.includes('Stars over the wall.') && !part.includes('Frost'), part);
-    must((await shown.last().innerText()).includes('Rain.'), 'by its path: ' + (await shown.last().innerText()));
+    must(all.at(-1).includes('Rain.'), 'by its path: ' + all.at(-1));
   });
 
   await runner.check('a day shows its pictures, and its links lead on', async () => {

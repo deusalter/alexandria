@@ -4,7 +4,7 @@
 // put more on a line than is wanted, the space is made one that does not break, or the soft hyphen is taken out. No letter
 // is touched, no place in the text moves, and a paragraph is given back as it was before it is set again.
 import { SHY } from './hyphenate.js';
-import { offsetAt, rangeOf, runs } from './offsets.js';
+import { rangeOf, runs } from './offsets.js';
 import { h } from './set.js';
 
 const HELD = '\u00A0', DASH = /[\u2013\u2014]/, HARD = /[-\u2010\u2012\u2013\u2014/\u2026]/;   // after these the browser may end a line, and cannot be kept from it
@@ -15,14 +15,15 @@ const STRETCH = .17;                                     // in ems: how much a s
 // The pieces of a paragraph with their widths, and the places between them where a line may end. x: how far its words reach
 // there, after: where the next line would begin; and the spaces up to it. Null when there is more in it than words.
 function placesIn(el, wide) {
-  const out = [], chain = [el]; let x = 0, spaces = 0, fine = true, key = `${el.tagName}.${el.className.replace(/ (?:quoted|one|first|drop)\b/g, '')} ${el.lang}`, words = false;
+  const out = [], chain = [el]; let skip = el.classList.contains('drop') ? 1 : 0, x = 0, spaces = 0, fine = true, key = `${el.tagName}.${el.className.replace(/ (?:quoted|one|first|drop)\b/g, '')} ${el.lang}`, words = false;
   const place = (kind, node, at, more) => out.push({ kind, node, at, x, spaces, after: x, gone: spaces, ...more });
   function text(n) {
     if (ODD.test(n.data)) return void (fine = false); const s = n.data, whole = chain.find((e) => e.classList.contains('dash')); let from = 0, last = '', end = whole; while (end?.lastChild) end = end.lastChild;
     // Letters stand closer beside some than beside others, and to a space too: what two of them take away from each other.
     const w = (t) => t ? wide(key, chain, t) : 0, near = (a, by, b) => w(a + by + b) - w(a) - w(b), next = (i) => /[ \u00A0\u00AD]/.test(s[i] || ' ') ? '' : s[i];
     const piece = (to) => { if (to > from) { x += w(s.slice(from, to)) + (last ? near(last, '', s[from]) : 0); last = s[to - 1]; words = true; } from = to; };
-    for (let i = 0; i < s.length; i++) {
+    from = skip; skip = 0;                                 // the large letter stands beside the lines, not in the first of them
+    for (let i = from; i < s.length; i++) {
       const c = s[i];
       if (c === ' ' || c === HELD) { piece(i); const gap = near(last, ' ', next(i + 1)); if (c === ' ' && words && !whole) place(' ', n, i, { after: x + gap, gone: spaces + 1 }); x += gap; spaces++; last = ''; from = i + 1; }
       else if (c === SHY) { piece(i); if (!whole) place(SHY, n, i, { x: x + near(last, '-', ''), stub: STUB.test(s.slice(Math.max(0, i - 4), i)) }); from = i + 1; }
@@ -65,14 +66,10 @@ function choose(P, W, less, em, dear, hair) {
   let x = best.at(-1).reduce((a, b) => a && a.cost <= b?.cost ? a : b || a, null); if (!x) return null; const out = []; for (let j = P.length - 1; j > 0; [j, x] = [x.from, best[x.from][x.n]]) out.unshift(j); return out;
 }
 
-// The opening paragraph: its first line has letters of its own, and the browser fills it. The rest begins where that line ends,
-// and as many lines as the large letter is high stand beside it.
-function behind(el, P) {
-  const y = (at) => [...rangeOf(el, at, at + 1).getClientRects()].at(-1), one = el.getClientRects()[0], end = el._text.length - 1, under = (r) => r && (r.left > one.right || r.top > one.top + one.height || r.top + r.height / 2 > top); if (!one) return null;
-  const line = parseFloat(getComputedStyle(el).lineHeight), top = one.top + line; let a = 1, b = end; if (!under(y(b))) return null; while (a < b) { const m = (a + b) >> 1, r = y(m); if (!r || under(r)) b = m; else a = m + 1; }
-  while (a < end && (/\s/.test(el._text[a]) || !y(a))) a++;   // the space between the two lines is said to stand on the second
-  const i = P.findIndex((p) => p.node && offsetAt(el, p.node, p.at) === (p.kind === ' ' ? a - 1 : a)); if (i < 0 || !y(a)) return null;
-  const less = Math.max(0, y(a).left - [...el.getClientRects()].findLast((r) => r.left <= y(a).left + 1).left); return { P: P.slice(i), less: el.classList.contains('drop') && less > 1 ? [less, less] : [0] };
+// By how much the first lines are shorter than the others: for an indent, or for the large letter they stand beside.
+function shorter(el, indent) {
+  if (!el.classList.contains('drop')) return [indent];
+  const r = rangeOf(el, 1, 2).getClientRects()[0], by = r ? Math.max(0, r.left - el.getClientRects()[0].left) : 0; return Array(Math.round(parseFloat(getComputedStyle(el, '::first-letter').initialLetter)) || 1).fill(by);
 }
 
 // The source of a quotation stands below it in lines of its own: they are no part of its words, but its boxes are higher by them.
@@ -111,20 +108,26 @@ export function makeLines() {
       }
       for (const b of boxes) b[1].remove(); all = els.map((el) => placesIn(el, ask));
     }
-    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), ...(el.classList.contains('first') ? behind(el, all[i]) : { P: all[i], less: [parseFloat(c.textIndent) || 0] }) }; }).filter((x) => x?.P && x.W > 0 && x.em > 0);
-    const r = document.createRange(), letter = (n, at) => { if (at < 0 || at >= n.length) return null; r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1); };
+    const jobs = els.map((el, i) => { if (!all[i]) return null; const c = getComputedStyle(el); return { el, em: parseFloat(c.fontSize), W: el.clientWidth - parseFloat(c.paddingLeft) - parseFloat(c.paddingRight), P: all[i], less: shorter(el, parseFloat(c.textIndent) || 0) }; }).filter((x) => x?.W > 0 && x.em > 0);
+    const r = document.createRange(), letter = (el, n, at) => {
+      if (at < 0 || at >= n.length) {                      // beside words that are set apart it is in another piece
+        const on = at >= n.length, walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, (x) => x.length && !x.parentElement.closest('[data-x]') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP); walk.currentNode = n; if (!(on ? walk.nextNode() : walk.previousNode())) return null;
+        n = walk.currentNode; at = on ? 0 : n.length - 1; if (n.data[at] === SHY || n.data[at] === ' ') return null;
+      }
+      r.setStart(n, at); r.setEnd(n, at + 1); return [...r.getClientRects()].at(-1);
+    };
     const lead = (jobs, hair) => {
       const done = [];
       for (const job of jobs) {
-        const { el, P, em, W, less } = job, dear = [], one = el.classList.contains('first') ? 1 : 0; for (const [n, cost] of el._turns || []) dear[n - one] = cost; while (less.length < dear.length) less.push(0);
-        const ends = choose(P, W, less, em, dear, hair), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
+        const { el, P, em, W, less } = job, dear = []; for (const [n, cost] of el._turns || []) dear[n] = cost; while (less.length < dear.length) less.push(0);
+        const ends = choose(P, W, less, em, dear, hair + (el.classList.contains('drop') ? 1.5 : 0)), take = []; if (!ends) continue; let a = 0, n = 0, last = 0;
         for (const j of ends) { const room = W - (less[n++] || 0) + 1 + hair; for (let k = Math.max(j, last) + 1; k < P.length - 1 && P[k].after - P[a].after <= room + em; last = k++) if (P[k].kind !== '-' && P[k].x - P[a].after <= room) take.push(P[k]); a = j; }
         el._had = runs(el).list.map((x) => x.node.data).join(''); el._held = take.map((p) => ({ node: p.node, at: p.at, shy: p.kind === SHY })); for (const p of take.reverse()) if (p.kind === SHY) p.node.deleteData(p.at, 1); else p.node.replaceData(p.at, 1, HELD);
         for (const g of el._held) g.long = g.node.length;
-        el._lines = ends.length + one + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
+        el._lines = ends.length + below(el); el._ends = ends.slice(0, -1).map((j) => { const z = P[j]; return [z.node, z.at - take.filter((p) => p.kind === SHY && p.node === z.node && p.at < z.at).length, z.kind === '-' ? 0 : 1]; }); done.push(job);
       }
       // Did it come out as it was reckoned? Every line is asked: where one ends too soon, those after it may still be right.
-      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(n, at - 1), b = letter(n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
+      const odd = done.filter(({ el }) => el._ends.some(([n, at, skip]) => { const a = letter(el, n, at - 1), b = letter(el, n, at + skip); return a && b && Math.abs(b.top - a.top) < a.height / 2; })); free(odd.map((x) => x.el)); return odd;
     };
     // A word is a hair wider or narrower than its pieces where two letters join. Those are chosen once more, with nothing so close
     // that it matters; and what does not come out even then keeps the browser's own lines, which are better than half of each.
