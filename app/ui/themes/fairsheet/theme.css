@@ -116,7 +116,7 @@ html[data-theme=fairsheet][data-light=night] {
   html[data-theme=fairsheet] { --dur: 0ms; }
 }
 
-@media (max-width: 1460px) {
+@media (max-width: 91.25em) {
   html[data-theme=fairsheet] {
     --margin-w: 214px;
     --gutter: 28px;
@@ -147,6 +147,8 @@ html[data-theme=fairsheet][data-surface=studio] #main {
   left: 20px;
   right: 20px;
 }
+/* A page in Notes runs down to the neatline and ends softly there, but not while you write in it. */
+html[data-theme=fairsheet] .nts > .nt-leaf > .scroller:not(.is-pdf, :focus-within) { mask-image: linear-gradient(to top, transparent, #000 calc(30 * var(--u))); }
 
 html[data-theme=fairsheet] ::selection {
   background: color-mix(in srgb, var(--p-you) 15%, transparent);
@@ -185,7 +187,7 @@ html[data-theme=fairsheet] .place-title .ep {
   margin-left: 14px;
 }
 
-@media (min-width: 1200px) { html[data-theme=fairsheet]:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open .fs-neatline { right: calc(var(--hand-w) + 8px); } }
+@media (min-width: 75em) { html[data-theme=fairsheet]:not([data-surface=reader], [data-surface=studio], [data-surface=graph]) body.hand-open .fs-neatline { right: calc(var(--hand-w) + 8px); } }
 /* ── Ornament slot: the Admiralty double neat line. It is measured from the bar, so its four sides are alike;
       its minutes are a whole number between two corners, so those are alike too ───── */
 .fs-neatline {
@@ -215,12 +217,12 @@ html[data-theme=fairsheet] .place-title .ep {
 /* clear of the words at the foot, which begin and end 72px from the edge */
 .fs-coast-l { left: 10px; width: calc(44px * var(--ax-scale, 1)); }
 .fs-coast-r { right: 10px; width: calc(34px * var(--ax-scale, 1)); }
-@media (max-width: 1180px) {
+@media (max-width: 73.75em) {
   .fs-coast { display: none; }
 }
 /* Half a page has half the coast, and the foot, that has little room there, keeps all its words clear of it. */
 body:has(.desk-host.tight) .fs-coast { width: calc(22px * var(--ax-scale, 1)); }
-@media (min-width: 1181px) {
+@media (min-width: 73.8125em) {
   html[data-theme=fairsheet] { --foot-start: calc(26px * var(--ax-scale, 1)); }
 }
 body:has(:is(.page-panel, .desk-panel):not([hidden])) .fs-coast-l { visibility: hidden; }   /* a list stands before it: no stub of it at the foot */

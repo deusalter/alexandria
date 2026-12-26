@@ -139,6 +139,7 @@ kit.registerTheme({
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // ── Library: an archipelago. A book is an island, larger for a longer one; its coast is drawn as far as you have read
     //    and pecked where you have not been, and the soundings off it are your notes. One nobody knows is only guessed at.
     shelf(el, ctx) {
