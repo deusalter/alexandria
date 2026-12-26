@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, renameSync } from 'node:fs';
+import { wordsAt } from '../ui/studio/count.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -90,7 +91,8 @@ function resolveFsOps(opts) {
   };
 }
 
-function translateWriteError(err) {
+/** The error in words for you: the disk is full, a file is locked. Any other one stays as it is. */
+export function translateWriteError(err) {
   if (!err || typeof err !== 'object') return err;
   if (typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
     return err;
@@ -422,6 +424,7 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
       ? opts.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
   const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
+  const lastLook = typeof opts?.lastLook === 'function' ? opts.lastLook : null; // as in atomicWriteFile
 
   wrote(srcPath, dstPath);
   let moved = false;
@@ -432,7 +435,9 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
         if (beforeRename) {
           await beforeRename({ attempt, srcPath, dstPath });
         }
-        await ops.rename(srcPath, dstPath);
+        if (lastLook) lastLook();
+        if (lastLook && ops.rename === DEFAULT_FS_OPS.rename) renameSync(srcPath, dstPath);
+        else await ops.rename(srcPath, dstPath);
         moved = true;
         lastErr = null;
         break;
@@ -463,6 +468,43 @@ export async function renameWithRetry(srcPath, dstPath, opts = {}) {
   } catch (err) {
     if (!moved) wroteNot(srcPath, dstPath);
     throw translateWriteError(err);
+  }
+}
+
+/** What stands under exactly this name, in these letters: Windows and macOS find `Ideas.md` when asked for `ideas.md` too. */
+export async function statHere(filePath) {
+  const names = await fs.readdir(path.dirname(filePath)).catch((err) => { if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return []; throw err; });
+  const own = path.basename(filePath).normalize('NFC'); // a Mac may write accents in its own way
+  return names.some((name) => name.normalize('NFC') === own) ? fs.lstat(filePath).catch(() => null) : null;
+}
+
+/** What has the name `dstPath` at this moment, unless it is `srcPath` itself, which Windows and macOS find under other letters too. */
+export function otherAt(srcPath, dstPath) {
+  const [own, there] = [srcPath, dstPath].map((p) => lstatSync(p, { bigint: true, throwIfNoEntry: false }));
+  if (!there || !own) return there || null;
+  const same = own.ino || there.ino
+    ? own.ino === there.ino && own.dev === there.dev
+    : ['win32', 'darwin'].includes(process.platform) && srcPath.toLowerCase() === dstPath.toLowerCase();
+  return same ? null : there;
+}
+
+/**
+ * Give a file or a folder the same name in other letters, at one go: the app may stop at any moment, and nobody would find
+ * it under a name between the two. Only where the disk keeps the old letters all the same does it go by such a name, and
+ * when that fails halfway it gets its old one back. `free` throws when another has the name.
+ */
+export async function renameLetters(srcPath, dstPath, free = () => {
+  if (otherAt(srcPath, dstPath)) throw Object.assign(new Error(`There is already a file called ${path.basename(dstPath)}.`), { statusCode: 409 });
+}) {
+  await renameWithRetry(srcPath, dstPath, { lastLook: free });
+  if (await statHere(dstPath)) return;
+  const between = path.join(path.dirname(srcPath), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
+  await renameWithRetry(srcPath, between);
+  try {
+    await renameWithRetry(between, dstPath, { lastLook: () => { if (isThere(dstPath)) free(); } });
+  } catch (err) {
+    await renameWithRetry(between, srcPath, { maxRenameAttempts: 20 }).catch(() => {}); // or nobody would see it any more
+    throw err;
   }
 }
 
@@ -686,6 +728,13 @@ export function slugify(input, fallback = 'item') {
   return s || fallback;
 }
 
+/** What a book is called as a file: my-novel, and in another script its title as it stands (吾輩は猫である). */
+export function fileNameFor(title, fallback = 'item') {
+  const s = String(title || '').normalize('NFC');
+  if (!/(?!\p{Script=Latin})\p{L}/u.test(s)) return slugify(s.replace(/[đĐ]/g, 'd').replace(/[øØ]/g, 'o').replace(/[łŁ]/g, 'l'), fallback);
+  return [...s.replace(/[\p{Cc}\p{Cf}\\/:*?"<>|]+/gu, (c) => (/^[\u200c\u200d]$/.test(c) ? c : ' ')).replace(/\s+/g, ' ').trim()].slice(0, 60).join('').replace(/^[. ]+|[. ]+$/g, '') || fallback;
+}
+
 /** The day it is here, or was at `d`. */
 export function todayIso(d = new Date()) {
   const y = d.getFullYear();
@@ -694,7 +743,10 @@ export function todayIso(d = new Date()) {
   return `${y}-${m}-${day}`;
 }
 
+const NO_SPACES = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f\u{20000}-\u{323af}]/u;
+/** Words between spaces; in a script that has none (Chinese, Japanese, Thai) as the Studio counts them. */
 export function wordCount(textOrArr) {
   const s = Array.isArray(textOrArr) ? textOrArr.join(' ') : String(textOrArr || '');
+  if (NO_SPACES.test(s)) return (s.match(/\S+/g) || []).reduce((n, piece) => n + (NO_SPACES.test(piece) ? wordsAt(piece).length : 1), 0);
   return (s.match(/\S+/g) || []).length;
 }

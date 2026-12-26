@@ -822,6 +822,7 @@ export async function canvasView(P, n, tools, before = null) {
             if (!el.isConnected || turn !== asked) return; // an older answer may come after a newer one
             const noteObj = res && res.note;
             if (!noteObj || typeof noteObj.content !== 'string' || noteObj.content === shown) return;
+            if (noteObj.path && noteObj.path !== cleanPath) head.firstChild.href = href.replace(toNote(cleanPath), toNote(noteObj.path));
             shown = noteObj.content;
             let slice = noteObj.content;
             if (subpath.startsWith('#^')) {

@@ -76,7 +76,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .th-talk[data-below] { --below: var(--s-6); }
 .th-talk > :first-child { margin-top: 0; }
 .th-talk > :last-child { margin-bottom: 0; }
-@media (min-width: 1500px) {
+@media (min-width: 93.75em) {
   .join:has(> .thought > .th-talk) { grid-template-columns: minmax(0, 1fr) calc(420 * var(--u)) minmax(0, 1fr); }
   .mind .th-talk > .th-answer p { font-size: var(--t-3); }
 }
@@ -91,14 +91,14 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 [data-status=dismissed] > .threads path { opacity: 0; }
 
 /* The heads of both leaves are as high as the higher one: the two pages begin on one line. */
-@media (min-width: 860px) {
+@media (min-width: 53.75em) {
   .join:not(.choosing) { grid-template-rows: auto minmax(0, 1fr); }
   .join:not(.choosing) > :is(.leaf, .thought) { grid-row: 1 / span 2; }
   .join:not(.choosing) > .leaf { grid-template-rows: subgrid; }
 }
 
 /* In a narrow window the thought lies between its two leaves from top to foot. */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .join:not(.choosing) { display: flex; flex-direction: column; overflow: hidden auto; padding-inline: calc(var(--edge) + 10 * var(--u)); }
   .join:not(.choosing) > .thought { display: contents; }
   .join > .thought > .th-talk { flex: none; min-height: 0; overflow: visible; margin-inline: 0; mask-image: none; }
@@ -111,11 +111,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- Notes ---------- */
 .nts { display: grid; grid-template: minmax(0, 1fr) / calc(240 * var(--u)) minmax(0, calc(800 * var(--u))) calc(244 * var(--u)); justify-content: space-between; gap: 0 var(--s-6); padding: 0 var(--edge); }
-@media (max-width: 1199px) {
+@media (max-width: 74.9375em) {
   .nts { grid-template-columns: calc(200 * var(--u)) minmax(0, 1fr) calc(192 * var(--u)); gap: 0 var(--s-5); }
 }
 /* In a small window the page has the room: what stands beside it waits for a wider one. */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .nts { grid-template-columns: calc(180 * var(--u)) minmax(0, 1fr); gap: 0 var(--s-4); } .nts > .nt-side { display: none; }
   /* the date stands over its day */
   .nts .db { padding-inline: var(--s-4); } .mind.nts :is(.db-month, .db-book) { margin-left: 0; } .nts .db-day { grid-template-columns: minmax(0, 1fr); row-gap: var(--s-1); }
@@ -126,7 +126,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
   .nts .ns:not(.is-canvas) { padding-inline: var(--s-4); }
 }
 /* The agents' hand stands where the days or what is related stood, so the leaf stays wide enough to write on. */
-@media (min-width: 1200px) and (max-width: 1539px) {
+@media (min-width: 75em) and (max-width: 96.1875em) {
   body.hand-open .nts { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
   body.hand-open .nt-side { display: none; }
 }
@@ -140,7 +140,11 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-find::placeholder { color: var(--ground-soft); opacity: 1; }
 .nc-find::-webkit-search-cancel-button { display: none; }
 .nc-moving { flex: 1; min-width: 0; font: var(--t-2)/1.3 var(--f-label); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nc-list { overflow-y: auto; mask-image: linear-gradient(to top, transparent, #000 var(--s-5)); padding: var(--s-3) calc(9 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; } /* its bar stands in the gap beside the column, clear of the counts */
+/* What has gone up fades under the line, as what is still to come does at the foot. It only follows where you are, so it also stands where a theme takes all motion away. */
+@property --nc-gone { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes nc-gone { from { --nc-gone: 0px; } to { --nc-gone: 24px; } }
+.mind .nc-list { animation: nc-gone linear both !important; animation-timeline: scroll(self block) !important; animation-range: 0px 24px !important; }
+.nc-list { overflow-y: auto; mask-image: linear-gradient(transparent, #000 var(--nc-gone), #000 calc(100% - var(--s-5)), transparent); padding: var(--s-3) calc(9 * var(--u)) var(--s-5) 0; margin: 0 calc(-1 * var(--s-4)) 0 calc(-1 * var(--s-3)); scrollbar-gutter: stable; } /* its bar stands in the gap beside the column, clear of the counts */
 .nc-list > :not(a) { margin-left: var(--s-3); }
 .nc-list a { margin-left: 0; }
 .nc-list a { display: block; position: relative; text-decoration: none; color: inherit; }
@@ -201,7 +205,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nts .is-first .db-date { display: block; padding: var(--s-4) 0 var(--s-5); text-align: start; }
 .nts .db.is-first .db-date b { font-size: calc(176 * var(--u)); line-height: .86; letter-spacing: -.03em; }
 .nts .is-first .db-date span { display: block; margin-top: var(--s-3); font-size: var(--t-4); }
-@media (max-width: 1199px) { .mind.nts .is-first .db-month { margin-left: var(--s-5); } .nts .is-first .db-day { margin-inline: var(--s-5); } }
+@media (max-width: 74.9375em) { .mind.nts .is-first .db-month { margin-left: var(--s-5); } .nts .is-first .db-day { margin-inline: var(--s-5); } }
 .db-date { text-align: right; padding-right: var(--s-4); }
 .db-date b { display: block; font: var(--title-weight, 400) var(--t-5)/1 var(--f-display); font-style: var(--title-style); font-variant-numeric: lining-nums; }
 .db-date span { font: var(--t-1)/1.4 var(--f-label); color: var(--ink-soft); }
@@ -431,8 +435,8 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .ns.is-canvas { display: flex; flex-direction: column; height: 100%; overflow: hidden; padding: var(--s-4) 0 0; }
 .ns.is-canvas > .ns-head { max-width: none; width: 100%; display: flex; align-items: center; gap: var(--s-3); flex-shrink: 0; padding: 0 var(--s-5); margin-bottom: var(--s-3); box-sizing: border-box; }
 .ns.is-canvas > .ns-head { flex-wrap: wrap; } .ns.is-canvas > .ns-head .ns-title { flex: 1 0 min(100%, 7em); overflow-wrap: anywhere; } .ns.is-canvas > .ns-head .nc-more { margin-top: 0; } /* where the tools have no room beside its name, they stand below it */
-.ns.is-canvas .cv-tools { margin-inline-start: calc(-1 * var(--s-3)); } @media (max-width: 859px) { .ns.is-canvas > .ns-head .ns-title { font-size: var(--t-5); } }
-.cv-tools, .cv-end { display: flex; align-items: center; gap: var(--s-2); } .cv-end { gap: var(--s-3); } .cv-tools { font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
+.ns.is-canvas .cv-tools { margin-inline-start: calc(-1 * var(--s-3)); } @media (max-width: 53.6875em) { .ns.is-canvas > .ns-head .ns-title { font-size: var(--t-5); } }
+.cv-tools, .cv-end { display: flex; align-items: center; gap: var(--s-2); } .cv-tools[hidden] { display: none; } .cv-end { gap: var(--s-3); } .cv-tools { font: var(--t-2)/1 var(--f-label); color: var(--ink-soft); }
 .cv-tools button[aria-label^="Zoom"] { font-family: var(--f-text); color: var(--ink); }
 .cv-zoom-read { min-width: 3.5em; text-align: center; font-variant-numeric: tabular-nums; }
 .cv { position: relative; flex: 1; min-height: calc(160 * var(--u)); overflow: hidden; cursor: grab; user-select: none; border-top: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); background: var(--leaf); }
@@ -484,6 +488,22 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .cv .cv-body { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .cv .cv-node:is(:hover, :focus-within) .cv-body { scrollbar-color: color-mix(in srgb, var(--ink) 34%, transparent) transparent; }
 .cv-link a { word-break: break-all; }
+/* An Excalidraw drawing: the ink of the theme for its black, the leaf for its white, and its own colours, by night turned to stand on a dark page. (mind/drawing.js) */
+.xd { width: min(100%, var(--xd-wide)); color: var(--ink); overflow: hidden; }
+.xd > svg { display: block; width: 100%; height: 100%; }
+.xd path { stroke-linecap: round; stroke-linejoin: round; }
+.xs { stroke: var(--xs); } .xf { fill: var(--xf); } .xsg { stroke: var(--xs); } .xfg { fill: var(--xf); }
+.night .xs { stroke: oklch(from var(--xs) clamp(.7, 1.3 - l, .94) c h); } .night .xf { fill: oklch(from var(--xf) clamp(.7, 1.3 - l, .94) c h); }
+.night .xsg { stroke: oklch(from var(--xs) clamp(.42, 1.36 - l, .66) c h); } .night .xfg { fill: oklch(from var(--xf) clamp(.27, 1.24 - l, .5) c h); }
+.xt { white-space: pre; user-select: text; font-size-adjust: none; letter-spacing: normal; } .xt.hand { font-family: "Caveat", cursive; } .xt.plain { font-family: "IBM Plex Sans", sans-serif; } .xt.code { font-family: "Commit Mono", monospace; }
+.xd-frame { fill: none; stroke: color-mix(in srgb, var(--ink) 42%, transparent); } .xd-frame-name { fill: var(--ink-soft); }
+.xd-file { position: relative; width: 100%; height: 100%; overflow: hidden; display: grid; place-items: center; } .xd-file img { width: 100%; height: 100%; object-fit: fill; max-width: none; }
+.xd-lost { font: 14px/1.3 "IBM Plex Sans", sans-serif; color: var(--ink-soft); padding: 4px; text-align: center; overflow-wrap: anywhere; }
+.xd-to { cursor: pointer; } .xd-to .xt { text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: .18em; text-decoration-thickness: .06em; } .xd-to:is(:hover, :focus-visible) .xt { text-decoration-color: currentColor; }
+.xd-to:focus-visible { outline: 2px solid var(--focus, var(--accent)); outline-offset: 3px; }
+.xd-view > .xd { width: 100%; height: 100%; aspect-ratio: auto !important; } .xd-view > .md-embed-lost { padding: var(--s-5); }
+.is-drawing:has(> .xd-words:not([hidden])) { overflow: auto; } .is-drawing:has(> .xd-words:not([hidden])) > .cv { flex: none; height: 74%; border-bottom: 1px solid color-mix(in srgb, var(--ink) 13%, transparent); }
+.is-drawing > .xd-words { flex: none; box-sizing: border-box; width: 100%; max-width: calc(760 * var(--u)); padding: var(--s-5); } .xd-words > .md-block { cursor: auto; }
 .cv-raw { max-width: 100%; overflow: auto; font: var(--t-2)/1.5 var(--f-mono); text-align: left; }
 .mind .ns.is-pdf:focus-visible { outline-offset: -4px !important; box-shadow: none !important; }
 .ns.is-pdf { isolation: isolate; } .ns.is-pdf .ns-pdf { position: relative; z-index: -1; } .ns-pdf { display: grid; gap: var(--s-4); max-width: calc(760 * var(--u)); } /* the pages lie under the line that shows the keyboard, also by night */
@@ -542,9 +562,9 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .fp > .tp-sheets { column-gap: var(--s-4); } .fp .tp-sheet { width: calc(36 * var(--u)); height: calc(48 * var(--u)); font-size: var(--t-3); } .fp [data-kind=book] > .tp-sheet { width: calc(64 * var(--u)); } .nts .fp > .tp-sheets button { font-size: var(--t-1); }
 [data-kind=book] > .tp-sheet::before { content: ""; position: absolute; inset: 0 50% 0 auto; border-left: 1px solid var(--accent); }
 .nts .tp-sheets button:is(:hover, :focus-visible) { color: var(--ink); } .tp-sheets button:is(:hover, :focus-visible) > .tp-sheet { border-color: var(--focus, var(--accent)); translate: 0 calc(-4 * var(--u)); }
-@media (min-width: 860px) and (max-width: 1019px) { .fp > .tp-sheets { display: grid; grid-template-columns: repeat(2, max-content); } }
+@media (min-width: 53.75em) and (max-width: 63.6875em) { .fp > .tp-sheets { display: grid; grid-template-columns: repeat(2, max-content); } }
 @media (prefers-reduced-motion: reduce) { .tp-sheet { transition: none; } }
-@media (max-width: 1199px) {
+@media (max-width: 74.9375em) {
   .mind-empty:has(> .tp-sheets) h1 { font-size: var(--t-6); }
   .mind-empty > .tp-sheets { column-gap: var(--s-3); } .mind-empty .tp-sheet { width: calc(60 * var(--u)); height: calc(80 * var(--u)); font-size: var(--t-5); } .mind-empty [data-kind=book] > .tp-sheet { width: calc(108 * var(--u)); }
 }
@@ -556,7 +576,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .fp-in { display: block; margin-top: calc(3 * var(--u)); font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
 /* The trash is a folder's page. What you threw away is named as large as you named it, and Put back stands at its end. */
 .tr-row { grid-template-columns: calc(116 * var(--u)) minmax(0, 1fr) auto; column-gap: 0; padding: var(--s-3) 0; } .tr-row > .mbt { align-self: start; margin-left: var(--s-3); }
-.tr { container: trash / inline-size; } @media (min-width: 860px) { @container trash (max-width: 30rem) { /* beside what stands on both sides the page can be narrow in a wider window too */
+.tr { container: trash / inline-size; } @media (min-width: 53.75em) { @container trash (max-width: 30rem) { /* beside what stands on both sides the page can be narrow in a wider window too */
   .tr-row { grid-template-columns: minmax(0, 1fr) auto; padding-inline-start: var(--s-4); margin-right: calc(var(--s-4) - var(--s-6)); } .tr-row .fp-when { grid-column: 1 / -1; padding: 0; text-align: start; } .tr-row .fp-when:empty { display: none; } .mind .tr .ns-title { margin-left: var(--s-4); }
 } }
 .tr-row b { font: var(--title-style) var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); text-wrap: balance; overflow-wrap: anywhere; } .tr-row .fp-when { line-height: calc(34 * var(--u)); } .tr-row .fp-in { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-3); }
@@ -567,7 +587,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .cs-front { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: calc(1000 * var(--u)); margin: 0 auto var(--s-6); }
 .cs-front .cs-plate { width: min(100%, calc(204 * var(--u))); margin-inline: auto; }
 .cs-more { grid-template-columns: repeat(auto-fill, minmax(calc(118 * var(--u)), 1fr)); margin-bottom: var(--s-6); }
-@media (min-width: 860px) {
+@media (min-width: 53.75em) {
   .fp.cs { padding: var(--s-6); }
   .nts:has(.cs) { grid-template-columns: calc(240 * var(--u)) minmax(0, 1fr); }
   .nts:has(.cs) > .nt-side { display: none; }
@@ -586,8 +606,8 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .cs-says { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: var(--s-1); font: var(--t-2)/1.5 var(--f-you); color: var(--ink-soft); text-wrap: balance; }
 .cs-more .cs-says { -webkit-line-clamp: 2; }
 .cs-one span:not(.cs-plate) { overflow-wrap: anywhere; }
-@media (max-width: 520px) { .cs-front { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 700px) { :is(.cs-front, .cs-more) { gap: var(--s-5) var(--s-3); } .cs-front b { font-size: var(--t-4); } }
+@media (max-width: 32.5em) { .cs-front { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 43.75em) { :is(.cs-front, .cs-more) { gap: var(--s-5) var(--s-3); } .cs-front b { font-size: var(--t-4); } }
 .fp-files, .fp-prints { margin: 0 0 var(--s-5) calc(116 * var(--u)); max-width: calc(620 * var(--u)); } .fp-row ~ :is(.fp-files, .fp-prints) { margin-top: var(--s-6); }
 .fp.cs > :is(.fp-files, .fp-prints) { margin-left: 0; max-width: none; }
 .fp-file { display: block; width: fit-content; max-width: 100%; padding: var(--s-1) 0; overflow-wrap: anywhere; font: 400 var(--t-3)/1.4 var(--f-you); color: inherit; text-decoration: none; } .fp-file:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
@@ -625,8 +645,8 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 /* The question before anything of yours is sent: one line above the foot. */
 .finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto calc(56 * var(--u)); }
 /* A narrower window: what can be pressed comes first, and then the foot takes two lines. */
-@media (min-width: 900px) and (max-width: 1099px) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
-@media (max-width: 899px) {
+@media (min-width: 56.25em) and (max-width: 68.6875em) { .fd-kinds ~ .fd-look .fd-what { display: none; } }
+@media (max-width: 56.1875em) {
   .finds { grid-template-rows: minmax(0, 1fr) auto; } .finds:has(> .fd-ask) { grid-template-rows: minmax(0, 1fr) auto auto; }
   .finds > .fd-foot { grid-template-columns: minmax(0, 1fr) auto; padding-block: var(--s-2); }
   .finds > .fd-foot > .fd-kinds { flex-wrap: wrap; gap: var(--s-1) var(--s-3); }
@@ -644,14 +664,14 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .lying > .leaf:empty { --cloth: var(--accent) !important; }
 /* Choosing where to look: your books in a pile on either side, your folders as sheets on top of them. */
 .join.choosing { grid-template-rows: minmax(0, max-content); align-content: center; }
-@media (max-width: 1199px) {
+@media (max-width: 74.9375em) {
   .join.choosing { grid-template-columns: minmax(0, 1fr) calc(260 * var(--u)) minmax(0, 1fr); }
   .choosing > .pick { --out: calc(20 * var(--u)); }
   .pick :is(button, a):not(.any) { margin: 0 calc(var(--to, 0) * .5 * var(--u)) 0 calc(var(--from, 0) * .5 * var(--u)); padding-inline: calc(16 * var(--u)); }
   .pick .sp[data-by] { padding-inline-end: 0; }
   .pick .sp::before { inset-inline: calc(8 * var(--u)); }
 }
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .join.choosing { grid-template: auto minmax(0, max-content) auto / minmax(0, 1fr) minmax(0, 1fr); }
   .choosing > .thought { display: contents; }
   .choosing .th-title { grid-area: 1 / 1 / 2 / 3; text-align: center; margin: var(--s-4) 0 0; }
@@ -661,6 +681,7 @@ a.fp-row:hover b { text-decoration: underline; text-underline-offset: 3px; text-
 .pick { --out: calc(32 * var(--u)); align-self: end; justify-self: end; box-sizing: border-box; width: min(100%, calc(540 * var(--u))); max-height: 100%; margin-bottom: var(--s-5); padding: var(--s-5) var(--out) 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; border-bottom: 2px solid color-mix(in srgb, var(--ground-ink) 60%, transparent); }
 .pick.r { justify-self: start; --out-by: -1; }
 .pick :is(button, a) { position: relative; flex: none; display: flex; align-items: center; min-height: calc(var(--thick, 27) * var(--u)); margin: 0 calc(var(--to, 0) * var(--u)) 0 calc(var(--from, 0) * var(--u)); padding: calc(3 * var(--u)) calc(24 * var(--u)); font: var(--t-2)/1.25 var(--f-text); text-align: start; }
+.pick button:not(.near, .any) { content-visibility: auto; }
 .pick :is(button, a).on:not(.any) { z-index: 1; transform: translateX(calc(var(--out) * var(--out-by, 1))); }
 .pick .sp[data-by] { padding-inline-end: 0; }
 .pick a { text-decoration: none; }
@@ -912,6 +933,7 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-foot .mbt:hover { background: none; text-decoration: underline; text-underline-offset: 4px; }
 .dl-foot .dl-open { margin-left: auto; }
 .dl-notice { font: var(--t-2)/1.4 var(--f-label); }
+.dl-get { font: var(--t-2)/1.4 var(--f-label); margin-top: calc(-1 * var(--s-2)); } .dlg:has(> .dl-form[hidden]) > :is(.dl-notice, .dl-get) { margin-right: var(--control-h); } .dlg:has(> .dl-said:empty):has(> .dl-title[hidden]):has(> .dl-form[hidden]) > .dl-close { height: calc(var(--t-2) * 1.4); } .get-one a { text-decoration: underline; text-underline-offset: 3px; }
 .gloss .mk-asked { font-family: var(--f-you); font-size: var(--t-2); }
 /* Where there is no margin: a slip at the right edge. */
 .dl-dock { position: absolute; z-index: 5; right: var(--s-5); top: var(--s-5); width: calc(344 * var(--u)); max-height: calc(100% - 2 * var(--s-5)); overflow: auto; box-sizing: border-box; padding: var(--s-4); border: 1px solid color-mix(in srgb, var(--ink) 45%, transparent); background: var(--leaf); pointer-events: auto; }
@@ -940,7 +962,7 @@ html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line
 .dl-between .dl-crux { font-size: var(--t-6); line-height: 1.12; }
 .dl-between .dl-said { display: none; }
 .dl-between .dlg { text-align: start; }
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   .dl-spread { grid-template: minmax(calc(190 * var(--u)), 2fr) minmax(0, 3fr) / minmax(0, 1fr); gap: var(--s-3); padding-inline: calc(var(--edge) + 10 * var(--u)); }
   .dl-spread > .leaf { order: -1; margin: calc(36 * var(--u)) 0 var(--s-3); }
   .dl-talk { --over: var(--s-4); padding: var(--s-4) var(--s-5) var(--s-4); }
@@ -1059,7 +1081,7 @@ html[data-moves=book]::view-transition-old(root) { mask: linear-gradient(#000 0 
 .th-acts .on { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
 
 /* ---------- a narrow window ---------- */
-@media (max-width: 859px) {
+@media (max-width: 53.6875em) {
   /* Passages lie one under the other. */
   .ga-row, .ga-row:is([data-count="5"], [data-count="6"]) { grid-auto-flow: row; grid-template: none; grid-auto-rows: minmax(calc(210 * var(--u)), 1fr); gap: calc(12 * var(--u)); overflow: hidden auto; scrollbar-width: none; padding-right: calc(10 * var(--u)); }
   /* The pile lies along the foot, its leaves one beside the other. */
@@ -1168,4 +1190,19 @@ html[data-theme=engine] .nb .pe-ray { display: none; } /* the years stand there 
 .ar-foot > div { flex: 1; min-width: 0; } .ar-came { font: var(--t-2)/var(--l-2) var(--f-label); } .ar-look { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); } .ar-look .word { color: var(--ground-soft); } .ar-look [aria-expanded=true] { color: var(--ground-ink); }
 .ar-list { grid-area: 1 / 1 / -1 / -1; list-style: none; margin: 0; padding: 0; align-self: start; } .ar-main .ar-list li { font: var(--t-3)/1.7 var(--f-you); } .ar-list i { font: var(--t-2)/1 var(--f-label); color: var(--ground-soft); margin-left: var(--s-3); } .ar-main .ar-list a { text-decoration: underline 1px; text-underline-offset: .2em; }
 @media (prefers-reduced-motion: no-preference) { .ar-main.come > * { animation: ar-come var(--m-3) calc(var(--nth, 0) * 90ms) both; } @keyframes ar-come { from { opacity: 0; transform: translateY(calc(8 * var(--u))); } } }
-@media (max-width: 760px) { .ar-main { grid-template: auto / minmax(0, 1fr); } .ar-pic { height: calc(280 * var(--u)); } .ar-under { --many: 2 !important; } }
+@media (max-width: 47.5em) { .ar-main { grid-template: auto / minmax(0, 1fr); } .ar-pic { height: calc(280 * var(--u)); } .ar-under { --many: 2 !important; } }
+/* ---------- very narrow windows ---------- */
+.nt-leaf:has(> .mind-empty) { overflow: hidden auto; } .mind-empty { justify-content: safe center; } /* a low window scrolls to its first line too */
+@media (max-width: 34.9375em) {
+  .dl-dock { right: var(--s-3); top: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); max-height: calc(100% - 2 * var(--s-3)); }
+  /* Notes: the page you are on, and what else there is under it. While you look for a note, that comes first. */
+  .page.nts { display: flex; flex-direction: column; gap: 0; overflow: hidden auto; } .nts > .nt-col { display: contents; } .nts > * , .nts > .nt-col > * { flex: none; }
+  .nts .nc-top { order: 0; } .nts > :is(.nt-leaf, .nothing) { order: 1; } .nts .nc-list { order: 2; overflow: visible; mask-image: none; margin-right: 0; padding: var(--s-3) 0 0; } .nts .nc-foot { order: 3; }
+  .nts > .nt-leaf { height: calc(100% - var(--action-h) - 2 * var(--s-3)); margin-top: var(--s-3); } .nts > .nothing { height: calc(100% - var(--action-h)); min-height: calc(300 * var(--u)); margin-inline: calc(-1 * var(--edge)); --no-x: var(--edge); }
+   .nts > .nothing .no-words > :first-child { max-width: 5em; }
+  .nts.seeking > .nt-col > :is(.nc-list, .nc-foot) { order: 0; }
+  /* Discoveries */
+  .finds .th-title { font-size: var(--t-5); } .join:not(.choosing) > .leaf { min-height: calc(260 * var(--u)); } .fd-look { flex-wrap: wrap; } .fd-look > a { margin-right: 0; } .fd-kinds ~ .fd-look .fd-what { display: none; }
+  /* the Graph */
+  .gfoot { left: var(--s-3); max-width: calc(100% - 2 * var(--s-3)); flex-wrap: wrap; } .gfoot-hits { width: 100%; }
+}
