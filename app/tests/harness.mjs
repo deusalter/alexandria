@@ -15,6 +15,8 @@ import {
   isBrowserSuite,
   readWindowsCommittedMemory,
 } from './helpers/run-guard.mjs';
+import { checksNamedIn, leftUndone } from './helpers/every-check.mjs';
+import { createRunner } from './ui-harness.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -23,14 +25,41 @@ const node = (args, env) => new Promise((done) => { let out = ''; const p = spaw
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out: out.trim() })); });
 const list = async (part) => { const { code, out } = await node(['run.mjs', '--list'], { ALEX_TEST_PART: part }); assert.equal(code, 0, out); return out.split(/\r?\n/).filter(Boolean); };
 
-await check('four and six parts together hold every suite exactly once', async () => {
-  for (const n of [4, 6]) {
+await check('four, six and eight parts together hold every suite exactly once', async () => {
+  for (const n of [4, 6, 8]) {
     const reqs = ['', ...Array.from({ length: n }, (_, i) => `${i + 1}/${n}`)];
     const [all, ...parts] = await Promise.all(reqs.map(list));
     assert.ok(all.includes('harness.mjs') && all.length > 40);
     assert.ok(parts.every((p) => p.length));
     assert.deepEqual(parts.flat().sort(), all.sort());
   }
+});
+await check('a suite that stops early, or leaves a named check out, does not pass', async () => {
+  const c = 'check'; // so that the made-up checks below are not taken for this suite's own
+  const source = [
+    `await ${c}('the first', f);`,
+    `// ${c}('put aside', f);`,
+    `await runner.${c}("it's the second", f);`,
+    `await ${c}(\`made for \${theme}\`, f);`,
+  ].join('\n');
+  assert.deepEqual(checksNamedIn(source), ['the first', "it's the second"]);
+  assert.deepEqual(leftUndone(source, "PASS the first\nPASS: it's the second\nfailed: 0"), []);
+  for (const last of ['passed: 2, failed: 0', 'all passed', 'ALL PASSED', 'All 2 checks passed.', '2 passed, 0 failed']) {
+    assert.deepEqual(leftUndone('', `PASS the first\n${last}`), [], last);
+  }
+  assert.equal(leftUndone('', 'PASS all that failed: 2 times is passed on').length, 1, 'a check\'s own line closes nothing');
+  assert.deepEqual(leftUndone(source, 'PASS the first'), ['the line that ends a suite, "failed: N"']);
+  assert.deepEqual(leftUndone(source, 'PASS the first\nfailed: 0'), ["it's the second"]);
+  assert.deepEqual(leftUndone(source, 'PASS the first\nSKIP the second, no window here\nfailed: 0'), []);
+  const runner = createRunner(), log = console.log, said = [];
+  console.log = (line) => said.push(line);
+  try {
+    runner[c]('never ends', () => new Promise(() => {}));
+    assert.equal(runner.finish(), 1);
+  } finally {
+    console.log = log;
+  }
+  assert.match(said[0], /^FAIL never ends/);
 });
 await check('a part that makes no sense is refused', async () => {
   for (const { code, out } of await Promise.all(['0/4', '5/4', '1.5/4', '1/Infinity', '1/2.5', '2/4/9', 'two', '-1/4'].map((p) => node(['run.mjs', '--list'], { ALEX_TEST_PART: p })))) {
@@ -154,7 +183,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
   assert.equal(DEFAULT_BROWSER_PLACES, 4);
   assert.equal(DEFAULT_MAX_COMMIT_RATIO, 0.85);
   for (const b of [
-    'ui-reader-page.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
+    'ui-reader-page-a.mjs', 'ui-reader-page-b.mjs', 'data-cold-index.mjs', 'graph-real.mjs', 'notes-overwrite.mjs', 'speed-budget.mjs',
     'desktop-archives.mjs', 'desktop-note.mjs', 'desktop-packaging.mjs', 'desktop-shell.mjs',
     'desktop-studio.mjs', 'desktop-updates-icons.mjs', 'reader-set.mjs', 'studio-draft.mjs',
     'studio-editor.mjs', 'export-pdf.mjs', 'export-routes.mjs', 'harness.mjs', 'security.mjs',

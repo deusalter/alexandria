@@ -188,14 +188,14 @@ export function starterBooks() {
 const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
 
 function licenceOf(name, text) {
-  if (/Permission is hereby granted, free of charge/.test(squeeze(text))) return 'MIT';
-  if (/Permission to use, copy, modify, and\/or distribute/.test(squeeze(text))) return 'ISC';
+  const said = squeeze(text), all = [[/Permission is hereby granted, free of charge/, 'MIT'], [/Permission to use, copy, modify, and\/or distribute/, 'ISC'], [/Redistribution and use in source and binary forms/, 'BSD-3-Clause']].filter(([words]) => words.test(said)).map(([, id]) => id);
+  if (all.length) return all.join(' AND ');
   throw new Error(`ui/vendor/${name}: name its licence in scripts/licences.mjs`);
 }
 
 const OF_ELECTRON = 'Alexandria runs on Electron, which contains Chromium, Node.js and V8. Their many notices are in LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.';
 const OF_BOOKS = 'Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.';
-const VENDOR_NAMES = { codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
+const VENDOR_NAMES = { 'hyph-utf8': 'Hyphenation patterns of hyph-utf8', codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
 
 /**
  * The built-in dictionaries, from the licence file that stands beside them: one part to each
@@ -261,6 +261,7 @@ export function parts() {
   const models = inApp('models', 'LICENSE');
   if (fs.existsSync(models)) out.push({ group: 'vectors', name: 'potion-base-8M word vectors', licence: 'MIT', notice: read(models) });
   else if (fs.existsSync(inApp('scripts', 'fetch-vector-model.mjs'))) throw new Error('the word-vector model has no licence: add app/models/LICENSE');
+  out.push({ group: 'vectors', name: 'all-MiniLM-L6-v2 sentence model', licence: 'Apache-2.0 and MIT', notice: read(inApp('models', 'LICENSE-sentences')), terms: 'Apache-2.0' });
   const words = inApp('server', 'dictionary', 'LICENSES.md');
   if (fs.existsSync(words)) out.push(...dictionaries(read(words)));
   else if (fs.existsSync(inApp('server', 'dictionary', 'english.bin'))) throw new Error('the dictionary has no licence: add app/server/dictionary/LICENSES.md');
@@ -290,7 +291,7 @@ export function buildLicences(list = parts()) {
     heading('CODE COPIED INTO THE INTERFACE'),
     ...of('copied').map(set),
     ...(of('dictionary').length ? [heading('DICTIONARIES'), ...of('dictionary').map(set)] : []),
-    ...(of('vectors').length ? [heading('WORD VECTORS'), ...of('vectors').map(set)] : []),
+    ...(of('vectors').length ? [heading('WORD VECTORS AND SENTENCE MODEL'), ...of('vectors').map(set)] : []),
     heading('FONTS'),
     of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
     heading('BOOKS THAT COME WITH THE APP'),

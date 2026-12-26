@@ -1,5 +1,10 @@
 /* What is being added: a line where books are added, and the list it opens to. */
 .adding { position: relative; display: flex; gap: var(--s-5); font-variant-numeric: tabular-nums; } .adding[hidden], .adding-list[hidden] { display: none; }
+/* A folder that cannot be found is named: the line may be long, and takes two rows before it pushes anything away. */
+.lib-do:has(.adding.away) { min-width: 0; align-items: center; } .lib-do > .adding.away ~ *, .adding.away > .word { flex: none; }
+.lib-do > .adding.away { flex: 0 1 auto; min-width: 0; align-items: center; } .adding.away > .word:first-child { flex: 0 1 auto; min-width: 0; height: auto; min-height: var(--control-h); white-space: normal; text-wrap: balance; overflow-wrap: anywhere; text-align: right; }
+@media (max-width: 56.1875em) { [data-empty] .lib-lead:has(.adding:not([hidden])) { flex-wrap: wrap; height: auto; row-gap: var(--s-2); } [data-empty] .lib-lead:has(.adding:not([hidden])) > .lib-do { flex: 1 0 100%; } [data-empty] .lib-do > .adding { margin-right: auto; } }
+@media (max-width: 68.6875em) { .lib-lead:has(.adding.away) { flex-wrap: wrap; height: auto; row-gap: var(--s-2); } .lib-lead > .lib-do:has(.adding.away) { flex: 1 0 100%; } .lib-do > .adding.away { margin-right: auto; } .adding.away > .word:first-child { text-align: left; } .adding.away .adding-list { right: auto; left: calc(var(--s-2) * -1); max-width: calc(100vw - 2 * var(--edge)); } }
 .adding-list { position: absolute; z-index: 20; top: calc(100% + var(--s-2)); right: calc(var(--s-2) * -1); width: calc(560 * var(--u)); max-height: calc(100vh - 220 * var(--u)); overflow-y: auto; background: var(--ground) var(--paper, none); border: 1px solid color-mix(in srgb, currentColor 55%, transparent); }
 .adding-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-4); align-items: baseline; padding: var(--s-2) var(--s-4); } .adding-row + .adding-row { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 .adding-row p { margin: 0; } .adding-file { overflow-wrap: anywhere; } .adding-said { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
@@ -8,10 +13,12 @@
 .adding-foot { padding: var(--s-2) var(--s-4); border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
 /* Over the books, however high a theme lifts the one you chose. */
 .lib-lead:has(.adding-list:not([hidden])) { z-index: 30; }
+/* The file picker stands in the page from any screen, unseen. */
+.lib-picker { position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0; }
 
 /* One line to write a web address in (like Find: no box, no dialogue). */
 .adding-url { flex: none; display: flex; align-items: center; margin: var(--s-2) var(--edge) 0; height: calc(44 * var(--u)); border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
-.adding-url:focus-within { border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
+.adding-url:focus-within { border-bottom-color: var(--focus, var(--accent)); box-shadow: inset 0 -1px 0 var(--focus, var(--accent)); }
 .adding-url[hidden] { display: none; }
 .adding-url-in { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; color: inherit; caret-color: var(--accent); font: normal 400 var(--t-4)/var(--l-4) var(--f-text); }
 .adding-url-in::placeholder { color: var(--ground-soft); opacity: 1; }

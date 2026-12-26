@@ -54,6 +54,7 @@ try {
   await runner.check('Library: empty archive shows empty state without sample books', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
+    await page.waitForFunction(() => /Add your own/.test(document.getElementById('main').innerText), null, { timeout: 15000 }).catch(() => {});
     const text = await page.locator('#main').innerText();
     if (!/Add your own/.test(text)) {
       throw new Error('Expected a way to add your own, got: ' + text.slice(0, 140));
@@ -110,7 +111,7 @@ try {
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],
       ['by year', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // an EPUB's own date is not the book's year: none is known
-      ['by date added', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // all three came today: by title then
+      ['by date added', 'The Northern Soundings | Almanac of Tides | Harbour Lights'], // all three came today: in the order they came
     ]) { await choose(name); const got = await order(); if (got !== want) throw new Error(`${name}: ${got}`); }
   });
 

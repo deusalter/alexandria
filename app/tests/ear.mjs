@@ -9,6 +9,8 @@
 //
 // A line that starts with '¶' came from a live region; '(unheard)' marks words put into a region that was not on the
 // screen before them, which most screen readers miss.
+import { hasOwnTime, pass } from './helpers/time.mjs';
+
 export const EAR = ['--enable-blink-features=ComputedAccessibilityInfo'];
 
 const inPage = () => {
@@ -36,10 +38,13 @@ const inPage = () => {
     if (aria('current') && aria('current') !== 'false') state.push('current');
     if (el.disabled || aria('disabled') === 'true') state.push('unavailable');
     const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : '';
+    const dial = aria('valuetext') || aria('valuenow') || '';
     const by = aria('describedby');
     const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
-    const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
-    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more, place].filter(Boolean).join(', ');
+    // What stands over it under the mouse is read out after its name, unless it is the name, or the description is there and empty.
+    const over = !el.hasAttribute('aria-description') && tidy(el.title) !== tidy(el.computedName) ? tidy(el.title) : '';
+    const more = by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : tidy(aria('description')) || over;
+    return [tidy(el.computedName) || (/^(paragraph|blockquote|generic|none|)$/.test(el.computedRole) || el.matches('.blk') ? tidy(el.innerText) : '') || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, dial, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {
     if (!el || el === document.body) return;
@@ -111,15 +116,17 @@ export async function listen(page) {
   await page.addInitScript(inPage);
   const ear = {
     kept: [],
-    /** What was said since the last time, once nothing more has come for `quiet` ms. */
-    async said({ quiet = 160, most = 4000 } = {}) {
+    /** What was said since the last time, once nothing more has come for `quiet` ms; `some`: the first of it is waited for;
+        `real`: where something moves, which keeps to the time on the wall and not to the page's own (helpers/time.mjs). */
+    async said({ quiet = 160, most = 4000, some = false, real = false } = {}) {
       const until = Date.now() + most;
+      while (some && !(await page.evaluate(() => window.__ear.size())) && Date.now() < until) await page.waitForTimeout(20);
       let n = -1;
       for (;;) {
         const now = await page.evaluate(() => window.__ear.size());
         if (now === n || Date.now() > until) break;
         n = now;
-        await page.waitForTimeout(quiet);
+        await (hasOwnTime(page) && !real ? pass(page, quiet) : page.waitForTimeout(quiet));
       }
       return (await page.evaluate(() => window.__ear.take())).map(line);
     },
@@ -134,6 +141,8 @@ export async function listen(page) {
 }
 
 const bare = s => s.replace(/^¶ (\(unheard\) )?/, '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+/** Said where reading takes more than a moment. Whether it does depends on the machine, so it belongs to no list of what is said. */
+export const stillReading = line => /^¶ Reading your notes$/.test(line);
 /** The lines of one step that say again, whole, what another line of it said. */
 export function twice(lines) {
   const said = lines.map(bare), out = [];

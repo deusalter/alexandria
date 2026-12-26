@@ -8,6 +8,7 @@
 //   - fast scaling on 2,000 synthetic notes generated via `scripts/generate-vault.mjs`
 // Uses made-up notes only and stand-in runners (zero live agent calls).
 
+import { A_LOOK } from '../server/connections/reads.mjs';
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -234,7 +235,7 @@ await test('linked notes pair with books, drafts, and distant unlinked notes wit
     );
     assert.ok(noteDraftCand, 'Expected candidate pairing linked note with manuscript draft');
     const ndSide = findSide(noteDraftCand, 'note:Reading/Memory/catalog-amnesia.md');
-    assert.equal(ndSide.workTitle, 'Against Neat Catalogs');
+    assert.equal(ndSide.workTitle, 'catalog-amnesia', 'a note is called by its file, as on its page');
     assert.equal(ndSide.folder, 'Reading/Memory');
     assert.equal(noteDraftRaw.slice(ndSide.start, ndSide.end), ndSide.quote);
 
@@ -456,7 +457,7 @@ await test('note-folder and note exclusions never send text, title, or folder to
     assert.equal(seenPrompts.length, 0, 'Spy runner must never be called for excluded notes');
 
     // Start real HTTP server to verify GET /api/discoveries/candidates and POST /api/discoveries/look
-    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10 });
+    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 10, yes: { agent: 'claude', ...A_LOOK } });
     setConnectionsTestHooks({ runner: spyRunner });
     server = createAppServer({ archiveDir: dir, token });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1082,7 +1083,8 @@ await test('front matter and comments (above, middle, wrapping fenced code, uncl
         const parsed = parseLinkedNoteContent(lc.raw, `L/${lc.name}.md`);
         assert.equal(parsed.title.includes(lc.secret), false, `${lc.name}: secret leaked into parsed title "${parsed.title}"`);
         if (lc.name === 'inline-comment-on-heading') {
-          assert.equal(parsed.title, 'Shoals', 'Inline comment on heading should leave clean visible title');
+          assert.equal(parsed.title, lc.name);
+          assert.equal(parseLinkedNoteContent(lc.raw, 'L/Untitled 2.md').title, 'Shoals', 'Inline comment on heading should leave clean visible title');
         }
 
         let captured = '';

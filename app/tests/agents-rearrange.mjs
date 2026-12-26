@@ -89,6 +89,9 @@ async function copySeededSubset(destArchive) {
     kind: 'note',
     note: 'Compare with Walton writing from St. Petersburgh.',
   });
+  // The recorded replies name it by the id that notes had before.
+  const notes = path.join(destArchive, 'notes', 'w-walden-and-on-the-duty-of-civil-disobedience.jsonl');
+  await fs.writeFile(notes, (await fs.readFile(notes, 'utf8')).replace(/"id":"a-001-[0-9a-f]+"/, '"id":"a-001"'));
 }
 
 async function postArrange(baseUrl, body, token) {
@@ -112,7 +115,7 @@ async function main() {
     await copySeededSubset(tempArchive);
     const archiveIndex = await loadArchiveRefIndex(tempArchive);
 
-    await check('All 5 recorded rearrange replies validate cleanly against real archive refs and quotes', () => {
+    await check('All 6 recorded rearrange replies validate cleanly against real archive refs and quotes', () => {
       for (const [verbName, fx] of Object.entries(fixtures)) {
         const res = validateDirectives(fx.reply.do, {
           scope: 'shell',
@@ -438,6 +441,22 @@ async function main() {
       assert.ok(mixedBeside.refused.some((r) => /is a work/i.test(r.reason)));
     });
 
+    await check('draft.aim needs a manuscript you have, a length or a number for the day, and a real day', () => {
+      const ask = (params) => validateDirectives([{ verb: 'draft.aim', target: null, params, why: 'Asked for.' }], { scope: 'shell', agent: 'claude', archiveIndex });
+      const manuscript = 'ms-field-notes';
+      for (const params of [{ words: 90000 }, { words: 90000, until: '2027-03-01' }, { day: 500 }, { words: 90000, until: '2027-03-01', day: 500 }]) {
+        assert.deepEqual(ask({ manuscript, ...params }).valid[0]?.params, { manuscript, ...params });
+      }
+      for (const params of [
+        { manuscript: 'ms-ghost', words: 9 }, { manuscript: 'ms-field-notes/01', words: 9 }, { manuscript: 'w-moby-dick', words: 9 }, { words: 9 },
+        { manuscript }, { manuscript, until: '2027-03-01' }, { manuscript, day: 5, until: '2027-03-01' }, { manuscript, words: 9, until: '2027-02-30' }, { manuscript, words: 9, until: 'soon' },
+      ]) {
+        const { valid, refused } = ask(params);
+        assert.equal(valid.length, 0, JSON.stringify(params));
+        assert.ok(refused.length > 0);
+      }
+    });
+
     // Live endpoint test with recorded replies and kept arrangement persistence.
     started = await startServer({ archiveDir: tempArchive, port: 0, host: '127.0.0.1' });
     const baseUrl = `http://${started.host}:${started.port}`;
@@ -753,6 +772,32 @@ async function main() {
       assert.ok(arrangeLog, 'Expected arrange outbound disclosure entry in privacy/outbound.jsonl');
       assert.equal(arrangeLog.promptChars, seenPrompt.length, 'Outbound promptChars must match the full prompt length sent');
       assert.ok(arrangeLog.excluded.some((x) => /frankenstein/i.test(x.ref || x.label || '')), 'Expected excluded item noted');
+    });
+
+    await check('an agent is told every chapter of the draft you are in, by the number it has on the page, and none that is private', async () => {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-chapters-told-'));
+      try {
+        const draft = async (id, many, order = [...Array(many).keys()].map((i) => i + 1)) => {
+          const at = path.join(dir, 'manuscripts', id), nn = (n) => String(n).padStart(2, '0');
+          await fs.mkdir(at, { recursive: true });
+          for (const n of order) await fs.writeFile(path.join(at, `${nn(n)}.md`), `Words ${n}.\n`);
+          await fs.writeFile(path.join(at, 'manuscript.json'), JSON.stringify({ id, title: id, kind: 'novel', parts: [], chapters: order.map((n) => ({ id: `${id}/${nn(n)}`, n, title: `Title ${n}`, file: `${nn(n)}.md` })) }));
+        };
+        await draft('ms-another', 20);
+        await draft('ms-novel', 40, [31, ...[...Array(40).keys()].map((i) => i + 1).filter((n) => n !== 31)]);
+        await draft('ms-long', 300);
+        await setExclusion(dir, 'ms-novel/05', true);
+        for (const state of [{ openText: { id: 'ms-novel/33' } }, { lastOpen: { manuscript: { id: 'ms-novel' } } }]) {
+          const told = await buildArchivePromptContext(dir, { place: 'studio', state });
+          assert.ok(told.includes('ms-novel/31: chapter 1, Title 31') && told.includes('ms-novel/40: chapter 40, Title 40'), 'every chapter, by its number on the page');
+          assert.ok(told.includes('ms-novel/06: chapter 7, Title 6') && !told.includes('ms-novel/05'), 'a private one is left out and still counted');
+          assert.ok(told.indexOf('- ms-novel:') < told.indexOf('- ms-another:') && told.includes('ms-another/10: ') && !told.includes('ms-another/11: '), 'yours first, the other only begun');
+        }
+        const long = await buildArchivePromptContext(dir, { place: 'studio', state: { openText: { id: 'ms-long/01' } } }), listed = long.match(/- ms-long\/\d+: chapter/g).length;
+        assert.ok(listed < 300 && long.includes(`  - and ${300 - listed} more chapters`) && long.includes('ms-another/10: '), 'a very long one says how many are left out, and the others have room');
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
     });
 
     await check('buildConversationPrompt includes compact graph vocabulary, preserves text after unclosed tags, and hides archive-verb examples without supportedVerbs', () => {

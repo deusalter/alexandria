@@ -36,7 +36,9 @@ function halfShared(a, b) {
  *   stand in no other note show that it is still the same one: not headings, nor the lines of a template;
  * - a note that would open words again that now stand in a private note, and not in the open one;
  * - a note that has half of its words in common with a private one.
- * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`.
+ * - a note whose words, or whose day, could not be read (it has no `buf`).
+ * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`. `record` is the day
+ * they come from; of a backup it has the rules themselves, in `buf`.
  */
 export async function notesToKeepPrivate(base, record, comingBack) {
   let now;
@@ -45,11 +47,14 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   } catch {
     throw httpError(409, 'Your privacy choices cannot be read, so going back could show agents a private page.');
   }
+  const diskOf = (x) => x.diskPath || x.path;
   const allowedByName = new Set(now.allow.map((x) => x.ref.toLowerCase()));
-  const open = comingBack.filter(
-    (x) => isNote(x.path) && !isPrivate(now, x.path) && !allowedByName.has(refOf(x.path).toLowerCase())
-  );
-  if (open.length === 0) return [];
+  const open = comingBack.filter((x) => {
+    const dp = diskOf(x);
+    return isNote(x.path) && !isPrivate(now, dp) && !allowedByName.has(refOf(dp).toLowerCase());
+  });
+  const keep = new Set(open.filter((x) => !x.buf).map((x) => diskOf(x)));
+  if (open.length === keep.size) return [...keep].sort();
 
   // What an earlier restore did by itself is not a choice of yours.
   const byRestore = new Set((record.madePrivateByRestore || []).map((p) => refOf(p).toLowerCase()));
@@ -57,13 +62,13 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   const inRecord = new Set(record.files.map((f) => f?.path));
 
   const tracked = await collectTrackedArchiveFiles(base);
-  const live = tracked.filter((f) => isNote(f.path) && isPrivate(now, f.path));
+  const live = tracked.filter((f) => isNote(f.path) && (isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path)));
   let then = { items: [], allow: [] };
   let doubt = false;
   const rulesFile = record.files.find((f) => f?.path === 'privacy/exclusions.json');
   if (rulesFile) {
     try {
-      const doc = JSON.parse((await readHistoryObject(base, rulesFile.obj, rulesFile.sha256)).toString('utf8'));
+      const doc = JSON.parse((rulesFile.buf || await readHistoryObject(base, rulesFile.obj, rulesFile.sha256)).toString('utf8'));
       const rules = (list) => (Array.isArray(list) ? list : []).filter((x) => x && typeof x.ref === 'string');
       then = { items: rules(doc.items), allow: rules(doc.allow) };
     } catch {
@@ -89,42 +94,49 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && isPrivate(now, p));
   };
 
-  const keep = new Set();
   let answer = null;
   const anyMadePrivate = () => (answer ??= madePrivateSince());
   for (const x of open) {
-    if (!x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
+    const dp = diskOf(x);
+    if (!keep.has(dp) && !x.existedBefore && (isPrivate(then, dp) || isPrivate(then, x.path) || (await anyMadePrivate()))) {
+      keep.add(dp);
+    }
   }
-  const read = async (rel) => linesOf(await fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0)));
+  const readAbs = async (absPath) => linesOf(await fs.readFile(absPath).catch(() => Buffer.alloc(0)));
+  const read = async (rel) => readAbs(safeResolve(base, ...rel.split('/')));
   const opened = []; // notes that would show agents lines that they do not show them now
   for (const x of open) {
-    if (keep.has(x.path)) continue;
+    const dp = diskOf(x);
+    if (keep.has(dp)) continue;
     const thatDay = [...linesOf(x.buf)];
-    const today = x.existedBefore ? await read(x.path) : new Set();
+    const today = x.existedBefore ? await read(dp) : new Set();
     const lines = thatDay.filter((l) => !today.has(l));
-    if (lines.length > 0) opened.push({ path: x.path, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
+    if (lines.length > 0) opened.push({ path: x.path, diskPath: dp, existedBefore: x.existedBefore, thatDay, today: [...today], lines });
   }
   if (opened.length === 0) return [...keep].sort();
 
   // The private notes as they are now, whatever their kind. The open ones only tell the lines of a template.
   const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
-  const isOpenText = (f) => isNote(f.path) && !isPrivate(now, f.path) && /\.(md|markdown|txt)$/i.test(f.path);
+  const isTrackedPrivate = (f) => isPrivate(now, f.diskPath || f.path) || isPrivate(now, f.path);
+  const isOpenText = (f) => isNote(f.path) && !isTrackedPrivate(f) && /\.(md|markdown|txt)$/i.test(f.path);
   const notes = comparePages ? [...live, ...tracked.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
-  const privateNotes = new Map(); // path -> its lines
+  const privateNotes = new Map(); // diskPath -> its lines
   await eachAtOnce(notes, async (f) => {
-    const lines = await read(f.path);
-    if (isPrivate(now, f.path)) privateNotes.set(f.path, lines);
+    const dp = f.diskPath || f.path;
+    const lines = await readAbs(f.abs);
+    if (isTrackedPrivate(f)) privateNotes.set(dp, lines);
     for (const line of lines) {
       if (!standsIn.has(line)) standsIn.set(line, []);
-      standsIn.get(line).push(f.path);
+      standsIn.get(line).push(dp);
     }
   });
   const isLong = (l) => l.length >= LONG;
   for (const x of opened) {
-    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== x.path);
+    const dp = x.diskPath;
+    const itsOwn = (l) => !isHeading(l) && !(standsIn.get(l) || []).some((p) => p !== dp && p !== x.path);
     if (x.existedBefore && comparePages && !halfShared(x.thatDay.filter(itsOwn), x.today.filter(itsOwn))) {
-      keep.add(x.path);
+      keep.add(dp);
       continue;
     }
     const near = new Set(x.thatDay.flatMap((l) => standsIn.get(l) || []).filter((p) => privateNotes.has(p)));
@@ -137,7 +149,7 @@ export async function notesToKeepPrivate(base, record, comingBack) {
         halfShared(x.thatDay.filter(isLong), [...there].filter(isLong))
       );
     });
-    if (inPrivate) keep.add(x.path);
+    if (inPrivate) keep.add(dp);
   }
   return [...keep].sort();
 }

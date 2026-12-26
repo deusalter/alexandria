@@ -6,12 +6,13 @@
 <link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="../key.css">
 <style>
 :root { --paper: #F4F0E5; --ink: #141418; --field: #1B369E; --red: #D6331F; --agent: #2B4EC2; --tile: 16px; font-synthesis: none; }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
 body { font: 11px/1.5 "Departure Mono", monospace; -webkit-font-smoothing: none; }
-#gl { position: fixed; inset: 0; display: block; cursor: crosshair; }
+#gl { position: fixed; inset: 0; display: block; touch-action: none; cursor: crosshair; }
 #ov { position: fixed; left: 0; top: 0; image-rendering: pixelated; pointer-events: none; }
 .mono, #mast .sub, #colophon, #tools button, #backSheet, #hud, .kick, .meta, .src, .rel, #search, #legend, #flash, #loading { font-family: "Departure Mono", monospace; font-size: 11px; letter-spacing: 0; text-transform: uppercase; }
 .crisp { filter: url(#crisp1); }
@@ -123,26 +124,13 @@ body.dark #search li .c { color: var(--agent); }
 #search li.none { display: block; text-transform: none; font: italic 16px "Literata", serif; }
 
 /* legend */
-#legend { position: fixed; left: 24px; top: 80px; width: min(440px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--ink); padding: 12px 14px 10px;
+#legend { position: fixed; left: 24px; top: 80px; background: var(--paper); border: 1px solid var(--ink); padding: 14px 24px 14px 12px;
   -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); max-height: calc(100vh - 104px); overflow: auto; scrollbar-width: thin; z-index: 8; }
-#legend h3 { margin: 0 0 6px; font: 400 11px "Departure Mono"; border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
-#legend h3 .x { cursor: pointer; padding: 0 4px; }
-#legend h3 .x:hover { background: var(--ink); color: var(--paper); }
-#legend .rule { text-transform: none; font: italic 13px/1.4 "Literata", serif; margin: 0 0 8px; }
-#legend .guide { text-transform: none; font: 400 12.5px/1.42 "Literata", serif; margin: 0 0 8px; padding: 6px 8px; border-left: 2px solid var(--field); }
-#legend .guide b { font-weight: 600; color: var(--ink); }
-#legend .row { display: grid; grid-template-columns: 66px 1fr; gap: 8px; align-items: center; margin: 2px 0; }
-#legend canvas { width: 66px; height: 21px; image-rendering: pixelated; display: block; }
-#legend .glyphs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px 6px; margin: 4px 0 6px; }
-#legend .glyphs div { display: flex; align-items: center; gap: 4px; }
-#legend .glyphs canvas { width: 21px; height: 21px; }
-#legend .sec { margin-top: 8px; border-top: 1px solid var(--ink); padding-top: 5px; }
-#legend .keygrid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-top: 4px; align-items: baseline; }
-#legend .keygrid kbd { font: inherit; border: 1px solid var(--ink); padding: 0 3px; white-space: nowrap; justify-self: start; }
-#legend .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--ink); }
-#legend .actions button { font: inherit; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); padding: 2px 6px; cursor: pointer; text-transform: uppercase; }
-#legend .actions button:hover { background: var(--ink); color: var(--paper); }
-#legArr { border: 1px solid var(--ink); border-left-width: 6px; padding: 4px 8px; margin: 0 0 10px; } #legArr .sec { margin-top: 0; border-top: 0; padding-top: 0; }
+#legend h2 { font: 700 20px "Redaction 35", "Redaction", serif; text-transform: none; }
+#legend .shut { position: sticky; top: 0; float: right; margin: -6px -16px 0 0; padding: 0 6px; border: 0; background: none; color: inherit; font-size: 20px; line-height: 1.2; cursor: pointer; }
+#legend .shut:hover { background: var(--ink); color: var(--paper); }
+#legend .key { text-transform: none; }
+#legend canvas { image-rendering: pixelated; display: block; }
 
 #hud { position: fixed; right: 32px; top: 26px; text-align: right; background: var(--paper); border: 1px solid var(--ink); padding: 6px 8px; }
 #hud i { font-style: normal; color: var(--field); }
@@ -224,7 +212,8 @@ body.embed #colophon { left: 12px; bottom: 12px; }
 body.hosted #mast, body.hosted .crop, body.hosted .reg, body.hosted #tools,
 body.hosted #stamp, body.hosted #press, body.hosted #proposal, body.hosted #flash,
 body.hosted #colophon, body.hosted #panel, body.hosted #page, body.hosted #search, body.hosted #glass, body.hosted #loading { display: none !important; }
-body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+#legend:focus { outline: none; }
+body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 12px - max(12px, var(--foot, 0px))); }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -278,68 +267,7 @@ body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
   <ul id="results"></ul>
 </div>
 
-<aside id="legend" hidden>
-  <h3><span>LEGEND &amp; KEYS</span><span class="x" data-close="legend">×</span></h3>
-  <div id="legArr" hidden></div>
-  <p class="rule">Every dot of tone counts real particles or real relations, and every line is a real relation. Only the drifting dust, its flicker, and resolution dissolves are decoration — press <b>D</b> to remove them.</p>
-  <p class="guide"><b>Halftone islands</b> are motifs of related records (denser tone = more records). <b>Blue squares on the sea</b> are currents of relations between motifs. <b>Red squares &amp; stepped lines</b> are bridge discoveries joining motifs. <b>Scroll</b> re-prints finer (1:4 → 1:2 → 1:1) down to passages.</p>
-  <div class="row"><canvas data-m="tone" width="66" height="21"></canvas><span>FINE DITHER — PARTICLE DENSITY</span></div>
-  <div class="row"><canvas data-m="current" width="66" height="21"></canvas><span>CURRENT — RELATIONS BETWEEN MOTIFS; SQUARE SIZE IS COUNT (BUNDLES BEND RIGHT OF NET DIRECTION)</span></div>
-  <div class="row"><canvas data-m="trace" width="66" height="21"></canvas><span>RED TRACE — BRIDGES BETWEEN WORKS (THICK FROM 3)</span></div>
-  <div class="row"><canvas data-m="station" width="66" height="21"></canvas><span>RED STATION — MOTIF WITH BRIDGES (LARGER FROM 7)</span></div>
-  <div class="sec">SINGLE RELATIONS (FROM 1:1, OR ON HELD SELECTION)</div>
-  <div class="row"><canvas data-m="solid" width="66" height="21"></canvas><span>ASSERTED BY PERSON OR BOOK</span></div>
-  <div class="row"><canvas data-m="inf9" width="66" height="21"></canvas><span>INFERRED BY AGENT (0.9 CONFIDENCE)</span></div>
-  <div class="row"><canvas data-m="inf" width="66" height="21"></canvas><span>INFERRED (0.45 — DOTS = CONFIDENCE)</span></div>
-  <div class="row"><canvas data-m="bridge" width="66" height="21"></canvas><span>SINGLE BRIDGE (ANTS MARCH SOURCE → TARGET)</span></div>
-  <div class="sec">SHAPE = KIND · FILL = PROVENANCE</div>
-  <div class="glyphs">
-    <div><canvas data-m="g0_1" width="21" height="21"></canvas>WORK</div>
-    <div><canvas data-m="g1_0" width="21" height="21"></canvas>AUTHOR</div>
-    <div><canvas data-m="g2_0" width="21" height="21"></canvas>PASSAGE</div>
-    <div><canvas data-m="g3_1" width="21" height="21"></canvas>NOTE</div>
-    <div><canvas data-m="g4_1" width="21" height="21"></canvas>MEMORY</div>
-    <div><canvas data-m="g5_1" width="21" height="21"></canvas>SCENE</div>
-    <div><canvas data-m="g6_1" width="21" height="21"></canvas>PERSON</div>
-    <div><canvas data-m="g7_1" width="21" height="21"></canvas>MOTIF</div>
-    <div><canvas data-m="g8_2" width="21" height="21"></canvas>HYPOTH.</div>
-    <div><canvas data-m="g9_3" width="21" height="21"></canvas>DISCOV.</div>
-  </div>
-  <div class="glyphs">
-    <div><canvas data-m="g0_0" width="21" height="21"></canvas>BOOK</div>
-    <div><canvas data-m="g0_1" width="21" height="21"></canvas>YOURS</div>
-    <div><canvas data-m="g0_2" width="21" height="21"></canvas>CLAUDE</div>
-    <div><canvas data-m="g0_3" width="21" height="21"></canvas>CODEX</div>
-    <div><canvas data-m="g0_4" width="21" height="21"></canvas>ANTIGR.</div>
-  </div>
-  <div class="row"><span style="grid-column:1/3">BLINK = RECENCY (WEEK 2 HZ · MONTH 1 HZ · QUARTER 0.5 HZ · OLDER STILL)</span></div>
-  <div class="sec">DECORATION</div>
-  <div class="row"><canvas data-m="dust" width="66" height="21"></canvas><span>DRIFTING DUST — ORNAMENT ONLY</span></div>
-  <div class="sec">KEYS</div>
-  <div class="keygrid">
-    <kbd>SCROLL</kbd><span>Zoom — re-prints one grain finer</span>
-    <kbd>DRAG / WASD</kbd><span>Pan</span>
-    <kbd>0 / HOME</kbd><span>Reset view</span>
-    <kbd>CLICK</kbd><span>Select node, or fly to motif</span>
-    <kbd>ENTER</kbd><span>Open page (or double-click)</span>
-    <kbd>SHIFT</kbd><span>Hold for finer-grain loupe</span>
-    <kbd>/</kbd><span>Find motif, book, date or word</span>
-    <kbd>J</kbd><span>Agents &amp; press log (Tab agent · 1–5 request)</span>
-    <kbd>⌫</kbd><span>Step back one agent request</span>
-    <kbd>O</kbd><span>Hold for untouched original plate</span>
-    <kbd>D</kbd><span>Toggle decoration</span>
-    <kbd>C</kbd><span>Cycle ink (proof / night / cyanotype)</span>
-    <kbd>A</kbd><span>Ambient mode (K keep · X dismiss proposal)</span>
-    <kbd>P</kbd><span>Timing HUD &amp; colophon</span>
-    <kbd>L / ?</kbd><span>Legend &amp; keys</span>
-    <kbd>ESC</kbd><span>Back out</span>
-  </div>
-  <div class="actions">
-    <button type="button" data-leg="ink">INK: PROOF</button>
-    <button type="button" data-leg="deco">DECORATION: ON</button>
-    <button type="button" data-leg="ambient">AMBIENT</button>
-  </div>
-</aside>
+<aside id="legend" hidden></aside>
 
 <div id="page" hidden><div class="edge"><i></i><i></i><i></i></div><div class="back">ESC · BACK TO THE PLATE</div><article class="leaf"></article></div>
 <div id="hud" hidden></div>

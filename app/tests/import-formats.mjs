@@ -901,6 +901,42 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const listText = listCh.blocks.map((b) => b.text).join('\n');
       assert.ok(listText.includes('The Road') && listText.includes('Cormac McCarthy') && listText.includes('Beloved'), 'Leading Title:/Author: lines must never be dropped from plain text body');
 
+      assert.deepEqual([rList.work.title, rList.work.author], ['Reading List', 'Unknown'], 'A list of books is not shelved as its first one');
+      const rSaid = await importTextBuffer(tmpArchive, Buffer.from('Title: My Notebook\nLanguage: the one she spoke at home\n\nA first entry.\n', 'utf8'), 'notebook.txt');
+      assert.deepEqual([rSaid.work.title, rSaid.work.language], ['My Notebook', 'English'], 'A sentence is not a language');
+      const rFrench = await importTextBuffer(tmpArchive, Buffer.from('Title: Carnet\nLanguage: fr\n\nUne ligne.\n', 'utf8'), 'carnet.txt');
+      assert.equal(rFrench.work.language, 'French');
+      const rTwo = await importTextBuffer(tmpArchive, Buffer.from('Title: Lyrical Ballads\nAuthor: William Wordsworth\nAuthor: Samuel Coleridge\n\nA first poem.\n', 'utf8'), 'ballads.txt');
+      assert.deepEqual([rTwo.work.title, rTwo.work.author], ['Lyrical Ballads', 'William Wordsworth'], 'Two authors of one book');
+      for (const [said, stored] of [['français', 'français'], ['اللغة العربية', 'اللغة العربية'], ['Old Church Slavonic', 'Old Church Slavonic']]) assert.equal((await importTextBuffer(tmpArchive, Buffer.from(`Title: ${said}\nLanguage: ${said}\n\nA line in ${said}.\n`, 'utf8'), 'said.txt')).work.language, stored);
+      const rHeaded = await importTextBuffer(tmpArchive, Buffer.from('Title: On Names\nAuthor: Ada Byron\n\nA first paragraph.\n\nTitle: a word that means much.\n', 'utf8'), 'names.txt');
+      assert.deepEqual([rHeaded.work.title, rHeaded.work.author], ['On Names', 'Ada Byron'], 'A later line is no second book');
+      // A heading underlined and a line like a clipping's do not make a page of your own a file of clippings.
+      const { detectHighlightFormat } = await import('../server/import/highlights.mjs');
+      const kind = (text) => detectHighlightFormat('plan.txt', Buffer.from(text, 'utf8'));
+      assert.equal(kind('The week\n==========\nErrands:\n- bindery | monday\n- post | tuesday\n'), null);
+      assert.equal(kind('==========\nErrands\n- bindery | monday\nand the post\n'), null);
+      assert.equal(kind('Errands\n- bindery | 9 o’clock\n\nThe rest of the week\n==========\nMore of my own.\n'), null);
+      assert.equal(kind('==========\n- bindery | 9 o’clock\n'), null);
+      assert.equal(kind('==========\n- bindery | 9:00\n\nPick up the stitched pages.\n==========\n'), null);
+      assert.equal(kind('Monday\n- bindery | 9:00\n\nThe stitched pages.\n==========\nTuesday\n- post | 10:00\n\nTwo parcels.\n==========\n'), null);
+      for (const meta of ['- Ihre Markierung auf Seite 3 | Hinzugefügt am Montag, 4. Mai 2026 10:00:00', '- 位置No. 34のハイライト | 作成日: 2026年5月4日月曜日 9:05:00', '- Highlight Loc. 34-35 | Added on Monday, May 04, 2011, 10:00 AM']) assert.equal(kind(`Walden (Thoreau)\n${meta}\n\nSimplify.\n==========\n`), 'kindle-clippings', meta);
+      assert.equal(kind('Errands\n- bindery | monday\n\nAnd the post.\n==========\n'), null);
+      assert.equal(kind('Walden (Thoreau)\n- Your Highlight on page 3 | Added on 1 May 2026 10:00:00\n\nSimplify.\n==========\nWalden (Thoreau)\n- Your Bookmark on page 9 | Added on 2 May 2026 10:01:00\n\n\n==========\n'), 'kindle-clippings');
+      assert.equal(kind('\uFEFFWalden (Thoreau)\n- Your Highlight on page 3 | Added on Monday, 4 May 2026 10:00:00\n\nSimplify.\n==========\n'), 'kindle-clippings');
+      // Chinese and Japanese wrapped in a source file go on with no space; Korean and mixed lines keep theirs.
+      const jp = '吾輩は猫である。どこで生れたかとんと見当がつ\nかぬ。', korean = '나는 고양이로소이다. 이름은\n아직 없다.', mixed = 'The word 猫\nmeans cat.';
+      for (const [name, wrap] of [['cat.txt', (t) => `${t}\n`], ['cat.md', (t) => `${t}\n`], ['cat-list.md', (t) => `- ${t.replace('\n', '\n  ')}\n`], ['cat-quote.md', (t) => `> ${t.replace('\n', '\n> ')}\n`], ['cat.html', (t) => `<html><body><p>${t}</p></body></html>`]]) {
+        const said = [];
+        for (const t of [jp, korean, mixed]) {
+          const bring = name.endsWith('.md') ? importMarkdownBuffer : name.endsWith('.html') ? importHtmlBuffer : importTextBuffer;
+          const r = await bring(tmpArchive, Buffer.from(wrap(t), 'utf8'), name, { keepBoth: true });
+          const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r.work.id, 'text', '001.json'), 'utf8'));
+          said.push(ch.blocks.map((b) => b.text).join(' ').replace(/^[-•]\s*/, ''));
+        }
+        assert.deepEqual(said, [jp.replace('\n', ''), korean.replace('\n', ' '), mixed.replace('\n', ' ')], name);
+      }
+
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
       assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');
@@ -943,6 +979,84 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       const rDeep = await importMarkdownBuffer(tmpArchive, Buffer.from(deepNested, 'utf8'), 'deep-links.md');
       assert.ok(Date.now() - tDeep < 5_000, `Deeply nested links took too long: ${Date.now() - tDeep}ms`);
       assert.ok(rDeep.work && rDeep.work.id);
+    });
+
+    await check('Markdown keeps your words: pictures that stay behind, code, table cells and lists under lists', async () => {
+      const md = [
+        '# Kept',
+        '',
+        '![A map of the harbour](missing.png "Low water, 1902")',
+        '',
+        '![Remote chart](https://example.test/chart.png)',
+        '',
+        'Write `&amp;` for &amp; and `&lt;b&gt;` in full; &lt;script&gt; is only a word here.',
+        '',
+        '| Sign | Meaning |',
+        '| --- | --- |',
+        '| `a_b_` | \\*not stressed\\* |',
+        '',
+        '- Outer item',
+        '    - Inner item',
+        '    1. Numbered inside',
+        '        wrapped line',
+        '- Second outer',
+        '',
+        '```',
+        'def tide():',
+        '\treturn 1',
+        '```',
+        '',
+      ].join('\n');
+      const res = await importMarkdownBuffer(tmpArchive, Buffer.from(md, 'utf8'), 'kept.md');
+      const ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+      const texts = ch.blocks.map((b) => b.text);
+      for (const want of [
+        'A map of the harbour',
+        'Low water, 1902',
+        'Remote chart',
+        'Write &amp; for & and &lt;b&gt; in full; <script> is only a word here.',
+        'Outer item',
+        'Inner item',
+        '1. Numbered inside wrapped line',
+        'Second outer',
+      ]) assert.ok(texts.includes(want), `missing "${want}" in ${JSON.stringify(texts)}`);
+      const table = ch.blocks.find((b) => b.kind === 'table');
+      assert.deepEqual(table.rows, [['a_b_', '*not stressed*']]);
+      assert.deepEqual(ch.blocks.find((b) => b.kind === 'verse').lines.map((l) => l.indent || 0), [0, 2]);
+
+      // Code fenced under a list item keeps every dash and underscore: it is not more of the list.
+      const steps = [
+        '# Steps',
+        '',
+        '1. Write this file:',
+        '    ```yaml',
+        '    ---',
+        '    - name: __init__',
+        '    ```',
+        '',
+        '- Do:',
+        '    - sub one',
+        '    ```',
+        '    - name: __main__',
+        '    ```',
+        '',
+        '- Pass it:',
+        '',
+        '        - a flag',
+        '    * * *',
+        '',
+        '- Open:',
+        '    ```',
+        '    - never closed',
+        '',
+        'Type \\&lt; to see it.',
+      ].join('\n');
+      const res2 = await importMarkdownBuffer(tmpArchive, Buffer.from(steps, 'utf8'), 'steps.md');
+      const ch2 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', res2.work.id, 'text', '001.json'), 'utf8'));
+      const all = ch2.blocks.map((b) => b.text).join('\n');
+      for (const want of ['--- - name: __init__', 'sub one', '- name: __main__', '- a flag', '* * *', '- never closed', 'Type &lt; to see it.']) {
+        assert.ok(all.includes(want), `missing "${want}" in ${JSON.stringify(all)}`);
+      }
     });
 
     await check('One stray byte in a UTF-8 file costs that byte, not every accent; a Windows-1252 file still reads', () => {

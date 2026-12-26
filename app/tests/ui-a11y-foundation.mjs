@@ -72,7 +72,7 @@ try {
 
   await runner.check('document.title updates per place and route changes announce politely without dropping focus to body', async () => {
     ok((await page.title()) === 'Library — Alexandria', 'Library title was: ' + await page.title());
-    await pressShortcut(page, '6', { waitGuard: true });
+    await pressShortcut(page, '5', { waitGuard: true });
     await page.waitForSelector('.page.finds, .mind-empty');
     ok((await page.title()) === 'Discoveries — Alexandria', 'Discoveries title was: ' + await page.title());
     const state = await page.evaluate(() => ({
@@ -101,10 +101,10 @@ try {
     await page.waitForSelector('#hand:not([hidden])');
     const inHand = await page.evaluate(() => ({
       inside: !!document.activeElement?.closest('#hand'),
-      closeLabel: document.querySelector('#hand .x')?.getAttribute('aria-label') || '',
+      closes: document.querySelector('#hand .hand-head button')?.textContent || '',
     }));
     ok(inHand.inside, 'Opening #hand did not move focus inside the drawer');
-    ok(inHand.closeLabel.length > 0, '#hand close button missing aria-label');
+    ok(inHand.closes === 'Close', 'The first button of #hand is not Close: ' + inHand.closes);
 
     await page.keyboard.press('Escape');
     await page.waitForSelector('#hand[hidden]', { state: 'attached' });
@@ -130,6 +130,16 @@ try {
     const refusedSaid = await page.evaluate(() => document.getElementById('say')?.textContent || '');
     ok(/^Refused:/i.test(refusedSaid), 'Refused directive was not announced, got: ' + refusedSaid);
 
+    const both = await page.evaluate(async () => {
+      const { announce, inOneBreath } = await import('/ui/js/pieces.js'), say = document.getElementById('say');
+      await inOneBreath('Claude Code: By noon.', () => window.alexandria.direct([{ agent: 'claude', verb: 'library.order', params: { by: 'title' }, reason: 'By title.' }]));
+      const together = say.textContent;
+      announce('Library');
+      return [together, say.textContent];
+    });
+    ok(/^Claude Code: By noon\. Claude Code arranged the page:/.test(both[0]), 'An answer and what came with it are not both said: ' + both[0]);
+    ok(both[1] === 'Library', 'What you do next is said with what was: ' + both[1]);
+
     await page.evaluate(() => window.alexandria.revert());
   });
 
@@ -144,6 +154,7 @@ try {
       document.documentElement.style.fontSize = '32px';
       window.dispatchEvent(new Event('resize'));
     });
+    await page.waitForFunction((size) => parseFloat(getComputedStyle(document.querySelector('.page.reader .blk')).fontSize) >= size * 1.8, before.bodyFont, { timeout: 5000 }).catch(() => {}); // what it is then, is said below
     await page.waitForTimeout(200);
     const after = await page.evaluate(() => {
       const head = document.getElementById('head');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { startServer } from '../server/index.mjs';
 import { importPdfBuffer } from '../server/import/pdf.mjs';
+import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { trashWork } from '../server/import/works.mjs';
 import {
   getOcrCapabilities,
@@ -355,15 +356,28 @@ async function main() {
       );
 
       secondRunMode = true;
+      const beside = JSON.stringify({ id: 'a-beside', kind: 'note', workId: imp.work.id, textId: chBefore.id, quote: 'elsewhere', note: 'Written in another program.' });
+      let written = false;
+      setAtomicFsHooks({
+        open: async (file, ...how) => {
+          if (!written && path.basename(file).startsWith(`.${imp.work.id}.jsonl.`)) {
+            written = true;
+            await fs.appendFile(notesPath, `${beside}\n`);
+          }
+          return fs.open(file, ...how);
+        },
+      });
       const run3 = await startWorkOcr(dir, imp.work.id, { force: true, _provider: mockProvider });
       await run3._job.donePromise;
+      resetAtomicFsHooks();
 
       const chAfter = JSON.parse(await fs.readFile(path.join(dir, 'books', imp.work.id, 'text', '001.json'), 'utf8'));
       const savedNotes = (await fs.readFile(notesPath, 'utf8'))
         .trim()
         .split(/\r?\n/)
         .map((l) => JSON.parse(l));
-      assert.equal(savedNotes.length, 1, 'Existing note must not be lost on re-recognition');
+      assert.ok(written);
+      assert.deepEqual(savedNotes.map((n) => n.id), ['a-ocr-1', 'a-beside'], 'Neither the note nor what another program wrote meanwhile is lost on re-recognition');
       assert.equal(savedNotes[0].note, 'Keep this note anchored after re-OCR.');
       const anchoredBlk = chAfter.blocks.find((b) => b.id === savedNotes[0].target);
       assert.ok(anchoredBlk, 'Re-anchored block id must exist in updated chapter');
@@ -450,6 +464,65 @@ async function main() {
       await fs.writeFile(unpackedFile, '# helper\n', 'utf8');
       const resolved = await resolveOcrHelperPath(path.join(fakeBase, 'app.asar', 'server', 'import', 'ocr-win.ps1'));
       assert.equal(resolved, unpackedFile, 'Packaged helper path must resolve to app.asar.unpacked');
+    });
+
+    await test('damaged book with missing or corrupt 001.json refuses cleanly at start and fails mid-run without getting stuck in running', async () => {
+      const dir = await makeTmp('alex-ocr-damaged-');
+      const scannedPdf = buildScannedImagePdf([['ONE'], ['TWO']], { title: 'Damaged Scan' });
+      const imp = await importPdfBuffer(dir, scannedPdf, 'damaged-scan.pdf');
+      const chPath = path.join(dir, 'books', imp.work.id, 'text', '001.json');
+
+      let removeChOnPage2 = false;
+      const dmgProvider = {
+        getCapabilities: async () => ({
+          available: true,
+          engine: 'mock-ocr',
+          platform: process.platform,
+          languages: [{ tag: 'en-US', name: 'English (United States)' }],
+          unavailableReason: null,
+        }),
+        createSession: () => ({
+          async recognizePdfPage(_pdf, pageNum) {
+            if (removeChOnPage2 && pageNum === 2) {
+              await fs.unlink(chPath).catch(() => {});
+            }
+            return { lines: [{ text: `Page ${pageNum} words.`, x: 10, y: 10, w: 200, h: 16, confidence: 0.95 }] };
+          },
+          close() {},
+        }),
+      };
+
+      // 1. Mid-run missing 001.json: page 1 commits, page 2 fails cleanly with done=1 and status='failed' (never stuck running!)
+      removeChOnPage2 = true;
+      const runMid = await startWorkOcr(dir, imp.work.id, { _provider: dmgProvider });
+      await runMid._job.donePromise;
+      const stMid = await getWorkOcrStatus(dir, imp.work.id);
+      assert.equal(stMid.active, false);
+      assert.equal(stMid.ocr.status, 'failed', `Expected failed status when 001.json disappears mid-run, got ${JSON.stringify(stMid)}`);
+      assert.equal(stMid.ocr.done, 1, 'Failed page 2 must not be counted as completed');
+      assert.match(stMid.ocr.error || '', /Book files could not be found/i);
+
+      // 2. Missing 001.json at start time with a stale 'running' ocr-state.json:
+      //    refused cleanly with 404 AND clears stale 'running' state to 'failed'
+      const statePath = path.join(dir, 'books', imp.work.id, 'ocr-state.json');
+      await fs.writeFile(
+        statePath,
+        JSON.stringify({ workId: imp.work.id, status: 'running', done: 1, total: 2, completedPages: [1], error: null }),
+        'utf8'
+      );
+      await assert.rejects(
+        () => startWorkOcr(dir, imp.work.id, { force: true, _provider: dmgProvider }),
+        (err) => err && err.statusCode === 404 && /Book files could not be found/i.test(err.message)
+      );
+      const stAfterStale = await getWorkOcrStatus(dir, imp.work.id);
+      assert.equal(stAfterStale.ocr.status, 'failed', 'Stale running state must become failed when start refuses damaged book');
+
+      // 3. Corrupt 001.json at start time: rejected cleanly with 422 instead of crashing
+      await fs.writeFile(chPath, '{not valid json', 'utf8');
+      await assert.rejects(
+        () => startWorkOcr(dir, imp.work.id, { force: true, _provider: dmgProvider }),
+        (err) => err && err.statusCode === 422 && /Book files could not be read/i.test(err.message)
+      );
     });
 
     await test('real OS OCR end-to-end on Windows (WinRT) and macOS (Apple Vision) over HTTP routes', async () => {

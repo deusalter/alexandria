@@ -7,7 +7,7 @@
 
 import crypto from 'node:crypto';
 import { checkRefsPrivacy, extractJsonObjectWithPredicate } from './judge.mjs';
-import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isOwnDoc, loadPassages, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
+import { firstOf, ftsAnyOf, getIndexCache, isBookDoc, isDraftDoc, isOwnDoc, loadPassages, privacyEntryFor, searchDocs, toItem } from './passages.mjs';
 import { countWords, extractContentTokens, locateVerbatimQuote, normalizeText, splitSentencesWithOffsets } from './text-utils.mjs';
 import { loadStaticVectorModel } from '../vectors.mjs';
 
@@ -17,6 +17,7 @@ export const SHORTLIST_BOOKS = 20; // passages the agent reads, from books
 export const SHORTLIST_OWN = 20; // and from the person's own notes, letters and memories
 const CHAPTERS_PER_QUERY = 40;
 const NOTES_PER_QUERY = 60;
+const DRAFTS_PER_QUERY = 12; // whole chapters, on top of the notes, so that a long draft crowds none of them out
 const RECALLED_WEIGHT = 1.3;
 const RANK_OFFSET = 8;
 const PER_QUERY_RANKS = 80;
@@ -91,7 +92,7 @@ async function rankPassages(queries, passages, model, maybeYield) {
   const mean = total / windows.length || 1;
 
   const ranked = new Map();
-  const addRanks = (scoreOf, weight) => {
+  const addRanks = (scoreOf, weight, whole = 0) => {
     const best = new Map();
     for (const { p, w } of windows) {
       const s = scoreOf(w);
@@ -101,6 +102,7 @@ async function rankPassages(queries, passages, model, maybeYield) {
       const e = ranked.get(p) || { p, w, rank: Infinity, score: 0 };
       e.score += weight / (RANK_OFFSET + rank);
       if (rank < e.rank) { e.rank = rank; e.w = w; }
+      if (whole) e.shares = Math.max(e.shares || 0, best.get(p).s / whole);
       ranked.set(p, e);
     });
   };
@@ -115,7 +117,7 @@ async function rankPassages(queries, passages, model, maybeYield) {
         if (n) s += (idf * n * 2.2) / (n + 1.2 * (0.25 + (0.75 * w.length) / mean));
       }
       return s;
-    }, weight);
+    }, weight, terms.reduce((n, [, idf]) => n + idf * 2.2, 0));
     await maybeYield();
     if (model) {
       const v = model.encode(text);
@@ -143,7 +145,9 @@ function worksNamed(cache, from) {
   return out;
 }
 
-export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
+/** `drafts`: the person's drafts are among their own writing. Not while they write one.
+    `stays`: nothing of it goes to an agent (near.mjs), so what is kept from agents may be in it. */
+export async function findShortlist(archiveDir, idx, answer, keep, maybeYield, { drafts = false, stays = false } = {}) {
   const cache = getIndexCache(idx);
   const model = await loadStaticVectorModel({ archiveDir });
   const queries = [
@@ -152,10 +156,12 @@ export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
   ];
   const books = new Map();
   const own = new Map();
+  const chapters = new Map();
   for (const q of queries) {
-    const rows = searchDocs(idx, cache, ftsAnyOf(extractContentTokens(q.text)));
+    const rows = searchDocs(idx, cache, ftsAnyOf(extractContentTokens(q.text)), { drafts });
     for (const r of firstOf(rows, isBookDoc, CHAPTERS_PER_QUERY)) books.set(r.doc_id, r);
     for (const r of firstOf(rows, isOwnDoc, NOTES_PER_QUERY)) own.set(r.doc_id, r);
+    for (const r of firstOf(rows, isDraftDoc, DRAFTS_PER_QUERY)) chapters.set(r.doc_id, r);
     for (const workId of q.from ? worksNamed(cache, q.from) : []) {
       for (const r of firstOf(rows, (d) => isBookDoc(d) && d.work_id === workId, 6)) books.set(r.doc_id, r);
     }
@@ -165,12 +171,12 @@ export async function findShortlist(archiveDir, idx, answer, keep, maybeYield) {
   const pick = async (rows, max) => {
     const passages = (await loadPassages(archiveDir, idx, cache, [...rows.values()], maybeYield)).filter(keep);
     const list = (await rankPassages(queries, passages, model, maybeYield)).slice(0, max * 3);
-    if (list.length === 0) return [];
+    if (list.length === 0 || stays) return list.slice(0, max);
     const priv = await checkRefsPrivacy(archiveDir, list.map(({ p }) => privacyEntryFor(p)));
     const barred = new Set(priv.excluded.map((e) => e.ref));
     return list.filter(({ p }) => !barred.has(p.ref)).slice(0, max);
   };
-  return [...await pick(books, SHORTLIST_BOOKS), ...await pick(own, SHORTLIST_OWN)];
+  return [...await pick(books, SHORTLIST_BOOKS), ...await pick(new Map([...own, ...chapters]), SHORTLIST_OWN)];
 }
 
 export function safeTag(...texts) {

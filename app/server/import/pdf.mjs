@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import hyphenEnUs from 'hyphen/en-us/index.js';
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 import {
   httpError,
@@ -23,8 +24,10 @@ import {
   safeResolve,
   todayIso,
 } from './common.mjs';
+import { isScan, readScan, partsOfScan } from './pdf-scan.mjs';
 
 const require = createRequire(import.meta.url);
+const { hyphenateSync } = hyphenEnUs;
 const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
 const STANDARD_FONT_DATA_URL = pathToFileURL(path.join(PDFJS_ROOT, 'standard_fonts')).href.replace(/\/?$/, '/');
 const CMAP_URL = pathToFileURL(path.join(PDFJS_ROOT, 'cmaps')).href.replace(/\/?$/, '/');
@@ -55,7 +58,9 @@ const ITALIC_FONT_RE =
 const FOOTNOTE_MARK_RE = /^(?:\d{1,3}|[*∗†‡§¶])$/;
 const FOOTNOTE_LINE_RE = /^(\d{1,3}|[*∗†‡§¶])(?:[.)]?\s+)(.+)$/;
 const CAPTION_START_RE = /^(?:figure|fig\.|table|algorithm|listing|plate|chart|box)\s+\d/i;
-const BULLET_START_RE = /^(?:[•◦▪▫‣⁃–—*-]\s+|\(?[a-z0-9]{1,3}[.)]\s+)/i;
+const BULLET_START_RE = /^[•◦▪▫‣⁃]\s+/;
+// What stands before a point of a list, but may as well be the end of a sentence ("… the last of the\n12. He") or a dash in one.
+const LIST_MARK_RE = /^(?:[–—*-]\s+|\(?(?:\d{1,3}|[a-z]|[ivxl]{2,5})[.)]\s+)/i;
 
 function classifyFontStyle(fontName, fontObj, styleObj) {
   const rawName = String(fontObj?.name || fontName || '').replace(/^[A-Z]{6}\+/, '');
@@ -109,7 +114,7 @@ function extractStandalonePageNumber(text) {
   m = /^(?:page|p\.?)\s*(\d{1,5}|[ivxlcdm]{1,8})$/i.exec(clean);
   if (m && (/^\d+$/.test(m[1]) || isValidRoman(m[1]))) return m[1];
 
-  m = /^(\d{1,5})\s*(?:\/|of)\s*\d{1,5}$/i.exec(clean);
+  m = /^(?:(?:page|p\.?)\s*)?(\d{1,5})\s*(?:\/|of)\s*\d{1,5}$/i.exec(clean);
   if (m) return m[1];
 
   m = /^[-–—\s]*([ivxlcdm]{1,8})[-–—\s]*$/i.exec(clean);
@@ -118,17 +123,12 @@ function extractStandalonePageNumber(text) {
   return null;
 }
 
-function extractEdgePageNumber(text) {
+/** The numbers at the ends of a running head that could be the page's: "Page 3 of 12" names 3, "2 Methods 45" both. */
+function edgePageNumbers(text) {
   const clean = collapseProseWhitespace(text);
-  if (!clean) return null;
-  const standalone = extractStandalonePageNumber(clean);
-  if (standalone) return standalone;
-
-  const lead = /^(\d{1,5})\s+\S/.exec(clean);
-  if (lead) return lead[1];
-  const trail = /\S\s+(\d{1,5})$/.exec(clean);
-  if (trail) return trail[1];
-  return null;
+  const ofAll = /(?:^|[^\d/.])(\d{1,5})\s?(?:\/|of)\s?(\d{1,5})$/i.exec(clean) || /^(?:page\s+)?(\d{1,5})\s?(?:\/|of)\s?(\d{1,5})(?![\d/.])/i.exec(clean);
+  if (ofAll && Number(ofAll[1]) <= Number(ofAll[2])) return [ofAll[1]];
+  return [/^(\d{1,5})\s+\S/.exec(clean)?.[1], /\S\s+(\d{1,5})$/.exec(clean)?.[1]].filter(Boolean);
 }
 
 function normalizeRunningHeaderKey(text) {
@@ -172,9 +172,10 @@ function parsePdfMetadata(metaObj, filename) {
   };
 
   const INTERNAL_CODE_RE = /^[A-Z0-9]{1,6}(?:[:/_-][A-Z0-9]{1,6}){2,}$/;
-  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s);
-  const NOISY_PDF_TITLE_RE = /^(?:untitled|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
-  const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
+  const STANDARD_TITLE_RE = /^(?:ISO|IEC|IEEE|RFC|ANSI|ASTM|DIN|NIST|FIPS|BS|EN|JIS)-\d/i;
+  const isInternalCode = (s) => INTERNAL_CODE_RE.test(s) && /[0-9:/_]/.test(s) && !STANDARD_TITLE_RE.test(s);
+  const NOISY_PDF_TITLE_RE = /^(?:\(?untitled\)?|\(?anonymous\)?|document|microsoft\s+(?:word|powerpoint|excel)|adobe\s+\w+|latex|slide\s*\d*|presentation|print\s+job|arXiv:\s*\d{4}\.\d{4,5}(?:v\d+)?(?:\s+\[[^\]]+\])?(?:\s+.*)?|\d{4}\.\d{4,5}(?:v\d+)?|https?:\/\/\S+)$/i;
+  const NOISY_PDF_AUTHOR_GENERIC_RE = /^(?:user|admin|administrator|owner|author|default|unknown|\(?anonymous\)?|\(?unspecified\)?|microsoft|adobe|hp|dell|lenovo|apple|pc|macbook|desktop-[a-z0-9]+|laptop-[a-z0-9]+)$/i;
   const NOISY_PDF_AUTHOR_HANDLE_RE = /^[a-z][a-z0-9._-]*\d+[a-z0-9._-]*$/;
 
   let rawTitle = collapseProseWhitespace(info.Title || xmpStr(getXmp('dc:title', 'pdf:title')) || '');
@@ -323,6 +324,14 @@ function buildPageSegments(items) {
         (FOOTNOTE_MARK_RE.test(cleanStr) || /^[(\[]?(?:\d{1,3}|[*∗†‡§¶])[)\]]?$/.test(cleanStr));
 
       if (!isCandidateSup) {
+        remaining.push(it);
+        continue;
+      }
+
+      // In columns whose lines do not stand level it is in one band with its own line already.
+      const own = b.items.find((h) => h !== it && h.height * 0.85 >= it.height && h.y - it.y > 0.1 * h.height && h.y - it.y <= 0.75 * h.height && Math.abs(it.x - h.x1) <= h.height * 0.3);
+      if (own) {
+        it.isSuper = true;
         remaining.push(it);
         continue;
       }
@@ -690,68 +699,190 @@ function detectColumnGutters(bands, pageW, pageH) {
 
 const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const ARABIC_PRES_FORMS_RE = /[\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
-const PERSIAN_URDU_ONLY_RE = /[\u067E\u0686\u0698\u06AF\u0679\u0688\u0691\u06BA\u06D2]/;
-const ARABIC_MARKER_RE = /[\u0629\u064A\u0643\u0647\u0623\u0625\u0622\u0649]/;
-const RTL_BRACKET_PAIRS = [
-  ['(', ')'],
-  ['[', ']'],
-  ['{', '}'],
-  ['\u00AB', '\u00BB'],
-  ['\u2039', '\u203A'],
-];
-
 function normalizeArabicPresentationForms(str) {
   if (!ARABIC_PRES_FORMS_RE.test(str)) return str;
   ARABIC_PRES_FORMS_RE.lastIndex = 0;
   return str.replace(ARABIC_PRES_FORMS_RE, (m) => m.normalize('NFKC'));
 }
 
-// Mirror adjacent visual-order reversed RTL bracket pairs (e.g. ")ألف( و )باء(" -> "(ألف) و (باء)", "]١[" -> "[١]")
-// while leaving logically ordered pairs and Hebrew list markers ("א) ראה גם (בעמוד") untouched. Always 1-to-1.
-function mirrorVisualRtlBrackets(str) {
-  if (!/[()[\]{}\u00AB\u00BB\u2039\u203A]/.test(str)) return str;
-  const esc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  let out = str;
-  for (const [open, close] of RTL_BRACKET_PAIRS) {
-    const o = esc(open);
-    const cl = esc(close);
-    const re = new RegExp(
-      `(^|[\\s\\u060C؛،.:\\-–—(\\[{«])${cl}([^${o}${cl}]*[\\u0590-\\u08FF\\u0660-\\u0669\\u06F0-\\u06F9][^${o}${cl}]*)${o}(?=$|[\\s\\u060C؛،.:\\-–—)\\]}»])`,
-      'g'
-    );
-    out = out.replace(re, (_, pre, inner) => `${pre}${open}${inner}${close}`);
+// On a line that runs from the right a bracket is drawn with the sign of the other one, and the PDF names the sign it
+// drew: "(" is read back as ")". Each is turned into its partner again.
+const PARTNER = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«', '‹': '›', '›': '‹' };
+const turnBrackets = (str) => str.replace(/[()[\]{}<>«»‹›]/g, (c) => PARTNER[c]);
+
+/** How much speaks for a line as it is: brackets with their partner after them, and above all a mark like "א)" before it. */
+function bracketsInPlace(str) {
+  const open = [];
+  let points = /^\s*[\p{L}\p{N}]{1,3}\)/u.test(str) ? 2 : 0;
+  for (const c of str) {
+    if ('([{<«‹'.includes(c)) open.push(PARTNER[c]);
+    else if (PARTNER[c] && open.at(-1) === c) {
+      open.pop();
+      points++;
+    }
   }
-  return out;
+  return points;
 }
 
-// Normalize Windows PDF font ToUnicode Arabic look-alike glyphs (ھ -> ه, ک -> ك, non-final ی -> ي)
-// strictly on Arabic documents that contain no Persian/Urdu-specific letters.
-// Final ی is left alone so words like على ("on") are not turned into علي.
+const ARABIC_LETTER_RE = /[\u0620-\u064A\u066E-\u06D3\u06D5]/g;
+const PERSIAN_RE = /[پچژگ]/g;
+// Letters that neither Arabic nor Persian writes: Urdu, Kurdish, Uyghur, Pashto, Sindhi and others have them.
+const OTHER_ARABIC_SCRIPT_RE = /[\u0671-\u067D\u067F-\u0685\u0687-\u0697\u0699-\u06A8\u06AA-\u06AE\u06B0-\u06BD\u06BF\u06C1-\u06CB\u06CD-\u06D3\u06D5]/g;
+
+/**
+ * The figures of Persian and Urdu that look like the Arabic ones are named as those by some fonts, and only ۴, ۵ and ۶
+ * come in as themselves: "١٣٩۵". Then all of them are Persian. Where a book has the Arabic ٤, ٥ or ٦ too, those are that
+ * stand in one number with a Persian one, and a number that could be either goes with by far the most.
+ */
+function figuresOfOneScript(lines) {
+  const all = lines.map((l) => l.text || '').join('\n');
+  if (!/[۴-۶]/.test(all) || !/[٠-٩]/.test(all)) return;
+  const persian = (t) => t.replace(/[٠-٩]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x90));
+  const count = (re) => (all.match(re) || []).length;
+  const arabic = count(/[٤-٦]/g);
+  const most = count(/[۴-۶]/g) >= arabic * 4;
+  for (const l of lines) if (l.text) l.text = arabic ? l.text.replace(/\p{Nd}(?:[٫٬.,:/–—-]?\p{Nd})*/gu, (n) => ((most || /[۴-۶]/.test(n)) && !/[٤-٦]/.test(n) ? persian(n) : n)) : persian(l.text);
+}
+
+/**
+ * Some fonts draw Arabic letters with the signs of Urdu and Persian ones that look the same, and the PDF then names
+ * those, so that a word is not found by what you type (ھ for ه, ک for ك, ی for ي). They are put right in Arabic, and ھ
+ * in Persian. Urdu, Kurdish and others write these letters themselves: there nothing is changed. A few foreign names in
+ * a book do not count. A last ی is left alone, so that على ("on") does not become علي. One letter stands for one.
+ * Where a book mostly has the Arabic ك or ي its font names them rightly, and a ک or ی is what somebody wrote.
+ */
 export function normalizeArabicLookalikesInPages(pages, language) {
-  if (language && /^(?:fa|ur|ps|sd|ckb|ku)$/i.test(language)) return;
-  let hasArabic = false;
-  let hasArabicMarker = false;
-  let hasLookalike = false;
-  for (const pg of pages) {
-    for (const line of pg.lines) {
-      const t = line.text || '';
-      if (PERSIAN_URDU_ONLY_RE.test(t)) return;
-      if (!hasArabic && /[\u0600-\u06FF]/.test(t)) hasArabic = true;
-      if (!hasArabicMarker && ARABIC_MARKER_RE.test(t)) hasArabicMarker = true;
-      if (!hasLookalike && /[\u06BE\u06CC\u06A9]/.test(t)) hasLookalike = true;
+  const lines = pages.flatMap((p) => p.lines);
+  figuresOfOneScript(lines);
+  if (/^(?:ur|ps|sd|ckb|ku|ug|pa)$/i.test(language || '')) return;
+  const all = lines.map((l) => l.text || '').join('\n');
+  const count = (re) => (all.match(re) || []).length;
+  const letters = count(ARABIC_LETTER_RE);
+  if (!letters || !/[ھیک]/.test(all) || count(OTHER_ARABIC_SCRIPT_RE) > letters * 0.01) return;
+  const arabic = !/^fa$/i.test(language || '') && count(PERSIAN_RE) <= letters * 0.005 && /[ةيكأإ]/.test(all);
+  const inside = '(?=[\\u064B-\\u065F]*[\\u0621-\\u064Aیک])';
+  const yeh = new RegExp('ی' + inside, 'g');
+  const turnYeh = arabic && count(yeh) >= count(new RegExp('ي' + inside, 'g'));
+  const turnKaf = arabic && count(/ک/g) >= count(/ك/g);
+  for (const l of lines) {
+    if (!l.text) continue;
+    l.text = l.text.replace(/ھ/g, 'ه');
+    if (turnYeh) l.text = l.text.replace(yeh, 'ي');
+    if (turnKaf) l.text = l.text.replace(/ک/g, 'ك');
+  }
+}
+
+const RTL_MARKS_RE = /^[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED]+$/;
+/** The order they are written in: what makes the letter (a dot of ש, a dagesh, a shadda, a hamza) before its vowel. */
+const markRank = (c) => (/[\u05C1\u05C2]/.test(c) ? 0 : /[\u05BC\u0651\u0654\u0655]/.test(c) ? 1 : 2);
+
+/**
+ * The signs over and under Arabic and Hebrew letters (vowels, shadda, dagesh, the hamza of ۀ) are drawn by themselves,
+ * without a width, a little higher or lower than the line. Each is written after the letter it is drawn on, and does not
+ * stand among the words as a piece of its own. It begins at the left end of its letter, or a hair before it. One that
+ * lies on no letter is left where it was. blanks: the spaces the page draws, which say where a word ends.
+ */
+export function marksOnLetters(items, blanks = []) {
+  const out = [];
+  const marks = [];
+  const loose = new Set();
+  for (const it of items) {
+    const str = normalizeArabicPresentationForms(it.str).replace(/\s+/g, '');
+    if (RTL_MARKS_RE.test(str) && it.width < it.height * 0.1) marks.push({ it, str, next: out.length });
+    else {
+      // A letter named together with its sign is turned round with it: the sign then stands before the letter.
+      const turned = isRtlItem(it) && (/[\u0591-\u05C7]/.test(it.str) || /^\p{M}/u.test(str));
+      out.push({ ...it, str: turned ? lettersFirst(it.str) : normalizeArabicPresentationForms(it.str).replace(/ (?=[\u064B-\u0652])/g, '') }); // ﻻ is two letters, and either can have a sign
+      // One letter that is drawn after its sign is measured from the sign. A word is not, though a sign may end it.
+      if (isRtlItem(it) && /^\p{M}*\p{L}\p{M}+$/u.test(str)) loose.add(out.at(-1));
     }
   }
-  if (!hasArabic || !hasArabicMarker || !hasLookalike) return;
-  for (const pg of pages) {
-    for (const line of pg.lines) {
-      if (line.text && /[\u06BE\u06CC\u06A9]/.test(line.text)) {
-        line.text = line.text
-          .replace(/\u06BE/g, '\u0647')
-          .replace(/\u06CC(?=[\u0621-\u064A])/g, '\u064A')
-          .replace(/\u06A9/g, '\u0643');
-      }
+  const letters = out.filter((it) => hasLetter(it) && RTL_ITEM_CHAR_RE.test(it.str));
+  const rows = new Map();
+  const put = (it) => {
+    const y = Math.round(it.y);
+    if (!rows.has(y)) rows.set(y, []);
+    rows.get(y).push(it);
+  };
+  letters.forEach(put);
+  const spaces = new Set(blanks.map((it) => ({ ...it })));
+  spaces.forEach(put);
+  const near = (it) => {
+    const found = [];
+    const reach = Math.ceil(it.height * 0.6);
+    for (let y = Math.round(it.y) - reach; y <= Math.round(it.y) + reach; y++) for (const h of rows.get(y) || []) if (h !== it) found.push(h);
+    return found;
+  };
+  // Such a letter lies too far to one side, and too high or too low. Its line is that of what stands beside it. Where a
+  // page draws its spaces, it stands against the letter or the space before it, or against the letter after it.
+  const middle = (o) => (o.x + o.x1) / 2;
+  const beside = (it) => {
+    const all = near(it).filter((o) => Math.abs(middle(o) - middle(it)) < it.height * 0.6 + (o.x1 - o.x + it.x1 - it.x) / 2);
+    const right = all.filter((o) => middle(o) > middle(it)).sort((p, q) => p.x - q.x)[0];
+    const left = all.filter((o) => middle(o) < middle(it)).sort((p, q) => q.x1 - p.x1)[0];
+    return { right, left, over: right ? it.x1 - right.x : -Infinity, room: left ? it.x - left.x1 : Infinity };
+  };
+  const settle = (it, by) => {
+    if (by < it.height * 0.6) Object.assign(it, { x: it.x - by, x1: it.x1 - by });
+    loose.delete(it);
+  };
+  const inTurn = [...loose].sort((p, q) => q.x - p.x);
+  for (const it of inTurn) {
+    const { right, left } = beside(it);
+    const firm = [right, left].find((o) => o && !loose.has(o));
+    if (!firm || firm.y === it.y) continue;
+    const y = Math.round(it.y);
+    rows.set(y, rows.get(y).filter((o) => o !== it));
+    it.y = firm.y;
+    put(it);
+  }
+  for (const it of inTurn) {
+    const { right, over } = beside(it);
+    if (!right || loose.has(right)) continue;
+    if (spaces.size ? Math.abs(over) < it.height * 0.34 : over > -0.3) settle(it, spaces.size || over > 0.5 ? over : 0);
+  }
+  for (const it of inTurn.reverse()) {
+    if (!loose.has(it)) continue;
+    const { left, room } = beside(it);
+    // Where no space is drawn, room may be one between two words.
+    settle(it, spaces.size && left && !spaces.has(left) && !loose.has(left) && Math.abs(room) < it.height * 0.34 ? room : 0);
+  }
+  if (!marks.length) return out;
+  const under = (it, h, hair = it.height * 0.08) => it.x >= h.x - hair && it.x < h.x1 - it.height * 0.08;
+  for (const m of marks) {
+    for (const h of near(m.it)) {
+      if (!spaces.has(h) && under(m.it, h) && (!m.host || Math.abs(h.y - m.it.y) < Math.abs(m.host.y - m.it.y))) m.host = h;
     }
   }
+  // Most pages draw a sign right before its letter. There the order tells more than the place: Tahoma sets the signs of
+  // narrow letters to the left of them.
+  const before = marks.filter((m) => m.host && m.host === out[m.next]).length > marks.filter((m) => m.host && m.host === out[m.next - 1]).length * 2;
+  const on = new Map();
+  for (const { it, str, next, host: at } of marks) {
+    const drawn = before && near(it).includes(out[next]) && under(it, out[next], it.height * 0.25);
+    const host = drawn ? out[next] : at;
+    if (!host) {
+      out.push(it);
+      continue;
+    }
+    const count = host.str.match(/\P{M}\p{M}*/gu).length;
+    const fromLeft = Math.min(count - 1, Math.max(0, Math.floor(((it.x - host.x) / Math.max(0.1, host.x1 - host.x)) * count)));
+    if (!on.has(host)) on.set(host, []);
+    on.get(host).push({ str, n: isRtlItem(host) ? count - 1 - fromLeft : fromLeft });
+  }
+  return out.map((it) => {
+    if (!on.has(it)) return it;
+    const own = it.str.match(/\P{M}\p{M}*/gu);
+    for (const { str, n } of on.get(it)) own[n] += str;
+    return { ...it, str: own.map((l) => l[0] + [...l.slice(1)].sort((a, b) => markRank(a) - markRank(b)).join('')).join('') };
+  });
+}
+
+function lettersFirst(str) {
+  const turn = (_, signs, letter) => letter + [...signs].reverse().join('');
+  if (/^\s*\p{M}/u.test(str)) return str.replace(/(\p{M}+)(\p{L})/gu, turn);
+  // Inside a word only these are sure: the dot of a ש after another letter, and the vowel of וֹ.
+  return str.replace(/(?<!ש\p{M}*)(\p{M}*[\u05C1\u05C2]\p{M}*)(ש)/gu, turn).replace(/(\u05B9)(ו)(?!\p{M})/gu, turn);
 }
 
 function isRtlItem(it) {
@@ -760,51 +891,255 @@ function isRtlItem(it) {
   return RTL_ITEM_CHAR_RE.test(it.str || '');
 }
 
-// Order items on an RTL line right-to-left (descending x), keeping embedded LTR runs left-to-right.
-function orderLineItems(items) {
-  let rtlWeight = 0;
-  let ltrWeight = 0;
+// A page that is read from the right is laid out mirrored (mirrorPage), so that its columns, margins and indents are
+// found as on any other page. Where a thing really stands is kept as at and at1.
+const leftOf = (it) => it.at ?? it.x;
+const rightOf = (it) => it.at1 ?? it.x1;
+
+/** Mirrors the items of a page that has more right-to-left letters than others. */
+export function mirrorPage(items, pageW) {
+  let right = 0;
+  let left = 0;
   for (const it of items) {
-    const len = (it.str || '').replace(/\s+/g, '').length;
-    if (!len) continue;
-    if (it.dir === 'rtl' || RTL_ITEM_CHAR_RE.test(it.str || '')) rtlWeight += len;
-    else if (/[A-Za-z0-9]/.test(it.str || '')) ltrWeight += len;
+    const letters = (it.str.match(/\p{L}/gu) || []).length;
+    if (isRtlItem(it)) right += letters;
+    else left += letters;
   }
+  if (right <= left) return items;
+  return items.map((it) => ({ ...it, at: it.x, at1: it.x1, x: pageW - it.x1, x1: pageW - it.x }));
+}
 
-  const isRtlLine = rtlWeight > 0 && rtlWeight >= ltrWeight;
-  if (!isRtlLine) {
-    return { ordered: items.slice().sort((a, b) => a.x - b.x), isRtlLine: false };
+const hasWord = (it) => /[\p{L}\p{N}]/u.test(it.str || '');
+const hasLetter = (it) => /\p{L}/u.test(it.str || '');
+const NUMBER_SIGN_RE = /^[.,:/%+\-٫٬]+$/;
+const ARABIC_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const NUMBERS_ONLY_RE = /^[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*\p{Nd}[\p{Nd}.,:;!…/%+\-–—٪٫٬،؛؟۔ ]*$/u;
+/** Runs from the right: what is written so, but no number, whose figures stand from the left in every script. */
+const runsRight = (it) => isRtlItem(it) && !NUMBERS_ONLY_RE.test(it.str || '') && !/^[٫٬]$/.test(it.str);
+
+/** Whether two things on a line stand next to each other without a space between them. */
+const touching = (a, b) => leftOf(b) - rightOf(a) < Math.max(1.2, Math.max(a.height, b.height) * 0.15);
+
+/**
+ * Numbers and Latin words on a line that is read from the right, as the page has them from left to right. What ends the
+ * sentence stands before them there, and numbers with a dash or a space between them stand in turn from the right:
+ * ".1918–1914" is "1914–1918." After Arabic letters a hyphen does the same; after Hebrew ones "12-15" stays together.
+ * Arabic figures the PDF's reader has put in order already, but for those with a long dash right between them.
+ */
+function asRead(run, arabic) {
+  const out = run.map((it) => ({ ...it }));
+  const [, ending, rest] = /^\s*([.,:;!?…،؛؟۔]+)(?=[\p{L}\p{N}٪])(.*)$/su.exec(out[0].str) || [];
+  if (ending) out[0].str = rest;
+  for (const it of out) {
+    if (!NUMBERS_ONLY_RE.test(it.str)) continue;
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*\s*)$/su.exec(it.str);
+    const between = isRtlItem(it) ? /(?<=[\p{Nd}%٪])([–—])(?=\p{Nd})/u : arabic ? /( *[–—] *| +[-+] +| +[،؛]| +|(?<=[\p{Nd}%٪])[-+](?=[\p{Nd}٪]))/u : /( *[–—] *| +[-+] +| +)/;
+    const parts = numbers.split(between).map((part, i) => (i % 2 ? [...part].reverse().join('') : part));
+    it.str = parts.reverse().join('') + after;
   }
+  if (ending) out.at(-1).str += ending;
+  return out;
+}
 
-  // Sort visually right-to-left (highest x first)
-  const desc = items.slice().sort((a, b) => b.x - a.x);
-  // Keep contiguous purely-LTR runs (e.g. embedded numbers/Latin) in ascending x order
-  const ordered = [];
-  let i = 0;
-  while (i < desc.length) {
-    if (!isRtlItem(desc[i]) && /[A-Za-z0-9]/.test(desc[i].str || '')) {
-      const ltrRun = [];
-      while (i < desc.length && !isRtlItem(desc[i]) && /[A-Za-z0-9.,:/%-]/.test(desc[i].str || '')) {
-        ltrRun.push(desc[i]);
-        i++;
+/**
+ * A number that comes in pieces, as one. Arial draws Persian figures with the signs of the Arabic ones, but for ۴, ۵ and
+ * ۶, and the PDF then names some of a number's figures Arabic and some Persian: "۵–" stands between "١٣٩" and "١٣٩٠".
+ * Put together as they stand on the page they are read like any other number. One of another size is a note's mark.
+ */
+function oneNumber(run) {
+  if (run.length < 2 || !run.every((it) => !it.isSuper && Math.abs(it.height - run[0].height) < run[0].height * 0.1)) return run;
+  // The PDF's reader has turned what is named Arabic, but for a long dash: here it is as it was drawn.
+  const drawn = (it) => {
+    if (!isRtlItem(it)) return it.str;
+    const [, numbers, after] = /^(.*?)([.,:;!?…،؛؟۔]*)\s*$/su.exec(it.str);
+    return after + numbers.split(/([-+])/).reverse().join('');
+  };
+  const [first, last] = [run[0], run.at(-1)];
+  const whole = { ...first, str: run.map(drawn).join(''), dir: 'ltr', x: Math.min(first.x, last.x), x1: Math.max(first.x1, last.x1) };
+  if (first.at !== undefined) Object.assign(whole, { at: first.at, at1: last.at1 });
+  return [{ ...whole, width: whole.x1 - whole.x }];
+}
+
+/** Joins laid groups in reading order. Each item is told the room before it: { it, gap, right }. */
+function inOrder(groups, right) {
+  const out = [];
+  groups.forEach((g, i) => {
+    const prev = groups[i - 1];
+    const gap = !prev ? 0 : right ? prev.x0 - g.x1 : g.x0 - prev.x1;
+    g.items.forEach((e, k) => out.push(k ? e : { ...e, gap }));
+  });
+  return out;
+}
+const group = (run, items) => ({ x0: Math.min(...run.map(leftOf)), x1: Math.max(...run.map(rightOf)), items });
+const alone = (it, right) => group([it], [{ it, gap: 0, right }]);
+
+/** Whether a bracket of that kind is left without its partner in a run, read as it stands on the page. */
+const lacks = (run, open) => {
+  let n = 0;
+  for (const c of run.map((it) => it.str).join('')) n += c === '(' ? 1 : c === ')' ? -1 : 0;
+  return open ? n > 0 : n < 0;
+};
+
+/** Lays items that are read from the right. Latin words and numbers among them stay as they are. */
+function layRight(asc) {
+  const groups = [];
+  for (let i = asc.length - 1; i >= 0; ) {
+    if (runsRight(asc[i]) || !hasWord(asc[i])) {
+      groups.push(alone(asc[i--], true));
+      continue;
+    }
+    // The words stand together across spaces and signs; numbers alone only across what is written inside a number.
+    let last = i;
+    let letters = hasLetter(asc[i]);
+    const near = asc.slice(i + 1).find(runsRight) || asc.findLast(runsRight);
+    const arabic = ARABIC_RE.test(near?.str || '');
+    for (let k = i - 1; k >= 0 && !runsRight(asc[k]); k--) {
+      if (hasWord(asc[k])) {
+        const signs = asc.slice(k + 1, last);
+        const goesOn = () =>
+          signs.every((it) => NUMBER_SIGN_RE.test(it.str) && !(arabic && /[-+]/.test(it.str))) &&
+          asc.slice(k, last).every((it, n) => touching(it, asc[k + n + 1]));
+        if (letters || hasLetter(asc[k]) || goesOn()) {
+          last = k;
+          letters ||= hasLetter(asc[k]);
+        } else break;
       }
-      ltrRun.sort((a, b) => a.x - b.x);
-      ordered.push(...ltrRun);
-    } else {
-      ordered.push(desc[i]);
-      i++;
+    }
+    const run = letters ? asc.slice(last, i + 1) : oneNumber(asc.slice(last, i + 1));
+    if (lacks(run, true) && asc[i + 1]?.str.trim() === ')') {
+      run.push(asc[i + 1]);
+      groups.pop();
+    }
+    groups.push(group(run, inOrder(asRead(run, arabic).map((it) => alone(it, false)), false)));
+    i = last - 1;
+  }
+  return inOrder(groups, true);
+}
+
+/** Lays items that are read from the left. Arabic or Hebrew words among them run from the right. */
+function layLeft(asc) {
+  const groups = [];
+  for (let i = 0; i < asc.length; ) {
+    if (!isRtlItem(asc[i])) {
+      groups.push(alone(asc[i++], false));
+      continue;
+    }
+    let last = i;
+    for (let k = i + 1; k < asc.length && (isRtlItem(asc[k]) || !hasLetter(asc[k])); k++) if (isRtlItem(asc[k])) last = k;
+    const run = asc.slice(i, last + 1);
+    if (lacks(run, false) && asc[i - 1]?.str.trim() === '(') {
+      run.unshift(asc[i - 1]);
+      groups.pop();
+    }
+    groups.push(group(run, layRight(run)));
+    i = last + 1;
+  }
+  return inOrder(groups, false);
+}
+
+/** Speaks for a line from the right. Persian figures do, though the PDF's reader says that they run from the left. */
+const ofRight = (it) => isRtlItem(it) || (/[۰-۹]/.test(it.str) && !hasLetter(it));
+
+/** How many letters and figures of a line run from the right, how many from the left, and how many of its ends do. */
+function weigh(items) {
+  const words = items.filter(hasWord).sort((p, q) => leftOf(p) - leftOf(q));
+  const w = { right: 0, left: 0, ends: words.length ? [words[0], words.at(-1)].filter(ofRight).length : 0 };
+  for (const it of words) w[ofRight(it) ? 'right' : 'left'] += it.str.replace(/\s+/g, '').length;
+  return w;
+}
+
+/** The side a line is set against in its column: 'right', 'left', or null where it fills it or stands in its middle. */
+function sideOf(items, room) {
+  const atLeft = Math.min(...items.map(leftOf)) - room.x0;
+  const atRight = room.x1 - Math.max(...items.map(rightOf));
+  const height = Math.max(...items.map((it) => it.height || 0), 8);
+  if (Math.abs(atLeft - atRight) > height * 4) return atLeft > atRight ? 'right' : 'left';
+  return null;
+}
+
+/** Which way a line runs where its own words leave no doubt. */
+function surely(items, room) {
+  const w = weigh(items);
+  if (!w.right && !w.left) return null;
+  const side = sideOf(items, room); // a short last line stands where its paragraph begins, whatever its words are
+  if (side) return side;
+  if (!w.right) return 'left';
+  if (w.right >= w.left || w.ends === 2) return 'right';
+  return w.ends ? null : 'left';
+}
+
+const tall = (items) => Math.max(...items.map((it) => it.height || 0), 8);
+/** How far in a line begins, when it runs that way. */
+const inset = (items, way, room) => (way === 'right' ? room.x1 - Math.max(...items.map(rightOf)) : Math.min(...items.map(leftOf)) - room.x0);
+
+/** Whether two lines in turn stand as close as lines of one paragraph do. from is the one that is asked about. */
+function close(rows, from, to) {
+  if (!rows[from]?.length || !rows[to]?.length) return false;
+  const apart = Math.abs(rows[to][0].y - rows[from][0].y);
+  const height = tall(rows[from]);
+  if (apart < height * 1.75) return true;
+  // Double spacing, unless the lines beyond stand closer: then this is the room between two paragraphs.
+  const beyond = rows[to + to - from];
+  return apart < height * 2.4 && !(beyond?.length && Math.abs(beyond[0].y - rows[to][0].y) < apart * 0.9);
+}
+
+/**
+ * Whether a line that is mostly Latin, with one word from the right at one end, belongs to a paragraph that runs from the
+ * right: "The word is שמים", or "הספר Moby Dick"? The side it is set against tells, and so does a full stop at its right
+ * end. Where it fills its column, the lines of its own paragraph do: those after it, until one is set in, or those before
+ * it that fill the column too. A line alone goes by the edge it touches, and then by its many words.
+ */
+function standsRight(asc, room) {
+  if (!room) return !/\p{L}.*[.!?…]\s*$/u.test(asc.at(-1).str);
+  const side = sideOf(asc, room);
+  if (side) return side === 'right';
+  const last = asc.findLast((it) => it.str.trim());
+  if (!runsRight(last) && /[\p{L}\p{M}\p{N}"'”’)\]][.,:;!?…]+["'”’)\]]*\s*$/u.test(asc.map((it) => it.str).join(''))) return false;
+  const { rows, i } = room;
+  const height = tall(asc);
+  for (const step of [1, -1]) {
+    for (let k = i + step; rows && close(rows, k - step, k); k += step) {
+      if (step < 0 && sideOf(rows[k], room)) break;
+      const way = surely(rows[k], room);
+      if (!way) continue;
+      const own = inset(asc, way, room);
+      const its = inset(rows[k], way, room);
+      if (step < 0 ? own > its + height * 0.8 : its > height * 0.8 && Math.abs(its - own) > height * 0.5 && !(close(rows, k, k + 1) && Math.abs(inset(rows[k + 1], way, room) - its) < height * 0.5)) break;
+      return way === 'right';
     }
   }
-  return { ordered, isRtlLine: true };
+  const atLeft = leftOf(asc[0]) - room.x0;
+  const atRight = room.x1 - rightOf(asc.at(-1));
+  if (atLeft < 2 !== atRight < 2) return atRight < 2;
+  return /^\s*[.!?…،؛؟۔](?!\S)/.test(asc[0].str);
+}
+
+/** The room the words of a column take, from its left to its right as it stands on the page, and the lines in it. */
+function roomOf(items, [from, to], rows) {
+  const inside = items.filter((it) => hasWord(it) && it.x >= from - 2 && it.x1 <= to + 2);
+  return { x0: Math.min(...inside.map(leftOf)), x1: Math.max(...inside.map(rightOf)), rows, i: 0 };
+}
+
+function orderLineItems(items, room) {
+  const asc = items.slice().sort((a, b) => leftOf(a) - leftOf(b));
+  const words = asc.filter(hasWord);
+  // Persian figures alone, on a page that is read from the right.
+  if (asc[0]?.at !== undefined && words.length && words.every(ofRight)) return layRight(asc);
+  if (!words.some(isRtlItem)) return layLeft(asc);
+  // A line that begins and ends with such words runs their way, however much Latin stands between.
+  const { right, left, ends } = weigh(asc);
+  const fromRight = right >= left || ends === 2 || (ends === 1 && asc[0].at !== undefined && standsRight(asc, room));
+  return fromRight ? layRight(asc) : layLeft(asc);
 }
 
 // Convert a list of items on one visual line into clean text + inline em/strong spans + superscript markers.
-export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
-  const { ordered: sorted, isRtlLine } = orderLineItems(items);
+export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds, room = null) {
+  const sorted = orderLineItems(items, room);
   let text = '';
   const emRanges = [];
   const strongRanges = [];
   const superMarks = [];
+  const turned = []; // where brackets were turned into their partners
 
   let x0 = Infinity;
   let x1 = -Infinity;
@@ -818,8 +1153,9 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
 
   let prevItem = null;
 
-  for (const it of sorted) {
-    const rawStr = normalizeArabicPresentationForms(stripSoftHyphens(it.str));
+  for (const { it, gap, right } of sorted) {
+    const drawn = normalizeArabicPresentationForms(stripSoftHyphens(it.str));
+    const rawStr = right && (isRtlItem(it) || !hasWord(it)) ? turnBrackets(drawn) : drawn;
     const hadTrailingSoftHyphen = /\u00AD\s*$/.test(it.str);
     if (!rawStr) continue;
 
@@ -841,9 +1177,6 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
 
     // Insert inter-item space when horizontal gap indicates a word boundary.
     if (prevItem && text.length > 0 && !text.endsWith(' ') && !rawStr.startsWith(' ')) {
-      const gap = isRtlLine
-        ? (prevItem.x >= it.x1 ? prevItem.x - it.x1 : it.x - prevItem.x1)
-        : (it.x - prevItem.x1);
       const refH = Math.max(prevItem.height, it.height, 8);
       const avgCharW = prevItem.str.length > 0 && prevItem.width > 0
         ? prevItem.width / prevItem.str.length
@@ -857,6 +1190,7 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
     const start = text.length;
     text += rawStr;
     const end = text.length;
+    if (rawStr !== drawn) turned.push([start, end]);
 
     const nonWs = rawStr.replace(/\s+/g, '').length;
     totalChars += nonWs;
@@ -875,14 +1209,19 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
     prevItem = { ...it, hadTrailingSoftHyphen };
   }
 
+  // A few PDFs name the bracket that was meant: there each had its partner already.
+  if (turned.length) {
+    const asDrawn = turned.reduce((t, [s, e]) => t.slice(0, s) + turnBrackets(t.slice(s, e)) + t.slice(e), text);
+    if (bracketsInPlace(asDrawn) > bracketsInPlace(text)) text = asDrawn;
+  }
+
   // Trim leading/trailing spaces and adjust offsets cleanly.
   let leadTrim = 0;
   while (leadTrim < text.length && text[leadTrim] === ' ') leadTrim++;
   let trailTrim = text.length;
   while (trailTrim > leadTrim && text[trailTrim - 1] === ' ') trailTrim--;
 
-  const rawTrimmed = text.slice(leadTrim, trailTrim);
-  const trimmed = isRtlLine ? mirrorVisualRtlBrackets(rawTrimmed) : rawTrimmed;
+  const trimmed = text.slice(leadTrim, trailTrim);
   const shiftRange = ([s, e]) => [Math.max(0, s - leadTrim), Math.min(trimmed.length, e - leadTrim)];
   const em = normalizeRanges(emRanges.map(shiftRange), trimmed.length);
   const strong = normalizeRanges(strongRanges.map(shiftRange), trimmed.length);
@@ -895,13 +1234,15 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
     }))
     .filter((m) => m.end > m.start);
 
-  const fontSize = heightPairs.length ? weightedMedian(heightPairs) : (mainHeight || sorted[0]?.height || 10);
-  const y = baseYWeight > 0 ? baseY / baseYWeight : (sorted[0]?.y || 0);
-  const endsWithSoftHyphen = Boolean(sorted[sorted.length - 1] && /\u00AD\s*$/.test(sorted[sorted.length - 1].str));
+  const fontSize = heightPairs.length ? weightedMedian(heightPairs) : (mainHeight || sorted[0]?.it.height || 10);
+  const y = baseYWeight > 0 ? baseY / baseYWeight : (sorted[0]?.it.y || 0);
+  const endsWithSoftHyphen = Boolean(sorted.length && /\u00AD\s*$/.test(sorted.at(-1).it.str));
 
+  const start = sorted[0]?.it;
   return {
     page: pageNum,
     col: colIndex,
+    ...(start?.initial && text.startsWith(start.str) ? { initial: start.str.length } : {}),
     colX0: colBounds[0],
     colX1: colBounds[1],
     x0: Number.isFinite(x0) ? x0 : 0,
@@ -917,18 +1258,43 @@ export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBoun
   };
 }
 
+/**
+ * A large first letter that reaches down over two lines or more stands on the foot of the last of them, but belongs before
+ * the first. It is laid there, in that line's size; what stands beside it is told where its lines would begin without it.
+ */
+function initialsInPlace(items) {
+  const size = weightedMedian(items.map((it) => [it.height, it.str.trim().length]));
+  const beside = new Map();
+  const out = items.slice();
+  items.forEach((it, i) => {
+    if (it.height < size * 1.7 || !/^["'“‘«„]?\p{Lu}["'’]?$/u.test(it.str.trim()) || isRtlItem(it)) return;
+    const next = items.filter((o) => o !== it && o.height < it.height * 0.65 && o.x > it.x + 1 && o.x >= it.x1 - size * 0.4 && o.x <= it.x1 + size * 1.3 && o.y > it.y - it.height * 0.75 && o.y < it.y + size * 0.5).sort((a, b) => a.y - b.y);
+    if (next.length < 2 || next.at(-1).y - next[0].y < size * 0.8) return;
+    const first = next[0];
+    out[i] = { ...it, str: it.str.trim(), y: first.y, height: first.height, x1: first.x, initial: true };
+    for (const o of next) beside.set(o, it.x);
+  });
+  return { items: out, beside };
+}
+
 // Segment a page into ordered visual lines respecting full-width top/bottom zones and multi-column reading order.
-function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
+function extractOrderedPageLines(pageItems, fontStyles, pageNum, pageW, pageH) {
+  const { items: rawItems, beside } = initialsInPlace(pageItems);
+  const besideInitial = (line, items) => {
+    for (const it of items) if (beside.has(it)) line.x0 = Math.min(line.x0, beside.get(it));
+    return line;
+  };
   const bands = buildPageSegments(rawItems);
   if (!bands.length) return { lines: [], gutters: [] };
 
   const gutters = detectColumnGutters(bands, pageW, pageH);
+  const whole = roomOf(rawItems, [0, pageW], bands.map((band) => band.segments.flatMap((s) => s.items)));
   if (!gutters.length) {
     const lines = [];
     for (const band of bands) {
-      const allItems = band.segments.flatMap((s) => s.items);
-      const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW]);
-      if (line.text) lines.push(line);
+      const allItems = whole.rows[(whole.i = bands.indexOf(band))];
+      const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW], whole);
+      if (line.text) lines.push(besideInitial(line, allItems));
     }
     return { lines, gutters };
   }
@@ -1082,17 +1448,19 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
   for (const zone of zones) {
     if (zone.kind === 'full') {
       for (const band of zone.bands) {
-        const allItems = band.segments.flatMap((s) => s.items);
-        const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW]);
-        if (line.text) lines.push(line);
+        const allItems = whole.rows[(whole.i = bands.indexOf(band))];
+        const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW], whole);
+        if (line.text) lines.push(besideInitial(line, allItems));
       }
     } else {
       for (let ci = 0; ci < zone.cols.length; ci++) {
         const colBands = zone.cols[ci];
         const bounds = [zone.edges[ci], zone.edges[ci + 1]];
-        for (const cb of colBands) {
-          const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds);
-          if (line.text) lines.push(line);
+        const room = roomOf(rawItems, bounds, colBands.map((cb) => cb.items));
+        for (const [i, cb] of colBands.entries()) {
+          room.i = i;
+          const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds, room);
+          if (line.text) lines.push(besideInitial(line, cb.items));
         }
       }
     }
@@ -1275,6 +1643,10 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
     if (count >= minRepeat) repeatedBot.add(key);
   }
 
+  const edges = [];
+  const steps = new Map(); // how far a page's number is from its place in the file -> on how many pages
+  const counted = (pg, n) => steps.set(pg.page - n, (steps.get(pg.page - n) || 0) + 1);
+
   for (let i = 0; i < pages.length; i++) {
     const pg = pages[i];
     const { topCands, botCands } = pageCands[i];
@@ -1283,6 +1655,7 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         ? pdfPageLabels[i].trim()
         : null;
     let detectedNum = null;
+    const atEdge = [];
     const kept = [];
 
     for (const line of pg.lines) {
@@ -1298,18 +1671,24 @@ function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
         const key = normalizeRunningHeaderKey(line.text);
         const isRepeated = (inTop && repeatedTop.has(key)) || (inBot && repeatedBot.has(key));
         if (isRepeated) {
-          const edgeNum = extractEdgePageNumber(line.text);
-          if (edgeNum && isPlausiblePageNumber(edgeNum, pg.page, pages.length, pdfLabel) && !detectedNum) {
-            detectedNum = edgeNum;
-          }
+          atEdge.push(...edgePageNumbers(line.text).filter((n) => isPlausiblePageNumber(n, pg.page, pages.length, pdfLabel)));
           continue;
         }
       }
       kept.push(line);
     }
 
-    pg.pageLabel = pdfLabel || detectedNum || String(pg.page);
+    pg.pageLabel = pdfLabel || detectedNum || '';
     pg.lines = kept;
+    if (!pg.pageLabel) edges.push({ pg, atEdge });
+    else if (/^\d+$/.test(pg.pageLabel)) counted(pg, pg.pageLabel);
+  }
+
+  // A page's number goes up with the pages. One that stays the same ("Chapter 3", "Draft 2", the 12 of "3 of 12") does not.
+  for (const { pg, atEdge } of edges) for (const n of new Set(atEdge)) counted(pg, n);
+  for (const { pg, atEdge } of edges) {
+    const best = atEdge.sort((a, b) => steps.get(pg.page - b) - steps.get(pg.page - a))[0];
+    pg.pageLabel = best && steps.get(pg.page - best) > 1 ? best : String(pg.page);
   }
 }
 
@@ -1367,9 +1746,19 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     }
   }
 
+  // Nothing in the size of the text comes after it: a list in small print within the page is no note.
+  const smallToTheFoot = (i) => pg.lines.slice(i).every((l) => l.col !== pg.lines[i].col || l.height <= maxSupFnSize);
+  const calledAbove = (mark, line) => pg.lines.some((l) => l !== line && l.height > line.height * 1.08 && (l.supers || []).some((s) => s.mark === mark && !s.atStart));
+
   const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
-    if (line.y < lowerY) return null;
     if (CAPTION_START_RE.test(line.text)) return null;
+
+    // Case 0: a number the text above calls for, right before the words of a smaller line ("1See the first letter"), as
+    // LibreOffice writes them. A long note begins well above the foot of the page.
+    const close = line.height <= maxSupFnSize && line.y > pg.height * 0.3 && /^(\d{1,3})[.)]?\s*(?=["“”‘’«„(\p{L}])/u.exec(line.text);
+    if (close && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) && smallToTheFoot(pg.lines.indexOf(line)) && calledAbove(close[1], line)) return { mark: close[1], bodyStartOffset: close[0].length, hasLeadingSuper: false };
+
+    if (line.y < lowerY) return null;
 
     // Case 1: Leading superscript marker (e.g. LaTeX `†Work performed...` or `1Note text...`)
     if (line.supers.length > 0 && line.supers[0].atStart && line.height <= maxSupFnSize) {
@@ -1459,7 +1848,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
       prevFnUnfinished &&
       !activeFn &&
       !crossPageUsed &&
-      line.y >= lowerY &&
+      (line.y >= lowerY || (line.y > pg.height * 0.3 && smallToTheFoot(i))) &&
       line.height <= maxSupFnSize &&
       (!prevFirstLine || Math.abs(line.height - prevFirstLine.height) <= bodyFontSize * 0.14) &&
       (!prevLastLine || line.x0 <= prevLastLine.x0 + bodyFontSize * 2) &&
@@ -1480,7 +1869,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     if (
       crossPageContActive &&
       line.col === crossPageContCol &&
-      line.y >= lowerY &&
+      line.y >= Math.min(lowerY, crossPageContLines[0].y) &&
       line.height <= Math.min(bodyFontSize * 1.05, Math.max(maxSupFnSize, crossPageContLines[0].height * 1.15)) &&
       !CAPTION_START_RE.test(line.text) &&
       line.y - crossPageContLines[crossPageContLines.length - 1].y <= bodyFontSize * 2.5
@@ -1497,7 +1886,7 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
     if (
       activeFn &&
       line.col === activeCol &&
-      line.y >= lowerY &&
+      line.y >= Math.min(lowerY, activeFn.lines[0].y) &&
       line.height <= maxContHeight &&
       !CAPTION_START_RE.test(line.text) &&
       line.y - activeFn.lines[activeFn.lines.length - 1].y <= bodyFontSize * 2.5
@@ -1539,6 +1928,109 @@ function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords, prevPag
   pg.footnotes = builtFootnotes;
 }
 
+const NOTES_HEADING_RE = /^(?:end ?|foot ?)?notes(?: and references)?\.?$/i;
+
+/**
+ * Notes gathered at the end of a chapter or of the book: a row of lines that begin with 1, 2, 3 and so on, for which the
+ * text before them has the raised numbers. They are taken out of the text and stand at the word that calls for them. A
+ * numbered list has no such numbers, and is neither in small print nor under "Notes": it stays. So does any row of which it
+ * is not sure whose notes it has. Where the numbers begin anew in each chapter, each row goes with its own.
+ */
+function takeEndnotes(pages, bodyFontSize, documentHyphenWords) {
+  const lines = pages.flatMap((pg) => pg.lines.map((line) => ({ line, page: pg })));
+  const calls = [];
+  lines.forEach(({ line, page }, at) => {
+    for (const s of line.supers || []) if (!s.atStart && /^\d+$/.test(s.mark) && !page.footnotes.some((f) => f.mark === s.mark)) calls.push({ n: Number(s.mark), at, page: page.page });
+  });
+  if (calls.length < 2) return [];
+  const chapters = [];
+  for (const c of calls) {
+    const own = chapters.at(-1);
+    if (own && c.n > own.at(-1).n && c.n - own.at(-1).n < 10) own.push(c);
+    else chapters.push([c]);
+  }
+
+  const beginsAs = (line, n) => {
+    const s = line.supers?.[0];
+    if (s?.atStart && s.mark === String(n)) return s.end + /^\s*/.exec(line.text.slice(s.end))[0].length;
+    // Within a row a note may begin with a small letter right after its number; the first may not.
+    const m = (n > 1 ? /^(\d{1,3})[.)]?\s*(?=["“”‘«(\p{L}])/u : /^(\d{1,3})(?:[.)]\s*|\s+|(?=["“‘«(\p{Lu}]))(?=["“”‘«(\p{L}])/u).exec(line.text);
+    return m && Number(m[1]) === n && !/^\d+(?:st|nd|rd|th)\b/.test(line.text) ? m[0].length : 0;
+  };
+  const goesOn = (from, n, same) => {
+    for (let k = from; k < lines.length && same(lines[k].line) && !beginsAs(lines[k].line, 1); k++) if (beginsAs(lines[k].line, n)) return true;
+    return false;
+  };
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (i <= calls[0].at || !beginsAs(lines[i].line, 1)) continue;
+    const size = lines[i].line.height;
+    // "Notes" stands over the first row; the next ones may have a chapter's name between them and the row before.
+    const headed = lines.slice(Math.max(0, i - 3), i).some(({ line }) => NOTES_HEADING_RE.test(line.text)) || (rows.length > 0 && rows.at(-1).headed && i - rows.at(-1).end <= 3);
+    if (size > bodyFontSize * 0.93 && !headed) continue;
+    const small = size < bodyFontSize * 0.96;
+    const same = (l) => Math.abs(l.height - size) <= size * 0.12 && !(small && Math.abs(l.height - bodyFontSize) <= Math.abs(l.height - size));
+    const row = [{ n: 1, from: i, own: [i] }];
+    let k = i + 1;
+    let step = size * 1.3;
+    for (; k < lines.length; k++) {
+      const { line } = lines[k];
+      const last = lines[k - 1].line;
+      if (!same(line)) break;
+      const ended = /[.!?…]["'”’)\]»]*$/.test(last.text);
+      // After a full stop at the foot of a page the text may begin again, unless the next note is still to come.
+      if (line.page !== last.page && ended && !goesOn(k, row.length + 1, same)) break;
+      const close = line.page !== last.page || line.col !== last.col || line.y - last.y < Math.max(step, size * 1.3) * 1.7;
+      if (beginsAs(line, row.length + 1)) row.push({ n: row.length + 1, from: k, own: [k] });
+      else if (close && !beginsAs(line, 1)) row.at(-1).own.push(k);
+      else break;
+      if (line.page === last.page && line.y > last.y) step = Math.min(step, line.y - last.y);
+    }
+    // The name of the next chapter, right over its row, is not the end of the last note.
+    const own = row.at(-1).own;
+    if (k < lines.length && beginsAs(lines[k].line, 1) && own.length > 1 && /[.!?…]["'”’)\]»]*$/.test(lines[own.at(-2)].line.text) && !/[.!?…]["'”’)\]»]*$/.test(lines[own.at(-1)].line.text)) own.pop();
+    if (row.length > 1) {
+      rows.push(Object.assign(row, { headed, end: k }));
+      i = k - 1;
+    }
+  }
+
+  // A row and a chapter belong together when the text calls for nearly all of the row, and it stands before it.
+  const fits = (row, own) => own && own[0].at < row[0].from && row.filter(({ n }) => own.some((c) => c.n === n && c.at < row[0].from)).length >= row.length * 0.8 && own.at(-1).n <= row.length + 1;
+  const inTurn = rows.length === chapters.length;
+  const taken = [];
+  const gone = new Set();
+  const owners = rows.map((row, i) => {
+    // Else a row goes with the one chapter it can belong to, or with the one it stands right after.
+    const could = chapters.filter((c) => fits(row, c));
+    const next = chapters[chapters.indexOf(could.at(-1)) + 1];
+    const alone = could.length === 1 || (next && next[0].at > row[0].from && !rows.some((o) => o !== row && o[0].from > could.at(-1)[0].at && o[0].from < next[0].at));
+    const own = inTurn ? chapters[i] : alone ? could.at(-1) : null;
+    return fits(row, own) ? own : null;
+  });
+  rows.forEach((row, i) => {
+    const own = owners[i];
+    // Of two rows for one chapter the one under "Notes" has them, or else the later.
+    const rivals = rows.filter((_, j) => owners[j] === own);
+    if (!own || row !== (rivals.findLast((o) => o.headed) || rivals.at(-1))) return;
+    for (const { n, from, own: at } of row) {
+      const call = own.find((c) => c.n === n) || own.findLast((c) => c.n < n) || own[0];
+      const { line, page } = lines[from];
+      const cut = beginsAs(line, n);
+      const shift = (ranges, length) => normalizeRanges(ranges.map(([s, e]) => [s - cut, e - cut]), length);
+      const text = line.text.slice(cut);
+      const first = { ...line, text, em: shift(line.em, text.length), strong: shift(line.strong, text.length), supers: [] };
+      const joined = joinLinesIntoParagraph([first, ...at.slice(1).map((k) => lines[k].line)], documentHyphenWords, false);
+      taken.push({ calledOn: call.page, mark: String(n), page: page.page, pageLabel: page.pageLabel, paragraphs: [joined.text], ...(joined.em.length ? { em: joined.em } : {}), ...(joined.strong.length ? { strong: joined.strong } : {}) });
+      for (const k of at) gone.add(lines[k].line);
+    }
+    const head = lines[row[0].from - 1]?.line;
+    if (head && NOTES_HEADING_RE.test(head.text)) gone.add(head);
+  });
+  if (gone.size) for (const pg of pages) pg.lines = pg.lines.filter((l) => !gone.has(l));
+  return taken;
+}
+
 // Collect mid-line hyphenated compounds appearing across the document (e.g. "pre-training", "self-attention")
 // so line-break hyphenation joining preserves genuine compounds automatically.
 function collectDocumentHyphenWords(pages) {
@@ -1552,7 +2044,61 @@ function collectDocumentHyphenWords(pages) {
       }
     }
   }
+  const { words, english } = wordsOf(pages);
+  set.words = english ? words : null;
+  for (const line of pages.flatMap((pg) => pg.lines)) if (line.initial) spaceAfterInitial(line, words);
   return set;
+}
+
+/** "I" and "read" are two words, "T" and "hese" are one: what the rest of the document writes tells. */
+function spaceAfterInitial(line, words) {
+  const at = line.initial;
+  const own = line.text.slice(0, at).toLowerCase().replace(/[^\p{L}]/gu, '');
+  const rest = /^\p{L}+/u.exec(line.text.slice(at))?.[0].toLowerCase();
+  if (!rest || words.has(own + rest) || !words.has(rest) || (words.get(own) || 0) < 2) return;
+  line.text = `${line.text.slice(0, at)} ${line.text.slice(at)}`;
+  const on = (n) => (n > at ? n + 1 : n);
+  for (const kind of ['em', 'strong']) line[kind] = line[kind].map(([s, e]) => [s === at ? s + 1 : on(s), on(e)]);
+  for (const mark of line.supers) Object.assign(mark, { start: on(mark.start), end: on(mark.end) });
+}
+
+/** The words of a document and how often each stands in it, without the halves a line's end has cut, and whether it is English. */
+function wordsOf(pages) {
+  const words = new Map();
+  let all = 0;
+  for (const pg of pages) {
+    let cut = false;
+    for (const { text, initial } of pg.lines) {
+      const own = text.slice(initial || 0).toLowerCase().match(/\p{L}+(?:['’-]\p{L}+)*-?/gu) || [];
+      const cuts = /\p{L}[-\u00AD\u2010\u2011]$/u.test(text);
+      own.forEach((w, i) => {
+        if (((cut || initial) && !i) || (cuts && i === own.length - 1)) return;
+        all++;
+        for (const part of [w, ...(/-/.test(w) ? w.split('-') : [])]) words.set(part, (words.get(part) || 0) + 1);
+      });
+      cut = cuts;
+    }
+  }
+  const small = ['the', 'of', 'and', 'to', 'in'].map((w) => words.get(w) || 0);
+  return { words, english: small.every(Boolean) && small.reduce((a, b) => a + b, 0) > all * 0.08 };
+}
+
+// Beginnings and ends of words written as one, though each half is a word too: "with-out", "some-thing", "friend-ship".
+const WRITTEN_AS_ONE_START = new Set(
+  'a an any as after be back but can car every fore gentle grand hand hood house how in it may mid my never no not off on our out over per some step sun super them there to un under up where what when who whom with your'.split(' ')
+);
+const WRITTEN_AS_ONE_END = new Set(
+  'able ably age al ance ant ate body day days dom ed en ence ent er ers ever ful hood hold in ing ings ion ions ish ism ist less light like ly man men ment ments mother father ness one or ors out room self selves ship ships side sides sion some ted ten ter thing things time times ting tion tions ty ward wards way ways where wife wise work works'.split(' ')
+);
+
+/** Whether an English word that a line's end cut in two has its hyphen of its own: "long-lived", and not "com-pare". */
+function hyphenOfItsOwn(first, second, words) {
+  if (!words || words.has(first + second) || first.length < 2 || second.length < 2) return false;
+  if (words.has(first) && words.has(second) && second.length > 2 && !BOUND_HYPHEN_PREFIXES.has(first) && !WRITTEN_AS_ONE_START.has(first) && !WRITTEN_AS_ONE_END.has(second)) return true;
+  // Nobody cuts a word there: "proo-fsheets" could be cut, "proof-sheets" could not.
+  if (!words.has(first) && !words.has(second)) return false;
+  let at = 0;
+  return !hyphenateSync(first + second).split('\u00AD').some((part) => (at += part.length) === first.length);
 }
 
 const KEEP_HYPHEN_SUFFIXES = new Set([
@@ -1603,10 +2149,16 @@ function shouldDeHyphenate(prevText, nextText, prevEndedSoftHyphen, documentHyph
   if (prefix.length >= 3 && !BOUND_HYPHEN_PREFIXES.has(prefix) && KEEP_HYPHEN_SUFFIXES.has(nextWord)) {
     return { join: true, stripHyphen: false };
   }
+  if (hyphenOfItsOwn(prefix, nextWord, documentHyphenWords?.words)) return { join: true, stripHyphen: false };
   return { join: true, stripHyphen: true };
 }
 
-export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true) {
+/** Whether a dash at a line's end or beginning stands right against the words, as in "them—the": there no space comes in. */
+function dashHolds(before, after) {
+  return /[^\s—―–-](?:[—―–]|--)$/u.test(before) || (/^(?:[—―]|--)[^\s—―-]/u.test(after) && !/[.!?…:]["'”’)\]»]*$/.test(before));
+}
+
+export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true, verse = false) {
   let text = '';
   const em = [];
   const strong = [];
@@ -1627,8 +2179,12 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
       offset = 0;
       text = lineText;
     } else {
-      const hy = shouldDeHyphenate(text, lineText, prevEndedSoftHyphen, documentHyphenWords);
-      if (hy.join) {
+      const hy = verse ? {} : shouldDeHyphenate(text, lineText, prevEndedSoftHyphen, documentHyphenWords);
+      if (verse) {
+        text += '\n';
+        offset = text.length;
+        text += lineText;
+      } else if (hy.join) {
         if (hy.stripHyphen) {
           text = text.slice(0, -1);
           // Clamp any ranges that ended on the stripped hyphen.
@@ -1641,7 +2197,7 @@ export function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBrea
         offset = text.length;
         text += lineText;
       } else {
-        text += ' ';
+        if (!dashHolds(text, lineText)) text += ' ';
         offset = text.length;
         text += lineText;
       }
@@ -1718,7 +2274,22 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
   const EXPLICIT_CHAPTER_HEADING_RE =
     /^(?:(?:chapter|part|book|section|act|scene)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)(?:\s*[:.\-–—]\s*\S.*)?|(?:prologue|epilogue|preface|foreword|afterword|interlude|appendix(?:\s+[a-z0-9]+)?)(?:\s*[:.\-–—]\s*\S.*)?)$/i;
 
+  // Whether a page's last line is where a paragraph stops, so that a heading over the next page is not its sentence going on:
+  // it ends in a stop (a note's number may follow), or it stops well short of the measure, as a signature or a source does.
+  const endsAParagraph = (line) => {
+    const text = line.text;
+    if (/[.!?:]["'”’)\]]*$/.test(text)) return true;
+    if (/(?:(?<!\d)|\b(?:1[4-9]\d\d|20\d\d))[.!?]["'”’)\]]*(?:\d{1,3}| ?\[\d{1,3}(?:[,–-] ?\d{1,3})*\]|[¹²³⁰⁴-⁹*†‡]+)$/.test(text)) return true;
+    if (/(?:(?:\b(?:1[4-9]\d\d|20\d\d)|(?<!\b(?:pp|ch|cf|eq|pt|bk|vs|dr|mr|ms|st|no|ed|id|op|vol|fig|sec|art|par|nos|mrs|eds|ser|rev|num|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|al))\b\p{L}{2,})[.!?]["'”’)\]]*|[!?]["'”’)\]]*) \d{1,3}$/u.test(text)) return true;
+    const margin = colMargins.get(`${line.page}:${line.col}`);
+    if (!margin) return false;
+    const shortFromLeft = line.x1 - margin.left < margin.width * 0.6;
+    const shortShifted = line.x0 - margin.left > margin.width * 0.15 && line.x1 - line.x0 < margin.width * 0.6;
+    return (shortFromLeft || shortShifted) && !/[,;\-—–]$/.test(text) && !/\b(?:a|an|and|as|at|by|for|from|in|of|on|or|see|the|to|with)$/i.test(text);
+  };
+
   const headingLevelForLine = (line, prevLine, nextLine, prevPageLastLine = null) => {
+    if (line.scanLevel !== undefined) return line.scanLevel;   // the sizes of a scan are guesses
     const text = line.text;
     if (!text || text.length > 160) return 0;
     if (CAPTION_START_RE.test(text)) return 0;
@@ -1732,8 +2303,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
     }
 
-    const prevPageEndedClean =
-      !prevPageLastLine || /[.!?:]["'”’)\]]*$/.test(prevPageLastLine.text);
+    const prevPageEndedClean = !prevPageLastLine || endsAParagraph(prevPageLastLine);
     const separatedAbove =
       (!prevLine && prevPageEndedClean) ||
       (prevLine && (prevLine.col !== line.col || line.y - prevLine.y > normalLeading * 1.18));
@@ -1752,11 +2322,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         nextLine.y - line.y <= normalLeading * 1.6 &&
         TOC_DOT_LEADER_RE.test(nextLine.text)
     );
-    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/i.test(text);
+    const endsDanglingWord = /\b(?:and|or|of|for|the|to|in|with)$/.test(text);
     if (
       text.length <= (line.allBold ? 120 : 70) &&
       line.height >= bodyFontSize * 0.95 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       !TOC_DOT_LEADER_RE.test(text) &&
       !nextIsTocDots &&
       !endsDanglingWord &&
@@ -1772,7 +2342,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       line.allBold &&
       text.length <= 100 &&
       line.height >= bodyFontSize * 0.98 &&
-      !/[.!?,;]$/.test(text) &&
+      !/[.!,;]$/.test(text) &&
       (line.height >= bodyFontSize * 1.07 || separatedAbove)
     ) {
       const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
@@ -1803,9 +2373,80 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       data.x1s.sort((a, b) => a - b);
       const left = data.xs[Math.floor(data.xs.length * 0.15)] ?? 0;
       const right = data.x1s[Math.floor(data.x1s.length * 0.85)] ?? pg.width;
-      colMargins.set(`${pg.page}:${col}`, { left, right, width: Math.max(40, right - left) });
+      colMargins.set(`${pg.page}:${col}`, { left, right, width: Math.max(40, right - left), end: data.x1s.at(-1) });
     }
   }
+
+  // Prose goes to a new line only where the next word has no room. A line that ends sooner, and not with its sentence, was
+  // ended by whoever wrote it. The room is that of the lines around it: beside a picture, and in a quotation set in from
+  // both sides, prose has less of it than the page.
+  const roomNeeded = (line, next, spare) => {
+    const letter = (next.x1 - next.x0) / Math.max(1, next.text.length);
+    const word = CJK_NO_SPACE_START_RE.test(next.text) ? 2 : next.text.search(/\s|$/);
+    return line.x1 - line.x0 + (word < 0 ? next.text.length : word + spare) * letter;
+  };
+  const widest = (lines) => Math.max(...lines.map((l) => l.x1 - l.x0));
+  const endedByHand = (lines, i, spare = 1.5) => {
+    const line = lines[i];
+    if (/\p{L}[-\u00AD\u2010\u2011]$/u.test(line.text) || line.endsWithSoftHyphen) return false;
+    const before = lines.slice(Math.max(0, i - 5), i);
+    const after = lines.slice(i + 1, i + 6);
+    const room = before.length > 1 ? Math.min(widest([...before, line]), widest(after)) : widest([...lines.slice(0, i + 1), ...after.slice(0, 3)]);
+    return roomNeeded(line, lines[i + 1], spare) < room;
+  };
+  const headed = (line) => /^["'“‘«(\[]*\p{Lu}/u.test(line.text) && /\p{Ll}/u.test(line.text);
+  const onPages = [];
+  for (const pg of pages) {
+    const groups = [];
+    let last = null;
+    for (const line of pg.lines) {
+      if (Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) { last = null; continue; }
+      if (last && last.col === line.col && line.y > last.y && line.y - last.y <= normalLeading * 1.35) groups.at(-1).push(line);
+      else groups.push([line]);
+      last = line;
+    }
+    const counts = groups.map((lines) => {
+      const asked = lines.slice(1).map((_, i) => i).filter((i) => !/[.!?:…؟۔।。！？：]["'”’)\]»」』）]*$/.test(lines[i].text) && !TOC_DOT_LEADER_RE.test(lines[i].text));
+      return { lines, asked, byHand: asked.filter((i) => endedByHand(lines, i, 4)).length, capitals: asked.filter((i) => headed(lines[i + 1])).length };
+    });
+    // Older verse begins each line with a capital, in the middle of a sentence too. Eight such lines tell; three do where
+    // the page had room for more words on them.
+    const mostly = (list) => sum(list, (c) => c.capitals) >= sum(list, (c) => c.asked.length) * 0.8;
+    const sum = (list, of) => list.reduce((n, c) => n + of(c), 0);
+    const roomLeft = (c) => {
+      const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
+      return margin && c.asked.every((i) => c.lines[i].x0 + roomNeeded(c.lines[i], c.lines[i + 1], 4) < margin.end);
+    };
+    const together = counts.filter((c) => c.asked.length && mostly([c]));
+    const manyCapitals = sum(together, (c) => c.asked.length) >= 8 && mostly(counts);
+    const capital = (c) => (c.asked.length ? mostly([c]) && (c.asked.length >= 8 || manyCapitals || (c.asked.length >= 3 && roomLeft(c))) : manyCapitals && c.lines.length > 1);
+    // Three lines tell little alone. Stanzas do together: most of them have a line that ends well before the longest line of
+    // all, and some one that ends before the longest of its own. Paragraphs, quotations and text beside a picture do not.
+    const small = counts.filter((c) => c.asked.length && c.asked.length < 6);
+    const longest = Math.max(0, ...small.map((c) => widest(c.lines)));
+    for (const c of small) c.free = c.asked.some((i) => roomNeeded(c.lines[i], c.lines[i + 1], 2) < longest);
+    const free = small.filter((c) => c.free);
+    const stanzas = free.length > 1 && free.length >= small.length * 0.6 && sum(free, (c) => c.asked.filter((i) => endedByHand(c.lines, i)).length) >= sum(free, (c) => c.asked.length) * 0.2;
+    for (const c of counts) {
+      const old = capital(c);
+      const verse = old || (c.asked.length >= 6 ? c.byHand >= Math.max(3, c.asked.length * 0.4) : stanzas && (c.free || !c.asked.length));
+      for (const line of c.lines) line.verse = verse && (old ? 'capitals' : c.asked.length >= 6 ? 'long' : 'stanza');
+      const margin = colMargins.get(`${pg.page}:${c.lines[0].col}`);
+      if (margin && verse) margin.verse = true;
+    }
+    if (counts.length) onPages.push(counts);
+  }
+  // A few lines of such a poem at the head or the foot of a page tell too little by themselves: they go with the rest of it.
+  const goesWith = (c, other) => {
+    if (other.lines[0].verse !== 'capitals' || c.lines[0].verse || Math.abs(c.lines[0].height - other.lines[0].height) > 0.6) return;
+    if (c.lines.filter(headed).length >= c.lines.length * 0.8) for (const line of c.lines) line.verse = 'capitals';
+  };
+  for (let i = 1; i < onPages.length; i++) goesWith(onPages[i][0], onPages[i - 1].at(-1));
+  for (let i = onPages.length - 1; i > 0; i--) goesWith(onPages[i - 1].at(-1), onPages[i][0]);
+  const foot = Math.max(0, ...pages.map((pg) => pg.lines.at(-1)?.y || 0));
+
+  const asMargins = [...colMargins.values()];
+  const poems = asMargins.length > 2 && asMargins.filter((m) => m.verse).length > asMargins.length * 0.8; // a book of them
 
   // Build ordered stream of lines with heading levels attached.
   const allLines = [];
@@ -1830,11 +2471,19 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       curBlock = null;
       return;
     }
-    const joined = joinLinesIntoParagraph(curBlock.lines, documentHyphenWords, true);
+    const { lines, kind } = curBlock;
+    const breaks = lines.length - 1;
+    const free = lines.slice(1).filter((_, i) => endedByHand(lines, i, 2)).length;
+    const byHand = kind === 'p' && breaks > 0 && lines[0].scanLevel === undefined && !lines.some((l) => TOC_DOT_LEADER_RE.test(l.text)) && (
+      (lines.every((l) => l.verse || poems) && (poems || lines[0].verse !== 'long' || free >= breaks * 0.25)) || (breaks > 1 && free >= breaks * 0.6 && lines.slice(1).filter((l) => /^\p{Ll}/u.test(l.text)).length < breaks * 0.5));
+    const joined = joinLinesIntoParagraph(lines, documentHyphenWords, true, byHand);
     if (joined.text) {
+      const left = Math.min(...lines.map((l) => l.x0));
       rawBlocks.push({
-        kind: curBlock.kind,
+        kind: byHand ? 'verse' : kind,
+        ...(byHand ? { indents: lines.map((l) => Math.min(6, Math.round((l.x0 - left) / bodyFontSize))) } : {}),
         level: curBlock.level,
+        ...(curBlock.lines[0].opens ? { opens: curBlock.lines[0].opens } : {}),
         ...joined,
       });
     }
@@ -1856,9 +2505,11 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
         curBlock.kind === 'h' &&
         curBlock.level === line.headingLevel &&
         curBlock.lines[curBlock.lines.length - 1].page === line.page &&
-        curBlock.lines[curBlock.lines.length - 1].col === line.col &&
-        Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
-        line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55
+        (line.scanGroup
+          ? curBlock.lines[curBlock.lines.length - 1].scanGroup === line.scanGroup
+          : curBlock.lines[curBlock.lines.length - 1].col === line.col &&
+            Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
+            line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55)
       ) {
         curBlock.lines.push(line);
         continue;
@@ -1878,13 +2529,17 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     const prev = curBlock.lines[curBlock.lines.length - 1];
     const prevMargin = colMargins.get(`${prev.page}:${prev.col}`) || margin;
     const samePageAndCol = line.page === prev.page && line.col === prev.col;
-    const isBullet = BULLET_START_RE.test(line.text);
     const isCaption = CAPTION_START_RE.test(line.text);
     const isIndented = line.x0 - margin.left >= Math.max(8, bodyFontSize * 0.7) &&
       line.x0 - margin.left <= margin.width * 0.35;
     const prevEndedHyphen = prev.endsWithSoftHyphen || (/\p{L}[-\u2010\u2011]$/u.test(prev.text) && !/--$/.test(prev.text));
-    const prevEndedTerminal = /[.!?]["'”’)\]]*$/.test(prev.text);
+    const prevEndedTerminal = (RTL_ITEM_CHAR_RE.test(prev.text) ? /[.!?؟۔]["'”’)\]»]*$/ : /[.!?]["'”’)\]]*$/).test(prev.text);
     const startsLower = /^\p{Ll}/u.test(line.text);
+    const isBullet = BULLET_START_RE.test(line.text) || (LIST_MARK_RE.test(line.text) && (
+      (/[.!?:;؟۔]["'”’)\]»]*$/.test(prev.text) && !/(?:^|[^\p{L}])(?:\p{Lu}|mrs?|ms|dr|st|nos?|vols?|pp?|cf|jr|sr|prof|rev|capt|gen|col)\.$/iu.test(prev.text)) ||
+      prevMargin.right - prev.x1 > prevMargin.width * 0.12 ||
+      (samePageAndCol && (line.x0 < prev.x0 - bodyFontSize * 0.5 || line.x0 > prev.x0 + bodyFontSize * 0.5 || line.y - prev.y > normalLeading * 1.35))
+    ));
 
     let startNewParagraph = false;
 
@@ -1896,11 +2551,15 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
       const prevShort = prevMargin.right - prev.x1 > Math.max(bodyFontSize * 2.5, prevMargin.width * 0.22);
       if (gapBreak) {
         startNewParagraph = true;
+      } else if (line.verse && (line.verse === 'capitals' || endedByHand([prev, line], 0))) {
+        startNewParagraph = false;
       } else if (isIndented && !prevEndedHyphen && (prevEndedTerminal || !startsLower)) {
         startNewParagraph = true;
       } else if (prevShort && prevEndedTerminal && !startsLower) {
         startNewParagraph = true;
       }
+    } else if (line.verse === 'capitals' && prev.verse === 'capitals' && line.page !== prev.page) {
+      startNewParagraph = prev.y < foot - normalLeading * 4; // the page was not full: another poem
     } else {
       // Column break or page break: merge seamlessly when prose flows across the boundary,
       // but never merge into a figure/table/diagram in a different font size or full-width zone.
@@ -2088,7 +2747,7 @@ function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short
         // title/author/affiliation headers never splinter into tiny empty chapters.
         const prevStart = majorIndices.length > 0 ? majorIndices[majorIndices.length - 1] : 0;
         const sliceSoFar = rawBlocks.slice(prevStart, i);
-        const proseCount = sliceSoFar.filter((b) => b.kind === 'p').length;
+        const proseCount = sliceSoFar.filter((b) => b.kind === 'p' || b.kind === 'verse').length;
         const charsSoFar = sliceSoFar.reduce((s, b) => s + b.text.length, 0);
         if (proseCount === 0 && charsSoFar < 200) continue;
         majorIndices.push(i);
@@ -2156,7 +2815,8 @@ function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short
 }
 
 // Attach page footnotes to body blocks inside the chapter that owns that page.
-function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
+// calledLater(page, mark): whether a chapter after this one, which begins on the same page, calls for that note.
+function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage, calledLater) {
   const chapterFootnotes = [];
   const pagesInChapter = new Set();
   for (const b of chapterBlocks) {
@@ -2171,7 +2831,7 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
   for (const pgNum of orderedPages) {
     const fns = footnotesByPage.get(pgNum);
     if (!fns || !fns.length) continue;
-    footnotesByPage.delete(pgNum);
+    const left = [];
 
     // Candidate blocks that contain text from this page (prefer prose blocks).
     const pageBlocks = chapterBlocks.filter(
@@ -2179,7 +2839,7 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         b.page === pgNum ||
         (Array.isArray(b.pages) && b.pages[0] <= pgNum && b.pages[1] >= pgNum)
     );
-    const proseBlocks = pageBlocks.filter((b) => b.kind === 'p');
+    const proseBlocks = pageBlocks.filter((b) => b.kind === 'p' || b.kind === 'verse');
     const fallbackBlock = proseBlocks[proseBlocks.length - 1] || pageBlocks[pageBlocks.length - 1];
     if (!fallbackBlock) continue;
 
@@ -2202,6 +2862,11 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         }
       }
 
+      if (!matchedBlock && calledLater(pgNum, fn.mark)) {
+        left.push(fn);
+        continue;
+      }
+
       const caller = matchedBlock || fallbackBlock;
       if (!caller._pendingRefs) caller._pendingRefs = [];
       caller._pendingRefs.push({
@@ -2221,6 +2886,8 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
         ...(fn.strong ? { strong: fn.strong } : {}),
       });
     }
+    if (left.length) footnotesByPage.set(pgNum, left);
+    else footnotesByPage.delete(pgNum);
   }
 
   // Strip matched superscript markers from block.text and compute exact UTF-16 refs/ranges/pageBreaks.
@@ -2272,6 +2939,9 @@ function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
   return chapterFootnotes;
 }
 
+// The name of a part, not of the document that begins with it.
+const PART_NAME_RE = /^(?:(?:table of )?contents|abstract|summary|foreword|preface|introduction|prologue|(?:chapter|part|section|lecture|unit)\s+(?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b.{0,3}|\d{1,3}(?:\.\d*)*|[ivx]+\.?)$/i;
+
 function inferPageOneTitle(pages, bodyFontSize) {
   if (!pages.length) return '';
   const p1 = pages[0];
@@ -2295,7 +2965,42 @@ function inferPageOneTitle(pages, bodyFontSize) {
       break;
     }
   }
-  return collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
+  const title = collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
+  return PART_NAME_RE.test(title) ? '' : title;
+}
+
+/** Whether a page is a picture: an image, or a drawing of more than a rule or a frame. A page left blank is not. */
+async function isPicture(doc, page) {
+  const pg = await doc.getPage(page.page);
+  const { fnArray, argsArray } = await pg.getOperatorList().catch(() => ({ fnArray: [], argsArray: [] }));
+  const { OPS, Util } = pdfjsLib;
+  const images = new Set([OPS.paintImageXObject, OPS.paintImageMaskXObject, OPS.paintInlineImageXObject]);
+  let m = [1, 0, 0, 1, 0, 0];
+  let covered = 0;
+  let paths = 0;
+  let points = 0;
+  const stack = [];
+  fnArray.forEach((fn, i) => {
+    if (fn === OPS.save) stack.push(m);
+    else if (fn === OPS.restore) m = stack.pop() || m;
+    else if (fn === OPS.transform) m = Util.transform(m, argsArray[i]);
+    else if (fn === OPS.constructPath) {
+      paths++;
+      points += argsArray[i]?.[1]?.[0]?.length || 0;
+    }
+    else if (images.has(fn)) covered += Math.abs(m[0] * m[3] - m[1] * m[2]);
+  });
+  pg.cleanup();
+  return covered >= page.width * page.height * 0.03 || paths >= 5 || points >= 60;
+}
+
+/** Pages with a picture and no words, as a scan among typed pages or a plate, each in its place between the words. */
+async function putPicturePages(rawBlocks, pages, doc) {
+  for (const pg of pages) {
+    if (pg.lines.length || pg.footnotes.length || !(await isPicture(doc, pg))) continue;
+    const next = rawBlocks.findIndex((b) => b.page > pg.page);
+    rawBlocks.splice(next < 0 ? rawBlocks.length : next, 0, { kind: 'pdf-page', page: pg.page, pageLabel: pg.pageLabel, width: pg.width, height: pg.height, text: '' });
+  }
 }
 
 export async function importPdfBuffer(archiveDir, buffer, filename = 'document.pdf', options = {}) {
@@ -2399,10 +3104,11 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       }
 
       const rawItems = [];
+      const blanks = [];
       for (const item of tc.items || []) {
         if (!item || typeof item.str !== 'string') continue;
         const cleanCheck = item.str.replace(/[\s\u00AD]+/g, '');
-        if (!cleanCheck) continue;
+        if (!cleanCheck && !(item.width > 0 && /^\s+$/.test(item.str))) continue;
         totalNonWsChars += cleanCheck.length;
 
         const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
@@ -2413,7 +3119,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const itemH = Math.hypot(tx[2], tx[3]) || item.height || Math.hypot(tx[0], tx[1]) || 10;
         const itemW = typeof item.width === 'number' && item.width >= 0 ? item.width : Math.abs(tx[0]) * item.str.length * 0.5;
 
-        rawItems.push({
+        (cleanCheck ? rawItems : blanks).push({
           str: item.str,
           x,
           x1: x + itemW,
@@ -2425,7 +3131,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         });
       }
 
-      const { lines } = extractOrderedPageLines(rawItems, fontStyles, pageNum, width, height);
+      const { lines } = extractOrderedPageLines(mirrorPage(marksOnLetters(rawItems, blanks), width), fontStyles, pageNum, width, height);
       pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
     }
 
@@ -2433,7 +3139,8 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     normalizeArabicLookalikesInPages(pages, parsedMeta.language);
 
     // Determine running headers/footers and page labels.
-    stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
+    const scanParts = (await isScan(doc, pdfjsLib)) ? readScan(pages, pdfPageLabels) : null;
+    if (!scanParts) stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
 
     const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
     const emptyTextPages = pages.filter(
@@ -2539,13 +3246,20 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           prevPageLastFn = null;
         }
       }
+      for (const { calledOn, ...note } of takeEndnotes(pages, bodyFontSize, documentHyphenWords)) {
+        if (!footnotesByPage.has(calledOn)) footnotesByPage.set(calledOn, []);
+        footnotesByPage.get(calledOn).push(note);
+      }
       for (const fns of footnotesByPage.values()) {
         for (const fn of fns) delete fn._rawLines;
       }
 
       const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
+      if (!scanParts) await putPicturePages(rawBlocks, pages, doc);
       const outlineTree = await resolveOutlineTree(doc, rawOutline);
-      const sections = splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
+      const sections = scanParts && !outlineTree.length
+        ? partsOfScan(rawBlocks, scanParts, pages, short)
+        : splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
 
       // Map outline nodes to their resolved chapter textId.
       const outlineNodeToTextId = new Map();
@@ -2571,24 +3285,33 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
           const blk = {
             id: `${textId}:${n}`,
             n,
-            type: rb.kind === 'h' ? 'heading' : 'para',
+            type: rb.kind === 'h' ? 'heading' : rb.kind === 'verse' ? 'stanza' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
-            ...(bi === 0 && firstRepeatsTitle ? { duplicateTitle: true } : {}),
+            ...(bi === 0 && (firstRepeatsTitle || (sec.opens && rb.opens === sec.opens && rb.kind === 'h')) ? { duplicateTitle: true } : {}),
             page: rb.page,
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
             ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
+            ...(rb.kind === 'pdf-page' ? { type: 'pdf-page', picture: true, width: rb.width, height: rb.height } : {}),
             text: rb.text,
             ...(rb.em && rb.em.length ? { em: rb.em } : {}),
             ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),
             _supers: rb.supers || [],
+            ...(rb.indents ? { _indents: rb.indents } : {}),
           };
           if (!pageToFirstTextId.has(rb.page)) pageToFirstTextId.set(rb.page, textId);
           return blk;
         });
 
-        const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage);
+        const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage, (page, mark) =>
+          sections.slice(si + 1).some((later) => later.blocks.some((b) => (b.supers || []).some((s) => s.page === page && s.mark === mark))));
+
+        for (const blk of chapterBlocks) {
+          if (!blk._indents) continue;
+          blk.lines = blk.text.split('\n').map((text, i) => (blk._indents[i] ? { text, indent: blk._indents[i] } : text));
+          delete blk._indents;
+        }
 
         const chapterWords =
           chapterBlocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +
@@ -2609,11 +3332,12 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
             n: si + 1,
             title: sec.title,
             short: sec.title,
+            ...(sec.label ? { label: sec.label } : {}),
             matter: 'body',
             depth: sec.depth || 0,
             tocPath: sec.tocPath,
             ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
-            form: 'prose',
+            form: chapterBlocks.filter((b) => b.kind === 'verse').length > chapterBlocks.length / 2 ? 'verse' : 'prose',
             words: chapterWords,
             chars: chapterChars,
             blocks: chapterBlocks,
@@ -2751,6 +3475,7 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       onBeforeWrite: options.onBeforeWrite,
       onCommit: options.onCommit,
       signal: options.signal,
+      builtOnly: options.builtOnly,
     });
   } finally {
     if (loadingTask) {

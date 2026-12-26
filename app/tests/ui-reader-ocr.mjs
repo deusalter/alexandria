@@ -9,6 +9,7 @@ import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { notifyArchiveChanged } from '../server/archive.mjs';
 import { startRealServer, launchBrowser, createRunner, authenticateContext, patient } from './ui-harness.mjs';
 import { equal, ok } from './helpers/reader.mjs';
+import { voices } from './helpers/voices.mjs';
 
 function buildScannedImagePdf(pageCount = 4, { title = 'Harbor Ledger Scan', author = 'Clara Vale' } = {}) {
   const objects = [];
@@ -110,7 +111,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await authenticateContext(ctx, srv);
+  await authenticateContext(ctx, srv); await ctx.addInitScript(voices({ pace: 1 }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()); });
@@ -264,6 +265,10 @@ try {
     const colophon = (await page.locator('.book-colophon').textContent()) || '';
     ok(/machine/i.test(colophon) && /English/i.test(colophon), `colophon must name machine and language, got ${JSON.stringify(colophon)}`);
 
+    // What has been read can be read aloud, with no need to open the book again
+    const listen = page.locator('.read-foot button', { hasText: 'Listen' }), said = (words) => page.waitForFunction((w) => window.__said.some((x) => x.text.includes(w)), words, { timeout: patient(8000) });
+    await listen.waitFor({ timeout: patient(5000) }); await page.keyboard.press('l'); await said('low water'); await page.keyboard.press('l'); await listen.waitFor({ timeout: patient(5000) });
+
     // Scroll partway down page 1 and hold a reference to page 1's first block DOM node
     const beforeScroll = await page.evaluate(() => {
       const scroller = document.querySelector('.page-run');
@@ -292,6 +297,8 @@ try {
     // Resume to completion -> OCR foot disappears completely
     await page.locator('.ocr-foot .ocr-start').click();
     await page.waitForSelector('.ocr-foot', { state: 'hidden', timeout: patient(8000) });
+    await page.evaluate(() => { const f = AX.state.page.flow, el = [...document.querySelectorAll('.book .blk')].find((e) => e._text?.includes('for page 4')); f.go(f.active.id, { block: el.dataset.block, at: 0, top: .02 }); getSelection().selectAllChildren(el); });
+    await page.waitForSelector('.selbar:not([hidden])'); await page.keyboard.press('l'); await said('chronicle for page 4'); await page.keyboard.press('l'); await listen.waitFor({ timeout: patient(5000) }); await page.keyboard.press('Escape');
 
     // Uncertain word has faint dotted underline and shows cropped picture of original PDF page on hover & keyboard focus
     const unsure = page.locator('.ocr-unsure').first();
@@ -331,6 +338,26 @@ try {
     await page.waitForSelector('.det-val');
     const detVal = (await page.locator('.det-val').textContent()) || '';
     ok(/machine/i.test(detVal) && /English/i.test(detVal), `Details must name machine and language, got ${JSON.stringify(detVal)}`);
+  });
+
+  await runner.check('A scan whose second page tells that it is in Arabic turns from the right from then on, at the page you are at', async () => {
+    const id = frImp.work.textIds[0], api = `**/api/works/${frWorkId}/ocr`; let done = 0;
+    const words = 'كان فيما مضى من قديم الزمان وسالف العصر والأوان ملك من الملوك صاحب جند وأعوان وخدم وحشم. '.repeat(12).trim();
+    const status = () => ({ workId: frWorkId, scanned: true, machineReading: done > 0, ocr: { status: done === 2 ? 'done' : 'running', done, total: 2, completedPages: [1, 2].slice(0, done) }, active: done < 2 });
+    const para = (page, n, text) => ({ id: `${id}:p${page}-b${n}`, type: 'para', kind: 'p', page, pageLabel: String(page), text, machineReading: true });
+    const picture = (page) => ({ id: `${id}:p${page}`, type: 'pdf-page', kind: 'pdf-page', page, pageLabel: String(page), text: '' });
+    await page.route(api, (r) => r.fulfill({ json: status() }));
+    await page.route(`**/api/texts/${id}`, (r) => r.fulfill({ json: { id, workId: frWorkId, title: 'Cahier de Port', machineReading: done > 0, footnotes: [], blocks: [done > 0 ? para(1, 1, 'ألف ليلة') : picture(1), ...(done > 1 ? Array.from({ length: 9 }, (_, i) => para(2, i + 1, words)) : [picture(2)])] } }));
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&theme=mordant&light=day&nohint#reader/${frWorkId}`, { waitUntil: 'load' });
+    await page.waitForSelector('.reading-host.scan .book'); done = 1;
+    await page.waitForSelector('.reading-host:not(.scan) .blk[data-block$="p1-b1"]', { timeout: patient(8000) });
+    await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned');
+    equal(await page.evaluate(() => AX.state.page.flow.rtl), false, 'a few words tell nothing yet'); done = 2;
+    await page.waitForFunction(() => document.querySelectorAll('.book .blk[data-block*=":p2-b"]').length === 9, null, { timeout: patient(8000) });
+    equal(await page.evaluate(() => { const f = AX.state.page.flow; return [f.rtl, f.place().sheet, f.active.sheets > 1]; }), [true, 1, true], 'from the right, where you were');
+    await page.locator('.page-run').focus().catch(() => {}); await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(() => AX.state.page.flow.place().sheet === 2 && AX.state.page.flow.active.col.scrollLeft < -100, null, { timeout: patient(5000) });
+    await page.unroute(api); await page.unroute(`**/api/texts/${id}`);
   });
 
   await runner.check('No page or console errors', async () => {

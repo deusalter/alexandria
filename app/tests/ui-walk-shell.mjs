@@ -35,8 +35,8 @@ try {
   // drawing the sky holds up the page for longer than the checks after it wait.
   await ctx.route('**/ui/graphs/*/index.html*', r => r.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><title>Graph</title>' }));
 
-  // 1. Keys 1–7 visit all seven places
-  await runner.check('Shell: keys 1-7 navigate to all seven places', async () => {
+  // 1. Keys 1–6 visit all six places
+  await runner.check('Shell: keys 1-6 navigate to all six places', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
@@ -44,9 +44,8 @@ try {
       ['2', '#reader', '.page.reader'],
       ['3', '#studio', '.page.studio, .desk-begin'],
       ['4', '#human-memory', '.page.days'],
-      ['5', '#agent-memory', '.page.minds'],
-      ['6', '#discovery', '.page.finds'],
-      ['7', '#graph', '.page.graph'],
+      ['5', '#discovery', '.page.finds'],
+      ['6', '#graph', '.page.graph'],
       ['1', '#library', '.page.library'],
     ];
     for (const [digit, hashPrefix, pageSel] of expected) {
@@ -140,7 +139,7 @@ try {
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return st.theme === 'tacet' && st['light.tacet'] === chosenLight;
+      return st.theme === 'tacet' && st.light === chosenLight;
     }, 'Server /api/state did not persist theme and light', 8000);
 
     // Navigate to #discovery so lastPlace is #discovery
@@ -153,7 +152,7 @@ try {
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return st.theme === 'tacet' && st['light.tacet'] === chosenLight && st.lastPlace === '#discovery';
+      return st.theme === 'tacet' && st.light === chosenLight && st.lastPlace === '#discovery';
     }, 'Server /api/state did not persist theme, light, and lastPlace', 8000);
 
     // Reload same tab

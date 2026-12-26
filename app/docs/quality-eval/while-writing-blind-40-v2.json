@@ -36,8 +36,8 @@
       "expectedRelation": "agrees",
       "category": "topic-argument",
       "targetWorkId": "w-essays-by-ralph-waldo-emerson",
-      "targetTextId": "t-essays-by-ralph-waldo-emerson-3",
-      "targetBlockId": "t-essays-by-ralph-waldo-emerson-3:19",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:19",
       "paragraph": "I have started closing a book the moment it sets me thinking. Its job is to light something of my own, and if I finish a chapter only able to recite the author's opinions, the book has been using me.",
       "rationale": "The passage says books are for inspiring the active mind and become harmful when the reader is merely pulled into their orbit."
     },
@@ -99,8 +99,8 @@
       "expectedRelation": "contradicts",
       "category": "counter-claim",
       "targetWorkId": "w-leaves-of-grass",
-      "targetTextId": "t-leaves-of-grass-210",
-      "targetBlockId": "t-leaves-of-grass-210:1",
+      "targetTextId": "t-leaves-of-grass-211",
+      "targetBlockId": "t-leaves-of-grass-211:1",
       "paragraph": "Wonder has to be rationed to survive. A commute, a plate of dinner, a stranger across the carriage are only background, and if we called such things marvellous there would be no word left for the rare event that earns it.",
       "rationale": "The passage counts commuting, dinner and strangers among countless everyday miracles."
     },
@@ -219,8 +219,8 @@
       "expectedRelation": "contradicts",
       "category": "counter-claim",
       "targetWorkId": "w-essays-by-ralph-waldo-emerson",
-      "targetTextId": "t-essays-by-ralph-waldo-emerson-5",
-      "targetBlockId": "t-essays-by-ralph-waldo-emerson-5:18",
+      "targetTextId": "t-essays-by-ralph-waldo-emerson-7",
+      "targetBlockId": "t-essays-by-ralph-waldo-emerson-7:18",
       "paragraph": "A thinker worth trusting keeps their positions in order. If what you say this month cannot be squared with what you said last month, you owe an apology or a retraction before anyone should listen to the new version.",
       "rationale": "The passage insists that a great mind should say what it thinks now even if it contradicts yesterday."
     },

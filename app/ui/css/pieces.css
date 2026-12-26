@@ -18,6 +18,8 @@
 .menu-word > button:hover, .menu-word > button[aria-expanded=true] { background: var(--wash-1); border-color: var(--accent); }
 .menu-word svg { width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: var(--s-2); fill: none; stroke: currentColor; stroke-width: 1.1; vertical-align: .08em; }
 /* The menu (js/menu.js): on paper, or on the ground when it stands in for a word there. */
+.arrow { display: inline-block; flex: none; width: calc(5 * var(--u)); height: calc(5 * var(--u)); border: solid currentColor; border-width: 0 calc(1.25 * var(--u)) calc(1.25 * var(--u)) 0; transform: translateY(-25%) rotate(45deg); } .mbt > .arrow { margin-inline-start: calc(7 * var(--u)); } :is(.nc-more, .db-then) > .arrow { margin-inline: calc(3 * var(--u)); }
+.arrow:is(.back, .on) { width: calc(7 * var(--u)); height: calc(7 * var(--u)); margin: 0 calc(2 * var(--u)); transform: rotate(135deg); } .arrow.on { transform: rotate(-45deg); }
 .menu-list { position: fixed; inset: auto; z-index: 60; margin: 0; box-sizing: border-box; width: max-content; min-width: calc(200 * var(--u)); max-width: calc(100vw - 2 * var(--s-1)); overflow: auto; padding: var(--s-1) 0; border: 1px solid var(--ink); background: var(--leaf); color: var(--ink); font: normal 400 var(--t-2)/var(--l-2) var(--f-label); letter-spacing: 0; }
 .menu-list button { display: flex; align-items: center; width: 100%; min-height: var(--control-h); padding: 0 var(--s-4); font: inherit; letter-spacing: inherit; color: inherit; text-align: left; }
 .menu-list button:hover, .menu-list button:focus { background: var(--wash-1); }
@@ -26,3 +28,14 @@
 .menu-list .on:focus-visible { box-shadow: inset calc(5 * var(--u)) 0 0 var(--accent) !important; }
 .menu-list hr { border: 0; border-top: 1px solid var(--rule); margin: var(--s-1) 0; }
 .menu-word .menu-list { background: var(--ground) var(--paper, none); color: var(--ground-ink); border-color: color-mix(in srgb, currentColor 45%, transparent); font-size: var(--t-3); line-height: var(--l-3); }
+
+/* Nothing here yet: its name and the one thing to do, standing in a large drawing of the theme's own (js/nothing.js). --no-x and --no-y: where they stand from the left and from the foot. */
+.nothing { position: absolute; inset: 0; min-height: calc(360 * var(--u)); overflow: hidden; container-type: inline-size; color: var(--ground-ink); font-family: var(--f-label); }
+.no-words { position: absolute; left: var(--no-x, var(--edge)); bottom: var(--no-y, 34%); max-width: calc(100% - var(--no-x, var(--edge)) - var(--edge)); }
+.nothing .no-words > :first-child { margin: 0; padding: 0; max-width: 9.6em; font: var(--title-style, normal) var(--title-weight, 400) clamp(calc(44 * var(--u)), 7.6cqw, calc(84 * var(--u)))/1.02 var(--f-display); color: inherit; letter-spacing: -.012em; text-wrap: balance; }
+.no-ways:empty { display: none; } .no-ways { margin-top: var(--s-5); display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-5); } .nothing .primary { font-size: var(--t-4); text-decoration: none; }
+.no-ways > footer { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); padding: var(--s-3) 0 0; margin-left: calc(-1 * var(--s-3)); } .no-ways > footer :is(a, button, span) { font-size: var(--t-3); } .no-ways > footer > span:empty { display: none; }
+.no-art { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s ease-out; } .no-art.is-drawn { opacity: 1; } .no-art canvas { position: absolute; left: 0; top: 0; }
+.nothing.bare { min-height: 0; pointer-events: none; } .nothing[hidden] { display: none; }
+.nts > .nothing { position: relative; inset: auto; grid-column: 2 / -1; grid-row: 1; margin-right: calc(-1 * var(--edge)); } .nts > .nothing .no-words > :first-child { max-width: 7em; } .nts:has(> .nothing) > :is(.nt-leaf, .nt-side) { display: none; } .sources .pp-list:has(> .nothing) { position: relative; } @media (prefers-reduced-motion: reduce) { .no-art { transition: none; } }
+@media (max-width: 53.6875em) { .choice { flex-wrap: wrap; } } /* what does not fit stands on a second line */

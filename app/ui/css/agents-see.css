@@ -1,40 +1,61 @@
-/* Settings, Agents: what they may read, what was sent, and the command that connects them (js/places/agents-see.js). */
+/* Settings, Agents: what they may read, what was sent (js/places/agents-see.js), and the archive in their own windows (agents-own.js). */
 .set-agents .set-line { align-items: start; }
-.set-agents .set-line > .set-name { line-height: calc(52 * var(--u)); }
-.set-agents .set-agent > .set-name { line-height: calc(60 * var(--u)); }
+.set-agents .set-line > .set-name { padding-block: calc((52 * var(--u) - 1lh) / 2); } /* a name that breaks stays together, and its first line stands beside what you can do */
+.set-agents .set-agent > .set-name { padding-block: calc((60 * var(--u) - 1lh) / 2); }
 .set-agents .set-what { min-height: calc(52 * var(--u)); min-width: 0; }
 .set-agents .set-agent { min-height: 0; } .set-agents .set-agent .set-what { min-height: calc(60 * var(--u)); }
 .set-agents .set-wide .set-what { display: block; padding-bottom: var(--s-4); }
-.set-agents .set-wide:has(.see-entry) > .set-name { line-height: var(--row-h); }
+.set-agents .set-wide:has(.see-entry) > .set-name { padding-block: calc((var(--row-h) - 1lh) / 2); }
 
-.see-connect { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-4); justify-content: flex-end; }
-.see-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-1)/var(--l-1, 1.5) var(--f-mono); color: var(--ground-soft); }
+/* Nothing is asked for an agent that is not here; a yes from before stays, to be taken back. */
+.set-agents [data-here]:not([data-here~=claude]) > .set-asks:has([data-asks=claude]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))),
+.set-agents [data-here]:not([data-here~=codex]) > .set-asks:has([data-asks=codex]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))),
+.set-agents [data-here]:not([data-here~=antigravity]) > .set-asks:has([data-asks=antigravity]):not(:has([aria-checked=true]:not([data-id=no], [data-id=off]))) { display: none; }
+
+.own-reads { margin: 0; max-width: 62ch; box-sizing: border-box; min-height: calc(52 * var(--u)); line-height: calc(24 * var(--u)); padding: calc(14 * var(--u)) 0; }
+.own-reads span { display: block; min-height: calc(24 * var(--u)); color: var(--ground-soft); }
+.set-agents .set-agent .set-what { display: block; } .own-row { display: flex; align-items: center; gap: var(--s-4); box-sizing: border-box; min-height: calc(60 * var(--u)); padding: var(--s-2) 0; } .own-row .set-soft { min-width: 0; overflow-wrap: anywhere; line-height: calc(24 * var(--u)); padding: calc(10 * var(--u)) 0; } .own-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 auto; } .own-said { flex: 1; text-align: right; }
+.own-agent .choice { transition: opacity var(--m-1); } .own-agent .choice.is-busy button { cursor: default; background: none; } .own-agent .choice.is-busy [aria-checked=false] { opacity: .5; }
+.own-under .see-what .see-name { flex-shrink: 0; max-width: 60%; } .own-in { direction: rtl; text-align: left; } /* a long path is cut at its front */ .own-under:not(:empty) { padding-bottom: var(--s-3); } .own-under .see-row + .see-row { border-top: 1px solid var(--rule); }
+.own-command { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font: var(--t-1)/var(--l-1, 1.5) var(--f-mono); color: var(--ground-soft); } .own-hand { padding-bottom: var(--s-3); } .own-hand p { margin: 0; padding-top: var(--s-2); line-height: calc(24 * var(--u)); } .own-hand + .see-row { border-top: 1px solid var(--rule); }
+.own-ask .see-find { flex: 1; width: auto; height: var(--row-h); } .own-why p { margin: 0; padding: var(--s-2) 0; line-height: var(--l-2, 1.4); font-size: var(--t-2); color: var(--ground-soft); overflow-wrap: anywhere; } .own-why p[role=alert] { color: var(--ground-ink); }
 
 .see-find { display: block; width: 100%; height: calc(52 * var(--u)); padding: 0; border: 0; background: none; color: inherit; font: inherit; }
-.set-agents .see-find:focus-visible { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 0 var(--accent) !important; }
+.set-agents .see-find:focus-visible { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 0 var(--focus, var(--accent)) !important; }
 .see-find::placeholder { color: var(--ground-soft); opacity: 1; } .see-find::-webkit-search-cancel-button { display: none; }
-.see-list > * + *, .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
+.see-list > :where(:not(:first-child)), .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
+.see-fills { overflow-anchor: none; } /* agents-see.js holds what you read where it is */
 .see-list > .word { border-top: 0; margin-top: var(--s-2); }
 .see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }
 .see-what { min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); }
-.see-name { font-size: var(--t-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.see-name { font-size: var(--t-3); min-width: 0; overflow-wrap: anywhere; } /* a title is there whole */ .see-open > .see-name { padding: var(--s-1) 0; }
 .see-under { font-size: var(--t-2); color: var(--ground-soft); }
-.see-what { flex: 1; } .see-what .see-name { flex-shrink: 1; } .see-what .see-under { min-width: 0; flex-shrink: 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What it is stands beside its title, or under it when the two do not fit on a line. */
+.see-what { flex: 1; flex-wrap: wrap; column-gap: var(--s-3); row-gap: 0; padding: var(--s-1) 0; } .see-what > * { max-width: 100%; overflow-wrap: anywhere; }
 .see-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 0; }
-.see-writing { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); } .see-writing p { margin: 0; padding: calc(14 * var(--u)) 0; max-width: 62ch; line-height: calc(24 * var(--u)); } .see-writing .choice { flex-shrink: 0; margin-right: calc(var(--s-3) * -1); margin-top: calc((52 * var(--u) - var(--control-h)) / 2); }
-.see-writing .choice.open button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); } .see-writing .choice.open button:hover { text-decoration-color: currentColor; }
+:is(.see-writing, .see-finding) { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-4); } :is(.see-writing, .see-finding) p { margin: 0; padding: calc(14 * var(--u)) 0; max-width: 62ch; line-height: calc(24 * var(--u)); text-wrap: pretty; } :is(.see-writing, .see-finding) .choice { flex-shrink: 0; margin-right: calc(var(--s-3) * -1); margin-top: calc((52 * var(--u) - var(--control-h)) / 2); }
+:is(.see-writing, .see-finding) .choice.open button { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .28em; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); } :is(.see-writing, .see-finding) .choice.open button:hover { text-decoration-color: currentColor; }
+.see-finding { flex-wrap: wrap; row-gap: 0; } .see-finding p { flex: 1 1 36ch; } /* in a narrow window the three words go below the sentence */
 .see-day { display: flex; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
 .see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
 
-.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+/* The tint of an open row reaches past the words on either side; the words stay in line with the others. */
+.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0 var(--s-3); margin: 0 calc(var(--s-3) * -1); width: calc(100% + 2 * var(--s-3)); }
 .see-open:hover { background: var(--wash-1); } .see-open[aria-expanded=true] { background: var(--wash-1); }
 .see-open .see-agent { width: calc(132 * var(--u)); flex-shrink: 0; font-size: var(--t-3); }
 .see-open .see-name { flex: 1; } .see-when { flex-shrink: 0; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; white-space: pre; }
 .see-sent { padding: var(--s-3) 0 var(--s-5) calc(152 * var(--u)); }
 .see-sent[hidden] { display: none; }
-.see-passage + .see-passage, .see-passage + .see-under { margin-top: var(--s-4); }
+.see-passage + .see-passage, .see-passage + .see-under, .see-under + .see-passage { margin-top: var(--s-4); }
 .see-sent > .see-under { margin-bottom: 0; }
+.see-did { margin: 0 0 var(--s-2); color: var(--ground-ink); font-size: var(--t-3); overflow-wrap: anywhere; } .see-sent > * + .see-did { margin-top: var(--s-5); padding-top: var(--s-4); border-top: 1px solid var(--rule); } .see-did + .see-under { margin-top: 0; }
+.see-place { flex-shrink: 0; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .see-open[aria-expanded=true] .see-place { white-space: normal; overflow-wrap: anywhere; text-align: right; } /* opened, a long folder is there whole */
 .see-of { font-size: var(--t-2); color: var(--ground-soft); } a.see-of { text-underline-offset: 3px; }
 .see-passage p { margin: var(--s-1) 0 0; max-width: 68ch; font: 400 var(--t-3)/var(--l-prose) var(--f-text); white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 1099px) { .see-what { flex-direction: column; gap: 0; } .see-sent { padding-left: 0; } }
-@media (max-width: 1099px) { .set-agents .set-line { grid-template-columns: calc(144 * var(--u)) minmax(0, 1fr); } }
+@media (max-width: 68.6875em) { .see-what { flex-direction: column; align-items: flex-start; gap: 0; } .see-sent { padding-left: 0; } }
+/* In a narrow window the folder goes below what was asked for, and in a very narrow one each has a line of its own. */
+@media (max-width: 68.6875em) { .see-open .see-agent { width: calc(116 * var(--u)); } .see-open { flex-wrap: wrap; row-gap: 0; } .see-open > .see-name { flex: 1 1 0; } .see-open > .see-place, .see-open[aria-expanded=true] > .see-place { order: 2; flex: 0 0 100%; max-width: none; box-sizing: border-box; padding: 0 0 var(--s-2) calc(136 * var(--u)); white-space: normal; overflow-wrap: anywhere; text-align: left; } }
+@media (max-width: 56.1875em) { .see-open { align-content: center; padding-block: var(--s-2); } .see-open > .see-name { order: 1; flex: 0 0 100%; } .see-open > .see-place, .see-open[aria-expanded=true] > .see-place { padding: 0; } }
+@media (max-width: 43.6875em) { .see-row:has(> .see-what + .choice) { flex-wrap: wrap; row-gap: 0; } .see-what:has(+ .choice) { flex-basis: 100%; } }
+@media (max-width: 68.6875em) { .own-under .see-row { padding: var(--s-2) 0; } .own-under .see-what > * { max-width: 100%; } .own-row { flex-wrap: wrap; row-gap: 0; } .own-row .choice { margin-block: calc((44 * var(--u) - var(--control-h)) / 2); } }
+@media (max-width: 34.9375em) { :is(.see-writing, .see-finding, .see-row) .choice { flex-shrink: 1; } .see-writing { flex-wrap: wrap; row-gap: 0; } }

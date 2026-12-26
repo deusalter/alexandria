@@ -242,6 +242,22 @@ async function run() {
       }
     });
 
+    await check('npm start begins without a warning of Node about its own parts', async () => {
+      const [, ...args] = JSON.parse(await fs.readFile(path.join(APP_DIR, 'package.json'), 'utf8')).scripts.start.split(' ');
+      const { stderr } = await promisify(execFile)(process.execPath, [...args, '--help'], { cwd: APP_DIR, timeout: 20000 });
+      assert.equal(stderr, '');
+    });
+
+    await check('an option that does not exist is named, and nothing starts', async () => {
+      for (const given of [['--halp'], ['--help=1'], ['--prot', '0'], ['4181']]) {
+        const run = promisify(execFile)(process.execPath, [path.join(APP_DIR, 'server', 'index.mjs'), '--port', '0', ...given], { timeout: 20000 });
+        const err = await run.then(() => assert.fail(`${given[0]} was taken`), (e) => e);
+        assert.equal(err.code, 1, given[0]);
+        assert.ok(err.stderr.includes(`There is no option ${given[0]}.`), err.stderr);
+        assert.doesNotMatch(err.stdout, /listening/);
+      }
+    });
+
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
       const { status, json } = await apiJson(srv, 'GET', '/api/health');
@@ -378,6 +394,22 @@ async function run() {
       await apiJson(srv, 'DELETE', `/api/annotations/${next.id}`);
     });
 
+    // A window sends a new note and is gone before the answer comes, and another window rewrites the note. What the first one
+    // left is sent again when a book is opened next.
+    await check('a note rewritten since its first save keeps its words when that save is sent again', async () => {
+      const body = { textId: annotation1.textId, block: annotation1.target, start: 0, end: 4, quote: 'Once', kind: 'note', key: 'w1 left behind' };
+      const post = async (note) => (await apiJson(srv, 'POST', '/api/annotations', { ...body, note })).json.annotation;
+      const first = await post('I think');
+      const { json } = await apiJson(srv, 'PATCH', `/api/annotations/${first.id}`, { note: 'Rewritten in the second window', rev: first.rev });
+      const mine = 'I think the tide had turned', again = await post(mine);
+      const notes = (await apiJson(srv, 'GET', '/api/corpus.json')).json.annotations;
+      assert.equal(notes.find((x) => x.id === first.id).note, 'Rewritten in the second window');
+      assert.notEqual(again.id, json.annotation.id, 'what was left behind is a note of its own');
+      assert.equal(notes.find((x) => x.id === again.id).note, mine);
+      assert.equal((await post(mine)).id, again.id, 'and that one is not made twice');
+      for (const x of [first, again]) await apiJson(srv, 'DELETE', `/api/annotations/${x.id}`);
+    });
+
     // 7. PATCH /api/annotations/:id
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');
@@ -434,7 +466,7 @@ async function run() {
       const torn = '{"id":"a-941","note":"half of a ';
       await fs.writeFile(jsonlPath, `${before.trimEnd()}\n${torn}\n`);
       const made = await apiJson(srv, 'POST', '/api/annotations', { textId: importedTextId, block: 1, start: 0, end: blockQuote.length, quote: blockQuote, kind: 'mark', note: 'After the torn line.' });
-      assert.equal(made.json?.annotation?.id, 'a-942');
+      assert.match(made.json?.annotation?.id, /^a-942-[0-9a-f]{8}$/);
       assert.ok((await fs.readFile(jsonlPath, 'utf8')).includes(torn), 'the torn line is still there');
       await fs.writeFile(jsonlPath, before);
     });
@@ -542,6 +574,19 @@ async function run() {
       assert.equal(typeof rawState._rev?.theme?.at, 'number');
       assert.equal(rawState._rev?.tempFlag?.seq, baseSeq + 12);
       assert.equal(rawState._rev?.tempFlag?.deleted, true);
+
+      // A list several windows change: what was put in and taken out counts by its time, however late or often it comes.
+      const did = async (...d) => { const r = await apiJson(srv, 'PUT', '/api/state', { key: 'bookmarks.w-x', did: d }); return r.status === 200 ? r.json.state['bookmarks.w-x'].map((x) => x.at).join('') : r.status; };
+      const s = baseSeq + 20, [a, b, c] = ['a', 'b', 'c'].map((at) => ({ at }));
+      assert.equal(await did({ s, put: a }, { s: s + 1, put: b }), 'ab');
+      assert.equal(await did({ s: s + 3, out: a }), 'b');
+      assert.equal(await did({ s: s + 2, put: a }, { s: s + 4, put: c }), 'bc', 'A late one must not bring back what was taken out after it');
+      assert.equal(await did({ s: s + 3, out: a }, { s: s + 1, put: b }), 'bc', 'The same once more changes nothing');
+      assert.equal(await did({ s: s + 5, put: a }), 'bca', 'Put in again later');
+      assert.equal(await did({ s: 5, put: { at: 'd' } }), 'bcad', 'One that waited for months is not lost');
+      for (const wrong of [[], [{ s, put: a, out: a }], [{ put: a }], [{ s: 0, put: a }], [null]]) assert.equal(await did(...wrong), 400, JSON.stringify(wrong));
+      assert.equal((await apiJson(srv, 'PUT', '/api/state', { key: 'theme', did: [{ s: s + 6, put: a }] })).status, 400, 'The theme is no list');
+      assert.equal((await apiJson(srv, 'GET', '/api/state')).json.state.theme, 'tacet');
 
       // Unreadable state.json stays untouched on GET, and is copied verbatim into .trash/ before PUT replaces it.
       const statePath = path.join(tmpArchive, 'state.json');

@@ -3,30 +3,20 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { inspectAndSanitizeImage, extractDominantSpineColor } from './common.mjs';
+import { wrote } from '../writers.mjs';
+import { placeMarksIn } from './place-marks.mjs';
+import {
+  inspectAndSanitizeImage,
+  extractDominantSpineColor,
+  withWorkLock,
+  mergePreservedUserMeta,
+} from './common.mjs';
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const UNKNOWN_TITLES = new Set(['', 'untitled', 'unknown']);
 const UNKNOWN_AUTHORS = new Set(['', 'unknown', 'anonymous', 'anon']);
-
-const workLocks = new Map();
-
-function withWorkLock(lockKey, fn) {
-  const prev = workLocks.get(lockKey) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  const tail = next.then(
-    () => {
-      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
-    },
-    () => {
-      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
-    }
-  );
-  workLocks.set(lockKey, tail);
-  return next;
-}
 
 function assertSafeSegment(value, label) {
   if (
@@ -63,6 +53,7 @@ async function renameWithRetry(srcPath, destPath) {
   let lastErr = null;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
+      wrote(srcPath, destPath);
       await fs.rename(srcPath, destPath);
       return;
     } catch (err) {
@@ -605,8 +596,6 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    await renameWithRetry(bookDir, trashDir);
-
     const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
     const trashMeta = {
@@ -618,7 +607,20 @@ export async function trashWork(archiveDir, workId) {
       trashedAt: new Date().toISOString(),
       notesPreserved: true,
     };
-    await atomicWriteJson(safeResolve(trashDir, 'trash-meta.json'), trashMeta);
+    // Said in its folder before that goes: were the app to stop in between, the trash would not know of the book.
+    const saidIn = safeResolve(bookDir, 'trash-meta.json');
+    await atomicWriteJson(saidIn, trashMeta);
+
+    const { closeWorkSourceStreams } = await import('../routes/pdf-source.mjs');
+    const releaseSourceGuard = await closeWorkSourceStreams(archiveDir, safeId);
+    try {
+      await renameWithRetry(bookDir, trashDir);
+    } catch (err) {
+      await fs.unlink(saidIn).catch(() => {});
+      throw err;
+    } finally {
+      releaseSourceGuard();
+    }
     return { ok: true, id: trashId, workId: safeId, title, notesPreserved: true };
   });
 }
@@ -642,6 +644,13 @@ export async function listTrash(archiveDir) {
     }
     if (trashMeta && typeof trashMeta === 'object') {
       items.push({ ...trashMeta, id: trashMeta.id || entry.name });
+      continue;
+    }
+    // An older version of the app could stop before it had written this down.
+    const meta = await readJsonIfExists(safeResolve(trashBooksDir, entry.name, 'meta.json'), null).catch(() => null);
+    const when = Number(/-(\d{13})-[0-9a-f]{4}$/.exec(entry.name)?.[1]);
+    if (typeof meta?.id === 'string' && when) {
+      items.push({ id: entry.name, originalId: meta.id, title: meta.title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
     }
   }
 
@@ -703,6 +712,225 @@ function rewriteTocTree(nodes, textIdMap) {
   });
 }
 
+function mergeUniqueStringLists(primary, secondary) {
+  const seen = new Set();
+  const out = [];
+  for (const list of [primary, secondary]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function ocrDonePages(meta) {
+  const ocr = meta?.ocr || meta?.ocrProgress || null;
+  if (!ocr || typeof ocr !== 'object') return 0;
+  const raw = ocr.done ?? ocr.pagesDone ?? (Array.isArray(ocr.completedPages) ? ocr.completedPages.length : 0);
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+const READING_STATUS_RANK = { unread: 0, reading: 1, finished: 2 };
+
+async function copyCustomCoverFromDir(archiveDir, srcDir, srcMeta, destDir, destWorkId, destExistingCover) {
+  const coverFile =
+    typeof srcMeta?.cover === 'string'
+      ? srcMeta.cover
+      : srcMeta?.cover && typeof srcMeta.cover.file === 'string'
+        ? srcMeta.cover.file
+        : null;
+  if (!coverFile || coverFile.includes('/') || coverFile.includes('\\')) return null;
+  const srcCoverPath = safeResolve(srcDir, coverFile);
+  if (!(await pathExists(srcCoverPath))) return null;
+  const buf = await fs.readFile(srcCoverPath);
+  const checked = inspectAndSanitizeImage(buf);
+  if (!checked || !ALLOWED_COVER_EXTS.has(checked.ext)) return null;
+  await moveExistingCoverToTrash(archiveDir, destDir, destWorkId, destExistingCover);
+  const nextCoverFile = `cover${checked.ext}`;
+  await atomicWriteFile(safeResolve(destDir, nextCoverFile), checked.buffer);
+  return {
+    file: nextCoverFile,
+    width: checked.width ?? null,
+    height: checked.height ?? null,
+  };
+}
+
+async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashedMeta, destDir, originalId) {
+  const destMetaPath = safeResolve(destDir, 'meta.json');
+  let activeMeta = null;
+  try {
+    activeMeta = await readJsonIfExists(destMetaPath, null);
+  } catch {
+    return null;
+  }
+  if (!activeMeta || typeof activeMeta !== 'object' || Array.isArray(activeMeta)) return null;
+  if (!trashedMeta || typeof trashedMeta !== 'object' || Array.isArray(trashedMeta)) return null;
+
+  const trashHash =
+    (typeof trashedMeta.sourceHash === 'string' && trashedMeta.sourceHash.trim().toLowerCase()) ||
+    (await computeSourceFileSha256(trashDir)) ||
+    '';
+  const activeHash =
+    (typeof activeMeta.sourceHash === 'string' && activeMeta.sourceHash.trim().toLowerCase()) ||
+    (await computeSourceFileSha256(destDir)) ||
+    '';
+  if (!trashHash || !activeHash || trashHash !== activeHash) return null;
+
+  // Keep the trashed folder (its chapter text, OCR pages, details, and reading state match the person's
+  // existing marks), unless the re-imported active copy has strictly more recognised OCR pages.
+  const activeOcrPages = ocrDonePages(activeMeta);
+  const trashedOcrPages = ocrDonePages(trashedMeta);
+  const keepActiveFiles = activeOcrPages > trashedOcrPages;
+
+  // Prepare the merged metadata in memory first so no file is modified before trash/replaced/ is ready.
+  const merged = keepActiveFiles
+    ? mergePreservedUserMeta(trashedMeta, activeMeta)
+    : { ...trashedMeta };
+  merged.id = originalId;
+
+  merged.tags = mergeUniqueStringLists(trashedMeta.tags, activeMeta.tags);
+  merged.collections = mergeUniqueStringLists(trashedMeta.collections, activeMeta.collections);
+  merged.subjects = mergeUniqueStringLists(trashedMeta.subjects, activeMeta.subjects);
+  merged.motifs = mergeUniqueStringLists(trashedMeta.motifs, activeMeta.motifs);
+
+  const tNote = typeof trashedMeta.note === 'string' ? trashedMeta.note : '';
+  const aNote = typeof activeMeta.note === 'string' ? activeMeta.note : '';
+  // One that has the other in it already was made here, before the app stopped.
+  const has = (one, other) => `\n\n${one.trim()}\n\n`.includes(`\n\n${other.trim()}\n\n`);
+  if (aNote.trim() && has(tNote, aNote)) {
+    merged.note = tNote;
+  } else if (tNote.trim() && has(aNote, tNote)) {
+    merged.note = aNote;
+  } else if (tNote.trim() && aNote.trim()) {
+    merged.note = `${tNote.trimEnd()}\n\n${aNote.trimStart()}`;
+  } else if (!tNote.trim() && aNote.trim()) {
+    merged.note = aNote;
+  } else if (tNote.trim()) {
+    merged.note = tNote;
+  }
+
+  const optionalScalars = [
+    'subtitle',
+    'translator',
+    'translationYear',
+    'originalLanguage',
+    'edition',
+    'rights',
+    'series',
+    'seriesIndex',
+    'publisher',
+    'isbn',
+    'binding',
+    'year',
+    'yearLabel',
+  ];
+  for (const key of optionalScalars) {
+    const curVal = merged[key];
+    const activeVal = activeMeta[key];
+    const curEmpty = curVal === undefined || curVal === null || curVal === '';
+    const activePresent = activeVal !== undefined && activeVal !== null && activeVal !== '';
+    if (curEmpty && activePresent) merged[key] = activeVal;
+  }
+
+  if (activeMeta.quotable === false || trashedMeta.quotable === false) {
+    merged.quotable = false;
+  }
+
+  // Carry forward higher reading progress if the person also read on the re-imported copy.
+  if (typeof trashedMeta.timesRead === 'number' || typeof activeMeta.timesRead === 'number') {
+    merged.timesRead = Math.max(Number(trashedMeta.timesRead) || 0, Number(activeMeta.timesRead) || 0);
+  }
+  if (typeof trashedMeta.progress === 'number' || typeof activeMeta.progress === 'number') {
+    merged.progress = Math.max(Number(trashedMeta.progress) || 0, Number(activeMeta.progress) || 0);
+  }
+  const tRank = READING_STATUS_RANK[trashedMeta.status];
+  const aRank = READING_STATUS_RANK[activeMeta.status];
+  if (tRank !== undefined && aRank !== undefined && aRank > tRank) {
+    merged.status = activeMeta.status;
+  }
+  if (typeof activeMeta.lastOpened === 'string' && activeMeta.lastOpened) {
+    if (!merged.lastOpened || activeMeta.lastOpened > String(merged.lastOpened)) {
+      merged.lastOpened = activeMeta.lastOpened;
+    }
+  }
+
+  // Preserve the archive's `trash/replaced/` folder (included in backups, hidden from GET /api/trash).
+  // Validate/create this folder BEFORE moving or writing anything so a failure leaves disk untouched.
+  const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
+  await ensureDir(trashReplacedDir);
+  const replacedStamp = `${originalId.slice(0, 120)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+  const replacedDir = safeResolve(trashReplacedDir, `restore-${replacedStamp}`);
+  merged.fingerprint = computeWorkFingerprint(merged.title, merged.author);
+
+  if (keepActiveFiles) {
+    // Active folder stays at books/<originalId>, and has what you said of both before the other is put away.
+    if (trashedMeta.coverCustom === true && !activeMeta.coverCustom) {
+      const copied = await copyCustomCoverFromDir(
+        archiveDir,
+        trashDir,
+        trashedMeta,
+        destDir,
+        originalId,
+        activeMeta.cover
+      );
+      if (copied) {
+        merged.cover = copied;
+        merged.coverCustom = true;
+      }
+    } else if (activeMeta.coverCustom === true) {
+      merged.cover = activeMeta.cover;
+      merged.coverCustom = true;
+      if (typeof activeMeta.spineColor === 'string' && HEX_COLOR_RE.test(activeMeta.spineColor.trim())) {
+        merged.spineColor = activeMeta.spineColor.trim().toLowerCase();
+      }
+    } else {
+      merged.cover = activeMeta.cover;
+      delete merged.coverCustom;
+    }
+    await atomicWriteJson(destMetaPath, merged);
+    await renameWithRetry(trashDir, replacedDir);
+  } else {
+    // Make the trashed folder the active book again, setting the fresh re-import aside in trash/replaced/.
+    // What you said of that one is in it before: the app may stop at any moment.
+    await atomicWriteJson(safeResolve(trashDir, 'meta.json'), merged);
+    await renameWithRetry(destDir, replacedDir);
+    try {
+      await renameWithRetry(trashDir, destDir);
+    } catch (err) {
+      await renameWithRetry(replacedDir, destDir).catch(() => {});
+      throw err;
+    }
+    await fs.unlink(safeResolve(destDir, 'trash-meta.json')).catch((e) => {
+      if (!e || e.code !== 'ENOENT') throw e;
+    });
+    if (!trashedMeta.coverCustom && activeMeta.coverCustom === true) {
+      const copied = await copyCustomCoverFromDir(
+        archiveDir,
+        replacedDir,
+        activeMeta,
+        destDir,
+        originalId,
+        trashedMeta.cover
+      );
+      if (copied) {
+        merged.cover = copied;
+        merged.coverCustom = true;
+        if (typeof activeMeta.spineColor === 'string' && HEX_COLOR_RE.test(activeMeta.spineColor.trim())) {
+          merged.spineColor = activeMeta.spineColor.trim().toLowerCase();
+        }
+        await atomicWriteJson(destMetaPath, merged);
+      }
+    }
+  }
+  return { ok: true, work: merged, merged: true };
+}
+
 /**
  * Restore a trashed work back into `<archive>/books/`.
  */
@@ -739,11 +967,31 @@ export async function restoreWork(archiveDir, trashId) {
   let destDir = safeResolve(booksDir, targetWorkId);
   let renamed = false;
   if (await pathExists(destDir)) {
-    renamed = true;
-    let n = 1;
-    while (await pathExists(safeResolve(booksDir, `${originalId}-restored-${n}`))) n += 1;
-    targetWorkId = `${originalId}-restored-${n}`;
-    destDir = safeResolve(booksDir, targetWorkId);
+    const { stopWorkOcr } = await import('./ocr.mjs');
+    await stopWorkOcr(archiveDir, originalId).catch(() => {});
+
+    const mergedResult = await withWorkLock(path.resolve(destDir), async () => {
+      if (!(await pathExists(trashDir))) throw httpError(404, 'Trashed work not found.');
+      if (!(await pathExists(destDir))) return null;
+      const trashMetaForMerge = existingMeta && typeof existingMeta === 'object'
+        ? {
+            ...existingMeta,
+            ...(typeof trashMeta?.sourceHash === 'string' && !existingMeta.sourceHash
+              ? { sourceHash: trashMeta.sourceHash }
+              : {}),
+          }
+        : null;
+      return mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trashMetaForMerge, destDir, originalId);
+    });
+    if (mergedResult) { await placeMarksIn(archiveDir, originalId).catch(() => {}); return mergedResult; } // its chapters may be those from before it was read in again
+
+    if (await pathExists(destDir)) {
+      renamed = true;
+      let n = 1;
+      while (await pathExists(safeResolve(booksDir, `${originalId}-restored-${n}`))) n += 1;
+      targetWorkId = `${originalId}-restored-${n}`;
+      destDir = safeResolve(booksDir, targetWorkId);
+    }
   }
 
   await renameWithRetry(trashDir, destDir);
@@ -778,8 +1026,9 @@ export async function restoreWork(archiveDir, trashId) {
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
+    const { moved: _of, ...about } = restoredMeta; // where the paragraphs of the other went: here all have new names
     restoredMeta = {
-      ...restoredMeta,
+      ...about,
       id: targetWorkId,
       textIds: updatedTextIds,
       ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)
@@ -787,9 +1036,11 @@ export async function restoreWork(archiveDir, trashId) {
         : {}),
       ...(Array.isArray(restoredMeta.toc) ? { toc: rewriteTocTree(restoredMeta.toc, textIdMap) } : {}),
       ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
+      ...(Array.isArray(restoredMeta.addedLater?.texts) ? { addedLater: { ...restoredMeta.addedLater, texts: restoredMeta.addedLater.texts.map((t) => ({ ...t, id: textIdMap.get(t.id) || t.id })) } } : {}),
     };
     await atomicWriteJson(destMetaPath, restoredMeta);
   }
 
+  if (!renamed) await placeMarksIn(archiveDir, targetWorkId).catch(() => {});
   return { ok: true, work: restoredMeta };
 }

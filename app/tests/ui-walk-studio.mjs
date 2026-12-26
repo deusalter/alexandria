@@ -50,14 +50,17 @@ try {
   await runner.check('Studio: create a new manuscript from empty state', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#studio`, { waitUntil: 'load' });
     await page.getByRole('textbox', { name: 'Title' }).fill('The Sounding Ledger');
-    await page.getByRole('button', { name: 'Begin' }).click();
-    await page.waitForSelector(UI_SELECTORS.editor, { timeout: 6000 });
+    await page.getByRole('textbox', { name: 'Title' }).press('Enter');
+    await page.waitForFunction(() => location.hash.startsWith('#studio/') && document.activeElement?.closest('.cm-content') && !document.querySelector('.blank-table'));
     if (!page.url().includes('#studio/')) throw new Error('Expected #studio/ hash after creating manuscript');
   });
 
   // 2. Name the chapter, write, live word count, saved verbatim
   await runner.check('Studio: name the chapter, write, and the file holds exactly what you wrote', async () => {
     await page.waitForFunction(() => document.activeElement?.closest('.cm-content'));
+    // You begin in the text; the name is given by pressing its place, once the page has come to rest.
+    await page.evaluate(() => new Promise((done) => { let was = null, still = 0; const look = () => { const top = document.querySelector('.writing-page .unnamed')?.getBoundingClientRect().top; still = top === was ? still + 1 : 0; was = top; if (still > 20) done(); else requestAnimationFrame(look); }; look(); }));
+    await page.locator('.writing-page .unnamed').first().click();
     await page.keyboard.type('The Flat Sea');
     await page.keyboard.press('Enter');
     await page.evaluate(t => navigator.clipboard.writeText(t), VERBATIM_TEXT);

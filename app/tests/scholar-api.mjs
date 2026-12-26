@@ -509,10 +509,10 @@ await check('Quotations copy, resolve back to #reader/<text>?at=<block>, verify 
     });
     assert.equal(copyRes.status, 201);
     const copied = await copyRes.json();
-    assert.equal(copied.quotation.id, 'q-001');
+    assert.match(copied.quotation.id, /^q-\d{16}$/);
 
     // Resolve by id and by marker
-    const resById = await fetch(`${baseUrl}/api/scholar/quotations/q-001`);
+    const resById = await fetch(`${baseUrl}/api/scholar/quotations/${copied.quotation.id}`);
     assert.equal(resById.status, 200);
     const target = await resById.json();
     assert.equal(target.exists, true);
@@ -542,7 +542,7 @@ await check('Quotations copy, resolve back to #reader/<text>?at=<block>, verify 
     assert.equal(badReport.changed, 1);
 
     // Delete quotation -> trash
-    const delQ = await fetch(`${baseUrl}/api/scholar/quotations/q-001`, { method: 'DELETE' });
+    const delQ = await fetch(`${baseUrl}/api/scholar/quotations/${copied.quotation.id}`, { method: 'DELETE' });
     assert.equal(delQ.status, 200);
     assert.ok((await delQ.json()).trashedTo.startsWith('trash/scholar/quotations/'));
   });
@@ -607,6 +607,32 @@ await check('Research projects & notes HTTP CRUD, filtering, and DOI/ISBN lookup
     });
     assert.equal(refused.status, 400);
     assert.ok((await refused.json()).error.includes('Crossref'));
+  });
+});
+
+await check('A source that was looked up is taken in, once', async () => {
+  await withServer(async ({ baseUrl }) => {
+    // Crossref, without the network.
+    const message = { type: 'journal-article', title: ['Phantom Reefs'], author: [{ given: 'Tobias', family: 'Reuss' }], issued: { 'date-parts': [[2019, 6, 1]] }, DOI: '10.1016/j.jhg.2019.01.004' };
+    globalThis.fetch = async (url) => {
+      assert.match(String(url), /^https:\/\/api\.crossref\.org\//);
+      return new Response(JSON.stringify({ message }), { headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      const take = () => fetch(`${baseUrl}/api/scholar/lookup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ doi: '10.1016/j.jhg.2019.01.004', confirm: true, save: true, onDuplicate: 'skip' }),
+      });
+      const first = await take();
+      const { saved, error } = await first.json();
+      assert.deepEqual([first.status, error, saved?.title], [201, undefined, 'Phantom Reefs']);
+      assert.equal((await take()).status, 409, 'it is there already');
+      const { sources } = await (await fetch(`${baseUrl}/api/scholar/sources`)).json();
+      assert.deepEqual(sources.map((s) => s.id), [saved.id]);
+    } finally {
+      globalThis.fetch = rawFetch;
+    }
   });
 });
 

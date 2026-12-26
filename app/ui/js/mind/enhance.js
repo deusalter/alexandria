@@ -295,7 +295,11 @@ function readThemeTokens(host) {
   const leaf = pick('--leaf', '#f3eddd');
   const fontSize = getComputedStyle(probe).fontSize || '14px';
   const styles = getComputedStyle(root);
-  const fontFamily = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  // Mermaid takes a list as long as ours, with a face for each script of the world, for none, and writes in Arial. It is
+  // told the face of the theme to measure with, and the whole list is put back in what it drew (polishDiagramSvg).
+  const letters = styles.getPropertyValue('--f-label').trim() || styles.fontFamily || 'serif';
+  const faces = letters.split(',').map(f => f.trim());
+  const fontFamily = [...new Set([faces.find(f => !/^["']the /.test(f)), faces.at(-1)])].join(', ');
   probe.remove();
 
   // Derive secondary surfaces and group rules strictly from --ink mixed into --leaf
@@ -314,7 +318,7 @@ function readThemeTokens(host) {
   const key = `${document.documentElement.dataset.theme || ''}:${document.documentElement.dataset.light || ''}:${ink}:${leaf}:${accent}:${fontSize}`;
   return {
     key,
-    palette: { ink, inkSoft, accent, leaf, tint, groupRule },
+    palette: { ink, inkSoft, accent, leaf, tint, groupRule, letters },
     themeVariables: {
       darkMode,
       fontFamily,
@@ -393,10 +397,18 @@ function readThemeTokens(host) {
       git1: inkSoft,
       git2: groupRule,
       git3: ink,
-      gitBranchLabel0: ink,
-      gitBranchLabel1: ink,
+      git4: tint62,
+      git5: tint38,
+      git6: tint28,
+      git7: tint48,
+      gitBranchLabel0: leaf,
+      gitBranchLabel1: leaf,
       gitBranchLabel2: ink,
-      gitBranchLabel3: ink,
+      gitBranchLabel3: leaf,
+      gitBranchLabel4: leaf,
+      gitBranchLabel5: ink,
+      gitBranchLabel6: ink,
+      gitBranchLabel7: ink,
       commitLabelColor: ink,
       commitLabelBackground: leaf,
       tagLabelColor: ink,
@@ -415,33 +427,35 @@ function readThemeTokens(host) {
         yAxisLineColor: inkSoft,
         plotColorPalette: `${inkSoft},${accent},${tint38},${tint62},${groupRule}`,
       },
-      cScale0: leaf,
-      cScale1: leaf,
-      cScale2: leaf,
-      cScale3: leaf,
-      cScale4: leaf,
-      cScale5: leaf,
-      cScale6: leaf,
-      cScale7: leaf,
-      cScalePeer0: inkSoft,
-      cScalePeer1: inkSoft,
-      cScalePeer2: inkSoft,
-      cScalePeer3: inkSoft,
-      cScalePeer4: inkSoft,
-      cScalePeer5: inkSoft,
-      cScalePeer6: inkSoft,
-      cScalePeer7: inkSoft,
-      cScaleLabel0: ink,
-      cScaleLabel1: ink,
-      cScaleLabel2: ink,
-      cScaleLabel3: ink,
-      cScaleLabel4: ink,
-      cScaleLabel5: ink,
-      cScaleLabel6: ink,
-      cScaleLabel7: ink,
+      ...each('cScale', 12, leaf),
+      ...each('cScalePeer', 12, inkSoft),
+      ...each('cScaleInv', 12, inkSoft),
+      ...each('cScaleLabel', 12, ink),
+      // A journey: its sections, its tasks and who is in them.
+      ...each('fillType', 8, tint),
+      actor0: accent,
+      actor1: inkSoft,
+      actor2: tint38,
+      actor3: ink,
+      actor4: tint20,
+      actor5: tint62,
+      faceColor: leaf,
+      ...each('quadrant', 4, leaf, 'Fill', 1),
+      quadrant1Fill: tint,
+      ...each('quadrant', 4, ink, 'TextFill', 1),
+      quadrantPointFill: accent,
+      quadrantPointTextFill: ink,
+      quadrantXAxisTextFill: inkSoft,
+      quadrantYAxisTextFill: inkSoft,
+      quadrantTitleFill: ink,
+      quadrantInternalBorderStrokeFill: groupRule,
+      quadrantExternalBorderStrokeFill: inkSoft,
     },
   };
 }
+
+/** name0, name1 … of one colour. */
+const each = (name, many, colour, end = '', from = 0) => Object.fromEntries(Array.from({ length: many }, (_, i) => [name + (i + from) + end, colour]));
 
 function sanitizeSvgStyleText(cssText) {
   return String(cssText || '')
@@ -565,7 +579,12 @@ function squareBoxFromPath(pathEl) {
   return rect;
 }
 
-function polishDiagramSvg(svg, palette, hostWidth) {
+function polishDiagramSvg(svg, palette, hostWidth, ownDates) {
+  svg.style.setProperty('--_ff', palette.letters);
+  // The app has styles of its own for these names: an arrow of a menu is turned, a label is set in small letters.
+  for (const el of svg.querySelectorAll('.arrow, .label, .note')) el.classList.remove('arrow', 'label', 'note');
+  // What happened at a time is on white paper otherwise.
+  if (svg.classList.contains('mermaid-timeline')) for (const el of svg.querySelectorAll('.eventWrapper .node-bkg')) el.setAttribute('fill', palette.tint);
   const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/);
   const vbW = vb.length === 4 ? Number(vb[2]) : 0;
   svg.removeAttribute('width');
@@ -598,33 +617,45 @@ function polishDiagramSvg(svg, palette, hostWidth) {
     r.setAttribute('ry', '0');
   }
 
-  // Gantt: format ISO dates as `%-d %b` (adding year when spanning multiple years), keep tick labels >= 70px apart, active bar outlined in accent on leaf.
+  // Gantt: dates as `5 Jan`. In a chart that goes over several years the first one says its year, and each one that comes
+  // in another year than the one before it: `27 Dec 2026`, `3 Jan 2027`, `10 Jan`. Active bar outlined in accent on leaf.
   if (svg.classList.contains('mermaid-gantt')) {
-    const ticks = [...svg.querySelectorAll('g.tick')];
-    const years = new Set();
-    for (const tick of ticks) {
-      const m = /^(\d{4})-\d{2}-\d{2}$/.exec((tick.querySelector('text')?.textContent || '').trim());
-      if (m) years.add(m[1]);
+    const over = el => Number(/translate\(\s*(-?[\d.]+)/.exec(el?.getAttribute('transform') || '')?.[1] ?? NaN);
+    const ticks = [...svg.querySelectorAll('g.tick')].map(el => {
+      const text = el.querySelector('text');
+      const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((text?.textContent || '').trim());
+      const moved = over(el) + (over(el.closest('g.grid')) || 0);
+      const x = Number.isFinite(moved) ? moved : Number(text?.getAttribute('x') || el.querySelector('line')?.getAttribute('x1') || NaN);
+      return { text, x, iso: ownDates ? null : iso, at: iso ? Date.UTC(iso[1], iso[2] - 1, iso[3]) : NaN };
+    });
+    const dated = ticks.filter(tick => tick.iso);
+    // The years of the chart are those of its bars, which may begin before the first date and end after the last.
+    const a = dated[0];
+    const b = dated.findLast(tick => tick.at > a.at && tick.x > a.x); // far from the first: they stand on whole pixels
+    const bars = [...svg.querySelectorAll('rect.task')].map(r => [Number(r.getAttribute('x')), Number(r.getAttribute('width'))]);
+    const yearAt = (x, less) => new Date(a.at + ((x - a.x) * (b.at - a.at)) / (b.x - a.x) - less).getUTCFullYear();
+    const ends = b && bars.length ? [yearAt(Math.min(...bars.map(([x]) => x)), -36e5), yearAt(Math.max(...bars.map(([x, wide]) => x + wide)), 36e5 * 12)] : [];
+    const multiYear = new Set([...ends, ...dated.map(tick => Number(tick.iso[1]))]).size > 1;
+    const months = multiYear && dated.every(tick => tick.iso[3] === '01');
+    let last = null;
+    for (const { text, x, iso } of ticks) {
+      if (!text) continue;
+      if (last && x < last.x) last = null; // the same dates again, above the chart
+      const year = multiYear && iso && iso[1] !== last?.year;
+      const half = year ? (months ? 43 : 52) : 35;
+      if (last && x - last.x < half + last.half) {
+        text.remove();
+        continue;
+      }
+      if (iso) text.textContent = (months ? '' : Number(iso[3]) + ' ') + SHORT_MONTHS[iso[2] - 1] + (year ? ' ' + iso[1] : '');
+      if (Number.isFinite(x)) last = { x, half, year: iso?.[1] };
     }
-    const multiYear = years.size > 1;
-    const minGap = multiYear ? 86 : 70;
-    let lastTickX = -Infinity;
-    for (const tick of ticks) {
-      const txt = tick.querySelector('text');
-      if (!txt) continue;
-      const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec((txt.textContent || '').trim());
-      if (iso) {
-        const mIdx = Number(iso[2]) - 1;
-        const day = Number(iso[3]);
-        if (mIdx >= 0 && mIdx < 12) {
-          txt.textContent = multiYear ? `${SHORT_MONTHS[mIdx]} ${iso[1]}` : `${day} ${SHORT_MONTHS[mIdx]}`;
-        }
-      }
-      const x = Number(txt.getAttribute('x') || tick.querySelector('line')?.getAttribute('x1') || NaN);
-      if (Number.isFinite(x)) {
-        if (x - lastTickX < minGap) txt.remove();
-        else lastTickX = x;
-      }
+    // Today's line goes over the bars, not into the title and the dates.
+    const now = svg.querySelector('line.today');
+    const rows = [...svg.querySelectorAll('rect.section')].map(r => [Number(r.getAttribute('y')), Number(r.getAttribute('height'))]);
+    if (now && rows.length) {
+      now.setAttribute('y1', String(Math.min(...rows.map(([y]) => y)) - 4));
+      now.setAttribute('y2', String(Math.max(...rows.map(([y, tall]) => y + tall)) + 4));
     }
     for (const r of svg.querySelectorAll('rect[class*="active"]')) {
       r.setAttribute('fill', palette.leaf);
@@ -762,7 +793,7 @@ function renderMermaidElement(el) {
         class: { htmlLabels: false },
         state: { htmlLabels: false },
         er: { htmlLabels: false },
-        gantt: { useWidth: hostWidth, axisFormat: '%-d %b' },
+        gantt: { useWidth: hostWidth, axisFormat: '%Y-%m-%d' }, // polishDiagramSvg writes them shorter
         theme: 'base',
         themeVariables,
       });
@@ -781,7 +812,7 @@ function renderMermaidElement(el) {
         fallbackMermaid(el, src, 'sanitize');
         return;
       }
-      polishDiagramSvg(cleanSvg, palette, hostWidth);
+      polishDiagramSvg(cleanSvg, palette, hostWidth, /^\s*axisFormat\s/m.test(src));
       el.replaceChildren(h('div', { class: 'md-mermaid-svg', role: 'img', 'aria-label': 'Diagram' }, cleanSvg));
       el.classList.add('md-mermaid');
       el.classList.remove('md-mermaid-fallback');

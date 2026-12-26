@@ -17,6 +17,7 @@ import {
   forgetHistoryPaths,
   listHistoryDays,
   pruneHistory,
+  readAllSnapshotManifests,
 } from '../server/history/engine.mjs';
 import { inspectBackup } from '../server/export/backup.mjs';
 
@@ -182,6 +183,28 @@ try {
     assert.ok(day2Snap.captureStats.filesReused >= 5, `expected >= 5 reused, got ${day2Snap.captureStats.filesReused}`);
     assert.equal(day2Snap.captureStats.filesHashed, 1, 'only the single edited note should be hashed');
     assert.equal(day2Snap.captureStats.bytesRead, Buffer.byteLength(updatedText, 'utf8'));
+  });
+
+  await check('what two days agree on is held once in memory, and what differs is not', async () => {
+    // Another computer's copies of the same days, with its own times on the files: they are read between ours.
+    const days = path.join(archiveDir, 'history', 'days'), theirs = [];
+    for (const snap of [day1Snap, day2Snap]) {
+      const day = JSON.parse(await fs.readFile(path.join(days, snap.id + '.json'), 'utf8'));
+      for (const f of day.files) f.mtimeMs += 1;
+      theirs.push(path.join(days, `${day.day}-x-other.json`));
+      await fs.writeFile(theirs.at(-1), JSON.stringify({ ...day, id: `${day.day}-x-other`, machineTag: 'x-other' }));
+    }
+    try {
+      const read = await readAllSnapshotManifests(archiveDir);
+      const [later, earlier] = [day2Snap, day1Snap].map((s) => read.find((m) => m.id === s.id));
+      const of = (m, p) => m.files.find((f) => f.path === p);
+      const same = 'books/w-moby/source.epub', edited = 'memory/notes/Research/Tides.md';
+      assert.ok(of(later, same) && of(later, same) === of(earlier, same), 'an unchanged page is one object in both days');
+      assert.notEqual(of(later, edited).sha256, of(earlier, edited).sha256, 'an edited one keeps what each day had');
+      assert.ok(Object.isFrozen(of(later, same)), 'and nobody can change what two days share');
+    } finally {
+      for (const file of theirs) await fs.rm(file);
+    }
   });
 
   await check('two computers capture the same day without overwriting and share objects once', async () => {

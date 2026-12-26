@@ -163,7 +163,7 @@ try {
     ok(geom.resC === expected.resC, `chain texture size mismatch: live=${geom.resC}, expected=${expected.resC}`);
     ok(geom.dpr <= expected.dprCap, `dpr exceeded dprCap: live=${geom.dpr}, cap=${expected.dprCap}`);
     if (expected.isSoftware) {
-      ok(geom.dpr === 1, `software GL should cap dpr to 1, got ${geom.dpr}`);
+      ok(geom.dpr > 0 && geom.dpr <= 1, `software GL should cap dpr to 1, got ${geom.dpr}`); // less while the globe still turns: ui/graphs/pace.js
     }
 
     // Reuse this already-open non-reduced page: let it rest, then verify the first post-rest zoom frame glides.

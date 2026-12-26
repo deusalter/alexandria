@@ -1,17 +1,22 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
-import { backup } from '../../desk/backup.js';
+import { backup, sizeOf } from '../../desk/backup.js';
+import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam, toast } from '../pieces.js';
-import { PLACES, lastText } from '../router.js';
+import { dayOf } from '../morning.js';
+import { below, choice, markChoice, roam, toast } from '../pieces.js';
+import { comingBack, getIt, whoIs } from '../no-agent.js';
+import { PLACES, lastText, redraw } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
-import { command, mayRead, sent, writing } from './agents-see.js';
+import { handLine } from '../whole.js';
+import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
+import { ownReads, ownWindows, readsAgain } from './agents-own.js';
+import { discoveries, mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
 import { putBack } from './details.js';
 
@@ -33,36 +38,39 @@ function skin(id, light) {
   return own;
 }
 const SKIN = { '--ground': '#fff', '--ground-ink': '#000', '--accent': '#000', '--f-display': 'serif', '--f-text': 'serif', '--title-style': 'normal', '--title-weight': '400' };
+// Before you have a book open: the first lines of the Divine Comedy that comes with Alexandria.
+const FIRST = { verse: true, words: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.\nAh me! how hard a thing it is to say\nWhat was this forest savage, rough, and stern,\nWhich in the very thought renews the fear.' };
 /** Words from the book you were reading, so that you judge a theme by it: the first chapter from where you
     are, or from the start, that has a few lines of verse or a long enough paragraph. */
 async function sample() {
-  const here = lastText('reader'); if (!isChapter(here)) return '';
+  const here = lastText('reader'); if (!isChapter(here)) return FIRST;
   await openChapter(here);
   const open = A.get(here), book = A.texts.filter(t => t.workId === open.workId), at = book.indexOf(open);
   for (const { id } of [...book.slice(at), ...book.slice(0, at)].slice(0, 12)) {
     if (!hasWords(id)) await openChapter(id);
     const t = A.get(id);
     const verse = t.blocks.filter(b => b.kind === 'verse');
-    if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
+    if (verse.length > t.blocks.length / 2) return { verse: true, words: verse.slice(0, 3).map(b => b.text).join('\n').trim().split('\n').slice(0, 6).join('\n').trimEnd() };
     const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
-    return out.trim();
+    return { words: out.trim() };
   }
-  return '';
+  return FIRST;
 }
 function look(host) {
-  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
+  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
-  sample().then(words => { if (words) row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' }, words))); }).catch(e => console.error(e));
-  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
+  sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
+    .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
+  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', light => chooseLight(light, turn));
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
-  roam(row, id => userSetTheme(id, { quiet: true }));
+  roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
   draw();
   host.append(row, lines(line('Light', light), line('Opens at', opens)));
   return on('theme', draw);
@@ -71,27 +79,33 @@ function look(host) {
 // ---------- agents ----------
 function agents(host) {
   const list = h('div', { class: 'set-lines' }); host.append(list);
+  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); at.stop = draw(at.lastChild); return at; };
+  const own = wide('Your archive', ownReads); own.classList.add('own-line'); // the choices stand on the agents' own rows
   const rows = AGENTS.map(id => {
-    const said = h('span', { class: 'set-soft' }), what = h('div', { class: 'set-what' }, said);
-    list.append(h('div', { class: 'set-line set-agent' }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), what));
-    return { id, said, what };
+    const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
+    list.append(at); return { id, said, at };
   });
-  const wide = (name, draw) => { const at = line(name); at.classList.add('set-wide'); list.append(at); draw(at.lastChild); };
-  wide('While you write', writing);
-  wide('Private', mayRead);
-  wide('Sent', sent);
+  for (const at of [wide('While you write', writing), wide('Discoveries', discoveries)]) at.classList.add('set-asks');
+  let away = null;
+  const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
+  const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
-  Promise.all([api('GET', '/api/agents'), api('GET', '/api/mcp/commands').catch(() => ({}))]).then(([found, commands]) => rows.forEach(({ id, said, what }) => {
-    const a = found.find(x => x.id === id);
-    if (a && a.installed && commands[id]) what.append(command(commands[id].command));
-    said.textContent = a && a.installed ? (String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0] : 'Not installed';
-  })).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  api('GET', '/api/agents').then(found => {
+    const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
+    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; if (!here.includes(id)) said.after(getIt(id)); });
+    // Nobody is asked about who is not here, and what you allowed before can still be taken back.
+    list.dataset.here = here.join(' ') || 'none';
+    if (here.length < AGENTS.length) away = comingBack(async () => { const now = await whoIs(); if (now && list.isConnected && AGENTS.some(id => now.includes(id) !== here.includes(id))) redraw(); });
+    ownWindows(own, rows);
+  }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
+  return () => { closed.stop(); went.stop(); away?.(); };
 }
 
 // ---------- archive ----------
 function archive(host) {
   const where = h('span', { class: 'set-path' }), holds = h('span');
-  host.append(lines(line('Folder', where), line('Holds', holds), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
+  const words = choice('Words you look up', [['yes', 'Keep'], ['no', 'Do not keep']], store.get('words.keep', true) ? 'yes' : 'no', id => { store.set('words.keep', id === 'yes'); markChoice(words, id); });
+  host.append(lines(line('Folder', where), line('Holds', holds), line('Words you look up', words), line('Earlier days', h('a', { class: 'word', href: '#days' }, 'Go back')), line('Obsidian', h('a', { class: 'word', href: '#human-memory/movein' }, 'Move in'))));
   const stop = checkList(host);
   const n = (count, one, many = one + 's') => count ? count.toLocaleString() + ' ' + (count === 1 ? one : many) : null;
   const count = () => api('GET', '/api/health').then(x => {
@@ -103,8 +117,8 @@ function archive(host) {
   const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
-    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
-      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { at.remove(); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
+      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return stop;
 }
@@ -141,18 +155,26 @@ function keys(host) {
   if (desktop && typeof desktop.getQuickNoteShortcut === 'function') {
     let listening = false;
     let current = { enabled: false, label: 'Off', taken: false, error: null };
+    const setSuspended = (on) => {
+      if (typeof desktop.suspendQuickNoteShortcut === 'function') {
+        desktop.suspendQuickNoteShortcut(on).catch(() => {});
+      }
+    };
     const valueBtn = word('…', () => {
       if (listening) return;
       listening = true;
+      setSuspended(true);
       valueBtn.textContent = 'Press keys…';
       valueBtn.setAttribute('aria-pressed', 'true');
       note.textContent = '';
     });
     const note = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
 
-    const renderState = (st) => {
+    const renderState = (st, { resume = false } = {}) => {
+      const wasListening = listening;
       current = st || current;
       listening = false;
+      if (resume && wasListening) setSuspended(false);
       valueBtn.setAttribute('aria-pressed', 'false');
       valueBtn.textContent = current.enabled && current.label ? current.label : 'Off';
       note.textContent = current.taken ? (current.error || 'Taken by another program.') : '';
@@ -163,7 +185,7 @@ function keys(host) {
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        renderState(current);
+        renderState(current, { resume: true });
         return;
       }
       if (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -178,12 +200,13 @@ function keys(host) {
     };
 
     const onBlur = () => {
-      if (listening) renderState(current);
+      if (listening) renderState(current, { resume: true });
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     valueBtn.addEventListener('blur', onBlur);
     stopCapture = () => {
+      if (listening) setSuspended(false);
       window.removeEventListener('keydown', onKeyDown, true);
       valueBtn.removeEventListener('blur', onBlur);
     };
@@ -198,126 +221,78 @@ function keys(host) {
     host.append(lines(line('Note from anywhere', valueBtn, note)));
   }
 
-  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
+  const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', { class: /^.$/u.test(keyLabel(key)) && !/[^\x20-\x7e]/.test(keyLabel(key)) ? 'one' : null }, keyLabel(key).split(/ {2,}/).flatMap((k, i) => [i ? h('span', { class: 'sr-only' }, ' ') : null, h('i', null, k)]))))));
+  const typing = whileTyping();
   const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
-    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], whileTyping()]),
-    PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
+    group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], [typing[0], h('span', null, typing[1], h('span', { class: 'sr-only' }, ', or read with a screen reader'))]]),
+    [...PLACES, { id: 'errands', name: 'Errands' }, { id: 'proposed', name: 'Proposed notes' }, { id: 'two', name: 'Two agents' }].filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
   return stopCapture;
 }
 
 // ---------- about ----------
-/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+/** Every part the app ships that somebody else made, run in as on the last page of a book, a typeface in itself. Each opens to its notice, one at a time, and Esc closes it. */
 function builtWith() {
+  const faces = new Set([...document.fonts].map(f => f.family.replace(/["']/g, '')));
   const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
   fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
     for (const part of parts) {
-      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      const name = h('summary', faces.has(part.name) ? { class: 'face', style: { fontFamily: `"${part.name}", var(--f-text)` } } : null, [part.name, part.version].filter(Boolean).join(' '), h('span', { class: 'set-by' }, `, ${part.licence}`)), row = h('details', { name: 'built-with' }, name);
       row.addEventListener('toggle', () => {
-        if (!row.open || row.childElementCount > 1) return;
+        if (!row.open) return;
+        name.scrollIntoView({ block: 'nearest' }); // a long one that closed above it takes it along
+        if (row.childElementCount > 1) return;
         // A list the app wrote itself (`asIs`) keeps its lines; licence texts are set as prose.
         const own = part.asIs ? part.notice.split('\n\n') : paragraphs(part.notice);
         const shared = part.terms ? paragraphs(terms[part.terms]) : [];
         row.append(h('div', { class: 'set-notice' }, [...own, ...shared].map(p => h('p', null, p))));
       });
-      list.append(row);
+      list.append(row, ' ');
     }
-  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  }).catch(() => list.remove()); // only a built app has the list
   return list;
 }
 
-function about(host) {
-  const desktop = window.alexandriaDesktop;
-  const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
-  let stopProgress = null;
+/** Closes the notice you read, wherever the keyboard is meanwhile, and goes back to its name. False when none is open. */
+function closeNotice(host) {
+  const row = host.querySelector('.set-built details[open]'); if (!row) return false;
+  row.open = false; row.firstChild.focus(); row.firstChild.scrollIntoView({ block: 'nearest' }); return true;
+}
 
-  if (desktop && typeof desktop.checkForUpdates === 'function') {
-    const status = h('span', { class: 'set-soft', role: 'status', 'aria-live': 'polite' });
-    let phase = 'idle'; // idle | checking | available | downloading | verified
-    let available = null;
-
-    const btn = word('Check for a new version', async () => {
-      if (phase === 'checking' || phase === 'downloading') return;
-      if (phase === 'verified' && typeof desktop.openDownloadedUpdate === 'function') {
-        const res = await desktop.openDownloadedUpdate();
-        if (!res || !res.ok) status.textContent = (res && res.error) || 'Could not open the installer.';
-        return;
-      }
-      if (phase === 'available' && available && available.hasInstaller && available.hasChecksum && typeof desktop.downloadUpdate === 'function') {
-        phase = 'downloading';
-        btn.disabled = true;
-        btn.textContent = 'Downloading…';
-        status.textContent = 'Checking release checksum…';
-        const dl = await desktop.downloadUpdate();
-        btn.disabled = false;
-        if (!dl || !dl.ok) {
-          phase = 'available';
-          btn.textContent = `Take ${available.latestVersion}`;
-          status.textContent = (dl && dl.error) || 'Download failed.';
-          return;
-        }
-        phase = 'verified';
-        btn.textContent = dl.isPortable ? 'Show in folder' : 'Open installer';
-        status.textContent = `Verified (SHA-256 ${String(dl.sha256 || '').slice(0, 12)}…)`;
-        if (typeof desktop.openDownloadedUpdate === 'function') {
-          const opened = await desktop.openDownloadedUpdate();
-          if (opened && !opened.ok && opened.error) status.textContent = opened.error;
-        }
-        return;
-      }
-      if (phase === 'available' && available && available.releaseUrl) {
-        window.open(available.releaseUrl, '_blank', 'noopener');
-        return;
-      }
-
-      phase = 'checking';
-      btn.disabled = true;
-      btn.textContent = 'Checking…';
-      status.textContent = '';
-      try {
-        const res = await desktop.checkForUpdates();
-        btn.disabled = false;
-        if (res && res.status === 'available') {
-          available = res;
-          phase = 'available';
-          const canTake = Boolean(res.hasInstaller && res.hasChecksum);
-          btn.textContent = canTake ? `Take ${res.latestVersion}` : `Open ${res.latestVersion} release`;
-          status.textContent = canTake
-            ? `Version ${res.latestVersion} is ready to download and verify.`
-            : `Version ${res.latestVersion} is available on GitHub.`;
-        } else if (res && res.status === 'up-to-date') {
-          phase = 'idle';
-          btn.textContent = 'Check for a new version';
-          status.textContent = res.noReleaseYet ? res.message : 'Up to date.';
-        } else {
-          phase = 'idle';
-          btn.textContent = 'Check for a new version';
-          status.textContent = (res && res.message) || 'Could not check for updates.';
-        }
-      } catch {
-        btn.disabled = false;
-        phase = 'idle';
-        btn.textContent = 'Check for a new version';
-        status.textContent = 'Could not check for updates.';
-      }
-    });
-
-    if (typeof desktop.onUpdateProgress === 'function') {
-      stopProgress = desktop.onUpdateProgress((p) => {
-        if (phase !== 'downloading') return;
-        if (p.phase === 'verifying') {
-          status.textContent = 'Verifying SHA-256 checksum…';
-        } else if (p.phase === 'downloading') {
-          status.textContent = typeof p.percent === 'number' ? `Downloading… ${p.percent}%` : 'Downloading…';
-        }
-      });
+/** New versions. The row shows what the window knows, so a download goes on when you leave and is here when you come back. */
+function newVersions(desktop) {
+  const said = h('span', { class: 'set-soft', role: 'status' });
+  let now = { phase: 'checking' };
+  const go = word('', async () => {
+    if (now.phase === 'checking' || now.phase === 'downloading') return;
+    if (now.phase === 'available' && !now.canTake) return void window.open(now.releaseUrl, '_blank', 'noopener');
+    show(await { idle: desktop.checkForUpdates, available: desktop.downloadUpdate, ready: desktop.openDownloadedUpdate }[now.phase]());
+  });
+  const enough = word('Stop', async () => { go.focus(); show(await desktop.stopUpdate()); });
+  function show(next) {
+    if (!next) return;
+    const { phase, version, percent, size, canTake, isPortable, message } = now = next, coming = phase === 'downloading';
+    go.textContent = { idle: 'Check for a new version', checking: 'Checking…', available: canTake ? `Update to ${version}` : `See ${version} on GitHub`, downloading: `Downloading ${version}…`, ready: isPortable ? 'Show in folder' : 'Open installer' }[phase];
+    go.setAttribute('aria-disabled', String(coming || phase === 'checking')); // not `disabled`, which would take the focus away
+    said.setAttribute('aria-live', coming ? 'off' : 'polite');
+    said.textContent = message || (coming && percent !== null ? `${percent}%` : phase === 'available' && canTake && size ? sizeOf(size) : phase === 'ready' ? version : '');
+    if (phase === 'ready' && !message) said.append(h('span', { class: 'sr-only' }, ' downloaded')); // the button that changed is not read out
+    if (coming && !enough.isConnected) said.after(enough); // once: put there again it would lose the keyboard, and a press half done
+    else if (!coming) {
+      if (enough === document.activeElement) go.focus();
+      enough.remove();
     }
-
-    rows.push(line('Updates', btn, status));
   }
+  const stop = desktop.onUpdateState(show); desktop.getUpdateState().then((s) => show(s && s.phase === 'idle' ? { ...s, message: '' } : s)); // "Up to date" was true when you asked
+  return { row: line('Updates', go, said), stop };
+}
 
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows), builtWith());
-  return stopProgress;
+function about(host) {
+  const desktop = window.alexandriaDesktop, news = desktop?.getUpdateState ? newVersions(desktop) : null, version = A.meta && A.meta.version;
+  const guide = line('The guide', word('Read', () => openGuide()));
+  api('GET', '/api/starters').then(got => { if (got.guide.newer) guide.lastElementChild.append(word('Add the new one', () => openGuide({ beside: true }))); }).catch(() => {});
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(guide, version ? line('Version', version) : null, news && news.row), builtWith());
+  return news && news.stop;
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
@@ -330,11 +305,13 @@ export function mount(main, route, ctx) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
     onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, h('h1', { class: 'sr-only' }, 'Settings'), nav, h('div', { class: 'scroller' }, host)));
+  const under = () => handLine(nav.querySelector('.on'), id), unlined = on('theme', under); under();
   const stop = draw(host);
+  if (['archive', 'backup', 'about'].includes(id)) below(host, id);
   if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
   const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
-  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
   ctx.onKey([']'], () => step(1));
   ctx.onKey(['['], () => step(-1));
-  return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };
+  return { destroy: () => { unlined(); if (stop) stop(); }, focus: () => nav.querySelector('.on'), closeOne: () => closeNotice(host) };
 }

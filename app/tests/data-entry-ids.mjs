@@ -6,7 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
-import { ArchiveIndex, withArchiveIndex } from '../server/index-db.mjs';
+import { ArchiveIndex, memoryEntries, withArchiveIndex } from '../server/index-db.mjs';
+import { idsOfEntries } from '../server/sync/pages.mjs';
 import { createMcpDispatcher } from '../server/mcp/server.mjs';
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-entry-ids-'));
@@ -110,6 +111,32 @@ try {
     const now = await when((all) => !all.Fern);
     assert.equal(now.Gorse, 'h-2025-04-08');
     assert.deepEqual(await rows(), now);
+  });
+  await check('the page and the privacy rules read the head of an entry the same way, however it is written', async () => {
+    const other = path.join(root, 'heads');
+    const yours = path.join(other, 'memory', 'yours');
+    await fs.mkdir(yours, { recursive: true });
+    const heads = {
+      Null: 'date: null', Tilde: 'date: ~', Row: 'date: [2025-05-01]', Rows: 'date:\n  - 2025-05-02', Yes: 'date: true', Empty: 'date:',
+      Quoted: 'date: "2025-05-03"', Twice: 'date: 2025-05-04\ndate: 2025-05-05', Said: 'date: 2025-05-06', Words: 'date: last spring',
+      NoId: 'id: null\ndate: 2025-05-07', RowId: 'id: [h-row]\ndate: 2025-05-08', OwnId: "id: 'h-own'", Untitled: 'date: 2025-05-06\ntitle: ""',
+      Marks: 'date: 2025-05-06\ntitle: "The \\"old\\" quay"', NullTitle: 'date: 2025-05-06\ntitle: null',
+      Long: `motifs: [${'far, '.repeat(5000)}near]\ndate: 2025-05-06\ntitle: At the end`,
+    };
+    let day = 1;
+    for (const [name, head] of Object.entries(heads)) {
+      await fs.writeFile(path.join(yours, `${name}.md`), `---\n${head}\n---\n\nWords.\n`);
+      const at = new Date(2025, 5, day++, 12);
+      await fs.utimes(path.join(yours, `${name}.md`), at, at);
+    }
+    await fs.writeFile(path.join(yours, 'Open.md'), '---\ndate: 2025-05-09\n---and on\n\nNo head.\n');
+    const page = await withArchiveIndex(other, async (idx) => {
+      await idx.sync();
+      return Object.fromEntries(memoryEntries(idx.db).map(({ rel_path: rel, m }) => [path.basename(rel), m.id]));
+    });
+    const rules = Object.fromEntries([...(await idsOfEntries(yours)).given].map(([id, { file: name }]) => [name, id]));
+    assert.equal(Object.keys(page).length, Object.keys(heads).length + 1);
+    assert.deepEqual(rules, page);
   });
   await check('closing in the middle of a look at the files ends it quietly', async () => {
     await srv.close();

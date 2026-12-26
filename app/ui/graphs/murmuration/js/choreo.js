@@ -40,6 +40,7 @@ export const MOODS = {
   afterglow: { top: [0.66, 0.46, 0.84], low: [1.46, 0.68, 0.46], warm: [1.84, 0.54, 0.24], glint: 0.96, lights: 0.34, mist: 0.12, aurora: 0.0, deep: [0.022, 0.012, 0.030], glintCol: [1.0, 0.66, 0.38] },
   frost:     { top: [0.64, 0.94, 1.34], low: [0.92, 1.08, 1.22], warm: [1.18, 0.98, 0.82], glint: 0.44, lights: 0.14, mist: 0.00, aurora: 0.0, deep: [0.010, 0.022, 0.044], glintCol: [0.96, 0.98, 1.00] },
   squall:    { top: [0.48, 0.60, 1.30], low: [1.18, 0.80, 1.08], warm: [1.62, 0.64, 0.50], glint: 0.98, lights: 0.78, mist: 0.10, aurora: 0.0, deep: [0.010, 0.014, 0.038], glintCol: [1.0, 0.74, 0.60] },
+  gloaming:  { top: [0.50, 0.55, 1.02], low: [1.05, 0.62, 0.56], warm: [1.75, 0.50, 0.18], glint: 0.50, lights: 0.90, mist: 0.06, aurora: 0.0, ember: 1.0, deep: [0.006, 0.009, 0.024], glintCol: [1.0, 0.74, 0.46] },
   night:     { top: [0.52, 0.62, 1.12], low: [0.64, 0.72, 1.04], warm: [1.16, 0.78, 0.46], glint: 0.22, lights: 1.00, mist: 0.06, aurora: 0.0, deep: [0.006, 0.009, 0.022], glintCol: [1.0, 0.78, 0.46] },
   haar:      { top: [0.90, 0.94, 0.98], low: [1.14, 1.10, 1.04], warm: [1.26, 1.16, 1.04], glint: 0.24, lights: 0.06, mist: 0.88, aurora: 0.0, deep: [0.100, 0.115, 0.130], glintCol: [0.96, 0.94, 0.90] },
   aurora:    { top: [0.32, 0.56, 0.92], low: [0.34, 0.72, 0.78], warm: [0.38, 1.05, 0.78], glint: 0.82, lights: 0.96, mist: 0.04, aurora: 1.0, deep: [0.006, 0.020, 0.028], glintCol: [1.0, 0.90, 0.66] },
@@ -60,7 +61,7 @@ export function makeChoreo(ctx) {
   const baseState = () => ({
     f: cl.map((k) => ({ x: k.hx, y: k.hy, scale: 1, mass: 1, dim: 1, gild: 0, land: 0, by: null, mark: null })),
     pairs: pairs.map((p) => (p.dflt ? 1 : 0)), pairBy: pairs.map(() => null),
-    sky: { sun: null, cloud: WX0.cloud, haze: WX0.haze, wind: WX0.wind, mood: 'dusk', mist: null, aurora: null }, skyBy: null,
+    sky: { sun: null, cloud: WX0.cloud, haze: WX0.haze, wind: WX0.wind, mood: null, mist: null, aurora: null }, skyBy: null,
     tempo: 1, order: null, figures: [], notes: [],
   });
   let state = baseState();
@@ -535,7 +536,7 @@ export function makeChoreo(ctx) {
   function loadKept() { try { return JSON.parse(localStorage.getItem('murm.views') || '[]'); } catch { return []; } }
   function keepView(name) {
     const list = log.slice(0, cursor).filter((e) => !e.refused && e.d.verb !== 'keep').map((e) => e.d);
-    const i = kept.findIndex((v) => v.name === name); const v = { name, directives: list, at: new Date().toISOString().slice(0, 10) };
+    const i = kept.findIndex((v) => v.name === name); const v = { name, directives: list, at: new Date().toLocaleDateString('sv') };
     if (i >= 0) kept[i] = v; else kept.push(v);
     try { localStorage.setItem('murm.views', JSON.stringify(kept.slice(-9))); } catch { }
     ctx.changed();
@@ -598,7 +599,7 @@ export function makeChoreo(ctx) {
     });
     if (pdirty) ctx.uploadPairs();
     WX.cloud = approach(WX.cloud, S.sky.cloud, e); WX.haze = approach(WX.haze, S.sky.haze, e); WX.wind = approach(WX.wind, S.sky.wind, e);
-    const mood = MOODS[S.sky.mood] || MOODS.dusk;
+    const mood = MOODS[S.sky.mood] || MOODS[ctx.mood()];   // no agent's: the evening's own
     for (let i = 0; i < 3; i++) {
       WX.top[i] = approach(WX.top[i], mood.top[i], e);
       WX.low[i] = approach(WX.low[i], mood.low[i], e);
@@ -610,6 +611,7 @@ export function makeChoreo(ctx) {
     WX.lights = approach(WX.lights, mood.lights, e);
     WX.mist = approach(WX.mist, S.sky.mist != null ? S.sky.mist : mood.mist, e);
     WX.aurora = approach(WX.aurora, S.sky.aurora != null ? S.sky.aurora : mood.aurora, e);
+    WX.ember = approach(WX.ember, mood.ember || 0, e);
     const sunT = S.sky.sun == null ? ctx.sunBase() : S.sky.sun;
     WX.sun = WX.sun == null ? sunT : approach(WX.sun, sunT, e);
     WX.sunSet = S.sky.sun != null;

@@ -220,6 +220,33 @@ try {
     must(fs.readFileSync(noteFile, 'utf8') === before, 'footnote interactions must not modify the file');
   });
 
+  await runner.check('a callout stays as you left it when a box in it is ticked, and when you have written in it', async () => {
+    const file = path.join(root, 'Folds.md');
+    fs.writeFileSync(file, '# Folds\n\n> [!todo]- Before we sail\n> - [ ] Water\n> - [ ] Rope\n\n> [!tip]+ Weather\n> Read the glass.\n', 'utf8');
+    await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Folds.md`);
+    const todo = page.locator('.md-call[data-callout="todo"]');
+    const tip = page.locator('.md-call[data-callout="tip"]');
+    const read = () => fs.readFileSync(file, 'utf8');
+    await todo.locator('.md-call-toggle').click();
+    await todo.locator('.md-box').nth(0).click();
+    await waitForCondition(() => read().includes('- [x] Water'), 'the box was not ticked', 6000);
+    must(await todo.locator('.md-call-body').isVisible(), 'it folded up under your hands');
+    must((await todo.locator('.md-call-toggle').getAttribute('aria-expanded')) === 'true', 'and says so');
+    await todo.locator('.md-box').nth(1).click();
+    await waitForCondition(() => read().includes('- [x] Rope'), 'nor the next', 6000);
+
+    await tip.locator('.md-call-toggle').click();
+    must(!(await tip.locator('.md-call-body').isVisible()), 'shut');
+    await todo.locator('li').nth(1).locator('span').click();
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('End');
+    await page.keyboard.type(' and line');
+    await page.keyboard.press('Escape');
+    await waitForCondition(() => read().includes('Rope and line'), 'not written', 6000);
+    must(await todo.locator('.md-call-body').isVisible(), 'what you have just written is folded away');
+    must(!(await tip.locator('.md-call-body').isVisible()), 'the other one opened');
+  });
+
   await runner.check('zero uncaught page errors', async () => must(!errors.length, errors.join(' | ')));
 
   await runner.check('regression: ticking tasks in footnotes (indented, adjacent, line-1, inside callout) edits only the checkbox character', async () => {
@@ -363,6 +390,19 @@ try {
         "music: [drum 'n bass, reels]",
         'broken: [never closed',
         'after: still here',
+        "years: ['90s]",
+        'next: its own',
+        'moods: [calm, #mine',
+        '  # not "one" of them',
+        '  still] # the end',
+        'colours:',
+        '  [blue,',
+        '  grey]',
+        'shelves: # all of them',
+        '  - read:',
+        '      - Dune',
+        '      - Emma',
+        '  - to read',
         '---',
         '',
         'One^[see [b] and [^1] too] two.',
@@ -385,6 +425,7 @@ try {
     is(await page.locator('.md-prop-sub').allTextContents(), ['names: Ada, Bo', 'boats: Heron, Tern', 'hands: name: Cy, role: mate', 'port: Sund']);
     must((await says('words')).includes('as said: [not a list'), 'prose was read as a list: ' + (await says('words')));
     is([await says('era'), await says('music'), await says('broken'), await says('after')], ["the '90s", "drum 'n bass, reels", '[never closed', 'still here']);
+    is([await says('years'), await says('next'), await says('moods'), await says('colours'), await says('shelves')], ["'90s", 'its own', 'calm, still', 'blue, grey', 'read: Dune, Emma, to read']);
     await page.locator('.md-fn-inline').click();
     is(await page.locator('.md-fn-inline-body').evaluate(el => el.innerText.replace(/\s+/g, ' ').trim()), 'see [b] and 1 too');
     const cells = await page.locator('.md-table tbody tr').evaluateAll(trs => trs.map(tr => [...tr.querySelectorAll('td')].map(td => td.textContent)));

@@ -29,6 +29,8 @@ import {
   parseSafetensorsF32,
   prepareVectorModel,
 } from '../scripts/fetch-vector-model.mjs';
+import { getVectors, missingFromApp, saidAtStart } from '../server/vectors-fetch.mjs';
+import { startServer } from '../server/index.mjs';
 
 let failed = 0;
 
@@ -420,6 +422,47 @@ async function run() {
       assert.match(MODEL_SPEC.revision, /^[0-9a-f]{40}$/);
       assert.match(MODEL_SPEC.files.safetensors.sha256, /^[0-9a-f]{64}$/);
       assert.match(MODEL_SPEC.files.vocab.sha256, /^[0-9a-f]{64}$/);
+
+      // The app says that the file is missing, and gets it only when asked: once, however often you press.
+      const archive = path.join(tmp, 'archive');
+      const file = path.join(archive, '.alexandria', 'models', `${DEFAULT_VECTOR_MODEL_ID}.alxvec`);
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, 'half a file'); // stands before a file in app/models, so this is the same on every computer
+      assert.deepEqual((await missingFromApp(archive)).map((i) => [i.name, i.problem, i.fix.label]), [['Search by meaning', 'It is off: a file of the app is missing.', 'Get it']]);
+      assert.match(await saidAtStart(archive), /Search by meaning is off.*npm run prepare:vectors/);
+      const asked = [];
+      const fetchImpl = async (url) => { asked.push(url); return new Response(url.endsWith('.txt') ? vocabBuf : stBuf); };
+      const spec = { ...goodSpec, files: { safetensors: { ...goodSpec.files.safetensors, url: 'x/model.safetensors' }, vocab: { ...goodSpec.files.vocab, url: 'x/vocab.txt' } } };
+      await assert.rejects(getVectors(archive, { spec, fetchImpl: async () => new Response('', { status: 503 }) }), /503/);
+      assert.equal(await fsp.readFile(file, 'utf8'), 'half a file');
+      await Promise.all([getVectors(archive, { spec, fetchImpl }), getVectors(archive, { spec, fetchImpl })]);
+      assert.equal(asked.length, 2);
+      assert.deepEqual(await missingFromApp(archive), []);
+      assert.equal(await saidAtStart(archive), null);
+    });
+
+    await check('the archive check lists what is missing from the app apart from your files, and nothing is fetched unasked', async () => {
+      const archive = path.join(tmp, 'listed');
+      const file = path.join(archive, '.alexandria', 'models', `${DEFAULT_VECTOR_MODEL_ID}.alxvec`);
+      await fsp.mkdir(path.dirname(file), { recursive: true });
+      await fsp.writeFile(file, 'half a file');
+      const real = globalThis.fetch, outside = [];
+      const srv = await startServer({ archiveDir: archive, port: 0 });
+      const call = async (method, url) => { const res = await real(`http://127.0.0.1:${srv.port}${url}`, { method, headers: { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined }); return [res.status, await res.json()]; };
+      globalThis.fetch = async (url) => { outside.push(String(url)); throw new Error('no network'); };
+      try {
+        for (const method of ['GET', 'POST']) {
+          const [, { items, app }] = await call(method, '/api/archive/check');
+          assert.deepEqual([items.length, app.length], [0, 1]);
+        }
+        assert.deepEqual(outside, []);
+        assert.equal((await call('POST', '/api/app/vectors'))[0], 502);
+        assert.equal(outside.length, 2);
+        assert.equal(await fsp.readFile(file, 'utf8'), 'half a file');
+      } finally {
+        globalThis.fetch = real;
+        await (srv.close || srv.stop).call(srv);
+      }
     });
   } finally {
     clearStaticVectorModelCache();

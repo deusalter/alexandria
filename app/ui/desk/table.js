@@ -1,19 +1,28 @@
 // The questions of a piece against its books. Each question is a thread hanging from the middle of its scale; a passage is a
 // slip upon it, to the left when it speaks for, to the right when it speaks against. Where nothing was found the thread is bare.
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
+import { afterYou } from '../js/bus.js';
 import { altKey, keyed } from '../js/commands.js';
-import { h } from '../js/dom.js';
+import { h, shape } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
+import { drawAxis } from './axis.js';
 import { match, rowsFrom } from './find-source.js';
+import { small } from './scale.js';
 import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
+/** Where a passage stands in its book: its paragraph, and in it the very words. */
+export const inBook = (l) => '#reader/' + l.textId + (l.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null && l.end != null ? `&start=${l.start}&end=${l.end}` + (l.endBlockId ? '&to=' + encodeURIComponent(l.endBlockId) : '') + (l.quote ? '&words=' + encodeURIComponent(l.quote) : '') : '') : '');
 const waits = (e) => e.status === 'proposed', many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 /** The sentence of a passage that a word was found in. */
 export function sentenceAt(text, at) {
   for (const s of new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text)) if (at < s.index + s.segment.length) { const lead = /^\s*/.exec(s.segment)[0].length; return { start: s.index + lead, end: s.index + s.segment.trimEnd().length }; }
   return { start: 0, end: text.trimEnd().length };
+}
+/** A passage in which you marked a sentence begins with that one, where only its beginning is shown. */
+export function begun(text, marked = []) {
+  const at = marked.map((q) => (q.length < text.length ? text.indexOf(q) : -1)).filter((i) => i > 0), from = at.length && !marked.some((q) => q.length < text.length && text.startsWith(q)) ? sentenceAt(text, Math.min(...at)).start : 0; return text.slice(0, from).trim() ? '…\u00a0' + text.slice(from) : text;
 }
 /** Words cut where a word ends, to fit the lines their box has. Everything is measured first, then written. */
 export function cut(els) {
@@ -24,37 +33,61 @@ export function cut(els) {
     const fits = (end) => { r.setEnd(node, end); const last = [...r.getClientRects()].at(-1); return last && last.bottom <= box.bottom + 2 && (last.bottom < box.bottom - em * .6 || last.right + em * 1.4 <= Math.min(box.right, ...by.filter((x) => x.top < last.bottom - 3).map((x) => x.left))); };
     let a = 0, b = ends.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (fits(ends[m])) a = m; else b = m - 1; } return [el, text.slice(0, ends[a]).replace(/[\s,;:.–—-]+$/, '') + '…'];
   }); for (const [el, text] of over) el.textContent = text;
+  // With its three points a last word may no longer have room beside a name: then it goes too.
+  for (let n = 0, long = over.map(([el]) => el); n < 3 && (long = long.filter((el) => boxOf(el).scrollHeight > boxOf(el).clientHeight + 2 && /\s\S+$/.test(el.textContent))).length; n++) for (const el of long) el.textContent = el.textContent.replace(/[\s,;:.–—-]+\S+$/, '') + '…';
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), ways: [[word, fn]], hear, store, agents }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, marked(entry) -> what you marked in its chapter, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), gone() when its questions are not there any more, ways: [[word, fn]], hear, store, agents, slot, coming }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
-  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = (e) => '#reader/' + e.textId + (e.blockId ? '?at=' + encodeURIComponent(e.blockId) : '');
+  const name = (r) => { const s = r.workId && o.called(r.workId); return s && !(r.author && s.includes(r.author)) ? s : r.title.split(/[:;]/)[0]; }, short = (agent) => o.agentName(agent).split(' ')[0], link = inBook;
 
   // ---- drawing ----
   const signed = (e) => (e.proposedBy ? { 'data-agent': e.proposedBy } : {});
-  function slip(e, more) { const s = sideOf(e); return h('div', { class: 'rt-slip ' + s + (waits(e) ? ' waits' : ''), ...(waits(e) ? signed(e) : {}) }, SPOKEN[s] ? h('span', { class: 'sr' }, SPOKEN[s] + ': ') : null, h('div', { class: 'rt-box' }, more ? h('i', null, '+' + more) : null, waits(e) ? h('b', null, short(e.proposedBy)) : null, h('span', { class: 'rt-words' }, e.quote || e.title))); }
+  function slip(e, more) { const s = sideOf(e); return h('div', { class: 'rt-slip ' + s + (waits(e) ? ' waits' : ''), ...(waits(e) ? signed(e) : {}) }, SPOKEN[s] ? h('span', { class: 'sr' }, SPOKEN[s] + ': ') : null, h('div', { class: 'rt-box' }, more ? h('i', null, '+' + more) : null, waits(e) ? h('b', null, short(e.proposedBy)) : null, h('span', { class: 'rt-words' }, begun(e.quote || e.title, o.marked?.(e))))); }
   function drawn(c) { const first = c.entries.find((e) => !waits(e)) || c.entries[0]; if (first) return slip(first, c.entries.length - 1); return c.notFound ? h('span', { class: 'rt-none', 'data-agent': c.notFound.agent }, h('i', { 'aria-hidden': 'true' }), h('span', { class: 'sr' }, 'Nothing found, '), h('span', null, short(c.notFound.agent))) : null; }
   function draw() {
-    const { rows, columns } = data, held = root.contains(document.activeElement) && document.activeElement !== root, top = root.scrollTop, left = root.scrollLeft, tally = (q) => { const all = rows.flatMap((r) => cellOf(r.rowKey, q.questionId).entries).filter((e) => !waits(e)), n = (s) => all.filter((e) => sideOf(e) === s).length; return [n('for'), n('against')]; }, most = Math.max(3, ...columns.flatMap(tally));
+    const { rows, columns } = data, held = root.contains(document.activeElement) && document.activeElement !== root, top = root.scrollTop, left = root.scrollLeft, tally = (q) => { const all = rows.flatMap((r) => cellOf(r.rowKey, q.questionId).entries).filter((e) => !waits(e)), n = (s) => all.filter((e) => sideOf(e) === s).length; return [n('for'), n('against')]; };
     if (!columns.some((q) => q.questionId === at.q) && at.q !== '') at.q = columns[0]?.questionId ?? ''; if (!rowOf(at.r) && at.r !== '') at.r = rows[0]?.rowKey ?? '';
     const stop = (r, q) => ({ 'data-r': r, 'data-q': q, tabindex: r === at.r && q === at.q ? '0' : '-1' });
-    table = h('table', { class: 'rt', role: 'grid', 'aria-label': 'Reading table', style: { '--n': columns.length } },
-      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, [...(rows.some((r) => r.readable) ? [['Ask', () => (asking.on ? asking.stop() : asking.start())]] : []), ...o.ways].map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, h('i', { style: { width: a / most * 50 + '%' } }), h('b', { style: { width: b / most * 50 + '%' } })), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
+    // One question or two have the page to themselves: large, and what speaks for it faces what speaks against it across the thread.
+    const large = columns.length < 3, roomy = !large && rows.length < 9;
+    table = h('table', { class: 'rt' + (large ? ' large' : roomy ? ' roomy' : ''), role: 'grid', 'aria-label': 'Reading table', style: { '--n': columns.length } },
+      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, [...(rows.some((r) => r.readable) ? [['Ask', () => (asking.on ? asking.stop() : asking.start())]] : []), ...o.ways].map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'rt-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, small(a, b, o)), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
       h('tbody', null, rows.map((r) => { const free = r.pinned && !columns.some((q) => cellOf(r.rowKey, q.questionId).entries.length); return h('tr', null, h('th', { scope: 'row', ...stop(r.rowKey, ''), class: r.readable ? 'reads' : null }, h('span', { class: 'rt-book', title: r.title }, name(r)), h('span', { class: 'rt-by' }, h('span', null, r.author), free ? h('button', { type: 'button', class: 'rt-off', tabindex: '-1', onclick: () => off(r) }, 'Remove') : null)), columns.map((q) => h('td', stop(r.rowKey, q.questionId), drawn(cellOf(r.rowKey, q.questionId))))); })),
       h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, adding()), columns.map(() => h('td')))));
-    root.replaceChildren(table); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); asking.paint(); if (held) focus();
+    lines = columns.map(() => shape('svg', { class: 'rt-axis', 'aria-hidden': 'true' })); root.replaceChildren(table, ...lines); threads(); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); asking.paint(); if (held) focus();
+  }
+  // The thread of each question, in the theme's own yarn, knotted where a passage is tied to it.
+  let lines = [], drawing = 0; const threads = () => { if (lines.length && !drawing) drawing = requestAnimationFrame(async () => { drawing = 0; for (const x of table.querySelectorAll('.ask-small')) x._draw(); const late = o.coming?.('strand'), slot = late ? await late.then(() => o.slot, () => null) : o.slot; if (!dead) thread(slot || ((_n, g, c, plain) => plain(g, c))); }); };
+  function thread(slot) {
+    const top = root.getBoundingClientRect(), y = (v) => v - top.top + root.scrollTop; const all = lines.map((el, i) => {   // measured first, all of them, and then drawn
+      const u = el.getBoundingClientRect().width / 24, head = table.tHead.rows[0].cells[i + 1], beam = head?.querySelector('.ask-small')?.getBoundingClientRect(), b = head?.getBoundingClientRect(), end = table.tBodies[0].getBoundingClientRect().bottom, stuck = b ? b.top - table.tHead.getBoundingClientRect().top : 0; /* the questions stay in sight while the rest goes by; their threads do not */ if (!u || !beam) return null;
+      const parts = [{ from: y(beam.top - stuck) + beam.width / 150 * 22, hits: [] }]; // from the middle of the beam; facing sides leave the thread in sight, and what crosses it hangs in it
+      const mid = b.left + b.width / 2; for (const r of table.tBodies[0].rows) { const x = r.cells[i + 1].querySelector(':scope > .rt-slip'); if (!x) continue; const s = x.getBoundingClientRect(); if (s.right < mid || s.left > mid) { parts.at(-1).hits.push(y(s.top + s.height / 2)); continue; } parts.at(-1).to = y(s.top) - (table.matches('.large') ? 2 * u : 0); parts.push({ from: y(s.bottom) + (table.matches('.large') ? 2 * u : 0), hits: [] }); } parts.at(-1).to = y(end) + 14 * u;
+      return () => { el.style.left = b.left + b.width / 2 - top.left + root.scrollLeft + 'px'; drawAxis(el, { x: 0, parts, unit: u, slot, seed: 7 + i, thick: 3.8 }); };
+    }); for (const drawIt of all) drawIt?.();
   }
   const spot = (r = at.r, q = at.q) => table?.querySelector(`[data-r="${CSS.escape(r)}"][data-q="${CSS.escape(q)}"]`);
   function mark() { for (const el of table.querySelectorAll('.here')) el.classList.remove('here'); if (at.q) spot('', at.q)?.classList.add('here'); if (at.r) spot(at.r, '')?.classList.add('here'); }
   const focus = () => { const el = spot(); el?.focus({ preventScroll: true }); return el; };
   const shade = () => { root.classList.toggle('down', root.scrollTop > 0); root.classList.toggle('across', root.scrollLeft > 0); }; root.addEventListener('scroll', shade, { passive: true });
   let size = 0, soon = 0; const watch = new ResizeObserver(() => { const w = root.clientWidth; if (w === size) return; const first = !size; size = w; if (first || !table) return; cancelAnimationFrame(soon); soon = requestAnimationFrame(recut); }); watch.observe(root);
-  const recut = () => { if (!dead && table) cut([...table.querySelectorAll('.rt-words, .rt-book')]); }; document.fonts.addEventListener('loadingdone', recut);
+  const recut = () => { if (!dead && table) threads(); if (!dead && table) cut([...table.querySelectorAll('.rt-words, .rt-book')]); }; document.fonts.addEventListener('loadingdone', recut);
 
   // ---- the slip you are at ----
   const asking = makeAsking({ url: o.url, api: o.api, hear: o.hear, store: o.store, agents: o.agents, agentName: o.agentName, say: o.say, table: () => table, rows: () => data.rows, columns: () => data.columns, filled: (r, q) => cellOf(r, q).entries.length || cellOf(r, q).notFound, changed: () => { line = line.then(load).then(() => { if (!dead && !root.querySelector('.rt-finder input:focus, .rt-add:focus')) draw(); }, () => {}); }, closed: () => { if (!dead) focus(); } });
+  // Something else changed it: drawn anew when nothing here is in your hands, not a slip you act on, words you look for, or cells you choose.
+  let down = false, waiting = false, stale = false; root.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
+  const held = () => down || asking.on || root.contains(document.activeElement?.closest('.rt-whole, .rt-adding')) || [...root.querySelectorAll('.rt-find')].some((x) => x.value);
+  function follow() {
+    known = null; // the books and sources you can add
+    line = line.then(async () => {
+      if (dead) return; if (!held()) { const was = JSON.stringify(data); try { await load(); } catch (e) { if (e.status === 404 && !dead) o.gone(); throw e; } stale ||= JSON.stringify(data) !== was; if (dead || !stale) return; if (!held()) { stale = false; return draw(); } }
+      if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; follow(); }); }
+    }).catch(() => {});
+  }
   const act = (word, fn, more) => h('button', { type: 'button', class: 'word', ...more, onclick: fn }, word);
   function one(e, i, all) {
     const s = sideOf(e), mine = !waits(e), said = e.title && e.title !== e.quote ? e.title : '';
@@ -68,7 +101,7 @@ export async function makeTable(o) {
   }
   // As far up as it needs to stand in the window.
   function fit(el) {
-    const room = root.getBoundingClientRect(), most = room.height - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
+    const top = root.getBoundingClientRect().top + root.clientTop, room = { top, bottom: top + root.clientHeight }, /* without the scrollbar under it */ most = root.clientHeight - table.tHead.offsetHeight - 12; el.style.top = el.style.maxHeight = el.style.overflowY = ''; if (el.offsetHeight > most) { el.style.maxHeight = most + 'px'; el.style.overflowY = 'auto'; } const box = el.getBoundingClientRect(); if (box.bottom > room.bottom - 8) el.style.top = Math.max(room.top + table.tHead.offsetHeight + 4 - box.top, room.bottom - 8 - box.bottom) + el.offsetTop + 'px';
   }
   const open = (e) => { if (e?.textId) { o.keep(at); o.go(link(e)); } };
 
@@ -142,7 +175,7 @@ export async function makeTable(o) {
   });
 
   const leave = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && asking.stop()) { e.preventDefault(); e.stopPropagation(); } }; asking.el.addEventListener('keydown', leave);
-  const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
+  const destroy = () => { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); cancelAnimationFrame(drawing); document.fonts.removeEventListener('loadingdone', recut); root.remove(); };
   try { await load(); } catch (e) { destroy(); throw e; } if (!dead) draw();
-  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
+  return { root, focus, follow, look: () => threads(), say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy };
 }

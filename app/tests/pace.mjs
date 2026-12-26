@@ -20,6 +20,7 @@ function computer({ full, fixed = 0, beat = 16.67 }) {
   let now = 0;
   return {
     pace,
+    busy: ms => (fixed = ms), // with something else, from now on
     pass: ms => (now += ms),
     /** Draws for so many seconds: pictures a second in the last of them. */
     draw(how, seconds, hitch = 0) {
@@ -71,6 +72,34 @@ test('where fewer pixels do not help, all of them are drawn', () => {
   c.draw('travels', 6);
   assert.equal(c.pace.grain('travels'), 1);
 });
+test('a busy moment does not bring every pixel back while they are what takes the time', () => {
+  const c = computer({ full: 45 });
+  c.draw('travels', 2);
+  c.busy(30);
+  c.draw('travels', 1);
+  c.busy(0);
+  assert.ok(c.draw('travels', 2) >= 58);
+  assert.ok(c.pace.grain('travels') < 1);
+});
+test('one that was busy just when fewer pixels were tried is quick again after seconds, not after a minute', () => {
+  const c = computer({ full: 45 });
+  c.draw('travels', 0.7);
+  c.busy(34);
+  c.draw('travels', 1.5);
+  c.busy(0);
+  c.draw('travels', 8);
+  assert.ok(c.draw('travels', 1.5) >= 58);
+});
+test('one that was seen to be slow while only the birds drifted begins a journey with fewer', () => {
+  const c = computer({ full: 60 });
+  c.draw('drifts', 3);
+  assert.ok(c.draw('travels', 1) >= 55);
+  assert.equal(c.pace.grain('drifts'), 1);
+  const d = computer({ full: 14 });
+  d.draw('drifts', 3);
+  d.draw('travels', 0.1);
+  assert.equal(d.pace.grain('travels'), 1);
+});
 test('a screen that shows thirty pictures a second is not a weak computer', () => {
   const c = computer({ full: 5, beat: 33.33 });
   c.draw('travels', 8);
@@ -106,4 +135,5 @@ test('a weak one that is tried finer now and then stutters for a moment only', (
     assert.ok(c.draw('travels', 2) >= 58, `time ${i + 1}`);
   }
 });
+console.log(`failed: ${failed}`);
 process.exit(failed ? 1 : 0);

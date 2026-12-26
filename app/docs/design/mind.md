@@ -1,6 +1,6 @@
 # The mind
 
-Discoveries, Notes, Agents' memory, asking, the agents' hand and the Graph. Built on `frame.md`: its sizes, spaces, times and words apply here and are not repeated.
+Discoveries, Notes, asking, the agents' hand and the Graph. Built on `frame.md`: its sizes, spaces, times and words apply here and are not repeated.
 
 ## Whose words
 
@@ -60,18 +60,12 @@ Your own words. It holds your days and your folders. In the bar it takes the pla
 - *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
 - A PDF among your notes is shown under its name, page below page, each drawn when you come to it. One that cannot be read is named, and can be saved as a copy.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
-- **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
+- **Moving in** from another program is a look along somebody's shelf. Every folder is a thing on it, drawn as the theme draws your own writing: as large as what is in it, against the others, with the years it is from. They stand by where they go (*Notes*, *Your days*, *Studio*, *Library*, *Templates*), and what stays behind stands last, in outline. All of them are seen at once, twelve notes or two thousand: a folder within a folder shows when you look inside, or when it goes somewhere else than the one it is in. Three dots in the agents' inks stand over what agents may read; there are none until you say so, for one or for all. The one in hand lies open below, with the notes written last in it, and there you send it elsewhere. Space leaves it out and takes it along again. What was chosen for a folder goes for those in it until you say otherwise. Nothing is written before *Copy them in*, and the folder you came from is never touched.
+- **What came** is on the page itself, not counted out: a picture from one of the notes, the note most others lead to with the sentences that lead there, the last days, the notes written last. All of them open. As much of each is shown as lets the page be seen whole. Under them one line says how much came, and beside it stands what somebody may want to look at (*3 links lead nowhere*): pressed, the list takes the place of the notes, and gives it back.
 
-## Agents' memory
+## What agents remember
 
-What each agent takes you to be. A reading of you, not a record, and it must never look like Notes.
-
-- Three voices side by side, each in its own face and ink. No leaf: nothing here is a page.
-- **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller; *fairly sure* and *a guess* are then the same size, and the dotted line and the word tell them apart. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
-- Your correction stands directly under the claim, in your face and `--ground-ink`, and stays there. The claim is not deleted for being contested.
-- **None:** the agent's name and *Read me*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
-- Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time. In a wide window a short claim is set as large as a title.
-- *That is right*, *Not so*, *Forget it*. *Not so* opens one line under the claim to say what is so instead. *Forget it* takes it from the agent's memory and says so once, with *Undo*.
+Has no page. An agent keeps notes for itself about the work: the people of the novel, what holds in its world, how you want it written, what was decided. You never see them listed. Told *forget that* or *that is not so*, it does, and says so in a sentence.
 
 ## Asking
 
@@ -83,6 +77,21 @@ A question is asked beside the thing it is about, and the answer comes back ther
 - *Ask Codex too* puts the same question to a second agent, which does not see the first answer. If they differ, what divides them stands under both answers. Opened out, the two answers become the leaves of a join.
 - *Open out* sets the dialogue beside the page it is about. The last answer begins level with the words, tied to them by a thread, and grows downwards, so nothing you are reading moves.
 - An answer appears as it is written. It can always be stopped, and what had arrived is kept.
+
+## Errands
+
+A question that needs whole books read goes off with an agent, and you go on.
+
+- **Sending.** *Errand* stands under the line you write on, for a first question. The slip says what is read (this book, one of your shelves, or *Some books…*, chosen from the pile), then in one line how many calls, whose, and how many at most. Nothing goes before *Send off*. You stay where you are.
+- **While it reads**, its page has a stroke for every chapter of every book: faint, then in the agent's colour once read, and the one it is at is tall. Beside it where it is, in words you can check: *Walden, 7 of 20 chapters*. Never a share of a hundred. What it finds comes in at the top, with its passage open. *Stop* is one press.
+- **When it is back**, the claims stand under your question, one after the other, in the agent's hand. The chosen one is set as a thought is in a discovery, and a thread runs from it to its words, lifted out of the page of the book. `[` and `]` go from claim to claim, the arrows from passage to passage.
+- **Where it stands**, to the right of the page, is a table of contents: the book, and the chapters with words for the claim. The open chapter shows them, the others say how many they have. There are no strokes any more: what is not in it does not stand there.
+- **A draft of yours** is read as a book is. Its page has a hairline in your ink round it and no cloth, for it is not bound yet. *Open in the Studio*, at its foot, goes to the very words, chosen, and the way back leads to the same place. Nothing of it can be taken into a margin.
+- *Take* (`K`) puts the claim into the margin of the book, signed, with the way back to the errand. *Leave* (`X`) strikes it through. *Undo* takes back either.
+- **A claim without a passage** has a dotted line under it and the words *No passage*. It is not hidden, and it cannot be taken.
+- Below the claims: what else it noted, which chapters it did not read, and what reading them would cost.
+- **All of them** are on one page: running, waiting, back. One you have not looked at yet has a mark, and Discoveries says how many there are. No window opens and nothing sounds.
+- **None:** the name of the page, and *Send an agent off*.
 
 ## The hand
 
@@ -99,10 +108,12 @@ Five things people will ask for more than once:
 | Ask | Verb | What you get |
 | --- | --- | --- |
 | "Put what they each say about grief side by side" | `passages.gather` | Up to six passages on one spread, each with its cloth and its place, with a line under each from the agent |
-| "Follow this idea through my books" | `thread.follow` | A path of real pages in order, along one line at the foot, whole as far as you have come. The next stop is always one key away, and `Esc` returns you to where you left |
+| "Follow this idea through my books" | `thread.follow` | A path of real pages in order, along one line at the foot, whole as far as you have come. The next stop is always one key away, and *Step back* returns you to where you left |
 | "Just show me the argument" | `page.fold` | The chapter with all but the paragraphs that carry it folded to thin lines. Pressing a line opens it |
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
 | "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it a pile of leaves: the notes and passages it needs. One is open; of the others you see the book and the first line. A leaf's head opens its book beside the draft, at the words, in place of the pile; *Quote* sets the words into the draft with their source |
+| "Lead this morning with the lake" | `morning.compose` | Today's morning page, led by what was asked for |
+| "I want ninety thousand words by March" | `draft.aim` | The target beside your manuscript, as if you had set it. Step back gives you your own again; changing any of it makes it yours |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.
 
@@ -116,6 +127,16 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 - It moves when you move it, or when an agent does. Twenty seconds after the last touch it is still, and then it draws nothing and uses nothing.
 - While it moves it holds 60 frames a second on an ordinary laptop, at every size below.
 - **No books:** the name of the place, and *Import*. **One:** a drawing of that book, its chapters and what you marked. **Ten:** every book is named. **Five hundred:** names appear for groups first, then books, then passages, as you come closer. Names never overlap.
+
+## The pictures of the Graph
+
+An agent can make a graph look like nothing that was drawn beforehand ([COMPOSITIONS.md](../COMPOSITIONS.md)). What it made is looked at, not read about.
+
+- They are large pictures of **your** graph, one after another, as wide as the window lets them be, with the edges of the next and the last to be seen. No list of names and no grid.
+- Under a picture stand its title, whose hand it is with a sentence of what it was after, and three words: *Throw away*, *Hand on*, *Wear*.
+- The first sheet is blank: your graph in pencil on the theme's paper. What you have in mind is written where the title of a picture stands, and pressing an agent's name signs it.
+- While the agent works, each colour it mixes runs into the pencil drawing as a wash. Its first draft is seen only out of focus, the second more clearly, and sharp only what it was content with.
+- When you wear one, the sheet grows into the graph.
 
 ## Every screen, before it is done
 

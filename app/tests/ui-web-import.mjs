@@ -10,6 +10,8 @@ import {
   startRealServer,
   launchBrowser,
   createRunner,
+  createSampleEpub,
+  importEpubApi,
   waitForCondition,
 } from './ui-harness.mjs';
 import { importWebPage } from '../server/import/web.mjs';
@@ -136,16 +138,28 @@ try {
     await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'failed URL not dismissed');
   });
 
+  await runner.check('an address the archive answers late is followed to its end, and one it did not take stays in the list', async () => {
+    const says = (what, why) => waitForCondition(async () => new RegExp(`^${what}$`).test(await page.locator('.adding').innerText().catch(() => '')), why).catch(async (e) => { throw new Error(e.message + ': ' + await page.locator('.adding').innerText()); });
+    const give = async (url) => { await page.locator('.lib-from').focus(); await page.keyboard.press('ArrowDown'); await page.waitForSelector('.menu-list'); await page.keyboard.press('End'); await page.keyboard.press('Enter'); await page.waitForSelector('.adding-url-in'); await page.keyboard.type(url); await page.keyboard.press('Enter'); };
+    const late = async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); }, refused = (route) => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Not now.' }) });
+    await page.route('**/api/import/url', refused); await give('https://first.invalid/page'); await says('1 not added', 'it is not said'); await page.unroute('**/api/import/url', refused);
+    await page.route('**/api/import/url', late); await give('https://second.invalid/page'); await says('2 not added', 'the late one is not followed'); await page.unroute('**/api/import/url', late);
+    await page.locator('.adding > .word').first().click(); for (let n = 2; n; n--) { await waitForCondition(async () => await page.locator('.adding-row').count() === n, 'not ' + n + ' in the list'); await page.locator('.adding-row button', { hasText: 'Leave it' }).first().click(); }
+    await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'the line stays');
+  });
+
   await runner.check('changed web page shows its title, "Changed since. Take the new one?" with Yes and No; No keeps old, Yes replaces keeping marks', async () => {
     // Stage a newer copy of the saved web page, write a paused state:'same', sameReason:'changed' item,
     // and restart the real server so it loads the persisted queue item cleanly.
     const stageDir = path.join(archiveDir, '.alexandria', 'import-staging');
     fs.mkdirSync(stageDir, { recursive: true });
+    const qPath = path.join(archiveDir, '.alexandria', 'import-queue.json');
     const injectChangedItem = async (id, extraText) => {
+      // The server says that an item is gone a moment before its file does. Stopped in between, it would bring the item back.
+      await waitForCondition(async () => { try { return !fs.existsSync(qPath) || JSON.parse(fs.readFileSync(qPath, 'utf8')).items.every((x) => x.state === 'done'); } catch { return false; } }, 'the queue file still has an item that was dismissed', 10000);
       await srv.stop();
       const stageFile = path.join(stageDir, `${id}.html`);
       fs.writeFileSync(stageFile, makePageHtml('On Harbor Light', extraText), 'utf8');
-      const qPath = path.join(archiveDir, '.alexandria', 'import-queue.json');
       const cur = fs.existsSync(qPath) ? JSON.parse(fs.readFileSync(qPath, 'utf8')) : { version: 1, items: [] };
       cur.items.push({
         id,
@@ -197,6 +211,7 @@ try {
     await page.waitForSelector('.lib-from');
     await waitForCondition(async () => /^1 not added$/.test(await page.locator('.adding').innerText().catch(() => '')), async () => `second changed item not shown; adding=${JSON.stringify(await page.locator('.adding').innerText().catch(() => ''))}`, 15000);
     await page.locator('.adding > .word').first().click();
+    await page.route('**/api/import/imp-web-changed-yes', async (route) => { await new Promise((r) => setTimeout(r, 700)); await route.continue(); }); // a slow answer: the question is gone all the same
     await page.locator('.adding-row').first().getByRole('button', { name: 'Yes' }).click();
     await waitForCondition(async () => !(await page.locator('.adding').isVisible()), 'Yes did not complete replace', 15000);
 
@@ -204,6 +219,23 @@ try {
     ok(JSON.stringify(afterYesText).includes('Second edition accepted.'), 'Yes must replace with newer copy');
     const corpusAfter = await (await fetch(`${srv.baseUrl}/api/corpus.json`, { headers: srv.headers })).json();
     ok((corpusAfter.annotations || []).some((a) => a.workId === saved.work.id && a.note === 'My own marginal note.'), 'Personal mark/note must stay intact after Yes');
+  });
+
+  await runner.check('an address you have typed stays when a book comes from elsewhere, and the book is shown when its line is closed', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+    await page.locator('.lib-from').click();
+    await page.locator('.menu-list [role=menuitem]', { hasText: 'A web page' }).click();
+    const input = page.locator('.adding-url-in'), book = page.locator('.shelf [role=option][aria-label^="Northern Soundings"]');
+    await input.fill('https://example.org/half-an-addr');
+    await page.locator('.shelf').focus(); // the keyboard is elsewhere
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).on('elsewhere', () => { window.__came = true; }));
+    await importEpubApi(srv.baseUrl, createSampleEpub({ title: 'Northern Soundings', author: 'Ada Marsh' }), 'soundings.epub', srv.token);
+    await page.waitForFunction(() => window.__came);
+    await page.waitForTimeout(900); // as long as it takes to be read and drawn
+    ok(await input.isVisible() && await input.inputValue() === 'https://example.org/half-an-addr', 'the address is gone');
+    await input.focus();
+    await page.keyboard.press('Escape');
+    await book.waitFor({ state: 'attached' });
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

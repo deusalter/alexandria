@@ -6,12 +6,13 @@
 
 import crypto from 'node:crypto';
 import { todayIso } from '../fs-atomic.mjs';
-import { getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
+import { classifyCliError, getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
 import {
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
   recordOutbound,
+  markUnsent,
 } from '../memory/privacy.mjs';
 import { evaluateAgentAccess } from '../notes/privacy.mjs';
 import {
@@ -30,6 +31,9 @@ export const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
 // CONTEST_ANSWER_AGENT_IDS below across every CLI marked isolated in agents/cli.mjs
 // (all run with useMcp: false and zero file or shell tools).
 export const JUDGE_AGENT_IDS = ['claude'];
+// Who may be asked while you write, the first that is there before the others. Only those that were measured, find as
+// well and stay as silent (docs/quality-eval/while-writing.md).
+export const WHILE_WRITING_AGENT_IDS = ['claude', 'antigravity'];
 export const CONTEST_ANSWER_AGENT_IDS = VALID_AGENT_IDS.filter((id) => getAgentIsolation(id).isolated);
 export const VALID_DISCOVERY_KINDS = [
   'echo',
@@ -70,6 +74,12 @@ export function assertIsolatedJudgeAgent(agentId) {
     );
     err.statusCode = 400;
     throw err;
+  }
+}
+
+function assertWhileWritingAgent(agentId) {
+  if (!WHILE_WRITING_AGENT_IDS.includes(agentId) || !getAgentIsolation(agentId).isolated) {
+    throw Object.assign(new Error(`Agent ${agentId} is not asked while you write. Use ${WHILE_WRITING_AGENT_IDS.join(' or ')}.`), { statusCode: 400 });
   }
 }
 
@@ -364,6 +374,16 @@ export async function checkRefsPrivacy(archiveDir, entries = [], { archive = nul
 
 // ---------- Isolated CLI execution (delegated to the single launcher in agents/cli.mjs) ----------
 
+/** An answer nobody can read says nothing of the passages, and what was wrong with it is of no use to you. */
+export const UNREADABLE = 'The agent’s answer could not be read.';
+/** The agent's trouble and not that of the passages: they can be looked at again as soon as it is over. */
+export const isAgentsTrouble = (err) => ['quota', 'signed_out', 'not_installed', 'outdated', 'offline', 'busy'].includes(err?.errorCode);
+
+const notInstalled = (agentId) => {
+  const { message, code } = classifyCliError(agentId, { installed: false });
+  return Object.assign(new Error(message), { errorCode: code, statusCode: 503 });
+};
+
 async function resolveInstalledJudgeBin(agentId) {
   let info = await probeSingleAgent(agentId, false);
   if (!info || !info.installed || !info.bin) {
@@ -387,6 +407,8 @@ export async function runIsolatedAgentPrompt({
   allowContestAgents = false,
   model = null,
   typed = '',
+  outboundId = null,
+  whileWriting = false,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -395,20 +417,18 @@ export async function runIsolatedAgentPrompt({
     throw err;
   }
   const activeRunner = getConversationRunner();
-  if (!activeRunner) {
-    if (allowContestAgents) assertIsolatedContestAgent(agentId);
-    else assertIsolatedJudgeAgent(agentId);
-  }
-  if (signal?.aborted) {
-    const err = new Error('Discovery check cancelled.');
-    err.aborted = true;
-    throw err;
-  }
-
-  const resolvedBin = activeRunner ? null : (bin || await resolveInstalledJudgeBin(agentId));
-  if (!activeRunner && !resolvedBin) {
-    const err = new Error(`Agent ${agentId} is not installed.`);
-    err.statusCode = 503;
+  let resolvedBin = null;
+  try {
+    if (!activeRunner) {
+      if (allowContestAgents) assertIsolatedContestAgent(agentId);
+      else if (whileWriting) assertWhileWritingAgent(agentId);
+      else assertIsolatedJudgeAgent(agentId);
+    }
+    if (signal?.aborted) throw Object.assign(new Error('Discovery check cancelled.'), { aborted: true });
+    if (!activeRunner) resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
+    if (!activeRunner && !resolvedBin) throw notInstalled(agentId);
+  } catch (err) {
+    if (archiveDir && outboundId) await markUnsent(archiveDir, outboundId, err.message).catch(() => {});
     throw err;
   }
 
@@ -422,8 +442,10 @@ export async function runIsolatedAgentPrompt({
       onDelta,
       useMcp: false,
       timeoutMs,
+      outboundId,
       bin: resolvedBin,
       model,
+      quick: whileWriting,
     });
     return String(out || '').trim();
   } catch (err) {
@@ -1067,10 +1089,11 @@ export function validateJudgementOutput(parsed, candidate, archive, {
   return { accepted: true, malformed: false, discovery, reason: null };
 }
 
-async function invokeAgentWithAudit({
+export async function invokeAgentWithAudit({
   archiveDir,
   agentId,
   purpose,
+  place = 'discoveries',
   items,
   prompt,
   runner,
@@ -1102,10 +1125,7 @@ async function invokeAgentWithAudit({
     }
     preResolvedBin = await resolveInstalledJudgeBin(agentId);
     if (!preResolvedBin) {
-      const err = new Error(`Agent ${agentId} is not installed.`);
-      err.statusCode = 503;
-      err.dispatched = false;
-      throw err;
+      throw Object.assign(notInstalled(agentId), { dispatched: false });
     }
   }
 
@@ -1115,7 +1135,7 @@ async function invokeAgentWithAudit({
       const rec = await recordOutbound(archiveDir, {
         agent: agentId,
         purpose,
-        place: 'discoveries',
+        place,
         items,
         excluded: [],
         promptChars: prompt.length,
@@ -1141,6 +1161,7 @@ async function invokeAgentWithAudit({
         useMcp: false,
         timeoutMs,
         runner: globalRunner,
+        outboundId,
         typed,
       });
     } else {
@@ -1154,6 +1175,7 @@ async function invokeAgentWithAudit({
         onDelta,
         allowContestAgents,
         typed,
+        outboundId,
       });
     }
   } catch (err) {
