@@ -46,7 +46,7 @@ import { createAsker } from './ask.mjs';
 import { createUpdater, tidyUpdates } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
 import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
-import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+import { loadLook, loadWindowState, saveLook, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -231,6 +231,7 @@ let focusMode = false;
 let currentLight = 'day';
 let currentTheme = 'mordant';
 let currentGround = '#F3EDDD';
+let keptLook = ''; // what was last written down of how the window looked
 let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
@@ -1635,6 +1636,11 @@ function registerIpcHandlers() {
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
     drawButtons(mainWindow, { night: payload.light === 'night', ink: payload.barInk, height: payload.barHeight });
+    const look = { night: currentLight === 'night', ground: currentGround, ink: payload.barInk || '', height: Number(payload.barHeight) || 0 };
+    if (!smokeTest && JSON.stringify(look) !== keptLook) {
+      keptLook = JSON.stringify(look);
+      void saveLook(getUserDataDir(), look).catch(() => {});
+    }
   });
 
   ipcMain.on('desktop:has-recovery-draft-sync', (event, draftKey) => {
@@ -1731,6 +1737,7 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
   );
 
   const appIcon = resolveAppIconPath({ appDir: APP_DIR });
+  const look = await loadLook(getUserDataDir());
   const win = new BrowserWindow({
     x: resolvedBounds.x,
     y: resolvedBounds.y,
@@ -1740,8 +1747,8 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
     minHeight: MIN_WINDOW_HEIGHT,
     title: formatWindowTitle(serverInfo.archiveDir),
     ...(appIcon ? { icon: appIcon } : {}),
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : edgeOptions({ night: nativeTheme.shouldUseDarkColors, height: 63 })),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 20, y: 26 } } : edgeOptions(look || { night: nativeTheme.shouldUseDarkColors, height: 63 })),
+    backgroundColor: look?.ground || (nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4'),
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
   });
@@ -2237,6 +2244,9 @@ app.on('open-file', (event, filePath) => {
 });
 
 const gotSingleInstanceLock = smokeTest ? true : app.requestSingleInstanceLock();
+// The name Windows knows the app by is the one its shortcuts carry (appId in electron-builder.yml). Without it the window
+// stands in the task bar apart from the pinned icon, and Windows calls the app "electron.app.Alexandria" in its messages.
+if (process.platform === 'win32') app.setAppUserModelId('org.alexandria.desktop');
 
 if (!gotSingleInstanceLock) {
   app.quit();
