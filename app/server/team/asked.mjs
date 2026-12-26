@@ -26,7 +26,7 @@ import { withoutPlace } from '../notes/same-name.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { placeOf } from '../../ui/team/near.js';
-import { closed, struck } from '../../ui/desk/withheld.js';
+import { closed, given as bare, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
 import { watchReading } from './eye.mjs';
 import { against, asItWas, besideWords, changeIn, find, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
@@ -86,8 +86,8 @@ export async function planAsked(archiveDir, ms, body) {
 // ---- what is said to the agent ----
 function within(lines, room, more) { const out = []; for (const [i, l] of lines.entries()) { room -= l.length + 1; if (room < 0) { out.push(more(lines.length - i)); break; } out.push(l); } return out; }
 /** What goes along with the request, so that it need not be fetched page by page: what you pointed at, their page and the notes that name them, and the chapters they are in, those first in which they are most, as long as there is room. `given`: what stands there whole. */
-function material(r, reach, novel, was, room) {
-  const chapters = reach.chapters.filter((c) => c.open), notes = reach.notes.filter((n) => n.open), items = [], given = new Set(), out = [`# ${novel.title}`], rows = (more) => chapters.map((c) => `[${c.ref}] ${c.n}. ${c.title}, ${c.words} words${more && c.summary ? ': ' + short(c.summary, 240) : ''}`), told = rows(true).join('\n').length > room / 5 ? rows(false) : rows(true);
+function material(r, reach, { id, ...its }, was, room) {
+  const novel = { id, title: bare(its.title) }, chapters = reach.chapters.filter((c) => c.open).map((c) => ({ ...c, title: bare(c.title), summary: bare(c.summary) })), notes = reach.notes.filter((n) => n.open), items = [], given = new Set(), out = [`# ${novel.title}`], rows = (more) => chapters.map((c) => `[${c.ref}] ${c.n}. ${c.title}, ${c.words} words${more && c.summary ? ': ' + short(c.summary, 240) : ''}`), told = rows(true).join('\n').length > room / 5 ? rows(false) : rows(true);
   out.push(['## The chapters', ...within(told, room / 4, (n) => `and ${n} more, up to [${chapters.at(-1).ref}]`)].join('\n'));
   if (notes.length) out.push(['## The notes for it', ...within(notes.map((n) => `[note:${n.path}] ${n.words} words`), room / 8, (n) => `and ${n} more, which list_notes gives by folder`)].join('\n'));
   const { n, part, path: page } = r.about; items.push({ ref: novel.id, manuscriptId: novel.id, kind: 'manuscript', title: novel.title, text: out.join('\n\n') }); let left = room - out.join('\n\n').length;
@@ -113,7 +113,7 @@ async function before(chain, reach, most, { chapter, note, open, textOf }, hits)
   const out = [];
   for (const b of chain) {
     if (!await open(b)) continue; const said = [], items = [];
-    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0); said.push(`- ${c.where}: ${stands ? 'your change stands' : c.state === 'made' ? 'the writer has written over your change' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', c.where, said.at(-1)]); }
+    for (const c of b.changes) { if (!(c.n ? chapter(c) : c.path && await note(c.path))) continue; const where = bare(c.where), stands = c.state === 'made' && (!c.instead || placeOf(await textOf(c.ref) || '', c, c.instead) >= 0); said.push(`- ${where}: ${stands ? 'your change stands' : c.state === 'made' ? 'the writer has written over your change' : c.state === 'back' || c.state === 'left' ? 'the writer took your change back' : c.proposed ? 'your proposal waits' : 'your change waits'}: ${short(forAgents(c.instead), 300)}`); items.push([c.ref, c.n ? 'chapter' : 'note', where, said.at(-1)]); }
     for (const f of b.found || []) { const l = [f.first, f.second].filter(Boolean); if (f.state !== 'open' || !(await Promise.all(l.map(async (s) => (s.ref.startsWith('note:') ? await note(s.ref.slice(5)) : reach.chapters.some((c) => c.ref === s.ref && c.open)) && standsOpen(await textOf(s.ref), s) >= 0))).every(Boolean)) continue; said.push(`- you saw in ${l.map((s) => `[${s.ref}] “${short(s.words, 120)}”`).join(' and ')}: ${f.why}`); for (const s of l) items.push([s.ref, s.ref.startsWith('note:') ? 'note' : 'chapter', s.ref, said.at(-1)]); }
     for (const p of b.pages) { if (!p.path || !await note(p.path)) continue; said.push(`- your page [note:${p.path}]${p.state === 'back' ? ', which the writer took back' : ''}`); items.push([`note:${p.path}`, 'note', p.title, said.at(-1)]); }
     const top = [`The writer asked: ${b.ask}`, b.say && `${b.agents ? 'The answer' : 'You answered'}: ${b.say}`, ...(b.parts || []).map((p) => p.say && `${AGENT_DISPLAY_NAME[p.by]} answered: ${p.say}`)].filter(Boolean).join('\n'), text = [top, ...said].join('\n'); if (!hits(text).size) out.push({ text, items: [{ ref: `${b.id}:request`, kind: 'request', title: 'What you asked before', text: top }, ...items.map(([ref, kind, title, text]) => ({ ref, kind, title, text, ...(kind === 'chapter' && { manuscriptId: reach.id }) }))] });
