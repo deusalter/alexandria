@@ -55,7 +55,7 @@ try {
     const add = [...Array(120)].map((_, i) => new Date(Date.now() - (i + 1) * 864e5).toISOString().slice(0, 10)), file = (d) => path.join(dir, 'memory/yours', d + '-many.md');
     for (const [from, to] of [[0, 25], [25, 70], [70, 120]]) {
       add.slice(from, to).forEach((d) => fs.writeFileSync(file(d), `---\nid: h-${d}-m\ndate: ${d}\ntitle: ${d}\nkind: journal\n---\n\nSome words.\n`));
-      const q = await open('night'); await q.waitForFunction((n) => document.querySelectorAll('.db-day').length > n, to); await q.waitForSelector('.luc-moon'); await q.waitForSelector('.fe > i', { state: 'attached' }); if (to === 25) await q.waitForSelector('.luc-tonight canvas');
+      const q = await open('night'); await q.waitForFunction((n) => document.querySelectorAll('.db-day').length > n, to); await q.waitForSelector('.luc-moon'); await q.waitForSelector('.fe > i', { state: 'attached' }); await q.waitForSelector('.luc-tonight', { state: 'attached' }); if (to === 25) await q.waitForSelector('.luc-tonight canvas');
       const on = await q.evaluate(() => { const m = document.querySelector('.luc-tonight'); if (m.hidden) return []; const b = m.getBoundingClientRect(); return [...document.querySelectorAll('.fe > *')].filter((l) => l.getBoundingClientRect().bottom > b.top).map((l) => l.textContent); }); assert.deepEqual(on, [], `${to} days`); await q.context().close();
     }
     add.forEach((d) => fs.rmSync(file(d)));
