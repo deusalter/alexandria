@@ -273,6 +273,7 @@ export async function note(P, at) {
     if (path) {
       const same = title.value === called(); // or you are giving it one here, and that is next
       P.path = path;
+      P.work?.find();
       if (!NAMELESS.test(stem(path))) untitled = false; // it was given a name there, and does not take its first line for one
       if (same) sayName();
       now = (await ask('/api/notes/file', { path }).catch(() => null))?.note;
@@ -545,6 +546,7 @@ export async function note(P, at) {
       lastWroteMoved(P.path, to);
       renamed(place => newName(place, { from: P.path, to }));
       P.path = to;
+      P.work?.find();
       untitled = false;
       sayName(asked);
       forget();

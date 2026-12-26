@@ -2,6 +2,7 @@
 // in one line what it begins with, which notes belong to the novel, and whether you want to see the work before it is done.
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
+import { quoted } from './back.js';
 import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeThread } from './thread.js';
 
@@ -25,7 +26,7 @@ export function makeAsking(o) {
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
   function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
-  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? `“${c.title}”` : c.title);
+  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? quoted(c.title) : c.title);
   // One of several with the arrows, as everywhere; in a list you tick, each is a stop of its own.
   const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: true }); if (e.currentTarget === who) document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
 
@@ -35,7 +36,7 @@ export function makeAsking(o) {
   async function belongs(what) { try { await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
   function draw() {
     if (dead || !plan) return; const k = picker.contains(document.activeElement) && document.activeElement.dataset.k, { novel } = plan, c = here(), { chapters, notes } = plan.reads;
-    name.textContent = (c?.kind === 'words' ? 'These words' : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
+    name.textContent = (c?.kind === 'words' ? quoted(c.title) : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
     thread.draw(plan.thread, { name: name.textContent, wide: o.wide() });
     const first = [...notes.map(base), chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
     told.replaceChildren(word('reads', first.length ? some(first) : 'Reads what it needs', 'Begins with'), plan.folders.length ? word('folders', novel.folders.length ? some(novel.folders.map(base)) : 'No notes', 'The notes of this novel') : '', h('button', { type: 'button', role: 'switch', class: 'thr-first', 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
