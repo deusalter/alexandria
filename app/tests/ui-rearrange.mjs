@@ -454,7 +454,7 @@ try {
       const [own] = await direct('desk.set', { chapter: two, beside: [road.id, `${id}/01`] });
       must(own.status === 'applied', own.why);
       await is('#studio/' + two);
-      await page.waitForFunction(() => document.querySelectorAll('.dk-pile .leaf').length === 2);
+      await page.waitForFunction(() => { const l = [...document.querySelectorAll('.dk-pile .leaf')]; return l.length === 2 && l.every(x => x.checkVisibility({ opacityProperty: true })); }); // a page is seen once its faces are there
       const [other, same] = await page.evaluate(() =>
         [...document.querySelectorAll('.dk-pile .leaf')].map(l => {
           const { top, bottom } = l.getBoundingClientRect();
