@@ -20,7 +20,7 @@ const window_ = /Discoveries|Settings|Templates|Bookmark/;
 await check('a note is printed whole, with its name, and a wide table stays on the sheet', async () => {
   const p = await t.page('#reader/' + ID); await p.evaluate(() => { AX.setLight('night'); location.hash = '#human-memory/n/Long.md'; }); await p.locator('.sheet', { hasText: 'The very last words.' }).waitFor();
   const all = await printed(p), words = all.map((x) => x.words).join(' '); ok(all.length > 2, all.length + ' pages'); ok(words.startsWith('Long'), words.slice(0, 80)); ok(words.includes('The very last words.')); for (let i = 0; i < 90; i++) ok(words.includes(`number ${i} of`), 'paragraph ' + i);
-  ok(!window_.test(words), 'something of the window'); ok(all.every((x) => x.right <= 1), 'something is cut off at the right'); await p.emulateMedia({ media: 'print' });
+  ok(!window_.test(words), 'something of the window'); ok(all.every((x) => x.right <= 1), 'something is cut off at the right'); ok(all.at(-1).words.trim(), 'an empty sheet at the end'); await p.emulateMedia({ media: 'print' });
   equal(await p.evaluate(() => [getComputedStyle(document.body).backgroundColor, getComputedStyle(document.querySelector('.sheet p')).color]), ['rgb(255, 255, 255)', 'rgb(17, 17, 17)'], 'black on white, at night too');
   await p.emulateMedia({ media: 'screen' }); ok(await p.locator('#head').isVisible(), 'the window is as it was'); await p.close();
 });
@@ -29,6 +29,16 @@ for (const turned of [false, true]) await check('a chapter is printed whole, rea
   const dir = path.join(t.dir, 'books', 'w-moby-dick', 'text'), want = fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))).find((x) => x.id === ID).blocks.filter((x) => x.kind === 'p'), plain = (x) => x.replace(/[^a-z]/gi, '');
   const all = await printed(p), words = plain(all.map((x) => x.words).join('')); ok(all.length > 2, all.length + ' pages'); ok(!window_.test(all.map((x) => x.words).join(' ')), 'something of the window');
   for (const b of want.slice(1)) ok(words.includes(plain(b.text).slice(-60)), 'not there: ' + b.text.slice(-60)); await p.close();
+});
+await check('in every theme, by day and at night, a chapter is black, with its title and its first letter in their places', async () => {
+  const p = await t.page('#reader/' + ID); await p.emulateMedia({ media: 'print' });
+  for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
+    await p.evaluate(async ([theme, light]) => { AX.userSetTheme(theme); AX.setLight(light); const on = document.documentElement.dataset; while (on.theme !== theme || on.light !== light || !document.querySelector('.reading-now .column .drop')) await new Promise((r) => setTimeout(r, 20)); }, [theme, light]);
+    const got = await p.evaluate(() => { const q = (s) => document.querySelector('.reading-now .column ' + s), of = (el, part) => getComputedStyle(el, part).color, black = 'rgb(17, 17, 17)', a = q('.text-title').getBoundingClientRect(), b = q('.drop').getBoundingClientRect();
+      const wrong = [...document.querySelectorAll('.reading-now .column :is(h1, p, .chap, .led)')].filter((x) => x.checkVisibility() && of(x) !== black).length + (of(q('.drop'), '::first-letter') !== black);
+      return [wrong, a.bottom <= b.top, [...document.querySelectorAll('.reading-now .column :is(canvas, svg, .opens)')].filter((x) => x.checkVisibility()).length, a.height < 200]; });
+    equal(got, [0, true, 0, true], theme + ' ' + light);
+  } await p.close();
 });
 await check('the days are printed one under the other', async () => {
   const p = await t.page('#reader/' + ID); await p.evaluate(() => { location.hash = '#human-memory/days'; }); await p.locator('.db', { hasText: 'It ended at night.' }).waitFor();
