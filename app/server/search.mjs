@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
-import { alike, ASKING, begunDotted, bestIn, COMMON, dotted, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
+import { alike, asPrinted, ASKING, begunDotted, bestIn, COMMON, dotted, elided, enough, fold, GOES_ON, holdsWhole, HOW, HYPHEN, inHebrew, isPhrase, isSmall, leads, loosely, mayPart, nearly, outgrown, PARTED, seek, telling, telltale, termsOf, UNSPACED } from '../ui/js/match.js';
 import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
@@ -63,12 +63,14 @@ const IN_WORD = '[\\p{L}\\p{N}\\p{M}]';
 const NASAL = /^[ङञणनम]्$/;
 const parted = (word) => [...word].join(HYPHEN);
 /** These words one after another in normalized text, with `between` between them. grows: the last may go on. Where a
- *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it. */
-function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false } = {}) {
+ *  script has no spaces they stand anywhere; in Arabic and Hebrew the small words set against the first are part of it.
+ *  one: they were typed as one word, with a hyphen or without an apostrophe (`asPrinted`). */
+function saying(words, { between = '[^\\p{L}\\p{N}\\p{M}]+', grows = false, one = null } = {}) {
   const said = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), begun = grows && begunDotted(words.at(-1));
   if (begun) said.push(`(?:${said.pop()}|${begun})`);
   if (words.some((w) => UNSPACED.test(w))) return `(${said.join('[^\\p{L}\\p{N}\\p{M}]*')})`;
   if (words.length === 1 && mayPart(words[0])) said[0] = parted(words[0]);
+  if (one) said.splice(0, Infinity, asPrinted(one, grows));
   const before = leads(words.join(' ')), open = grows || GOES_ON.test(words.at(-1));
   return `(?<!${IN_WORD})(${before.length ? `(?:${before.join('|')})?` : ''}${said.join(between)}${open ? `${IN_WORD}*` : `(?!${IN_WORD})`})`;
 }
@@ -181,6 +183,13 @@ function tokenizeWords(str) {
   return matches || [];
 }
 
+/** How a phrase is looked for: { one, re }. one: it was typed as one word, and may be printed with a hyphen, an apostrophe or without. */
+function asOne(typed, words, how = {}) {
+  const word = normalizeSimple(typed).replace(/[\u2010\u2011]/g, '-').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}\p{M}]+$/gu, '');
+  const one = words.length > 1 ? word === words.join('-') && word : elided(words[0]) && words[0];
+  return { one: one || null, re: new RegExp(saying(words, { ...how, one }), 'gu') };
+}
+
 /**
  * Parse arbitrary user search text into a safe SQLite FTS5 MATCH query and normalized match specs.
  * Never throws on unmatched quotes, wildcards, brackets, punctuation, or FTS operators (AND/OR/NOT).
@@ -216,7 +225,7 @@ export function parseSearchQuery(rawQuery) {
           phrases.push({
             words,
             text: words.join(' '),
-            re: new RegExp(saying(words), 'gu'),
+            ...asOne(inside, words),
           });
           lastUnquotedKind = null;
         }
@@ -246,7 +255,7 @@ export function parseSearchQuery(rawQuery) {
         compound: true,
         hyphen: isHyphenCompound,
         between,
-        re: new RegExp(saying(words, { between, grows: allowPrefix }), 'gu'),
+        ...asOne(chunk, words, { between, grows: allowPrefix }),
       });
       lastUnquotedKind = 'compound';
     } else if (words.length === 1) {
@@ -270,14 +279,14 @@ export function parseSearchQuery(rawQuery) {
     const lastPh = phrases[phrases.length - 1];
     if (lastPh.words[lastPh.words.length - 1].length >= (lastPh.hyphen ? 2 : 3) && !lastPh.prefix) {
       lastPh.prefix = true;
-      lastPh.re = new RegExp(saying(lastPh.words, { between: lastPh.between, grows: true }), 'gu');
+      lastPh.re = new RegExp(saying(lastPh.words, { between: lastPh.between, grows: true, one: lastPh.one }), 'gu');
     }
   }
 
   const last = lastUnquotedKind === 'term' ? terms.at(-1) : lastUnquotedKind === 'compound' ? phrases.at(-1) : null;
   // What is set against a word in Korean, Arabic or Hebrew needs more than its letters: such a word is a phrase of one.
-  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word) || (t.prefix && begunDotted(t.word)))) {
-    phrases.push({ words: [t.word], text: t.word, prefix: t.prefix, term: true, re: new RegExp(saying([t.word], { grows: t.prefix }), 'gu') });
+  for (const t of terms.filter((t) => leads(t.word).length || GOES_ON.test(t.word) || (t.prefix && begunDotted(t.word)) || elided(t.word))) {
+    phrases.push({ words: [t.word], text: t.word, prefix: t.prefix, term: true, ...asOne(t.word, [t.word], { grows: t.prefix }) });
   }
   if (phrases.some((ph) => ph.term)) terms.splice(0, Infinity, ...terms.filter((t) => !phrases.some((ph) => ph.term && ph.text === t.word)));
 
@@ -289,7 +298,7 @@ export function parseSearchQuery(rawQuery) {
   // The same with every word at its end. "lit" is said by "little" too while it may still be growing, but where it stands itself comes first.
   const grows = !CJK_RE.test(clipped) && [...phrases, ...terms].some((x) => x.prefix);
   parsed.whole = !grows ? null : lookedFor(clipped,
-    phrases.map((p) => (p.prefix ? { ...p, prefix: false, re: new RegExp(saying(p.words, { between: p.between }), 'gu') } : p)),
+    phrases.map((p) => (p.prefix ? { ...p, prefix: false, re: new RegExp(saying(p.words, { between: p.between, one: p.one }), 'gu') } : p)),
     terms.map((t) => (t.prefix ? { ...t, prefix: false } : t)), false);
   return parsed;
 }
@@ -298,7 +307,7 @@ const CLOSE = 40; // so many words apart at most, words stand in one passage
 
 /** What was typed as it is looked for: anywhere (`ftsMatch`), close together (`near`: those that tell, where there are several), and all in a row (`asTyped`). The last two are null where they say no more than the first. */
 function lookedFor(clipped, phrases, terms, grows) {
-  const all = [...phrases.map((p) => [p.words.join(' '), p.prefix]), ...terms.map((t) => [t.word, t.prefix])], tell = all.filter(([words]) => !isSmall(words));
+  const all = [...phrases.map((p) => [p.one || p.words.join(' '), p.prefix]), ...terms.map((t) => [t.word, t.prefix])], tell = all.filter(([words]) => !isSmall(words));
   // One word alone is a row too where Korean, Arabic or Hebrew may set small words against it: without them it comes first.
   const cjk = CJK_RE.test(clipped), said = cjk ? [] : tokenizeWords(clipped.replace(/"/g, ' ')), more = leads(said.join(' ')).length > 0 || GOES_ON.test(said.at(-1) || '');
   const words = all.length > 1 || (more && !grows) ? said : null;
@@ -331,7 +340,7 @@ function textMatchesAllParsed(rawText, parsed) {
   const norm = normalizeSimple(rawText);
   if (!norm) return false;
   for (const ph of parsed.phrases) {
-    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && mayPart(ph.words[0]) && PARTED.test(norm))) return false;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && ((mayPart(ph.words[0]) && PARTED.test(norm)) || (ph.one && norm.includes("'"))))) return false;
     ph.re.lastIndex = 0;
     if (!ph.re.test(norm)) return false;
   }
@@ -377,7 +386,7 @@ function findMatchRangesInText(rawText, parsed, met = null) {
   // 1. Exact phrases (words separated by non-word runs)
   for (const ph of parsed.phrases) {
     // Fast pre-check: first word must appear in norm
-    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && mayPart(ph.words[0]) && PARTED.test(norm))) continue;
+    if (!ph.term && norm.indexOf(ph.words[0]) === -1 && !(ph.words.length === 1 && ((mayPart(ph.words[0]) && PARTED.test(norm)) || (ph.one && norm.includes("'"))))) continue;
     const re = ph.re, isPhrase = ph.words.length > 1, small = isSmall(ph.text); // Search sends every finished word in quotes
     re.lastIndex = 0;
     let m, some = 0;
@@ -1149,7 +1158,7 @@ async function searchInReadingOrder(idx, parsed, { workId, manuscriptId, allowed
     own has any that tells. A title page, called as the book is, has no title of its own. */
 function namedOnly(idx, parsed) {
   const token = (p, words) => forIndex(words, p.prefix);
-  const all = [...parsed.phrases.map((p) => ({ said: token(p, p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
+  const all = [...parsed.phrases.map((p) => ({ said: token(p, p.one || p.words.join(' ')), common: p.words.length === 1 && COMMON.has(p.words[0]), one: { phrases: [p], terms: [] } })), ...parsed.terms.map((t) => ({ said: token(t, t.word), common: COMMON.has(t.word), one: { phrases: [], terms: [t] } }))];
   // "of" or "the" in a chapter says nothing about it, unless nothing else was typed.
   const telling = all.some((w) => !w.common) ? all.filter((w) => !w.common) : all;
   try {

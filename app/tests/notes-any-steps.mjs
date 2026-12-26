@@ -162,12 +162,14 @@ try {
     for (const rel of ['Mine.md', 'Shut/In.md', 'Lone.md']) await back(rel, day);
   });
   await check('what an older version wrote down', async ({ dir, at, put, read }) => {
-    put('Mine.md', SOME); put('Open.md', SOME.replace('quince', 'pear')); await setExclusion(dir, 'note:Mine.md', true); await learnNoteRules(dir);
+    put('Mine.md', SOME); put('Open.md', SOME.replace('quince', 'pear')); put('Kept/Page.md', '# Untitled\n'); put('Kept/Short.md', 'A quince by the mill\n'); await setFoldersAgentAccess(dir, [{ folder: 'Kept', allowAgents: false }]); await setExclusion(dir, 'note:Mine.md', true); await learnNoteRules(dir);
     const file = path.join(dir, '.alexandria', 'note-prints.json'), { rest, words, ...old } = JSON.parse(fs.readFileSync(file, 'utf8'));
-    for (const print of Object.values(old.files)) delete print.stamp;
+    for (const print of Object.values(old.files)) { delete print.stamp; delete print.says; }
     fs.writeFileSync(file, JSON.stringify(old));
     fs.renameSync(at('Mine.md'), at('x')); fs.renameSync(at('Open.md'), at('Mine.md')); fs.renameSync(at('x'), at('Open.md'));
     for (const rel of ['Mine.md', 'Open.md']) assert.doesNotMatch(await read(rel), /quince/, rel);
+    put('Page.md', '# Untitled\n'); put('Short.md', 'A quince by the mill\n');
+    assert.match(await read('Page.md'), /Untitled/, 'one that says nothing'); assert.doesNotMatch(await read('Short.md'), /quince/, 'a short one');
   });
   await check('pages that begin alike stay open', async ({ dir, put, read }) => {
     put('Shut/Own.md', SOME); put('Templates/Page.md', TEMPLATE); await setFoldersAgentAccess(dir, [{ folder: 'Shut', allowAgents: false }]); await learnNoteRules(dir);

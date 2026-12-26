@@ -62,8 +62,8 @@ try {
       clip('Middlemarch (George Eliot)', 303, 'we should die of that roar which lies on the other side of silence') + 'Middlemarch (George Eliot)\r\n- Your Note on Location 305 | Added on Monday, 2 March 2026 10:05:00\r\n\r\nRead this one aloud.\r\n==========\r\n');
     await page.getByText('Read this one aloud.').waitFor({ timeout: patient(15000) });
     // The page is drawn again when it is kept: for a moment there is nothing on it.
-    for (let i = 0; i < 100 && (await words()).length < 2; i++) await page.waitForTimeout(50);
-    must((await waits()).total === 4 && (await words()).length === 2, 'It stands there twice: ' + await words() + ' ' + (await waits()).total);
+    let got; for (let i = 0; i < 100; i++) { got = [(await waits()).total, ...await words()]; if (got[0] === 4 && got.length === 3) break; await page.waitForTimeout(50); }
+    must(got[0] === 4 && got.length === 3, 'It stands there twice: ' + got);
   });
 
   await runner.check('the book is added from the page, and its highlight stands in it', async () => {

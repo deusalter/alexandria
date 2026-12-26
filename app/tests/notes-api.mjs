@@ -245,6 +245,25 @@ async function run() {
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });
 
+    await check('a word is found however its hyphen or apostrophe is written, and quoted as it stands', async () => {
+      const put = (name, content) => apiJson(base, 'POST', '/api/notes/file', { folder: 'Hyphens', title: name, content });
+      await put('Post', '# Post\n\nSend an e-mail to-day to Mr O\u2019Brannock.\n');
+      await put('Wire', "# Wire\n\nAn email came today. I don't know why.\n");
+      await put('Sweet', '# Sweet\n\nFrom day to day, ice cream.\n');
+      const quoted = async (q, near = '') => {
+        const { notes } = (await apiJson(base, 'GET', `/api/notes/list?folder=Hyphens&q=${encodeURIComponent(q)}${near}`)).json;
+        return notes.map((n) => { assert.ok(!n.match?.text.includes('\ue000'), 'only what was written is shown'); return `${n.path.replace(/^Hyphens\/|\.md$/g, '')}: ${n.match ? n.match.text.slice(n.match.start, n.match.end) : ''}`; }).sort();
+      };
+      for (const q of ['email', 'e-mail', '"e-mail"']) assert.deepEqual(await quoted(q), ['Post: e-mail', 'Wire: email'], q);
+      assert.deepEqual(await quoted('today'), ['Post: to-day', 'Wire: today']);
+      assert.deepEqual(await quoted('obrannock'), ['Post: O\u2019Brannock']);
+      assert.deepEqual(await quoted('dont'), ["Wire: don't"]);
+      assert.deepEqual(await quoted('ice-cream'), ['Sweet: ice cream']);
+      await put('Wish', "# Wish\n\nI'd well go.\n"); assert.deepEqual(await quoted('dwell'), []);
+      assert.equal((await apiJson(base, 'GET', '/api/notes/search?folder=Hyphens&q=obrannock')).json.results.length, 1);
+      for (const { snippet } of (await apiJson(base, 'GET', '/api/notes/search?folder=Hyphens&q=day')).json.results) assert.ok(!snippet.includes('\ue000'), snippet);
+    });
+
     await check('a question finds the note that writes wifi as Wi-Fi, and a short note though a few very long ones have its words', async () => {
       const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-questions-')), notes = path.join(dir, 'memory', 'notes');
       await fsp.mkdir(notes, { recursive: true });
@@ -256,7 +275,8 @@ async function run() {
         const asked = async (q) => (await listNotes(dir, { q, near: true })).notes;
         assert.equal((await asked('wifi password'))[0]?.title, 'Cottage');
         assert.ok((await asked('which gannets chase whimbrels')).some((n) => n.title === 'Birds'), 'the short one is not found');
-        assert.deepEqual((await listNotes(dir, { q: 'wifi password' })).notes, [], 'not asked as a question, it is guessed at');
+        assert.deepEqual((await listNotes(dir, { q: 'wifi password' })).notes.map((n) => n.title), ['Cottage'], 'it is the same word, not only a guess');
+        assert.deepEqual((await listNotes(dir, { q: 'gannets chase' })).notes, [], 'not asked as a question, it is guessed at');
       } finally { closeNoteIndex(dir); await fsp.rm(dir, { recursive: true, force: true }); }
     });
     await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
