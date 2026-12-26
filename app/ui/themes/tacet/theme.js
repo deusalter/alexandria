@@ -12,6 +12,20 @@ function svg(tag, attrs, parent) {
 
 const drawn = []; // what is added to a place once it is there: each looks whether it is its own
 
+// The daybook: the days between two days that have something on them are rests. The room for them is there at once, and
+// silence.js draws them. Where the page does not go by date, as an agent may put it, there is no silence to show.
+const day = (iso) => Date.parse(String(iso).slice(0, 10) + 'T00:00:00Z') / 864e5; // an entry may have a time in its date, or none that can be read
+drawn.push((main) => {
+  const rows = [...main.querySelectorAll('.nts.days .db:not(.marks) > .db-day')].map((el) => ({ el, on: day(el.dataset.date), now: el.dataset.id === 'today' })), dated = rows.filter((r) => !r.now && r.on);
+  // Today stands at the top of the page, wherever its day would come, so it does not say which way the others go.
+  const today = rows.find((r) => r.now)?.on, ways = new Set(dated.slice(1).map((r, i) => Math.sign(r.on - dated[i].on)).filter(Boolean)), way = ways.size ? [...ways][0] : -1; if (ways.size > 1) return;
+  const quiet = rows.filter((r, i) => {
+    const to = rows[i + 1], apart = to && (to.on - r.on) * way; if (!(apart > 1)) return false;
+    const n = apart - 1 - (Math.min(r.on, to.on) < today && today < Math.max(r.on, to.on)); if (n) r.el.dataset.silence = n; return n;
+  }).map((r) => r.el);
+  if (quiet.length) import('./silence.js').then((m) => quiet.forEach((r) => m.silence(r)));
+});
+
 /** Where on the staff the years of an archive stand: its own years, in order, from the lowest line to the highest, so that
     every library has a line of its own. A manuscript is still being written, and stands above them all. */
 const yearOf = w => (String(w.id).startsWith('ms-') ? Infinity : Number.isFinite(w.year) ? w.year : null);

@@ -2,6 +2,7 @@
 //   await everyStep({ seed, call: { module: 'server/notes/store.mjs', fn: 'trashPath', args: ['Quay.md'] }, look })
 // `call` is done in a process of its own on a copy of `seed`, once for every step. `look(dir, step)` then says what is there.
 import { spawn } from 'node:child_process';
+import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -16,7 +17,7 @@ async function act(dir, last, { module, fn, args }) {
   let steps = 0;
   const before = (file) => {
     const rel = path.relative(dir, String(file));
-    if (rel.startsWith('..') || /^(?:\.alexandria.[^.]+\.db|history\b)/.test(rel)) return;
+    if (rel.startsWith('..') || /^(?:\.alexandria.[^.]+\.db|history\b(?![\\/]renamed\b))/.test(rel)) return;
     if (++steps === last) process.kill(process.pid, 'SIGKILL');
   };
   for (const name of ['rename', 'unlink', 'rm', 'rmdir', 'link', 'copyFile', 'writeFile', 'open']) {
@@ -26,6 +27,8 @@ async function act(dir, last, { module, fn, args }) {
       return real(a, b, ...rest);
     };
   }
+  const { renameSync } = nodeFs; // what takes its place at once, right after a last look
+  nodeFs.renameSync = (a, b) => { before(a); return renameSync(a, b); };
   syncBuiltinESMExports();
   await work(dir, ...args);
   process.exit(0);
