@@ -6,6 +6,9 @@ import * as kit from '../../js/theme-kit.js';
 
 const LEFT = 26, RIGHT = 24, TAU = Math.PI * 2; // how far the drawing goes past the column, for the chest and the tab
 
+/** Whether a line is today's, also when today was written elsewhere and stands under the empty box. */
+const isToday = (line) => { const list = line.closest('.nts'), now = list.querySelector('.db-day.today')?.dataset.date; return line.dataset.days.split(' ').some((id) => id === 'today' || now && list.querySelector(`.db-day[data-id="${CSS.escape(id)}"]`)?.dataset.date === now); };
+
 /** How far apart the pipes may lie, so that a few are pipes and many still have room. */
 function space(edge, u) {
   edge.style.setProperty('--pe-gap', '2px'); const last = edge.querySelector('i:last-of-type'), gaps = edge.children.length - 1; if (!last || !gaps) return 3;
@@ -49,8 +52,8 @@ function engine(p, X, Y, q, ink, leaf, red) {
 
 function draw(el, red, edge, u) {
   const pitch = space(edge, u), c = colours(el), ink = c('--ground-ink'), leaf = c('--leaf'), gules = c('--p-you'), size = { w: edge.clientWidth + (LEFT + RIGHT) * u, h: edge.clientHeight }, pen = sheet(el, size), lit = sheet(red, size), more = sheet(el, size, 'pe-chest'); for (const p of [pen, lit, more]) { p.translate(LEFT * u, 0); p.lineJoin = 'round'; }
-  const t = pitch < 5 ? pitch * .72 : pitch - Math.max(1.4, pitch * .17), days = [...edge.querySelectorAll('i')].map((x) => ({ y: x.offsetTop + .5, long: x.offsetWidth, today: x.dataset.days.split(' ').includes('today') })), a = days[0].y - 13 * u, end = days.at(-1).y + 13 * u;
-  for (const d of days) { pipe(pen, d, t, u, ink, leaf); pipe(lit, d, t, u, gules, leaf, true); }
+  const t = pitch < 5 ? pitch * .72 : pitch - Math.max(1.4, pitch * .17), days = [...edge.querySelectorAll('i')].map((x) => ({ y: x.offsetTop + .5, long: x.offsetWidth, alone: x.previousElementSibling?.tagName !== 'I' && x.nextElementSibling?.tagName !== 'I' })), a = days[0].y - 13 * u, end = days.at(-1).y + 13 * u;
+  for (const d of days) { const thick = d.alone ? Math.max(t, 7 * u) : t; pipe(pen, d, thick, u, ink, leaf); pipe(lit, d, thick, u, gules, leaf, true); }
   const room = size.h - end - 14 * u, q = Math.min(1.05 * u, room / 140, edge.clientWidth / 214), stands = q > .5 * u, foot = stands ? size.h - 134 * q : end;
   // It stands close under the pipes, or at the foot of the column when they reach far down.
   const Y = stands ? Math.min(foot, end + 10 * u) : 0, x0 = -20 * u, x1 = -6 * u, low = stands ? Y + 112 * q : end;
@@ -60,7 +63,7 @@ function draw(el, red, edge, u) {
   const band = (y, h, out) => { more.fillStyle = leaf; more.beginPath(); more.rect(x0 - out * u, y - h / 2, x1 - x0 + 2 * out * u, h); more.fill(); more.stroke(); }; more.lineWidth = 1.1 * u;
   for (const name of edge.querySelectorAll('.fe-year')) { const y = name.offsetTop + name.offsetHeight / 2; if (y > a + 6 * u) band(y, 5 * u, 2); } band(a, 5 * u, 3); if (!stands) band(low, 5 * u, 3);
   more.beginPath(); more.moveTo(x0, a - 2.5 * u); more.quadraticCurveTo((x0 + x1) / 2, a - 5 * u, (x0 + x1) / 2, a - 13 * u); more.quadraticCurveTo((x0 + x1) / 2, a - 5 * u, x1, a - 2.5 * u); more.fillStyle = leaf; more.fill(); more.stroke();
-  for (const { y, long, today } of days) if (today) { const x = long + 9 * u, r = 6.5 * u; more.fillStyle = gules; more.beginPath(); more.moveTo(long + .5 * u, y); more.lineTo(x - r * .6, y - r * .8); more.arc(x, y, r, -Math.PI * .7, Math.PI * .7); more.closePath(); more.fill(); more.stroke(); more.fillStyle = c('--ground'); more.beginPath(); more.arc(x + u, y, 2 * u, 0, TAU); more.fill(); more.stroke(); }
+  const is = [...edge.querySelectorAll('i')].findIndex(isToday); if (is >= 0) { const { y, long } = days[is]; const x = long + 9 * u, r = 6.5 * u; more.fillStyle = gules; more.beginPath(); more.moveTo(long + .5 * u, y); more.lineTo(x - r * .6, y - r * .8); more.arc(x, y, r, -Math.PI * .7, Math.PI * .7); more.closePath(); more.fill(); more.stroke(); more.fillStyle = c('--ground'); more.beginPath(); more.arc(x + u, y, 2 * u, 0, TAU); more.fill(); more.stroke(); }
 }
 
 /** Beside these days, whenever their lines are drawn: at once, and while you write not before you rest. */
@@ -72,7 +75,7 @@ export function pipes(page) {
   const key = () => [kit.scale, edge.clientWidth, edge.clientHeight, ...[...edge.children].map((x) => x.dataset.days ? x.dataset.days + x.style.width : x.textContent)].join();
   const now = () => {
     if (!edge.isConnected || document.documentElement.dataset.theme !== 'engine') { watch.disconnect(); sized.disconnect(); moved.disconnect(); el.remove(); delete edge.dataset.pipes; return; }
-    const is = key(); if (is !== was && edge.clientWidth) { was = is; el.replaceChildren(red); red.replaceChildren(); if (edge.querySelector('i')) { draw(el, red, edge, kit.scale); el.append(red); } el.dataset.today = [...edge.querySelectorAll('i')].flatMap((i, n) => i.dataset.days.split(' ').includes('today') ? n : []).join(); }
+    const is = key(); if (is !== was && edge.clientWidth) { was = is; el.replaceChildren(red); red.replaceChildren(); if (edge.querySelector('i')) { draw(el, red, edge, kit.scale); el.append(red); } el.dataset.today = [...edge.querySelectorAll('i')].flatMap((i, n) => isToday(i) ? n : []).slice(0, 1).join(); }
     lines = [...edge.querySelectorAll('i')].map((i) => [i, i.offsetTop]); half = parseFloat(edge.style.getPropertyValue('--pe-gap')) / 2 + .5 || 2; seen();
   };
   const later = (ms) => { clearTimeout(soon); soon = setTimeout(now, ms); };

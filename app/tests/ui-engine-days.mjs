@@ -11,11 +11,13 @@ for (const [date, letters] of DAYS) day(a.dir, date, letters); for (let i = 0; i
 
 const open = async (at, light = 'day', o = {}) => { const p = t.watch(await (await t.context(o)).newPage()); await p.goto(`${at.base}/ui/index.html?fresh&theme=engine&light=${light}&nohint#human-memory`); return p; };
 const drawn = (p, n) => p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n && document.querySelector('.pe-pipes > canvas') && [...document.querySelectorAll('.fe i')].every((i) => getComputedStyle(i).opacity === '0'), n);
+/** The place may be drawn afresh when the archive has news: it waits until the drawing is there. */
+const there = (p) => p.waitForFunction(() => document.querySelector('.fe i') && document.querySelector('.pe-pipes > canvas') && document.querySelector('.pe-seen').style.clipPath);
 /** How far each line is painted, read from the drawing itself, and how long the line is. */
-const reach = (p) => p.evaluate(() => {
+const reach = async (p) => { await there(p); return p.evaluate(() => {
   const c = document.querySelector('.pe-pipes > canvas'), g = c.getContext('2d'), b = c.getBoundingClientRect(), k = c.width / b.width, tops = [...document.querySelectorAll('.fe i')].map((i) => i.getBoundingClientRect().top), half = Math.max(1, Math.floor(Math.min(...tops.slice(1).map((y, i) => y - tops[i])) / 2 - 1)), rows = Array.from({ length: 2 * half + 1 }, (_, l) => l);
   return [...document.querySelectorAll('.fe i')].map((i) => { const r = i.getBoundingClientRect(), row = g.getImageData(0, Math.round((r.top + .5 - b.top) * k) - half, c.width, rows.length).data; let far = 0; for (let x = 0; x < c.width; x++) if (rows.some((l) => row[(l * c.width + x) * 4 + 3] > 60)) far = x; return { long: r.width, reach: far / k + b.left - r.left, y: r.top }; });
-});
+}); };
 
 for (const light of ['day', 'night']) await check(`every day is drawn as long as what you wrote on it, by ${light}`, async () => {
   const p = await open(a, light); await drawn(p, DAYS.length); const all = await reach(p);
@@ -28,7 +30,7 @@ await check('three hundred days have room, and no name lies on a day', async () 
 });
 await check('red is beside the days you see, going on draws nothing, and a press leads to the day', async () => {
   const p = await open(a, 'day', { viewport: { width: 1280, height: 640 } }); await drawn(p, DAYS.length);
-  const red = () => p.evaluate(() => { const c = document.querySelector('.pe-seen'), [top, , low] = c.style.clipPath.match(/-?[\d.]+px/g).map(parseFloat), b = c.getBoundingClientRect(), on = [...document.querySelectorAll('.fe i.on')].map((i) => i.getBoundingClientRect().top), off = [...document.querySelectorAll('.fe i:not(.on)')].map((i) => i.getBoundingClientRect().top), inside = (y) => y > b.top + top && y < b.bottom - low; return { on: on.length, all: on.every(inside), off: off.filter(inside).length, c: c.style.clipPath }; });
+  await there(p); const red = () => p.evaluate(() => { const c = document.querySelector('.pe-seen'), [top, , low] = c.style.clipPath.match(/-?[\d.]+px/g).map(parseFloat), b = c.getBoundingClientRect(), on = [...document.querySelectorAll('.fe i.on')].map((i) => i.getBoundingClientRect().top), off = [...document.querySelectorAll('.fe i:not(.on)')].map((i) => i.getBoundingClientRect().top), inside = (y) => y > b.top + top && y < b.bottom - low; return { on: on.length, all: on.every(inside), off: off.filter(inside).length, c: c.style.clipPath }; });
   const was = await red(); ok(was.on && was.all && !was.off, JSON.stringify(was)); await p.evaluate(() => { window.changes = 0; new MutationObserver((l) => { changes += l.length; }).observe(document.querySelector('.pe-pipes'), { childList: true, subtree: true }); });
   const last = await p.evaluate(() => { const r = [...document.querySelectorAll('.fe i')].at(-1).getBoundingClientRect(); return [r.left + 10, r.top + 1]; }); await p.mouse.click(...last);
   await p.waitForFunction(() => document.querySelector('.db').scrollTop > 0 && [...document.querySelectorAll('.fe i')].at(-1).classList.contains('on')); await p.waitForFunction((c) => document.querySelector('.pe-seen').style.clipPath !== c, was.c);
