@@ -2,7 +2,22 @@
 import { captioned } from './picture.js';
 
 const HIDDEN = /<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g;   // notes to self, the marks of footnotes, and the marks of chapters
-export const WORD = /[\p{L}\p{N}]+(?:['’.,\-‑][\p{L}\p{N}]+)*/gu;
+/* Signs over and under letters are part of their word (كَتَبَ, किताब), and so are the joints of Hebrew (צה״ל, תל־אביב) and Persian.
+   Chinese and Japanese have no spaces: there every character counts, as word processors count them; but not in a Korean word (學校에서). */
+const CHARACTER = String.raw`(?=\p{L})[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]\p{M}*`, LETTERS = String.raw`(?:(?!${CHARACTER})[\p{L}\p{N}]\p{M}*)+`;
+const KOREAN = String.raw`\p{Script=Han}{0,8}\p{Script=Hangul}[\p{Script=Hangul}\p{Script=Han}]*`;
+const WORD = new RegExp(`${KOREAN}|${CHARACTER}|${LETTERS}(?:(?:['’.,\\-‑\u200c\u200d־׳״]|(?<=[א-ת]\\p{M}*)"(?=[א-ת]))${LETTERS})*`, 'gu');
+// Thai, Lao, Khmer and Burmese have none either, and words of several letters: the browser and Node know them.
+const JOINED = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/; let cutter = null;
+/** The words of a text, each with where it begins. */
+export function wordsAt(text) {
+  const out = [];
+  for (const m of text.matchAll(WORD)) {
+    if (!JOINED.test(m[0])) { out.push({ word: m[0], at: m.index }); continue; }
+    cutter ||= new Intl.Segmenter('th', { granularity: 'word' }); for (const s of cutter.segment(m[0])) if (s.isWordLike) out.push({ word: s.segment, at: m.index + s.index });
+  }
+  return out;
+}
 /** The text without what is not words: of a picture only what is written under it stays. */
 export const plain = (text) => captioned(text).replace(HIDDEN, ' ');
-export const wordsIn = (text) => (plain(text).match(WORD) || []).length;
+export const wordsIn = (text) => { const t = plain(text); return JOINED.test(t) ? wordsAt(t).length : (t.match(WORD) || []).length; };
