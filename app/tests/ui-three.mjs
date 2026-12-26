@@ -86,22 +86,23 @@ try {
   });
 
   await check('a question has room for all its lines, also when its letters come late', async () => {
-    // Letters four times as wide, which are there only after the question is.
+    // Letters four times as wide, which are there only after the question is. The page would make them as small as any other.
     let come; const late = new Promise(done => { come = done; });
     await page.route('**/*.woff2?late', async r => { await late; await r.continue(); });
     await open(`#reader/${t}?at=${t}:1`);
-    await page.addStyleTag({ content: "@font-face { font-family: Late; src: url('/ui/fonts/alegreya/Alegreya-Italic-VF.woff2?late') format('woff2'); size-adjust: 400%; font-display: swap; } .dl-line { font-family: Late, sans-serif !important; }" });
+    await page.addStyleTag({ content: "@font-face { font-family: Late; src: url('/ui/fonts/alegreya/Alegreya-Italic-VF.woff2?late') format('woff2'); size-adjust: 400%; font-display: swap; } .dl-line { font-family: Late, sans-serif !important; font-size-adjust: none !important; }" });
     await page.locator(`[data-block="${t}:1"]`).waitFor();
     await page.evaluate(at => getSelection().selectAllChildren(document.querySelector(`[data-block="${at}"]`)), t + ':1');
     await page.keyboard.press('a');
     await page.locator('.dl-line').fill('Who put the lamp out, and why?');
     const line = () => page.locator('.dl-line').evaluate(x => [Math.floor(x.scrollHeight / parseFloat(getComputedStyle(x).lineHeight)), x.scrollHeight - x.clientHeight <= 1]);
-    equal(await line(), [1, true], 'Before they are there');
+    const [few, held] = await line(); // one line or two, as wide as the letters are that this computer has instead
+    equal(held, true, 'Before they are there');
     come();
     await page.waitForFunction(() => document.fonts.status === 'loaded' && [...document.fonts].some(x => x.family === 'Late' && x.status === 'loaded'));
     await page.evaluate(() => new Promise(done => requestAnimationFrame(() => setTimeout(done, 50))));
     const [lines, whole] = await line();
-    equal([lines > 1, whole], [true, true], `In its own letters (${lines} lines, ${JSON.stringify(await page.locator('.dl-line').evaluate(x => [x.clientWidth, x.clientHeight, x.scrollHeight, getComputedStyle(x).fontSize, getComputedStyle(x).fontFamily]))})`);
+    equal([lines > few, whole], [true, true], `In its own letters (${lines} lines, ${JSON.stringify(await page.locator('.dl-line').evaluate(x => [x.clientWidth, x.clientHeight, x.scrollHeight, getComputedStyle(x).fontSize, getComputedStyle(x).fontFamily]))})`);
   });
   await check('At the same time takes all three and says what it costs; each can be let go of, down to one', async () => {
     calls = 0;

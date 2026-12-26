@@ -1,5 +1,5 @@
 // Three agents who answered one question about a draft together, for scripts/look-on-github.mjs. All of it invented, and no agent is called.
-//   node scripts/look-on-github.mjs together together?second together?whole together?thinking together?agreed mordant night 1920x1080 do=tests/looks/together.mjs
+//   node scripts/look-on-github.mjs two two?whole two?thinking two?agreed mordant night 1920x1080 do=tests/looks/together.mjs
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { resetConversationRunner, setConversationRunner } from '../../server/agents/cli.mjs';

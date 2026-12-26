@@ -37,7 +37,7 @@ setConversationRunner(async ({ agent, prompt, signal }) => {
   const read = prompt.includes('"say":"agree"'), wait = read ? mood.reads : mood[agent];
   if (wait && !signal.aborted) await Promise.race([wait, new Promise(r => signal.addEventListener('abort', r))]);
   if (signal.aborted) return '';
-  if (mood.fails === agent) throw new Error('Codex is out of quota. Wait a moment, or ask another agent.');
+  if (mood.fails === agent) throw new Error('You’ve hit your limit · resets 8pm');
   const lamp = { ref: 't-harbour-1:2', quote: 'put out by the keeper’s own hand' };
   if (prompt.includes('== Their draft: ')) {
     const own = { ref: 'ms-room/01:3', quote: 'She turned the lamp down before the boat came in' };
@@ -318,14 +318,14 @@ try {
     mood = {};
   });
 
-  await check('when one gives no answer the other’s stands, and the empty side says why in a line and asks again', async () => {
+  await check('when one gives no answer the other’s stands, and the empty side says why and when it is back, and asks again', async () => {
     mood = { fails: 'codex' };
     await ask();
     await page.locator('.dl-two').click();
     await page.locator('.dl-line').press('Enter');
     await page.locator('.du-none.empty').waitFor();
     await settled();
-    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. Ask again 3 calls', 'The empty side');
+    equal(await text('.du-who.r'), 'Codex Codex has reached the limit of your plan. It is back at 8pm. Ask again 3 calls', 'The empty side');
     equal([await page.locator('.du-who.l .du-none').count(), (await points()).length], [0, 3], 'The other stands alone');
     const side = await page.locator('.du-none').evaluate(x => x.getBoundingClientRect().left), book = await page.locator('.du-book').evaluate(x => x.getBoundingClientRect().right);
     ok(side > book, 'It stands on its own side');

@@ -3,7 +3,7 @@
 import { A, AGENTS, agentName, api, putSummons, refresh } from './archive.js';
 import { arrangeOnRedraw, arrangeOpen, arrangeState, closeArrange, handName, shouldArrange, startArrange } from './arrange.js';
 import { emit, on } from './bus.js';
-import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, withoutHandle } from './card.js';
+import { addressee, blockIn, cameFrom, giveBack, marginPage, settleCard, takeCardAway, unfolds, withoutHandle } from './card.js';
 import { h, lead } from './dom.js';
 import { carried, slip } from './errands.js';
 import { hand } from './hand.js';
@@ -27,6 +27,7 @@ const draftFor = () => { const words = draft; draft = ''; return words; };
 const unsaid = (...words) => { draft = [...words, draft].filter(Boolean).join('\n'); };
 
 // ---------- which agents are installed ----------
+export const NO_AGENT = 'No agent is installed on this computer.'; // and where to get one: no-agent.js
 let known = null; // { at, map: { id: { installed, version } } }
 let asking = null;
 const knownAgents = () => (known && Date.now() - known.at < 15000 ? known.map : null);
@@ -234,7 +235,7 @@ function stand(o) {
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
     if (item.el) item.el.remove();
     if (!P.items.left.includes(item)) P.items.left.push(item);
-    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent });
+    Object.assign(item, { el: o.view.el, anchor: o.mark || block, agent: o.view.agent, open: true }); // you opened it: it is not folded away when the margin is full
     P.left.append(item.el);
     o.at = { P, item, dock: null };
   } else {
@@ -291,6 +292,7 @@ function leave(o) {
     item.start = o.about.from;
     item.el = glossOf({ id: o.id, turns: o.turns, crux: o.crux, anchor: { textId: o.about.textId, block: o.about.blockId, quote: o.about.quote } });
     P.left.append(item.el);
+    unfolds(o.at);
   } else takeCardAway(o.at);
   settleCard(o.at);
 }
@@ -413,9 +415,19 @@ async function findWho(o) {
   let map = knownAgents();
   try { map = map || (await findAgents()); } catch (e) { draw(o, 'The server cannot be reached.'); return; }
   const have = installed(map), last = lastOf(o);
-  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : 'No agent is installed on this computer.' });
+  o.view.draw({ agents: have, agent: last && have.includes(last.by) ? last.by : usualAgent(map), notice: have.length ? '' : NO_AGENT });
   draw(o);
 }
+
+// You may have been away to install one: then the line is there, and the keyboard in it if it was in the dialogue.
+addEventListener('focus', async () => {
+  const o = open;
+  if (!known || installed(known.map).length) return;
+  known = null; // whoever asks next looks again
+  if (!o) return;
+  await findWho(o);
+  if (open === o && installed(known?.map).length && o.view.attended) o.view.focus();
+});
 
 /** Whoever you name with @ goes, as when you ask. After that the names under the question say who. False if that one is not
     here: then nobody goes, until you name another or none. Who is here was found out when the question was opened. */

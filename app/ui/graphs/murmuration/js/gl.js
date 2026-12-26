@@ -12,12 +12,13 @@ export function texture(gl, w, h, internal, format, type, data, filter = gl.NEAR
   return t;
 }
 
-export function target(gl, w, h, internal, format, type, filter = gl.NEAREST) {
+/** again: one like it was made before, so nobody has to ask whether it is complete, which stops the page until the card answers. */
+export function target(gl, w, h, internal, format, type, filter = gl.NEAREST, again = false) {
   const tex = texture(gl, w, h, internal, format, type, null, filter);
   const fbo = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  const st = again ? gl.FRAMEBUFFER_COMPLETE : gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   if (st !== gl.FRAMEBUFFER_COMPLETE) throw new Error('framebuffer incomplete ' + st);
   return { tex, fbo, w, h };

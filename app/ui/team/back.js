@@ -1,0 +1,42 @@
+// What came back of work you asked for, as it stands beside the words: new pages and changed notes hang from the thread, under
+// them what the agent says, and what you can do with it. The Studio and your notes show it alike.
+import { h, md } from '../js/dom.js';
+import { runs } from '../desk/passage.js';
+
+export const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`, entries = (r) => [...r.changes, ...r.pages, ...r.gone];
+const MOST = 7, LIVE = ['made', 'waiting'], live = (l) => l.filter((e) => LIVE.includes(e.state)), base = (p) => p.split('/').at(-1).replace(/\.md$/i, '');
+export const counted = (r) => [[live(r.changes).length, 'change'], [live(r.pages).length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ');
+/** What it was about, by its name. */
+export const called = (r, title) => r.name || (r.about.part ? 'These words' : r.about.n ? title(r.about.n) : r.about.path ? base(r.about.path) : title());
+/** Something of it still waits for your eye. */
+export const unseen = (r) => r.state === 'done' && entries(r).some((e) => !e.seen && LIVE.includes(e.state));
+
+const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
+/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
+function changed(c) {
+  const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
+}
+
+// room: { agentName, gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does }
+export function makeBack(room) {
+  const word = (text, fn, more = {}) => h('button', { type: 'button', class: 'thr-act', onclick: fn, ...more }, text), ids = (l) => ({ only: l.map((e) => e.id) });
+  function sheet(r, title, path, open, inside) { return h(open ? 'button' : 'div', { ...(open && { type: 'button', onclick: () => room.go('#human-memory/n/' + path.split('/').map(encodeURIComponent).join('/')) }), class: 'thr-sheet', 'data-agent': r.agent }, h('span', { class: 'thr-text' }, h('span', { class: 'thr-title' }, title), inside)); }
+  const page = (r, p) => { const text = (p.begins || '').replace(/^#+ .*\n+/, '').split(/\n{2,}/).slice(0, 5); return sheet(r, p.title, p.path, p.state === 'made', text.map((t) => h('span', { class: 'thr-p', html: md(read(t)) }))); };
+  const note = (r, path, l) => sheet(r, l[0].where || base(path), path, true, l.map((c) => h('span', { class: 'thr-p is-' + c.state }, changed(c))));
+  /** cur: the id of the change you are at. */
+  return function body(r, cur) {
+    const c = cur && r.changes.find((x) => x.id === cur), who = room.agentName(r.agent), asked = h('p', { class: 'thr-asked' }, r.ask), out = [];
+    if (r.state === 'running') return [asked, h('div', { class: 'thr-acts' }, h('b', { class: 'mk-name', 'data-agent': r.agent }, who), word('Stop', () => room.act(r, 'stop')))];
+    if (r.state === 'stopped') return [asked, h('p', { class: 'thr-notice' }, r.problem || 'Stopped.'), h('div', { class: 'thr-acts' }, word('Go on', () => room.act(r, 'go-on')))];
+    if (r.state === 'back') return [asked, h('div', { class: 'thr-acts' }, h('span', null, 'Taken back.'), word('Put it in again', () => room.act(r, 'take')))];
+    const pages = live(r.pages).filter((p) => p.path !== room.here), notes = live(r.changes).filter((x) => x.path && (x.path !== room.here || x.state === 'waiting')), lost = r.changes.filter((x) => x.state === 'lost' || (x.n && x.state === 'waiting' && !x.suggestion && x.problem)), homeless = r.pages.filter((p) => p.state === 'lost'), waits = [...pages, ...notes, ...r.changes.filter((x) => x.n && !x.suggestion && !x.problem)].filter((x) => x.state === 'waiting');       // cut off while it was put in
+    if (!c && pages.length + notes.length) {
+      const all = [...pages.map((p) => page(r, p)), ...[...Map.groupBy(notes, (x) => x.path)].map(([path, l]) => note(r, path, l))], rest = all.length > MOST + 1 ? all.slice(MOST) : [], more = rest.length && word(`${rest.length} more`, () => more.replaceWith(...rest)); out.push(h('div', { class: 'thr-sheets', 'data-many': Math.min(4, all.length) }, rest.length ? [...all.slice(0, MOST), more] : all));
+    }
+    const says = c ? c.why : r.say; if (says || c) { const g = room.gloss(r.agent, { kind: '', inferred: false, text: says || '' }); if (c?.words.trim()) g.querySelector('.gx').append(h('p', { class: 'thr-was' }, h('s', null, c.words.length > 320 ? c.words.slice(0, 300) + '…' : c.words))); out.push(g); }
+    if (!c) for (const g of live(r.gone)) out.push(h('p', { class: 'thr-gone' }, h('s', null, g.title), ' ', word(g.state === 'made' ? 'Keep it' : 'Let it go', () => room.act(r, g.state === 'made' ? 'back' : 'take', ids([g])))));
+    if (!c && lost.length + homeless.length) out.push(h('details', { class: 'thr-lost' }, h('summary', null, [[lost.length, 'change'], [homeless.length, 'page']].filter(([n]) => n).map(([n, one]) => many(n, one)).join(', ') + ' not put in'), homeless.map((p) => h('p', null, h('i', null, p.title), ' ', p.begins || '')), lost.map((x) => h('p', null, h('i', null, x.where), ' ', h('s', null, x.words), ' ', h('b', null, x.instead)))));
+    const keep = !c && waits.length ? [word(waits.some((x) => x.words !== undefined) ? 'Put it in' : waits.length > 1 ? 'Keep the pages' : 'Keep the page', () => room.act(r, 'take', ids(waits))), word('Leave it', () => room.act(r, 'leave', ids(waits)))] : [];
+    out.push(h('div', { class: 'thr-acts' }, c ? word('Take this back', () => room.act(r, 'back', ids([c]))) : keep, entries(r).some((e) => e.state === 'made') ? word('Step back', () => room.act(r, 'back'), { title: 'Takes all of it back' }) : '', word('Answer', () => room.answer(r)))); return out;
+  };
+}
