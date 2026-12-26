@@ -20,14 +20,15 @@ import { addSuggestions, listSuggestions, placeSuggestions, settleSuggestions } 
 import { createNamedVersion, deriveOrderFromMeta } from '../manuscripts/versions.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
+import { castFor } from '../people/index.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { placeOf } from '../../ui/team/near.js';
 import { closed, struck } from '../../ui/desk/withheld.js';
 import { tally } from '../../ui/studio/tally.js';
-import { against, asItWas, changeIn, formFor, layIn, plain, readAnswer, seated, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
-import { inFolders, novelOf, reachOf } from './novel.mjs';
+import { against, asItWas, changeIn, formFor, layIn, plain, readAnswer, seated, standing, standsAs, takeOut, tooMuch, turned } from './hand.mjs';
+import { couldBe, everyNote, foldersOf, inFolders, novelOf, placesIn, reachOf, threadOf } from './novel.mjs';
 
 const MOST_ASKED = 4_000, PATIENCE = 20 * 60_000, AT_ONCE = 4, TRIES = 4;
 const ROOM = { claude: 60_000, codex: 60_000, antigravity: 12_000 }, LONGEST_LINE = 30_000;      // for what you pointed at; Antigravity takes its prompt on the command line, which ends at 32,767
@@ -54,9 +55,9 @@ function pointed(raw) {
   else if (typeof a.path === 'string' && a.path) out.path = validateRelPath(a.path); if (typeof a.name === 'string' && a.name.trim()) out.name = short(a.name, 120);
   if (!Object.keys(out).length) out.novel = true; return out;
 }
-async function prepared(archiveDir, ms, body) {
-  const agent = normalizeAgentId(body?.agent); if (!agent) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
-  const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await reachOf(archiveDir, novel, about); await assertAgentAllowedOnArchive(archiveDir, agent);
+async function prepared(archiveDir, ms, body, looking = false) {
+  const agent = normalizeAgentId(body?.agent); if (!agent && !(looking && !body?.agent)) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  const novel = await novelOf(archiveDir, ms), about = pointed(body.about), reach = await reachOf(archiveDir, novel, about); if (agent) await assertAgentAllowedOnArchive(archiveDir, agent);
   if (!reach.chapters.some((c) => c.open) && (reach.chapters.length || (await filterOutboundItems(archiveDir, [{ ref: ms, manuscriptId: ms, kind: 'manuscript', text: '' }])).excluded.length)) throw httpError(403, 'This novel is marked never to be sent to agents.');
   if (about.n !== undefined) { const c = reach.chapters.find((x) => x.n === about.n); if (!c) throw httpError(404, 'That chapter is not in the manuscript.'); if (!c.open) throw httpError(403, 'This chapter is marked never to be sent to agents.'); if (about.part && locate(plain(reach.draft.texts[formatChapterKey(about.n)]?.text || ''), about.part) < 0) throw httpError(409, 'These words are not in the archive yet.'); }
   if (about.path) { const n = reach.notes.find((x) => x.path.toLowerCase() === about.path.toLowerCase()); if (!n) throw httpError(404, 'That page is not among the notes of this novel.'); if (!n.open) throw httpError(403, 'This page is marked never to be sent to agents.'); about.path = n.path; }
@@ -64,10 +65,11 @@ async function prepared(archiveDir, ms, body) {
   const notes = Array.isArray(said?.notes) ? said.notes.filter((p) => reach.notes.some((x) => x.path === p && x.open)) : reach.page ? [reach.page] : [];
   return { agent, novel, about, reach, reads: { chapters, notes } };
 }
-/** What asking would mean; nobody is called. */
+/** What asking would mean; nobody is called. guess: it is taken for a name when the words you pointed at are one. */
 export async function planAsked(archiveDir, ms, body) {
-  const { agent, novel, about, reach, reads } = await prepared(archiveDir, ms, body);
-  return { agent, novel, about, name: reach.name, page: reach.page, reads, calls: 1, closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
+  let p = await prepared(archiveDir, ms, body, true); const could = couldBe(p.reach, p.novel, p.about, typeof body?.near === 'string' ? body.near.slice(0, 20_000) : ''); if (body?.guess && could[0].kind === 'name' && !p.about.name) p = await prepared(archiveDir, ms, { ...body, about: could[0].about }, true);
+  const { agent, novel, about, reach, reads } = p, folders = foldersOf(await everyNote(archiveDir));
+  return { agent, novel, about, name: reach.name, page: reach.page, reads, could, thread: reach.thread, folders, chapters: reach.chapters.map(({ n, title, open }) => ({ n, title, open })), notes: reach.notes.map(({ path, title, open }) => ({ path, title, open })), calls: 1, closed: { chapters: reach.chapters.filter((c) => !c.open).map((c) => c.n), notes: reach.notes.filter((n) => !n.open).length } };
 }
 
 // ---- what is said to the agent ----
@@ -103,7 +105,7 @@ async function before(archiveDir, chain, reach, most) {
 function promptFor(r, reach, novel, { text, nonce, earlier }) {
   const fence = (name, s) => `<${name}-${nonce}>\n${s.split(nonce).join('')}\n</${name}-${nonce}>`, first = listed(r, reach);
   return [
-    `You are ${AGENT_DISPLAY_NAME[r.agent]}, working on a novel for the person who writes it, inside Alexandria. They pointed at ${r.about.part ? 'some words' : r.about.n ? 'a chapter' : r.about.path ? 'a page of their notes' : r.name ? `the name ${r.name}` : 'the whole novel'} and asked for this:`,
+    `You are ${AGENT_DISPLAY_NAME[r.agent]}, working on a novel for the person who writes it, inside Alexandria. They pointed at ${r.name && r.about.name ? `the name ${r.name}` : r.about.part ? 'some words' : r.about.n ? 'a chapter' : r.about.path ? 'a page of their notes' : 'the whole novel'} and asked for this:`,
     fence('request', r.ask),
     earlier ? `This goes on from work you did before:\n${fence('before', earlier)}` : '',
     ['How you work:',
@@ -224,7 +226,7 @@ async function put(archiveDir, ms, id, got, was) {
     for (const e of r.changes) if (e.asked) { Object.assign(e, e.asked); delete e.asked; }
     for (const p of got.pages) {
       const e = { id: next(r.pages, 'p'), title: p.title, state: 'waiting' }; r.pages.push(e);
-      try { const content = signed(r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.title || p.title, rev: made.rev, state: 'made' }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
+      try { const content = signed(r.agent, p.text); e.path = pagePath(novel, p.title); if (!e.path || !await isNoteAllowedForAgents(archiveDir, e.path)) { if (!e.path) delete e.path; Object.assign(e, { state: 'lost', problem: 'outside', text: p.text }); continue; } if (showFirst) { e.text = content; continue; } const made = await newPage(archiveDir, e.path, content); Object.assign(e, { path: made.path, title: made.path.split('/').at(-1).replace(/\.md$/i, ''), rev: made.rev, state: 'made' }); await jot(); } catch (x) { Object.assign(e, { state: 'lost', problem: short(x.message, 200), text: p.text }); }
     }
     for (const g of got.gone) {
       const n = reach.notes.find((x) => `note:${x.path}`.toLowerCase() === g.ref.toLowerCase() && x.open), e = { id: next(r.gone, 'g'), path: n?.path || g.ref, title: n?.title || g.ref, state: 'waiting' }; r.gone.push(e); if (!n) { Object.assign(e, { state: 'lost', problem: 'outside' }); continue; } if (showFirst) continue;
@@ -272,8 +274,25 @@ async function shown(archiveDir, ms, r, known = {}) {
   return r;
 }
 export async function getAsked(archiveDir, ms, id) { await novelOf(archiveDir, ms); return shown(archiveDir, ms, await read(archiveDir, ms, id)); }
+/** The same with where it runs through the draft, where in it each change is (f, from 0 to 1), and how each page begins: for drawing it. */
+export async function drawn(archiveDir, ms, list) {
+  const cast = await castFor(archiveDir, ms).catch(() => ({ lines: [], chapters: [] })), f = placesIn(cast);
+  const begins = async (p) => { const text = p.text || (p.state === 'made' && (await getNote(archiveDir, p.path).catch(() => null))?.content) || ''; return { ...p, text: undefined, begins: plain(text).replace(/^---\n[\s\S]*?\n---\s*/, '').slice(0, 700) }; };
+  return Promise.all(list.map(async ({ within, ...r }) => ({ ...r, pages: await Promise.all(r.pages.map(begins)), thread: threadOf(cast, r.name && cast.lines.find((l) => l.name === r.name), r.about), changes: r.changes.map((c) => (c.n ? { ...c, f: f(c.n, c.at || 0) } : c)) })));
+}
 export async function listAsked(archiveDir, ms) {
   await novelOf(archiveDir, ms); const known = {}, out = []; for (const f of (await fs.readdir(dirOf(archiveDir, ms)).catch(() => [])).filter((x) => /^a-\d{4,}\.json$/.test(x)).sort().reverse()) { const r = await read(archiveDir, ms, f.slice(0, -5)).catch(() => null); if (r) out.push(await shown(archiveDir, ms, r, known)); } return out;
+}
+/** You were writing in the same words when it wrote there, and yours stand: what it had done waits beside them. */
+export async function besideAsked(archiveDir, ms, id, only) {
+  await settled(archiveDir, ms, id);
+  return locked(archiveDir, ms, async () => {
+    const r = await read(archiveDir, ms, id), { texts } = await getDraft(archiveDir, ms), gone = [];
+    for (const c of r.changes) if (c.n && c.state === 'made' && only.includes(c.id)) { const text = plain(texts[formatChapterKey(c.n)]?.text || ''); if (standsAs(text, c, c.instead)) continue; c.state = 'waiting'; delete c.seen; const at = locate(text, c); if (at >= 0 && c.words.trim()) { gone.push([c, { ...c, at }]); continue; }
+      const now = standing(text, c); if (now) { Object.assign(c, now); gone.push([c, c]); } else c.problem = 'lost'; }       // you changed the very words: it is laid over what you made of them, or told as not put in
+    const ids = gone.length ? await addSuggestions(archiveDir, ms, gone.map(([, c]) => ({ agent: r.agent, asked: r.ask, chapter: c.n, before: c.before, words: c.words, after: c.after, instead: c.instead, why: c.why, at: c.at, from: id }))) : []; gone.forEach(([c], i) => { c.suggestion = ids[i]; });
+    return keep(archiveDir, ms, r);
+  });
 }
 /** You have been there: `only` these changes, or all of it. */
 export async function seenAsked(archiveDir, ms, id, only = null) { await locked(archiveDir, ms, async () => { const r = await read(archiveDir, ms, id); for (const e of [...r.changes, ...r.pages, ...r.gone]) if (!only || only.includes(e.id)) e.seen = true; if (!only) r.seen = true; await keep(archiveDir, ms, r); }); return getAsked(archiveDir, ms, id); }

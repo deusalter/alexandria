@@ -10,6 +10,7 @@
  */
 
 import { itemsOf, wholeLists } from '../../ui/js/mind/html.js';
+import { wordCount } from '../fs-atomic.mjs';
 
 const KNOWN_CODE_LANGS = new Set([
   '', 'text', 'txt', 'plain', 'markdown', 'md',
@@ -1156,10 +1157,11 @@ export function unlinkable(content) {
 
 /**
  * What a note is called, on its page and everywhere else: the `title` in its front matter, else the name of its file
- * (without the ending), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
+ * (without the ending, also that of a drawing), whatever its first heading says. Only a name nobody gave (Untitled, a row of digits) stands back
  * behind that heading. `otherwise` is said of one that has neither.
  */
-export function nameOfNote(title, fileName, heading, otherwise = fileName) {
+export function nameOfNote(title, file, heading, otherwise = file) {
+  const fileName = typeof file === 'string' ? file.replace(/\.excalidraw$/i, '') : file;
   const given = fileName && !/^(?:Untitled(?: \d+)?|\d{8,14})$/i.test(fileName);
   return (typeof title === 'string' && title.trim()) || (given && fileName) || heading || otherwise || '';
 }
@@ -1728,7 +1730,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled', fileName = 
   const title = nameOfNote(fm.title, fileName, headings.find((h) => h.level === 1)?.text, fallbackTitle);
 
   const bodyText = text.slice(frontMatter.bodyOffset);
-  const words = (bodyText.match(/\S+/g) || []).length;
+  const words = wordCount(bodyText);
   const opening = extractOpening(text, frontMatter.bodyOffset, 140);
 
   const pluginBlocks = codeBlocks

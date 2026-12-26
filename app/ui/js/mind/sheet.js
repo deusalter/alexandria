@@ -7,7 +7,7 @@ import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
 import { carry, endsOf, plain, withEnds } from './line-ends.js';
-import { blocksOf, draw, ended, headOf, linksByName, sourceOffset } from './markdown.js';
+import { blocksOf, draw, ended, headOf, linksByName, sourceOffset, starred } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
@@ -176,6 +176,12 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     if (from < to && (k === n || k === 3)) {
       put(box, s.slice(from, to), from - n, to + n);
       return box.setSelectionRange(from - n, to - n);
+    }
+    const [f, l] = starred(s, from, to, n) || [];
+    if (l) {
+      const [i, j] = [at, box.selectionEnd]; // it goes from all the words that have it, and you stay where you are
+      put(box, s.slice(f + n, l), f, l + n);
+      return box.setSelectionRange(i - n, j - n);
     }
     put(box, m + s.slice(from, to) + m, from, to);
     box.setSelectionRange(from + n, to + n);
