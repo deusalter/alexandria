@@ -11,7 +11,7 @@ import { resolveCheck, runCheck } from '../server/check/index.mjs';
 import { captureArchiveSnapshot, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
 import { recoverInterruptedHistoryRestore, restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeArchiveIndex } from '../server/index-db.mjs';
-import { chaptersShown, keepNumbersFor } from '../server/manuscripts/draft.mjs';
+import { getDraft, keepNumbersFor } from '../server/manuscripts/draft.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
@@ -27,7 +27,10 @@ async function check(name, fn) {
   }
 }
 
-/** A draft with these chapters, `{ 'Title': n }`, in this numbering. */
+// The names that a list says when its chapters got other numbers: Harbour was the first, Letter the second.
+const own1 = { Harbour: '01', Letter: '02', Dawn: 'c-dawn' };
+
+/** A draft with these chapters, `{ 'Title': n }`. */
 async function begin(chapters = { Harbour: 1, Letter: 2 }) {
   const own = path.join(root, String(dirs.length + 1)), dir = path.join(own, 'manuscripts', ID);
   dirs.push(own);
@@ -39,7 +42,7 @@ async function begin(chapters = { Harbour: 1, Letter: 2 }) {
     dir,
     write: (file, words) => fs.writeFile(path.join(dir, file), words),
     async list(of, more = {}) {
-      const all = Object.entries(of).map(([title, n]) => ({ id: `${ID}/${String(n).padStart(2, '0')}`, manuscriptId: ID, n, title, file: fileOf(title, n), words: 4 }));
+      const all = Object.entries(of).map(([title, n]) => ({ id: `${ID}/${String(n).padStart(2, '0')}`, manuscriptId: ID, n, title, file: fileOf(title, n), words: 4, ...(more.ownNames && { own: own1[title] }) }));
       await a.write('manuscript.json', JSON.stringify({ id: ID, title: 'Tide', nextN: Math.max(...Object.values(of)) + 1, ...more, chapters: all }));
     },
     async put(of, more) {
@@ -49,7 +52,7 @@ async function begin(chapters = { Harbour: 1, Letter: 2 }) {
     close: (n, closed = true) => setExclusion(own, n ? `${ID}/${n}` : ID, closed, { label: 'It' }),
     async may() {
       const rules = await getExclusions(own), map = await loadArchiveExclusionMap(own), out = {};
-      for (const c of await chaptersShown(own, ID)) out[c.file] = matchExclusion(rules, `${ID}/${String(c.n).padStart(2, '0')}`, { kind: 'chapter', manuscriptId: ID }, map) ? 'closed' : 'open';
+      for (const c of (await getDraft(own, ID)).manuscript.chapters) out[c.file] = matchExclusion(rules, `${ID}/${String(c.n).padStart(2, '0')}`, { kind: 'chapter', manuscriptId: ID }, map) ? 'closed' : 'open';
       return out;
     },
     rules: async () => (await getExclusions(own)).items.map((x) => x.ref).sort(),
@@ -100,7 +103,7 @@ try {
     await a.write('01-harbour.md', 'Other words.\n');
     await a.back(day);
     assert.deepEqual(await a.may(), { '01-harbour.md': 'open', '02-letter.md': 'open', '03-storm.md': 'closed' });
-    assert.deepEqual(await a.rules(), [`${ID}/03`]);
+    assert.deepEqual(await a.rules(), [`${ID}/03@gone`], 'the rule waits for its chapter');
   });
 
   await check('files of yours whose names say no number get others by going back, and none is open that was closed', async () => {
@@ -109,7 +112,7 @@ try {
     await keepNumbersFor(a.own, `${ID}/03`); // as the server does before you close one
     await a.close('03');
     await a.write('Ebb.md', 'The words of Ebb.\n');
-    assert.deepEqual([(await a.may())['Storm.md'], (await a.may())['Ebb.md']], ['closed', 'open']);
+    assert.deepEqual([(await a.may())['Storm.md'], (await a.may())['Ebb.md']], ['closed', 'closed'], 'what came after one was closed is closed until you open it');
     await a.back(day);
     assert.equal((await a.may())['Storm.md'], 'closed');
   });
@@ -121,7 +124,7 @@ try {
     await a.close('02', false);
     await fs.rm(path.join(a.dir, '01-harbour.md'));
     await fs.rm(path.join(a.dir, '02-letter.md'));
-    await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { numbering: 'b' });
+    await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { ownNames: true });
     const { checkpointId } = await a.back(day);
     const there = await a.may();
     assert.deepEqual([there['01-harbour.md'], there['02-letter.md']], ['open', 'closed']);
@@ -137,11 +140,11 @@ try {
     const rules = path.join(a.own, 'privacy', 'exclusions.json'), said = JSON.parse(await fs.readFile(rules, 'utf8'));
     await fs.rm(path.join(a.dir, '01-harbour.md'));
     await fs.rm(path.join(a.dir, '02-letter.md'));
-    await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { numbering: 'b' });
-    await fs.writeFile(rules, JSON.stringify({ ...said, items: said.items.map((x) => ({ ...x, ref: `${ID}/03`, numbered: { first: '02', b: '03' } })) }));
+    await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { ownNames: true });
+    await fs.writeFile(rules, JSON.stringify({ ...said, items: said.items.map((x) => ({ ...x, ref: `${ID}/03`, own: '02' })) }));
     await a.write('manuscript.json', '{ "id": ');
     await a.back(day);
-    assert.deepEqual(await a.may(), { ...THEN, '03-letter.md': 'closed' });
+    assert.deepEqual(await a.may(), { '01-harbour.md': 'closed', '02-letter.md': 'closed', '03-letter.md': 'closed' });
   });
 
   await check('only the list of the chapters comes back, as a page of its own or by the check of the archive', async () => {
@@ -152,8 +155,8 @@ try {
       const said = JSON.parse(await fs.readFile(rules, 'utf8'));
       await fs.rm(path.join(a.dir, '01-harbour.md'));
       await fs.rm(path.join(a.dir, '02-letter.md'));
-      await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { numbering: 'b' });
-      await fs.writeFile(rules, JSON.stringify({ ...said, items: said.items.map((x) => ({ ...x, ref: `${ID}/03`, numbered: { first: '02', b: '03' } })) }));
+      await a.put({ Dawn: 1, Harbour: 2, Letter: 3 }, { ownNames: true });
+      await fs.writeFile(rules, JSON.stringify({ ...said, items: said.items.map((x) => ({ ...x, ref: `${ID}/03`, own: '02' })) }));
       if (how === 'page') {
         const { versions } = await listPageHistory(a.own, { relPath });
         await restorePageVersion(a.own, { relPath, versionId: versions.find((x) => x.id.startsWith('snap:')).id });
@@ -162,7 +165,7 @@ try {
         const { items } = await runCheck(a.own, { retryMs: 0, synced: false }), item = items.find((x) => x.file === relPath);
         await resolveCheck(a.own, { ids: [item.id] });
       }
-      assert.equal(JSON.parse(await fs.readFile(path.join(a.dir, 'manuscript.json'), 'utf8')).numbering, undefined, `${how}: the list is not there`);
+      assert.equal(JSON.parse(await fs.readFile(path.join(a.dir, 'manuscript.json'), 'utf8')).ownNames, undefined, `${how}: the list is not there`);
       assert.equal((await a.may())['03-letter.md'], 'closed', how);
       assert.ok(!(await a.rules()).includes(ID), `${how}: all of it is closed`);
     }
@@ -199,7 +202,7 @@ try {
     const a = await begin();
     await a.close('02');
     await a.day();
-    for (const [file, was] of [['02-letter.md', 'closed'], ['01-harbour.md', 'open']]) {
+    for (const [file, was] of [['02-letter.md', 'closed']]) {
       const relPath = `manuscripts/${ID}/${file}`;
       await a.write(file, 'Other words.\n');
       const { versions } = await listPageHistory(a.own, { relPath }), v = versions.find((x) => x.id.startsWith('snap:'));
@@ -208,8 +211,8 @@ try {
       assert.equal(may[path.basename(createdPath)], was, createdPath);
       assert.equal(may[file], was, file);
     }
-    await a.write('Another.md', 'One of yours.\n'); // and it keeps its number when others come
-    assert.equal(Object.entries(await a.may()).filter(([, x]) => x === 'closed').length, 2);
+    await a.write('Another.md', 'One of yours.\n'); // and it stays so when others come
+    assert.deepEqual(Object.entries(await a.may()).filter(([, x]) => x === 'open').map(([file]) => file), ['01-harbour.md']);
   });
 } finally {
   closeAllNoteIndexes();

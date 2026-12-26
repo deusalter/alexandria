@@ -23,7 +23,7 @@ import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
 import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
-import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
+import { beside as closedBeside, closedThen, closedToo, openWith, sayingOf, withShown } from '../manuscripts/chapter-names.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
 import { findRenamed, readPrints, rememberPrints, withDoubted, withRenamed } from './entry-prints.mjs';
 
@@ -435,23 +435,24 @@ function mustBeSure({ unsure }) {
 
 /** The same for a chapter: another one may have had its number, and is private with it until you say something of that one. */
 async function rulesBesideChapter(archiveDir, current, ref, marking) {
-  const chapters = await chaptersOfTwo(archiveDir), had = [...current.items, ...current.allow].find((x) => x.ref === ref);
-  const numbered = had ? had.numbered && { numbered: had.numbered } : await numberedNow(archiveDir, ref, [...current.items, ...current.allow]);
+  const chapters = await chaptersOfTwo(archiveDir), { own, msId, names } = await sayingOf(archiveDir, current, ref, marking);
   const others = (rules) => rules.filter((x) => x.ref !== ref);
   const items = others(current.items);
   const its = chapters.get(ref);
+  if (!marking && !/[:#]/.test(ref)) items.push(...closedBeside(current, ref));
   if (!marking && items.length < current.items.length) {
     for (const [id, chapter] of chapters) {
       const said = items.some((x) => x.ref === id) || current.allow.some((x) => x.ref === id && isOpenedAs(x, chapter));
-      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso(), ...(await numberedNow(archiveDir, id, [...current.items, ...current.allow])) });
+      if (id !== ref && chapter.from.includes(ref) && !said) items.push({ ref: id, kind: 'chapter', label: '', added: todayIso(), ...(await sayingOf(archiveDir, current, id, true)).own });
     }
   }
   return {
     items,
     allow: others(current.allow),
     unsure: Boolean(its?.unsure),
-    its: (rules, mark = false) => ({ ...(its && !mark ? { shared: its.marks } : {}), ...numbered }),
-    held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks, ...numbered },
+    its: (rules, mark = false) => ({ ...(its && !mark ? { shared: its.marks } : {}), ...own }),
+    held: Boolean(its?.from.some((id) => items.some((x) => x.ref === id))) && { shared: its.marks, ...own },
+    open: (rules) => openWith(rules, current.open, msId, names),
   };
 }
 
@@ -605,13 +606,15 @@ function normalizeAllowedAgents(list) {
  */
 export async function getExclusions(archiveDir) {
   const raw = await readRules(archiveDir);
-  return {
+  return withShown({
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
     items: normalizeExclusionList(raw?.items),
     allow: normalizeExclusionList(raw?.allow),
+    ...(raw?.open && { open: raw.open }),
+    ...(raw?.numbered && { numbered: raw.numbered }),
     allowedUnisolatedAgents: normalizeAllowedAgents(raw?.allowedUnisolatedAgents),
-  };
+  }, raw || {});
 }
 
 /**
@@ -651,6 +654,8 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
       version: 1,
       updated: new Date().toISOString(),
       ...withoutHidden({ items, allow }),
+      ...(beside.open ? beside.open(items) : openWith(items, current.open)),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -697,6 +702,8 @@ export async function setAllowance(archiveDir, rawRef, allowed = true, { label =
       version: 1,
       updated: new Date().toISOString(),
       ...withoutHidden({ items, allow }),
+      ...(beside.open ? beside.open(items) : openWith(items, current.open)),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: current.allowedUnisolatedAgents || [],
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -729,6 +736,8 @@ export async function setUnisolatedAgentAllowance(archiveDir, rawAgent, allowed 
       updated: new Date().toISOString(),
       items: current.items,
       allow: current.allow,
+      ...(current.open && { open: current.open }),
+      ...(current.numbered && { numbered: current.numbered }),
       allowedUnisolatedAgents: [...set].sort(),
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
@@ -896,7 +905,7 @@ function matchAlike(findExcluded, items, ref, archiveMap) {
 export async function listAlike(archiveDir, exclusionsData, entryIds = []) {
   const out = {};
   const said = new Set(exclusionsData.items.map((x) => (x.ref.startsWith('note:') ? x.ref.toLowerCase() : x.ref)));
-  const without = { ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref) || isChapterRef(x.ref)) };
+  const without = withShown({ ...exclusionsData, items: exclusionsData.items.filter((x) => /^(?:note:|h-|a-)/.test(x.ref) || isChapterRef(x.ref)) }, exclusionsData);
   const notes = without.items.some((x) => x.ref.startsWith('a-'));
   const chapters = without.items.some((x) => isChapterRef(x.ref));
   const archiveMap = entryIds.length || notes || chapters ? await loadArchiveExclusionMap(archiveDir) : null;
@@ -989,7 +998,8 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   const under = beside && archiveMap.footnoteToBlock?.get(beside);
   for (const [at, candidate] of chain.entries()) {
     // Most-specific rule wins; deny wins on tie at the same specificity level.
-    const exHit = findExcluded(candidate);
+    const notSaid = findExcluded(candidate) ? null : closedToo(exclusionsData, candidate);
+    const exHit = findExcluded(candidate) || (notSaid && matchAlike(findExcluded, items, candidate, archiveMap)) || notSaid;
     if (exHit) {
       return exHit;
     }
@@ -1078,7 +1088,8 @@ function readEntry(dir, entry) {
  * that a private one had then.
  */
 export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
-  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap) || matchFormer(normalizeRef(ref), archiveMap, { kept: true, at: meta.at });
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap) || matchFormer(normalizeRef(ref), archiveMap, { kept: true, at: meta.at })
+    || closedThen(exclusionsData, normalizeRef(ref), meta.at, meta.sent ? meta.sent.text : meta.quote, isAfter);
   const id = normalizeRef(ref).split(/[:#]/)[0];
   const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
   const { carried, given, dir } = archiveMap?.entries || {};

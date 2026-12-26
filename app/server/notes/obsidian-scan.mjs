@@ -10,7 +10,7 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
-import { FIRST, numberingOf } from '../manuscripts/chapter-numbers.mjs';
+import { chaptersOf, namesOf } from '../manuscripts/chapter-names.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { placeAmongNotes } from './safe-names.mjs';
 import {
@@ -633,17 +633,12 @@ export async function writeManifest(archiveDir, manifest) {
   await atomicWriteJson(filePath, next);
 }
 
-/** The record of a chapter, whose id and number are those of this numbering of its draft. */
-export function asChapter({ numbering: _, ...rec }, numbering) {
-  return { ...rec, ...(numbering && numbering !== FIRST ? { numbering } : {}) };
-}
-
 /**
  * Remove Obsidian manifest entries whose archive files were actually removed by
  * a whole-archive history restore so a later re-import brings those missing files
  * back, while keeping records for files that still exist (even if rewritten).
  * A chapter that is there under another name and number again keeps its record too:
- * `moved` has `{ path, becomes: { path, id, n, numbering } }` for each.
+ * `moved` has `{ path, becomes: { path, id, n, own } }` for each.
  */
 export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths, moved = []) {
   if (!Array.isArray(removedRelPaths) || removedRelPaths.length === 0) return { pruned: 0 };
@@ -695,10 +690,12 @@ export async function pruneObsidianManifestPaths(archiveDir, removedRelPaths, mo
           (await isGoneOnDisk(rec.lastConflictCopy));
         const now = destHit && rec.action === 'manuscript' && became.get(normKey(rec.destRelPath));
         if (now) {
-          ve.files[relPath] = asChapter({ ...rec, destRelPath: now.path, chapterId: now.id, chapterN: now.n }, now.numbering);
+          ve.files[relPath] = { ...rec, destRelPath: now.path, chapterId: now.id, chapterN: now.n, own: now.own };
           changed = true;
         } else if (destHit || copyHit) {
           delete ve.files[relPath];
+          // It comes back as a new one, and what you said of it is known by its words.
+          if (rec.action === 'manuscript' && rec.own) ve.chaptersGone = { ...ve.chaptersGone, [rec.sourceSha256]: rec.own };
           if (ve.datesFromFiles && typeof ve.datesFromFiles === 'object') {
             if (rec.destRelPath) delete ve.datesFromFiles[rec.destRelPath];
             if (rec.lastConflictCopy) delete ve.datesFromFiles[rec.lastConflictCopy];
@@ -1073,11 +1070,12 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
     if (targetAction === 'manuscript' && prev.manuscriptId && prev.chapterId) {
       const metaPath = safeResolve(archiveDir, 'manuscripts', prev.manuscriptId, 'manuscript.json');
       const msMeta = await readJsonIfExists(metaPath, null).catch(() => null);
-      // A number of another numbering than the draft has now is another chapter's: you went back to a day before it.
-      if (msMeta && numberingOf(prev) !== numberingOf(msMeta)) prev = { ...prev, chapterId: null };
-      const matched = prev.chapterId && Array.isArray(msMeta?.chapters)
-        ? msMeta.chapters.find((c) => c && c.id === prev.chapterId && typeof c.file === 'string' && c.file)
-        : null;
+      // Its number may be another chapter's by now, and its file's name too: you went back to a day before it.
+      const itsFile = path.posix.basename(prev.destRelPath || '').toLowerCase(), chapters = chaptersOf(msMeta).filter((c) => typeof c.file === 'string' && c.file);
+      const matched = chapters.find((c) => (prev.own ? namesOf(msMeta, c).includes(prev.own) : !msMeta.ownNames && c.id === prev.chapterId)) || null;
+      const another = !matched && chapters.find((c) => c.file.toLowerCase() === itsFile);
+      if (another && (prev.own || msMeta.ownNames)) return { status: 'new', prev: null };
+      if (!matched && msMeta) prev = { ...prev, chapterId: null };
       if (matched) {
         const movedRel = `manuscripts/${prev.manuscriptId}/${matched.file}`;
         if (movedRel !== effectiveDestRel) {

@@ -40,6 +40,7 @@ import { getTextById, loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
 import { ofErrand } from '../../ui/desk/passage.js';
 import { chapterOfNote, placeOf } from '../../ui/desk/proposed-place.js';
+import { allClosedToo } from '../manuscripts/chapter-names.mjs';
 import { keepNumbersFor } from '../manuscripts/draft.mjs';
 import {
   getExternalMcpStatus,
@@ -442,7 +443,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, sendJson }) {
       const exclusions = await getExclusions(archiveDir);
       const entries = exclusions.items.some((x) => x.ref.startsWith('h-')) ? (await loadArchive(archiveDir, { includeBlocks: false, includeTexts: false })).memories : [];
-      sendJson(res, 200, { ...exclusions, alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
+      sendJson(res, 200, { ...exclusions, items: [...exclusions.items, ...allClosedToo(exclusions)], alike: await listAlike(archiveDir, exclusions, entries.map((m) => m.id)) });
     },
   },
   {

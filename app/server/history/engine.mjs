@@ -16,8 +16,8 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
-import { numberingOf } from '../manuscripts/chapter-numbers.mjs';
 import { computeLineDiff } from '../line-diff.mjs';
+import { nameOf, nameOfFile, namesOf as ownNamesOf, newName } from '../manuscripts/chapter-names.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, formatChapterKey, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
@@ -26,7 +26,7 @@ import { livesOf } from './lives.mjs';
 import { forgetRenames, isNote, leftSince, readLines, wasRenamed } from './renamed.mjs';
 import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
-import { closeAsThen as closeChaptersAsThen, setEntityAgentAccess, wasChapterClosed } from '../notes/privacy.mjs';
+import { closeAsThen as closeChaptersAsThen } from '../notes/privacy.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { wentTo } from '../written-over.mjs';
@@ -2543,7 +2543,7 @@ export async function restorePageVersion(archiveDir, { noted = true, ...opts } =
  * A removed chapter that you bring back is listed in its draft again, under its number and at its place. Its file alone would
  * be one of yours, that has no part in the chapter's days, and the Studio does not show a file whose words are in the trash.
  */
-async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
+async function relist(archiveDir, manifests, { relPath, chapter }, versionId, itsNames) {
   const { files, names } = await daysOf(archiveDir, chapter);
   const its = manifests.filter((m) => files.has(fileOfDay(m)));
   const file = path.posix.basename(relPath);
@@ -2557,45 +2557,25 @@ async function relist(archiveDir, manifests, { relPath, chapter }, versionId) {
     if (same || !from) from = { was, order };
     if (same) break;
   }
-  return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, names: [...names], file }) : false;
+  return from ? bringChapterBack(archiveDir, chapter.msId, { ...from, own: itsNames?.[0] || newName(), names: [...names], file }) : false;
 }
 
-/** What was closed to agents on that day, or in that version, is closed before its words come back into a chapter that may have another number now. */
-async function closeAsOn(archiveDir, manifests, { chapter }, versionId) {
-  if (!chapter) return;
-  const { numbering, was, now } = await numberThen(archiveDir, manifests, chapter, versionId);
-  await closeChaptersAsThen(archiveDir, chapter.msId, numbering, [{ was, now, label: chapter.title }]);
-}
-
-/** The number that a chapter has now, and the one it had on that day or in that version, under the `numbering` of then: null when nobody knows. */
-async function numberThen(archiveDir, manifests, chapter, versionId) {
-  const { msId, chNum } = chapter, now = formatChapterKey(chNum), [kind, of, version] = versionId.split(':');
-  let numbering = null, was = now; // of a copy in the trash nobody knows
-  if (kind === 'msver') numbering = numberingOf((await loadVersionFull(archiveDir, of, version)).record);
+/** The names of the chapter that a version of this page was of (`manuscripts/chapter-names.mjs`), or null when nobody can say. */
+async function namesThen(archiveDir, manifests, { chapter }, versionId, buf) {
+  const { msId, chNum } = chapter, [kind, of, version] = versionId.split(':');
+  if (kind === 'msver') {
+    const { record, entries } = await loadVersionFull(archiveDir, of, version), its = entries.find((e) => Number(e.n) === chNum);
+    return its ? ownNamesOf(record, its) : null;
+  }
   const day = kind === 'snap' && manifests.find((m) => m.id === of);
   if (day) {
     const list = await manuscriptOnDay(archiveDir, day, msId), file = path.posix.basename((await chapterPathOnDay(archiveDir, day, chapter)) || '');
     const its = chaptersOf(list).find((c) => lower(c.file) === lower(file));
-    if (its) [numbering, was] = [numberingOf(list), formatChapterKey(Number(its.n))];
+    return its ? ownNamesOf(list, its) : [nameOfFile(file, contentRevision(buf))];
   }
-  return { numbering, was, now };
-}
-
-/**
- * Before an earlier page of a chapter is kept beside it, as a chapter of its own: the number for the name of its file, when
- * the one that it comes from is closed to agents, or was under the number of then. That number is closed already. Else null.
- */
-async function closeChapterBeside(archiveDir, manifests, relPath, page, versionId) {
-  const [area, msId, name, ...more] = relPath.split('/');
-  if (area !== 'manuscripts' || !isManuscriptId(msId) || !name?.toLowerCase().endsWith('.md') || more.length) return null;
-  const [{ isChapterClosed }, { chaptersShown, computeNextN }] = await Promise.all([import('./restore-privacy.mjs'), import('../manuscripts/draft.mjs')]);
-  const shown = (await chaptersShown(archiveDir, msId)).find((c) => lower(c.file) === lower(name)), title = shown?.title || page.chapter?.title;
-  const then = page.chapter && (await numberThen(archiveDir, manifests, page.chapter, versionId));
-  if (!(shown && (await isChapterClosed(archiveDir, msId, shown.n))) && !(then && (await wasChapterClosed(archiveDir, msId, then.numbering, then.was)))) return null;
+  // A copy in the trash says only its number, which is the name of a chapter in a draft that never got other numbers.
   const meta = await readJsonIfExists(manuscriptMetaPath(archiveDir, msId), null).catch(() => null);
-  const nn = formatChapterKey(await computeNextN(archiveDir, msId, meta || {}));
-  await setEntityAgentAccess(archiveDir, [{ ref: `${msId}/${nn}`, kind: 'chapter', label: title || `${msId}/${nn}`, allowAgents: false }]);
-  return nn;
+  return meta && nameOf(meta, { n: chNum }) ? [nameOf(meta, { n: chNum })] : null;
 }
 
 /** In turn with whatever else writes this page. Marks in a book wait before that already (`routes/history.mjs`). */
@@ -2649,12 +2629,10 @@ async function restorePageVersionUnlocked(
   if (mode === 'keep-both') {
     const dirAbs = path.dirname(targetAbs);
     await ensureDir(dirAbs);
-    const besideName = await allocateRestoredSibling(dirAbs, path.basename(targetAbs), loaded.meta.day, {
+    const siblingName = await allocateRestoredSibling(dirAbs, path.basename(targetAbs), loaded.meta.day, {
       domain: cls.domain,
       requestedName: keepBothName,
     });
-    const nn = await closeChapterBeside(base, await readAllSnapshotManifests(base), itsPath, asked.page, versionId);
-    const siblingName = nn ? `${nn}-${besideName.replace(/^\d{1,3}(?:[\s._-]+|(?=\.md$))/i, '')}` : besideName;
     const siblingAbs = path.join(dirAbs, siblingName);
     const outBuf =
       cls.domain === 'memory'
@@ -2703,9 +2681,10 @@ async function restorePageVersionUnlocked(
   await ensureDir(path.dirname(targetAbs));
   if (/\.jsonl$/i.test(resolvedPath)) await bringingBack(base);
   const back = asPutBack(resolvedPath, loaded.buf, currentBuf);
-  await closeAsOn(base, manifests, page, versionId);
+  const itsNames = page.chapter && (await namesThen(base, manifests, page, versionId, loaded.buf));
+  if (page.chapter) await closeChaptersAsThen(base, page.chapter.msId, [{ names: itsNames, now: formatChapterKey(page.chapter.chNum), label: page.chapter.title, text: loaded.buf }]);
   if (!currentBuf) await closeAsThen(base, asked.page, itsPath, resolvedPath);
-  const put = () => inTurnOf(base, resolvedPath, async () => {
+  await inTurnOf(base, resolvedPath, async () => {
     // What was saved while the page as it was then was looked for stays: it is newer than what you looked at.
     const still = () => {
       const now = bytesNow(targetAbs);
@@ -2717,12 +2696,10 @@ async function restorePageVersionUnlocked(
     still();
     await atomicWriteFile(targetAbs, back, 'utf8', { lastLook: still });
   });
-  if (/^manuscripts\/[^/]+\/manuscript\.json$/i.test(resolvedPath)) await (await import('./restore-privacy.mjs')).withChaptersClosed(base, resolvedPath, back, put);
-  else await put();
   if (!currentBuf) await isThereAgain(base, itsPath, loaded.meta.at, { to: resolvedPath, as: (asked.page.names && nameThen(asked.page.names, loaded.meta.at)) || itsPath });
   if (page.chapter && !page.chapter.now) {
     try {
-      await relist(base, manifests, page, versionId);
+      await relist(base, manifests, page, versionId, itsNames);
     } catch (err) {
       await fs.unlink(targetAbs).catch(() => {}); // it was not there before, so you can try again
       throw err;

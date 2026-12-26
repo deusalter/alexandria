@@ -28,7 +28,8 @@ import {
   sha256FileStreaming,
   withHistoryLock,
 } from './engine.mjs';
-import { chaptersClosed, chaptersLeftOver, chaptersToKeepClosed, closeDrafts, forgetRestoreRules, keepNotesPrivate, notesToKeepPrivate } from './restore-privacy.mjs';
+import { chaptersLeftOver, closeAsThatDay, draftsRenumbered, closeChaptersBack, forgetRestoreRules, keepChaptersOpen, keepNotesPrivate, notesToKeepPrivate, openAgain } from './restore-privacy.mjs';
+import { closeDrafts, numbersChanged, openDrafts } from '../notes/privacy.mjs';
 import { keepPrivateBack } from '../memory/privacy.mjs';
 import { nameOfCopyBefore } from './page-names.mjs';
 import { bringingBack } from '../sync/removed.mjs';
@@ -448,8 +449,8 @@ export async function restoreArchiveToDay(
         for (const x of undo ? [] : toRestore) {
           const [, msId] = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(x.path) || [];
           if (!msId || !x.existedBefore) continue;
-          const words = new Map(record.files.filter((f) => f?.path?.startsWith(`manuscripts/${msId}/`)).map((f) => [f.sha256, f.path.split('/').pop()]));
-          for (const [file, becomes] of await chaptersLeftOver(base, msId, x.buf, words)) leftOver.set(`manuscripts/${msId}/${file}`, becomes);
+          const files = new Map(record.files.filter((f) => f?.path?.startsWith(`manuscripts/${msId}/`)).map((f) => [f.path.split('/').pop(), f.sha256]));
+          for (const [file, becomes] of await chaptersLeftOver(base, msId, x.buf, files)) leftOver.set(`manuscripts/${msId}/${file}`, becomes);
         }
         for (const entry of newerFiles) {
           const goes = leftOver.has(entry.path);
@@ -489,11 +490,9 @@ export async function restoreArchiveToDay(
         (rel) => typeof rel === 'string' && !newerNow.has(rel) && !newerNow.has(normalizePosix(rel))
       );
 
-      const drafts = await chaptersToKeepClosed(base, record, [...toRestore, ...toRemove].map((x) => x.path));
-
       if (toRestore.length === 0 && toRemove.length === 0) {
         await forgetRestoreRules(base, rulesToForget);
-        await chaptersClosed(base, drafts.map((x) => ({ ...x, lift: false })));
+        await closeAsThatDay(base, record);
         return {
           ok: true,
           interrupted: false,
@@ -594,7 +593,6 @@ export async function restoreArchiveToDay(
         preservedRel,
         madePrivate,
         rulesToForget,
-        drafts,
         toRestore: restorePlan,
         toRemove: removePlan,
       };
@@ -648,11 +646,20 @@ export async function restoreArchiveToDay(
 
         // No note is written before the rule that keeps it private, and no mark in a book.
         await keepNotesPrivate(base, madePrivate);
-        await closeDrafts(base, drafts);
         for (const x of toRestore.filter((f) => /^notes\/[^/]+\.jsonl$/i.test(f.path))) {
           await keepPrivateBack(base, String((await safeReadBuf(safeResolve(base, ...x.path.split('/')))) || ''), String(x.buf));
         }
         await bringingBack(base);
+        journal.closedAgain = await closeAsThatDay(base, record);
+        const drafts = [...new Set([...toRestore, ...toRemove].map((x) => /^manuscripts\/([^/]+)\//.exec(x.path)?.[1]).filter(Boolean))];
+        for (const msId of drafts) {
+          const goes = new Set([...toRestore, ...toRemove].map((x) => x.path)), listRel = `manuscripts/${msId}/manuscript.json`;
+          const list = toRestore.find((x) => x.path === listRel)?.buf || (await safeReadBuf(safeResolve(base, ...listRel.split('/'))));
+          await closeChaptersBack(base, msId, list, toRestore.filter((x) => x.path.startsWith(`manuscripts/${msId}/`) && /\.md$/i.test(x.path)));
+          await keepChaptersOpen(base, msId, (file) => !goes.has(`manuscripts/${msId}/${file}`));
+        }
+        journal.closedMeanwhile = await closeDrafts(base, drafts);
+        await numbersChanged(base, await draftsRenumbered(base, toRestore));
 
         journal.phase = 'swapping';
         await atomicWriteJson(jPath, journal);
@@ -774,14 +781,14 @@ export async function restoreArchiveToDay(
       //    The day is back, so nothing here may turn it into a failure. While the journal stays, the next
       //    restore or the next start tidies up.
       try {
+        await openDrafts(base, journal.closedMeanwhile);
         await forgetRestoreRules(base, journal.rulesToForget);
-        await chaptersClosed(base, drafts);
         const removed = removePlan.filter((x) => !x.changedMeanwhile);
         await pruneObsidianManifestPaths(base, removed.map((x) => x.path), removed).catch(() => {});
         await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
         await fs.unlink(jPath).catch(() => {});
       } catch {
-        warnings.push('Some notes or chapters are still closed to agents that were open before. That is put right with the next start.');
+        warnings.push('Some notes are still closed to agents that were open before. That is put right with the next start.');
       }
 
       await refreshLiveIndexes(base);
@@ -870,7 +877,8 @@ async function finishInterruptedRestore(base, current, jPath) {
 
   if (current.phase === 'staging') {
     await forgetRestoreRules(base, rulesAdded);
-    await chaptersClosed(base, current.drafts, { asBefore: true });
+    await openDrafts(base, current.closedMeanwhile);
+    await openAgain(base, current.closedAgain);
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     if (current.preservedRel) await fs.rmdir(safeResolve(base, ...current.preservedRel.split('/'))).catch(() => {}); // only if empty
     await fs.unlink(jPath).catch(() => {});
@@ -983,8 +991,9 @@ async function finishInterruptedRestore(base, current, jPath) {
     }
 
     const madePrivate = rulesAdded.filter((rel) => left.has(rel));
+    await openDrafts(base, current.closedMeanwhile);
+    await openAgain(base, current.closedAgain?.filter(({ msId }) => ![...left].some((rel) => rel.startsWith(`manuscripts/${msId}/`))));
     await forgetRestoreRules(base, rulesAdded.filter((rel) => !left.has(rel)));
-    await chaptersClosed(base, current.drafts, { asBefore: true, left });
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(jPath).catch(() => {});
     await refreshLiveIndexes(base);
@@ -1007,8 +1016,8 @@ async function finishInterruptedRestore(base, current, jPath) {
   }
 
   // phase === 'committed' (all files were already written; finish cleanup in the new state).
+  await openDrafts(base, current.closedMeanwhile);
   await forgetRestoreRules(base, Array.isArray(current.rulesToForget) ? current.rulesToForget : []);
-  await chaptersClosed(base, current.drafts);
   const committedRemoved = (Array.isArray(current.toRemove) ? current.toRemove : [])
     .filter((x) => x && !x.changedMeanwhile && x.path);
   await pruneObsidianManifestPaths(base, committedRemoved.map((x) => x.path), committedRemoved).catch(() => {});

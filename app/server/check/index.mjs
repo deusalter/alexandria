@@ -304,7 +304,7 @@ async function act(a, item, made) {
     const { isThereAgain, loadPageVersionBytes, readHistoryObject } = await import('../history/engine.mjs');
     const { buf, meta } = item.fix.backup ? { buf: await readFromBackup(item.fix.backup, item.file) } : (await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null)) || {};
     if (!buf) return null; // that day or that backup has since been let go: the next reading offers another
-    const put = () => inItsTurn(a.dir, item.file, async () => {
+    return inItsTurn(a.dir, item.file, async () => {
       let next = buf;
       let left = 0;
       if (item.code === 'gone') {
@@ -335,8 +335,6 @@ async function act(a, item, made) {
       const kept = await writeOver(a.dir, from, () => atomicWriteFile(from, next));
       return { item, from, kept, put: sha(next), left };
     });
-    // A list of chapters may come back with other numbers than they have.
-    return /^manuscripts\/[^/]+\/manuscript\.json$/i.test(item.file) ? (await import('../history/restore-privacy.mjs')).withChaptersClosed(a.dir, item.file, buf, put) : put();
   }
   if (item.fix.kind === 'letters') {
     return inItsTurn(a.dir, item.file, async () => {
