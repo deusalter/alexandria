@@ -225,5 +225,12 @@ html[data-theme=proof] .set-sheet { --keys: calc(104 * var(--u)); } html[data-th
 /* Nothing here yet (nothing.js): printed dot for dot. */
 .no-proof { image-rendering: pixelated; }
 
+/* The strip beside your days: a dot for every day (halftone.js). The app's own lines stay where they are, unseen: they say when there is something new. */
+html[data-theme=proof] .in-dots .fe { visibility: hidden; }
+.p-days { position: absolute; inset: 0; touch-action: none; } .p-days > * { position: absolute; }
+.p-days button { font: var(--t-1)/calc(20 * var(--u)) var(--f-label); color: var(--ground-soft); white-space: nowrap; } .p-days button:hover { color: var(--ground-ink); }
+.p-screen { cursor: pointer; } .p-screen canvas { display: block; image-rendering: pixelated; }
+.p-screen i { position: absolute; height: 2px; background: var(--ground-ink); visibility: hidden; } .p-screen i.on { visibility: visible; }
+
 /* How another place, or another light, comes: it is printed from the top, and its edge is in dots. */
 html[data-theme=proof] .comes, html[data-theme=proof][data-moves=light]::view-transition-old(root) { --printed: calc(var(--laid) * (100% + 220px) - 220px); --comes: linear-gradient(#000 var(--printed), transparent 0), radial-gradient(circle, #000 42%, transparent 50%) 0 0 / 7px 7px, linear-gradient(#000 var(--printed), transparent calc(var(--printed) + 220px)); --comes-by: add, intersect, add; }

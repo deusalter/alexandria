@@ -185,5 +185,6 @@ kit.registerTheme({
   decorate(main) {
     if (/^f\//.test(kit.state.route?.arg || '')) import('./range.js').then((m) => m.range(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
+    if (main.querySelector('.nts.days')) import('./halftone.js').then((m) => m.halftone(main), () => {});
   },
 });
