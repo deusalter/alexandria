@@ -20,6 +20,7 @@ import {
   evaluateAgentAccess,
 } from '../notes/privacy.mjs';
 import { filesOf } from '../notes/moved-outside.mjs';
+import { isSyncTempFile } from '../sync/names.mjs';
 import { CJK_RE, askedFor, rowsAsSeen } from '../search.mjs';
 import { matchExclusion } from './privacy.mjs';
 import { closedNames, hiddenLink, mayName, namesClosed, withoutNames } from './closed-names.mjs';
@@ -423,6 +424,9 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       return { notFound: true, excluded: null, note: null };
     }
   }
+
+  // What another program has on its way is no note yet, and nobody knows whose words it holds.
+  if (isSyncTempFile(path.posix.basename(relPath))) return { notFound: true, excluded: null, note: null };
 
   const privacyDoc = await readPrivacyDoc(archiveDir);
   const preEx = checkNoteExcluded(exclusions, privacyDoc, archiveMap, relPath, { isFolder: false });
