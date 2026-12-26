@@ -32,6 +32,11 @@ setConversationRunner(async (call) => {
   calls.push(call);
   const mine = hold, stopped = new Promise((_, no) => call.signal?.addEventListener('abort', () => no(new Error('Stopped.')), { once: true }));
   stopped.catch(() => {});
+  if (call.prompt.includes('reading a draft as its editor')) {
+    call.onDelta('{"words":"lit the lamp","instead":"lit it","kind":"wordy","why":"Shorter."}\n');
+    await Promise.race([mine?.wait(), stopped]);
+    return call.onDelta('{"words":"had asked","instead":"asked","kind":"tense","why":"Plainer."}\n');
+  }
   if (/claims/.test(call.prompt) && !/Compare/.test(call.prompt) && call.useMcp === false) return two(call, mine, stopped);
   call.onDelta(FIRST);
   await Promise.race([mine?.wait(), stopped]);
@@ -163,6 +168,28 @@ try {
       assert.equal(calls.length, 1);
       await p.close();
     }
+  });
+
+  await check('an agent reading a draft reads on when you leave the Studio or load it again, and Stop there stops it', async () => {
+    const file = path.join(draft, 'suggestions.json'), kept = () => JSON.parse(fs.readFileSync(file, 'utf8')), reads = () => p.locator('.read-status', { hasText: 'is reading' }).waitFor();
+    const suggest = async () => { hold = held(); calls = []; await p.locator('.cm-content').click(); await p.keyboard.press('Alt+g'); await p.locator('.sug-go:not([disabled])').waitFor(); await p.press('.sug-line input', 'Enter'); await p.locator('.ed-in').waitFor(); return hold; };
+    p = await open(c, `#studio/${MS}/01`, '.cm-content');
+    const go = await suggest();
+    await p.reload(); await reads();
+    await p.evaluate(() => { location.hash = '#library'; }); await p.locator('.cm-content').waitFor({ state: 'detached' });
+    await p.evaluate((h) => { location.hash = h; }, `#studio/${MS}/01`); await reads();
+    assert.equal(await p.locator('.ed-in').count(), 1);
+    go.go();
+    await p.waitForFunction(() => document.querySelectorAll('.ed-in, .ed-out').length >= 3);
+    await p.locator('.read-status', { hasText: 'Claude Code made 2 suggestions.' }).waitFor();
+    assert.equal(calls.length, 1); assert.equal(kept().length, 2);
+    await p.close();
+    fs.rmSync(file);
+    p = await open(c, `#studio/${MS}/01`, '.cm-content');
+    await suggest(); await p.reload(); await reads();
+    await p.locator('.read-status button', { hasText: 'Stop' }).click();
+    await waitForCondition(() => calls[0].signal.aborted, 'it is not stopped');
+    assert.equal(kept().length, 1, 'what had come stays');
   });
 
   await check('two asked at once go on without the window, and nobody is asked twice', async () => {

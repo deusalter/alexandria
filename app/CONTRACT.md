@@ -184,8 +184,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/pictures?name=` | the bytes of a PNG, JPEG or GIF (40 MB at most) | `201` `{ src, name, width, height }`; the same picture twice is kept once, and what a camera wrote about a photograph is left out. `415` for anything else |
 | `GET /api/manuscripts/:id/pictures` | | `{ pictures: [{ name, width, height }] }` |
 | `GET /api/manuscripts/:id/pictures/:name` | | the picture |
-| `GET /api/manuscripts/:id/suggestions` | | `{ suggestions }`, the open ones |
-| `POST /api/manuscripts/:id/suggestions/ask` | `{ agent, ask, where }` (`where`: `null` for the whole draft, or `[{ n, part?: { words, before, after, at } }]`) | Server-sent events: `started` `{ pieces, held }`, `suggestion` `{ suggestion, gone }` for each as it comes, `read` `{ n, done }`, then `done` `{ added, dropped }` or `error`. Writes only `suggestions.json` |
+| `GET /api/manuscripts/:id/suggestions` | | `{ suggestions, asked }`, the open ones; `asked`: `{ agent, pieces, held }` while an agent reads the draft, else `null` |
+| `POST /api/manuscripts/:id/suggestions/ask` | `{ agent, ask, where, run? }` (`where`: `null` for the whole draft, or `[{ n, part?: { words, before, after, at } }]`) | Server-sent events: `started` `{ pieces, held }`, `suggestion` `{ suggestion, gone }` for each as it comes, `read` `{ n, done }`, then `done` `{ added, dropped }` or `error`. Writes only `suggestions.json`. With `run` it goes on without its window, and `GET /api/answers/<ms-id>` hears the rest |
 | `PATCH /api/manuscripts/:id/suggestions` | `{ states: { "<id>": "taken", "left" or "open" } }` | `{ settled }`. The words themselves change by `PUT draft` |
 | `GET`, `PUT /api/manuscripts/:id/belongs` | / `{ folders?, showFirst? }` | `{ id, title, folders, showFirst, guessed }`. `guessed`: you have not said it yet |
 | `GET /api/novel-of?path=` | a note | `{ novel }` it belongs to, or `{ among: [{ id, title }] }` to choose from |
