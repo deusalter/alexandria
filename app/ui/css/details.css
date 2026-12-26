@@ -22,9 +22,16 @@
 .det-cloth { display: flex; flex-wrap: wrap; gap: calc(5 * var(--u)); padding: calc(10 * var(--u)) var(--s-2); }
 .det-cloth button { width: calc(23 * var(--u)); height: calc(23 * var(--u)); padding: 0; background: var(--dye); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ground-ink) 35%, transparent); }
 .det-cloth [aria-checked=true] { outline: calc(2 * var(--u)) solid var(--accent); outline-offset: calc(2 * var(--u)); }
+.det-cloth [aria-checked=true]:focus-visible { position: relative; z-index: 1; outline: calc(6 * var(--u)) double var(--focus, var(--accent)) !important; }   /* the one it has is framed already: the keyboard on it doubles the frame */
 /* The book, for a theme that cannot draw one alone. */
 .det-book { position: absolute; left: var(--edge); bottom: calc(40 * var(--u)); width: var(--book-w); aspect-ratio: .66; display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box; padding: var(--s-4); overflow: hidden; color: #F6F0E2; }
 .det-book.light { color: #1D1814; } .det-book b { font: var(--title-style) var(--title-weight) var(--t-5)/1.15 var(--f-display); text-wrap: balance; } .det-book span { font-size: var(--t-2); }
 .det-book img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 1099px) { .det-fields { left: var(--edge); } .det-body .shelf { visibility: hidden; } }
 @media (min-width: 1200px) and (max-width: 1479px) { body.hand-open .det-fields { left: var(--edge); } body.hand-open .det-body .shelf { visibility: hidden; } } /* the agents' hand takes as much */
+/* In a small window the fields stand one under the other, and the page scrolls as one. */
+@media (max-width: 859px), (max-width: 1099px) and (max-height: 559px) {
+  .page.library:has(> .det-body) { display: block; overflow: hidden auto; } .det-body > .shelf { display: none; }
+  .det-fields { position: static; max-height: none; overflow: visible; padding: var(--s-2) var(--edge) var(--s-4); } .det-row .choice button { white-space: nowrap; }
+}
+@media (max-width: 859px) { .det-fields { grid-template-columns: minmax(0, 1fr); } .det-fields > div:not(:last-child) > :last-child { border-bottom: 1px solid var(--rule); } }

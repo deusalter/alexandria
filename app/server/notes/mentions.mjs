@@ -3,6 +3,7 @@
 import fsp from 'node:fs/promises';
 import { contentRevision, safeResolve } from '../fs-atomic.mjs';
 import { bare } from '../bare.mjs';
+import { wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { ordinary } from '../dictionary/english.mjs';
 import { decodeStrictUtf8 } from './obsidian-scan.mjs';
 import { extractLinkSentence, unlinkable, parseWikiInner } from './markdown.mjs';
@@ -114,7 +115,7 @@ export async function getMentions(archiveDir, path) {
     }
     const { ok, text: content } = decodeStrictUtf8(bytes);
     if (!ok) continue;
-    const open = written(content);
+    const open = written(wordsOnly(content, { own: true })); // nothing is written into a drawing
     let first = null;
     for (const { find, common } of names) {
       for (const m of open.matchAll(find)) {

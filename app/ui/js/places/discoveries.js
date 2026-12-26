@@ -2,11 +2,12 @@
      #discovery            the first one you have not answered
      #discovery/<id>       that one
      #discovery/new|kept|contested|dismissed    all of a kind, as an index
-     #discovery/look       choose where to look */
+     #discovery/look       choose where to look
+   Before an agent has found anything: what stands near your own words, found on this computer (server/connections/near.mjs). */
 import { A, AGENTS, agentName, api } from '../archive.js';
-import { modeNow, question as mayRead, yes } from '../discoveries-yes.js';
+import { inShort, modeNow, yes } from '../discoveries-yes.js';
 import { on } from '../bus.js';
-import { h } from '../dom.js';
+import { curly, h } from '../dom.js';
 import { errandsLink, proposedLink } from '../errands.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
@@ -31,7 +32,7 @@ const PAGE = 200;
 // ---------- what the server knows ----------
 let asking = null; // { at, mode, then }: the question before anything of yours is sent
 let askedOf = null; // the agent you were asked about by itself, once in a sitting
-const known = { items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
+const known = { near: null, nearOld: false, nearMore: false, nearFrom: null, nearSaid: false, items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -44,6 +45,36 @@ async function readAll() {
   return items;
 }
 let saving = Promise.resolve();
+/** What stands near what you wrote or marked. True when it is something else than before. */
+let nearing = null; // { from, done }
+let changes = 0; // how often something was written: an answer from before the last time is asked for again
+function readNear() {
+  if (nearing?.from === changes) return nearing.done;
+  const mine = (nearing = { from: changes });
+  known.nearOld = false;
+  return (mine.done = api('GET', `/api/discoveries/near${nearAt ? '?open=' + encodeURIComponent(nearAt) : ''}`).catch(() => ({ pairs: known.near || [] })).then(({ pairs = [], more, late, byThought, open: now }) => {
+    if (nearing !== mine) return nearing ? nearing.done : false;
+    nearing = null;
+    if (now?.closed && asking && !asking.at && asking.mode !== 'daily') asking = null; // what was asked about is private now
+    const was = known.near,
+      open = known.nearFrom === mine.from && was?.find(p => p.key === nearAt), // nothing was written since: what lies open stays
+      shown = l => JSON.stringify(l?.map(p => ({ ...p, worth: 0 }))); // their words too, and whether an agent may read them
+    known.nearFrom = late ? null : mine.from;
+    known.nearMore = Boolean(more);
+    known.nearSaid = Boolean(byThought);
+    known.near = !open || pairs.some(p => p.key === nearAt) ? pairs : [{ ...open, closed: now ? now.closed : open.closed }, ...pairs];
+    return shown(known.near) !== shown(was);
+  }));
+}
+/** As long as the server has more to read there may be better ones: asked for now and then while you are here. */
+function keepNear(page) {
+  readNear().then(other => {
+    if (other && here() && !asking) redraw({ waits: true }); // this page may have been drawn again meanwhile
+    else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  });
+}
+let nearAt = null; // the one that lies open
+let shownNow = null; // the last one the server was told of: on another day it comes after what never lay open
 let answered = 0; // how often you answered one: a list read meanwhile may not know of it
 /** All of it, as it stands once what you answered is kept. */
 async function readNow() {
@@ -74,15 +105,19 @@ function load() {
     });
   return known.loading;
 }
+const may = x => x.allowAgents !== false;
+const notesIn = folder => api('GET', `/api/notes/tree?sync=0&includeAttachments=false&forAgents=1&folder=${encodeURIComponent(folder)}`);
+/** The folders with notes an agent may read; of one that is private, those in it that are not. */
+const openIn = async tree => (await Promise.all((tree.folders || []).filter(f => f.open).map(async f => (may(f) ? [f] : openIn(await notesIn(f.path)))))).flat();
 /** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
 async function readFolders() {
-  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false&forAgents=1').catch(() => null);
-  if (!tree) return false;
-  const was = JSON.stringify([known.notes, known.folders]),
-    may = x => x.allowAgents !== false;
-  const open = (tree.folders || []).filter(f => f.open && may(f));
-  known.notes = open.reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
-  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  const tree = await notesIn('').catch(() => null),
+    open = tree && (await openIn(tree).catch(() => null));
+  if (!open) return false;
+  const was = JSON.stringify([known.notes, known.folders]);
+  known.notes = (tree.folders || []).reduce((n, f) => n + f.open, (tree.files || []).filter(may).length);
+  // Two of one name say where they are.
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: open.some(o => o !== f && o.name === f.name) ? f.path.split('/').join(' / ') : f.name }));
   if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
   return was !== JSON.stringify([known.notes, known.folders]);
 }
@@ -110,6 +145,7 @@ function comeBack() {
   if (!away) return;
   away = false;
   readAgain();
+  nearChanged();
   // What is on may have been changed in Settings.
   if (known.settings) {
     const was = known.settings;
@@ -122,8 +158,21 @@ function comeBack() {
   if (known.items) readFolders().then(other => other && here() && choosing() && redraw());
 }
 const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
+function nearChanged() {
+  known.nearOld = true;
+  changes += 1;
+}
 on('archive:changed', () => {
-  if (known.items) load().then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+  nearChanged();
+  // What lies open is read again first, so that no words stand there that you have just taken out.
+  if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
+});
+
+// A note written elsewhere, or made private or open there: what lies open here is so at once.
+on('elsewhere', ({ changes }) => {
+  if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
+  nearChanged();
+  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -211,7 +260,7 @@ async function hear(d) {
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
                 if (live) {
-                  live.textContent = run.text;
+                  live.textContent = curly(run.text);
                   const box = live.closest('.th-talk');
                   if (box) {
                     box.style.setProperty('--all', box.scrollHeight + 'px');
@@ -266,8 +315,10 @@ function unask() {
   redraw();
   holdOn();
 }
+/** Esc: the question first, then the place. */
+const leaveBy = () => (asking ? unask() : go('#discovery'));
 function holdOn() {
-  if (document.activeElement === document.body) document.querySelector('.choosing .th-acts .main, .fd-look button')?.focus({ preventScroll: true });
+  if (document.activeElement === document.body) document.querySelector('.choosing .th-acts .main, .thought .th-acts button, .fd-look button')?.focus({ preventScroll: true });
 }
 const lookWhenAsked = () => (known.settings?.mode === 'off' ? setMode({ mode: 'ask' }) : null);
 async function setMode(change) {
@@ -340,8 +391,11 @@ function show(main, r) {
     askedOf = known.settings.agent;
     asking = { at: r.arg, mode: 'daily' };
   }
-  if (asking && asking.at === r.arg) return question(page);
-  asking = null;
+  if (asking && asking.at !== r.arg) asking = null;
+  draw(page, r);
+  question(page);
+}
+function draw(page, r) {
   if (looking && (r.arg === 'look' || !known.items.length)) return look(page);
   if (looking && looking.ended) looking = null; // read, and left behind
   if (r.arg === 'look') return choose(page);
@@ -350,11 +404,18 @@ function show(main, r) {
     group = arranged().group;
   const d = known.items.find(x => x.id === arg) || (KINDS[group] && ofKind(group)[0]) || ofKind('new')[0];
   if (d) {
-    if (r.arg !== d.id) replace('#discovery/' + d.id);
+    if (r.arg !== d.id) {
+      if (asking) asking.at = d.id;
+      replace('#discovery/' + d.id);
+    }
     return one(page, d);
   } // it stays when it is answered
-  if (known.items.length) return none(page);
-  return choose(page);
+  if (!known.near || known.nearOld) keepNear(page);
+  else if (known.nearMore) setTimeout(() => page.isConnected && keepNear(page), 4000);
+  // When you have answered all of them, what was found here by what it says goes on.
+  if (known.items.length) return known.near?.length && known.nearSaid ? nearby(page) : none(page);
+  if (!known.near) return page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'Discoveries')), foot(null));
+  return known.near.length ? nearby(page) : choose(page);
 }
 const failed = () =>
   h(
@@ -368,6 +429,7 @@ function foot(kind, middle, offered = false) {
   const s = known.settings || {};
   const turn = m => {
     if (m !== 'off' && mustAsk()) return ask(m);
+    if (m === 'off') store.set(NO, true);
     const asked = asking;
     asking = null;
     return setMode({ mode: m }).then(() => asked && here() && holdOn());
@@ -524,14 +586,14 @@ function one(page, d) {
             h(
               'div',
               { class: 'th-answer mk-agent', 'data-agent': a.agent },
-              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', curly(a.text)),
             ),
           ),
           answering?.id === d.id && answering.text
             ? h(
                 'div',
                 { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
-                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, curly(answering.text))),
               )
             : null,
         ]
@@ -572,22 +634,71 @@ function keepLevel(el, nodes) {
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
 const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
 
+/** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
+function nearby(page) {
+  const all = known.near,
+    i = Math.max(0, all.findIndex(p => p.key === nearAt)),
+    pair = all[i],
+    agent = known.settings?.agent;
+  nearAt = pair.key;
+  if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
+  const step = k => {
+    nearAt = all[(i + k + all.length) % all.length].key;
+    redraw();
+    if (document.activeElement === document.body) document.querySelector(`.fd-step [aria-label=${k < 0 ? 'Previous' : 'Next'}]`)?.focus({ preventScroll: true });
+  };
+  const nodes = [pair.left, pair.right].map(n => ({ ...n, title: n.workTitle })),
+    el = join({ title: pair.words.slice(0, 4).join('\u00a0· ') || null, nodes }, {
+      below: [
+        h(
+          'div',
+          { class: 'th-acts col' },
+          pair.closed ? h('span', { class: 'th-verdict' }, 'Private') : agent ? b('Ask ' + agentName(agent), () => startLook(agent, pair), mustAsk() ? '' : 'main') : null,
+          b('Look elsewhere', () => go('#discovery/look')),
+        ),
+      ],
+    });
+  page.append(
+    el,
+    foot(
+      known.items.length ? 'new' : null,
+      all.length > 1
+        ? h(
+            'div',
+            { class: 'fd-step' },
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Previous', onclick: () => step(-1) }, arrow('back')),
+            h('span', null, `${i + 1} of ${all.length}`),
+            h('button', { type: 'button', class: 'mbt', 'aria-label': 'Next', onclick: () => step(1) }, arrow('on')),
+          )
+        : null,
+      true,
+    ),
+  );
+  if (all.length > 1) {
+    onKey(['ArrowLeft', '['], () => step(-1));
+    onKey(['ArrowRight', ']'], () => step(1));
+  }
+  keepLevel(el, nodes);
+}
+
 /** Nothing new: said once, with what can be done about it. */
 function none(page) {
   lie(page, 'Nothing new', b('Look now', () => go('#discovery/look'), 'main big'));
   page.append(foot('new', null, true));
 }
-/** Two pages lie open and wait: the first with how your only book begins, when there is one. */
-function lie(page, title, act, chapter = null) {
-  const first = chapter && passageOf({ ref: chapter }),
-    l = first?.quote ? leaf(first, 'l') : blank('l'),
-    r = blank('r'),
+/** Two pages lie open and wait, with how your books or drafts begin when there are no more than two. */
+function lie(page, title, act, chapters = []) {
+  const side = (ref, k) => {
+      const x = ref && passageOf({ ref });
+      return x?.quote ? leaf(x, k) : blank(k);
+    },
+    [l, r] = [side(chapters[0], 'l'), side(chapters[1], 'r')],
     h1 = h('h1', { class: 'th-title' }, h('span', null, title)),
     canvas = threads(),
     el = h('section', { class: 'join looking lying' }, l, h('div', { class: 'thought mind-empty', 'data-empty': 'true' }, h1, h('div', { class: 'th-acts' }, act)), r, canvas);
   page.append(el);
   keepSettled(el, () => {
-    if (l.view) settleLeaf(l);
+    for (const x of [l, r]) if (x.view) settleLeaf(x);
     const box = el.getBoundingClientRect(),
       [a, m, z] = [l, h1.firstChild, r].map(x => x.getBoundingClientRect()),
       y = m.top + m.height / 2;
@@ -598,7 +709,7 @@ function lie(page, title, act, chapter = null) {
     thread(canvas, a.right, y, m.left - 16, y, 'l');
     thread(canvas, z.left, y, m.right + 16, y, 'r');
   });
-  if (chapter) fetchPages(el, [{ ref: chapter }]);
+  if (chapters.length) fetchPages(el, chapters.map(ref => ({ ref })));
 }
 
 /** All of a kind, set like a concordance: one book's words run up to the title, the other's run on from it. */
@@ -670,7 +781,7 @@ function index(page, kind) {
       { class: 'ix-row', href: '#discovery/' + d.id, 'data-id': d.id, style: { top: i * height + 'px', height: height + 'px' } },
       h('span', { class: 'ix-book l' }, about.get(d)[0]),
       words(d.nodes[0], 'l'),
-      h('span', { class: 'ix-title', 'data-agent': d.agent }, d.title),
+      h('span', { class: 'ix-title', 'data-agent': d.agent }, curly(d.title)),
       words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
@@ -742,32 +853,56 @@ function index(page, kind) {
     find.focus({ preventScroll: true });
     find.setSelectionRange(...was.caret);
   }
-  onKey(['Escape'], () => go('#discovery'));
+  onKey(['Escape'], leaveBy);
   const watch = new ResizeObserver(() => (view.isConnected ? measure() : watch.disconnect()));
   watch.observe(view);
 }
 
 // ---------- looking ----------
 const wanted = { l: null, r: null };
-const isFolder = id => String(id || '').startsWith('note-folder:');
+const DAYS = 'days'; // all your days, as one thing to choose
+const isFolder = id => id === DAYS || String(id || '').startsWith('note-folder:');
 const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get(id).spineColor) || null);
-/** Two leaves with your books on them: choose one on each side, or leave it open. */
+/** The agent you chose, or the first that can look. */
+const looker = () => {
+  const chosen = known.settings?.agent || store.get('lastAgent', 'claude');
+  return lookers().includes(chosen) ? chosen : lookers()[0];
+};
+/** Two leaves: what you wrote comes first on the left, your books on the right. Choose one on each side, or leave it open.
+    A single book lies on the right alone. */
 function choose(page) {
   const books = A.works.filter(w => !w.guide && (w.anchorTexts || []).length),
-    sources = [...known.folders, ...books];
-  const drafts = A.manuscripts.filter(m => (m.chapters || []).some(c => (c.rawText || (c.text || []).join('')).trim())).length;
-  if (books.length + known.notes + drafts < 2) {
-    const say = books.length ? 'Add another book' : known.notes + drafts ? 'Add a book' : 'Add two books';
-    const [w] = books;
-    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), w && ((w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]));
+    written = m => (m.chapters || []).find(c => (c.rawText || (c.text || []).join('')).trim()),
+    drafts = A.manuscripts.filter(written),
+    days = A.memories.some(m => m.voice !== 'correspondent' && m.kind !== 'letter' && [].concat(m.text || []).join('').trim()),
+    yours = [...known.folders, ...(days ? [{ id: DAYS, title: 'Your days' }] : []), ...drafts],
+    all = [...yours, ...books],
+    one = books.length === 1 && yours.length > 0,
+    begins = w => (drafts.includes(w) ? written(w).id : (w.toc || []).find(t => t.chars > 2000)?.textId || w.anchorTexts[0]);
+  if (all.length < 2 && known.notes < 2) {
+    const say = books.length ? 'Add another book' : all.length ? 'Add a book' : 'Add two books';
+    lie(page, 'Discoveries', h('a', { class: 'mbt main big', href: '#library' }, say), books.map(begins));
     page.append(foot(null));
     return;
   }
-  for (const k in wanted) if (!sources.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
-  const chosen = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude'),
-    agent = lookers().includes(chosen) ? chosen : lookers()[0];
-  const things = sources.map(w =>
-    isFolder(w.id)
+  // Between two there is nothing to choose: both lie open.
+  if (all.length === 2 && !known.folders.length && !days) {
+    const [x, y] = all;
+    const between = () => {
+      [wanted.l, wanted.r] = [x.id, y.id];
+      startLook(looker());
+    };
+    lie(page, 'Discoveries', b('Look between them', between, 'main big'), [x, y].map(begins));
+    page.append(foot(null));
+    if (known.items.length) onKey(['Escape'], leaveBy);
+    return;
+  }
+  // The same thing never lies there alone on both sides.
+  const lists = { l: one ? yours : all, r: [...books, ...(one && yours.length < 2 ? [] : yours)] };
+  for (const k in wanted) if (!lists[k].some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
+  const agent = looker();
+  const things = k => lists[k].map(w =>
+    yours.includes(w)
       ? { id: w.id, name: w.title }
       : { id: w.id, name: w.short || w.title, by: w.author, cloth: w.spineColor || '#6b5f4e', thick: w.spineMm, long: w.heightMm },
   );
@@ -805,8 +940,8 @@ function choose(page) {
     const el = pile({
       side: k,
       label: k === 'l' ? 'On the left' : 'On the right',
-      any: known.folders.length || drafts ? 'Anything' : 'Any book',
-      things,
+      any: yours.length && k === 'l' ? 'All you wrote' : yours.length ? 'Anything' : 'Any book',
+      things: things(k),
       on: wanted[k],
       choose(id) {
         wanted[k] = id;
@@ -859,21 +994,23 @@ function choose(page) {
     tie();
   };
   settle();
-  for (const p of [left, right]) if (p.chosen()) p.chosen().scrollIntoView({ block: 'nearest' });
+  left.show();
+  right.show();
   keepSettled(canvas.parentElement, settle);
-  if (known.items.length) onKey(['Escape'], () => go('#discovery'));
+  if (known.items.length) onKey(['Escape'], leaveBy);
 }
 /** The looking itself is on screen, not another discovery. */
 const onLook = () => here() && (state.route.arg === 'look' || !known.items.length);
-async function startLook(agent) {
-  const between = [wanted.l, wanted.r].filter(Boolean);
+/** pair: two passages that lie open already, instead of what is chosen in the piles. */
+async function startLook(agent, pair = null) {
+  const between = pair ? [pair.left.ref, pair.right.ref] : [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
-    toast(isFolder(between[0]) ? 'Choose two different folders.' : 'Choose two different books.');
+    toast(between[0].startsWith('note-folder:') ? 'Choose two different folders.' : between[0].startsWith('w-') ? 'Choose two different books.' : 'Choose two different things.');
     return;
   }
-  if (mustAsk()) return ask('ask', () => startLook(agent)); // a look you press turns on no others
+  if (mustAsk()) return ask('ask', () => startLook(agent, pair)); // a look you press turns on no others
   await lookWhenAsked();
-  looking = { ctrl: new AbortController(), agent, left: null, right: null, say: '' };
+  looking = { ctrl: new AbortController(), agent, left: pair?.left || null, right: pair?.right || null, say: '' };
   const S = looking,
     end = say => {
       if (looking !== S) return;
@@ -895,7 +1032,7 @@ async function startLook(agent) {
       if (looking !== S) return true;
       if (kind === 'looking') {
         S.left = data.left;
-        S.right = data.right;
+        S.right = data.right || (pair && S.right);
         if (onLook()) redraw();
         return false;
       }
@@ -912,7 +1049,7 @@ async function startLook(agent) {
       if (kind === 'none' && data.asks && known.settings) {
         looking = null;
         known.settings.asks = true;
-        ask(known.settings.mode, () => startLook(agent));
+        ask(known.settings.mode, () => startLook(agent, pair));
         return true;
       }
       if (kind === 'none') {
@@ -936,39 +1073,39 @@ const stopLook = () => {
   redraw();
 };
 const blank = k => h('article', { class: 'leaf ' + k, style: { '--cloth': clothOf(wanted[k]) || 'transparent' } });
-/** Asked before the first look, and again for another agent or for more. */
+/** One line above the foot, before anything of yours is sent: for the first look, and again for another agent or for more.
+    It comes when you ask for a look. By itself it stands only under what was found without an agent, until you say No once. */
+const NO = 'discoveries.no';
+const stands = () => mustAsk() && !looking && !store.get(NO, false) && state.route.arg !== 'look' && !known.items.length && known.near?.some(p => p.key === nearAt && !p.closed);
 function question(page) {
   const s = known.settings,
-    Q = asking;
+    pressed = asking;
+  if (!pressed && !(page.querySelector('.join') && stands())) return;
+  const Q = pressed || { mode: 'ask', then: () => startLook(s.agent) };
   const answer = async say => {
-    if (asking !== Q || Q.answered) return;
+    if (asking !== pressed || Q.answered) return;
     Q.answered = true;
+    store.set(NO, !say);
     if (say) {
       await setMode({ mode: Q.mode, yes: yes(s) });
-      if (mustAsk() && asking === Q && here()) return ask(Q.mode, Q.then);
+      if (mustAsk() && asking === pressed && here()) return ask(Q.mode, Q.then);
     }
     if (!say && s.mode !== 'off') await setMode({ mode: 'off' });
-    if (asking !== Q) return; // you have gone on meanwhile: what you answered is kept, and nothing pulls you back
+    if (asking !== pressed) return; // you have gone on meanwhile: what you answered is kept, and nothing pulls you back
     if (!here()) return void (asking = null);
     unask();
     if (say) Q.then?.();
   };
-  page.append(
-    h(
-      'section',
-      { class: 'join looking asking', 'data-agent': s.agent },
-      blank('l'),
-      h(
-        'div',
-        { class: 'thought' },
-        h('p', { class: 'th-working', id: 'may-look', tabindex: -1 }, mayRead(s)),
-        h('div', { class: 'th-acts', role: 'group', 'aria-labelledby': 'may-look' }, unread(b('Yes', () => answer(true), 'main big')), b('No', () => answer(false), 'big')),
-      ),
-      blank('r'),
-    ),
-    foot(null),
+  const line = h(
+    'div',
+    { class: 'fd-ask', 'data-agent': s.agent, role: 'group', 'aria-labelledby': 'may-look' },
+    h('p', { id: 'may-look', tabindex: -1 }, inShort(s)),
+    unread(b('Yes', () => answer(true), 'main')),
+    b('No', () => answer(false)),
   );
-  page.querySelector('#may-look').focus({ preventScroll: true }); // the next Tab is Yes; Enter alone answers nothing
+  page.querySelector('.fd-foot').before(line);
+  if (!pressed) return;
+  line.firstChild.focus({ preventScroll: true }); // the next Tab is Yes; Enter alone answers nothing
   onKey(['Escape'], unask);
 }
 /** While an agent looks, the pages it is reading lie open. */
