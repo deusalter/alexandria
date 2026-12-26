@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Something comes into a list while you read further down in it. The row you look at stays where it is on the screen: in Sources,
-// Questions, Discoveries, Errands, Search, the column of your notes, a folder, and the contents of a manuscript.
+// Questions, Discoveries, Errands, Search, the column of your notes, a folder, a long note, and the contents of a manuscript.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,10 +24,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=${theme}&light=day${hash}`); await page.waitForSelector(ready); return page;
   }
   /** Scrolls the box down, lets something come, and says when the first whole row in sight has moved. rows: what they are, known by their words. */
-  async function stays(page, box, rows, come, comes, most = 1) {
+  async function stays(page, box, rows, come, comes, most = 1, to = 417) {
     const still = () => page.evaluate(async (box) => { let was = NaN, same = 0; for (let i = 0; i < 200 && same < 6; i++) { await new Promise(requestAnimationFrame); const s = document.querySelector(box)?.scrollTop; same = s === was ? same + 1 : 0; was = s; } }, box);
     const at = (words = null) => page.evaluate(([box, rows, words]) => { const b = document.querySelector(box), top = b.getBoundingClientRect().top, r = [...b.querySelectorAll(rows)].find((x) => words ? x.textContent === words : x.getBoundingClientRect().top >= top + 40); return r && { words: r.textContent, y: Math.round(r.getBoundingClientRect().top) }; }, [box, rows, words]);
-    await still(); await page.evaluate((box) => { const b = document.querySelector(box); if (b.scrollHeight < b.clientHeight + 500) throw new Error('it has no more than fits: ' + b.scrollHeight); b.scrollTop = 417; }, box); await still();
+    await still(); await page.evaluate(([box, to]) => { const b = document.querySelector(box); if (b.scrollHeight < b.clientHeight + 500) throw new Error('it has no more than fits: ' + b.scrollHeight); if (to !== null) b.scrollTop = to; }, [box, to]); await still();
     const was = await at(); await come(); await waitInPage(page, comes[0], comes[1], 'nothing comes'); await still(); const now = await at(was.words);
     if (!now || Math.abs(now.y - was.y) > most) throw new Error(`“${was.words}” stood at ${was.y}, and now ${now ? 'at ' + now.y : 'is not there'}; there is “${(await at())?.words}”`);
   }
@@ -63,6 +63,11 @@ try {
     }],
     ['a folder: drawn again for another light', async (open) => {
       const page = await open('#human-memory/f/Harbour', '.fp-row'); await stays(page, '.fp', '.fp-row b', () => page.evaluate(async () => { document.querySelector('.fp')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.fp'); return f && !f._old && f.querySelector('.fp-row'); }]);
+    }],
+    ['a note: drawn again for another light', async (open) => {
+      put('memory/notes/Tides.md', Array.from({ length: 200 }, (_, n) => `Tide ${nn(n)}. ` + 'It went out. '.repeat(3 + n * 7 % 40)).join('\n\n'));
+      const page = await open('#human-memory/n/Tides.md', '.ns .sheet > .md-block'); await page.evaluate(() => document.querySelectorAll('.ns .sheet > .md-block')[120].scrollIntoView());
+      await stays(page, '.ns', '.sheet > .md-block', () => page.evaluate(async () => { document.querySelector('.ns')._old = true; (await import('/ui/js/router.js')).redraw(); }), [() => { const f = document.querySelector('.ns'); return f && !f._old && f.querySelector('.sheet > .md-block'); }], 3, null);
     }],
     ['the contents of a manuscript: one is longer now', async (open) => {
       const page = await open(`#studio/${MS}/001`, '.cm-content'); await page.keyboard.press('Alt+c'); const list = '.desk-panel:not([hidden]) .pp-list'; await waitInPage(page, (l) => document.querySelectorAll(l + ' .pp-row').length >= 50, list);

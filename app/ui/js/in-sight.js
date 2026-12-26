@@ -1,7 +1,7 @@
 /* What you look at stays where it is on the screen when a list is drawn anew, whatever has come or grown above it. So the place
    you are at is a row and how far down it stands, never the number of the scroll. At the very top there is nothing to hold: what
    comes is seen to come. */
-const ROWS = '[data-id], a:is(.fp-row, .cs-one, .fp-file, .fp-print)', nameOf = x => x.dataset.id || x.getAttribute('href');
+const ROWS = '[data-id], a:is(.fp-row, .cs-one, .fp-file, .fp-print), .ns .sheet > .md-block', nameOf = x => x.dataset.id || x.getAttribute('href') || x.dataset.i; // a paragraph of a note: which one it is
 const SOME = 12; // the first row may be the one that goes, so those after it are remembered too
 
 /** What scrolls: the box, or in a narrow window the page round it. */
