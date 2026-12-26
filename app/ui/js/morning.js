@@ -86,7 +86,7 @@ export function brokenAt(text, at) {
   let i = all.findIndex(([, end]) => here < end);
   if (i < 0) i = all.length - 1;
   else if (i > 0 && !para.slice(all[i][0], here).trim()) i--; // between two sentences: the one that was finished
-  const [a, b] = all[i], words = para.slice(a, b).trimEnd(), above = !i && count(words) < 8 ? text.slice(0, from).trimEnd().split('\n').at(-1).replace(/!\[[^\]]*\]\([^)]*\)/g, '').trim() : ''; // a picture says nothing
+  const [a, b] = all[i], words = para.slice(a, b).trimEnd(), above = !i && count(words) < 8 ? text.slice(0, from).trimEnd().split('\n').at(-1).replace(PICTURE, '').trim() : '';
   return { before: i > 0 ? para.slice(...all[i - 1]).trim() : !says(above) || above.startsWith('#') ? '' : lastOf(above.replace(/^(>\s?|[-*+]\s+)/, '')), words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
@@ -119,8 +119,11 @@ const without = (text, at, by, put = () => '') => {
   }
   return [out + text.slice(from), to];
 };
+/** A picture, also one whose address has brackets in it. It says nothing. */
+const PICTURE = /!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
 /** What is not read in a note as words: its front matter, code, tables, comments, pictures, and the marks of lists, boxes and links. */
-const MARKUP = [[/\r/g], [/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(\n|$)/g], [/^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm], [FORMULA, read], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [/!\[\[[^\]\n]*\]\]|!\[[^\]\n]*\]\([^)\n]*\)/g],
+const CODE = /^ {0,3}(`{3,}|~{3,})[\s\S]*?(\n {0,3}\1[^\n]*$|$(?![\s\S]))/gm;
+const MARKUP = [[/\r/g], [/^---[ \t]*\n[\s\S]*?\n(?:---|\.\.\.)[ \t]*(\n|$)/g], [CODE], [FORMULA, read], [/^[ \t]*\|.*$/gm], [/%%[\s\S]*?%%|<!--[\s\S]*?-->/g], [PICTURE],
   [/\[\[(?:[^\]|\n]*\|)?([^\]\n]*)\]\]|\[([^\]\n]*)\]\([^)\n]*\)/g, m => m[1] || m[2]], [/^(?:[ \t]*>[ \t]?)+(?:\[![\w-]+\][+-]?[ \t]*)?/gm], [/^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\[[^\]\n]\][ \t]+)?/gm], [/`+|==|~~|[ \t]+\^[\w-]+$/gm]];
 export const plainAt = (text, at = 0) => MARKUP.reduce(([t, i], [by, put]) => without(t, i, by, put), [text, at]);
 let noted = null; // the note or the day you last wrote in, as it is now: { path or day, at, content }
@@ -133,10 +136,10 @@ async function lastNote() {
   noted = typeof content === 'string' ? { ...last, content } : null;
 }
 function inNote() {
-  const found = noted && brokenAt(...plainAt(noted.content, noted.at)), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
+  const [plain, at] = noted ? plainAt(noted.content, noted.at) : [], found = noted && brokenAt(starred(plain), at), day = noted?.day && (A.get(noted.day) || { id: noted.day, date: noted.date }); if (!found) return null; // the first words of a day are here before the archive has heard of it
   if (day) return { kind: 'writing', href: '#human-memory/' + day.id, name: date(day.date), part: calledOf(day) && partOf(day.title, ''), keys: ['last.note'], from: { day: day.id, date: day.date, body: noted.content, at: noted.at }, mark: `${day.id} ${hash(found.words)}`, ...found };
-  const head = (noted.content.slice(0, noted.at).match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
-  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name), keys: ['last.note'], from: { path: noted.path, body: noted.content, at: noted.at }, mark: `${noted.path} ${hash(found.words)}`, ...found };
+  const above = noted.content.slice(0, noted.at).replace(CODE, ''), head = (above.match(/^#{1,6}[ \t]+\S.*$/gm) || []).at(-1)?.replace(/^#+[ \t]+|[ \t]+#*[ \t]*$/g, '') || '', name = stem(noted.path);
+  return { kind: 'writing', href: toNote(noted.path) + (head ? '?at=' + encodeURIComponent(head) : ''), name, part: partOf(plainAt(head)[0], name, found.words), keys: ['last.note'], from: { path: noted.path, body: noted.content, at: noted.at }, mark: `${noted.path} ${hash(found.words)}`, ...found };
 }
 /** What you wrote last: in a note or a day, if you have not written in a manuscript since, or in a manuscript. */
 const writing = () => inNote() || inDraft();
@@ -400,7 +403,7 @@ function found(id, shown, here = null, wrote = '') {
 }
 /** The last question in something you wrote, or ''. */
 export function askedIn(text) {
-  const all = sentences(String(text || '')).map(s => text.slice(...s).trim()).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
+  const all = sentences(String(text || '')).map(s => text.slice(...s).trim().replace(/^#{1,6}[ \t]+/, '')).filter(s => /[?？؟]["”’')*_]*$/.test(s) && count(s) > 3 && count(s) < 41);
   return all.at(-1) || '';
 }
 /** What you have asked, in your days and beside your marks. The day you last wrote in is taken as it is now: the archive may not have heard of it yet. */
