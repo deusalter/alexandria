@@ -1,6 +1,6 @@
 /* One entry of your own memory: read exactly as its file has it, and saved when you change it. */
 import fs from 'node:fs/promises';
-import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteFile, holdsNow, safeResolve, untilKept } from '../fs-atomic.mjs';
 import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
 import { archiveQueueKey, createMemoryEntry, enqueueWrite } from '../writes.mjs';
 import { keepWhatGoes } from '../written-over.mjs';
@@ -69,12 +69,12 @@ export const routes = [
             date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
           return { date, title: String(now.title || date || 'Entry'), body };
         }
-        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8'));
+        await keepWhatGoes(archiveDir, file, now.head + now.body, now.head + body, () => atomicWriteFile(file, now.head + body, 'utf8', { lastLook: () => holdsNow(file, now.head + now.body) }));
         return null;
       };
       // In turn with whatever else writes your days, as an earlier one that is brought back.
-      const anew = await enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), change);
-      if (anew) await createMemoryEntry(archiveDir, anew);
+      const anew = await enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), () => untilKept(change)); // another program may write in it too
+      if (anew) await createMemoryEntry(archiveDir, { ...anew, beside: params.id });
       sendJson(res, 200, { id: params.id, body });
     },
   },

@@ -18,6 +18,8 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { nameOfNote, parseFrontMatter } from '../notes/markdown.mjs';
+import { wordsOnly } from '../../ui/js/mind/drawing-read.js';
+import { safePath } from '../notes/safe-names.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
@@ -28,7 +30,7 @@ import {
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
 const WALK_CONCURRENCY = 16;
 const READ_CONCURRENCY = 16;
@@ -613,7 +615,7 @@ export function parseLinkedNoteContent(raw, relPath, {
   minWords = 6,
   truncated = false,
 } = {}) {
-  const text = String(raw || '');
+  const text = wordsOnly(String(raw || ''), { links: true });
   const folder = path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath);
   const baseName = path.posix.basename(relPath);
   const ext = path.posix.extname(baseName).toLowerCase();
@@ -1187,6 +1189,11 @@ function buildLinkLookup(records) {
 }
 
 function resolveRawLink(lookup, rawTarget, sourcePath) {
+  const raw = String(rawTarget || ''), safe = safePath(raw);
+  return findRawLink(lookup, raw, sourcePath) || (safe !== raw ? findRawLink(lookup, safe, sourcePath) : null);
+}
+
+function findRawLink(lookup, rawTarget, sourcePath) {
   const clean = String(rawTarget || '').replace(/\\/g, '/').trim();
   if (!clean) return null;
 
