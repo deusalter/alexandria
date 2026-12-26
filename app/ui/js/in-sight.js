@@ -4,12 +4,16 @@
 const ROWS = '[data-id], a:is(.fp-row, .cs-one, .fp-file, .fp-print)', nameOf = x => x.dataset.id || x.getAttribute('href');
 const SOME = 12; // the first row may be the one that goes, so those after it are remembered too
 
+/** What scrolls: the box, or in a narrow window the page round it. */
+const scrolls = box => { for (let x = box; x; x = x.parentElement) if (/auto|scroll/.test(getComputedStyle(x).overflowY)) return x; return box; };
+
 /** Where you are in a box that scrolls: { top, seen: [[name, how far down]] }. It can be kept as JSON. */
 export function inSight(box, rows = ROWS, name = nameOf) {
+  const list = box; box = scrolls(box);
   const at = { top: box.scrollTop, seen: [] };
   if (at.top <= 0) return at;
   const { top, bottom } = box.getBoundingClientRect();
-  for (const x of box.querySelectorAll(rows)) {
+  for (const x of list.querySelectorAll(rows)) {
     const r = x.getBoundingClientRect();
     if (r.bottom <= top || !r.height || !name(x)) continue;
     if (r.top >= bottom || at.seen.length === SOME) break;
@@ -22,10 +26,11 @@ export function inSight(box, rows = ROWS, name = nameOf) {
     its name (box._bring), or null. */
 export function putBack(box, at, rows = ROWS, name = nameOf) {
   const { top, seen } = typeof at === 'object' && at ? at : { top: at || 0, seen: [] };
+  const list = box; box = scrolls(box);
   let row = null, y = 0;
   if (seen.length) {
-    const all = box._bring ? null : new Map([...box.querySelectorAll(rows)].reverse().map(x => [name(x), x])); // reversed: the first of a name counts
-    for (const [n, down] of seen) if ((row = all ? all.get(n) : box._bring(n))) { y = down; break; }
+    const all = list._bring ? null : new Map([...list.querySelectorAll(rows)].reverse().map(x => [name(x), x])); // reversed: the first of a name counts
+    for (const [n, down] of seen) if ((row = all ? all.get(n) : list._bring(n))) { y = down; break; }
   }
   if (!row) { box.scrollTop = top; return; }
   const off = () => row.getBoundingClientRect().top - box.getBoundingClientRect().top - y;
@@ -42,4 +47,16 @@ export function putBack(box, at, rows = ROWS, name = nameOf) {
     if (box.isConnected && row.isConnected && box.scrollTop === put && Math.abs(off()) > .5) box.scrollTop += off();
     for (const x of near) x.style.contentVisibility = '';
   }));
+}
+
+/* A place that is drawn again whole may have more boxes that scroll than its page, and some are filled only later. Those that say
+   data-held="<a name>" are remembered before it goes, and each is put back by the place itself, once its rows are there. */
+let held = new Map();
+export const remember = root => { held = new Map(root ? [...root.querySelectorAll('[data-held]')].filter(x => x.scrollTop > 0).map(x => [x.dataset.held, inSight(x)]) : []); };
+/** Puts a box back, once. Whether it was remembered. */
+export function recall(box) {
+  const at = held.get(box.dataset.held);
+  held.delete(box.dataset.held);
+  if (at) putBack(box, at);
+  return !!at;
 }

@@ -99,6 +99,7 @@ export function apart(o) {
     back(o),
     h('div', { class: 'dl-apart' }, left, h('div', { class: 'dl-between' }, asked, crux, o.view.el), right),
   );
+  let drawn = '';
   return Object.assign(el, {
     two: true,
     draw() {
@@ -107,6 +108,9 @@ export function apart(o) {
       asked.textContent = exchanges(o.turns).at(-1).asked.text;
       crux.hidden = !o.crux;
       crux.textContent = o.crux ? o.crux.text : '';
+      const now = JSON.stringify(answers.map(t => [t.by, t.text]));
+      if (now === drawn) return; // you may be far down in one of them
+      drawn = now;
       [left, right].forEach((leafOf, i) =>
         leafOf.replaceChildren(
           h(

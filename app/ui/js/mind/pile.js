@@ -56,11 +56,11 @@ export function pile({ side, label, any, things, on, choose, many = null }) {
     id: t && t.id,
     by: t && t.cloth && t.by,
     cloth: t && t.cloth,
-    el: h('button', { type: 'button', role: many ? 'checkbox' : 'radio', onclick: () => take(t && t.id), ...lie(t) }, h('span', null, t ? t.name : any)),
+    el: h('button', { type: 'button', role: many ? 'checkbox' : 'radio', onclick: () => take(t && t.id), 'data-id': t && t.id, ...lie(t) }, h('span', null, t ? t.name : any)),
   }));
   const el = h(
     'div',
-    { class: `pick ${side}`, role: many ? 'group' : 'radiogroup', 'aria-label': label },
+    { class: `pick ${side}`, role: many ? 'group' : 'radiogroup', 'aria-label': label, 'data-held': label },
     rows.map(r => r.el),
   );
   const mark = () => {

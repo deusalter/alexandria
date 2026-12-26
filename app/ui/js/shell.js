@@ -11,7 +11,7 @@ import { facesHere } from './faces.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { renewGuide } from './guide.js';
-import { putBack } from './in-sight.js';
+import { putBack, remember } from './in-sight.js';
 import { menuOpen } from './menu.js';
 import { dress, fetchRest, fetchScreen, screen } from './loader.js';
 import { comes } from './mind/travel.js';
@@ -190,6 +190,7 @@ function render(options = {}) {
     return;
   }
   const began = performance.now(), from = document.documentElement.dataset.surface, keep = !keepScroll ? null : state.place && state.place.arriving || landed && landed() ? landing : standing();
+  if (!stays) remember(keepScroll && main);
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw(stays);
   if (!stays) {
