@@ -88,7 +88,7 @@ try {
     await page.goto(page.url().replace(/#.*/, '#settings')); await page.waitForSelector('.page.settings');
   });
   await runner.check('a phrase in curly quotes is a phrase in your notes too', async () => {
-    ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(!r.some((x) => /Ebb/.test(x)), 'any words are a phrase: ' + r.join(' / '));
+    ok((await type('“carries the boats”')).some((r) => /Ebb/.test(r)), 'it is not found'); const r = await type('“boats the carries”'); ok(await page.locator('.fi-none').count() === 1, 'any words are a phrase: ' + r.join(' / '));
   });
   await runner.check('the bar beside a long passage stands in the margin, and Open ends where Close does', async () => {
     await type('lantern'); await page.waitForFunction(() => { const e = document.querySelector('.fi-see'); return e.scrollHeight > e.clientHeight + 40; });
