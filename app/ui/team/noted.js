@@ -6,7 +6,7 @@ import { announce } from '../js/pieces.js';
 import { anchor, locate } from '../desk/passage.js';
 import { move } from '../reader/margin.js';
 import { makeAsking, mendsOf } from './asking.js';
-import { arrived, called, counted, entries, eyeOf, inShort, makeBack, many, onWay, unseen } from './back.js';
+import { arrived, called, counted, entries, handOf, eyeOf, inShort, makeBack, many, onWay, unseen, whoDid } from './back.js';
 import { stretches, together } from './stand.js';
 import { makeThread } from './thread.js';
 import { leave } from './told.js';
@@ -30,7 +30,7 @@ export const stepAside = (api, waits) => Promise.all(waits.map((w) => api('POST'
 // room: { api, col, body, scroll, path(), save(), follow(), agentsHere, agentName, gloss, store, slot, coming, go, say(text, act) }
 export function makeNoted(room) {
   let left = null, novel = null, among = [], list = [], asking = null, dead = false, timer = 0, loading = null, stale = false, about = null, at = null;       // at: where you were writing when you asked
-  const place = h('div', { class: 'nc-work', hidden: true }), foot = h('div', { class: 'thr nc-do even' }), looked = new Set(), shut = new Set(), mine = new Set(), out = new Map(), name = (r) => room.agentName(r.agent); room.col.querySelector('.nc-top').after(place);
+  const place = h('div', { class: 'nc-work', hidden: true }), foot = h('div', { class: 'thr nc-do even' }), looked = new Set(), shut = new Set(), mine = new Set(), out = new Map(), name = (r) => whoDid(r, room.agentName); room.col.querySelector('.nc-top').after(place);
   const of = (r) => r.about.path === room.path() || r.pages.some((p) => p.path === room.path()) || r.changes.some((c) => c.path === room.path()), news = (r) => r.state === 'running' || (r.state === 'stopped' && !r.seen) || unseen(r) || (r.state === 'done' && !r.seen && !entries(r).length);
   const shown = (r) => !shut.has(r.id) && (mine.has(r.id) || (of(r) && news(r))), url = () => urlOf(novel.id), here = (r) => r.changes.filter((c) => c.path === room.path() && c.state === 'made');
   const width = () => (place.clientWidth || room.col.clientWidth) - 6;
@@ -38,7 +38,7 @@ export function makeNoted(room) {
   // ---- on the page ----
   const paint = (by) => { if (!window.CSS?.highlights) return; for (const a of HANDS) by[a]?.length ? CSS.highlights.set('hand-' + a, new Highlight(...by[a])) : CSS.highlights.delete('hand-' + a); by.about ? CSS.highlights.set('hand-about', new Highlight(...by.about)) : CSS.highlights.delete('hand-about'); };
   function marks() { const text = plain(room.body.text()); return list.filter(shown).flatMap((r) => here(r).filter((c) => !c.seen || looked.has(r.id + '/' + c.id)).map((c) => ({ r, c, ranges: (stretches(text, c) || []).filter((x) => x.to > x.from).flatMap((x) => room.body.shown(x.from, x.to)) }))); }
-  function mark() { if (dead) return; const by = {}; for (const m of marks()) (by[m.r.agent] ||= []).push(...m.ranges); if (about) by.about = room.body.shown(about.from, about.to); paint(by); clearTimeout(timer); timer = setTimeout(been, LOOKED); }
+  function mark() { if (dead) return; const by = {}; for (const m of marks()) (by[handOf(m.r, m.c)] ||= []).push(...m.ranges); if (about) by.about = room.body.shown(about.from, about.to); paint(by); clearTimeout(timer); timer = setTimeout(been, LOOKED); }
   const redrawn = new MutationObserver(() => mark()); redrawn.observe(room.body.el, { childList: true });
   /** What stood before your eyes for a moment, you have seen. It keeps its ink until you leave. */
   function been() {
@@ -57,7 +57,7 @@ export function makeNoted(room) {
   const back = () => { if (at == null) { const to = room.home(); to.focus({ preventScroll: true }); if (asking?.form.busy) to.addEventListener('click', (e) => { if (!e.detail && asking?.form.busy) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true, once: true }); /* a space you typed a moment too late is not a press */ } else room.body.back(at); if (!asking) at = null; }, full = (r) => opened.get(r.id) === room.path(), openHere = (id) => { for (const [x, path] of opened) if (path === room.path()) opened.delete(x); if (id) opened.set(id, room.path()); };
   const title = (n) => (n ? 'Chapter ' + n : novel.title);
   const there = (r, at, f) => { onWay({ ms: novel.id, id: r.id, found: f?.id, at }); room.go(at.n ? `#studio/${novel.id}/${String(at.n).padStart(2, '0')}` : '#human-memory/n/' + enc(at.path)); };
-  const body = makeBack({ agentName: room.agentName, say: room.say, gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange,
+  const body = makeBack({ agentName: room.agentName, wide: () => Math.round(width()), say: room.say, gloss: room.gloss, go: room.go, at: there, act, answer: (r) => begin(r), get here() { return room.path(); }, to: toChange,
     there: (r, s, f) => (s.path === room.path() ? toChange({ ...s, instead: s.words }) : there(r, s, f)), mend: (r, f) => begin(null, mendsOf(r, f)) });
   function make(r) {
     const it = { r }, open = () => { if (asking) close(); openHere(it.r.id); draw(); it.el.focus({ preventScroll: true }); };
@@ -72,7 +72,7 @@ export function makeNoted(room) {
     let last = asking?.form?.name?.(), i = asking ? 1 : 0; for (const r of want) {
       let it = out.get(r.id); if (!it) out.set(r.id, it = make(r)); if (place.children[i] !== it.el) move(place, it.el, place.children[i] || null); i++; it.r = r; const all = r === one, w = Math.round(width()), text = called(r, title); it.head.hidden = !all && text === last; last = text; const key = JSON.stringify([r, all, w, text, document.documentElement.dataset.theme]); if (it.key === key) continue; it.key = key;
       const on = (it.body.contains(document.activeElement) || (foot.of === it && foot.contains(document.activeElement))) && document.activeElement.textContent; it.name.textContent = text; it.name.setAttribute('aria-expanded', String(all)); it.name.classList.toggle('long', !all || text.length > 16); it.el.classList.toggle('short', !all); it.el.setAttribute('aria-label', `${name(r)}: ${r.ask}`); it.el.dataset.agent = r.agent; it.el.dataset.state = r.state; it.body.replaceChildren(...(all ? body(r, null) : it.short())); if (on) ([...it.body.querySelectorAll('button')].find((b) => b.textContent === on && !b.closest('[inert]')) || it.el).focus({ preventScroll: true });
-      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running', eye: eyeOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
+      it.thread.draw(r.thread, { name: text, wide: w, working: r.state === 'running' && !(all && r.parts?.length), eye: eyeOf(r), knots: r.changes.filter((c) => c.f != null && ['made', 'waiting', 'back'].includes(c.state)).map((c) => ({ id: c.id, f: c.f, by: handOf(r, c), state: c.state, further: !!c.beyond, label: `${c.where}${c.why ? ': ' + c.why : ''}` })) });
     }
     reach(one && out.get(one.id));
   }
@@ -90,7 +90,7 @@ export function makeNoted(room) {
     if (asking) { if (!after && !first && !asking.form.busy) return asking.form.focus(); close(); } const pick = after || first ? null : room.body.picked(); at = room.body.at ?? at; await room.save(); if (dead || !room.path()) return room.say('Write a word first.'); if (!novel) { if (!among.length || !up(room.path())) return room.say(among.length ? 'Put it in a folder first.' : 'There is no novel in the Studio yet.'); return which(); }
     const text = plain(room.body.text()), what = after || first ? (after || first).about : { path: room.path(), ...(pick && { part: anchor(text, pick.from, pick.to) }) }, it = asking = { after }; about = pick;
     it.form = makeAsking({ api: room.api, id: novel.id, about: what, near: '', after, words: first?.words, mends: first?.mends, reads: first?.reads, by: first?.by, title: after ? called(after, title) : base(room.path()), before: after || first ? [] : list.filter((r) => of(r) && !shown(r)), agents: room.agentsHere, agentName: room.agentName, store: room.store, slot: room.slot, coming: room.coming, wide: width, failed: room.say, grown() { if (asking === it) draw(); }, open(id) { close(); shut.delete(id); mine.add(id); openHere(id); draw(); mark(); }, close() { close(); back(); }, back,
-      async send(body) { await room.save(); const { asked } = await room.api('POST', url(), body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url()}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const on = list.find((r) => full(r) && shown(r)); if (on && ['done', 'running'].includes(on.state)) left = on.id; else openHere(asked.id); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) { close(); at = null; } announce(`${name(asked)} is at work.`); load(); } });
+      async send(body) { await room.save(); const { asked } = await room.api('POST', url(), body); it.form.sent(); if (after) { mine.delete(after.id); shut.add(after.id); room.api('POST', `${url()}/${after.id}/seen`, {}).catch(() => {}); } mine.add(asked.id); const on = list.find((r) => full(r) && shown(r)); if (on && ['done', 'running'].includes(on.state)) left = on.id; else openHere(asked.id); list = [asked, ...list.filter((r) => r.id !== asked.id)]; if (asking === it) { close(); at = null; } announce(`${name(asked)} ${asked.agents?.length > 1 ? 'are' : 'is'} at work.`); load(); } });
     place.prepend(it.form.el); draw(); mark(); it.form.focus();
   }
   function close() { if (!asking) return; const it = asking; asking = null; about = null; it.form.destroy(); draw(); mark(); }

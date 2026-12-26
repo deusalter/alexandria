@@ -1,12 +1,10 @@
 // Work asked of an agent on a novel: it is put into the files of that novel by the app, signed, with the version from before
 // kept; one step back takes it all out again and never loses what you wrote since. A stand-in answers; no program is called.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { equal, ok } from './helpers/bare.mjs';
-import { resetConversationRunner, setConversationRunner } from '../server/agents/cli.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
-import { startServer } from '../server/index.mjs';
+import { check, end, LAW, MS, ONE, open, PAGE, THREE, TWO } from './helpers/novel.mjs';
+import { setConversationRunner } from '../server/agents/cli.mjs';
 import { listOutbound, recordOutbound, setExclusion } from '../server/memory/index.mjs';
 import { createNote, trashPath } from '../server/notes/store.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
@@ -14,22 +12,6 @@ import { decide } from '../server/team/asked.mjs';
 import { against, changeIn, cutBy, layIn, putIn, readAnswer, seated, standing, takeOut, takesOut, turned } from '../server/team/hand.mjs';
 import { stretches, together } from '../ui/team/stand.js';
 
-const MS = 'ms-the-salt-assize', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-team-')), servers = []; let failed = 0;
-const check = async (name, fn) => { if (process.argv[2] && !name.includes(process.argv[2])) return; try { await fn(); console.log('PASS: ' + name); } catch (e) { failed++; console.log('FAIL: ' + name + ': ' + String(e.stack || e.message).replace(/\s+/g, ' ').slice(0, 600)); } };
-const ONE = 'Ines counted the baskets. Ines wrote the count down.\r\n\r\nNobody spoke of the assessor, and Ines did not ask.\r\n', TWO = 'The carts stood ready.\n\n“You are going,” said Tobit.\n\nInes could not have said why. <!-- why? ask me later -->\n\nThe horse ate a hat.\n', THREE = 'Tobit slept.\n';
-const PAGE = '---\nborn: Marrow Sound\n---\n\nKeeper of the tally.\n\n## Why she leaves\n\nI do not know yet.\n', LAW = 'A short measure is a hanging matter.\n';
-async function open({ texts = [ONE, TWO, THREE], notes = {} } = {}) {
-  const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), inNotes = path.join(dir, 'memory', 'notes'); await ensureArchiveLayout(dir); fs.mkdirSync(at, { recursive: true });
-  const chapters = texts.map((text, i) => { const file = `0${i + 1}-c${i + 1}.md`; fs.writeFileSync(path.join(at, file), text); return { id: `${MS}/0${i + 1}`, n: i + 1, title: `C${i + 1}`, file }; }); fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Salt Assize', kind: 'novel', chapters }));
-  for (const [p, t] of Object.entries({ 'The Salt Assize/People/Ines Quarrie.md': PAGE, 'The Salt Assize/World/The salt law.md': LAW, 'Diary/Today.md': 'Ines is a good name.\n', ...notes })) { fs.mkdirSync(path.dirname(path.join(inNotes, p)), { recursive: true }); fs.writeFileSync(path.join(inNotes, p), t); }
-  const a = { dir, at }; a.start = async () => { a.srv = await startServer({ archiveDir: dir, port: 0 }); servers.push(a.srv); }; await a.start();
-  a.call = async (method, url, body) => { const r = await fetch(`http://${a.srv.host}:${a.srv.port}/api/manuscripts/${MS}${url}`, { method, headers: { 'content-type': 'application/json', 'X-Alexandria-Token': a.srv.token }, ...(body !== undefined && { body: JSON.stringify(body) }) }); const got = await r.json(); return { status: r.status, ...(Array.isArray(got) ? { list: got } : got) }; };
-  a.chapter = (n) => fs.readFileSync(path.join(at, `0${n}-c${n}.md`), 'utf8'); a.note = (p) => { try { return fs.readFileSync(path.join(inNotes, p), 'utf8'); } catch { return null; } }; a.all = () => JSON.stringify([1, 2, 3].slice(0, texts.length).map(a.chapter).concat(['The Salt Assize/People/Ines Quarrie.md', 'The Salt Assize/World/The salt law.md', 'Diary/Today.md'].map(a.note)));
-  a.until = async (id, state) => { const end = Date.now() + 40_000; for (;;) { const { asked } = await a.call('GET', '/asked/' + id); if (asked?.state === state) return asked; if (Date.now() > end) throw new Error(`${id} is ${asked?.state} (${asked?.problem || ''}), not ${state}`); await new Promise((r) => setTimeout(r, 20)); } };
-  a.ask = async (body = {}, state = 'done') => { const r = await a.call('POST', '/asked', { agent: 'claude', ask: 'Make her reasons for leaving hold up.', about: { path: 'The Salt Assize/People/Ines Quarrie.md' }, ...body }); equal(r.status, 202, r.error); return state ? a.until(r.asked.id, state) : r.asked; };
-  a.save = async (n, text) => { const d = await a.call('GET', '/draft'), r = await a.call('PUT', '/draft', { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order: d.manuscript.chapters.map((c) => ({ n: c.n, title: c.title })), texts: { ['0' + n]: text } }); equal(r.status, 200, r.error); };
-  return a;
-}
 /** A stand-in that hands these pieces in, in the form it was told. */
 const seen = [], pieces = (...list) => async (call) => { seen.push(call); const sign = /@@[0-9a-f]+/.exec(call.prompt)[0]; for (const p of list) await p.first?.(call); return 'I read it.\n' + [...list.filter((p) => !p.first).flatMap((p) => (p.page ? [`page ${p.page}`, p.text] : p.gone ? [`gone ${p.gone}`] : [`${p.more ? 'propose' : 'change'} ${p.ref}`, 'words', p.words, 'instead', p.instead, 'why', p.why || '', ...(p.story ? ['story', p.story] : [])])), 'say', 'Now it holds.', 'end'].map((x) => (/^(?:change |propose |page |gone |words$|instead$|why$|story$|say$|end$)/.test(x) ? `${sign} ${x}` : x)).join('\n'); };
 const says = (...list) => { seen.length = 0; setConversationRunner(pieces(...list)); };
@@ -262,4 +244,4 @@ await check('what you are writing and what it wrote become one text; a paragraph
 });
 await check('a note tells which novel it belongs to', async () => { const a = await open(), of = async (p) => (await (await fetch(`http://${a.srv.host}:${a.srv.port}/api/novel-of?path=${encodeURIComponent(p)}`, { headers: { 'X-Alexandria-Token': a.srv.token } })).json()); equal([(await of('The Salt Assize/World/The salt law.md')).novel?.id, (await of('Diary/Today.md')).among], [MS, [{ id: MS, title: 'The Salt Assize' }]], 'which'); });
 
-resetConversationRunner(); for (const s of servers) await s.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true }); console.log(failed ? `\n${failed} failed` : '\nAll passed'); process.exit(failed ? 1 : 0);
+await end();
