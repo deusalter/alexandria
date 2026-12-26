@@ -85,6 +85,20 @@ try {
     await control('go', { id });
     must((await page.evaluate(() => window.arcs)) === ties, 'some of its ties are left out');
   });
+  await runner.check('on a day gone by the strongest of that day are drawn, not of today', async () => {
+    await control('clear');
+    await control('whole');
+    const now = await page.evaluate(() => window.arcs);
+    // Every second constellation came on the first day, the others on the next: about a quarter of the ties were there.
+    await page.evaluate(() => {
+      const g = window.ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 });
+      window.graph.came({ days: 2, nodes: g.nodes.map(n => [n.id, n.cluster % 2]), edges: g.edges.map(e => Math.max(g.nodes[e.source].cluster % 2, g.nodes[e.target].cluster % 2)) });
+      window.graph.moment(1);
+    });
+    await page.waitForFunction(now => window.arcs > now * 2, now, { timeout: 15000 }).catch(() => {});
+    const then = await page.evaluate(() => window.arcs);
+    must(then > now * 2, `it looks through ${then} ties for those that were there, today through ${now}`);
+  });
 } finally {
   await browser?.close();
   await srv?.stop(true);

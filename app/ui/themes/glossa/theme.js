@@ -46,7 +46,9 @@ kit.registerTheme({
   slots: {
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
     month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
     // The catalogue: a page of titles, set as large as the page allows, ruled as far along as you have read.
     shelf(el, ctx) {
       const { h } = kit;
@@ -124,5 +126,11 @@ kit.registerTheme({
 
       el.append(svg);
     },
+  },
+
+  decorate(main, ctx) {
+    if (/^f\//.test(kit.state.route?.arg || '')) import('./commentary.js').then((m) => m.commentary(main), () => {});
+    if (ctx.surface === 'reader') import('./contents.js').then((m) => m.contents(main), () => {});
+    if (main.querySelector('.nts.days')) import('./days.js').then((m) => m.days(main), () => {});
   },
 });

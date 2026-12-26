@@ -2,7 +2,7 @@
    What a theme may use and must provide is in docs/THEMES.md. */
 import { emit } from './bus.js';
 import { dress } from './loader.js';
-import { faces } from './faces.js';
+import { faces, facesHere } from './faces.js';
 import { announce, toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -53,7 +53,7 @@ export const moves = () => !!document.startViewTransition && !document.hidden &&
     can be used at once. Resolves when the change is made. */
 export function watched(name, change) {
   const root = document.documentElement, from = performance.now(); turning?.skipTransition(); root.style.viewTransitionName = ''; root.dataset.moves = name;
-  const it = turning = document.startViewTransition(async () => { if (performance.now() - from > pace.long) rests = performance.now() + pace.rest; await change(); if (turning === it) root.style.viewTransitionName = 'none'; });
+  const it = turning = document.startViewTransition(async () => { if (performance.now() - from > pace.long) rests = performance.now() + pace.rest; await change(); await facesHere(250); if (turning === it) root.style.viewTransitionName = 'none'; });
   it.ready.catch(() => {}); // skipped, because another came
   // For a frame or two the page is neither the old one nor the new, and the browser gives a click to nobody. What can be pressed there next has it.
   const pass = async e => {
