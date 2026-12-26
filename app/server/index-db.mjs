@@ -8,7 +8,9 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { askedBy, stateOf, takeWriter } from './writers.mjs';
 import { apart, bare } from './bare.mjs';
+import { nameOfNote, parseMarkdown } from './notes/markdown.mjs';
 import { discoverUnlistedChapters, fileNameKey, fileOwners, numberInName } from './manuscripts/paths.mjs';
+import { wordsIn } from '../ui/studio/count.js';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
 import { AGENT_DISPLAY_NAME } from './agents/cli.mjs';
 import { copiesLeftAlone, copyIn, copyOfChapter, copyOfEntry, copyOfNote, entriesInOrder, giveIds, isKeptFromObsidian, naturalSort } from './sync/pages.mjs';
@@ -684,8 +686,9 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
     ? fm.aliases.map(String)
     : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
 
-  const title = (typeof fm.title === 'string' && fm.title.trim())
-    || (headings.length > 0 && headings[0].level === 1 ? headings[0].text : stem);
+  // One that nobody named is called by its first heading, and which that is the reader of notes says.
+  const given = stem.normalize('NFC');
+  const title = nameOfNote(fm.title, given, '', '') || (ext === '.md' ? parseMarkdown(raw, { fileName: given, fallbackTitle: given }).title : given);
 
   const isoFromMtime = todayIso(new Date(mtimeMs || Date.now()));
   const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
@@ -3040,7 +3043,13 @@ export class ArchiveIndex extends EventEmitter {
       const st = await this._syncSingleManuscript(dirName, existingFiles);
       scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
     }
+    this._draftsCounted();
     return { scanned, updated, removed, changes };
+  }
+
+  /** Every draft was read since its words are counted as the Studio counts them: one that did not change need not be read again. */
+  _draftsCounted() {
+    if (this.getMeta('drafts_counted') !== '1') this.setMeta('drafts_counted', '1');
   }
 
   async _syncAllMemoriesDir(existingFiles) {
@@ -3269,6 +3278,7 @@ export class ArchiveIndex extends EventEmitter {
       filesRemoved += st.removed;
       changes.push(...st.changes);
     }
+    this._draftsCounted();
 
     // 4. Human memories (memory/yours/*.md and legacy memory/her/*.md)
     const diskMemRels = [];
@@ -4204,7 +4214,7 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
     }
-    if (!anyChanged) {
+    if (!anyChanged && this.getMeta('drafts_counted') === '1') {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
@@ -4261,7 +4271,7 @@ export class ArchiveIndex extends EventEmitter {
 
       if (matchedFile) usedMdFiles.add(matchedFile);
       const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
+      const words = wordsIn(rawMarkdown);
 
       chapters.push({
         id: chId,
@@ -4302,7 +4312,7 @@ export class ArchiveIndex extends EventEmitter {
         n: u.n,
         title: u.title,
         part: msRaw ? null : 1,
-        words: wordCount(paragraphs),
+        words: wordsIn(u.text),
         rev: u.rev,
         status: 'drafting',
         lastEdited: msStarted,
@@ -4958,9 +4968,11 @@ export class ArchiveIndex extends EventEmitter {
       }
       return { ...c, fileRel: `memory/notes/${c.rel}`, st };
     });
+    if (this.closed || !this.db) return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
 
     const toUpdate = [];
     const toRemove = [];
+    const anew = isFullScan && this.getMeta('notes_called_by') !== 'file, 2'; // an older index called some of them otherwise
     for (const item of statted) {
       if (item.skippedSyncArtifact) continue;
       if (!item.st || !item.st.isFile()) {
@@ -4969,7 +4981,7 @@ export class ArchiveIndex extends EventEmitter {
         }
         continue;
       }
-      if (!isSameStat(item.st, existingFiles.get(item.fileRel))) {
+      if (anew || !isSameStat(item.st, existingFiles.get(item.fileRel))) {
         toUpdate.push(item);
       }
     }
@@ -4985,6 +4997,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (toUpdate.length === 0 && toRemove.length === 0) {
+      if (anew) this.setMeta('notes_called_by', 'file, 2');
       return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
     }
 
@@ -5104,6 +5117,7 @@ export class ArchiveIndex extends EventEmitter {
       });
       this._linksResolved = true;
     }
+    if (anew) this.setMeta('notes_called_by', 'file, 2');
 
     return { scanned: statted.length, updated, removed, changes };
   }

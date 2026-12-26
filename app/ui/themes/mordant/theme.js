@@ -26,6 +26,7 @@ function washes(host) {
   pools = { key, el, stop }; host.prepend(el);
 }
 
+const morning = () => Promise.all([import('./morning.js'), document.fonts.load('100px "IM Fell Double Pica"', '0123456789')]).then(([m]) => m);
 kit.registerTheme({
   id: 'mordant', name: 'Mordant', origin: '04-illuminated',
   tagline: 'Damp paper and a living plant; whose words they are is told by how they were printed.',
@@ -37,6 +38,7 @@ kit.registerTheme({
   slots: {
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
     nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    day: kit.later(() => morning().then((m) => m.day)), tie: kit.later(() => morning().then((m) => m.tie)),
     shelf(el, ctx) { shelf(el, ctx); if (!ctx.plate) washes(el.closest('.page')); }, // on the Library's own sheet, where the books are painted
     ornament(el, ctx) { if (!['graph', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note that stands in it.
