@@ -22,6 +22,7 @@ import { withArchiveLock } from '../memory/lock.mjs';
 import { filterOutboundItems, listOutbound, previewOutbound, recordOutbound } from '../memory/privacy.mjs';
 import { castFor } from '../people/index.mjs';
 import { isNoteAllowedForAgents } from '../notes/privacy.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import { createNote, getNote, restoreTrash, saveNote, trashPath, validateRelPath } from '../notes/store.mjs';
 import { anchor, locate } from '../../ui/desk/passage.js';
 import { placeOf } from '../../ui/team/near.js';
@@ -102,7 +103,7 @@ function material(r, reach, novel, was, room) {
 }
 const listed = (r, reach) => [...r.reads.notes.map((p) => `note:${p}`), ...r.reads.chapters.map((n) => reach.chapters.find((c) => c.n === n)?.ref).filter(Boolean)];
 /** What was asked and done before, without what is private now. What the agent said of it may draw on anything that was open to it then, on what it read elsewhere and on its own pages, so it goes along only while all of that still is, and nothing of this novel was closed since, a chapter or a sentence. Of the novel's own words only what stands there today. texts: what agents may read now; past: what pastOf() told. */
-const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, x.slice(5).replace(/#.*$/, '')).catch(() => false)))).every(Boolean);
+const stillOpen = async (archiveDir, refs) => !(await filterOutboundItems(archiveDir, refs.map((ref) => ({ ref })))).excluded.length && (await Promise.all(refs.filter((x) => x.startsWith('note:')).map((x) => isNoteAllowedForAgents(archiveDir, withoutPlace(x.slice(5))).catch(() => false)))).every(Boolean);
 async function before(archiveDir, chain, reach, most, texts, past) {
   const chapter = (c) => reach.chapters.some((x) => x.n === c.n && x.open), note = async (p) => { const n = reach.notes.find((x) => x.path.toLowerCase() === String(p).toLowerCase()); return n ? n.open : !!await getNote(archiveDir, p).catch(() => null) && isNoteAllowedForAgents(archiveDir, p).catch(() => false); }, out = []; let whole = true;
   for (const b of chain) {
@@ -178,7 +179,7 @@ async function run(archiveDir, ms, id, controller, begun) {
   // What it reads and where it writes, while it does. Two of a kind at work at once cannot be told apart in what went out, so of them it is not said.
   const eye = { has: given, now: null, hand: null }, sign = new RegExp(`@@${nonce}[ \\t]+(?:change|propose|page)[ \\t]+([^\\n]+)\\n`, 'g'), here = theirs(archiveDir).at, it = here.get(`${ms}/${id}`); if (it) it.agent = agent; let saving = Promise.resolve(), said = '', over = 0;
   const show = (more) => { Object.assign(eye, more); const e = structuredClone(eye); saving = saving.then(() => change(archiveDir, ms, id, (x) => { if (x.state === 'running') x.eye = e; })).catch(() => {}); }; show({});
-  const stop = await watchReading(archiveDir, { agent, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agent === agent).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? x.replace(/#.*$/, '') : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
+  const stop = await watchReading(archiveDir, { agent, after: out.id, tell(refs) { if ([...here.values()].filter((x) => x.agent === agent).length > 1) return; const l = refs.map((x) => (x.startsWith('note:') ? withoutPlace(x) : x.split('/').slice(0, 2).join('/'))).filter((x) => may.has(x)); if (l.length) { show({ has: all(eye.has, l), now: l.at(-1) }); clearTimeout(over); over = setTimeout(() => show({ now: null }), READS); } } });       // a chapter is read in a moment; after that it thinks, with all of them before it
   let raw; try { raw = await streamAgentReply({ agent, prompt, typed: r.ask, archiveDir, outboundId: out.id, signal: controller.signal, useMcp: true, timeoutMs: PATIENCE, onDelta(more) { said += more; const hand = [...said.matchAll(sign)].at(-1)?.[1].replace(/^[[<]|[\]>`*]+$/g, '').trim(); if (hand && hand !== eye.hand) show({ hand }); } }); } finally { clearTimeout(over); stop(); await saving; } if (controller.signal.aborted) throw new Error('Stopped.');
   const since = (x) => Number(x.id.slice(4)) > Number(out.id.slice(4)), fetched = (await listOutbound(archiveDir, { agent, limit: 1000 })).filter((x) => x.place === 'mcp' && since(x)).flatMap((x) => x.items.map((i) => i.ref)).filter(Boolean); if (fetched.length) await change(archiveDir, ms, id, (x) => { x.within.read = all(x.within.read, fetched); });       // what it fetched with its tools, also outside this novel
   await put(archiveDir, ms, id, readAnswer(raw || '', nonce), was);
