@@ -261,6 +261,8 @@ await check('a book of the Library and the same book in a list you bring in are 
     await work(dir, 'w-walden', {});
     for (const id of ['one', 'two']) await createSource(dir, { id, type: 'book', title: 'Walden', author: [{ given: 'Henry David', family: 'Thoreau' }], issued: 1854 });
     assert.equal((await sourceFromWork(dir, 'w-walden')).created, true);
+    await bring(dir, bib('three'));
+    assert.equal((await listSources(dir)).length, 4, 'nor when the list comes second');
   });
 });
 
