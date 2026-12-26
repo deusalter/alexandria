@@ -774,7 +774,7 @@ html[data-surface=graph]:has(.pictures) #toast { --clear: var(--s-3); } /* under
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }
 .gc-in { display: contents; }
-body.asking :is(.gc, .gc-over) { visibility: hidden; }
+body.asking :is(.gc, .gc-over, .gdays) { visibility: hidden; }
 .gc-head { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--s-2); padding: var(--s-5) var(--s-5) var(--s-4); }
 .mind .gc-head h2 { justify-self: stretch; font: var(--title-weight, 400) var(--t-6)/1.12 var(--f-display); font-style: var(--title-style); text-wrap: balance; }
 .mind .gc-head h2[data-size=long] { font-size: var(--t-5); } .mind .gc-head h2[data-size=longer], .gc-name[data-size=long] { font-size: var(--t-4); } .gc-name[data-size=longer] { font-size: var(--t-3); }
@@ -813,7 +813,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .gd-date span { display: block; }
 .gd-month { font: var(--t-3)/1.6 var(--f-label); font-style: normal; color: var(--ground-soft); }
 .gd-edge { flex: 1; min-height: 0; display: flex; }
-.gd-edge .edge { flex: 1; --eg-names: calc(34 * var(--u)); }
+.gd-edge .edge { flex: 1; --eg-names: calc(42 * var(--u)); }
 .gdays .eg-beneath { inset-inline: var(--eg-names) 0; }
 .gd-names { display: grid; padding-bottom: var(--s-3); }
 .gd-names button { text-align: start; color: inherit; padding: calc(4 * var(--u)) 0; font: var(--t-2)/1.3 var(--f-text); text-wrap: pretty; color: var(--ground-ink); }
