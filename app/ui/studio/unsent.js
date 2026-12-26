@@ -17,5 +17,5 @@ export async function sendRecord(record, o) {
   const local = { getItem: (k) => o.local.getItem(k), setItem() {}, removeItem: (k) => o.local.removeItem(k) };
   try { draft = await openDraft(manuscriptOf(record), { api: o.api, local, record, apply: step, onKept: o.onKept, onOutside: () => { both = true; } }); } catch (e) { return { how: e.status === 404 ? 'gone' : 'no' }; }
   const u = draft.undo; st = EditorState.create({ doc: draft.doc, selection: u?.selection && EditorSelection.fromJSON(u.selection), extensions: [manuscript, history(), u ? historyField.init((s) => historyField.spec.fromJSON(u.history, s)) : []] });
-  await draft.start(st); const ok = await draft.save(), how = ok ? 'sent' : draft.refused ? 'refused' : 'no'; await draft.close(ok); return { how, both };
+  await draft.start(st); const ok = await draft.save(), how = ok ? 'sent' : draft.refused || draft.lost.length ? 'refused' : 'no'; await draft.close(ok); return { how, both };
 }
