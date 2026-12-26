@@ -3,35 +3,33 @@
 import * as kit from '../../js/theme-kit.js';
 
 const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
-const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
+export const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
 const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
 const ink = () => tok('--p-you', '#2B3BD9');
 
-// Register Pixelfield with a dynamic URL so night mode opens its dark plate (?theme=night).
-// js/graph.js skips any id already registered by a theme, preserving this dynamic registration.
-
-// A book as a press would print it: two screens, blue for the dark and vermilion for the warm. At night the inks are the light.
+// A book as a press would print it: two screens, blue and vermilion. tone(x, y) says how much of each there is.
+// At night the inks are the light, and blue makes room for vermilion: the two together would be pink.
 function print(c, tone, night) {
   const { width: W, height: H } = c, g = c.getContext('2d'), out = g.createImageData(W, H), hex = v => [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16));
   const paper = hex(tok('--leaf', '#E9E9E3')), blue = hex(ink()), red = hex(tok('--s-claude', '#E03516')), both = night ? blue.map((v, i) => Math.max(v, red[i])) : blue.map((v, i) => Math.round(v * red[i] / 255 * .7 + 14));
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const [dark, warm] = tone(x, y), a = (night ? 1 - dark : dark) > bayer(x, y), b = warm > bayer(x + 3, y + 5), v = a && b ? both : a ? blue : b ? red : paper, i = (y * W + x) * 4;
+    const [dark, warm] = tone(x, y), a = (night ? dark * Math.max(0, 1 - warm * 1.4) : dark) > bayer(x, y), b = warm > bayer(x + 3, y + 5), v = a && b ? both : a ? blue : b ? red : paper, i = (y * W + x) * 4;
     out.data[i] = v[0]; out.data[i + 1] = v[1]; out.data[i + 2] = v[2]; out.data[i + 3] = 255;
   }
   g.putImageData(out, 0, 0);
 }
-/** The tones of a cover, its own black and white taken as the ends of the scale. */
-function tonesOf(img, W, H) {
+/** The tones of a cover, its own black and white taken as the ends of the scale: blue for the dark (at night for the light) and vermilion for the warm. */
+export function tonesOf(img, W, H, night) {
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d', { willReadFrequently: true }), k = Math.max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * k, h = img.naturalHeight * k;
   g.imageSmoothingQuality = 'high'; g.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
   const d = g.getImageData(0, 0, W, H).data, l = new Float32Array(W * H);
   for (let i = 0; i < l.length; i++) l[i] = (d[i * 4] * .3 + d[i * 4 + 1] * .59 + d[i * 4 + 2] * .11) / 255;
   const by = [...l].sort((a, b) => a - b), lo = by[Math.floor(by.length * .03)], hi = Math.max(lo + .15, by[Math.floor(by.length * .97)]);
-  return (x, y) => { const i = y * W + x, v = Math.max(0, Math.min(1, (l[i] - lo) / (hi - lo))); return [1 - v, Math.max(0, (d[i * 4] - (d[i * 4 + 1] + d[i * 4 + 2]) / 2) / 255 * 1.5)]; };
+  return (x, y) => { const i = y * W + x, v = Math.max(0, Math.min(1, (l[i] - lo) / (hi - lo))); const warm = Math.max(0, (d[i * 4] - (d[i * 4 + 1] + d[i * 4 + 2]) / 2) / 255 * 1.5); return night ? [v, warm * (.4 + .6 * v)] : [1 - v, warm]; };
 }
 /** A book without a picture gets a sheet of its own by its name: a coast, hills, rings on water, rain or a rising sun. */
-function sheet(id, W, H) {
+export function sheet(id, W, H) {
   let n = [...id].reduce((a, c) => Math.imul(a ^ c.charCodeAt(0), 16777619) >>> 0, 2166136261) ^ 0x5bd1e995; const r = () => ((n = Math.imul(n ^ n >>> 15, 2246822507) >>> 0) / 4294967296); r(); r();
   const kind = Math.floor(r() * 5), x0 = W * (.2 + r() * .6), y0 = H * (.2 + r() * .55), R = W * (.13 + r() * .16), k = 5 + Math.floor(r() * 5), p = r() * 6, lean = (r() - .5) * .9, flip = r() < .5;
   if (kind === 1) return (x, y) => { const row = Math.floor(k * .8), at = Array.from({ length: row }, (_, i) => H * (.34 + .66 * i / row) + Math.sin(x / W * (3 + i) + p + i * 2.1) * H * .07 + Math.sin(x / W * 11 + i) * H * .015).filter(v => y > v).length; return [at ? .1 + .8 * at / row : .04, !at && Math.hypot(x - x0, y - H * .2) < R ? 1 : at === 1 ? .35 : 0]; };
@@ -131,39 +129,48 @@ function colourBar() {
   return bar;
 }
 
+const overprint = kit.later(() => import('./overprint.js').then((m) => m.overprint));
+
 kit.registerTheme({
   id: 'proof', name: 'Progressive Proof', short: 'Proof', origin: '01-dither',
   tagline: 'A press sheet in pen blue and three risograph spot drums; each machine prints through its own screen and face.',
   conditions: ['day', 'night'], conditionNames: { day: 'positive', night: 'negative' },
-  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', 'agent-memory': 'sig. 5', discovery: 'sig. 6', graph: 'sig. 7' },
+  epithets: { library: 'galley 1', reader: 'sig. 2', studio: 'sig. 3', 'human-memory': 'sig. 4', discovery: 'sig. 5', graph: 'sig. 6' },
   outlines: true,
   swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2B3BD9', chips: ['#E9E9E3', '#2B3BD9', '#E03516'] },
   graph: 'pixelfield',
   reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). The colour bar at the right edge prints itself as you read.',
   slots: {
+    nothing: kit.later(() => import('./nothing.js').then((m) => m.nothing)),
+    month: kit.later(() => import('./month.js').then((m) => m.month)),
+    day: kit.later(() => Promise.all([import('./number.js'), document.fonts.load('700 100px "Newsreader"', '0123456789')]).then(([m]) => m.day)),
     strand: kit.later(() => import('./strand.js').then((m) => m.strand)),
-    // A press sheet: every cover pulled in two inks, its title beside it.
+    here: kit.later(() => import('./strand.js').then((m) => m.here)),
+    // A press sheet: every cover pulled in two inks, its title beside it in what the plate leaves of the cell.
     shelf(el, ctx) {
-      const { h } = kit, beside = 104;
+      const { h } = kit, bare = ctx.alone && !ctx.bare, beside = bare ? 0 : 104, plate = (w, high) => Math.min(w - beside, high / 1.5);
       kit.grid(el, ctx, {
         spine: { font: '400 "Newsreader"' },
-        least: 162, most: 560, across: 22, down: 14, head: 7, tall: w => (w - beside) * 1.5,
-        title: (w, h) => ({ wide: beside - 18, high: h * .72, leading: 1.1, lines: 5 }),
+        least: 176, most: 560, across: 22, down: 14, head: 7, grow: 1.25, tall: w => (w - beside) * 1.2, good: plate, // the larger pictures, then the wider words
+        title: (w, high) => ({ wide: w - plate(w, high) - 18, high: high * .72, leading: 1.1, lines: 5 }),
         draw(w, b, { u, night, size, name: nameOf }) {
-          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1;
-          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round((b.w - beside * u) / dot), height: Math.round(b.h / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
-          if (!w.offered) {
-            print(c, sheet(w.id, c.width, c.height), night);
-            if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height), night) }); }
-          }
-          return [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
+          const mine = w.id.startsWith('ms-'), name = nameOf(w), dot = b.h > 260 * u ? 2 : 1, wide = plate(b.w / u, b.h / u) * u;
+          const c = h('canvas', { class: 'p-plate', 'data-picture': true, width: Math.round(wide / dot), height: Math.round(wide * 1.5 / dot) }); Object.assign(c.style, { width: c.width * dot + 'px', height: c.height * dot + 'px' });
+          const own = sheet(w.offered ? w.id + ' pull' : w.id, c.width, c.height);
+          // A book you may add is a first pull, thin and in one ink. The one you choose is printed. Of one nobody knows there is only the plate.
+          if (w.offered && !kit.unknown(w)) { let was = null; c.pull = (full) => { if (full !== was) print(c, (was = full) ? own : (x, y) => [own(x, y)[0] * .42, 0], night); }; }
+          else if (!w.offered) print(c, own, night);
+          if (kit.hasPicture(w)) { const img = kit.picture(kit.coverOf(w), { onload: () => print(c, tonesOf(img, c.width, c.height, night), night) }); }
+          return bare ? c : [c, h('span', { class: 'p-words' }, h('span', { class: 'p-title', style: { fontSize: size(w) + 'px' } }, name), mine ? null : h('span', { class: 'p-author' }, (w.authorSort || w.author || '').split(',')[0]))];
         },
+        lit: (books, look, chosen) => { for (const { el: it, w } of books) it.querySelector('.p-plate').pull?.(w.id === chosen); },
       });
     },
-    ornament(el) {
-      [[4, 't', 't'], ['r', 't', 't'], [4, 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
+    ornament(el, { surface }) {
+      if (surface === 'discovery') { const go = () => overprint(document.getElementById('main')), wait = overprint.coming(); if (wait) wait.then(go, () => {}); else go(); } // the two books of each discovery in the lists
+      [['l', 't', 't'], ['r', 't', 't'], ['l', 'b', 'b'], ['r', 'b', 'b']].forEach(([x, y, pos]) => {
         const m = document.createElement('i'); m.className = 'p-reg ' + pos;
-        if (x === 'r') m.style.right = '4px'; else m.style.left = x + 'px';
+        m.style[x === 'r' ? 'right' : 'left'] = '20px'; // clear of the bar that scrolls
         if (y === 'b') m.style.bottom = '10px'; else m.style.top = 'calc(var(--bar-h) + 10px)';
         el.append(m);
       });
@@ -177,6 +184,8 @@ kit.registerTheme({
     },
   },
   decorate(main) {
+    if (/^f\//.test(kit.state.route?.arg || '')) import('./range.js').then((m) => m.range(main), () => {});
     main.querySelectorAll('.place-title').forEach(ditherTitle);
+    if (main.querySelector('.nts.days')) import('./halftone.js').then((m) => m.halftone(main), () => {});
   },
 });

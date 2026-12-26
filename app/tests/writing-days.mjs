@@ -52,7 +52,7 @@ await check('a journey through time zones: a day keeps its name, counts once, an
 await Promise.all([
   check('words are counted once however often they are saved; a word mended is one word', async () => {
     const b = await book({ 1: 'It was late.' }); await b.write({ 1: 'It was late. The wind' }, at('09:00')); await b.write({ 1: 'It was late. The window was opne' }, at('09:01')); await b.write({ 1: 'It was late. The window was open and nobody spoke.' }, at('09:02'));
-    const { days, before, today } = await b.days(at('10:00')); deepEqual(days, [{ day: D, written: 7, out: 0, began: { n: 1, words: 'The window was open and nobody spoke' } }]); equal(before, 3); equal(today, D);
+    const { days, before, today } = await b.days(at('10:00')); deepEqual(days, [{ day: D, written: 7, out: 0, ended: new Date(at('09:02')).toISOString(), began: { n: 1, words: 'The window was open and nobody spoke' } }]); equal(before, 3); equal(today, D);
   }),
   check('a sitting that begins with a chapter moved or named counts its words once, that day and over midnight', async () => {
     const b = await book({ 1: words(30, 'old'), 2: 'Two.' }), order = async (t, name) => { const d = await getDraft(b.dir, ID); await saveDraft(b.dir, ID, { base: Object.fromEntries(Object.entries(d.texts).map(([k, v]) => [k, v.rev])), order: d.manuscript.chapters.map((c) => ({ n: c.n, title: name + c.n })), texts: {} }, { now: t }); await noted(b.dir, ID); };

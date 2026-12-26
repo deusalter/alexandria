@@ -14,11 +14,13 @@ import { getPowerStatus } from './power.mjs';
 import { CALLS } from './reads.mjs';
 import { getDiscoverySettings } from './store.mjs';
 import { lookForOne } from './finding.mjs';
+import { isAgentsTrouble } from './judge.mjs';
 import { NOT_ASKED } from './index.mjs';
 import { composeMorning, morningDue } from '../morning.mjs';
 
 const DEFAULT_POLL_MS = 60_000;
 const REST_MS = 15 * 60_000; // when no agent was asked: on battery, enough for today, or nothing left to compare. Asking about the battery starts a program on Windows
+const TROUBLE_REST_MS = 4 * 60 * 60_000; // when the agent is at its limit, signed out or not to be reached: every try would count against the day's calls, which are yours
 const schedulersByArchive = new Map();
 
 export function createDiscoveryScheduler({
@@ -37,6 +39,7 @@ export function createDiscoveryScheduler({
   let lastActivityAt = nowFn();
   let lastRunAt = null;
   let lastOutcome = null;
+  let restsUntil = 0; // after a trouble of the agent's own; what you ask for yourself does not wait for it
 
   function recordActivity(ts = null) {
     lastActivityAt = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowFn();
@@ -145,6 +148,8 @@ export function createDiscoveryScheduler({
         return { ran: false, skippedReason: gate.pausedReason };
       }
 
+      if (nowFn() < restsUntil) return { ran: false, skippedReason: lastOutcome?.reason || 'The agent cannot answer.' };
+
       ac = new AbortController();
       activeAbort = ac;
       lastRunAt = nowFn();
@@ -171,6 +176,7 @@ export function createDiscoveryScheduler({
       };
       return { ran: true, result };
     } catch (err) {
+      if (isAgentsTrouble(err)) restsUntil = nowFn() + TROUBLE_REST_MS;
       lastOutcome = {
         at: nowFn(),
         status: err?.aborted ? 'cancelled' : 'error',
@@ -217,6 +223,7 @@ export function createDiscoveryScheduler({
 
   /** The settings were saved: they may have woken it. */
   function settingsChanged() {
+    restsUntil = 0; // it may be another agent
     if (running) next(pollIntervalMs);
   }
 

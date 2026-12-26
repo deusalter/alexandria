@@ -3,6 +3,7 @@
 import { h } from './set.js';
 import { asWritten } from './hyphenate.js';
 import { makeKeep } from './keep.js';
+import { bring } from './margin.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt, nearWord, wholeWords } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select', AGAIN = [3000, 8000, 20000, 60000];
@@ -226,42 +227,48 @@ export function makeNotes(o) {
     o.hush?.();
     await (entry.pending || null);
     if (entry.failed || dead) return false;
-    const target = flow().pageOf?.(entry.kept.textId) || entry.page;
-    const mounted = !!(target && target.col?.isConnected);
+    // Its page, if it is held: it may come or go while the archive is asked. One you have turned past is held a while, out of sight, and comes back as it is.
+    const its = () => flow()?.pageOf?.(entry.kept.textId) || null;
+    const again = () => { entry.done = false; removed.push(entry); o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) }); return false; };
     if (entry.trash && entry.id) {
-      let annotation;
+      let annotation, both = false;
+      // Whether other words of yours wait for it, on its page or where they are kept while that is not open.
+      const later = (id) => { const p = its(); return (p?.chapter.marks || []).some((x) => x.id === id && yours(p, x)) || (safe.words(id, entry.kept) ?? entry.note) !== entry.note; };
       try {
         ({ annotation } = await ctx.api('POST', '/api/annotations/' + encodeURIComponent(entry.id) + '/restore', { trash: entry.trash, ...(entry.workId ? { workId: entry.workId } : {}) }));
-        if (entry.unsavedEdit && entry.note && (annotation.note || '') !== entry.note) {
+        const now = annotation.note || ''; both = entry.unsavedEdit && !!entry.note && now !== entry.note && now !== entry.had;   // it came back before, and only the answer was lost: somebody has written in it since
+        if (both && later(annotation.id)) throw new Error('You are writing in it.');
+        if (entry.unsavedEdit && entry.note && now !== entry.note && !both) {
           const patched = await ctx.api('PATCH', '/api/annotations/' + encodeURIComponent(annotation.id), { note: entry.note, kind: 'note', ...(annotation.rev ? { rev: annotation.rev } : {}) });
           annotation = patched.annotation || { ...annotation, note: entry.note, kind: 'note' };
         }
-      } catch {
-        entry.done = false;
-        removed.push(entry);
-        o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
-        return false;
-      }
+      } catch { return again(); }
       ctx.remember?.('add', annotation);
-      if (mounted && !target.chapter.marks?.some((x) => x.id === annotation.id)) {   // it may have come by itself meanwhile
-        const back = { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, kind: annotation.kind, note: annotation.note || '', date: annotation.date, rev: annotation.rev || null };
-        add(target, back);
-        if (back.note) flow().add(target, 'right', item(target, back));
-        flow().settle(target);
+      const page = its(), away = !page?.col.isConnected, now = { kind: annotation.kind, note: annotation.note || '', rev: annotation.rev || null };
+      if (both && away) {
+        safe.put(annotation.id, { ...entry.kept, note: entry.note, ...(now.rev ? { rev: now.rev } : {}), conflict: true });   // yours wait beside it until you come to its page
+        if (safe.words(annotation.id, entry.kept) !== entry.note) return again();   // there was no room for them: only this entry has them
+        o.say('This note changed elsewhere. Both versions are kept.');
       }
+      if (!page) return true;
+      const here = page.chapter.marks?.find((x) => x.id === annotation.id);   // it may have come by itself meanwhile
+      const back = here || add(page, { id: annotation.id, block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: annotation.quote || entry.kept.quote, date: annotation.date, ...now });
+      if (both) {   // shown from here, not from where they are kept: there may be no room for them
+        if (!back._words) flow().add(page, 'right', item(page, back));
+        back.baseRev = now.rev; back._words.textContent = entry.note; showConflict(page, back, now, { mine: entry.note, quiet: away });
+      } else if (here) follow(page, page.chapter.marks.map((x) => x === here ? { ...x, ...now } : x));
+      else stand(page, back);
+      flow().settle(page);
       return true;
     }
     entry.restoreId ||= 'undo-' + fresh();
-    const back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote };
-    if (mounted) add(target, back);
-    try { await create(mounted ? target : { id: entry.kept.textId }, back, entry.note); } catch {
-      if (mounted) discard(target, back);
-      entry.done = false;
-      removed.push(entry);
-      o.say('It could not be brought back.', { word: 'Try again', fn: () => restore(entry) });
-      return false;
-    }
-    if (mounted) { if (entry.note) flow().add(target, 'right', item(target, back)); flow().settle(target); }
+    const page = its(), back = { id: entry.restoreId, draft: true, note: '', block: entry.kept.block, start: entry.kept.start, end: entry.kept.end, quote: entry.kept.quote };
+    if (page) add(page, back);
+    try { await create(page || { id: entry.kept.textId }, back, entry.note); } catch { if (page) discard(page, back); return again(); }
+    const there = its(); if (!there) return true;
+    if (there === page) { if (entry.note) flow().add(page, 'right', item(page, back)); }
+    else if (!there.chapter.marks?.some((x) => x.id === back.id)) stand(there, add(there, { ...back, kind: entry.note ? 'note' : 'mark' }));   // it came while this was on its way
+    flow().settle(there);
     return true;
   }
 
@@ -280,7 +287,7 @@ export function makeNotes(o) {
     const kept = { ...text(m), textId: page.id };
     const had = !m.draft || !!note.trim();
     m.gone = true; leaving.add(m); discard(page, m); if (!page.col.contains(document.activeElement)) page.land(m.block);
-    const entry = had ? { page, kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
+    const entry = had ? { kept, note, unsavedEdit, id: m.draft ? null : m.id, trash: null, workId: null, done: false, failed: false, pending: null } : null;
     if (entry) removed.push(entry);
     const job = (async () => {
       try {
@@ -289,7 +296,7 @@ export function makeNotes(o) {
         if (!m.draft) {
           const delUrl = m.rev ? `${url(m)}?rev=${encodeURIComponent(m.rev)}` : url(m);
           const res = await ctx.api('DELETE', delUrl);
-          if (entry) { entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
+          if (entry) { entry.had = m.note || ''; entry.id = m.id; entry.trash = res?.trash || null; entry.workId = res?.workId || null; }
           ctx.remember?.('remove', { id: m.id });
         } else await unsend(page, m);
       } catch (e) {
@@ -350,10 +357,17 @@ export function makeNotes(o) {
   const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   const extra = (selFn, page, rect) => (ctx.selectionActions?.({ page, sel: selFn, rect, host, say: o.say, hide }) || [])
     .map((a) => word(a.label, a.key || null, () => { const s = selFn(); if (s) a.run({ sel: s, page, rect, host, say: o.say, hide }); }));
-  function show(rect, words) {
+  function show([rect, end = rect], words) {
     bar.replaceChildren(...words); bar.hidden = false;
-    const r = host.getBoundingClientRect(), w = bar.offsetWidth, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, rect.left - r.left + rect.width / 2)), above = rect.top - r.top - bar.offsetHeight - 8;
-    bar.style.left = x + 'px'; bar.style.top = (above > 4 ? above : rect.bottom - r.top + 8) + 'px';
+    const r = host.getBoundingClientRect(), w = bar.offsetWidth, tall = bar.offsetHeight + 8, above = rect.top - r.top - tall, below = end.bottom - r.top + 8, floor = o.scroller.getBoundingClientRect().bottom - r.top - tall;
+    const under = above <= 4 && below <= floor, by = under ? end : rect, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, by.left - r.left + by.width / 2));
+    bar.style.left = x + 'px'; bar.style.top = (under ? below : Math.max(8, Math.min(floor, above))) + 'px';
+  }
+  // The first line of these words that is in sight, and the last one under it: the bar stands over the one or under the other, never on the words.
+  function linesOf(parts) {
+    const s = o.scroller.getBoundingClientRect(), g = flow().geo, c = pageOf(parts[0].el).col.getBoundingClientRect(), middle = c.left + g.measure + g.fold / 2, side = (q) => (g.spread && q.left > middle ? 1 : 0);
+    const seen = parts.flatMap((p) => [...rangeOf(p.el, p.start, p.end)?.getClientRects() || []]).filter((q) => q.width && q.bottom > s.top && q.top < s.bottom && (!flow().type.turned || (q.left >= c.left - 9 && q.left < c.right)));
+    const first = seen[0]; return first ? [first, seen.filter((q) => side(q) === side(first)).reduce((a, q) => (q.bottom > a.bottom ? q : a))] : [];
   }
   function hide() { bar.hidden = true; held = null; }
   function current() { const p = P(); if (!p) return null; return selected(o.scroller); }
@@ -363,7 +377,7 @@ export function makeNotes(o) {
     if (!s.rangeCount || s.isCollapsed || n?.closest(EDIT) || !n?.closest('.column')) { if (!held) hide(); return; }
     const sel = current(); if (!sel || o.byKey?.()) return hide();   // the keyboard has its keys for these
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
-    const first = rangeOf(part.el, part.start, part.end).getClientRects()[0], rect = first || sel.range.getBoundingClientRect(); show(rect, [
+    const lines = linesOf(sel.parts), rect = lines[0] || sel.range.getBoundingClientRect(); show(lines[0] ? lines : [rect], [
       old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy()), ...look(sel, current), ...extra(() => current(), page, rect)]);
   }
   let letting = false;                               // this press lets go of what was selected, and does nothing else
@@ -376,16 +390,18 @@ export function makeNotes(o) {
   }
   on(document, 'selectionchange', () => { if (!dragging) over(); });
 
+  // Under its paragraph a note may stand below what you see.
+  function toSight(page, el) { if (flow().type.turned) { const r = el.getBoundingClientRect(), c = page.col.getBoundingClientRect(); if (r.left < c.left || r.left >= c.right) flow().reveal(page, el); } else el.scrollIntoView({ block: 'nearest' }); }
   // Pressing a mark: its note, or what can be done with it.
   on(host, 'click', (e) => {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const el = e.target.closest?.('mark.hl[data-a]'); if (!el || e.target.closest('.fnref')) return;
     const page = pageOf(el), ids = el.dataset.a.split(' '), ms = page.chapter.marks.filter((m) => ids.includes(m.id)), noted = ms.find((m) => m.note);
-    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
+    if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); if (it.el.classList.contains('under')) toSight(page, it.el); else bring(it.el); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
-    const rect = el.getClientRects()[0];
-    show(rect, [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...look(sel(), sel), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
+    const lines = linesOf(sel().parts), rect = lines[0] || el.getClientRects()[0];
+    show(lines[0] ? lines : [rect], [cameFrom(m) || '', word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), ...look(sel(), sel), ...extra(sel, page, rect), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----

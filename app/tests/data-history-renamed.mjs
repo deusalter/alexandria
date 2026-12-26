@@ -8,9 +8,9 @@ import { mock } from 'node:test';
 
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { copyToTrash } from '../server/fs-atomic.mjs';
-import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, restorePageVersion } from '../server/history/engine.mjs';
+import { captureArchiveSnapshot, forgetHistoryPaths, getPageVersionDetail, listPageHistory, noteThatWas, restorePageVersion } from '../server/history/engine.mjs';
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
-import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { closeAllNoteIndexes, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { moveNoteOrFolder, restoreTrash, trashPath } from '../server/notes/store.mjs';
 
 let failed = 0;
@@ -81,6 +81,15 @@ try {
     const a = await lamp();
     const old = await a.history('Untitled.md');
     assert.deepEqual([old.path, old.versions.length], [`${N}The lamp.md`, 3]);
+  });
+
+  await check('who asks for it by its old name is told the new one, but not once another note had that name', async () => {
+    const a = await lamp();
+    assert.deepEqual([await noteThatWas(a.dir, 'Untitled.md'), await noteThatWas(a.dir, 'The lamp.md'), await noteThatWas(a.dir, 'Never.md')], ['The lamp.md', null, null]);
+    at(3, 12); await a.write('Untitled.md', 'another\n'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'it is there');
+    await trashPath(a.dir, 'Untitled.md'); assert.equal(await noteThatWas(a.dir, 'Untitled.md'), null, 'thrown away');
+    assert.equal((await a.history('Untitled.md')).path, `${N}Untitled.md`);
+    const b = await lamp(); at(3, 12); await trashPath(b.dir, 'The lamp.md'); assert.equal(await noteThatWas(b.dir, 'Untitled.md'), null, 'it is gone itself');
   });
 
   await check('a new note with that name has its own days, and each is forgotten by itself', async () => {
@@ -373,6 +382,36 @@ try {
     at(3, 12); await Promise.all([...['A', 'B', 'C', 'D'].map((n) => a.rename(`${n}.md`, `${n} two.md`)), forgetHistoryPaths(a.dir, { relPath: `${N}The lamp.md` })]);
     const lines = (await Promise.all((await fs.readdir(path.join(a.dir, 'history', 'renamed'))).map((f) => fs.readFile(path.join(a.dir, 'history', 'renamed', f), 'utf8')))).join('').trim().split('\n').map((l) => JSON.parse(l).to.slice(N.length));
     assert.deepEqual(lines.sort(), ['A two.md', 'B two.md', 'C two.md', 'D two.md']);
+  });
+
+  await check('who asks for one that another program renamed is told its name too, but not of those that are alike', async () => {
+    const a = await archive(), rename = (from, to) => fs.rename(path.join(a.dir, 'memory', 'notes', from), path.join(a.dir, 'memory', 'notes', to)), where = async (...names) => Promise.all(names.map((n) => noteThatWas(a.dir, n)));
+    await fs.mkdir(path.join(a.dir, 'memory', 'notes', 'Things'), { recursive: true });
+    for (const n of ['A', 'B', 'C', 'Bell']) await a.write(`${n}.md`, `${n[0]}\n`); await a.write('Bell.md', 'It rings.\n');
+    const then = new Date('2026-12-01T08:00:00Z'); for (const n of ['A', 'B', 'C']) await fs.utimes(path.join(a.dir, 'memory', 'notes', `${n}.md`), then, then);
+    await syncNoteIndex(a.dir); for (const [from, to] of [['A.md', 'X.md'], ['B.md', 'Y.md'], ['C.md', 'Things/C.md'], ['Bell.md', 'Buoy.md']]) await rename(from, to); await syncNoteIndex(a.dir);
+    assert.deepEqual(await where('A.md', 'B.md', 'C.md', 'Bell.md', 'Buoy.md'), [null, null, 'Things/C.md', 'Buoy.md', null]);
+    await rename('Buoy.md', 'Sea bell.md'); await syncNoteIndex(a.dir); await a.rename('Sea bell.md', 'The bell.md'); assert.deepEqual(await where('Bell.md', 'Buoy.md', 'Sea bell.md'), ['The bell.md', 'The bell.md', 'The bell.md']);
+    await trashPath(a.dir, 'The bell.md'); assert.deepEqual(await where('Bell.md', 'Sea bell.md'), [null, null]);
+  });
+
+  await check('of several notes that had one name, it leads to the last one, whoever renamed that', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), where = () => noteThatWas(a.dir, 'Untitled.md');
+    const begin = async (words, day) => { await a.write('Untitled.md', words); await fs.utimes(abs('Untitled.md'), new Date(`2026-12-0${day}T08:00:00`), new Date(`2026-12-0${day}T08:00:00`)); await syncNoteIndex(a.dir); };
+    at(1); await begin('gulls\n', 1); await a.rename('Untitled.md', 'Gulls.md'); assert.equal(await where(), 'Gulls.md');
+    at(2); await begin('the terns\n', 2); await fs.rename(abs('Untitled.md'), abs('Terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Terns.md');
+    at(3); await begin('an auk\n', 3); await a.rename('Untitled.md', 'Auk.md'); assert.equal(await where(), 'Auk.md');
+    at(4); await fs.rename(abs('Terns.md'), abs('Sea terns.md')); await syncNoteIndex(a.dir); assert.equal(await where(), 'Auk.md', 'the older one has another name again');
+    at(5); await begin('a skua\n', 5); await fs.rm(abs('Untitled.md')); await syncNoteIndex(a.dir); assert.equal(await where(), null, 'the last one is gone');
+  });
+
+  await check('a rename on another computer is known by its line, also when the file comes with other words', async () => {
+    const a = await archive(), abs = (n) => path.join(a.dir, 'memory', 'notes', n), then = new Date('2026-12-01T08:00:00');
+    at(1); await a.write('Fog.md', 'fog\n'); await fs.utimes(abs('Fog.md'), then, then); await syncNoteIndex(a.dir);
+    await fs.mkdir(path.join(a.dir, 'history', 'renamed'), { recursive: true });
+    await fs.writeFile(path.join(a.dir, 'history', 'renamed', 'linux-other1.jsonl'), `${JSON.stringify({ at: '2026-12-02T20:00:00.000Z', from: `${N}Fog.md`, to: `${N}Sea fog.md` })}\n`);
+    at(3); await fs.rm(abs('Fog.md')); await a.write('Sea fog.md', 'fog at sea\n'); await syncNoteIndex(a.dir);
+    assert.equal(await noteThatWas(a.dir, 'Fog.md'), 'Sea fog.md');
   });
 
   await check('a line that has not arrived whole, or that leads out of the notes, is left aside', async () => {

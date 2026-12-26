@@ -65,6 +65,13 @@ export async function readLines(archiveDir) {
   }
   return [...all.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
 }
+
+/** When a note that had this name last got another one, or null when none did, or another got the name after that. */
+export async function leftSince(archiveDir, relPath) {
+  const last = (await readLines(archiveDir)).findLast((r) => r.since === undefined && (under(relPath, r.from) !== null || under(relPath, r.to) !== null));
+  return last && under(relPath, last.from) !== null ? last.at : null;
+}
+
 /** What was forgotten is not named here either. Each computer takes it out of what it wrote itself. prints: a Set. */
 export async function forgetRenames(archiveDir, computer, prints) {
   const dir = dirOf(archiveDir), own = (await filesIn(dir)).filter((n) => n.startsWith(`${computer}.`));
