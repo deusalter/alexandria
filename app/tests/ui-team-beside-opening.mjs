@@ -1,0 +1,16 @@
+// What a theme draws at a chapter's head reaches into the margin. Where what an agent did stands there, it withdraws to the
+// text, so that no word lies under a flower, and it is back when that is put away.
+import { equal, ok } from './helpers/bare.mjs';
+import { stage } from './helpers/team.mjs';
+
+const { open, run, check } = await stage('alex-ui-beside-'), THEMES = ['mordant', 'selvedge', 'lucubration'];
+await run(THEMES.map((theme) => () => check(`${theme}: the margin beside a chapter's head belongs to what stands there`, async () => {
+  const { p, ask } = await open({ ready: (q) => q.waitForSelector('.writing-page .cm-line'), answer: ['say', 'She has a reason now, and it holds in chapter 1 as well.', 'end'] }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate((t) => AX.userSetTheme(t), theme);
+  await p.waitForFunction((t) => { const l = [...document.querySelectorAll('.ed-opens .opens')]; return document.documentElement.dataset.theme === t && l.length === 2 && l.every((e) => e._theme === t && e.children.length); }, theme); await p.click('.writing-page .cm-line:has-text("The carts stood ready")');
+  const drawn = () => p.evaluate(() => { const l = [...document.querySelectorAll('.ed-opens .opens')], c = l[1].children[0]; return [l[1].classList.contains('beside'), Number(getComputedStyle(c).getPropertyValue('--withdrawn'))]; });
+  // The strip of the margin beside the name and the first lines, below what is drawn for the chapter before, without what stands in it: with the drawing, and without.
+  const strip = async (on) => { const b = await p.evaluate((on) => { document.querySelector('.ed-opens').style.visibility = on ? '' : 'hidden'; for (const e of document.querySelectorAll('.margin.left, .tethers, #toasts, .toast')) e.style.visibility = 'hidden'; const [first, own] = document.querySelectorAll('.ed-opens .opens'), t = own.getBoundingClientRect(), top = Math.max(t.top, ...[...first.children].map((c) => c.getBoundingClientRect().bottom)) + 4, l = [...document.querySelectorAll('.cm-line')].find((x) => x.textContent.startsWith('The carts')).getBoundingClientRect(); return { x: t.left - 120, y: top, width: 96, height: Math.min(innerHeight - 60, l.bottom + 90) - top }; }, on); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); const shot = await p.screenshot({ clip: b, caret: 'hide', animations: 'disabled' }); await p.evaluate(() => { for (const e of document.querySelectorAll('.margin.left, .tethers, .ed-opens')) e.style.visibility = ''; }); return shot.toString('base64'); };
+  equal(await drawn(), [false, 0], 'whole, with nothing beside it'); ok(await strip(true) !== await strip(false), 'it reaches into the margin');
+  await ask('Does it hold?'); await p.waitForSelector('.thr[data-state=done]'); await p.waitForFunction(() => document.querySelectorAll('.ed-opens .beside').length); equal(await drawn(), [true, 1], 'it withdraws'); ok(await strip(true) === await strip(false), 'and nothing of it is left there');
+  await p.hover('.thr'); await p.click('.thr-close'); await p.waitForFunction(() => !document.querySelector('.ed-opens .beside')); equal(await drawn(), [false, 0], 'and is back');
+})));
