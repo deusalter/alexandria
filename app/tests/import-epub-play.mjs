@@ -52,6 +52,13 @@ try {
     assert.deepEqual(act.footnotes.map((f) => f.paragraphs), [['So the second quarto.']]);
   });
 
+  await check('The name stands before what is said, also before a letter, and two may speak at once', async () => {
+    const [act] = await chaptersOf('Letter', [['act.xhtml', `<body><h2>Scene V</h2><p>Inverness.</p><table><caption>The castle</caption>
+      <tr>${persona('Lady')}<td><blockquote epub:type="z3998:letter"><p>They met me in the day of success.</p></blockquote><p>Glamis thou art.</p></td></tr>
+      <tr>${persona('First')}${persona('Second')}<td>Hail!</td></tr></table></body>`]]);
+    assert.deepEqual(act.blocks.map((b) => b.text), ['Inverness.', 'The castle', 'Lady', 'They met me in the day of success.', 'Glamis thou art.', 'First', 'Second\u2003Hail!']);
+  });
+
   await check('A table that is no play stays a table', async () => {
     const [chapter] = await chaptersOf('Prices', [['ch.xhtml', `<body><h2>Prices</h2><p>What each of them paid.</p><table><tr>${persona('Smith')}<td>4</td></tr><tr><td>Corn</td><td>2</td></tr><tr><td>Wine</td><td>7</td></tr></table></body>`]]);
     assert.deepEqual(chapter.blocks.find((b) => b.kind === 'table').rows, [['Smith', '4'], ['Corn', '2'], ['Wine', '7']]);

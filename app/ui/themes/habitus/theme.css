@@ -177,6 +177,11 @@ html[data-theme=habitus] .place-title .ep {
 /* ==========================================================================
    LIBRARY — THE CABINET
    ========================================================================== */
+/* The ground beside the trash: rock on a sheet, and what lies in it over that. What you point at in the list is red. */
+.hb-ground { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; } .hb-ground > * { position: absolute; left: 0; top: 0; }
+/* what is drawn once and used again knows nothing of the drawing it stands in: its parts are told by themselves */
+.hb-k { fill: currentColor; } .hb-p { fill: var(--leaf); } .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); } .hb-s { fill: none; stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); stroke-linecap: round; }
+.hb-ground .hb-sp { width: auto; height: auto; } .hb-ground use.is-at { color: var(--accent); }
 html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
 /* The colony beside a folder: a polyp for each note. The one you point at in the list is red. */
 .hb-colony { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; }
@@ -195,7 +200,7 @@ html[data-theme=habitus] .st-stage:not(:has(.st-book ~ .st-book)) .st-book[aria-
 html[data-theme=habitus] .reading-body {
   padding-top: 44px;
 }
-@media (min-width: 1121px) and (max-width: 1500px) {
+@media (min-width: 70.0625em) and (max-width: 93.75em) {
   html[data-theme=habitus] .reading-body {
     --gutter: 48px;
   }
@@ -252,7 +257,7 @@ html[data-theme=habitus] .pn {
   left: -2.4em;
   width: 1.85em;
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .pn {
     left: -2.15em;
     width: 1.65em;
@@ -334,7 +339,7 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
   overflow: visible;
   z-index: 2;
 }
-@media (max-width: 1400px) {
+@media (max-width: 87.5em) {
   .hb-chain { right: 6px; }
 }
 .hb-chain .cb {
@@ -366,7 +371,7 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
   stroke-dasharray: 0.01 2.2;
   stroke-linecap: round;
 }
-@media (max-width: 1260px) {
+@media (max-width: 78.75em) {
   .hb-chain { display: none; }
 }
 
@@ -507,7 +512,7 @@ html[data-theme=habitus] .margin.left > .dlg {
   right: 20px;
 }
 html[data-theme=habitus] .margin.left { --thr-in: 20px; }
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg {
@@ -515,7 +520,7 @@ html[data-theme=habitus] .margin.left { --thr-in: 20px; }
     right: 18px;
   }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg { right: 12px; }
@@ -1051,7 +1056,7 @@ html[data-theme=habitus] .verdicts .vb:hover {
 /* ==========================================================================
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
    ========================================================================== */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
   html[data-theme=habitus] .disc-list .dl-h {
     font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
   }
@@ -1101,6 +1106,7 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+html[data-theme=habitus] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
 
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }

@@ -253,7 +253,7 @@ html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take
 html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :first-child { justify-self: end; } html[data-theme=zwischenraum] .page.asking .ask-undecided :is(.ask-do, .ask-take) > :last-child { justify-self: start; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-off { margin: 0; }
 html[data-theme=zwischenraum] .page.asking .ask-one :is(.ask-do, .ask-take) { --ground-soft: #98958d; --ground-ink: #d8d5cb; color: var(--ground-ink); }
 html[data-theme=zwischenraum] .page.asking .ask-claim:not(:has(+ .ask-claims)) ~ .ask-undecided .ask-one { margin-inline: auto; } html[data-theme=zwischenraum] .page.asking .ask-undecided .ask-one { z-index: 1; } /* the cord begins behind it */
-@media (max-width: 859px) { html[data-theme=zwischenraum] .page.asking .ask-one { min-width: 0; padding-inline: calc(12 * var(--u)); box-shadow: 0 calc(16 * var(--u)) calc(20 * var(--u)) calc(-10 * var(--u)) #000; } }
+@media (max-width: 53.6875em) { html[data-theme=zwischenraum] .page.asking .ask-one { min-width: 0; padding-inline: calc(12 * var(--u)); box-shadow: 0 calc(16 * var(--u)) calc(20 * var(--u)) calc(-10 * var(--u)) #000; } }
 
 /* library detail strip */
 
@@ -323,9 +323,15 @@ html[data-theme=zwischenraum]:not([data-light=night]) .near[data-agent=antigravi
 
 /* People: the leaf is as wide as the lines on it */
 html[data-theme=zwischenraum] .writing-page.names .z-leaf { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(16 * var(--u)) !important; right: calc(16 * var(--u)); width: auto !important; } html[data-theme=zwischenraum] .writing-page.names .z-tack, html[data-theme=zwischenraum] .writing-page.names::before, html[data-theme=zwischenraum] .writing-page.names::after { display: none; } html[data-theme=zwischenraum] .desk-host > .writing-page.names { -webkit-mask-image: none; mask-image: none; }
+html[data-theme=zwischenraum]:not([data-light=night]) .fi-see { --v-claude: #423659; --v-codex: #1d4656; --v-antigravity: #5c430e; }
 html[data-theme=zwischenraum]:not([data-light=night]) .people-page { --v-claude: var(--p-claude-ink); --v-codex: var(--p-codex-ink); --v-antigravity: var(--p-antigravity-ink); }
 html[data-theme=zwischenraum] .set-sheet { --accent-ink: var(--red-dark); }
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }
+
+/* A folder of notes, hung beside its list (wall.js). */
+.z-wall { position: absolute; inset: calc(28 * var(--u)) 0 auto; pointer-events: none; } .z-wall svg { display: block; overflow: visible; }
+.z-wall .z-tie { fill: none; stroke: var(--red-dark); stroke-width: calc(1.1 * var(--u)); opacity: calc(.75 * var(--thin, 1)); } .z-wall.has-one .z-tie { opacity: calc(.22 * var(--thin, 1)); } .z-wall.has-one .z-tie.on { opacity: 1; stroke-width: calc(1.7 * var(--u)); }
+.z-pins circle { fill: #8d9396; } .z-pins .shine { fill: #f6f7f7; } .z-mark { fill: none; stroke: var(--red-dark); stroke-width: calc(2.6 * var(--u)); stroke-linecap: round; }
 
 /* Nothing here yet (nothing.js): one print on the cloth, and the place that is free. */
 html[data-theme=zwischenraum] .nothing { --no-x: calc(var(--edge) + 44 * var(--u)); --no-y: 36%; } html[data-theme=zwischenraum] .nothing h1 { color: #e8e2d4; }
