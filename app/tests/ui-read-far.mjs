@@ -32,7 +32,7 @@ await check('the shelf shows what you say also when you leave before it is writt
   const p = await t.page(`#library/${BOOK}/details`, { ready: '.det-fields' }), was = await says(p); equal(was[0], 'reading', 'before'); let let_go; const held = new Promise((r) => { let_go = r; });
   await p.route('**/api/works/*', async (r) => { if (r.request().method() !== 'PATCH') return r.fallback(); await held; return r.fulfill({ status: 507, json: { error: 'There is no room left on this disk.' } }); });
   await p.getByRole('radio', { name: 'Not begun', exact: true }).click(); await shelf(p); equal(await says(p), ['unread', 0], 'while it is being written');
-  let_go(); await p.waitForFunction(([id, at]) => { const w = ALEXANDRIA.works.find((x) => x.id === id); return w.status === 'reading' && Math.round(w.progress * 100) === at; }, [BOOK, was[1]]); equal(await p.evaluate((id) => AX.store.get('said.' + id, null)?.status, BOOK), 'read', 'what you had said before'); await p.close();
+  let_go(); await p.waitForFunction(([id, at]) => { const w = ALEXANDRIA.works.find((x) => x.id === id); return w.status === 'reading' && Math.round(w.progress * 100) === at; }, [BOOK, was[1]]); equal(await p.evaluate((id) => AX.store.get('said.' + id, null)?.status, BOOK), 'read', 'what you had said before'); await p.evaluate(() => AX.store.settled()); await p.close();
 });
 await check('a book that something else changes in this window is drawn as it is now', async () => {
   const p = await t.page('#library', { ready: '.shelf [role=option]' }); equal((await says(p))[0], 'reading', 'before');
