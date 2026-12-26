@@ -52,6 +52,9 @@ await Promise.all([
     const [moved, n] = await p.evaluate(async () => { const s = document.querySelector('.db'); for (let i = 0; i < 12; i++) { s.scrollTop += 30; await new Promise(requestAnimationFrame); } const at = s.scrollTop; s.scrollTop = 0; return [at, drawn]; }); ok(moved > 0, 'the page goes on'); equal(n, 0);
     await p.locator('.today .db-write').first().fill('stone ice '.repeat(400)); await p.waitForFunction((n) => document.querySelectorAll('.fe i').length === n && drawn > 0, DAYS.length + 1); const all = await look(p); ok(all[0].far > .95, 'today is the longest: ' + all[0].far); ok(all[3].far < .75, 'the others are shorter beside it: ' + all[3].far); await p.context().close();
   }),
+  check('a narrow window has no room for them, and when it is wide again they are there', async () => {
+    const p = await open(a), wrong = []; p.on('console', (m) => m.type() === 'error' && wrong.push(m.text())); await woven(p); await p.setViewportSize({ width: 700, height: 800 }); await p.waitForFunction(() => !document.querySelector('.nt-side').offsetWidth); await p.waitForTimeout(300); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForFunction(() => document.querySelector('.nt-side').offsetWidth); await woven(p); equal(wrong, []); await p.context().close();
+  }),
   check('in forced colours and in another theme the lines are the plain ones', async () => {
     const plain = (p) => p.evaluate(() => [document.querySelectorAll('.sv-days').length && getComputedStyle(document.querySelector('.sv-days')).display !== 'none', /, 0\)|transparent/.test(getComputedStyle(document.querySelector('.fe i')).backgroundColor)]);
     const q = await open(a, { more: { forcedColors: 'active', colorScheme: 'dark' } }); await q.waitForSelector('.fe.sv-woven-days'); equal((await plain(q)).map(Boolean), [false, false]); await q.context().close();

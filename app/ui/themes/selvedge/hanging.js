@@ -29,7 +29,7 @@ function repeat(tint, dye, twill, night, by) {
 }
 
 function draw(edge, cloth, rows, tint, night) {
-  const u = kit.scale, W = edge.clientWidth, top = edge.offsetTop, H = top + edge.clientHeight, by = Math.max(2, Math.ceil(devicePixelRatio || 1)), all = [...edge.children].map((c) => ({ line: c.tagName === 'I', y: top + c.offsetTop, h: c.offsetHeight, w: c.offsetWidth })), lines = all.filter((o) => o.line);
+  const u = kit.scale, W = edge.clientWidth, top = edge.offsetTop, H = top + edge.clientHeight, by = Math.max(2, Math.ceil(devicePixelRatio || 1)), all = [...edge.children].map((c) => ({ line: c.tagName === 'I', y: top + c.offsetTop, h: c.offsetHeight, w: c.offsetWidth })), lines = W ? all.filter((o) => o.line) : []; // in a narrow window there is no room beside the page
   edge.classList.toggle('sv-woven-days', !!lines.length); cloth.hidden = !lines.length; if (!lines.length) return;
   Object.assign(cloth, { width: W * by, height: H * by }); Object.assign(cloth.style, { width: W + 'px', height: H + 'px' }); const g = cloth.getContext('2d'); g.scale(by, by); g.lineCap = 'round';
   const months = monthsOf(edge, rows), last = lines.at(-1).y + DEEP * PICK, foot = Math.min(H - 2, last + 46 * u), knot = Math.min(foot, last + 13 * u), sway = kit.wander(7);
@@ -51,7 +51,7 @@ function draw(edge, cloth, rows, tint, night) {
 
 /** Beside these days, whenever the page has drawn their lines: they come after it, and again when a day has more words. */
 export function hangDays(page, tint, night) {
-  const side = page.querySelector('.nts.days > .nt-side'); if (!side || side.dataset.hung) return; side.dataset.hung = '';
+  const side = page.querySelector('.nts.days > .nt-side'); if (!side || 'hung' in side.dataset) return; side.dataset.hung = '';
   const cloth = kit.h('canvas', { class: 'sv-days', 'aria-hidden': 'true' }); let edge = null; side.style.setProperty('--sv-seen', `url(${repeat(tint, 'sun', false, night, 3).toDataURL()})`);
   const now = () => draw(edge, cloth, [...page.querySelectorAll('.db-day')], tint, night);
   const find = () => {
