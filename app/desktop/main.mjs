@@ -1570,6 +1570,8 @@ function registerIpcHandlers() {
     if (setupWindow && !setupWindow.isDestroyed()) {
       setupWindow.setBackgroundColor(payload.light === 'night' ? '#100C0A' : '#F3EDDD');
       drawButtons(setupWindow, { night: payload.light === 'night' });
+      // Zwischenraum has a dark ground by day too: after that it is looked at what is under them.
+      drawButtons(setupWindow, { night: payload.light === 'night', ink: '' });
     }
   });
 
