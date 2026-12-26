@@ -503,6 +503,7 @@ html[data-theme=habitus] .margin.left > .dlg {
   left: 8px;
   right: 20px;
 }
+html[data-theme=habitus] .margin.left { --thr-in: 20px; }
 @media (max-width: 1500px) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,

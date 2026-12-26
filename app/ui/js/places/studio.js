@@ -1,7 +1,7 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { announce, below } from '../pieces.js';
@@ -62,6 +62,7 @@ on('archive:changed', () => { if (left) put(left); syncLive(true); });
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -86,7 +87,7 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
