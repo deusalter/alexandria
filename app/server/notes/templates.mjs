@@ -255,6 +255,16 @@ function resolveDateParts(dateInput, now = new Date()) {
   };
 }
 
+/** The same moment so many days, weeks, months or years from there. The 31st of a shorter month is its last day. */
+function daysFrom(parts, by, unit) {
+  const at = new Date(0), months = unit === 'M' ? by : /y/i.test(unit) ? by * 12 : 0, days = months ? 0 : by * (/w/i.test(unit) ? 7 : /d/i.test(unit) ? 1 : 0);
+  at.setUTCFullYear(parts.year, parts.month - 1 + months, 1);
+  const last = new Date(at); last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  at.setUTCDate(Math.min(parts.day, last.getUTCDate()) + days);
+  const year = at.getUTCFullYear(), month = at.getUTCMonth() + 1, day = at.getUTCDate(), yearStr = String(year).padStart(4, '0');
+  return { ...parts, year, yearStr, month, day, weekdayIdx: at.getUTCDay(), iso: `${yearStr}-${pad2(month)}-${pad2(day)}` };
+}
+
 const ordinal = n => `${n}${[11, 12, 13].includes(n % 100) ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th'}`;
 
 function formatDatePattern(pattern, parts) {
@@ -323,6 +333,15 @@ export function renderTemplateText(rawContent, vars = {}, { now = new Date(), st
     const low = rawKey.toLowerCase();
     if (low === 'cursor') {
       if (cursorOffset === null) cursorOffset = out.length;
+      continue;
+    }
+    // The days around it, as the daily notes of Obsidian name them: {{yesterday}}, {{date-1d:YYYY-MM-DD}}.
+    const other = low === 'yesterday' ? { by: -1, unit: 'd' } : low === 'tomorrow' ? { by: 1, unit: 'd' } : null;
+    const from = /^date[ \t]*([+-][ \t]*\d{1,5})[ \t]*([dwMyY])[ \t]*(?::(.*))?$/i.exec(rawKey);
+    if (other || (from && from[2] !== 'm')) {
+      const { by, unit } = other || { by: Number(from[1].replace(/\s/g, '')), unit: from[2] };
+      const there = daysFrom(parts, by, unit);
+      out += from?.[3]?.trim() ? formatDatePattern(from[3].trim(), there) : there.iso;
       continue;
     }
     if (low.startsWith('date:')) {

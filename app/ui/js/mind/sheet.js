@@ -15,6 +15,32 @@ const nameOf = c => c.dataset.fold + c.querySelector('.md-call-name').textConten
 /** Which callouts stand open in what is taken off the page. A field remembers those of the block it stands for. */
 const foldsOf = d => d.folds || calls(d).map(c => ({ name: nameOf(c), shut: c.classList.contains('is-folded') }));
 
+/* What a field has said since it was opened, and where in that you are: the browser takes back several letters at once, and does
+   not tell when there is no more. left(): whether there is something to take back, though the field says what it said at first. */
+function stepsOf(first) {
+  let said = [first],
+    at = 0,
+    asked = false; // it was asked for more, and nothing came of it yet
+  return {
+    took(now, how) {
+      asked = false;
+      const before = at ? said.lastIndexOf(now, at - 1) : -1;
+      if (how === 'historyUndo') at = before < 0 ? at : before;
+      else if (how === 'historyRedo') at = Math.max(at, said.indexOf(now, at + 1));
+      else {
+        said = [...(at > 999 ? [first, ...said.slice(at - 900, at + 1)] : said.slice(0, at + 1)), now];
+        at = said.length - 1;
+      }
+    },
+    /** What it said last, when all of that was taken back. */
+    last: () => (at === 0 && said.at(-1) !== first ? said.at(-1) : null),
+    left() {
+      if (at === 0 || asked) return false;
+      return (asked = true);
+    },
+  };
+}
+
 /* text: the source. ctx: as in markdown.js, without tick. onChange(text) after every keystroke.
    complete(query) → Promise of [{ label, insert }] for what follows "[[". */
 export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
@@ -281,6 +307,7 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     });
     box.value = cell ? cell.words : src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value, kind: cell ? 'cell' : b.kind, cell, block: src.slice(b.start, b.end) };
+    open.steps = stepsOf(box.value);
     open.had = new Map([[open.block, ends]]);
     if (!cell) box.folds = foldsOf(at);
     editedAt = b.start;
@@ -305,8 +332,9 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     box.focus({ preventScroll: true });
     box.setSelectionRange(caret, caret);
     seeCaret(box);
-    box.addEventListener('input', () => {
+    box.addEventListener('input', e => {
       if (!open || open.box !== box) return;
+      open.steps.took(box.value, e.inputType);
       const now = cell ? cell.write(box.value) : box.value;
       say(src.slice(0, open.start) + now + src.slice(open.end));
       if (typeof ends !== 'string') {
@@ -425,9 +453,11 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     } else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key) && !e.altKey && box.value === open.first) {
       // nothing left to take back here: on to what was done before it
       const back = /z/i.test(e.key) && !e.shiftKey;
-      if (!back) return;
+      if (!back || open.steps.left()) return; // you wrote in it and took it out again: that comes back first
       e.preventDefault();
       e.stopPropagation(); // the page would hear it too, and take back one more
+      const last = open.cell ? null : open.steps.last(), on = last === null ? null : src.slice(0, open.start) + last + src.slice(open.end);
+      if (on !== null) after.push({ src: on, ends: carry(ends, src, on) }); // the field goes, and Ctrl+Y still leads to it
       close();
       el.focus({ preventScroll: true });
       undo(before, after);
@@ -767,6 +797,8 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
       undo(...(on ? [after, before] : [before, after]));
     },
     text: words,
+    /** Whether nothing you could go back to stands behind what is there. */
+    atFirst: () => !open && !before.some(x => x.src !== src),
     /** The words you have chosen, as places in the source, or null. */
     picked() {
       if (open) return open.cell || open.box.selectionStart === open.box.selectionEnd ? null : { from: open.start + open.box.selectionStart, to: open.start + open.box.selectionEnd };

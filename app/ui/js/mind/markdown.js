@@ -269,7 +269,7 @@ export const opensPage = address => {
 /** Where an address in a link leads, without its angles and its title. */
 const led = to => to.split(/\s+["']/)[0].trim().replace(/^<(.*)>$/, '$1');
 
-/** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element }. */
+/** ctx: { link(target, shown) → element, embed(target) → element, tag(name) → element, blanks: properties without a value are named }. */
 export function inline(text, ctx) {
   const out = [];
   let at = 0;
@@ -627,6 +627,8 @@ function front(src, ctx) {
     cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
   }
 
+  // One without a value yet waits for it on a page that you can write on.
+  const blank = item => (ctx.blanks ? h('span', { class: 'md-prop', 'data-prop-key': item.key }, h('i', { class: 'md-prop-key' }, item.key)) : null);
   const rows = props
     .map(item => {
       const type = propTypeOf(item.key, item);
@@ -636,7 +638,7 @@ function front(src, ctx) {
           : item.value
             ? item.value.split(/[,\s]+/).filter(Boolean)
             : [];
-        if (!tagList.length) return null;
+        if (!tagList.length) return blank(item);
         return h(
           'span',
           { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': 'tags' },
@@ -664,7 +666,7 @@ function front(src, ctx) {
         );
       }
       const text = item.list.length ? item.list.join(', ') : item.value;
-      if (!text) return null;
+      if (!text) return blank(item);
       return h(
         'span',
         { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': type },
