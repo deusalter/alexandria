@@ -1,10 +1,10 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
 import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
-import { askOpen, closeAsk, openAsk } from '../ask.js';
+import { agentsHere, askOpen, closeAsk, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
-import { announce, below } from '../pieces.js';
+import { announce } from '../pieces.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { toast } from '../pieces.js';
@@ -62,6 +62,7 @@ on('archive:changed', () => { if (left) put(left); syncLive(true); });
 on('elsewhere', ({ changes, own }) => {
   const id = now?.studio.id;
   if (id && (!changes || changes.some(c => c.kind === 'manuscript' && c.id === id))) now.studio.draft?.follow(own);
+  if (id && (!changes || changes.some(c => c.kind === 'asked' && c.id === id))) deskNow?.asked.load();
 });
 
 // Answers you asked agents for here, each beside the words it was about: { n: the chapter, quote, el }.
@@ -86,11 +87,13 @@ const context = shell => ({
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
   near: READY,
   agents: { ids: AGENTS, nameOf: agentName, hear: askServer },
-  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS })),
+  desk: room => (deskNow = makeDesk({ ...room, A, api, go, store, toast, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS, agentsHere, slot, coming, scale: () => scale * textZoom() })),
   ask: () => openAsk(),
   everywhere: words => searchFor(true, false, words),
   letGo: closeAsk,
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
+  /** The blank sheet became a manuscript under your hand. */
+  became: studio => { if (now) now.studio = studio; },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('writing', yes),
   only: yes => document.body.classList.toggle('only-page', yes),
@@ -113,12 +116,13 @@ export function mount(main, route, shell) {
     main.append(it.host);
     const from = shell.from || document.activeElement;
     it.studio = openStudio(it.host, route, context(shell));
-    if (it.studio.beginning && !A.manuscripts.length) below(it.host.querySelector('.begin-in'), 'Studio', true);
     // It takes the keyboard when it is ready, unless you have gone to something else meanwhile, in the bar or at its own foot: what you press is meant for that.
     const gone = (e) => e && e !== from && !e.contains(it.host);
     settling = it.studio.ready.then(() => { if (now === it && !searching() && !askOpen() && !gone(document.activeElement)) it.studio.focus(); });
   }
   const it = now;
+  // Come to give it a name: the contents open with the caret in its title, once the writing has settled.
+  if (route.query.has('name')) settling = Promise.resolve(settling).then(() => it.studio.ready).then(() => { if (now !== it || !it.studio.view) return; shell.replace('#studio/' + it.studio.id); it.studio.name(); });
   return {
     settling,
     get page() { return it.page; },
@@ -131,7 +135,7 @@ export function mount(main, route, shell) {
       if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
     },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
-    focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
+    focus: () => it.studio.view?.contentDOM || it.host.querySelector('.blank-text') || it.host.querySelector('input, a, button'),
     /** Another light, theme or arrangement, and the same manuscript: drawn again where it stands. Whether it could be. */
     again() { const { surface, arg } = state.route; if (now !== it || surface !== 'studio' || !(it.studio.view || it.studio.beginning) || (arg && arg !== it.arg)) return false; it.studio.again(); return true; },
     destroy() { it.studio.leave?.(); if (it.studio.draft && !it.studio.draft.settled()) here(); syncLive(); document.body.classList.remove('only-page'); it.leaving = setTimeout(() => { if (now === it) close(); }); },

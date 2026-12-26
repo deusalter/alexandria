@@ -6,13 +6,15 @@ import { on } from '../bus.js';
 import { every, keyLabel, run, whileTyping } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
+import { dayOf } from '../morning.js';
 import { below, choice, markChoice, roam, toast } from '../pieces.js';
-import { PLACES, lastText } from '../router.js';
+import { comingBack, getIt, whoIs } from '../no-agent.js';
+import { PLACES, lastText, redraw } from '../router.js';
 import { paragraphs } from './notice.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { handLine } from '../whole.js';
-import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
+import { chooseLight, currentTheme, followsComputer, themeOrder, themes, turn, userSetTheme } from '../themes.js';
 import { ownReads, ownWindows, readsAgain } from './agents-own.js';
 import { discoveries, mayRead, sent, writing } from './agents-see.js';
 import { checkList } from './check-list.js';
@@ -56,19 +58,19 @@ async function sample() {
   return FIRST;
 }
 function look(host) {
-  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true }) },
+  const row = h('div', { class: 'looks', role: 'radiogroup', 'aria-label': 'Theme' }, themeOrder.map(id => h('button', { type: 'button', class: 'look', role: 'radio', 'data-id': id, 'aria-label': themes[id].name, onclick: () => userSetTheme(id, { quiet: true, show: turn }) },
     h('span', { class: 'look-name', 'aria-hidden': 'true' }, themes[id].name),
     h('span', { class: 'look-in', 'aria-hidden': 'true' }, h('b', null, themes[id].name)))));
   sample().catch(e => { if (e.message !== 'Chapter not found.') console.error(e); return FIRST; }) // the book you read last may have been removed
     .then(({ words, verse }) => row.querySelectorAll('.look-in').forEach(el => el.append(h('span', { class: 'look-words' + (verse ? ' verse' : '') }, words.split('\n').map(l => h('span', { dir: 'auto' }, l.trim()))))));
-  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
+  const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', light => chooseLight(light, turn));
   const opens = choice('Opens at', [['morning', 'The morning page'], ['left', 'Where you stopped']], store.get('opens', 'morning'), id => { store.set('opens', id); markChoice(opens, id); });
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
     markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
-  roam(row, id => userSetTheme(id, { quiet: true }));
+  roam(row, id => userSetTheme(id, { quiet: true, show: turn }));
   draw();
   host.append(row, lines(line('Light', light), line('Opens at', opens)));
   return on('theme', draw);
@@ -83,17 +85,20 @@ function agents(host) {
     const said = h('span', { class: 'set-soft' }), at = h('div', { class: 'set-line set-agent', 'data-agent': id }, h('span', { class: 'set-name voice', 'data-agent': id }, agentName(id)), h('div', { class: 'set-what' }, h('div', { class: 'own-row' }, said)));
     list.append(at); return { id, said, at };
   });
-  wide('While you write', writing);
-  wide('Discoveries', discoveries);
+  for (const at of [wide('While you write', writing), wide('Discoveries', discoveries)]) at.classList.add('set-asks');
+  let away = null;
   const closed = wide('Private', at => mayRead(at, () => readsAgain(own)));
   const went = wide('Sent', sent);
   list.append(line('Changes', word('Open the list', () => run('hand'))));
   api('GET', '/api/agents').then(found => {
     const here = AGENTS.filter(id => found.find(x => x.id === id)?.installed);
-    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; });
+    rows.forEach(({ id, said }) => { const a = found.find(x => x.id === id); said.textContent = here.includes(id) ? [(String(a.version || '').match(/\d+(\.\d+)+/) || ['Installed'])[0], [a.keepsCopy && 'It keeps its own copy of what it is asked.', a.warning].filter(Boolean).join(' ')].filter(Boolean).join('. ') : 'Not installed'; if (!here.includes(id)) said.after(getIt(id)); });
+    // Nobody is asked about who is not here, and what you allowed before can still be taken back.
+    list.dataset.here = here.join(' ') || 'none';
+    if (here.length < AGENTS.length) away = comingBack(async () => { const now = await whoIs(); if (now && list.isConnected && AGENTS.some(id => now.includes(id) !== here.includes(id))) redraw(); });
     ownWindows(own, rows);
   }).catch(e => rows.forEach(r => { r.said.textContent = e.message; }));
-  return () => { closed.stop(); went.stop(); };
+  return () => { closed.stop(); went.stop(); away?.(); };
 }
 
 // ---------- archive ----------
@@ -112,7 +117,7 @@ function archive(host) {
   const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
   api('GET', '/api/trash').then(({ items }) => {
     kept.hidden = !items.length;
-    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [nameless(x).author, date(dayOf(x.trashedAt))].filter(Boolean).map(s => '  ' + s))),
       h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { const by = at.nextElementSibling || at.previousElementSibling; at.remove(); if (document.activeElement === document.body) (by?.querySelector('button') || document.querySelector('.set-nav .on')).focus({ preventScroll: true }); count(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
   }).catch(() => {});
   return stop;

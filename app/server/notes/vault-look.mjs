@@ -9,7 +9,7 @@ const written = (day) => (day && isValidIsoDate(day) && day.slice(0, 4) >= OLDES
 
 /** The days a file was begun and last written on, as well as anybody can tell: a day in its name or its head goes before the clock's. */
 export function daysOf(file) {
-  const said = written(ANY_DATE_IN_NAME_RE.exec(file.name)?.[1]) || written(file.fmDate);
+  const said = written(file.day) || written(ANY_DATE_IN_NAME_RE.exec(file.name)?.[1]) || written(file.fmDate);
   const clock = file.mtimeMs > 0 ? written(mtimeToIsoDate(file.mtimeMs)) : null;
   const born = file.bornMs > 0 ? written(mtimeToIsoDate(file.bornMs)) : null;
   const first = [said, clock, born].filter(Boolean).sort()[0] || null;

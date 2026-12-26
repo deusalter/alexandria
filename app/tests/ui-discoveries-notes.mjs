@@ -63,6 +63,7 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }] })); // on any computer
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
   page.on('pageerror', e => errors.push(e.message));
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
@@ -370,6 +371,26 @@ try {
     await page.waitForFunction(() => document.querySelector('.pick') && !document.querySelector('.pick').innerText.includes('Reading'));
     must(!(await offered()).includes('Letters'), 'a folder with nothing an agent may read is offered');
     must((await offered()).includes('Your notes'), 'your other notes are not offered');
+
+    // Of a private folder, the one in it that they may read.
+    await away();
+    write('memory/notes/Letters/Heard/From the harbour.md', 'She says the slip is dry.\n');
+    await call('GET', '/api/notes/tree?sync=1');
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Letters/Heard', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick')?.innerText.includes('Heard')).catch(async () => must(false, 'a folder they may read, in one they may not, is not offered: ' + (await offered()).join(', ')));
+    must(!(await offered()).some(x => ['Letters', 'Sent'].includes(x)), 'what is private is offered');
+
+    // Another of the same name: both say where they are.
+    await away();
+    write('memory/notes/Garden/Heard/At the gate.md', 'The plums are in.\n');
+    await call('GET', '/api/notes/tree?sync=1');
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Garden/Heard', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => /Garden \/ Heard/.test(document.querySelector('.pick')?.innerText)).catch(async () => must(false, 'two folders of one name look the same: ' + (await offered()).join(', ')));
+    must((await offered()).includes('Letters / Heard') && !(await offered()).includes('Heard'), 'two folders of one name look the same: ' + (await offered()).join(', '));
 
     // With the notes in no folder kept from the agents, all of them together cannot be read.
     await away();

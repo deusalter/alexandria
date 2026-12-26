@@ -278,7 +278,7 @@ export async function writingDays(archiveDir, msId, draft, { from = null, to = n
   const old = await fromVersions(archiveDir, msId, { began: first?.from ?? null, empty: first?.before === 0, current, from }).catch(() => ({ before: null, sittings: [] }));
   const all = new Map(), at = (day) => { if (!all.has(day)) all.set(day, { day, written: 0, out: 0 }); return all.get(day); };
   for (const l of lines) {
-    const d = at(l.day); d.written += whole(l.written); d.out += whole(l.out); if (whole(l.elsewhere)) d.elsewhere = (d.elsewhere || 0) + whole(l.elsewhere);
+    const d = at(l.day); if (l.at > (d.ended || '')) d.ended = l.at; d.written += whole(l.written); d.out += whole(l.out); if (whole(l.elsewhere)) d.elsewhere = (d.elsewhere || 0) + whole(l.elsewhere);
     const c = l.came && typeof l.came === 'object' ? plus({}, Object.fromEntries(CAME.map((k) => [k, l.came[k]]))) : {}; if (Object.keys(c).length) d.came = plus(d.came || {}, c);
   }
   // A sitting some of which was noted is counted there, though it may have begun with a chapter moved or named, which is
