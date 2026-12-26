@@ -354,6 +354,7 @@ async function renderManuscriptBatchCitations(archiveDir, manuscriptId, body, ht
         inText: cluster.inText,
         noteNumber: noteInChapter,
         unread,
+        within: inFootnote,
       });
 
       const hasMissing = itemsWithStatus.some((it) => it.missing);

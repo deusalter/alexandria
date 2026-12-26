@@ -838,6 +838,7 @@ export function renderManuscriptCitationsSync(
       inText: cluster.inText,
       noteNumber: noteInChapter == null ? null : noteInChapter + (notesBefore || 0),
       unread,
+      within: inUserFootnote,
     });
 
     if (isNoteStyle) {
