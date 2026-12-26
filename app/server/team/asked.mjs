@@ -229,7 +229,7 @@ const settledAs = (e, c, state) => { Object.assign(e, { before: c.before, words:
 async function put(archiveDir, ms, id, got, was) {
   await apart(archiveDir, ms, async () => {
     const r = await read(archiveDir, ms, id), novel = await novelOf(archiveDir, ms), reach = await reachOf(archiveDir, novel, r.about), { showFirst } = novel, next = (list, sign) => sign + (1 + Math.max(0, ...list.map((x) => Number(x.id.slice(1)) || 0)));
-    const since = (ref) => (ref.startsWith('note:') ? 'note:' + (r.moved || []).reduce((p, [from, to]) => renamed(p, from, to), ref.slice(5)) : ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const c of [...got.changes, ...got.gone]) c.ref = since(c.ref); delete r.moved; }       // it read them under the names they had
+    const moved = r.moved || [], since = (ref) => (ref.startsWith('note:') ? 'note:' + moved.reduce((p, [from, to]) => renamed(p, from, to), ref.slice(5)) : ref); if (r.moved) { was = new Map([...was].map(([ref, text]) => [since(ref), text])); for (const c of [...got.changes, ...got.gone]) c.ref = since(c.ref); delete r.moved; }       // it read them under the names they had
     const chapters = new Map(), notes = new Map(), into = (map, key, e) => map.set(key, [...(map.get(key) || []), e]);
     for (const c of got.changes) {
       const e = { id: next(r.changes, 'c'), ref: c.ref, where: c.ref, why: c.why, ...(c.story && { story: c.story }), ...(c.proposed && { proposed: true }), asked: { words: c.words, instead: c.instead } }; r.changes.push(e);
