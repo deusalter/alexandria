@@ -74,3 +74,8 @@ kit.registerTheme({
     },
   },
 });
+
+// Under the chapters of a book lie their strips of film (strip.js): fetched when its contents are opened for the first time, or are open when this theme is put on.
+const strips = (panel) => { if (panel && kit.state.theme === 'zwischenraum') import('./strip.js').then((m) => m.strip(panel), (e) => console.error('strip', e)); };
+document.addEventListener('focusin', (e) => { if (e.target.matches?.('.pp-find')) strips(e.target.closest('.reading-host > .page-panel')); });
+new MutationObserver(() => strips(document.querySelector('.reading-host > .page-panel:not([hidden])'))).observe(document.documentElement, { attributeFilter: ['data-theme'] });
