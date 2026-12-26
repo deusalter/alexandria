@@ -595,6 +595,13 @@ function showIt(x, failed) {
   if (x.drawn && x.dress !== dress) { x.dress = dress; for (const d of x.drawn.querySelectorAll('[data-mermaid-done]:not([data-mermaid-fallback])')) delete d.dataset.mermaidDone; } // drawn for another theme
   if (x.drawn?.querySelector('[data-math]:not([data-math-done]), [data-lang=mermaid]:not([data-mermaid-done])')) import('./mind/enhance.js').then(m => m.enhance(x.drawn)).catch(() => {});
 }
+/** Into a chapter of yours: to the words that were found, the one they are of those that stand there, and not to its beginning. */
+function toWords(x) {
+  const p = x.group === 'yours' && x.hash.startsWith('#studio/') && terms.length && x.text?.[x.from], runs = p ? marked(p, terms).filter(r => r[1]).map(r => r[0]) : [];
+  if (!runs.length) return x.hash;
+  const words = runs.reduce((a, b) => (b.length > a.length ? b : a)), before = x.text.slice(0, x.from).join('\n\n').split(words).length - 1;
+  return `${x.hash}?at=${encodeURIComponent(words)}${before ? '&nth=' + before : ''}`;
+}
 // How far you are in a book is asked when it is shown and when it is opened, not when the list was made: you may have read on since.
 function open(x) {
   if (!x) return;
@@ -604,7 +611,7 @@ function open(x) {
   searchFor(false, true);
   if (x.run && !x.hash) { x.run(); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back);
-  else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : x.hash); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
+  else { go(x.group === 'books' && x.work && !x.chapter ? openTarget(x.work.id) : foundBy(x, () => toWords(x))); if (location.hash === at && lost()) twin(was)?.focus({ preventScroll: true }); }
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. words: what to look for, brought from elsewhere. */
