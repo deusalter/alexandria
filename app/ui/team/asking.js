@@ -2,6 +2,7 @@
 // in one line what it begins with, which notes belong to the novel, and whether you want to see the work before it is done.
 import { addressee, withoutHandle } from '../js/card.js';
 import { h } from '../js/dom.js';
+import { quoted } from './back.js';
 import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { makeThread } from './thread.js';
 
@@ -24,8 +25,8 @@ export function makeAsking(o) {
     const mine = ++turn; try { await o.ready?.(); const got = await o.api('POST', url + '/asked/plan', { about, near: o.near || '', ...(reads && { reads }), ...body }); if (mine !== turn || dead) return; plan = got; about = got.about.novel ? {} : got.about; for (const c of got.could) if (!wide.some((x) => x.kind === c.kind && x.title === c.title)) wide.push(c); if (agents?.length !== 0) say(''); draw(); } catch (e) { if (mine === turn && !dead) say(e.message || 'The novel could not be read.'); }
   }
   const no = (n) => plan.chapters.findIndex((c) => c.n === n) + 1, kindOf = () => (about.name ? 'name' : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'note' : 'novel'), here = () => wide.find((c) => c.kind === kindOf() && (c.kind !== 'name' || c.title === (plan.name || about.name)));
-  function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true], button')?.focus({ preventScroll: true }); }
-  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? `“${c.title}”` : c.title);
+  function choose(what) { pick = pick === what ? '' : what; draw(); if (pick) (pick === 'could' ? could : picker).querySelector('[aria-checked=true]:not(:disabled), button:not(:disabled)')?.focus({ preventScroll: true }); }
+  const option = (c) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(c === here()), class: 'is-' + c.kind, onclick: () => { about = c.about; reads = null; pick = ''; draw(); look().then(() => line.focus({ preventScroll: true })); } }, c.kind === 'words' ? quoted(c.title) : c.title);
   // One of several with the arrows, as everywhere; in a list you tick, each is a stop of its own.
   const along = (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; const all = [...e.currentTarget.querySelectorAll('button:not(:disabled)')], i = all.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); e.stopPropagation(); all[(i + d + all.length) % all.length].focus({ preventScroll: true }); if (e.currentTarget === who) document.activeElement.click(); }; who.addEventListener('keydown', along); could.addEventListener('keydown', along); picker.addEventListener('keydown', along);
 
@@ -35,7 +36,7 @@ export function makeAsking(o) {
   async function belongs(what) { try { await o.api('PUT', url + '/belongs', what); reads = null; await look(); } catch (e) { say(e.message); } }
   function draw() {
     if (dead || !plan) return; const k = picker.contains(document.activeElement) && document.activeElement.dataset.k, { novel } = plan, c = here(), { chapters, notes } = plan.reads;
-    name.textContent = plan.name || (c?.kind === 'words' ? 'These words' : c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
+    name.textContent = (c?.kind === 'words' ? quoted(c.title) : plan.name || c?.title) || base(about.path || '') || novel.title; name.setAttribute('aria-expanded', String(pick === 'could')); name.classList.toggle('long', name.textContent.length > 20); could.hidden = pick !== 'could'; could.replaceChildren(...(pick === 'could' ? wide.map(option) : []));
     thread.draw(plan.thread, { name: name.textContent, wide: o.wide() });
     const first = [...notes.map(base), chapters.length ? `chapter${chapters.length > 1 ? 's' : ''} ${ranges(chapters.map(no).sort((a, b) => a - b))}` : ''].filter(Boolean), word = (what, text, label) => h('button', { type: 'button', 'aria-expanded': String(pick === what), 'aria-label': `${label}: ${text}`, title: label, onclick: () => choose(what) }, text);
     told.replaceChildren(word('reads', first.length ? some(first) : 'Reads what it needs', 'Begins with'), plan.folders.length ? word('folders', novel.folders.length ? some(novel.folders.map(base)) : 'No notes', 'The notes of this novel') : '', h('button', { type: 'button', role: 'switch', class: 'thr-first', 'aria-checked': String(novel.showFirst), onclick: () => belongs({ showFirst: !novel.showFirst }) }, 'Show me first'));
@@ -51,13 +52,14 @@ export function makeAsking(o) {
   function whom() { who.replaceChildren(...(agents || []).map((a) => h('button', { type: 'button', role: 'radio', class: 'mk-name', 'data-agent': a, 'aria-checked': String(a === agent), tabindex: a === agent ? '0' : '-1', onclick: () => { agent = a; if (addressee(line.value)) { line.value = withoutHandle(line.value); grow(); } whom(); who.querySelector('[aria-checked=true]').focus({ preventScroll: true }); } }, o.agentName(a).replace(/ Code$/, '')))); el.dataset.agent = agent || ''; }
   line.addEventListener('input', () => { grow(); const named = addressee(line.value); if (named && agents?.includes(named) && named !== agent) { agent = named; whom(); } say(named && agents && !agents.includes(named) ? o.agentName(named) + ' is not installed on this computer.' : agents && !agents.length ? NO_AGENT : ''); });
   async function send() {
-    const ask = withoutHandle(line.value); if (!ask) return line.focus(); if (busy) return; if (!agent) { await find(); if (!agent) return; } const named = addressee(line.value); if (named && !agents.includes(named)) return;
-    busy = true; go.disabled = true; say(''); o.store.set('lastAgent', agent); try { await o.send({ agent, ask, about, ...(reads && { reads }), ...(o.after && { after: o.after.id }) }); unsent = ''; } catch (e) { say(e.message || 'It could not be asked.'); } busy = false; go.disabled = false;
+    const ask = withoutHandle(line.value); if (!ask) return line.focus(); if (busy) return; const named = addressee(line.value); if (!agent || !agents) { await find(); if (!agent) return; if (agents.includes(named)) agent = named; } if (named && !agents.includes(named)) return;
+    busy = go.disabled = line.readOnly = true; say(''); let wrote = false; const on = () => { wrote = true; }; o.back(); addEventListener('keydown', on, true);      // you write on at once: no letter falls into a line that has gone
+    o.store.set('lastAgent', agent); try { await o.send({ agent, ask, about, ...(reads && { reads }), ...(o.after && { after: o.after.id }) }); unsent = ''; } catch (e) { say(e.message || 'It could not be asked.'); if (!wrote) line.focus({ preventScroll: true }); } removeEventListener('keydown', on, true); busy = go.disabled = line.readOnly = false;
   }
   el.addEventListener('keydown', (e) => {
     if (e.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (pick) { const was = pick; pick = ''; draw(); (was === 'could' ? name : told.querySelectorAll('button')[was === 'reads' ? 0 : 1])?.focus({ preventScroll: true }); } else o.close(); } else if (e.target === line && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); send(); }
   });
   before.append(...(o.before || []).slice(0, 4).map((r) => h('button', { type: 'button', 'data-agent': r.agent, onclick: () => o.open(r.id) }, r.ask)));
   look({ guess: !o.after }); find();
-  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, destroy() { dead = true; back(); unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
+  return { el, name: () => name.textContent, about: () => about, plan: () => plan, focus() { if (unsent && !line.value) line.value = unsent; line.focus({ preventScroll: true }); line.setSelectionRange(line.value.length, line.value.length); grow(); }, redraw: draw, get typed() { return !!line.value.trim(); }, destroy() { dead = true; back(); unsent = line.value; el.remove(); }, sent() { line.value = ''; unsent = ''; } };
 }

@@ -223,7 +223,7 @@ await rearrangeSuite(async ({ check, srv, page, post, send, at, book, ledger, ti
   await check('a question stands beside words on the open page, and its paragraph stays open until the answer is there', async () => {
     await page.evaluate(() => window.alexandria.revert());
     const long = n => Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of paragraph ${n} says how far the water had come up the sand that morning.`).join(' ');
-    const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...[8, 9, 10, 11].map(long)] };
+    const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...Array.from({ length: 20 }, (_, i) => long(i + 8))] }; // enough of them that the chapter still fills half the window when all are folded
     const again = { title: 'High Water', body: ['The water came up the sand—slowly, as it does—and stood by the <em>third</em> post. '.repeat(60).trim()] }; // one paragraph for several pages, and all it says it has said before
     const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Long-Shore.epub' }, body: createSampleEpub({ title: 'The Long Shore', author: 'Ada Wick', chapters: [chapter, again] }) });
     must(res.ok, 'the book did not come');

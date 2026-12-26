@@ -1,5 +1,6 @@
 // Which source is meant by a few letters: part of a name, a word of a title, a year. The person's own sources come first,
 // then books in the Library that are not among them yet. Knows nothing of the page or the server.
+import { familyOf, peopleIn } from './names.js';
 export const fold = (s) => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const wordsOf = (s) => fold(s).match(/[\p{L}\p{N}]+/gu) || [];
 const lastName = (a) => a.trim().split(/\s+/).at(-1) || '';
@@ -9,7 +10,7 @@ export function rowsFrom(sources, works = []) {
   const have = new Set(sources.map((s) => s.workId).filter(Boolean));
   const own = sources.map((s) => ({ key: s.key || s.id, id: s.id || s.key, author: s.author || '', year: String(s.year || ''), title: s.title || '', type: s.type, workId: s.workId || null }));
   const books = works.filter((w) => !have.has(w.id)).map((w) => ({ key: null, id: null, author: w.author || '', year: w.yearLabel || (w.year ? String(w.year) : ''), title: w.title || '', workId: w.id }));
-  return [...own, ...books].map((r) => ({ ...r, names: r.author.split(',').map(lastName).map(fold), words: [...wordsOf(r.author), ...wordsOf(r.title), ...wordsOf(r.year), ...wordsOf(r.key)] }));
+  return [...own, ...books].map((r) => ({ ...r, names: (r.key ? r.author.split(',').map(lastName) : peopleIn(r.author).map(familyOf)).map(fold), words: [...wordsOf(r.author), ...wordsOf(r.title), ...wordsOf(r.year), ...wordsOf(r.key)] }));
 }
 
 // Every word typed has to begin a word of the source. A surname counts for most, then the title.

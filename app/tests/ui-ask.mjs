@@ -109,6 +109,30 @@ try {
 
   await at('reader/' + book.text);
   await page.waitForSelector('[data-block]');
+  // Before any other question has marked these words.
+  await runner.check('words that begin or end within the small capitals of a chapter are marked, and the page is as it was when the question is closed', async () => {
+    const was = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+    for (const [from, to] of [[0, 9], [6, 60]]) {
+      const words = await page.evaluate(async ([from, to]) => {
+        const { rangeOf } = await import('/ui/reader/offsets.js'), el = document.querySelector('.book .led').closest('[data-block]');
+        document.querySelector('.reader .column').focus();
+        getSelection().removeAllRanges();
+        getSelection().addRange(rangeOf(el, from, to));
+        return el._text.slice(from, to);
+      }, [from, to]);
+      await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
+      await page.keyboard.press('@');
+      await slip.waitFor();
+      const marked = await page.evaluate(() => [...document.querySelectorAll('.asked')].map((e) => e.textContent).join('').replaceAll('\u00AD', '')), all = (t) => t.replace(/\s+/g, '');   // in one piece, or in several
+      must(all(marked) === all(words), `marked: ${JSON.stringify([words, marked])}`);
+      await page.keyboard.press('Escape');
+      await slip.waitFor({ state: 'detached' });
+      const now = await page.evaluate(() => document.querySelector('.book .led').closest('[data-block]').innerHTML);
+      must(now === was, `the page is another: ${JSON.stringify([was, now])}`);
+    }
+  });
+  await at('reader/' + book.text);
+  await page.waitForSelector('[data-block]');
   const quote = await page.evaluate(() => {
     const block = [...document.querySelectorAll('p[data-block], [data-block]')].find(b => b.textContent.length > 60);
     const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
@@ -916,12 +940,38 @@ try {
     must((await page.locator('.dl-q, .dl-you').allInnerTexts()).filter(t => t.includes('What is this about?')).length <= 1, 'the question stands there twice');
     const rules = await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers }).then(r => r.json());
     must(rules.items.some(x => /^note-folder:harbour$/i.test(x.ref)) && rules.allow.map(x => x.ref).join() === 'note:Harbour/Boredom.md', 'more was opened: ' + JSON.stringify(rules));
+    // It takes another name while you ask: the question goes on about it.
+    await page.locator('textarea.ns-title').fill('Waiting');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => location.hash.endsWith('/Waiting.md') && document.querySelector('.dlg .dl-title')?.textContent === 'Waiting');
+    next = { text: 'It is still about waiting.' };
+    await page.locator('.dl-line').fill('And now?');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('still about waiting')));
+    must(asked.at(-1).anchor.ref === 'note:Harbour/Waiting.md', JSON.stringify(asked.at(-1).anchor));
     // The note you go to next is what a question is about there, not the one you came from.
     await page.evaluate(() => { location.hash = '#human-memory/n/Harbour/Letters.md'; });
     await page.waitForFunction(() => document.body.innerText.includes('To nobody.'));
     await page.waitForSelector('.dlg', { state: 'detached' });
     await page.locator('.tool', { hasText: 'Ask' }).click();
     must((await page.locator('.dlg').innerText()).includes('Letters'), 'it is still about the note before');
+    // A new note has no name and no file yet; what you ask once it has is about it.
+    await page.keyboard.press('Escape');
+    await at('human-memory/new');
+    await page.locator('textarea.ns-title').waitFor();
+    await page.locator('.tool', { hasText: 'Ask' }).click();
+    await page.locator('.dl-line').waitFor();
+    must(!(await page.locator('.dlg').innerText()).includes('null'), 'a new note is called null');
+    await page.locator('textarea.ns-title').fill('Tides');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Twice a day.');
+    await page.waitForFunction(() => location.hash.endsWith('/Tides.md'));
+    next = { text: 'It is about the sea.' };
+    await page.locator('.dl-line').fill('What now?');
+    await page.waitForFunction(() => document.querySelector('.dlg .dl-title')?.textContent === 'Tides');
+    await page.locator('.dl-line').press('Enter');
+    await page.waitForFunction(() => [...document.querySelectorAll('.dl-a .ans-body')].some(x => x.innerText.includes('about the sea')));
+    must(asked.at(-1).anchor?.ref === 'note:Tides.md', JSON.stringify(asked.at(-1).anchor));
     // Elsewhere among your notes it is about nothing in particular again.
     await page.keyboard.press('Escape');
     await at('human-memory');

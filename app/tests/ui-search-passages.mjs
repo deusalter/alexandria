@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Search, further in: the passages of a book as you go through them, what stands still meanwhile, what is marked in a line, letters of
 // other scripts, and words you have only just written. By name, and the smallest window: ui-search.mjs.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { authenticateContext, waitForCondition } from './ui-harness.mjs';
 import { ok, searchSuite } from './helpers/search.mjs';
-import { fold, marked, termsOf } from '../ui/js/match.js';
+import { fold, holds, marked, termsOf } from '../ui/js/match.js';
 
 await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, rows, type, seen, found }) => {
   await check('under a passage stand the other places in its chapter that say it, all of them, and each opens there', async () => {
@@ -37,6 +39,13 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
   });
   await check('it says what you last asked, so the next hit is one key away; the pointer can open too', async () => {
     await page.keyboard.press('Control+k'); ok(await page.locator('#finder input').inputValue() === 'anchorage', 'forgotten'); await type('morning'); await page.locator('.fi-hit').first().click(); await page.waitForFunction(() => location.hash.startsWith('#human-memory/'));
+  });
+  await check('a day with an hour in its file is found by the date it is called', async () => {
+    const file = path.join(srv.archiveDir, 'memory', 'yours', '2024-06-09.md');
+    await fs.writeFile(file, '---\nid: h-2024-06-09\nkind: journal\ntitle: 9 June 2024\ndate: 2024-06-09T10:30:00\n---\n\nRain on the slates.\n');
+    await waitForCondition(() => page.evaluate(async () => { const { A, refresh } = await import('/ui/js/archive.js'); await refresh(); return !!A.get('h-2024-06-09'); }));
+    const got = await found('9 june 2024'); await page.keyboard.press('Escape'); await fs.rm(file);
+    ok(got.length === 1 && got[0] === '9 Jun 2024', JSON.stringify(got));
   });
   await check('what lies under it is out of reach, Tab stays inside, and Esc gives the focus back', async () => {
     await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('soundings');
@@ -159,9 +168,19 @@ await searchSuite(async ({ check, srv, browser, page, pageErrors, post, book, ro
     // The note whose name is in pieces is the one you type, and none is made beside it.
     await post('/api/notes/file', { path: `Coast/${pieces('Чайки')}.md`, content: 'Three of them.\n' }); await type('чайки'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Чайки')), 'the note is not found by its name');
     ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one of its name is offered'); await page.keyboard.press('Escape');
+    // So with an accent, in the name and in the heading that says it again.
+    await post('/api/notes/file', { path: `Coast/${pieces('Café Noël')}.md`, content: `---\ntitle: Café Noël\n---\n\n# ${pieces('Café Noël')}\n\nOpen until nine.\n` }); await page.keyboard.press('Control+k');
+    await type('Café Noël'); await waitForCondition(async () => (await rows()).some((r) => r.normalize('NFC').includes('Café Noël')) && /Open until nine/.test(await page.locator('.fi-see').innerText()), 'the note with an accent is not shown');
+    ok(await page.locator('#finder').getByRole('button', { name: 'New note' }).isHidden(), 'a second one with its accent is offered'); ok((await page.locator('.fi-see').innerText()).normalize('NFC').split('Café Noël').length === 2, 'its name is said twice'); await page.keyboard.press('Escape');
     // Find in Notes, with the same words kept whole beside those in pieces.
+    await post('/api/memory', { title: 'A shelf', body: 'كِتَاب قديم على الرف.' });
+    await post('/api/memory', { title: 'The pier', body: 'A well-known pier (and lanterns) — [seen] 2024-05.' }); await post('/api/notes/file', { path: 'Coast/The pier.md', content: 'The well-known pier (and lanterns) — [seen] 2024-05.\n' });
     await post('/api/memory', { title: 'Another bird', body: 'Вторая чайка над портом.' }); await post('/api/notes/file', { path: 'Coast/Three towers.md', content: 'Новая чайка вернулась.\n' });
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#human-memory`, { waitUntil: 'load' }); await page.reload({ waitUntil: 'load' }); await page.waitForSelector('.nc-note');
+    await page.fill('.nc-find', 'كتاب'); await waitForCondition(async () => await page.locator('.nc-hit').count() === 1 && await page.locator('.nc-hit mark').textContent() === 'كِتَاب', 'a word is not found through its vowel signs');
+    // Whatever else is typed is looked for as it is, also where something of yours has such signs.
+    for (const c of '-–—.,:;!?\'"()[]{}<>|/\\^$*+=&%#@~`_') ok(holds(fold(`كِتَاب a${c}b`), termsOf(`a${c}b`)), `“a${c}b” is not found beside vowel signs`);
+    for (const [typed, found] of [['well-known', 'well-known'], ['2024-05', '2024-05'], ['(and lan', 'and lanterns'], [') — [seen]', 'seen']]) { await page.fill('.nc-find', ''); await page.fill('.nc-find', typed); await waitForCondition(async () => await page.locator('.nc-hit').count() === 2 && [...new Set(await page.locator('.nc-hit mark').allTextContents())].join(' ') === found, `“${typed}” is not found in the note and the entry`); }
     for (const typed of ['чайка', pieces('чайка')]) {
       await page.fill('.nc-find', ''); await page.waitForSelector('.nc-hit', { state: 'detached' }); await page.fill('.nc-find', typed); let got = [];
       const want = ['Вторая', 'Новая', 'Первая', 'Старая'], found = () => page.locator('.nc-hit').evaluateAll((all) => all.map((r) => [r.innerText.normalize('NFC'), [...r.querySelectorAll('mark')].map((m) => m.textContent.normalize('NFC')).join(' ')]));
