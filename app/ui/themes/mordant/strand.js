@@ -27,3 +27,11 @@ export function strand(g, { from, to, half, seed, unit: u }) {
   }
   if (twigs) { const t = kit.shape('path', { d: twigs, fill: 'none', stroke: 'currentColor', 'stroke-width': n(.4 * u) }); g.insertBefore(t, g.firstChild); }
 }
+
+/** Where you are: a shoot with a bud that is about to open. */
+export function here(g, { height, unit: u }) {
+  const b = height / 2, put = (d, more) => g.append(kit.shape('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': u, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', ...more }));
+  put(`M0 ${b}C${1.6 * u} ${b * .55} ${-1.8 * u} ${-b * .1} 0 ${-b * .42}`, { 'stroke-width': 1.5 * u });
+  put(`M0 ${-b}C${4.6 * u} ${-b * .8} ${3.8 * u} ${-b * .5} 0 ${-b * .38}C${-3.8 * u} ${-b * .5} ${-4.6 * u} ${-b * .8} 0 ${-b}Z`, { fill: 'currentColor', 'stroke-width': .8 * u });
+  put([1, -1].map((s) => `M0 ${-b * .36}C${s * 2.4 * u} ${-b * .36} ${s * 5 * u} ${-b * .44} ${s * 5.6 * u} ${-b * .66}C${s * 3.6 * u} ${-b * .6} ${s * 1.6 * u} ${-b * .5} 0 ${-b * .36}Z`).join(''), { fill: '#5E8A3C', 'stroke-width': .7 * u });
+}
