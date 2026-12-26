@@ -4,6 +4,7 @@ import { addingLine, chooseFiles, howMany, lost, waitsFor } from '../adding.js';
 import { A, api, canOpen, date, known, putNote, refresh } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { fold } from '../match.js';
 import { openMenu } from '../menu.js';
 import { count, toast } from '../pieces.js';
@@ -87,10 +88,12 @@ export function mountWaiting(page, app) {
     for (const i of b.items) if (!order.includes(i.id)) order.push(i.id);
     const items = [...b.items].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
     const at = list.contains(document.activeElement) ? [...list.querySelectorAll('.wait-out')].indexOf(document.activeElement) : -1;
-    list.replaceChildren(...items.map(i => h('article', { class: 'wait-one' },
+    const stood = inSight(list);
+    list.replaceChildren(...items.map(i => h('article', { class: 'wait-one', 'data-id': i.id },
       h('p', { class: 'mk-book', dir: 'auto' }, i.quote),
       i.note ? h('p', { class: 'mk-you', dir: 'auto' }, i.note) : null,
       h('p', { class: 'wait-at' }, h('span', null, [i.location, i.date && date(i.date)].filter(Boolean).join(' · ')), i.was ? h('a', { class: 'word wait-was', href: i.was }, 'Where it was') : null, h('button', { type: 'button', class: 'word wait-out', onclick: () => leave(i) }, 'Leave out')))));
+    putBack(list, stood);
     if (at >= 0) (list.querySelectorAll('.wait-out')[at] || list.querySelector('.wait-one:last-child .wait-out') || shelf).focus({ preventScroll: true });
   }
   function draw() { drawWords(); if (shelf._update) shelf._update(ctx); }

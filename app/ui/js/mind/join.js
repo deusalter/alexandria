@@ -3,9 +3,10 @@
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
 import { curly, h } from '../dom.js';
+import { recall } from '../in-sight.js';
 import { hrefFor } from '../router.js';
 import { apart, placeOfWords } from '../../desk/withheld.js';
-import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
+import { draftWords, HEADING, isNote, noteAsPage, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs) => {
@@ -81,7 +82,7 @@ function pageOf(n) {
   // A chapter of your own has its paragraphs as plain text.
   const blocks =
     (chapter && chapter.manuscriptId
-      ? apart(chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), text }))
+      ? apart(chapter.text || []).map((text, i) => ({ id: textId + ':' + (i + 1), kind: HEADING.test(text) && !text.trim().includes('\n') ? 'h' : 'p', text }))
       : chapter && chapter.blocks) || [];
   const work = wholeOf(n.ref);
   let at = blocks.findIndex(b => b.id === n.ref);
@@ -113,14 +114,15 @@ function pageOf(n) {
     blocks: found ? blocks : [],
     at,
     yours: !!(n.yours || mine),
-    draws: mine ? noteWords : null, // its marks are drawn, not shown
+    draws: mine ? draftWords : null, // its marks are drawn, not shown
   };
 }
 
 /** A paragraph as it is drawn, in three: what stands before the words from start to end, they, and what comes after. A mark that begins in one of them and ends in another holds in both. */
 function inThree(text, start, end, say) {
-  const all = h('span', null, say(text)), drawn = all.textContent,
-    at = placeOfWords(drawn, text.slice(start, end), text.slice(0, start));
+  // What is not drawn, such as a source, is not looked for either.
+  const draw = t => h('span', null, say(t)), all = draw(text), drawn = all.textContent,
+    at = placeOfWords(drawn, draw(text.slice(start, end)).textContent, draw(text.slice(0, start)).textContent);
   if (!at) return null;
   const [from, to] = wholly(drawn, at.start, at.end);
   const spot = (i, ends) => {
@@ -181,7 +183,7 @@ export function leaf(n, side) {
 
   const [start, end] = wholly(p.text, p.start, p.end),
     [first, lifted, last] = ((p.say || p.draws) && inThree(p.text, p.start, p.end, say)) || [say(p.text.slice(0, start).trimEnd()), say(p.text.slice(start, end)), say(p.text.slice(end).trimStart())];
-  const said = b => textOf(b).trim(); // of a draft a paragraph may be a note to yourself and nothing else
+  const said = p => p.textContent.trim(); // of a draft a paragraph may be a note to yourself, or a source, and nothing else
   const para = b =>
     h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, say(textOf(b)));
   const words = h('span', null, lifted);
@@ -189,7 +191,7 @@ export function leaf(n, side) {
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
     showChapterTitle ? h('p', { class: 'lf-title' }, p.chapter) : null,
-    before.filter(said).map(para),
+    before.map(para).filter(said),
     h(
       'p',
       { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
@@ -197,7 +199,7 @@ export function leaf(n, side) {
       h('span', { class: 'lf-words' }, words),
       last,
     ),
-    after.filter(said).map(para),
+    after.map(para).filter(said),
   );
   const view = h('div', { class: 'lf-view' }, text);
   const el = h(
@@ -383,7 +385,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
           sureWord(d.strength),
         );
   const spoken =
-    talk && h('div', { class: 'th-talk', role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
+    talk && h('div', { class: 'th-talk', 'data-held': `${d.id} ${talk.length}`, role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
@@ -409,7 +411,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
         last = spoken.querySelector('.th-answer:last-child');
       if (long) spoken.tabIndex = 0;
       else spoken.removeAttribute('tabindex');
-      if (long && last && !opened) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
+      if (long && last && !opened && !recall(spoken)) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
       opened = true;
       faded();
     }

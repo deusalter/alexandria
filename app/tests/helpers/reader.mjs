@@ -17,7 +17,7 @@ function makeRunner() {
 }
 
 // In the page itself: what it sends as it closes goes past the routes of a whole browser.
-const keepsNothing = () => { const real = window.fetch; window.fetch = (u, o) => String(u?.url ?? u).includes('/api/state') && (o?.method ?? u?.method) === 'PUT' ? Promise.resolve(Response.json({ ok: true })) : real.call(window, u, o); };
+export const keepsNothing = () => { const real = window.fetch; window.fetch = (u, o) => String(u?.url ?? u).includes('/api/state') && (o?.method ?? u?.method) === 'PUT' ? Promise.resolve(Response.json({ ok: true })) : real.call(window, u, o); };
 
 // `beside` is another of these whose browser and count of failures are shared; only the first is finished.
 export async function openReader(books = ['w-moby-dick'], beside = null) {

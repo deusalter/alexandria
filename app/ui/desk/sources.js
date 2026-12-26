@@ -3,6 +3,7 @@
 // mended there. Another service is asked only when you press the line that names it.
 import { afterYou } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
+import { inSight, putBack } from '../js/in-sight.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
 import { familyOf, peopleIn, spoken } from './names.js';
@@ -84,7 +85,7 @@ export function makeSources(given) {
     if (dead || !open) return; const q = field.value.trim(), all = list.map(row), partial = (r) => !unfinished || r.s.id === keep || missingIn(r.s).length, cited = new Map(o.works().map((w, i) => [w.id, i])); leave(); shown = []; const out = [];
     if (!tally() && !keep && unfinished) { unfinished = false; tally(); }
     if (o.styles) styled.replaceChildren(pick('Style', [...o.styles().map((s) => [s.id, s.name]), ['+', 'Add a style…']], o.style(), (id) => { if (id === '+') { file.click(); return; } o.restyle(id); draw(chosen); }));
-    const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); shown.push(it); out.push(it.el); };
+    const put = (it, cls, ...kids) => { it.el = h('div', { class: 'pp-row src ' + cls, role: 'option', id: 'src-' + shown.length, 'data-id': it.id || null, 'aria-selected': 'false', onclick: (e) => { if (!e.target.closest('.src-entry, button, a')) { select(shown.indexOf(it)); it.go(); } } }, ...kids); shown.push(it); out.push(it.el); };
     const doi = DOI.exec(q), isbn = !doi && ISBN.exec(q);
     if (doi || isbn) { const service = doi ? 'Crossref' : 'Open Library'; put({ go: () => ask(doi ? { doi: doi[1] } : { isbn: isbn[1] }, service) }, 'ask', h('span', { class: 'pp-t' }, 'Ask ' + service)); }
     else {
@@ -116,7 +117,9 @@ export function makeSources(given) {
   const tall = new ResizeObserver(() => { for (const [, b] of bound) if (b?.isConnected) b._settle?.(); axis(); });
   // The citations have been read, or read again. The list is drawn anew, but not under your hand, nor while you write in it.
   let down = false; el.addEventListener('pointerdown', () => { down = true; addEventListener('pointerup', () => setTimeout(() => { down = false; }), { once: true }); }, true);
-  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); }
+  function renew() { if (!open || dead) return; const at = document.activeElement; if (down || (el.contains(at) && at !== field && at !== el)) return tidy(); anew(); }
+  // You stay where you are in it, whatever came above: at the row you look at, not at the one that is chosen.
+  let calm = false; function anew() { const was = shown[on]?.id, at = inSight(rows); calm = true; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); calm = false; putBack(rows, at); }
   // Something else changed your sources. The rows say so at once; the list is drawn anew as soon as it is not in your hands.
   let waiting = false; const held = () => { const at = document.activeElement; return down || rows.contains(at) || styled.contains(at); };
   let later = false; const quotes = () => { if (!open || dead || !chosen) return; if (!rows.querySelector('.src-quotes')?.contains(document.activeElement)) quoted?.(); else if (!later) { later = true; afterYou(700, () => { later = false; quotes(); }); } };
@@ -125,7 +128,7 @@ export function makeSources(given) {
     if (open && !dead && (list.length !== said.size || list.some((s) => s !== draft && said.get(s.id) !== JSON.stringify(s)))) catchUp();
   }
   function catchUp() {
-    if (!open || dead) return; if (!held()) { const was = shown[on]?.id; draw(chosen); if (!chosen && was) select(shown.findIndex((x) => x.id === was)); return; }
+    if (!open || dead) return; if (!held()) return anew();
     for (const s of list) { const it = shown.find((x) => x.r && x.id === s.id); if (it && it.r.s !== s && JSON.stringify(it.r.s) !== JSON.stringify(s)) settle(s.id, s); }
     if (!waiting) { waiting = true; afterYou(700, () => { waiting = false; catchUp(); }); }
   }
@@ -147,11 +150,11 @@ export function makeSources(given) {
     it.el.classList.add('open'); it.el.append(box); axis(); near(it.el); if (focus && missingIn(s).length) entry.open(); near(it.el);
       quoted = null;
     if (s !== draft) {
-      const mine = turn; let listEl = null, was = '[]';
+      const mine = turn, stays = calm; let listEl = null, was = '[]';
       quoted = () => loadSourceQuotations(o.api, it.r.s).then((qs) => {
         if (dead || mine !== turn || chosen !== it.id || !box.isConnected || JSON.stringify(qs) === was) return; const first = was === '[]'; was = JSON.stringify(qs);
         const now = renderSourceQuotations(qs, { source: it.r.s, api: o.api, store: o.store, A: o.A, style: o.style, say: o.say });
-        listEl?.remove(); listEl = now; if (now) { box.append(now); if (first) near(it.el); }
+        listEl?.remove(); listEl = now; if (now) { box.append(now); if (first && !stays) near(it.el); }
       });
       quoted();
     }

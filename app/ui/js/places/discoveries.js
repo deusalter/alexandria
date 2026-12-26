@@ -19,6 +19,7 @@ import { passageOf } from '../mind/things.js';
 import { arrow, closeMenu, openMenu } from '../menu.js';
 import { comingBack, getOne, NO_AGENT, whoIs } from '../no-agent.js';
 import { announce, nothing, nowhere, toast, unread } from '../pieces.js';
+import { inSight, putBack, recall } from '../in-sight.js';
 import { go, redraw, replace } from '../router.js';
 import { runs } from '../script.js';
 import { state } from '../state.js';
@@ -170,11 +171,13 @@ on('archive:changed', () => {
   if (known.items) load().then(() => here() && known.near && readNear()).then(() => here() && !(looking && onLook()) && !writingHere() && redraw({ waits: true })); // the keyboard stays where it is
 });
 
-// A note written elsewhere, or made private or open there: what lies open here is so at once.
+let laid = []; // the two sides of what lies open
+// A note written elsewhere, or made private or open there: what lies open here is so at once, and drawn when both have been read.
 on('elsewhere', ({ changes }) => {
   if (changes && !changes.some(c => ['privacy', 'note-doc', 'note-file'].includes(c.kind))) return;
   nearChanged();
-  if (here() && known.near) readNear().then(other => other && here() && !writingHere() && redraw({ waits: true }));
+  readAgain();
+  if (here()) Promise.all([known.near && readNear(), readFor(laid)]).then(other => other.some(Boolean) && here() && !writingHere() && redraw({ waits: true }));
 });
 
 const current = d => known.items?.find(x => x.id === d.id) || d;
@@ -262,11 +265,11 @@ async function hear(d) {
               if (onThis()) {
                 const live = document.querySelector('.th-answer-live');
                 if (live) {
+                  const box = live.closest('.th-talk'), below = box && box.scrollHeight - box.clientHeight - box.scrollTop > 24; // you are reading further up
                   live.textContent = curly(run.text);
-                  const box = live.closest('.th-talk');
                   if (box) {
                     box.style.setProperty('--all', box.scrollHeight + 'px');
-                    box.scrollTop = box.scrollHeight;
+                    if (!below) box.scrollTop = box.scrollHeight;
                   }
                 } else redraw();
               }
@@ -649,7 +652,7 @@ function keepLevel(el, nodes) {
   fetchPages(el, nodes);
 }
 /** Draws again once a page that was not in memory has been read. A page that cannot be read changes nothing. */
-const fetchPages = (el, nodes) => readFor(nodes).then(came => came && el.isConnected && redraw({ waits: true }));
+const fetchPages = (el, nodes) => readFor((laid = nodes)).then(came => came && el.isConnected && redraw({ waits: true }));
 
 /** Your own words and what stands near them. Nobody claims anything of the two: the title is the words they share, if there are any. */
 function nearby(page) {
@@ -658,6 +661,7 @@ function nearby(page) {
     pair = all[i],
     agent = known.settings?.agent;
   nearAt = pair.key;
+  if (shownNow && shownNow !== pair.key) asking = null; // it was about the one before
   if (shownNow !== pair.key) api('POST', '/api/discoveries/near/shown', { key: (shownNow = pair.key) }).catch(() => {});
   const step = k => {
     nearAt = all[(i + k + all.length) % all.length].key;
@@ -675,6 +679,7 @@ function nearby(page) {
         ),
       ],
     });
+  if (!pair.words.length) page.append(h('h1', { class: 'sr-only' }, [...el.querySelectorAll('.lf-book')].map(x => x.textContent).join(' and ')));
   page.append(
     el,
     foot(
@@ -802,6 +807,14 @@ function index(page, kind) {
       words(d.nodes[1], 'r'),
       h('span', { class: 'ix-book' }, about.get(d)[1]),
     );
+  view._bring = id => {
+    const i = rows.findIndex(d => d.id === id);
+    if (i < 0) return null;
+    body.style.height = rows.length * height + 'px';
+    view.scrollTop = i * height;
+    draw();
+    return body.querySelector(`[data-id="${CSS.escape(id)}"]`);
+  };
   function draw() {
     body.style.height = rows.length * height + 'px';
     const from = Math.max(0, Math.floor(view.scrollTop / height) - 6),
@@ -819,7 +832,7 @@ function index(page, kind) {
   }
   const measure = () => {
     // As high as the longest title wants, its own or a book's: no title is cut.
-    const p = h('div', { style: { height: 'var(--row-h)' } }),
+    const stood = inSight(view), p = h('div', { style: { height: 'var(--row-h)' } }),
       most = long => [...all].sort((a, b) => long(b) - long(a)).slice(0, 12);
     const longest = [
       ...new Set([...most(d => d.title.length), ...most(d => about.get(d)[0].length), ...most(d => about.get(d)[1].length)]),
@@ -834,6 +847,7 @@ function index(page, kind) {
     }
     for (const x of [p, ...longest]) x.remove();
     draw();
+    if (stood.top) putBack(view, stood); // the rows may be higher now
   };
   view.addEventListener('scroll', draw, { passive: true });
   view.addEventListener('keydown', e => {
@@ -1011,8 +1025,7 @@ function choose(page) {
     tie();
   };
   settle();
-  left.show();
-  right.show();
+  for (const x of [left, right]) recall(x) || x.show();
   keepSettled(canvas.parentElement, settle);
   if (known.items.length) onKey(['Escape'], leaveBy);
 }

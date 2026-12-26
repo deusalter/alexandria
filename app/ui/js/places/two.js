@@ -9,13 +9,14 @@ import { A, agentName } from '../archive.js';
 import { on } from '../bus.js';
 import { commandOf, heldKey, keyName } from '../commands.js';
 import { h } from '../dom.js';
+import { inSight, putBack } from '../in-sight.js';
 import { takenAgain } from '../errands.js';
 import { onKey } from '../keys.js';
 import { endOf, keepSettled, midLeaf, readFor, settleLeaf, thread, threads, wholeOf } from '../mind/join.js';
 import { closed, spine } from '../mind/pile.js';
 import { wordsOn } from '../mind/words-on.js';
 import { newest } from '../newest.js';
-import { nothing, toast } from '../pieces.js';
+import { nothing, toast, whyNow } from '../pieces.js';
 import { hrefFor, replace } from '../router.js';
 
 const b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
@@ -183,13 +184,14 @@ function one(page, id, chosenId, note, place = 1) {
 
   // ---------- who they are, and what is missing ----------
   /** Why there is no answer, and what helps: when it is back, or how to sign in. To ask again there is a button. */
-  const whyNot = t => (t.status === 'failed' && String(t.error || '').split(/(?<=[.!?])\s/).filter(x => !/^Try again/.test(x)).join(' ')) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
+  const whyNot = t => (t.status === 'failed' && whyNow(String(t.error || ''), t.at).split(/(?<=[.!?])\s/).filter(x => !/^Try again/.test(x)).join(' ')) || (t.status === 'stopped' ? 'Stopped.' : 'No answer came.');
   function standing(agent, i) {
     const mine = round.answers[i],
       unread = round.answers.some(t => t && t !== mine && t.status === 'done' && !hasRead(mine, t.by));
     if (!mine) return null;
     if (c.running && round.last && (mine.status === 'streaming' || mine.read?.status === 'streaming')) return h('span', { class: 'ans-pulse', role: 'img', 'aria-label': mine.status === 'streaming' ? 'Thinking' : c.two.length > 2 ? 'Reading the others' : 'Reading the other answer' });
-    const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? (c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.') : null;
+    const left = c.two.length > 2 ? 'Has not read the others.' : 'Has not read the other answer.';
+    const why = mine.status !== 'done' ? whyNot(mine) : unread && !c.running ? left + (mine.read?.status === 'failed' && mine.read.error ? ' ' + whyNot(mine.read) : '') : null;
     return why && h('span', { class: 'du-none' + (mine.status !== 'done' ? ' empty' : '') }, h('span', null, why), round.last && !c.running ? [b('Ask again', again), calls(c.callsLeft)] : null);
   }
 
@@ -263,7 +265,7 @@ function one(page, id, chosenId, note, place = 1) {
   let drawn = '',
     headed = [];
   function draw() {
-    const top = rows.scrollTop,
+    const top = inSight(rows),
       read = head.querySelector('.du-q')?.scrollTop || 0,
       held = spread.contains(document.activeElement) && { of: document.activeElement.closest('[data-of]')?.dataset.of, id: document.activeElement.closest('.du-point')?.dataset.id, text: document.activeElement.textContent, say: document.activeElement.classList.contains('du-say') };
     const a = c.anchor || {},
@@ -300,7 +302,7 @@ function one(page, id, chosenId, note, place = 1) {
         ? round.answers.map((t, i) => h('article', { class: 'du-whole ' + 'lr'[i], 'data-agent': c.two[i], 'aria-label': agentName(c.two[i]) }, three ? h('div', { class: 'du-who' }, name(c.two[i]), standing(c.two[i], i)) : null, (t?.claims || []).map(x => h('p', { class: 'voice', 'data-agent': t.by }, x.text))))
         : round.points.map(point)),
     );
-    rows.scrollTop = top;
+    putBack(rows, top);
     if (held && !spread.contains(document.activeElement)) {
       const p = held.id && [...rows.querySelectorAll('.du-point')].find(x => x.dataset.id === held.id)?.querySelector(`[data-of="${held.of}"]`);
       const same = p && (held.say ? p.querySelector('.du-say') : [...p.querySelectorAll('button')].find(x => x.textContent === held.text) || p.querySelector('.ec-acts button'));

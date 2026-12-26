@@ -4,6 +4,7 @@
 import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
+import { inSight } from './in-sight.js';
 import { toast } from './pieces.js';
 import { through } from './read.js';
 import { state } from './state.js';
@@ -62,14 +63,15 @@ export function placeName(r) {
 }
 
 // ---------- history ----------
-// trail mirrors the browser's entries (address, the scroll you left there, and a place's own finer
+// trail mirrors the browser's entries (address, what you had in sight there, and a place's own finer
 // position) for the tab's session, so a reload keeps Back working. at is where you are in it.
 export const trail = { entries: [], at: 0 };
 const saveTrail = () => { try { sessionStorage.setItem('alexandria.trail', JSON.stringify(trail)); } catch (e) {} };
-export const scrollTop = () => { const s = document.querySelector('#main .scroller'); return s ? s.scrollTop : 0; };
+/** Where you are in the open place (in-sight.js). The Reader and the Studio know better themselves, and have a number here. */
+export const standing = () => { const s = document.querySelector('#main .scroller'); return !s ? 0 : ['reader', 'studio'].includes(state.route?.surface) ? s.scrollTop : inSight(s); };
 const leaveMark = () => {
   const cur = trail.entries[trail.at];
-  if (cur && state.route && cur.hash === state.route.hash) cur.scroll = scrollTop();
+  if (cur && state.route && cur.hash === state.route.hash) cur.scroll = standing();
 };
 const addEntry = hash => { trail.at++; trail.entries.length = trail.at; trail.entries[trail.at] = { hash, scroll: 0 }; };
 /** The entry Back goes to, or null. */
@@ -103,7 +105,7 @@ export const redraw = ({ keepScroll = true, waits = false } = {}) => emit('route
     a Reader running on into the next chapter. finer is given back as route.state when you return. */
 export function replace(hash, { state: finer = null } = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
-  trail.entries[trail.at] = { hash, scroll: scrollTop(), state: finer };
+  trail.entries[trail.at] = { hash, scroll: standing(), state: finer };
   history.replaceState({ ax: trail.at }, '', hash);
   saveTrail();
   state.route = Object.assign(parse(hash), { state: finer });
