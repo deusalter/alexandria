@@ -123,7 +123,7 @@ try {
     is([await old.locator('h1').first().textContent(), await old.locator('.xd-view .xt').allTextContents()], ['Old way', ['The old way in']], 'the old one');
     await old.close();
     const torn = await open('Drawings/Torn.excalidraw.md', '.sheet .md-block');
-    must((await torn.locator('.sheet').innerText()).includes('Half of it'), 'the torn one');
+    await torn.waitForFunction(() => document.querySelector('.sheet')?.innerText.includes('Half of it')); // it can be read once its faces are there
     await torn.close();
   });
 
