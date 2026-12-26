@@ -7,6 +7,7 @@ import { A, AGENTS, agentName, api, date, hasWords, isChapter, openBook } from '
 import { emit, on } from './bus.js';
 import { commands, keyed, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
+import { inSight as inSightOf, putBack } from './in-sight.js';
 import { daysHref } from './edge.js';
 import { COMMON, HOW, beginsAt, bestIn, fold, grownIn, holds, holdsWhole, isSmall, loosely, marked, nearly, outgrown, saysIt, seek, telling, telltale, termsOf, unbroken } from './match.js';
 import { calledOf, iso, longDate, onlyDate } from './mind/dates.js';
@@ -361,11 +362,13 @@ function cutLines(lines) {
   }
   for (const e of list.querySelectorAll('.fi-line[dir=rtl]')) e.classList.toggle('long', e.scrollWidth > e.clientWidth + 2); // its end fades only when it is cut (a found word reaches a hair past its letters)
 }
+/** What a row is, wherever it stands among the others. */
+const idOf = x => [x.group, x.hash, x.is, x.more, x.name].filter(Boolean).join(' ');
 const rowOf = el => rows[el.closest('.fi-hit').dataset.i], lineOf = el => rowOf(el)?.line || '';
 
 // Groups that have your words stand before those that only nearly have them, and where a book has them in a row those are left out. The words in books are last: more of them come as you go on.
 function look(afresh = true) {
-  const at = afresh ? 0 : list.scrollTop, was = !afresh && chosen ? rows[chosen] : null, found = find(typed), sure = ([id]) => id !== 'words' && found.hits[id].some(x => !x.near), row = found.hits.words[0]?.inARow, some = GROUPS.filter(([id]) => found.hits[id].length && (!row || id === 'words' || sure([id]))).sort((a, b) => (a[0] === 'words') - (b[0] === 'words') || sure(b) - sure(a)); terms = found.terms; nearTerms = found.nearTerms; sought = found.instead || typed;
+  const at = afresh ? null : inSightOf(list, '.fi-hit'), was = !afresh && chosen ? rows[chosen] : null, found = find(typed), sure = ([id]) => id !== 'words' && found.hits[id].some(x => !x.near), row = found.hits.words[0]?.inARow, some = GROUPS.filter(([id]) => found.hits[id].length && (!row || id === 'words' || sure([id]))).sort((a, b) => (a[0] === 'words') - (b[0] === 'words') || sure(b) - sure(a)); terms = found.terms; nearTerms = found.nearTerms; sought = found.instead || typed;
   if (found.exact || asked.get(typed) !== null || terms.at(-1)?.s !== exactOf) exact = found.exact; exactOf = terms.at(-1)?.s; // while the books are asked again for the same last word it is as it was
   if (only !== 'all' && !found.hits[only].length && asked.get(typed) !== null) only = 'all';
   chips.replaceChildren(...[
@@ -380,7 +383,7 @@ function look(afresh = true) {
     return !first.length || first.length === all.length ? first : [...first, { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }];
   });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.is === was.is && (x.name === was.name || (x.note && x.hash))); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
-  const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
+  const drawn = afresh ? 60 : Math.max(60, shown, 30 + rows.findIndex(x => idOf(x) === at.seen[0]?.[0])); // as many as you had come past, so that the list stays where it is
   const none = !rows.length && asked.get(typed) !== null;
   // A name a file can have: no second .md, and no longer than a disk allows in any script.
   const name = none && terms.length && !found.why ? newName() : '';
@@ -393,7 +396,7 @@ function look(afresh = true) {
   if (held) [...list.children].forEach(x => x !== held && x.remove()); else list.replaceChildren();
   list.setAttribute('aria-busy', String(asked.get(typed) === null));
   if (none) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
-  more(drawn, false); wide = list.clientWidth; if (held) keep(held); list.scrollTop = at;
+  more(drawn, false); wide = list.clientWidth; if (held) keep(held); putBack(list, at, '.fi-hit');
   mark(afresh);
 }
 /** held stands before the new rows: it takes the place of the one that is the same, or goes. */
@@ -413,7 +416,7 @@ function more(upTo = shown + 60, loadMore = true) {
     const headed = !terms.length || only === 'all'; // the eye has the heading for what kind it is, the ear hears it with each
     if (headed && (!before || groupName(before) !== groupName(x))) list.append(h('p', { class: 'fi-group', role: 'presentation' }, groupName(x)));
     const title = x.line ? h('span', { class: 'fi-line' + (x.you ? ' mk-you' : ''), ...runs(x.line) }, foundBy(x, () => inLine(x.line))) : h('span', { class: 'fi-name', lang: languageOf(x.name) }, x.group === 'New note' ? x.name : text(x.name, Infinity, (x.near ? nearTerms : terms).map(t => ({ ...t, whole: false }))));
-    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : x.group === 'New note' ? ' new' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
+    list.append(h('div', { class: 'fi-hit' + (x.more ? ' more' : x.group === 'New note' ? ' new' : ''), role: 'option', id: 'hit-' + i, 'data-i': i, 'data-id': idOf(x), 'data-agent': x.agent || null, 'aria-selected': 'false', 'aria-description': headed ? groupName(x) : null },
       x.work ? h('i', { class: 'fi-cloth', style: { background: x.work.spineColor || null } }) : null,
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));

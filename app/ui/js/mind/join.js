@@ -3,6 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { called } from '../byline.js';
 import { curly, h } from '../dom.js';
+import { recall } from '../in-sight.js';
 import { hrefFor } from '../router.js';
 import { apart, placeOfWords } from '../../desk/withheld.js';
 import { draftWords, HEADING, isNote, noteAsPage, readNotes } from './note-leaf.js';
@@ -384,7 +385,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
           sureWord(d.strength),
         );
   const spoken =
-    talk && h('div', { class: 'th-talk', role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
+    talk && h('div', { class: 'th-talk', 'data-held': `${d.id} ${talk.length}`, role: 'group', 'aria-label': 'What was said about it', onscroll: () => faded() }, talk);
   const middle = h(
     'div',
     { class: 'thought', onscroll: () => settle() },
@@ -410,7 +411,7 @@ export function join(d, { talk = null, below = [], arriving = false } = {}) {
         last = spoken.querySelector('.th-answer:last-child');
       if (long) spoken.tabIndex = 0;
       else spoken.removeAttribute('tabindex');
-      if (long && last && !opened) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
+      if (long && last && !opened && !recall(spoken)) spoken.scrollTop += rect(last).top - rect(spoken).top - 12; // the newest answer, from its first word
       opened = true;
       faded();
     }
