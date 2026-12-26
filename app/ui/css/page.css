@@ -14,10 +14,10 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 @media (max-height: 720px) { .book { --title-low: 14vh; } }   /* in a low window a name of two lines still leaves room for the first words */
 html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
 :is(.text-title, .book-title) .one { white-space: nowrap; }   /* no line of a title begins with a dash, or breaks at a hyphen (together, in script.js) */
-.book .text-head { position: relative; } .book .column { isolation: isolate; }
+.book .text-head, .book .text-head > :not(.opens) { position: relative; }   /* over the drawing, as every paragraph is. The column is no layer of its own: a picture in it would no longer lie on the paper (mix-blend-mode, below) */
 /* What the theme draws behind it. It takes no room, is no word of the book, and is never in the way. */
 @media (forced-colors: active) { .opens, .ed-opens { display: none; } }
-.opens { position: absolute; inset: 0 0 auto; height: 0; z-index: -1; pointer-events: none; user-select: none; } .opens > * { position: absolute; }
+.opens { position: absolute; inset: 0 0 auto; height: 0; pointer-events: none; user-select: none; } .opens > * { position: absolute; }
 .book.scrolled, .ed-opens { overflow-x: clip; }   /* what is drawn beside a title ends where the page ends */
 /* Capitals stand apart from one another, and smaller: set as close as small letters they are a wall. */
 :is(.text-title, .book-title, .blk-h, .pp-t, .read-name).capitals { letter-spacing: .06em; } html[data-theme] .book :is(.text-title, .book-title).capitals { font-size: clamp(calc(30 * var(--u, 1px)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46) * .88), min(var(--title-most, calc(132 * var(--u, 1px))) * .7, var(--title-low, 100vh))); line-height: 1.02; letter-spacing: .045em; margin-inline-end: -.045em; } html[data-theme] .scan .text-title.text-title.capitals { font-size: calc(var(--t-5) * .72); }
@@ -48,6 +48,8 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 /* Verse stands where its own width puts it, not at the edge of a prose measure (--verse, measured by flow.js). */
 .book.verse .stanza, .book.verse .text-head { padding-inline-start: var(--verse, 0px); }
 .book .stanza { text-align: start; text-indent: 0; text-wrap: wrap; margin: 0 0 var(--line); break-inside: avoid-column; } .book p.blk + .stanza { margin-top: var(--line); }
+/* A long one goes on over the turn, two lines at least on either side. */
+.book .stanza.long { break-inside: auto; } .book .stanza.long .line { break-inside: avoid; } .book .stanza.long .line:first-child { break-after: avoid; } .book .stanza.long .line:last-child { break-before: avoid; }
 .book .unbroken .line { white-space: nowrap; } .book .stanza .line { display: block; padding-inline-start: calc(2.4em + var(--in, 0) * 1em); text-indent: -2.4em; } .book .stanza .line.quoted { text-indent: calc(-2.4em - var(--hang, .34em)); }
 .book .blk-quote { margin: calc(var(--line) * .5) 1.9em; font-size: .94em; text-indent: 0; padding: 0; border: 0; }
 .book .attribution { text-align: end; text-align-last: end; font-style: normal; color: var(--ink-soft); }
@@ -64,6 +66,7 @@ html[data-theme] .book .blk:dir(rtl) > .pn { right: auto; left: calc(100% + 14px
 .book .plate img { max-width: 100%; max-height: var(--pic-h); width: auto; height: auto; display: inline-block; vertical-align: top; }
 .book .plate.sized img { width: min(100%, var(--pic-w), calc(var(--pic-h) * var(--pic-form))); aspect-ratio: var(--pic-form); }
 html[data-light=day] :is(.book .plate img, .near-pic) { mix-blend-mode: multiply; }
+html[data-light=day]:is([data-theme=habitus], [data-theme=zwischenraum]) .book .plate { background: var(--leaf); }   /* their sheet lies in the layer below: a picture finds its colour here */
 html[data-light=night] :is(.book .plate img, .ed-plate img, .near-pic) { filter: brightness(.86); } html[data-light=night] .near-plate.closer .near-pic { filter: brightness(.82); }   /* a light one that fills the window glares */
 .book figcaption, .book caption { font-size: var(--t-2); line-height: var(--l-3); font-style: italic; color: var(--ink-soft); margin-top: var(--s-2); text-align: center; text-align-last: center; text-wrap: balance; }
 /* One that is larger than the column comes nearer: alone, on the paper of the book. */
