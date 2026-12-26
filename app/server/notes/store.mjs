@@ -66,7 +66,7 @@ import { fieldsIn } from './fields.mjs';
 import { getMachineHistoryTag, hadName } from '../history/engine.mjs';
 import { wasRenamed } from '../history/renamed.mjs';
 import { beginMove, endMove, finishMove, nameChanged } from './half-moved.mjs';
-import { movedInApp, wroteHere } from './moved-outside.mjs';
+import { comesBack, movedInApp, wroteHere } from './moved-outside.mjs';
 import { cannotBeHere, notForWindows } from './same-name.mjs';
 import { versionsGoAlong } from '../sync/pages.mjs';
 import { withRules } from '../sync/rules.mjs';
@@ -2121,6 +2121,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       }
     }
     await closeAsBefore(archiveDir, entry.originalPath, destRel, entry.isDir, entry.rules || null);
+    if (entry.rules) await comesBack(archiveDir, srcAbs, destRel, entry.isDir).catch(() => {});
 
     await moveFileOrDirAtomic(srcAbs, destAbs, () => {
       if (isThere(destAbs)) throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
