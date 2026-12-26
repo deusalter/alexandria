@@ -351,10 +351,11 @@ export function makeFlow(scroller, o) {
   function filled(P) {
     const c = P.page.classList, leafOf = (r) => Math.round((r.left - P.col.getBoundingClientRect().left + P.col.scrollLeft) / (geo.measure + geo.fold)); if (c.contains('close')) { c.remove('close'); compose(P); evenHead(P); }
     for (const el of P.col.querySelectorAll('.stanza.goes')) el.classList.remove('long', 'goes');
+    if (!P.page.isConnected || !P.col.getClientRects().length) return;   // not in sight: it is counted again when it is
     const first = P.col.querySelector(':scope > .text-head ~ .blk:not(.blk-h, .plate)');
-    if (!geo.spread && first?._text && leafOf(first.getClientRects()[0]) === 1) { c.add('close'); compose(P); evenHead(P); if (leafOf(first.getClientRects()[0]) && !first.matches('.stanza')) { c.remove('close'); compose(P); evenHead(P); } }
+    if (!geo.spread && first?._text && first.getClientRects().length && leafOf(first.getClientRects()[0]) === 1) { c.add('close'); compose(P); evenHead(P); if (leafOf(first.getClientRects()[0]) && !first.matches('.stanza')) { c.remove('close'); compose(P); evenHead(P); } }
     for (const el of P.col.querySelectorAll(':scope > .stanza:not(.long)')) {
-      if (el.childElementCount < 6) continue; const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || leafOf(at) === leafOf(up)) continue;
+      if (el.childElementCount < 6) continue; const up = [...(el.previousElementSibling?.getClientRects() || [])].at(-1), at = el.getClientRects()[0]; if (!up || !at || leafOf(at) === leafOf(up)) continue;
       if (P.col.getBoundingClientRect().top + geo.pageH - up.bottom > geo.pageH * (c.contains('verse') ? .4 : .22)) el.classList.add('long', 'goes');
     }
   }
