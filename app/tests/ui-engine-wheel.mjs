@@ -35,6 +35,13 @@ try {
     const turned = await look(p); assert.ok(turned.off != null && Math.abs(turned.off) < 45, `turned: ${JSON.stringify(turned)}`); lies(turned, 'turned');
     await p.close();
   });
+  await runner.check('under the blank sheet of the Studio the wheel lies whole, at both sides of it and with no second leaf', async () => {
+    for (const [w, h] of [[1280, 800], [1920, 1080]]) {
+      const p = await t.page('#studio', { w, h, ready: '.blank-sheet' }); await wear(p); await rest(p);
+      const s = await p.evaluate(() => { const box = (q) => document.querySelector(q)?.getBoundingClientRect(), d = box('.blank-sheet .w-disc'), b = box('.blank-sheet'); return { left: b.left - d.left, right: d.right - b.right, low: d.left, second: !!document.querySelector('.blank-sheet :is(.w-leaf, .w-edge, .w-hand)') }; });
+      assert.ok(s.left > 100 && s.right > 100 && s.low >= 0 && !s.second, `${w}: ${JSON.stringify(s)}`); await p.close();
+    }
+  });
   await runner.check('the rule at the edges stands whole beside every place, and fits the window when it changes', async () => {
     const p = await t.page('#library', { ready: '.st-book' }); await p.evaluate(() => AX.userSetTheme('engine')); await p.waitForSelector('.pe-stave');
     for (const hash of ['#library', '#human-memory', '#discovery', '#sources', '#settings']) for (const [width, height] of [[1280, 800], [1500, 950]]) {

@@ -3,6 +3,7 @@
 // as it stands there, and nothing else. With --write what is heard is put on the page instead, to be read through.
 import fs from 'node:fs';
 import { EAR, listen, twice } from './ear.mjs';
+import { ownTime } from './helpers/time.mjs';
 import { PAGE, bringBook, heardAs, keyOf, lineOf, rowsOf } from './helpers/by-ear.mjs';
 import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 
@@ -13,8 +14,8 @@ await runner.check('Every line of the tables can be read, and one that cannot is
 const srv = await startRealServer(), browser = await launchBrowser({ args: EAR }), errors = [];
 try {
   await bringBook(srv);
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
-  const page = await ctx.newPage(), ear = await listen(page); page.setDefaultTimeout(process.env.CI ? 30000 : 9000); page.on('pageerror', (e) => errors.push(e.message));
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await ownTime(ctx); await authenticateContext(ctx, srv);
+  const page = await ctx.newPage(), ear = await listen(page, { held: true }); page.setDefaultTimeout(process.env.CI ? 30000 : 9000); page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' }); await page.waitForSelector('.page.library'); await ear.said({ quiet: 500 });
 
   const lines = text.split('\n'); let broken = false;

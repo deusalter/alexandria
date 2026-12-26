@@ -492,7 +492,7 @@ function send(o, words) {
   return true;
 }
 
-/** The question goes to two at once, and their answers have a page of their own. The words stay here until it is on its way. */
+/** The question goes to two or three at once, and their answers have a page of their own. The words stay here until it is on its way. */
 async function askTwo(o, prompt) {
   if (o.off) return;
   o.off = true;
@@ -637,7 +637,7 @@ function glossOfTwo(s) {
   const at = s.parting;
   const names = h('div', { class: 'who label' }, ...(at ? [h('b', { class: 'mk-name', 'data-agent': at.by }, agentName(at.by)), ` · ${agentName(at.against)} disagrees`] : s.two.flatMap((a, i) => [i ? ' · ' : '', h('b', { class: 'mk-name', 'data-agent': a }, agentName(a))])));
   return h('div', { class: 'gloss mk-agent', 'data-agent': at ? at.by : s.two[0], 'data-two': s.id }, names, h('div', { class: 'gx' }, at ? firstWords(at.text, 36) : h('span', { class: 'mk-asked' }, s.prompt)),
-    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, 'Read both'));
+    at ? h('div', { class: 'gf' }, h('span', { class: 'mk-asked' }, s.prompt)) : null, h('a', { class: 'gloss-toggle', href: '#two/' + s.id }, s.two.length > 2 ? 'Read all three' : 'Read both'));
 }
 /** The same with all that the archive has of it now: null if it is gone, nothing while it is being answered. */
 async function wholeGloss(id) {

@@ -4,14 +4,31 @@ const readable = (line) => {
   try { const v = JSON.parse(line.replace(/^\uFEFF/, '')); return Boolean(v) && typeof v === 'object' && !Array.isArray(v); } catch { return false; }
 };
 const idOf = (line) => /"id"\s*:\s*"([^"\\]+)"/.exec(line)?.[1];
+const norm = (line) => line.replace(/^\uFEFF/, '').replace(/\r$/, '');
 
-/** A record written onto the end of a torn line, with no line break between them, is still a whole record. */
-function split(line) {
-  for (let i = line.indexOf('{', 1); i > 0; i = line.indexOf('{', i + 1)) {
-    const tail = line.slice(i);
-    if (tail.startsWith('{"id"') && readable(tail)) return [line.slice(0, i), tail];
+/** Whether a record may stand inside the one that `before` begins: after a colon, or in a list. */
+function mayBeInside(before) {
+  const open = [];
+  let last = '';
+  for (const [sign] of before.matchAll(/"(?:[^"\\]|\\.)*(?:"|$)|\S/g)) {
+    if (sign[0] === '"' && (sign.length < 2 || !sign.endsWith('"'))) return false; // in the middle of its words
+    if (sign === '{' || sign === '[') open.push(sign);
+    else if ((sign === '}' || sign === ']') && !open.pop()) return false;
+    last = sign;
   }
-  return [line, null];
+  return open.length > 0 && (last === ':' || last === '[' || (last === ',' && open.at(-1) === '['));
+}
+
+/**
+ * A record written onto the end of a torn line, with no line break between them, is still a whole record: [torn, tail].
+ * Where it may be a part of the torn one, as a reply is, nobody can tell them apart: `inside` has it.
+ */
+function split(line) {
+  for (let i = line.indexOf('{"id"', 1); i > 0; i = line.indexOf('{"id"', i + 1)) {
+    const tail = line.slice(i);
+    if (readable(tail)) return mayBeInside(line.slice(0, i)) ? { torn: line, inside: tail } : { torn: line.slice(0, i), tail };
+  }
+  return { torn: line };
 }
 
 /**
@@ -21,8 +38,10 @@ function split(line) {
  */
 export function mend(current, earlier, ids = []) {
   const lines = current.toString('utf8').split('\n');
-  const old = earlier.toString('utf8').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() && readable(l));
+  const old = earlier.toString('utf8').split('\n').map(norm).filter((l) => l.trim() && readable(l));
   const have = new Set(lines.filter((l) => l.trim() && readable(l)).map(idOf).filter(Boolean));
+  const lineHere = new Set(lines.map(norm));
+  const isHere = (l) => lineHere.has(l) || have.has(idOf(l));
   const out = [];
   let whole = 0;
   let mended = 0;
@@ -30,15 +49,21 @@ export function mend(current, earlier, ids = []) {
   for (const line of lines) {
     if (!line.trim()) { out.push(line); continue; }
     if (readable(line)) { whole++; out.push(line); continue; }
-    const bare = line.replace(/\u0000+/g, '').trim();
+    const bare = norm(line).replace(/\u0000+/g, '').trim();
     if (!bare) { mended++; continue; } // a run of nothing
-    if (readable(bare)) { out.push(bare); have.add(idOf(bare)); whole++; mended++; continue; }
-    const [torn, tail] = split(bare);
-    const id = idOf(torn);
-    const was = (id && old.find((l) => idOf(l) === id)) || (torn.length >= 20 && old.find((l) => l.startsWith(torn)));
-    if (was && !have.has(idOf(was))) { out.push(was); have.add(idOf(was)); mended++; }
-    else { out.push(tail ? torn : line); left++; } // left exactly as it was
-    if (tail) { out.push(tail); have.add(idOf(tail)); whole++; mended++; }
+    const keep = (l) => { out.push(l); lineHere.add(l); if (idOf(l)) have.add(idOf(l)); whole++; mended++; };
+    if (readable(bare)) { keep(bare); continue; }
+    const { torn, tail, inside } = split(bare);
+    if (readable(torn)) keep(torn); // two whole ones
+    else {
+      const id = idOf(torn);
+      const free = old.filter((l) => !isHere(l) && !(tail && (l === tail || idOf(l) === idOf(tail))));
+      const was = (torn.length >= 20 && free.find((l) => l.startsWith(torn))) || (id && free.find((l) => idOf(l) === id));
+      // What can be read in it goes only when the earlier copy has it too.
+      if (was && (!inside || was.includes(inside))) { out.push(was); lineHere.add(was); if (idOf(was)) have.add(idOf(was)); mended++; }
+      else { out.push(tail ? torn : line); left++; } // left exactly as it was
+    }
+    if (tail) keep(tail);
   }
   while (ids.length && out.length && !out.at(-1).trim()) out.pop();
   for (const line of old) if (ids.includes(idOf(line)) && !have.has(idOf(line))) { out.push(line); have.add(idOf(line)); mended++; }
