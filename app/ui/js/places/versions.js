@@ -95,7 +95,8 @@ export function mount(main, route, ctx) {
   /** One page out of both, yours to finish by hand before it is kept. */
   function byHand(words) {
     const box = h('textarea', { class: 'tw-hand', 'aria-label': name(c), spellcheck: 'true' });
-    const from = id + '\n' + together(parts, picks);
+    // Settled elsewhere there are no passages any more: what you go on with is what you wrote in last.
+    const from = (one && lastWritten()?.[0]) || id + '\n' + together(parts, picks);
     // The words you had written stay when the page changed under them. You find them again until you take passages of the page as it is now.
     const last = lastWritten((k, x) => k === from || (!taken() && x.rev !== rev()));
     if (typeof words !== 'string' && last && last[0] !== from) toast('One of the two has changed since you wrote this.', 6000);
