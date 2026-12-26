@@ -371,9 +371,15 @@ async function main() {
         onDelta(JSON.stringify({
           claims: [
             {
-              claim: 'You return to dawn water scenes when framing new openings.',
-              about: 'you',
+              claim: 'New openings are framed by dawn water scenes.',
+              about: 'work',
               sure: 0.72,
+              evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
+            },
+            {
+              claim: 'You are at your best before dawn.',
+              about: 'you',
+              sure: 0.9,
               evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
             },
             {
@@ -402,7 +408,7 @@ async function main() {
         const events = parseSseEvents(await resp.text());
         assert.ok(events.some((e) => e.event === 'reading' && typeof e.data.title === 'string'));
         const claimEvents = events.filter((e) => e.event === 'claim');
-        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
+        assert.equal(claimEvents.length, 1, 'Only the claim about the work, with real ref and real quote, should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
         assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
