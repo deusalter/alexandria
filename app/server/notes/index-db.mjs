@@ -8,7 +8,7 @@ import { enough, fold, isSmall, loosely, nearly, spelled, telltale, WORD } from 
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
-import { watchTree } from '../watch-tree.mjs';
+import { watchFolder, watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
@@ -508,7 +508,7 @@ function attachNotesWatcher(archiveDir, entry) {
       watcher = watchTree(root, onWatchEvent, { skip: (rel) => path.basename(rel).startsWith('.') });
     } catch (err) {
       if (err && (err.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM' || err.code === 'ENOSYS')) {
-        watcher = fs.watch(root, { recursive: false, persistent: false }, onWatchEvent);
+        watcher = watchFolder(root, { recursive: false, persistent: false }, onWatchEvent);
       } else {
         throw err;
       }
