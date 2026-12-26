@@ -5,7 +5,7 @@ import { sentences } from '../desk/sentences.js';
 import { closed, NOTES, struck } from '../desk/withheld.js';
 import { FORMULA, read } from './formula.js';
 import { through } from './read.js';
-import { bookName, hrefFor } from './router.js';
+import { bookName, hrefFor, parse } from './router.js';
 import { store } from './store.js';
 import { calledOf } from './mind/dates.js';
 import { stem, toNote } from './mind/folders.js';
@@ -311,6 +311,14 @@ function reading() {
   const kept = store.get('place.' + w.id, null) || {}, id = kept.textId || (begun && String(last).startsWith('t-') && workOf(last) === w ? last : opening(w)), leaf = pictures(w) && begun && store.get('leaf.' + w.id, 1);
   // By its chapter the Reader opens where you stopped only in the book you read last (ui/reader/index.js): one you come back to is opened by its own name.
   return Object.assign(open('reading', w, id, { ...kept, leaf }), { href: '#reader/' + (begun && id && (id === last || !kept.textId) ? id : w.id), keys: ['last.reader', 'place.' + w.id], mark: [id, kept.block, kept.at, leaf || ''].join(' ').trim() });
+}
+/** Where Enter goes from the page: the address you were at last, or, when that is in a book you have read to its end, the book you go on with.
+    shown: where the page itself goes on. A book you have not begun is opened only when it stands there. */
+export function goOn(left, shown = null) {
+  const at = left ? parse(left) : null, was = at?.surface === 'reader' && workOf(at.arg || store.get('last.reader', null) || '');
+  if (!was || !A.get(was.id) || !through(was)) return left;
+  const { begun, w } = inHand();
+  return shown || (begun && w !== was && reading().href) || left;
 }
 /** For a day with nothing new, and no mark that comes back: the opening of another book of yours. Each comes once in sixty days. */
 function shelf(id, day, shown) {

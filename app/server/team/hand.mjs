@@ -1,6 +1,6 @@
 // An agent's hand on a text: what it hands in, where exactly each change stands, and how it goes in and comes out again.
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
-import { anchor, reworded, runs } from '../../ui/desk/passage.js';
+import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { known, placeOf } from '../../ui/team/near.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
@@ -23,6 +23,9 @@ export const formFor = (nonce) => [
 <what stands there after your change>
 @@${nonce} why
 <the reason, in at most twenty words>
+@@${nonce} story
+<only when something in the story is otherwise after this change, an event, a fact, what somebody did or knows: first the name of whom or what it concerns and a colon, then what it is now, in at most twenty words>
+@@${nonce} propose <the reference of a chapter or note, for a change that goes further than the request; its words, instead, why and story follow in the same way. It is not put in: the writer sees it and decides>
 @@${nonce} page <a title for a new page of notes>
 <the page, in Markdown, without its title>
 @@${nonce} gone <the reference of a note that should go to the trash, only if the request asks for that>
@@ -35,7 +38,7 @@ const unfenced = (s) => { const t = s.replace(/^\s*\n|\n\s*$/g, ''), m = /^```[^
 
 /** The answer in its pieces. One that broke off loses its last piece: half a change is never made. */
 export function readAnswer(raw, nonce) {
-  const out = { say: '', changes: [], pages: [], gone: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|words|instead|why|page|gone|say|end)\\b[ \\t]*(.*)$`);
+  const out = { say: '', changes: [], pages: [], gone: [], whole: false }, sign = new RegExp(`^[ \\t>*\`]*@@${nonce}[ \\t]+(change|propose|words|instead|why|story|page|gone|say|end)\\b[ \\t]*(.*)$`);
   const parts = []; let before = '';
   for (const line of plain(raw).split('\n')) {
     const m = sign.exec(line); if (m) parts.push({ kind: m[1], name: m[2].replace(/[`*]+$/, '').trim(), body: [] });
@@ -46,9 +49,10 @@ export function readAnswer(raw, nonce) {
   let now = null;
   for (const { kind, name, body } of parts) {
     const text = unfenced(body.join('\n'));
-    if (kind === 'change') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '' }; out.changes.push(now); }
+    if (kind === 'change' || kind === 'propose') { now = { ref: name.replace(/^[[<]|[\]>]$/g, ''), why: '', ...(kind === 'propose' && { proposed: true }) }; out.changes.push(now); }
     else if (kind === 'words' || kind === 'instead') { if (now) now[kind] = text; }
     else if (kind === 'why') { if (now) now.why = tidy(text, 280); }
+    else if (kind === 'story') { const s = tidy(text, 280); if (now && /\p{L}/u.test(s) && !/^\W*(?:nothing|none|no|n\/a)\W*$/i.test(s)) now.story = s; }
     if (['page', 'gone', 'say'].includes(kind)) now = null;
     if (kind === 'page') out.pages.push({ title: tidy(name, 120), text: text.trim() });
     else if (kind === 'gone') out.gone.push({ ref: name.replace(/^[[<]|[\]>]$/g, '') });
@@ -91,6 +95,8 @@ export function changeIn(text, { words, instead }, { note = false } = {}) {
 const paragraphs = (text) => { const out = []; let at = 0; for (const t of text.split(/(\n\s*\n)/)) { if (t.trim()) out.push({ from: at, to: at + t.trimEnd().length, text: t.trimEnd() }); at += t.length; } return out; };
 /** The paragraphs a change touches. */
 const around = (text, c) => { const start = c.at + /^\s*/.exec(c.words)[0].length, end = Math.max(start, c.at + c.words.trimEnd().length), all = paragraphs(text), l = all.filter((p) => p.from <= end && p.to >= start), last = all.findLast((p) => p.from <= start) || all[0]; return l.length ? { from: l[0].from, to: l.at(-1).to } : last || { from: 0, to: text.length }; };
+/** Whether a change stands in the paragraphs of these words (where they were pointed at). */
+export function besideWords(text, part, asked) { const at = locate(text, part), c = changeIn(text, asked); if (at < 0 || c.problem) return true; const p = around(text, { at, words: part.words }); return c.at <= p.to && c.at + c.words.length >= p.from; }
 const once = (text, part) => { const i = text.indexOf(part); return i >= 0 && text.indexOf(part, i + 1) < 0 ? i : -1; };
 /** Where these paragraphs stand whole, with nothing written on to either end of them. */
 const whole = (text, part) => { const i = once(text, part), l = paragraphs(text); return i >= 0 && l.some((p) => p.from === i) && l.some((p) => p.to === i + part.length) ? i : -1; };
@@ -163,4 +169,15 @@ export function layIn(text, list) {
   const beside = done.map(({ now, ...c }) => { const at = c.at + more; more += c.instead.length - c.words.length; const { before, after } = anchor(out, at, at + c.instead.length); return { ...c, to: at, ...((before !== c.before || after !== c.after) && { now: { before, after } }) }; }); return { text: out, done: beside, crossed };
 }
 /** Whether so much would go that you should see it first: the chapter, half of it, or more than two hundred words. */
+const A_PASSAGE = 25;
+/** More than a sentence goes, and little or nothing comes in its place. */
+const ENDS = /(?<!(?:^|[^\p{L}])(?:[A-HJ-Z]|Mrs?|Ms|Dr|St|Prof|Sr|Jr))[.!?…]+["'”’»)\]*_]*(?=\s+[^\p{Ll}\s]|\s*$)/gu, one = (s) => flat(s).replace(/\s+/g, ' ').trim();
+/** What goes out of a text with a change, and is neither said in other words nor only moved: { words, sentences }. */
+export function cutBy(words, instead) {
+  const cut = { words: 0, sentences: 0 }, now = one(instead);
+  for (const r of runs(words, instead)) { const out = words.slice(r.from, r.to), gone = wordsIn(out), put = wordsIn(r.insert), ends = (out.match(ENDS) || []).length; if (put * 3 >= gone || (gone < 6 && !ends) || now.includes(one(out))) continue; cut.words += gone - put; cut.sentences += ends; }
+  return cut;
+}
+/** More than a sentence, all of these together. */
+export const takesOut = (cuts) => cuts.reduce((n, c) => n + c.words, 0) >= A_PASSAGE || cuts.reduce((n, c) => n + c.sentences, 0) > 1;
 export function tooMuch(before, after) { const a = wordsIn(before), b = wordsIn(after); return (a > 0 && !b) || a - b > LARGE_DELETE_WORDS || (a > 40 && b < a / 2); }
