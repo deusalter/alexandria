@@ -52,6 +52,9 @@ kit.registerTheme({
     // The room: a lamp's falloff on the cloth and a little grain. Never under the leaf.
     ornament(el, ctx) {
       if (ctx.surface === 'graph') return;
+      // Beside what you threw away is the wall it hung on (bare.js). The room is drawn after the place that stands in it.
+      const trash = kit.state.route?.arg === 'trash' && ctx.surface === 'human-memory' && document.querySelector('#main .nts');
+      if (trash) import('./bare.js').then((m) => trash.isConnected && m.bare(trash), (e) => console.error('bare', e));
       const d = document.createElement('div'); d.className = 'z-lamp'; el.append(d);
     },
     // The leaf: the print the book lies on, spanning the text and your margin, pinned.

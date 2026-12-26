@@ -285,6 +285,10 @@ html[data-theme=zwischenraum] .st-book.yours { background: #e4d8b8; } html[data-
 html[data-theme=zwischenraum] .st-book.offered:not(.unknown)::before { content: ""; position: absolute; inset: 0; background: rgba(20, 20, 18, .7); transition: opacity var(--m-2); } html[data-theme=zwischenraum] .st-book.offered:is(:hover, [aria-selected=true])::before { opacity: 0; } html[data-theme=zwischenraum] .st-book.offered:not(:hover, [aria-selected=true]) { color: #ece7db; } html[data-theme=zwischenraum] .st-book.offered > * { z-index: 1; }
 html[data-theme=zwischenraum] .st-book.unknown { background: none; color: #ece7db; outline: 1px dashed rgba(236, 231, 219, .5); outline-offset: -1px; box-shadow: none; } html[data-theme=zwischenraum] .st-book.unknown[aria-selected=true] { outline: calc(3 * var(--u)) solid #c9432a; }
 html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-top: calc(6 * var(--u)); color: var(--ground-ink); }
+/* What you threw away, and the wall it hung on (bare.js). */
+.z-bare { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; overflow: hidden; pointer-events: none; --cloth: #565042; --weft: #605a4b; --warp: #4d483b; } html[data-light=night] .z-bare { --cloth: #37332b; --weft: #3e3a31; --warp: #312e27; } .z-bare svg { display: block; }
+.z-cloth { fill: var(--cloth); } .z-weft { stroke: var(--weft); } .z-warp { stroke: var(--warp); } .z-black { fill: #0b0b0a; } .z-dust { stroke: #8b8472; stroke-width: 1; } .z-hole { fill: #000; stroke: #8b8472; stroke-width: 1; } .z-crop { fill: none; stroke: var(--red-dark); stroke-width: calc(2.4 * var(--u)); }
+
 /* The one book beside its details is not a choice among others: nothing red goes round it. */
 html[data-theme=zwischenraum] .det-body .st-book[aria-selected=true] { box-shadow: none; }
 /* On the morning page a book is a print by itself, its white edge a part of it. */
