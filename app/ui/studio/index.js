@@ -3,12 +3,12 @@
 import { StateEffect, Transaction } from '../vendor/codemirror/state.js';
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
-import { altKey, macsPress, keyed, optionWrites } from '../js/commands.js';
+import { altKey, keyLabel, macsPress, keyed, optionWrites } from '../js/commands.js';
 import { looks, quoted } from '../js/dom.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit, fits } from '../reader/type.js';
 import { letters, TYPE } from './letters.js';
-import { add, again as saidTwice, bodyOf, indexAt, joinUp, places, propsEnd, section, sectionOf, sections, split, unseen, wordsIn } from './text.js';
+import { add, again as saidTwice, bodyOf, indexAt, joinUp, places, propsEnd, section, sectionOf, sections, split, structural, unseen, wordsIn } from './text.js';
 import { shownName } from './setting.js';
 import { makeEditor } from './editor.js';
 import { CALL } from './setting.js';
@@ -114,10 +114,25 @@ export function mount(host, route, ctx) {
   // ---- the foot ----
   let telling = 0, sayTimer = 0, numbers = [], yields = []; const AND = '  ·  ';
   // What stands at the foot: a name, and its numbers. Where there is no room for all of them, the first to go are those in `first`; none is ever cut.
-  function told(name, all, first) { numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse(); place.replaceChildren(h('bdi', { class: 'read-name' }, name), h('span', { class: 'read-n' })); brief(); }
+  function told(name, all, first) { numbers = all ? all.split(AND) : []; yields = first || numbers.slice(1).reverse(); const to = !days?.open && gone(), lead = to ? wayBack(to) : h('bdi', { class: 'read-name' }, name); if (lead.isConnected) { place.querySelector('.read-n').textContent = ''; } else place.replaceChildren(lead, h('span', { class: 'read-n' })); brief(); }
   function brief() { const n = place.querySelector('.read-n'); if (!n) return; let left = numbers; n.textContent = left.join(AND); for (const x of yields) { if (left.length < 2 || place.scrollWidth <= place.clientWidth) return; left = left.filter((y) => y !== x); n.textContent = left.join(AND); } }
   /** Your place, for the next time and for the morning page. */
-  const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
+  // ---- the way back ----
+  // Where you wrote last, or where you were when the Studio opened. Gone from there to look at something, by whichever way,
+  // you are led back at the foot, as in the Reader; until you write where you are now, which is more than to mend a word there.
+  const WROTE = 'wrote.' + ms.id; let left = null, since = 0, mine = 0;   // mine: how much you may write elsewhere before that is your place: much when you wrote there just now, a few words when it was an earlier time, none when you only were there
+  const inChapter = (pos, state = st()) => { const s = section(state, indexAt(state, pos)); return { n: s.n, kind: s.kind, at: pos - s.pos }; }, stands = (p, state = st()) => { const s = p && sectionOf(state, p.kind || 'chapter', p.n); return s ? Math.min(s.end, s.pos + Math.max(0, p.at || 0)) : null; };
+  function gone() { if (left === null || !view) return null; const here = st().selection.main.head, a = indexAt(st(), Math.min(left, st().doc.length)), b = indexAt(st(), here); return Math.abs(left - here) > 2000 || Math.abs(a - b) > 1 ? section(st(), a) : null; }
+  function keepUp(u) {
+    if (left === null) return; const moved = u.transactions.some((t) => t.annotation(structural));
+    if (u.docChanged) left = moved ? stands(inChapter(Math.min(left, u.startState.doc.length), u.startState), u.state) ?? Math.min(left, u.state.doc.length) : u.changes.mapPos(left, 1);
+    if (moved || !u.docChanged || !u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) return;
+    const here = () => { left = st().selection.main.head; since = 0; mine = 240; }; if (!mine || !gone()) return here();
+    u.changes.iterChanges((a, b, c, d) => { since += Math.max(b - a, d - c); }); if (since > mine) here();
+  }
+  function goBack() { const to = gone(); if (!to) return false; shut(null); uncover(); since = 0; go(left, { y: geo.H * .42 }); ctx.announce?.(nameOf(to)); return true; }
+  const wayBack = (s) => { const says = 'Back to ' + (s.i === now()?.i ? 'where you were' : s.kind === 'chapter' && !essay ? generic(s.i, st()) : nameOf(s)), was = place.querySelector('.way-back'); if (was?.textContent === says) return was; return h('button', { type: 'button', class: 'way-back', ...(keyLabel('Alt ←') === 'Alt ←' ? keyed('Alt ←', nameOf(s)) : { title: nameOf(s) }) /* on a Mac ⌥ ← moves by a word */, onclick: goBack }, says); };
+  const keepPlace = (s) => { store.set(PLACE, { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }); if (mine) store.set(WROTE, inChapter(Math.min(left, st().doc.length))); if (s.kind === 'chapter') store.set('last.studio', ms.id + '/' + two(s.n)); };
   function tell() {
     if (telling) return; telling = setTimeout(tellNow, 250);
   }
@@ -278,6 +293,7 @@ export function mount(host, route, ctx) {
     const k = alt ? 'alt+' + alt : [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', (cap || e.key).toLowerCase()].filter(Boolean).join('+');
     if (e.key === 'Escape' && root.contains(e.target) && !e.target.closest?.('.tp-names')) { if (line.open) { line.close(); return true; } if (foot.contains(e.target)) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } } if (!only && (sides?.hush(e.target) || desk?.near.hush(e.target))) return true; if (desk?.near.holds(e.target)) return false; const { main } = st().selection, chose = !only && e.target === view.contentDOM && !main.empty; if (chose) view.dispatch({ selection: { anchor: main.head } }); if (!only && root.classList.contains('away')) { wake(); return view.hasFocus; } if (!chose) setTimeout(() => { const s = now(); if (!dead && s && document.activeElement === document.body) ctx.announce?.(nameOf(s)); }); return chose; }   // you have left the words: where you are is said. In a note, Esc leads back to the text at once; what you had chosen, or Find for you, is let go first and the caret stays
     if (e.key === 'Escape' && e.target === document.body) { const p = [contents, people, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } if (sides?.hush(page)) return true; }   // what you pressed last has gone, and the panel is still open
+    if (k === 'alt+arrowleft' && !optionWrites(e) && goBack()) return true;
     const back = e.shiftKey && (k === 'f3' || k === 'mod+g'); if (!doing[k] || (e.shiftKey && !back && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; desk?.pictures.back(); doing[k](back); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   let tabbed = false; const onKey = (e) => { tabbed = e.key === 'Tab'; if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
@@ -295,6 +311,7 @@ export function mount(host, route, ctx) {
   function update(u) {
     if (u.docChanged) beside?.follow(u);
     if (kept && u.docChanged) kept.sel = kept.sel.map(u.changes);
+    keepUp(u);
     if ((asked || days?.open || versions?.covers) && u.transactions.some(seen)) uncover();
     if (u.docChanged && draft && chapterless()) queueMicrotask(aChapter); // an undo history kept from before it was so
     draft.changed(u); draftVoice?.changed(u); if (aloud && !drawing) drawing = requestAnimationFrame(() => { drawing = 0; if (!dead) aloud.draw(); }); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: u.transactions.some((t) => t.isUserEvent('structure')) ? 96 : 5 } }); if (u.docChanged || u.selectionSet) tell();
@@ -320,7 +337,7 @@ export function mount(host, route, ctx) {
       versions: fetched(() => import('./versions.js'), (m) => { versions = m.makeVersions({ ...room, onClose: out('versions') }); }),
       days: fetched(() => import('./days.js'), (m) => { days = m.makeDays({ host: page, num, scale: () => ctx.scale?.() || 1, load: async () => { await draft.save(); const got = await draft.days(), { words } = goals(); return { ...got, target: words ? { left: Math.max(0, words - got.words) } : null }; }, foot: (...t) => { root.classList.toggle('dayed', t.length > 0); if (t.length) told(...t); else tell(); }, open: (day, n) => toggle('versions', null, { day, n, back: () => toggle('days', null, day) }), onClose: out('days') }); }),
     };
-    await draft.start(st()); if (dead) return; speaking(); landing(route, false); noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush(); (window.requestIdleCallback || setTimeout)(soon); firstWords(view, ms, store, entitle);
+    await draft.start(st()); if (dead) return; speaking(); const wrote = stands(store.get(WROTE, null)), was = stands(store.get(PLACE, null)); landing(route, false); mine = wrote === null ? 0 : 40; left = wrote ?? was ?? st().selection.main.head; noteDay(300); aloud?.start(); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(null, false); press(buttons.beside, true); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush(); (window.requestIdleCallback || setTimeout)(soon); firstWords(view, ms, store, entitle);
   }
   const bodyless = (t) => t.replace(/\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
   let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; page.classList.toggle('cut', view.scrollDOM.scrollTop > 8); if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
@@ -328,7 +345,7 @@ export function mount(host, route, ctx) {
   // the place that says whether the keyboard comes here (focus()).
   function landing(r, focus = true) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
-    if (words && s) { const i = bodyOf(st(), s).indexOf(words); if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
+    if (words && s) { const body = bodyOf(st(), s); let i = body.indexOf(words); for (let k = Number(r.query.get('nth')) || 0, j = i; k > 0 && (j = body.indexOf(words, j + 1)) >= 0; k--) i = j; if (i >= 0) return go(s.body + i, { focus, to: s.body + i + words.length }); }
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const x = sections(st()).find((x) => x.kind === 'chapter'); pos = !essay && !x.title.trim() && !st().sliceDoc(x.body, x.end).trim() ? x.head : x.body; }   // you begin with the chapter's name, and Enter goes on into the text
     const inside = section(st(), indexAt(st(), pos)); go(pos, { focus, y: inside && pos <= inside.body + 1 ? air(inside) : geo.H * .42 });
   }
