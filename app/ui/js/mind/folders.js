@@ -1,5 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
-import { A, api } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
@@ -89,6 +89,9 @@ on('elsewhere', ({ changes, own }) => {
 });
 
 // ---------- the column: one folder, like a page of contents ----------
+const onlyPictures = f => !f.notes && f.pictures > 0 && f.pictures === f.attachments;
+const counted = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }), // Day 2 comes before Day 10, and apple before Zoo
+  byName = (list, name) => list.map(x => [name(x), x]).sort((a, b) => counted.compare(a[0], b[0])).map(x => x[1]);
 async function level(folder, again) {
   if (!again && levels.has(folder)) return levels.get(folder);
   const [tree, list] = await Promise.all([
@@ -97,9 +100,9 @@ async function level(folder, again) {
   ]);
   const it = {
     trail: tree.trail || [],
-    folders: tree.folders || [],
-    files: (tree.files || []).filter(f => !isNote(f.path)),
-    notes: (list.notes || []).filter(n => isNote(n.path)),
+    folders: [...(tree.folders || [])].sort((a, b) => onlyPictures(a) - onlyPictures(b)), // those after the ones with something to read
+    files: byName((tree.files || []).filter(f => !isNote(f.path)), f => called(f.name)),
+    notes: byName((list.notes || []).filter(n => isNote(n.path)), n => n.title || stem(n.path)),
     allowAgents: tree.allowAgents,
   };
   levels.set(folder, it);
@@ -148,6 +151,8 @@ export function wroteIn(where, was, text) {
 export function lastWroteMoved(from, to) {
   const last = store.get('last.note', null), path = last?.path && newName(last.path, { from, to });
   if (path) store.set('last.note', { ...last, path });
+  const made = store.get('morning', null), note = made?.page?.note, now = note?.startsWith('note:') && newName(note.slice(5), { from, to }); // or it stands on the page of today (js/morning.js)
+  if (now) store.set('morning', { ...made, page: { ...made.page, note: 'note:' + now } });
 }
 export async function lastNotes() {
   const paths = store.get('lately', []).filter(x => x[0] !== '#');
@@ -156,7 +161,8 @@ export async function lastNotes() {
 }
 
 /** What the column looks for when it is next drawn. */
-export const lookFor = words => (sought = words);
+export const lookFor = words => ((seekingAt = location.hash), (sought = words));
+let seekingAt = null; // the page on which you look for something: in a very narrow window what is found stands above it there, and under what you open from it
 let told = ''; // what was looked for when it was last said how much there is: not again beside every note you open from there
 export function column(P) {
   const list = h('div', { class: 'nc-list' });
@@ -171,15 +177,20 @@ export function column(P) {
     value: sought,
     oninput: () => {
       sought = P.find.value;
+      seek(true);
       clearTimeout(timer);
       clearTimeout(telling); // you have not stopped typing
       timer = setTimeout(draw, 70);
     },
   });
+  const seek = on => P.page.classList.toggle('seeking', !!((seekingAt = on ? location.hash : null) && sought.trim()));
+  seek(seekingAt === location.hash);
+  list.addEventListener('click', e => e.target.closest('a') && (seek(false), (P.page.scrollTop = 0)));
   P.stop.push(() => (clearTimeout(timer), clearTimeout(telling)));
   P.seek = words => {
     told = '';
     P.find.value = sought = words;
+    seek(true);
     draw();
   };
   const top = moving
@@ -288,7 +299,7 @@ export function column(P) {
             { class: 'nc-dir', href: toFolder(f.path), 'data-id': f.path },
             h('span', null, f.name),
             h('i'),
-            h('b', null, f.notes || ''),
+            h('b', null, onlyPictures(f) ? f.pictures.toLocaleString('en') + (f.pictures === 1 ? ' picture' : ' pictures') : f.notes || ''),
           ),
         ),
         P.folder || moving ? null : b('New folder', () => newFolder(P), 'nc-make'),
@@ -312,7 +323,7 @@ export function column(P) {
     if (!P.folder && !moving) recent(list.querySelector('.nc-recent'), at, mine);
     P.unfold?.(list);
     const here = list.querySelector('.on');
-    if (here && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
+    if (here && list.scrollHeight > list.clientHeight + 1 && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
   }
   /** The notes you wrote on last, in any folder. */
   async function recent(box, at, mine) {
@@ -402,6 +413,7 @@ export function column(P) {
     if (e.key === 'Escape' && P.find.value) {
       e.stopPropagation();
       P.find.value = sought = '';
+      seek(false);
       draw();
       P.find.focus();
       return;
@@ -530,6 +542,7 @@ function follow(P, moved) {
   if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
+  if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
   const n = (done.updatedFiles || []).length;
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
 }
@@ -579,12 +592,27 @@ export const opening = s => {
   if (!whole || ENDED.test(whole)) return whole; // the words it had ended there
   return whole.replace(/[\s,;:，、；：،؛–—-]+$/, '') + '…';
 };
-const TAG = /(?<!`)<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gi;
-/* The lines of an opening stand behind each other: in the middle only the mark it began with is one again, or "in 1990." and "a + b" would lose theirs. */
-function unlisted(s) {
-  const began = /^\s*(?:([-*+>])|\d+[.)])\s/.exec(s),
-    words = s.replace(/(^|\n)[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX/-]\]\s+|\[![\w-]+\][+-]?\s*)?)+/g, '$1').replace(/(\s)[-*+]\s+\[[ xX/-]\]\s+/g, '$1');
-  return began ? words.replace(began[1] ? new RegExp(`(\\s)\\${began[1]}\\s+`, 'g') : /(\s)\d{1,2}[.)]\s+/g, '$1') : words;
+const TAG = /(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|<\/?(?:details|summary|div|span|p|br|hr|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|center|a|img|iframe|h[1-6]|[uod]l|li|table|thead|tbody|t[rdh]|blockquote)(?=[\s/>])[^<>]*(?:>|$)/gis;
+const INLINE = /^<\/?(?:span|u|b|i|em|strong|s|del|ins|sub|sup|kbd|mark|small|font|a|img)\b/i; // the others end a line
+/* The line under a table's head tells that it is one, with bars at its sides or without. Its cells stand behind each other. */
+const BAR = /(?<!\S)\|?[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*(?:\|[ \t]*(?:-{3,}:?|:-+:?|-+:)[ \t]*)+\|?(?!\S)/;
+const RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/,
+  cells = row => row.split(/(?<!\\)\|/).map(c => c.trim()).filter(Boolean).join(' \u00b7 ');
+function tabled(s) {
+  const lines = s.split('\n'), rule = l => !!l && l.includes('|') && RULE.test(l);
+  if (lines.length < 2) {
+    const bar = BAR.exec(s); // the first words of a note come in one line
+    return bar ? cells(s.slice(0, bar.index) + '|' + s.slice(bar.index + bar[0].length)) : s;
+  }
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cut = !i && rule(lines[0]); // its head is above what was found
+    if (!cut && !(lines[i].includes('|') && rule(lines[i + 1]))) { out.push(lines[i]); continue; }
+    const rows = cut ? [] : [lines[i++]];
+    while (lines[i + 1]?.includes('|')) rows.push(lines[++i]); // the rule is passed over, and the page ends a table at a line without bars
+    out.push(cells(rows.join('|')));
+  }
+  return out.join('\n');
 }
 /** An opening line without the marks that only mean something in the source. */
 export const asRead = s => {
@@ -593,17 +621,19 @@ export const asRead = s => {
 };
 const withoutMarks = s =>
   s
-    .replace(/%%[^%]*(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
-    .replace(TAG, tag => (/^<br/i.test(tag) ? ' ' : ''))
-    .replace(/^.*?\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+(?=\s|$).*$/s, table => table.replace(/\s:?-{3,}:?(?:\s*\|\s*:?-{3,}:?)+/, ' |').replace(/\s\|(?=\s)/g, ' \u00b7')) // a table without bars at its sides
+    .replace(/\r\n?/g, '\n')
+    .replace(/%%.*?(?:%%|$)|<!--.*?(?:-->|$)|\[\^[^\]\s]+\]:?|\^\[(?:\[\[?[^\]]*\]\]?|[^[\]])*(?:\]|\[[^\]]*$|$)/gs, '') // a comment, a footnote or its number
+    .replace(TAG, (all, code) => (code ? all : INLINE.test(all) ? '' : ' '))
     .replace(/!\[\[[^\]]*\.(?:png|jpe?g|gif|webp|avif|svg|bmp)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\([^)]*\)/gi, '') // a picture
     .replace(/!?\[\[([^\]|]*)(?:\|([^\]]*))?\]\]/g, (all, target, shown) => shown || target.replace(/^.*\//, '').replace(/#\^?/, ' › ').replace(/^ › /, '')) // as the page names it
     .replace(/\[([^\]]+)\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s"[^"]*")?(?:\)|$)/g, '$1')
     .replace(/,?\s*(?:!\[|\[\[|(?<!(?:^|\n)[\p{L}\w-]+:[ \t]*)\[)[^\]]*$/u, '') // a link the opening was cut off in; tags: [one, two is none
-    .replace(/^[^]*$/, unlisted)
+    .replace(/^[^]*$/, tabled)
+    .replace(/^[ \t]*(?:(?:[-*+]|\d+[.)]|#{1,6}|>)(?:[ \t]+|$)(?:\[[ xX/-]\](?:[ \t]+|$)|\[![\w-]+\][+-]?[ \t]*)?)+/gm, '')
+    .replace(/\s*\n\s*/g, ' ')
     .replace(/[*_=~]{2}|`/g, '')
     .replace(/(^|[\s(“"‘'—–-])([*_])(?=\S)([^*_]*[^\s*_])\2(?![\p{L}\p{N}])/gu, '$1$3')
-    .replace(/^\s*\|.*/s, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
+    .replace(/^[ \t]*\|.*/gm, row => row.split('|').map(c => c.trim()).filter(c => c && !/^:?-+:?$/.test(c)).join(' · '))
     .replace(/\\(?:([*_`~=#[\]()+.!|$<>-])|(?=\s|$))/g, '$1')
     .replace(/&(nbsp|amp|lt|gt|quot);/g, (all, name) => ({ nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' })[name]);
 const PART = 200, // so many notes of a folder at a time
@@ -622,6 +652,11 @@ function putBack(list, at) {
   put();
   requestAnimationFrame(() => row.isConnected && requestAnimationFrame(() => row.isConnected && put())); // the rows round it have their height now
   return true;
+}
+/** A day as it stands beside a note: this year's without the year, an older one without the day. */
+function when(ms) {
+  const [d, m, y] = longDate(iso(new Date(ms))).split(' ');
+  return y === String(new Date().getFullYear()) ? `${d} ${m}` : `${m} ${y}`;
 }
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
@@ -657,11 +692,6 @@ export async function contents(P) {
     P.page.append(nothing('This folder is not here any more', h('a', { class: 'primary', href: HOME }, 'Notes')));
     return;
   }
-  const year = String(new Date().getFullYear()),
-    when = n => {
-      const [d, m, y] = longDate(iso(new Date(n.mtimeMs))).split(' ');
-      return y === year ? `${d} ${m}` : `${m} ${y}`;
-    };
   /* The rows of some notes, and a way to the rest. */
   let last = '',
     asked = 0;
@@ -673,7 +703,7 @@ export async function contents(P) {
       ...notes
         .filter(n => isNote(n.path))
         .map(n => {
-          const now = n.mtimeMs ? when(n) : '',
+          const now = n.mtimeMs ? when(n.mtimeMs) : '',
             say = now === last ? '' : now,
             begins = opening(n.opening || '').trim(); // nothing, when it was only marks
           last = now;
@@ -746,6 +776,9 @@ export async function contents(P) {
 }
 
 // ---------- the trash ----------
+let lifted = -1; // the row that was put back: the keyboard goes on to the one that takes its place
+/** What it begins with, or nothing: it may have no words, and a single letter says as little. A single sign of Chinese or Japanese is a word. */
+const beginning = s => { const said = s ? opening(s) : ''; return /[\p{L}\p{N}]{2}|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(said) ? said : ''; };
 export async function trash(P) {
   const [got, gone] = await Promise.all(['notes', 'templates'].map(x => api('GET', `/api/${x}/trash`).catch(() => ({ items: [] }))));
   if (!P.page.isConnected) return;
@@ -753,31 +786,51 @@ export async function trash(P) {
     ...got.items.map(t => ({ ...t, name: stem(t.originalPath), from: parent(t.originalPath), back: '/api/notes/trash/restore', at: Date.parse(t.trashedAt) || +t.trashedAt || 0 })),
     ...gone.items.map(t => ({ ...t, from: 'Templates', back: '/api/templates/restore', at: t.trashedAt })),
   ].sort((a, b) => b.at - a.at);
-  if (!items.length) return void P.page.append(nothing('The trash is empty'));
+  const row = lifted;
+  lifted = -1;
+  if (!items.length) {
+    P.page.append(nothing('The trash is empty'));
+    if (row >= 0 && nowhere()) document.getElementById('main').focus({ preventScroll: true });
+    return;
+  }
+  let last = '';
   P.leaf.append(
     h(
       'div',
-      { class: 'ns scroller' },
-      h('h1', { class: 'ns-title tr-title' }, 'Trash'),
-      items.map(t =>
-        h(
+      { class: 'fp tr scroller' },
+      h('h1', { class: 'ns-title' }, 'Trash'),
+      items.map((t, i) => {
+        const day = t.at ? when(t.at) : '',
+          say = day === last ? '' : day,
+          words = t.isDir ? (t.holds || []).join(', ') : beginning(t.opening),
+          days = t.originalPath && !t.isDir && isNote(t.originalPath) && h('a', { class: 'word', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days');
+        last = day;
+        return h(
           'div',
-          { class: 'tr-row' },
-          h('span', null, t.name),
-          h('i', null, t.from),
-          !t.originalPath || t.isDir || !isNote(t.originalPath) ? null : h('a', { class: 'mbt', href: daysHref('memory/notes/' + t.originalPath) }, 'Earlier days'),
+          { class: 'fp-row tr-row' },
+          h('span', { class: 'fp-when' }, say),
+          h(
+            'span',
+            null,
+            h('b', null, t.title || t.name),
+            words ? h('span', { class: 'fp-opening' }, words) : null,
+            t.from || days ? h('span', { class: 'fp-in' }, t.from ? h('span', null, t.from.split('/').join(' › ')) : null, days || null) : null,
+          ),
           b('Put back', async () => {
             try {
               const { restored, template } = await api('POST', t.back, { id: t.id }), now = restored ? stem(restored.path) : template?.name;
               forget();
+              if (P.page.isConnected) lifted = i;
               redraw();
               if (now && now !== t.name) toast(`“${t.name}” is back as “${now}”.`); // another has its name
+              else announce(`“${t.name}” is back.`);
             } catch (e) {
               failed(e);
             }
-          }),
-        ),
-      ),
+          }, '', { 'aria-label': `Put back ${t.title || t.name}` }),
+        );
+      }),
     ),
   );
+  if (row >= 0 && nowhere()) P.leaf.querySelectorAll('.tr-row > button')[Math.min(row, items.length - 1)]?.focus({ preventScroll: true });
 }

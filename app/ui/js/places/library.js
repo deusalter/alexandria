@@ -7,6 +7,7 @@ import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { count, pick } from '../pieces.js';
 import { tellAll } from '../read.js';
+import { opens } from '../mind/travel.js';
 import { chapterCount, go, openLabel, openTarget, redraw, replace } from '../router.js';
 import { capitals } from '../script.js';
 import { leaveShelf } from '../shelf-plan.js';
@@ -139,7 +140,7 @@ export function shelve(page, shelf, app, ctx, held, label, more) {
   const draw = () => { hold(); if (shelf._update) shelf._update({ ...ctx }); said.point(); }; // a copy: a theme sees by comparing that the books are others
   Object.assign(ctx, {
     // The height there is for one row of books, and for a case of several, which leaves the book in hand a single line.
-    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: free - 92 * U() }; },
+    room() { const free = page.clientHeight - shelf.offsetTop; return { row: free - 164 * U(), case: Math.max(free - 92 * U(), innerWidth < 560 ? 140 * U() : 0) }; },
     onMode(mode) { page.dataset.shelf = mode; hold(); },
     index(on) { return showIndex(on && groups.length > 2); },
   });
@@ -226,7 +227,7 @@ export function mount(main, r, app) {
   const ctx = {
     all, groups, works: all.filter(w => !isManuscript(w)), sort, selected, matches: pulled,
     select(id) { if (!A.get(id)) return; if (id !== named) unname(); const other = id !== ctx.selected; ctx.selected = id; store.set('libSel', id); draw(); const w = A.get(id); if (other) told(w.title || w.id, linesOf(w).by); },
-    open(id) { const to = openTarget(id); if (to) app.go(to); },
+    open(id) { const to = openTarget(id); if (to) opens(document.getElementById('book-' + id), () => app.go(to)); },
   };
 
   const hold = () => {
