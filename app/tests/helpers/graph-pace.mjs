@@ -32,6 +32,7 @@ async function paces(name, strong) {
         clock = performance.now();
       window.requestAnimationFrame = f =>
         raf(t => {
+          if (t !== seen) window.pictures = (window.pictures || 0) + 1;
           if (t !== seen)
             [seen, clock, window.points, window.kinds, window.drawing, window.steps, sheets, window.birds, birds] = [
               t,
@@ -86,9 +87,12 @@ async function paces(name, strong) {
     must(all === 840 || (all === 420 && name === 'planet'), `at first it is ${all} wide`);
     let least = all;
     await page.mouse.move(210, 140);
+    // A strong computer goes on for forty-five pictures: after eleven of a journey it is decided how finely the next are drawn, and so on after every eleven (ui/graphs/pace.js).
+    const drawn = () => page.evaluate(() => window.pictures);
     const travel = async () => {
       await page.mouse.down();
-      for (let i = 0; i < 400 && least > all / 1.5 && !(strong && i > 80); i++) {
+      const before = await drawn();
+      for (let i = 0; i < 400 && least > all / 1.5 && !(strong && (await drawn()) > before + 45); i++) {
         await page.mouse.move(210 + Math.sin(i / 5) * 60, 140 + Math.cos(i / 5) * 30);
         least = Math.min(least, await wide());
       }
@@ -104,6 +108,7 @@ async function paces(name, strong) {
       must(strong ? birds === flock : birds > flock * 0.5 && birds < flock * 0.7, `while it travels ${birds} of ${flock} birds are drawn`);
       await page.mouse.up();
       await page.waitForFunction(flock => window.birds === flock && window.picture.width === window.whole, flock); // and all of them at rest
+      must(!strong || least === all, `on its first journey it is ${least} wide`);
       least = all;
       for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -240);
     }

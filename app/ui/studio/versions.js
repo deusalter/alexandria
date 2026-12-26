@@ -39,13 +39,15 @@ export function makeVersions(o) {
     if (strip) { strip.set(days, long()); strip.choose(want); } else { strip = edge(days, { chosen: want, choose: (k) => see(k), now: long(), label: 'Versions' }); box.replaceChildren(strip.el); } if (waiting) line().focus({ preventScroll: true }); see(want, there ? wanted.n : undefined);   /* on the chapter you wrote first that day */
   }
   const line = () => box.querySelector('.eg-list');
+  // Whether there is more of the chapters than you see. Their room changes when the foot comes, and with the window.
+  const more = (el) => el.classList.toggle('long', el.scrollHeight > el.clientHeight + 2), room = new ResizeObserver((l) => { for (const x of l) more(x.target); });
   // A version opens on the chapter you are in, or on the first that differs. One that is as the text is now leaves the page as it is.
   async function see(id, key) {
     const mine = ++turn, v = list.find((x) => x.id === id); if (!v) return; on = id; let full = got.get(id); one.disabled = all.disabled = !full;   // what can be brought back is always the version you have chosen
     if (!full) { try { full = await draft.version(id); } catch { if (mine === turn && open) { shown = null; page(null); foot.hidden = true; o.say('This version could not be read.'); } return; } got.set(id, full); if (got.size > 12) got.delete(got.keys().next().value); } if (mine !== turn || !open) return; one.disabled = all.disabled = false;
     const diff = differ(full), here = section(st(), indexAt(st(), st().selection.main.head)), c = diff.find((x) => x.key === key) || diff.find((x) => x.n === here?.n) || diff.find((x) => !x.order) || diff[0], again = box.contains(document.activeElement) && document.activeElement.matches('.vs-ch'); shown = { full, c };
     strip.beneath(h('div', { class: 'vs-in' }, h('p', { class: 'vs-when' }, `${day(v.at)}, ${time(v.at)}`), ...(diff.length ? [] : [h('p', { class: 'vs-same' }, 'As it is now')]), ...diff.map((x) => h('button', { type: 'button', class: 'vs-ch', 'aria-label': x.name + ', ' + since(x), 'aria-pressed': String(x === c), onclick: () => see(id, x.key) }, h('span', { class: 'pp-t' }, x.name), h('span', { class: 'pp-w' }, !x.w && !x.order ? 'new' : !x.s && !x.order ? 'removed' : x.d == null ? '' : sign(x.d))))));
-    const its = box.querySelector('.vs-ch[aria-pressed=true]'), under = box.querySelector('.eg-beneath'); under.classList.toggle('long', under.scrollHeight > under.clientHeight + 2); if (again) its?.focus({ preventScroll: true });
+    const its = box.querySelector('.vs-ch[aria-pressed=true]'), under = box.querySelector('.eg-beneath'); more(under); room.disconnect(); room.observe(under); if (again) its?.focus({ preventScroll: true });
     if (its) under.scrollTop = its.offsetTop + its.offsetHeight > under.clientHeight - its.offsetHeight ? its.offsetTop - under.clientHeight / 2 : 0; page(c); foot.hidden = !c; one.hidden = !c || c.order || !c.w;
     if (!key) o.announce?.(diff.length ? 'Changed since: ' + diff.map((x) => x.name).join(', ') + '.' : 'Nothing has changed since.');
   }
@@ -84,5 +86,5 @@ export function makeVersions(o) {
   function resize() { if (open) el.style.width = o.width() + 'px'; }
   function show(by, more = null) { from = by || null; wanted = more; open = true; el.hidden = false; got.clear(); on = null; list = []; strip?.destroy(); strip = null; box.replaceChildren(); foot.hidden = true; resize(); load(); el.focus({ preventScroll: true }); }
   function close() { if (!open) return; open = false; asked++; turn++; strip?.destroy(); strip = null; el.hidden = then.hidden = true; then.replaceChildren(); shown = null; o.onClose(from); }
-  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { open = false; strip?.destroy(); el.remove(); then.remove(); } };
+  return { el, show, close, resize, get open() { return open; }, get covers() { return open && !then.hidden; }, destroy() { open = false; room.disconnect(); strip?.destroy(); el.remove(); then.remove(); } };
 }

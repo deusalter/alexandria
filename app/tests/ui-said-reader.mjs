@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // The Reader by ear: the book is the page's heading and its chapters stand under it, a sentence is chosen, marked and
 // noted with keys a screen reader leaves alone, and what each of them does is said once.
+import fs from 'node:fs';
+import path from 'node:path';
 import { EAR, listen, twice } from './ear.mjs';
 import { ownTime } from './helpers/time.mjs';
-import { authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { MOCK_AGENTS, authenticateContext, createRunner, createSampleEpub, importEpubApi, launchBrowser, startRealServer } from './ui-harness.mjs';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); }, same = (a, b, msg) => ok(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 const srv = await startRealServer(), book = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), browser = await launchBrowser({ args: EAR }), errors = [];
@@ -38,6 +40,7 @@ try {
     const named = () => page.evaluate(() => document.getElementById('pp-list').getAttribute('aria-label')); if (await page.evaluate(() => /Bookmarked/.test(document.querySelector('.read-foot').textContent))) await ear.press('Alt+b');
     await ear.press('Alt+b'); await ear.press('Alt+c'); await page.locator('.pp-tabs button', { hasText: 'Bookmarks' }).click(); same(await named(), 'Bookmarks', 'the bookmarks'); await ear.press('Escape'); await ear.press('Alt+b'); await ear.press('Alt+c'); same(await named(), 'Chapters', 'with none left'); await ear.press('Escape');
     same(await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'), el = document.createElement('div'), it = { el, kind: 'book' }; el.setAttribute('role', 'doc-footnote'); const seen = []; for (const yes of [true, true, false]) { fold(it, yes); seen.push(el.getAttribute('role')); } return seen; }), ['group', 'group', 'doc-footnote'], 'the role');
+    same(await page.evaluate(async () => { const { fold } = await import('/ui/reader/margin.js'); return ['Ask', null].map((name) => { const el = document.createElement('section'), it = { el, kind: 'said' }; if (name) el.setAttribute('aria-label', name); return [true, true, false, true, false].map((yes) => { fold(it, yes); return el.getAttribute('aria-label'); }); }); }), ['Ask', null].map((name) => ['A note, folded', 'A note, folded', name, 'A note, folded', name]), 'the name');
   });
   await runner.check('The next chapter takes the keyboard from wherever you asked for it, and not from where you went while it was slow', async () => {
     const open = () => page.evaluate(() => window.AX.state.page.flow.active.id), other = (was) => page.waitForFunction((id) => window.AX.state.page.flow.active?.id !== id, was);
@@ -55,6 +58,19 @@ try {
     same(await at(['Alt+c', 'ArrowDown', 'Escape']), [`${one}, heading`], 'left with Esc, it is where you were'); same(await at(['Alt+c', 'ArrowDown', 'Alt+c']), [`${two}, heading`], 'shut with its own key, it is where the page is');
     await ear.press('Alt+f'); await page.keyboard.type('grey channel'); await page.waitForFunction(() => document.querySelector('.page-panel .pp-row.words')); await ear.said(); const hit = await at(['Enter']); ok(hit.at(-1).startsWith('The surveyors worked') && hit.at(-1).endsWith(', paragraph'), 'a passage found: ' + JSON.stringify(hit));
     const on = () => page.evaluate(() => document.activeElement.textContent.replace(/\u00ad/g, '')); await ear.press('Alt+j'); await ear.press('Alt+m'); ok((await on()).includes('The surveyors worked'), 'marked, the keyboard is still on the passage'); const off = await ear.press('Alt+m'); for (let i = 0; i < 20 && !off.some((l) => l.includes('Mark removed.')); i++) off.push(...await ear.said({ quiet: 400 })); off.push(...await ear.said({ quiet: 400 })); ok(off.some((l) => l.includes('Mark removed.')) && off.length <= 2 && (await on()).includes('The surveyors worked'), 'and with the mark taken away: ' + JSON.stringify(off));
+  });
+  await runner.check('In a full margin the open Ask stays open with its name; what it leaves there has a name of its own, and opens with Enter', async () => {
+    let own = await startRealServer(); const { texts: [t] } = await importEpubApi(own.baseUrl, createSampleEpub(), 'soundings.epub'), dir = path.join(own.archiveDir, 'summons'), date = '2026-12-20T10:00:00.000Z'; fs.mkdirSync(dir, { recursive: true });
+    for (const [i, quote] of ['mark cut into stone', 'above the highest tide', 'cannot blur the line'].entries()) { const said = `Answer ${i + 1}. ` + 'The benchmark is what every sounding is counted from. '.repeat(9); fs.writeFileSync(path.join(dir, `s-${i}.json`), JSON.stringify({ id: `s-${i}`, agent: 'claude', date, prompt: 'Which?', anchor: { textId: t, block: `${t}:1`, quote }, response: [said], turns: [{ id: 't1', by: 'you', text: 'Which?', date, status: 'done' }, { id: 't2', by: 'claude', text: said, date, status: 'done' }] })); }
+    own = await own.restart(); const small = await browser.newContext({ viewport: { width: 1280, height: 700 }, reducedMotion: 'reduce' }), p = await small.newPage(); await authenticateContext(small, own); p.on('pageerror', (e) => errors.push(e.message)); p.setDefaultTimeout(process.env.CI ? 30000 : 8000);
+    await p.route('**/api/agents', (r) => r.fulfill({ json: MOCK_AGENTS })); await p.goto(`${own.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${t}`, { waitUntil: 'load' }); await p.waitForFunction(() => document.querySelectorAll('.margin.left .gloss').length === 3);
+    const lay = () => p.evaluate(async () => { document.activeElement.blur(); const { layoutMargins } = await import('/ui/reader/margin.js'); layoutMargins(window.AX.state.page); }), kinds = () => p.$$eval('.margin.left > *', (all) => all.map((e) => ({ dialog: e.matches('.dlg'), folded: e.classList.contains('folded'), role: e.getAttribute('role'), name: e.getAttribute('aria-label') })));
+    await lay(); ok((await kinds()).some((k) => k.folded), 'the margin is not full: ' + JSON.stringify(await kinds()));
+    await p.evaluate(() => { const b = [...document.querySelectorAll('.margin.left .gloss-toggle')].at(-1); b.closest('.gloss').classList.remove('folded'); b.click(); }); await p.waitForSelector('.dlg'); await lay();
+    same((await kinds()).filter((k) => k.dialog), [{ dialog: true, folded: false, role: 'dialog', name: 'Ask' }], 'the open Ask');
+    await p.focus('.dlg .dl-line'); await p.keyboard.press('Escape'); await p.waitForSelector('.dlg', { state: 'detached' }); await lay(); const left = await kinds(); ok(left.length === 3 && !left.some((k) => k.role === 'dialog' || k.name === 'Ask'), 'left behind: ' + JSON.stringify(left));
+    const last = p.locator('.margin.left > .folded').last(), words = await last.locator('.gx').innerText(); await last.focus(); await p.keyboard.press('Enter'); await p.waitForFunction((words) => [...document.querySelectorAll('.margin.left > .gloss')].some((e) => e.innerText.includes(words) && !e.classList.contains('folded')), words.slice(0, 9));
+    await small.close(); await own.stop(true);
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }
