@@ -88,7 +88,7 @@ const SECONDS = {
   'ui-web-import': 13, 'harness': 12, 'self-check-spoiled': 12, 'ui-high-contrast': 12, 'ui-reader-goto': 12, 'reader-two-windows': 11, 'security': 11,
   'server-still': 11, 'studio-editor': 11, 'ui-graph-planet-names': 11, 'ui-walk-themes-b': 11, 'data-cold-index': 10, 'notes-choose': 10,
   'self-check-backups': 10, 'ui-menu': 10, 'ui-obsidian-blocks': 10, 'agents-external-mcp': 9, 'api': 9, 'data-events': 9, 'notes-inner-folder': 9,
-  'notes-moved-outside': 9, 'self-check-history': 9, 'ui-copy-citation': 9, 'ui-reader-ocr': 9, 'data-graph-notes': 8, 'import-highlights': 8, 'notes-cells': 8,
+  'notes-any-steps': 33, 'notes-moved-outside': 9, 'self-check-history': 9, 'ui-copy-citation': 9, 'ui-reader-ocr': 9, 'data-graph-notes': 8, 'import-highlights': 8, 'notes-cells': 8,
   'scholar-scale': 8, 'ui-graph-programs': 8, 'ui-mac-keys': 8, 'data-graph-cache': 7, 'export-page-full': 7, 'seed': 7, 'ui-about': 7, 'desktop-archives': 6,
   'export-preview': 6, 'import-pdf-from-right': 6, 'manuscripts': 6, 'ui-all-days': 6, 'ui-reader-readings': 6, 'bench': 5, 'data-history-names': 5,
   'data-whose-change': 5, 'export-tables': 5, 'notes-api': 5, 'studio-footnotes': 5, 'suggestions': 5, 'ui-mentions': 5, 'ui-obsidian-math-mermaid': 5,

@@ -80,7 +80,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/graph/<graph>-<light>.jpg  what each graph looked like the last time it opened (safe to delete anytime)
 
-  .alexandria/note-prints.json         what the private notes hold, and what they and their folders were called before, with where each went and when, so that their rules follow them when another program renames them; without it a link by an old name is no longer hidden from agents
+  .alexandria/note-prints.json         what the private notes hold and ever held (as hashes), how every other note's file lay there when it was looked at last, and what private notes and their folders were called before, with where each went and when, so that a private note stays private wherever another program puts its words, until the person opens it; without it a link by an old name is no longer hidden from agents
   .alexandria/check.json               what the archive check last saw (size and time of each file) and its list; safe to delete
   .alexandria/*.aside                  a broken cache set aside; removed once its successor is whole
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
