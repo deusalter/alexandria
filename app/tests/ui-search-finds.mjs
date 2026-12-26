@@ -222,7 +222,7 @@ try {
   });
   await runner.check('Enter waits for your questions as well, and makes no note while they are on their way', async () => {
     let go; const held = new Promise((r) => { go = r; }), asked = [], came = (what) => page.waitForResponse((r) => r.url().includes(what + '?')).catch(async () => { throw new Error(`${what} was never answered. Asked: ${asked.join(' ')}; the page says ${await page.evaluate(() => document.querySelector('#finder')?.innerText.slice(0, 300))}`); });
-    await page.reload({ waitUntil: 'load' }); await page.waitForFunction(() => window.ALEXANDRIA?.manuscripts?.length); await page.route('**/api/scholar/for-search', async (route) => { await held; await route.continue(); });
+    await page.reload({ waitUntil: 'load' }); await page.waitForFunction(() => window.ALEXANDRIA?.manuscripts?.length && document.querySelector('#main .page')); await page.route('**/api/scholar/for-search', async (route) => { await held; await route.continue(); });
     await page.keyboard.press('Control+k'); const both = Promise.all([came('/api/search'), came('/api/notes/list')]); page.on('request', (r) => asked.push(r.url().split('/api/')[1] || '')); page.on('requestfailed', (r) => asked.push('FAILED ' + r.url().split('/api/')[1])); await page.locator('#finder input').fill('paraffin'); await both; await page.waitForTimeout(150);
     ok(await page.locator('.fi-none').count() === 0, 'it says that there is nothing'); await page.keyboard.press('Enter'); go();
     await page.waitForFunction(() => document.querySelector('.ask-claim textarea')?.value === 'Who filled the paraffin tank?').catch(async () => { throw new Error('it leads to ' + await at()); });
