@@ -151,11 +151,12 @@ export function makeContents(o) {
     if (!drag) return; if (!e.buttons) return drop(false); if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
     drag.x = e.clientX; drag.y1 = e.clientY; over(); drag.roll ||= requestAnimationFrame((t) => roll(t, t));
   });
-  // Held near the top or the bottom, the list goes on by itself, the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
+  // Held at the top or the bottom for a moment, the list goes on by itself, slowly at first, and the faster the nearer to the edge: from the last of sixty chapters to the first is one pull.
   function roll(t, before) {
-    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(60, box.height / 4); if (drag.at === false) return;
-    const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; return; }
-    const by = (drag.left || 0) + Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.1, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
+    if (!drag?.on) return; drag.roll = requestAnimationFrame((next) => roll(next, t)); const box = list.getBoundingClientRect(), edge = Math.min(36 * (o.scale?.() || 1), box.height / 5); if (drag.at === false) return;
+    const deep = drag.y1 < box.top + edge ? drag.y1 - box.top - edge : drag.y1 > box.bottom - edge ? drag.y1 - box.bottom + edge : 0; if (!deep) { drag.left = 0; drag.held = null; return; }
+    drag.held ??= t; const sure = Math.min(1, (t - drag.held - 350) / 700); if (sure <= 0) return;   // to put it one place on is no reason to go
+    const by = (drag.left || 0) + sure * Math.max(-1.2, Math.min(1.2, deep / edge)) * Math.min(50, t - before) * 1.4, whole = Math.trunc(by), was = list.scrollTop; drag.left = by - whole; list.scrollTop += whole; if (list.scrollTop !== was) over();
   }
   function over() {
     const box = list.getBoundingClientRect(), e = { clientX: drag.x, clientY: drag.y1 }, y0 = e.clientY; let into = null; if (e.clientX < box.left - 40 || e.clientX > box.right + 40) { drag.into?.el.classList.remove('into'); drag.into = null; drag.at = false; gap.hidden = true; return; }   // carried out at the side, it is let go
