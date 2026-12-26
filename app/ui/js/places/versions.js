@@ -104,7 +104,7 @@ export function mount(main, route, ctx) {
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
     box.addEventListener('input', () => { fit(); write(from, box.value); });
     if (typeof words === 'string') write(from, words);
-    left.set(id, { c, picks, hand: true });
+    left.set(id, { c, picks: one ? left.get(id)?.picks || picks : picks, hand: true });
     back = one ? null : () => { both(); page.querySelector('.tw-go').focus(); follow(); };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back ? back() : ctx.back(); } });
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
