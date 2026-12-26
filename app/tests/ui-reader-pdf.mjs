@@ -7,6 +7,7 @@ import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { notifyArchiveChanged } from '../server/archive.mjs';
 import { startRealServer, launchBrowser, createRunner, authenticateContext, patient } from './ui-harness.mjs';
 import { equal, ok, kept, select } from './helpers/reader.mjs';
+import { typed as onTypewriter, lines, rows, rule } from './helpers/typed-pdf.mjs';
 
 /** Build a genuine 16x16 all-black JBIG2 stream (Page Info + Immediate Generic Region with MMR=1). */
 function buildBlackJbig2Stream(width = 16, height = 16) {
@@ -134,6 +135,9 @@ try {
   const typed = (words) => [...Array.from({ length: 12 }, (_, i) => ({ text: `${words}, line ${i + 1} of the harbour master's own report.` })), { text: 'So it was.' }];
   const mixedImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([typed('Before the plate'), { jbig2: jbig2Stream }, [], typed('After the plate')], { title: 'Report with a Plate' }), 'plate.pdf');
   const coveredImp = await importPdfBuffer(srv.archiveDir, buildMinimalPdf([{ jbig2: jbig2Stream }, [{ text: 'The Covered Report', size: 24 }, ...typed('After the cover')]], { title: 'The Covered Report' }), 'cover.pdf');
+  const said = ['The boatman knew the river and the keeper knew the', 'bridge, and in the evening they sat on the wall.'];
+  const tableImp = await importPdfBuffer(srv.archiveDir, onTypewriter([lines(said), [rule(49), ...rows([['Name', 'Boats', 'Remarks']], [60, 170, 230], 60), rule(65), ...rows([['Aber', '12', ['Open', 'Has a bridge']], ['Brill', '31', 'None'], ['Corran', '4', 'Deep water']], [60, 170, 230], 78), rule(135), ...lines(said, 170)]], { title: 'Harbours' }), 'harbours.pdf');
+  const drawnImp = await importPdfBuffer(srv.archiveDir, onTypewriter([[...lines(said), { draw: '120 160 m 120 260 l S 120 260 m 160 170 220 250 300 170 c S' }, ['fleet', 190, 200], ['Figure 1: Boats by day.', 130, 285], ...lines(said, 320)]], { title: 'Drawn' }), 'drawn.pdf');
   await notifyArchiveChanged(srv.archiveDir, ['books']);
 
   browser = await launchBrowser();
@@ -210,6 +214,21 @@ try {
     await page.keyboard.press('ArrowRight'); await drawn(2); equal(await page.locator('.scanned button[aria-current]').textContent(), '2', 'marked'); await page.locator('.scanned button').first().click(); await drawn(1); await page.keyboard.press('End'); await drawn(2);
     await kept(page, `"leaf.${scannedImp.work.id}":2`); await page.reload(); await drawn(2);
     await page.evaluate((id) => window.AX.go('#library/' + id), scannedImp.work.id); const again = page.locator('.lib-go .primary'); await again.waitFor(); equal(await again.innerText(), 'Read again', 'at its last page'); await again.click(); await drawn(1); await page.keyboard.press('ArrowRight'); await drawn(2);
+  });
+
+  await runner.check('a table stands as one, a line of a cell stays a line, and the page it begins is named at the words after it', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${tableImp.texts[0]}`); await page.waitForSelector('.book .table');
+    equal(await page.locator('.book .table th').allInnerTexts(), ['Name', 'Boats', 'Remarks'], 'its head');
+    equal(await page.locator('.book .table tbody tr').first().locator('td').allInnerTexts(), ['Aber', '12', 'Open\nHas a bridge'], 'a row');
+    equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
+  });
+
+  await runner.check('a drawing stands over its caption as it was printed, says its words, and opens the page it is from', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html#reader/${drawnImp.texts[0]}`); const plate = page.locator(`.book[data-text="${drawnImp.texts[0]}"] .leaf-plate button`); await plate.waitFor();
+    equal(await plate.getAttribute('aria-label'), 'Picture on page 1: fleet', 'its name'); await plate.scrollIntoViewIfNeeded(); await plate.locator('canvas').waitFor();
+    const [ink, form] = await plate.locator('canvas').evaluate((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return [n / (d.length / 4), c.width / c.height]; });
+    ok(ink > .001 && ink < .2, 'drawn, on nothing: ' + ink); ok(form > 1.4 && form < 2.4, 'only the picture: ' + form);
+    await plate.press('Enter'); await drawn(1); await page.focus('.orig-stage'); await page.keyboard.press('Escape');
   });
 
   await runner.check('a page that is only a picture stands among the words where it was, drawn when you come near, and opens the original; an empty one does not', async () => {
