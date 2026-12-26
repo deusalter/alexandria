@@ -2,7 +2,7 @@
 // A note on an earlier day: found from the note, chosen along the edge by keys and by pointer, brought back, undone, kept beside, put together, forgotten.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitInPage } from './ui-harness.mjs';
 import { captureArchiveSnapshot } from '../server/history/engine.mjs';
 import { moveNoteOrFolder, trashPath } from '../server/notes/store.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -150,7 +150,7 @@ try {
     const two = ['alpha', 'beta'].map(x => path.join(path.dirname(yours), '2026-12-08-' + x + '.md'));
     fs.writeFileSync(two[0], 'old.\n'); fs.writeFileSync(two[1], 'Beta old.\n'); await captureArchiveSnapshot(srv.archiveDir, { auto: true, day: day(3) });
     fs.writeFileSync(two[0], 'new.\n'); fs.writeFileSync(two[1], 'Beta new.\n');
-    await goTo('#library'); await page.waitForFunction(async () => { const { A, refresh } = await import('/ui/js/archive.js'); if (!A.get('h-2026-12-08')) await refresh([{ kind: 'notes' }]); return !!A.get('h-2026-12-08'); }, null, { polling: 300 });
+    await goTo('#library'); await waitInPage(page, async () => { const { A, refresh } = await import('/ui/js/archive.js'); if (!A.get('h-2026-12-08')) await refresh([{ kind: 'notes' }]); return !!A.get('h-2026-12-08'); });
     let may = 0;
     for (const [i, x] of ['alpha', 'beta'].entries()) {
       await goTo('#library'); await goTo('#days/memory/yours/2026-12-08-' + x + '.md'); await page.waitForSelector('.tw-fork');

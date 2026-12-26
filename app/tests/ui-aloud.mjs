@@ -2,7 +2,7 @@
 // a voice that goes on while you are somewhere else.
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { voices } from './helpers/voices.mjs';
-import { patient } from './ui-harness.mjs';
+import { patient, waitInPage } from './ui-harness.mjs';
 import { LANG_MAP } from '../server/import/common.mjs';
 import { makeVoice } from '../ui/aloud/voice.js';
 import { base, calledBy, languageOf, plain, sentenceFrom, sentences, tongueOf, voicesFor } from '../ui/aloud/words.js';
@@ -85,7 +85,7 @@ const checks = [
     const onIntoNext = async () => { await p.evaluate((to) => AX.go(to), `#reader/${first}?at=${encodeURIComponent(end)}`); await inSight(end, 'the end of the chapter'); await p.evaluate(() => { window.__hold = true; }); await p.keyboard.press('l'); await p.waitForSelector('.read-foot button:has-text("Pause")'); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('#heard:not([hidden])'); const n = (await said(p)).length; await p.evaluate(() => { window.__hold = false; }); await count(p, n + 3); await until(p, async (id) => { const { voice } = await import('/ui/js/aloud.js'), at = voice.now?.place; return at?.block && at.textId !== id; }, first); await p.click('#heard button:has-text("Pause")'); const at = await now(p); await p.click('#heard button:has-text("Stop")'); return at; };
     let at = await onIntoNext(); equal(await stored('last.reader'), at.textId, 'the chapter Reader opens'); await p.evaluate(() => AX.go('#reader')); await inSight(at.block, 'by Reader'); equal((await stored('place.w-moby-dick')).textId, at.textId, 'by Reader');
     at = await onIntoNext(); await p.evaluate(() => history.back()); await inSight(at.block, 'by Back'); equal((await stored('place.w-moby-dick')).textId, at.textId, 'by Back');
-    await p.evaluate(() => { window.__hold = true; }); await p.keyboard.press('l'); await p.waitForSelector('.read-foot button:has-text("Pause")'); await p.keyboard.press('l'); await p.mouse.move(640, 400); const before = await stored('place.w-moby-dick'); await p.mouse.wheel(0, 3000); await p.waitForFunction(async (b) => (await import('/ui/js/store.js')).store.get('place.w-moby-dick').book > b, before.book); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__hold = true; }); await p.keyboard.press('l'); await p.waitForSelector('.read-foot button:has-text("Pause")'); await p.keyboard.press('l'); await p.mouse.move(640, 400); const before = await stored('place.w-moby-dick'); await p.mouse.wheel(0, 3000); await waitInPage(p, async (b) => (await import('/ui/js/store.js')).store.get('place.w-moby-dick').book > b, before.book); await p.waitForTimeout(400);
     await p.evaluate(() => AX.go('#library')); await p.waitForSelector('#heard:not([hidden])'); const mine = await stored('place.w-moby-dick'); await p.click('#heard button:has-text("Stop")'); equal(await stored('place.w-moby-dick'), mine, 'Stop only ends the voice');
   }),
   () => check('another book can be opened meanwhile, and Listen there reads that one', async () => {
