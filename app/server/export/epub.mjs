@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -391,6 +391,11 @@ li {
   margin: 0.25em 0;
 }
 
+li > ul, li > ol {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+}
+
 li p {
   text-indent: 0;
 }
@@ -573,6 +578,7 @@ html[dir="rtl"] section.titlepage p.epigraph-source:not([dir]), section.titlepag
 section.titlepage p.epigraph-source[dir="ltr"] { text-align: right; }
 div.verse[dir="rtl"], html[dir="rtl"] div.verse:not([dir]) { margin: 1.2em 1.8em 1.2em 0; }
 ul[dir="rtl"], ol[dir="rtl"], html[dir="rtl"] ul:not([dir]), html[dir="rtl"] ol:not([dir]) { margin: 0.9em 1.6em 0.9em 0; }
+html[dir="rtl"] li > ul:not([dir]), html[dir="rtl"] li > ol:not([dir]), li > ul[dir="rtl"], li > ol[dir="rtl"] { margin-top: 0.25em; margin-bottom: 0.25em; }
 html[dir="rtl"] nav#toc ol { margin: 1.2em 0 0 0; }
 html[dir="rtl"] nav#toc ol ol { margin: 0.35em 1.4em 0.6em 0; }
 [dir="rtl"] a.fn-back { margin-right: 0; margin-left: 0.35em; }
@@ -1204,7 +1210,7 @@ ${spineXml}
   ];
 
   const buffer = buildZip(zipEntries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.epub`,

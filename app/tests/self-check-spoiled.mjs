@@ -156,6 +156,27 @@ check('the last record of a list, removed in the app, is not missed', async () =
   await close(dir);
 });
 
+check('what you took out in version 0.2.0 is not missed after the update, and what vanished beside it is', async () => {
+  const dir = await archive('older');
+  const kept = { 'proposals/notes.jsonl': '{"id":"pn-001","agent":"claude","note":"A thought"}\n{"id":"pn-002","agent":"claude","note":"Another"}\n', 'memory/agents/codex/hypotheses.jsonl': '{"id":"cx-h-01","agent":"codex","claim":"It rains."}\n', 'memory/agents/claude/hypotheses.jsonl': '{"id":"cl-h-01","agent":"claude","claim":"It is dry."}\n' };
+  for (const [rel, body] of Object.entries(kept)) await put(dir, rel, body);
+  await keepDay(dir, Date.now() - 60_000);
+  // As that version left them: the file written anew without the line, and the line by itself in the trash. No list says who wrote it.
+  const now = new Date().toISOString(), stamp = now.replace(/[-:.]/g, ''), folder = now.replace(/[:.]/g, '-');
+  await put(dir, `.trash/${stamp}-0a1b2c3d-notes__w-sea__a-002.jsonl`, mark(2, 'foam'));
+  await put(dir, 'notes/w-sea.jsonl', mark(1, 'salt') + mark(3, 'tide'));
+  await put(dir, `trash/proposals/${folder}-pn-001.json`, JSON.stringify({ deletedAt: now, proposal: { id: 'pn-001', agent: 'claude' } }));
+  await put(dir, `trash/proposals/${folder}-pn-002.json`, JSON.stringify({ deletedAt: now, proposal: { id: 'pn-002', agent: 'claude' } }));
+  await put(dir, `trash/agent-memory/${folder}-codex-cx-h-01.json`, JSON.stringify({ deletedAt: now, entry: { id: 'cx-h-01', agent: 'codex' } }));
+  await put(dir, 'proposals/notes.jsonl', '');
+  await put(dir, 'memory/agents/codex/hypotheses.jsonl', '');
+  assert.deepEqual((await run(dir)).map((i) => i.file), []);
+  await put(dir, 'notes/w-sea.jsonl', mark(3, 'tide'));
+  await put(dir, 'memory/agents/claude/hypotheses.jsonl', '');
+  assert.deepEqual((await run(dir)).map((i) => `${i.code} ${i.file} ${i.problem}`).sort(), ['empty memory/agents/claude/hypotheses.jsonl It is empty.', 'marks notes/w-sea.jsonl A mark in it is gone.']);
+  await close(dir);
+});
+
 check('marks that vanished come back after the ones that are there, and one you removed does not', async () => {
   const dir = await archive('marks');
   await deleteAnnotation(dir, 'a-002');
@@ -340,7 +361,7 @@ check('a mark removed on another computer is not missed, though this one wrote i
   await put(dir, 'notes/w-sea.jsonl', mark(3, 'tide'));
   assert.deepEqual(await run(dir), []);
   // A third is only changed there: its wording from before the change lies in the trash, and says nothing of a removal.
-  await put(dir, '.trash/' + new Date().toISOString().replace(/[-:.]/g, '') + '-0a1b2c3f-notes__w-sea__a-003.jsonl', mark(3, 'tide'));
+  await put(dir, '.trash/' + new Date().toISOString().replace(/[-:.]/g, '') + '-copy0a1b2c3f-notes__w-sea__a-003.jsonl', mark(3, 'tide'));
   await put(dir, 'notes/w-sea.jsonl', '');
   assert.deepEqual((await run(dir)).map((i) => i.problem), ['A mark in it is gone.']);
   // Neither when the app wrote the file since, without it.

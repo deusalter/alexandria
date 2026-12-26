@@ -11,11 +11,14 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { placeAmongNotes } from './safe-names.mjs';
 import {
   classifyExtension,
   notesRootDir,
 } from './index-db.mjs';
 import { templateFileName } from './templates.mjs';
+import { agesOf } from './vault-look.mjs';
+import { byFormat, daysNamed } from '../../ui/js/mind/day-names.js';
 
 const MANIFEST_REL = ['imports', 'obsidian.json'];
 const JOURNAL_REL = ['imports', 'obsidian-journal.jsonl'];
@@ -27,9 +30,6 @@ export const MAX_TEXT_IMPORT_BYTES = 128 * 1024 * 1024;
 export const NON_FILE_HASH_SENTINEL = '__NON_FILE__';
 
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-
-const WINDOWS_RESERVED_RE = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
-const ILLEGAL_OS_SEGMENT_RE = /[<>:"|?*\x00-\x1f]/;
 
 const BLOCKED_EXTS = new Set([
   '.exe', '.dll', '.so', '.dylib', '.app', '.msi', '.dmg',
@@ -373,10 +373,6 @@ function classifySkippedEntry(name, isDir, isSymlink) {
     return isDir ? 'Hidden folder' : 'Hidden file';
   }
 
-  if (ILLEGAL_OS_SEGMENT_RE.test(name) || WINDOWS_RESERVED_RE.test(name)) {
-    return 'Unsupported file or folder name';
-  }
-
   if (isDir) {
     if (lower.endsWith('.app')) return 'Application bundle';
     return null;
@@ -461,6 +457,7 @@ export async function walkVaultReadOnly(vaultPath) {
           ext,
           size: st.size,
           mtimeMs: Math.round(st.mtimeMs),
+          bornMs: Math.round(st.birthtimeMs || 0),
           isNote: NOTE_EXTS.has(ext),
           isMarkdown: MARKDOWN_EXTS.has(ext),
           kind: classifyExtension(ext),
@@ -736,7 +733,7 @@ export function extractChapterOrder(file, fmData = null) {
       if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
     }
   }
-  if (DATED_FILENAME_RE.test(file.stem)) return null;
+  if (file.day || DATED_FILENAME_RE.test(file.stem)) return null;
   const numMatch = NUMBERED_CHAPTER_RE.exec(file.stem);
   if (numMatch) {
     const n = Number(numMatch[1]);
@@ -758,14 +755,20 @@ const ONLY_A_VAULT = /^(?:my |the )?(?:obsidian(?:[\s._-]*vault)?|vault|notes|no
  * that only says what is in it gives way to the one round it, at last to the vault. Two out of one folder say which they are.
  */
 export function manuscriptTitles(folders, vaultName = '') {
-  const leaf = (folder) => folder.split('/').at(-1);
+  const leaf = (folder) => folder.split('/').at(-1), low = (name) => name?.toLowerCase();
   const called = folders.map((folder) => {
     const own = folder.split('/').findLast((name) => name && !ONLY_CHAPTERS.test(name.trim()));
     return own || (vaultName && !ONLY_A_VAULT.test(vaultName.trim()) ? vaultName : leaf(folder) || vaultName);
   });
+  // Of the folders of twins only the names in which they differ, and no more of these than it takes.
+  const apart = folders.map((folder, i) => {
+    const twins = folders.filter((_, j) => low(called[j]) === low(called[i])).map((name) => name.split('/'));
+    return twins.length < 2 ? [] : folder.split('/').filter((name, k) => name && low(name) !== low(called[i]) && twins.some((other) => low(other[k]) !== low(name)));
+  });
   return new Map(folders.map((folder, i) => {
-    const twin = called.some((name, j) => j !== i && name.toLowerCase() === called[i].toLowerCase());
-    return [folder, twin && folder && leaf(folder) !== called[i] ? `${called[i]}, ${leaf(folder)}` : called[i]];
+    const first = (l, n) => low(l.slice(0, n).join('/')), others = apart.filter((_, j) => j !== i && low(called[j]) === low(called[i]));
+    let n = Math.min(1, apart[i].length); while (n < apart[i].length && others.some((l) => first(l, n) === first(apart[i], n))) n++;
+    return [folder, [called[i], ...apart[i].slice(0, n)].join(', ')];
   }));
 }
 
@@ -838,13 +841,13 @@ function suggestFolderAction(folderPath, directFiles, subtreeFiles) {
     return { suggest: 'sources', chapters: null };
   }
 
-  // 2. Daybook: dated YYYY-MM-DD*.md filenames (>= 60%) OR explicit journal/daily folder name with dated notes
+  // 2. Daybook: names that are a day, however it is written (>= 60%) OR explicit journal/daily folder name with dated notes
   if (noteFiles.length > 0) {
     let datedFilenameCount = 0;
     let explicitDateCount = 0;
     for (const f of noteFiles) {
       const m = DATED_FILENAME_RE.exec(f.stem);
-      if (m && isValidIsoDate(m[1])) {
+      if (f.day || (m && isValidIsoDate(m[1]))) {
         datedFilenameCount += 1;
         explicitDateCount += 1;
       } else if (f.fmDate) {
@@ -936,6 +939,47 @@ export async function templatesOfVault(vaultPath, folders) {
   return { folders: folders.filter((f) => named.has(pathKey(f))), day: pathKey(daily?.template).replace(/\.(?:md|markdown)$/, '') };
 }
 
+/**
+ * Puts on each note that is named after a day which one it is (`day`), when that is not written 2026-03-01 anyway: as
+ * Obsidian's own daily notes or Periodic Notes make the name, or as people write a day. Of 03-04-2026 the other notes of
+ * the folder, then of the vault, say which number is the month; where none does, it stays unsaid.
+ */
+export async function nameDays(vaultPath, files) {
+  const [own, periodic] = await Promise.all([
+    readVaultSettings(vaultPath, '.obsidian', 'daily-notes.json'),
+    readVaultSettings(vaultPath, '.obsidian', 'plugins', 'periodic-notes', 'data.json'),
+  ]);
+  const made = [own, periodic?.daily]
+    .filter((s) => s && typeof s.format === 'string' && s.format.trim())
+    .map((s) => ({ under: pathKey(s.folder), dayOf: byFormat(s.format.trim()) }));
+  const open = []; // those that can be two days
+  const seen = new Map(); // folder, and null for the vault -> which orders its notes show
+  for (const f of files) {
+    if (!f.isNote || DATED_FILENAME_RE.test(f.stem)) continue;
+    const way = f.folder ? `${f.folder}/${f.stem}` : f.stem;
+    for (const { under, dayOf } of made) {
+      const depth = under ? under.split('/').length : 0;
+      const inIt = !under || pathKey(f.folder) === under || pathKey(f.folder).startsWith(`${under}/`);
+      if (!f.day && inIt) f.day = dayOf(way.split('/').slice(depth).join('/')) || undefined;
+    }
+    if (f.day) continue;
+    const days = daysNamed(way);
+    if (days.length && daysNamed(way, true)[0] !== daysNamed(way, false)[0]) open.push([f, way, days]);
+    else if (days.length) {
+      f.day = days[0];
+      const [, first] = /^\D*(\d{1,2})\D+\d{1,2}\D+\d{4}\D*$/.exec(f.stem) || [];
+      const day = Number(f.day.slice(8)), month = Number(f.day.slice(5, 7));
+      if (first && day !== month) for (const at of [f.folder, null]) seen.set(at, (seen.get(at) || new Set()).add(Number(first) === month));
+    }
+  }
+  for (const [f, way, days] of open) {
+    // With dots the day is first nearly everywhere: only its own folder can say otherwise.
+    const order = [seen.get(f.folder), days.length > 1 ? seen.get(null) : null].find((s) => s?.size === 1);
+    if (order) f.day = daysNamed(way, [...order][0])[0];
+    else if (days.length === 1) f.day = days[0];
+  }
+}
+
 /** Commands of Templater, which only Obsidian can carry out. */
 export const hasTemplaterCommands = (text) => /<%[\s\S]*?%>/.test(text);
 
@@ -967,7 +1011,7 @@ export function templatePlaces(files, { day = '', vaultFiles = {} } = {}) {
     const name = templateFileName(f.stem);
     let dest = `${dir}/${name}.md`;
     for (let k = 1; taken.has(dest.toLowerCase()); k += 1) {
-      const which = [short(path.posix.basename(f.folder), 40), k > 1 ? k : null].filter(Boolean).join(', ');
+      const which = [f.folder ? short(templateFileName(path.posix.basename(f.folder)), 40) : '', k > 1 ? k : null].filter(Boolean).join(', ');
       dest = `${dir}/${short(name, 60)} (${which || 1}).md`;
     }
     put(f, dest);
@@ -1012,7 +1056,7 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
       const curDestHash = await hashFileIfExists(destAbs);
       if (curDestHash === null) {
         if (targetAction === 'notes') {
-          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+          const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
           if (blockingAncestor) {
             return {
               status: 'conflict',
@@ -1041,11 +1085,11 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
 
   // Never imported before (or action changed): check pre-existing file for a target that keeps the file's name
   if (targetAction === 'notes' || targetAction === 'templates') {
-    const destRel = targetAction === 'notes' ? `memory/notes/${file.relPath}` : templateDest;
+    const destRel = targetAction === 'notes' ? `memory/notes/${file.at}` : templateDest;
     const destAbs = safeResolve(archiveDir, ...destRel.split('/'));
     const curDestHash = await hashFileIfExists(destAbs);
     if (curDestHash === null) {
-      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.relPath);
+      const blockingAncestor = await findBlockingFileAncestor(notesRootDir(archiveDir), file.at);
       if (blockingAncestor) {
         return { status: 'conflict', prev: null, conflictReason: 'destination-parent-is-file', blockingAncestor };
       }
@@ -1061,6 +1105,13 @@ export async function classifyFileAgainstArchive(archiveDir, vaultFilesManifest,
   }
 
   return { status: 'new', prev: null };
+}
+
+/** Earlier versions left the properties of a day behind. They come with the next move, where you have changed nothing since. */
+export async function cameWithoutProperties(archiveDir, cls, hasProperties) {
+  const prev = cls.status === 'same' && hasProperties && cls.prev;
+  if (!prev || prev.action !== 'daybook' || prev.properties || !prev.destRelPath || !prev.destSha256) return false;
+  return (await hashFileIfExists(safeResolve(archiveDir, ...prev.destRelPath.split('/')))) === prev.destSha256;
 }
 
 // ---------- Conflict sibling filename helper ----------
@@ -1123,6 +1174,20 @@ export function toArchiveRelPosix(archiveDir, absPath) {
   return path.relative(path.resolve(archiveDir), path.resolve(absPath)).replace(/\\/g, '/');
 }
 
+/** What stands in a source that could not be read, before the name of its file. */
+export const NO_WORDS = 'Source file imported verbatim: ';
+
+export async function isWordless(archiveDir, id) {
+  const text = await readJsonIfExists(safeResolve(archiveDir, 'books', id, 'text', '001.json'), null).catch(() => null);
+  return text?.blocks?.length === 1 && String(text.blocks[0].text).startsWith(NO_WORDS);
+}
+
+/** An earlier version brought a PDF without its words. They come with the next move, if it can be read. */
+export async function cameWithoutWords(archiveDir, file, cls) {
+  const id = cls.status === 'same' && cls.prev?.action === 'sources' && !cls.prev.unreadable && file.ext === '.pdf' && file.size <= MAX_TEXT_IMPORT_BYTES && cls.prev.workId;
+  return Boolean(id) && isWordless(archiveDir, id);
+}
+
 // ---------- Dry-run ----------
 
 /**
@@ -1137,7 +1202,9 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const vaultManifest = manifest.vaults[vaultKey]?.files || {};
 
   const { files, folders: walkedFolders, skipped } = await walkVaultReadOnly(resolvedVault);
+  await nameDays(resolvedVault, files);
   const notUnderstood = [];
+  placeAmongNotes(files, vaultManifest);
 
   // Read & inspect every discovered file read-only with bounded concurrency.
   // Large files and binary attachments are hashed as streams so files over 2 GiB
@@ -1148,8 +1215,10 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       let words = 0;
       let title = f.stem || f.name;
       let fmDate = null;
+      let opening = '';
       let chapterOrder = extractChapterOrder(f, null);
       let templater = false;
+      let hasProperties = false;
 
       const useStreamOnly = !f.isNote || f.size > STREAM_THRESHOLD_BYTES;
       if (useStreamOnly) {
@@ -1182,8 +1251,10 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
           if (decoded.ok) {
             const parsed = parseMarkdown(decoded.text, { fallbackTitle: f.stem || f.name });
             words = parsed.words;
+            hasProperties = parsed.frontMatter.hasFrontMatter;
             templater = hasTemplaterCommands(decoded.text);
             title = parsed.title;
+            opening = parsed.opening;
             fmDate = parseIsoDateCandidate(parsed.frontMatter?.data?.date);
             chapterOrder = extractChapterOrder(f, parsed.frontMatter?.data);
           } else {
@@ -1213,8 +1284,10 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
         words,
         title,
         fmDate,
+        opening,
         chapterOrder,
         templater,
+        hasProperties,
       };
     } catch (err) {
       skipped.push({
@@ -1232,7 +1305,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
   const chosenBefore = { get: (f) => { for (let p = f; p; p = p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '') if (said.has(p)) return said.get(p); } };
   const templates = await templatesOfVault(resolvedVault, walkedFolders);
   const templateFolders = templates.folders.filter((f) => ['templates', undefined].includes(chosenBefore.get(f)));
-  const holdsTemplates = (folder) => templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
+  const holdsTemplates = (folder) => ['templates', undefined].includes(chosenBefore.get(folder)) && templateFolders.some((t) => folder === t || folder.startsWith(`${t}/`));
   const templateFiles = inspected.filter((f) => f.isMarkdown && holdsTemplates(f.folder));
   const places = templatePlaces(templateFiles, { day: templates.day, vaultFiles: vaultManifest });
   for (const f of inspected) {
@@ -1276,15 +1349,31 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
     }
   }
 
+  /**
+   * Where most of these files went in an earlier move. What is no note goes to the notes from beside days and chapters too,
+   * and says nothing then; only where nothing else says anything does a paper among the notes.
+   */
+  const wentTo = (files) => {
+    const count = new Map(), came = files.filter((f) => vaultManifest[f.relPath]?.action && vaultManifest[f.relPath].action !== 'exclude');
+    for (const f of came) {
+      const to = vaultManifest[f.relPath].action;
+      if (f.isNote || to !== 'notes') count.set(to, (count.get(to) || 0) + 1);
+    }
+    return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || (came.some((f) => SOURCE_DOC_EXTS.has(f.ext)) ? 'notes' : null);
+  };
+  /** What you said of this very folder, when a copy was stopped before it came to it. One you left behind is offered again. */
+  const explicit = (folder) => (said.get(folder) !== 'exclude' && folder ? said.get(folder) : null);
+
   // Determine suggested action per folder
   const suggestionByFolder = new Map();
   for (const fp of orderedFolders) {
     const direct = directByFolder.get(fp) || [];
     const subtree = subtreeByFolder.get(fp) || [];
-    suggestionByFolder.set(
-      fp,
-      holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree)
-    );
+    let its = holdsTemplates(fp) ? { suggest: 'templates', chapters: null } : suggestFolderAction(fp, direct, subtree);
+    // A folder goes where what is in it went before: notes would come a second time as days.
+    const before = its.suggest === 'templates' ? null : wentTo(direct.some((f) => f.isNote || SOURCE_DOC_EXTS.has(f.ext)) ? direct : subtree) || (subtree.some((f) => vaultManifest[f.relPath]) ? null : explicit(fp));
+    if (before && before !== its.suggest) its = { suggest: before, chapters: null };
+    suggestionByFolder.set(fp, its);
   }
 
   // Classify each file against manifest + current archive state
@@ -1296,7 +1385,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       // Notes of an earlier move that are templates now come as templates; what is not Markdown beside them is a file among the notes.
       const targetAction = places.has(f.relPath) ? 'templates' : prev?.action || (suggested === 'templates' ? 'notes' : suggested);
       const cls = await classifyFileAgainstArchive(archiveDir, vaultManifest, f, f.srcHash, targetAction, places.get(f.relPath));
-      statusByPath.set(f.relPath, cls.status);
+      statusByPath.set(f.relPath, (await cameWithoutProperties(archiveDir, cls, f.hasProperties)) ? 'changed' : cls.status);
     } catch (err) {
       skipped.push({
         path: f.relPath,
@@ -1304,6 +1393,11 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       });
     }
   });
+
+  for (const f of inspected) {
+    const cls = { status: statusByPath.get(f.relPath), prev: vaultManifest[f.relPath] };
+    if (await cameWithoutWords(archiveDir, f, cls)) statusByPath.set(f.relPath, 'changed');
+  }
 
   // Build folder summaries
   const foldersOut = orderedFolders.map((fp) => {
@@ -1342,6 +1436,7 @@ export async function dryRunObsidianVault(archiveDir, { vaultPath }) {
       conflict: countConflict,
       suggest,
       allowAgents: false,
+      ...agesOf(directByFolder.get(fp) || []), // of what lies in it, not in a folder in it
     };
     if (suggest === 'manuscript' && chapters) {
       entry.chapters = chapters;

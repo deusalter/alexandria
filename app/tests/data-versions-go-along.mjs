@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // A note of which two versions wait gets another name or folder: the other version goes with it and still waits beside it.
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer } from '../server/index.mjs';
@@ -58,17 +60,22 @@ const forAgents = async (rel) => evaluateAgentAccess(await readPrivacyDoc(dir), 
 const rules = async () => { const { items, allow } = await readPrivacyDoc(dir); return { items, allow }; };
 const close = (name) => setEntityAgentAccess(dir, [{ ref: `note:${name}.md`, allowAgents: false }]);
 const its = (name) => [`${name}.md`, `${name}${D}.md`, `${name}${S}.md`].sort();
-/** Where the words `what` are, and what the rules say of each place. */
-const placesOf = async (what) => {
-  const all = (await fs.readdir(notes, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)), out = [];
-  for (const file of all) if ((await fs.readFile(file, 'utf8').catch(() => '')).startsWith(what)) out.push(await forAgents(path.relative(notes, file).replaceAll('\\', '/')));
+/** Where the words `what` are, and what the rules say of each place, at this very moment. */
+const placesOf = (what) => {
+  const doc = JSON.parse(nodeFs.readFileSync(path.join(dir, 'privacy', 'exclusions.json'), 'utf8')), out = [];
+  for (const e of nodeFs.readdirSync(notes, { recursive: true, withFileTypes: true })) {
+    const file = path.join(e.parentPath, e.name);
+    if (e.isFile() && nodeFs.readFileSync(file, 'utf8').startsWith(what)) out.push(evaluateAgentAccess(doc, path.relative(notes, file).replaceAll('\\', '/')).allowed);
+  }
   return out;
 };
-/** Does `work` while `turn(from, to)` is asked before a file gets another name, and `after()` when it has it. */
+/** Does `work` while `turn(from, to)` is asked before a file gets another name, and `after()` when it has it, at once or not. */
 const watching = async (turn, after, work) => {
-  const rename = fs.rename;
-  fs.rename = async (from, to) => { await turn?.(String(from), String(to)); await rename(from, to); await after?.(); };
-  try { return await work(); } finally { fs.rename = rename; }
+  const { rename } = fs, { renameSync } = nodeFs;
+  fs.rename = async (from, to) => { turn?.(String(from), String(to)); await rename(from, to); after?.(); };
+  nodeFs.renameSync = (from, to) => { turn?.(String(from), String(to)); renameSync(from, to); after?.(); };
+  syncBuiltinESMExports();
+  try { return await work(); } finally { fs.rename = rename; nodeFs.renameSync = renameSync; syncBuiltinESMExports(); }
 };
 
 try {
@@ -107,7 +114,7 @@ try {
     await assert.rejects(move('Buoy.md', `${long}.md`), /400 .*too long/);
     assert.deepEqual((await there()).filter((n) => /^(?:Buoy|bbb)/.test(n)), its('Buoy'));
     assert.deepEqual(await rules(), before);
-    assert.deepEqual(await placesOf('Buoy, '), [false, false, false]);
+    assert.deepEqual(placesOf('Buoy, '), [false, false, false]);
     await assert.rejects(move('Buoy.md', `${long}${long}.md`), /400 .*too long/);
   });
   await check('all of them go, or none', async () => {
@@ -122,11 +129,32 @@ try {
     await move('Reef.md', 'Shoal.md');
     assert.deepEqual((await there()).filter((n) => /^(?:Reef|Shoal)/.test(n)), its('Shoal'));
   });
+  await check('what another program puts at the new name of a version at the last moment stays, and all of yours is where it was', async () => {
+    const before = await rules();
+    const theirs = (from) => { if (/Shoal\.md$/.test(from)) nodeFs.writeFileSync(path.join(notes, `Reef${S}.md`), 'Theirs.\n'); };
+    await watching(theirs, null, () => assert.rejects(move('Shoal.md', 'Reef.md'), /409/));
+    assert.equal(await read(`Reef${S}.md`), 'Theirs.\n');
+    assert.deepEqual((await there()).filter((n) => /^(?:Reef|Shoal)/.test(n)), [`Reef${S}.md`, ...its('Shoal')]);
+    assert.deepEqual(await rules(), before);
+  });
+  await check('rules that can be written before the files move and not after take all of it back', async () => {
+    const before = await rules();
+    let moved = false, full = 0;
+    const stop = (from, to) => {
+      moved ||= /Shoal\.md$/.test(from);
+      if (moved && full < 2 && /exclusions\.json$/.test(to)) { full += 1; throw Object.assign(new Error('no'), { code: 'ENOSPC' }); }
+    };
+    await watching(stop, null, () => assert.rejects(move('Shoal.md', 'Bank.md')));
+    assert.equal(full, 2);
+    assert.deepEqual((await there()).filter((n) => /^(?:Bank|Shoal)/.test(n)), its('Shoal'));
+    assert.deepEqual(await rules(), before);
+    assert.deepEqual(placesOf('Reef, '), [false, false, false]);
+  });
   await check('the rules are the same at every step', async () => {
     await close('Sand');
     await close('Cove/Jetty');
     const said = [];
-    await watching(null, async () => said.push(...await placesOf('Sand, '), ...await placesOf('Jetty, ')), async () => {
+    await watching(null, () => said.push(...placesOf('Sand, '), ...placesOf('Jetty, ')), async () => {
       await move('Sand.md', 'Beach/Dune.md');
       await move('Cove', 'Bay');
     });
@@ -147,19 +175,19 @@ try {
     await setFoldersAgentAccess(dir, [{ folder: 'Quay', allowAgents: false }]);
     const file = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(await fs.readFile(file, 'utf8'));
     await fs.writeFile(file, JSON.stringify({ ...doc, allow: [{ ref: 'note:Quay/Rail.md', kind: 'linked-note', label: 'Quay/Rail.md', added: '2026-12-20' }] }));
-    assert.deepEqual([await placesOf('Rail, '), await placesOf('Post, ')], [[true], [false]]);
+    assert.deepEqual([placesOf('Rail, '), placesOf('Post, ')], [[true], [false]]);
     await ask('POST', '/api/notes/trash', { path: 'Quay/Rail.md' });
     await move('Quay/Post.md', 'Quay/Rail.md');
-    assert.deepEqual(await placesOf('Post, '), [false]);
+    assert.deepEqual(placesOf('Post, '), [false]);
     await move('Quay/Rail.md', 'Quay/Post.md');
-    assert.deepEqual(await placesOf('Post, '), [false]);
+    assert.deepEqual(placesOf('Post, '), [false]);
   });
   await check('what you opened stays open under its new name', async () => {
     const file = path.join(dir, 'privacy', 'exclusions.json'), doc = JSON.parse(await fs.readFile(file, 'utf8'));
     await fs.writeFile(file, JSON.stringify({ ...doc, allow: [{ ref: 'note:Quay/Post.md', kind: 'linked-note', label: 'Quay/Post.md', added: '2026-12-20' }] }));
     await move('Quay/Post.md', 'Quay/Bollard.md');
     await move('Quay/Bollard.md', 'Quay/bollard.md');
-    assert.deepEqual(await placesOf('Post, '), [true]);
+    assert.deepEqual(placesOf('Post, '), [true]);
     assert.deepEqual((await rules()).allow.map((x) => x.ref), ['note:Quay/bollard.md']);
   });
   await check('only a capital letter', async () => {
