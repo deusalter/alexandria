@@ -38,6 +38,7 @@ await check('in every theme, by day and at night, a chapter is black, with its t
       const wrong = [...document.querySelectorAll('.reading-now .column :is(h1, p, .chap, .led)')].filter((x) => x.checkVisibility() && of(x) !== black).length + (of(q('.drop'), '::first-letter') !== black);
       return [wrong, a.bottom <= b.top, [...document.querySelectorAll('.reading-now .column :is(canvas, svg, .opens)')].filter((x) => x.checkVisibility()).length, a.height < 200]; });
     equal(got, [0, true, 0, true], theme + ' ' + light);
+    if (light === 'day') { await p.evaluate(() => document.fonts.ready); const all = (await printed(p)).map((x) => x.words), flat = (x) => x.replace(/[^a-z]/gi, '').toLowerCase(); ok(flat(all[0]).includes('thechart') && flat(all[0]).includes('youwouldhaveseenhimgotoalocker'), theme + ' begins with: ' + all[0].slice(0, 120)); ok(all.at(-1).trim(), theme + ': an empty sheet at the end'); }
   } await p.close();
 });
 await check('the days are printed one under the other', async () => {

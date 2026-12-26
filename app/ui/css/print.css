@@ -22,10 +22,10 @@ html[data-surface=human-memory] {
 html[data-surface=reader] {
   & :is(.reader-place, .reading-host, .page-run) { display: block !important; position: static !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; transform: none !important; mask: none !important; }
   & .reading-host > :not(.page-run), & .page-run > :not(.reading-now) { display: none !important; }
-  & .page.reading-now { position: static !important; display: block !important; height: auto !important; width: auto !important; overflow: visible !important; transform: none !important; mask: none !important; background: none !important; }
+  & .page.reading-now { position: static !important; display: block !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; width: auto !important; overflow: visible !important; transform: none !important; mask: none !important; background: none !important; }
   & .reading-now > :not(.reading-body), & .reading-body > :not(.column), & .leaf-no { display: none !important; }
-  & .reading-now .reading-body { display: block !important; height: auto !important; padding: 0 !important; } & .reading-now .reading-body::before, & .reading-now .reading-body::after { content: none !important; }
-  & .reading-now .column { columns: auto !important; width: auto !important; max-width: 36em !important; height: auto !important; overflow: visible !important; margin: 0 auto !important; padding: 0 !important; transform: none !important; }
+  & .reading-now .reading-body { display: block !important; position: static !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; transform: none !important; } & .reading-now .reading-body::before, & .reading-now .reading-body::after { content: none !important; }
+  & .reading-now .column { columns: auto !important; width: auto !important; max-width: 36em !important; height: auto !important; overflow: visible !important; margin: 0 auto !important; padding: 0 !important; transform: none !important; inset: auto !important; }
   /* What a theme draws at the head of a chapter is measured for the screen, and would lie over the words here: its title and
      its first letter stand in its own typeface, in black, and a picture of the book stays a picture. */
   & .column :is(.opens, .pn, canvas, svg:not(.plate *, .table *)) { display: none !important; }
