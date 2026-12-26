@@ -12,9 +12,9 @@ export const called = (r, title) => r.name || (r.about.part ? 'These words' : r.
 export const unseen = (r) => r.state === 'done' && entries(r).some((e) => !e.seen && LIVE.includes(e.state));
 
 const read = (t) => t.replace(/^#+ /gm, '').replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1'), few = (s, first, last) => (s.length < 110 ? s : `${first ? '' : s.slice(0, 50).replace(/\S*$/, '')}… ${last ? '' : s.slice(-50).replace(/^\S*/, '')}`);
-/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. */
+/** A change as one reads it: the words that went struck through, the new ones beside them, of the rest only what is near. It never begins with the comma or the full stop before them. */
 function changed(c) {
-  const list = runs(c.words, c.instead), out = []; let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, read(c.words.slice(x.from, x.to)))); if (x.insert) out.push(h('b', null, read(x.insert))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
+  const list = runs(c.words, c.instead), out = [], word = (s, x) => read(x.from ? s : s.replace(/^[\s,.;:]+(?=\S)/, '')); let at = 0; for (const x of list) { out.push(few(read(c.words.slice(at, x.from)), !at, false)); if (x.to > x.from) out.push(h('s', null, word(c.words.slice(x.from, x.to), x))); if (x.insert) out.push(h('b', null, word(x.insert, x))); at = x.to; } out.push(few(read(c.words.slice(at)), false, true)); return out;
 }
 
 // room: { agentName, gloss, go(hash), act(r, what, body), answer(r), here: the note it stands beside, if it does }
