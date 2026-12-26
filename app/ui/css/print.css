@@ -1,0 +1,28 @@
+/* On paper: the note, the days or the chapter that is open, whole, in the letters of the theme and in black. The window
+   around it stays on the screen. The Studio prints from Export, where the pages of a book are set. */
+@page { margin: 18mm 20mm 20mm; }
+html[data-surface]:is([data-surface=human-memory], [data-surface=reader])[data-theme][data-light] {
+  --ground: #fff !important; --ground-2: #fff !important; --leaf: #fff !important; --paper: none !important; --ink: #111 !important; --ground-ink: #111 !important; --ink-soft: #555 !important; --ground-soft: #555 !important;
+  --rule: #aaa !important; --accent: #111 !important; --accent-ink: #111 !important; --ink-you: #111 !important; --p-you: #111 !important; --p-book: #111 !important; color-scheme: light !important; height: auto; overflow: visible; background: #fff;
+  & body { height: auto; overflow: visible; background: #fff !important; }
+  & :is(#head, #hand, #ornament, #finder, #toast, #graph-host, .dl-dock, .carried-slip) { display: none !important; }
+  & #main { position: static; animation: none !important; opacity: 1 !important; mask: none !important; }
+  & :is(button, input, textarea):not(.sheet *, .book *, .ns-title) { display: none !important; }
+  & :is(p, li, blockquote, dd) { orphans: 2; widows: 2; } & :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; } & :is(tr, img, pre, figure, .md-call) { break-inside: avoid; } & thead { display: table-header-group; } & img { max-height: 220mm; }
+  /* What is wider than the sheet is broken into lines: nobody can move paper sideways. */
+  & table { width: auto; max-width: 100% !important; } & :is(th, td) { min-width: 0 !important; max-width: none !important; position: static !important; overflow-wrap: anywhere; white-space: normal !important; } & pre, & pre * { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+}
+html[data-surface=human-memory] {
+  & #main > .page { display: none !important; } & #main > .page:has(.nt-leaf, .days-leaf, .db) { display: block !important; position: static !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; background: none !important; }
+  & .page.mind > :not(.nt-leaf):not(:has(.nt-leaf)) { display: none !important; }
+  & :is(.nt-leaf, .nt-leaf :is(.sheet, .db, .md-table, .md-values, .md-embed-body, .scroller)) { position: static !important; height: auto !important; max-height: none !important; width: auto !important; max-width: none !important; min-height: 0 !important; overflow: visible !important; mask: none !important; clip-path: none !important; }
+  & .nt-leaf { display: block !important; margin: 0 !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; } & .nt-leaf::before, & .nt-leaf::after { content: none !important; }
+}
+html[data-surface=reader] {
+  & :is(.reader-place, .reading-host, .page-run) { display: block !important; position: static !important; height: auto !important; overflow: visible !important; padding: 0 !important; margin: 0 !important; transform: none !important; mask: none !important; }
+  & .reading-host > :not(.page-run), & .page-run > :not(.reading-now) { display: none !important; }
+  & .page.reading-now { position: static !important; display: block !important; height: auto !important; width: auto !important; overflow: visible !important; transform: none !important; mask: none !important; background: none !important; }
+  & .reading-now > :not(.reading-body), & .reading-body > :not(.column), & .leaf-no { display: none !important; }
+  & .reading-now .reading-body { display: block !important; height: auto !important; padding: 0 !important; } & .reading-now .reading-body::before, & .reading-now .reading-body::after { content: none !important; }
+  & .reading-now .column { columns: auto !important; width: auto !important; max-width: 36em !important; height: auto !important; overflow: visible !important; margin: 0 auto !important; padding: 0 !important; transform: none !important; }
+}
