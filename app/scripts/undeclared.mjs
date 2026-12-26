@@ -16,7 +16,7 @@ const BROWSER = new Set(names(`
   setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame
   getComputedStyle getSelection matchMedia createImageBitmap innerWidth innerHeight devicePixelRatio
   AbortController AbortSignal AudioContext Blob BroadcastChannel CSS CSSFontFaceRule ClipboardEvent ClipboardItem CustomEvent
-  CSSStyleSheet DOMMatrix DOMParser DOMRect DataTransfer DragEvent Element Event EventSource File FileReader FocusEvent FormData
+  CSSStyleSheet DOMMatrix DOMParser DOMRect DocumentTimeline DataTransfer DragEvent Element Event EventSource File FileReader FocusEvent FormData
   HTMLCanvasElement HTMLElement Headers Highlight Image ImageData InputEvent IntersectionObserver KeyboardEvent
   MediaMetadata MessageChannel MouseEvent MutationObserver Node NodeFilter OffscreenCanvas Path2D PointerEvent Range Request
   ResizeObserver Response SVGElement Storage TextDecoder TextEncoder URL URLSearchParams WebGL2RenderingContext

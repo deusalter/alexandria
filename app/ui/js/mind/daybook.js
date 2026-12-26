@@ -444,7 +444,10 @@ function yours(P, m) {
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
   const boxes = el => [...el.querySelectorAll('.md-box')];
-  const open = async (at, box = -1) => {
+  const open = async (at, box = -1, wanted = () => true) => {
+    // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
+    const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
+      stood = still.children[pressed]?.getBoundingClientRect().top;
     let k;
     try {
       k = await opened(m.id);
@@ -453,7 +456,7 @@ function yours(P, m) {
       return;
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
-    if (!still.isConnected) return;
+    if (!still.isConnected || !wanted()) return;
     const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
     k.open = true;
     P.stop.push(() => {
@@ -470,9 +473,7 @@ function yours(P, m) {
       e.preventDefault();
       s.el.lastChild.click();
     });
-    const kids = [...still.children],
-      pressed = at ? kids.findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
-      top = kids[pressed]?.getBoundingClientRect().top;
+    const top = still.children[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
     const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
       same = s => s.replace(/\s+/g, ' ').trim(),
@@ -491,7 +492,7 @@ function yours(P, m) {
     const it = s.el.children[pressed];
     if (it) P.leaf.querySelector('.db').scrollTop += it.getBoundingClientRect().top - top;
     // Where the day cannot be scrolled so far, under a heading that was not shown, it is still what you pressed.
-    const y = at.clientY + (it ? it.getBoundingClientRect().top - top : 0);
+    const y = at.clientY + (it ? it.getBoundingClientRect().top - stood : 0);
     let under = document.elementFromPoint(at.clientX, y);
     if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= y); // between two paragraphs
     (under && s.el.contains(under) ? under : it || s.el.lastChild).dispatchEvent(
@@ -521,11 +522,12 @@ function yours(P, m) {
   const head = still.firstElementChild;
   if (still.children.length > 2 && /^H\d$/.test(head.tagName) && onlyDate(head.textContent, m.date || iso())) head.hidden = true;
   /** Opens it at its end, unless you have gone to something else meanwhile. */
-  still.goOn = async () => {
+  still.goOn = () => {
     const from = document.activeElement;
-    await opened(m.id).catch(() => null);
-    const at = document.activeElement;
-    if (at === from || !at || at === document.body || at.id === 'main') await open();
+    return open(null, -1, () => {
+      const at = document.activeElement;
+      return at === from || !at || at === document.body || at.id === 'main';
+    });
   };
   return h('div', { class: 'db-text' }, titleOf(m, text), still);
 }

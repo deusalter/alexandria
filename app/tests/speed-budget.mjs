@@ -52,12 +52,14 @@ try {
     return (metrics.find((m) => m.name === 'ScriptDuration')?.value || 0) * 1000;
   };
 
-  const requests = [];
+  const requests = [], kept = new Set();
   let corpusBytes = 0;
   const bodyReads = [];
   page.on('request', (req) => {
     const url = req.url();
-    if (url.startsWith(srv.baseUrl)) requests.push(url.slice(srv.baseUrl.length));
+    if (!url.startsWith(srv.baseUrl)) return;
+    requests.push(url.slice(srv.baseUrl.length));
+    if (req.method() === 'PUT') kept.add(url.slice(srv.baseUrl.length));
   });
   page.on('response', (res) => {
     const url = res.url();
@@ -102,7 +104,9 @@ try {
     // What you open now and then comes when you first do.
     const early = requests.filter((r) => /\/(studio\/(people|days|versions|second)|reader\/lines|desk\/(press|bringin)|themes\/\w+\/(strand|nothing|month)|js\/(caret|nothing|month|whole|mind\/(cast|face|prints)))\.js|\/css\/people\.css/.test(r));
     assert.deepEqual(early, [], 'fetched before anybody opened it');
-    assert.ok(requests.length <= 138, `Open made ${requests.length} requests (limit 138): ${requests.map((r) => r.split('?')[0]).join(' ')}`);
+    // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
+    const asked = requests.filter((r) => !kept.has(r));
+    assert.ok(asked.length <= 138, `Open made ${asked.length} requests (limit 138): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));

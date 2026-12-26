@@ -274,7 +274,9 @@ try {
     const told = [];
     for (const place of ['#library', '#reader']) for (const [width, text] of [[1280, '100%'], [700, '100%'], [1280, '200%']]) { // in the Reader the lamp stands behind Settings
       const p = await ctx.newPage(); await p.setViewportSize({ width, height: 800 }); await open(p, place, '&theme=lucubration&light=night');
+      const lamp = () => p.evaluate(() => document.querySelector('.luc-lamp')?.style.transform); if (place === '#library') await waitForCondition(lamp, 'no lamp'); const stood = await lamp();
       await p.evaluate(async (size) => { document.documentElement.style.fontSize = size; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => { requestAnimationFrame(() => requestAnimationFrame(r)); }); }, text);
+      if (stood && text === '200%') await waitForCondition(async () => await lamp() !== stood, 'the lamp stays behind');   // it goes with the chosen book, which goes when the shelf is laid out again
       const words = await p.evaluate(() => [...document.querySelectorAll('#head :is(.place, .tool:not([hidden]))')].map((w) => {
         const line = document.createRange(); line.selectNodeContents(w); const b = line.getBoundingClientRect(), c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(w).color; c.fillRect(0, 0, 1, 1);
         return { word: w.textContent.trim(), box: [b.left, b.top, b.width, b.height].map(Math.round), ink: [...c.getImageData(0, 0, 1, 1).data] };

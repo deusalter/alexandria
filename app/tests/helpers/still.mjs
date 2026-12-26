@@ -28,6 +28,10 @@ function watchFrame(named) {
   window.__later = window.setTimeout.bind(window); // for the check itself: not counted
   const Stream = window.EventSource;
   if (Stream) window.EventSource = class extends Stream { constructor(...a) { super(...a); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
+  // The script of a worker that is ended before it came is never said to have come, nor to have failed: only what is still at work is waited for.
+  P.workers = [];
+  const Hand = window.Worker;
+  if (Hand) window.Worker = class extends Hand { #at; constructor(url, ...a) { super(url, ...a); this.#at = new URL(url, location.href).pathname; P.workers.push(this.#at); } terminate() { const i = P.workers.indexOf(this.#at); if (i >= 0) P.workers.splice(i, 1); this.#at = null; super.terminate(); } };
   const where = () => {
     if (!named) return '';
     const line = new Error().stack.split('\n').slice(3).find((l) => /\/(ui|node_modules)\//.test(l));
@@ -49,11 +53,11 @@ function watchFrame(named) {
 
 /** Runs in the page: what goes on in it and in every frame in it. */
 function look() {
-  const all = { rested: Infinity, moving: [], armed: [], log: [] };
+  const all = { rested: Infinity, moving: [], armed: [], log: [], workers: [] };
   const into = (w) => {
     try {
       const P = w.__still;
-      if (P) { all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...[...P.armed.values()].map((t) => ({ ...t, age: Math.round(w.performance.now() - t.since) }))); all.log.push(...P.log.slice(-40)); }
+      if (P) { all.workers.push(...P.workers); all.rested = Math.min(all.rested, w.performance.now() - P.last); all.armed.push(...[...P.armed.values()].map((t) => ({ ...t, age: Math.round(w.performance.now() - t.since) }))); all.log.push(...P.log.slice(-40)); }
       for (const a of w.document.getAnimations()) {
         if (a.playState !== 'running' || (a.timeline && !(a.timeline instanceof w.DocumentTimeline))) continue; // what a hand moves by scrolling stands still by itself
         const el = a.effect?.target;
@@ -92,7 +96,9 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   async function quiet(what, { within = 12000, rest = REST, moving = false } = {}) {
     const until = performance.now() + patient(within);
     for (;;) {
-      const now = await page.evaluate(look), since = performance.now() - asked, due = now.armed.filter((t) => t.what === 'requestAnimationFrame');
+      const now = await page.evaluate(look);
+      for (const r of open) { const at = new URL(r.url()).pathname; if (/worker\.js$/.test(at) && !now.workers.includes(at)) open.delete(r); }
+      const since = performance.now() - asked, due = now.armed.filter((t) => t.what === 'requestAnimationFrame');
       if (now.rested > rest && since > rest && !open.size && (moving || (!now.moving.length && !due.length))) return now;
       if (performance.now() > until) {
         const why = [now.moving.length && `moves: ${tally(now.moving).join(', ')}`, now.rested <= rest && `runs: ${tally(now.log.slice(-30)).slice(0, 5).join(', ')}`, since <= rest && `asks: ${tally(sent.slice(-10)).join(', ')}`, due.length && `waits for a picture: ${due.map((t) => `${t.at}, for ${t.age} ms`).join(', ')}`, open.size && `waits for: ${[...open].map((r) => new URL(r.url()).pathname).join(', ')}`];
