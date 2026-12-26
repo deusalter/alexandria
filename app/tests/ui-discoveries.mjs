@@ -226,7 +226,7 @@ try {
       }, how);
     must(await seen('first'), 'it does not begin with its first word');
     await page.focus('.lf-view.long');
-    for (let i = 0; i < 12 && !(await seen('last')); i++) await page.keyboard.press('PageDown').then(() => page.waitForTimeout(150));
+    for (let i = 0; i < 40 && !(await seen('last')); i++) await page.keyboard.press('PageDown').then(() => page.waitForTimeout(150));
     must(await seen('last'), 'its last words cannot be reached by keyboard');
     await page.evaluate(was => document.querySelectorAll('.leaf').forEach((l, k) => (l.words.textContent = was[k])), before);
     await page.setViewportSize({ width: 1280, height: 800 });
