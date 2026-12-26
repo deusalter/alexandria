@@ -1,5 +1,5 @@
 /* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
-import { A, api } from '../archive.js';
+import { A, api, refresh } from '../archive.js';
 import { emit, on } from '../bus.js';
 import { keyed } from '../commands.js';
 import { h } from '../dom.js';
@@ -536,6 +536,7 @@ function follow(P, moved) {
   if (path || folder !== null) go(path ? toNote(path) : toFolder(folder), { replace: true });
 }
 export function linksFollowed(done) {
+  if (done.followed) refresh().catch(e => console.error(e)); // discoveries and conversations about it, which this window holds
   const n = (done.updatedFiles || []).length;
   if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
 }
