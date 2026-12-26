@@ -230,7 +230,7 @@ try {
     const dir = path.join(import.meta.dirname, '../ui/css'), plain = [];
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.css'))) for (const [, sel, body] of fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       if (/::first-letter|\.pl-line\.is-threads$|\.read-thread \.read$/.test(sel.trim())) continue; // a letter three lines high, a thread that is drawn, and the line of what you have read
-      if (/\.(?:fi-hand|whole-here|whole-at|set-nav svg|bring-thread|bring-long|bring-cut i|press-kinds svg|press-lit|press-at)$/.test(sel.trim())) continue; // lines drawn in the hand of the theme (whole.js): there is no word in them
+      if (/\.(?:fi-hand|whole-here|whole-at|set-nav svg|bring-thread|bring-long|bring-cut i|press-kinds svg|press-lit|press-at|first-row i)$/.test(sel.trim())) continue; // lines drawn in the hand of the theme (whole.js): there is no word in them
       if (/(?:^|;)\s*color:\s*var\(--accent\)/.test(body)) plain.push(`${f}: ${sel.trim()}`);
     }
     ok(!plain.length, 'words in --accent, which is for lines, and not in --accent-ink: ' + plain.join('; '));

@@ -314,6 +314,7 @@ try {
     put('2025-03-04-the-estuary.md', HEAD + 'Written on another computer.\r\n');
     await page.keyboard.press('End');
     await page.keyboard.type(' Nor the next day.');
+    await page.keyboard.press('Escape'); // the other one is there once you leave the box
     await page.waitForFunction(() => document.querySelectorAll('.db-day[data-date="2025-03-04"]').length === 2);
     must(read('2025-03-04-the-estuary.md') === HEAD + 'Written on another computer.\r\n', 'the other version was written over');
     const other = fs.readdirSync(yours).find(n => n.startsWith('2025-03-04') && n !== '2025-03-04-the-estuary.md');

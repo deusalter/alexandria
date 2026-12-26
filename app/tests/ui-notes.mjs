@@ -105,6 +105,15 @@ try {
     await at('/f/Counted');
     await page.waitForFunction(() => document.querySelectorAll('.nc-list .nc-note').length === 7);
     must((await page.locator('.nc-list .nc-note').allTextContents()).join() === 'apple,Day 1,Day 2,Day 10,Zoo,Plan 9.png,Plan 10.png', (await page.locator('.nc-list .nc-note').allTextContents()).join());
+
+  });
+
+  await runner.check('names that have gone up in the list fade under the line, and none does at its beginning', async () => {
+    await at('/f/Cut');
+    const gone = (to) => page.evaluate((y) => { const l = document.querySelector('.nc-list'); l.style.maxHeight = '120px'; l.scrollTop = y; return parseFloat(getComputedStyle(l).getPropertyValue('--nc-gone')); }, to);
+    await page.waitForFunction(() => document.querySelectorAll('.nc-list a').length > 8);
+    await waitForCondition(async () => (await gone(200)) > 20, 'a name is cut under the line');
+    await waitForCondition(async () => (await gone(0)) === 0, 'the first name fades');
   });
 
   await runner.check('how a note begins never stops inside a word', async () => {
