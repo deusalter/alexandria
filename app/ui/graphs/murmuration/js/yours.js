@@ -4,12 +4,12 @@ const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 437
 const TAU = Math.PI * 2, HOME = Math.tan(19.5 * Math.PI / 180);
 
 /* sky(): { fwd, right, up, tanH, horizon } of the camera; home(): the same where all the flocks are in view; there(): where it is going. The water is
-   a plane one unit under the eye. night(): from 0 to 1, how much farther the light of a lantern carries. corner: how much of the lower left the app keeps for itself, [w, h]. */
-export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'] }) => (notes) => {
+   a plane one unit under the eye. night(): from 0 to 1, how much farther the light of a lantern carries. corner: how much of the lower left the app keeps for itself, [w, h]. years(): the boxes of the years on the shore. */
+export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], night = () => 0, dusk = () => ['46, 30, 66', '22, 16, 44'], years = () => [] }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   const px = new Float32Array(count), pd = new Float32Array(count), size = Math.max(1.9, Math.min(6.4, 24 / Math.pow(count, 0.33)));
   const share = folders.map((f) => Math.sqrt(f.notes.length) + 3), all = share.reduce((a, b) => a + b, 0);
-  let order = [], names = [], laid = '', last = '', swell = 0, W = 0, H = 0;
+  let order = [], names = [], named = [], laid = '', last = '', swell = 0, W = 0, H = 0;
   let off = 0, near = 1, to = { off: 0, near: 1 };   // the current: it carries them all aside, and closer together, so that what you follow comes into sight
   // where a place in the window lies on the water when all the flocks are in view
   const onWater = (sx, sy, h) => {
@@ -88,18 +88,24 @@ export const lanterns = ({ sky, home, there = home, reduced, corner = [0, 0], ni
       for (const k of order) { if (!seen[k]) continue; const q = r[k] * 3.4; pen.globalAlpha = shade(k); pen.drawImage(lamp, x[k] - q, y[k] - q, 2 * q, 3 * q); }
       pen.globalAlpha = 1;
     },
+    others: () => [...named, ...years()],
     names(pen, shade) {
-      const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round'; pen.textAlign = 'center';
+      named = []; const S = sky(); pen.textBaseline = 'middle'; pen.lineJoin = 'round'; pen.textAlign = 'center';
       names.forEach((n, f) => {
         if (!n.fits || !project(S, n.at[0], n.at[1], o) || o[1] > H - 8) return;
         o[0] = off + near * o[0]; pen.font = this.font(n.px); pen.globalAlpha = shade(f); pen.strokeStyle = 'rgba(34, 20, 44, .6)'; pen.lineWidth = 5; pen.strokeText(n.text, o[0], o[1]); pen.fillStyle = '#fff3d8'; pen.fillText(n.text, o[0], o[1]);
+        const half = pen.measureText(n.text).width / 2; named.push([o[0] - half, o[1] - n.px * 0.6, o[0] + half, o[1] + n.px * 0.6]);
       });
       pen.textAlign = 'start'; pen.globalAlpha = 1;
     },
-    bring(list, free) {
-      const going = there(), at = list.map((k) => (project(going, px[k], pd[k], o), o[0])), a = Math.min(...at), b = Math.max(...at), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
-      const n = Math.min(1, wide / Math.max(1, b - a)), inside = (v) => Math.max(free.x + edge, Math.min(v, free.x + free.w - edge - (b - a) * n));
-      to = { near: n, off: inside(a * n + W * (1 - n) / 2) - a * n };   // no further than it has to be
+    bring(list, free, books, also = list) {
+      const going = there(), at = (k) => (project(going, px[k], pd[k], o), o[0]), all = list.map(at), a = Math.min(...all), b = Math.max(...all), edge = Math.min(40, free.w * 0.12), wide = free.w - 2 * edge;
+      // What is tied to them and lies as low as the line at the foot comes to the right of where that ends, if there is room.
+      const from = free.line + size * 3, end = free.x + free.w - edge, first = Math.min(...[...also].map((k) => { const v = at(k); return o[1] + size * 3 > free.y + free.h ? v : Infinity; }));
+      const beside = b > first ? Math.max(0, end - from) / (b - first) : 1, clear = first < Infinity && beside > 0.5;
+      const n = Math.min(1, wide / Math.max(1, b - a), clear ? beside : 1), inside = (v) => Math.max(free.x + edge, Math.min(v, free.x + free.w - edge - (b - a) * n));
+      const off = inside(a * n + W * (1 - n) / 2) - a * n;   // no further than it has to be
+      to = { near: n, off: clear ? Math.max(off, from - first * n) : off };
     },
     view: () => to, giveBack: (v) => { to = v || { off: 0, near: 1 }; },
   };

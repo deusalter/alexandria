@@ -8,7 +8,8 @@
      { type: 'graph.control', op: 'go', id }         chooses it and brings it into view
      { type: 'graph.control', op: 'link', id }       chooses a link and brings both of its ends into view
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
-     { type: 'graph.control', op: 'room', left, top, right, bottom, night }   how much of each side the app is covering, and whether it is dark
+     { type: 'graph.control', op: 'room', left, top, right, bottom, line, night }   how much of each side the app is covering, how far
+                                                     its line at the foot goes from the left, and whether it is dark
      { type: 'graph.control', op: 'whole' | 'nearer' | 'further' }
      { type: 'graph.control', op: 'legend', on }     the page opens or closes it; here the keyboard goes to it
    To the app:
@@ -17,6 +18,7 @@
      { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
      { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
      { type: 'graph.open', id }                      Enter, or a double press
+     { type: 'graph.whole' }                         all of it is in view again: you are nowhere in it any more
      { type: 'graph.legend', on }                    the legend was opened or closed, however that was done
 
    A page gives hosted() what it can do. Nodes and links are places in graph.nodes and graph.edges:
@@ -120,12 +122,13 @@ export function hosted(g) {
     touching[e.source].push(k);
     touching[e.target].push(k);
   });
-  const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  const room = { left: 0, top: 0, right: 0, bottom: 0, line: 0 };
   const free = () => ({
     x: room.left,
     y: room.top,
     w: Math.max(80, innerWidth - room.left - room.right),
     h: Math.max(80, innerHeight - room.top - room.bottom),
+    line: room.line,
   });
   const plain = text =>
     String(text || '')
@@ -137,7 +140,9 @@ export function hosted(g) {
   let names = null; // what each node is called, for finding
   let chosen = -1,
     chosenLink = -1,
-    before = null; // the view you had when you began to follow something
+    before = null, // the view you had when you began to follow something
+    away = false, // you went somewhere in it, by hand or by what you chose
+    pushed = null; // where the pointer went down
 
   const about = i => {
     const n = nodes[i];
@@ -174,7 +179,8 @@ export function hosted(g) {
     return { id: String(k), kind: clean(e.kind), by: e.provenance, why: e.why || null, discovery: e.discovery || null };
   };
   const bring = list => {
-    before ??= g.view();
+    before ??= { view: g.view(), away };
+    away = true;
     g.bring(list, free());
     freed();
   };
@@ -183,7 +189,15 @@ export function hosted(g) {
   const whole = () => {
     g.whole();
     freed();
+    away = false;
+    say({ type: 'graph.whole' });
   };
+  const went = () => (away = true);
+  const move = (dx, dy) => (went(), g.move(dx, dy)),
+    zoom = times => (went(), g.zoom(times));
+  addEventListener('wheel', went, { capture: true, passive: true });
+  addEventListener('pointerdown', e => (pushed = e.button ? null : [e.clientX, e.clientY]), true);
+  addEventListener('pointermove', e => pushed && e.buttons & 1 && Math.hypot(e.clientX - pushed[0], e.clientY - pushed[1]) > 4 && went(), true);
   addEventListener('resize', freed);
   // The app's card is there while something is chosen: the legend stands beside it.
   const beside = () => document.documentElement.style.setProperty('--beside', `${chosen >= 0 || chosenLink >= 0 ? room.right : 0}px`);
@@ -211,7 +225,10 @@ export function hosted(g) {
     if (chosenLink >= 0) g.chooseLink((chosenLink = -1));
     if (chosen >= 0) g.choose((chosen = -1));
     beside();
-    if (back && before) g.giveBack(before);
+    if (back && before) {
+      g.giveBack(before.view);
+      away = before.away;
+    }
     before = null;
     if (had && !quiet) say({ type: 'graph.select', node: null });
     return had;
@@ -277,16 +294,16 @@ export function hosted(g) {
       freed();
     },
     whole,
-    nearer: () => g.zoom(1.5),
-    further: () => g.zoom(1 / 1.5),
+    nearer: () => zoom(1.5),
+    further: () => zoom(1 / 1.5),
     index: () => void say({ type: 'graph.index', nodes: indexNodes() }),
-    pan: m => void g.move(Number(m.dx) || 0, Number(m.dy) || 0),
+    pan: m => void move(Number(m.dx) || 0, Number(m.dy) || 0),
   };
   const STEPS = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.12], ArrowDown: [0, 0.12] };
   answer = e => {
-    if (STEPS[e.key]) g.move(...STEPS[e.key]);
-    else if (e.key === '+' || e.key === '=') g.zoom(1.35);
-    else if (e.key === '-') g.zoom(1 / 1.35);
+    if (STEPS[e.key]) move(...STEPS[e.key]);
+    else if (e.key === '+' || e.key === '=') zoom(1.35);
+    else if (e.key === '-') zoom(1 / 1.35);
     else if (e.key === '0') whole();
     else if (e.key === 'Enter' && chosen >= 0) open(chosen);
     else if (e.key === 'Escape') return clear({ back: true });
@@ -300,6 +317,7 @@ export function hosted(g) {
     at: g.at,
     resting: g.sched.isResting,
     legend: () => !!legend(),
+    away: () => away,
     picture: how => pictureOf(g.sched, how),
     lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
   });
@@ -313,6 +331,9 @@ export function hosted(g) {
       else clear();
     },
     opened: open,
+    /** A press that chooses nothing took you somewhere. */
+    went,
+    free,
     /** With every picture: the ring goes where the thing goes. */
     ring,
   };

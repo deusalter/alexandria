@@ -19,8 +19,10 @@
      under(pen, dim)        the ground your notes stand on
      dots(pen, shade)       the notes; shade(k) is 1, or less when others stand out
      names(pen, shade)      the folders' names; shade(f) as above
-     bring(list, free, books)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
-                            free; world: the notes lie in the books' own world (otherwise all of that is brought into view,
+     others()               optional: the boxes [left, top, right, bottom] of the names that stand there already, the folders'
+                            among them: no title of a note is written over them
+     bring(list, free, books, also)   turns or moves so that these notes, and these books of theirs, can be seen in the rectangle
+                            free; also: all the notes that stand out with them; world: the notes lie in the books' own world (otherwise all of that is brought into view,
                             and the page has face(books, free): the same, turned or moved until these are in the rectangle)
      view(), giveBack(v)    where that is, and back to it
      near(k, x, y)          how far a point is from note k, where a note is not round
@@ -100,7 +102,9 @@ export function yours(archive) {
   let threads = [], // [{ a, b, e }] two nodes and a link of the whole graph, one of them a note at least
     stand = null, // the notes that stand out, or null
     ties = null,
-    lent = false; // books are lit for the sake of a note
+    lent = false, // books are lit for the sake of a note
+    names = [], // written beside your notes now
+    spots = new Map(); // which of its places the name of a note has: it keeps it while it can
 
   const mine = {
     archive: Object.create(archive, {
@@ -348,15 +352,20 @@ export function yours(archive) {
     titles();
   }
 
-  /** The names of what stands out, the chosen one first, none over another. */
+  /** The names of what stands out, the chosen one first, none over another, nor over a name that stood there before it. */
   function titles() {
     const mineChosen = chosen >= 0 ? part.noteOf[chosen] : -1,
       list = [];
     if (hover >= 0) list.push(hover);
     if (mineChosen >= 0) list.push(mineChosen);
     if (stand) list.push(...[...stand].sort((a, b) => notes.weight[b] - notes.weight[a]));
-    const taken = [],
-      px = painter.titleSize ?? 17;
+    names = [];
+    if (!list.length) return spots.clear();
+    const free = mine.held && app?.free(),
+      foot = free && [0, free.y + free.h, free.line, size.h],
+      taken = [...(painter.others?.() ?? []), ...(foot ? [foot] : [])],
+      px = painter.titleSize ?? 17,
+      high = px * 1.25;
     pen.font = painter.font(px);
     pen.textBaseline = 'middle';
     pen.lineJoin = 'round';
@@ -366,19 +375,36 @@ export function yours(archive) {
       const first = k === hover || k === mineChosen,
         text = notes.title(k),
         wide = pen.measureText(text).width,
-        gap = notes.r[k] + 7;
-      let box = null;
-      for (const [dx, dy] of [
-        [gap, 0],
-        [-gap - wide, 0],
-        [-wide / 2, -gap - px / 2],
-        [-wide / 2, gap + px / 2],
-      ]) {
-        const b = [notes.x[k] + dx, notes.y[k] + dy, wide, px * 1.25];
-        if (b[0] < 6 || b[0] + wide > size.w - 6 || b[1] < px || b[1] > size.h - px) continue;
-        if (taken.some(t => b[0] < t[0] + t[2] + 6 && t[0] < b[0] + b[2] + 6 && Math.abs(b[1] - t[1]) < (b[3] + t[3]) / 2)) continue;
+        gap = notes.r[k] + 7,
+        up = gap + px / 2,
+        places = [
+          [gap, 0],
+          [-gap - wide, 0],
+          [-wide / 2, -up],
+          [-wide / 2, up],
+          [gap, -px],
+          [gap, px],
+          [-gap - wide, -px],
+          [-gap - wide, px],
+          [-wide / 2, -up - high],
+          [-wide / 2, up + high],
+        ];
+      let box = null,
+        least = first ? Infinity : 1; // only the one you chose or point at is written over something, where it is least
+      const had = spots.get(k) ?? 0;
+      for (const p of [had, ...places.keys()]) {
+        const [dx, dy] = places[p];
+        const x = notes.x[k] + dx,
+          y = notes.y[k] + dy,
+          b = [x, y - high / 2, x + wide, y + high / 2];
+        if (x < 6 || x + wide > size.w - 6 || y < px || y > size.h - px) continue;
+        // beside the card rather than under it, though it may end above
+        const cost = taken.filter(t => b[0] < t[2] + 6 && t[0] < b[2] + 6 && b[1] < t[3] && t[1] < b[3]).length + (free && b[2] > free.x + free.w ? 0.5 : 0);
+        if (cost >= least) continue;
+        least = cost;
         box = b;
-        break;
+        spots.set(k, p);
+        if (!cost) break;
       }
       if (!box) continue;
       taken.push(box);
@@ -386,9 +412,10 @@ export function yours(archive) {
       pen.globalAlpha = first ? 1 : dim;
       pen.strokeStyle = painter.halo;
       pen.lineWidth = 5;
-      pen.strokeText(text, box[0], box[1]);
+      pen.strokeText(text, box[0], (box[1] + box[3]) / 2);
       pen.fillStyle = painter.ink;
-      pen.fillText(text, box[0], box[1]);
+      pen.fillText(text, box[0], (box[1] + box[3]) / 2);
+      names.push({ name: text, first, box });
     }
     pen.globalAlpha = 1;
   }
@@ -433,7 +460,7 @@ export function yours(archive) {
           books = only(list, bookOf);
         if (!some.length) return ops.bring(books, free);
         if (!painter.world) books.length ? ops.face(books, free) : ops.whole();
-        painter.bring(some, free, books);
+        painter.bring(some, free, books, stand ?? some);
       },
       at,
       view: () => ({ books: ops.view(), yours: painter.view() }),
@@ -451,9 +478,11 @@ export function yours(archive) {
       },
     });
     app = inner;
+    window.graph.written = () => ({ names, others: painter?.others?.() ?? [] });
     return {
       pressed: (i, x, y) => inner.pressed(i >= 0 ? wholeOfBook[i] : -1, x, y),
       opened: i => inner.opened(i >= 0 ? wholeOfBook[i] : -1),
+      went: inner.went,
     };
   }
 }
