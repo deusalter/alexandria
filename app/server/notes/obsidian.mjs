@@ -1761,7 +1761,14 @@ export async function importObsidianVault(
       const { ordered, parts: folderParts, partOf } = orderWithParts(readChapters, ownerFolder, grp.config?.chapterOrder || null);
       // The parts the book has are kept; a book that is new takes them from its folders.
       const parts = existingMeta ? (Array.isArray(existingMeta.parts) ? existingMeta.parts : []) : folderParts;
-      const partFor = (ch) => (parts.length && partOf(ch) ? parts.find((p) => p.title === folderParts[partOf(ch) - 1].title)?.n : null);
+      // There, a chapter that is new stands where those of its folder stand by now, or in the part called as the folder is.
+      const partFor = (ch) => {
+        const n = partOf(ch), title = n && folderParts[n - 1].title;
+        if (!n || !existingMeta) return n || null;
+        const others = ordered.filter((c) => partOf(c) === n).map((c) => vaultEntry.files[c.relPath]?.chapterId).filter(Boolean);
+        const beside = (existingMeta.chapters || []).find((c) => c?.part != null && others.includes(c.id))?.part;
+        return beside ?? (title ? parts.find((p) => p.title === title)?.n : null) ?? null;
+      };
 
       // B5: write manuscript exclusion BEFORE creating/writing any chapter files
       if (!grp.allowAgents) {
@@ -1976,7 +1983,8 @@ export async function importObsidianVault(
             n: chapterMetaEntries.length + 1,
             title: finalTitle,
             file: destFile,
-            part: prevChMeta?.part || partFor(ch) || chapterMetaEntries.at(-1)?.part || 1,
+            // What stands before the first part is in none; what stands after the last is read with it, as the Studio has it.
+            part: (prevChMeta ? prevChMeta.part : partFor(ch) ?? chapterMetaEntries.at(-1)?.part) ?? (parts.length ? null : 1),
             words: diskWords,
             status: prevChMeta?.status && prevChMeta.status !== 'unwritten' ? prevChMeta.status : 'drafted',
             lastEdited: chapterWritten ? today : (prevChMeta?.lastEdited || today),

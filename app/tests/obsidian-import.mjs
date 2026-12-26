@@ -2222,6 +2222,24 @@ async function run() {
       closeNoteIndex(archive);
       closeArchiveIndex(archive);
     });
+
+    for (const [name, folders, titles] of [['numbers alone', ['Part I', 'Part II', 'Part III'], ['', '', '']], ['one name for two', ['Part 1 - Frost', 'Part 2 - Frost', 'Part 3'], ['Frost', 'Frost', '']]])
+      await check('parts with ' + name + ': every chapter stands in the part of its folder, and a prologue and an epilogue round them', async () => {
+        const vault = path.join(tmpRoot, folders[1] + '-vault'), archive = path.join(tmpRoot, folders[1] + '-archive'), folder = [{ path: 'Novel', action: 'manuscript' }];
+        const put = async (rel, words) => { const file = path.join(vault, ...rel.split('/')); await fsp.mkdir(path.dirname(file), { recursive: true }); await fsp.writeFile(file, words); };
+        for (const [part, names] of [[0, ['Lamps', 'Salt']], [1, ['Water']], [2, ['Mud']]]) for (const [i, name] of names.entries()) await put(`Novel/${folders[part]}/0${i + 1} ${name}.md`, `${name} came.\n`);
+        await put('Novel/Epilogue.md', 'After.\n'); await put('Novel/Prologue.md', 'Before.\n');
+        const report = await importObsidianVault(archive, { vaultPath: vault, folders: folder });
+        const read = async () => JSON.parse(await fsp.readFile(path.join(archive, 'manuscripts', report.manuscripts[0].id, 'manuscript.json'), 'utf8')), called = (m) => m.chapters.map((c) => `${c.part} ${c.title}`);
+        const meta = await read();
+        assert.deepEqual(meta.parts, titles.map((title, i) => ({ n: i + 1, title })));
+        assert.deepEqual(called(meta), ['null Prologue', '1 Lamps', '1 Salt', '2 Water', '3 Mud', '3 Epilogue']);
+        await put(`Novel/${folders[1]}/02 Boats.md`, 'Boats came.\n');
+        await importObsidianVault(archive, { vaultPath: vault, folders: folder });
+        assert.deepEqual(called(await read()), ['null Prologue', '1 Lamps', '1 Salt', '2 Water', '2 Boats', '3 Mud', '3 Epilogue']);
+        closeNoteIndex(archive);
+        closeArchiveIndex(archive);
+      });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

@@ -1828,7 +1828,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       }
     }
     // Chapters of your books and your days stand outside the notes: their links are read from the top. No note has this name.
-    const inOthers = (text) => rewriteLinksInMarkdown(text, following('.beyond.md', () => {}));
+    const lead = following('.beyond.md', () => {}), inOthers = (text, isOwn) => rewriteLinksInMarkdown(text, (link) => (link.target && isOwn(link.target) ? null : lead(link)));
     const beyond = updateLinks ? await pagesBeyond(archiveDir, inOthers) : [];
     const versions = isDir ? [] : await versionsBeside(root, fromPath, toPath);
     const moves = [[fromPath, toPath, isDir], ...versions.map(([from, to]) => [from, to, false])];

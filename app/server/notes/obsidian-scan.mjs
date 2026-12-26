@@ -831,19 +831,22 @@ export function partName(folder) {
   return { n: lead ? Number(lead[1]) : null, title: (lead ? folder.slice(lead[0].length) : folder).trim() };
 }
 
-// The chapters of a book in order, and the folder of its part for each, when every chapter stands in a folder of its own part.
+const LAST = /^(?:\d+[\s._-]+)?(?:epilogue|afterword|coda|postscript|appendix|acknowledge?ments|author.s note|about the author)(?![\p{L}\p{N}])/iu;
+// The chapters of a book in order, and the number of its part for each, when they stand in folders of their parts. Some may
+// stand beside those folders: an epilogue and what else ends a book after them, the others before them, in no part (0).
 // Numbers that run through the whole book decide; numbers that begin again in each part are read part by part.
 export function orderWithParts(chapters, ownerFolder, explicitOrder = null) {
-  const sorted = orderManuscriptChapters(chapters, explicitOrder), inside = (c) => (ownerFolder ? c.relPath.slice(ownerFolder.length + 1) : c.relPath);
-  const folderOf = (c) => (inside(c).includes('/') ? inside(c).split('/')[0] : null), folders = [...new Set(sorted.map(folderOf))];
-  if (folders.length < 2 || folders.includes(null)) return { ordered: sorted, parts: [], partOf: () => null };
+  const sorted = orderManuscriptChapters(chapters, explicitOrder), inside = (c) => (ownerFolder ? c.relPath.slice(ownerFolder.length + 1) : c.relPath), none = (ordered) => ({ ordered, parts: [], partOf: () => 0 });
+  const folderOf = (c) => (inside(c).includes('/') ? inside(c).split('/')[0] : null), folders = [...new Set(sorted.map(folderOf))].filter((f) => f !== null);
+  if (folders.length < 2) return none(sorted);
   const rank = folders.map((f) => partName(f).n), byNumber = rank.every((n) => n !== null) && new Set(rank).size === rank.length;
   const throughout = sorted.every((c) => c.order !== null) && new Set(sorted.map((c) => c.order)).size === sorted.length;
   const inOrder = [...folders].sort((a, b) => (byNumber ? partName(a).n - partName(b).n : naturalCompare(a, b)));
-  const ordered = explicitOrder?.length || throughout ? sorted : inOrder.flatMap((f) => sorted.filter((c) => folderOf(c) === f));
-  const runs = ordered.map(folderOf).filter((f, i, all) => f !== all[i - 1]);
-  if (runs.length !== folders.length) return { ordered, parts: [], partOf: () => null };   // they are not parts if one is within another's run
-  return { ordered, parts: runs.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => runs.indexOf(folderOf(c)) + 1 };
+  const beside = sorted.filter((c) => folderOf(c) === null), ends = (c) => LAST.test(c.stem);
+  const ordered = explicitOrder?.length || throughout ? sorted : [...beside.filter((c) => !ends(c)), ...inOrder.flatMap((f) => sorted.filter((c) => folderOf(c) === f)), ...beside.filter(ends)];
+  const runs = ordered.map(folderOf).filter((f, i, all) => i === 0 || f !== all[i - 1]), parted = runs.filter((f, i) => f !== null || (i > 0 && i < runs.length - 1));
+  if (parted.length !== folders.length || parted.includes(null)) return none(ordered);   // they are not parts if one is within another's run
+  return { ordered, parts: parted.map((f, i) => ({ n: i + 1, title: partName(f).title })), partOf: (c) => parted.indexOf(folderOf(c)) + 1 };
 }
 
 function suggestFolderAction(folderPath, directFiles, subtreeFiles) {

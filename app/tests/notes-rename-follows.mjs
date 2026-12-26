@@ -41,6 +41,12 @@ try {
   assert.equal((await getVersion(dir, 'ms-glass', version.id)).texts['01'].text ?? (await getVersion(dir, 'ms-glass', version.id)).texts['01'], ONE);
   console.log('PASS the draft from before the rename is kept as a version');
 
+  // A picture of the chapter's own stays its own, also when the notes have a folder and a picture of the same names.
+  await put('memory/notes/pictures/lamp.png', 'one'); await put('manuscripts/ms-glass/pictures/lamp.png', 'two'); await put('manuscripts/ms-glass/02-flood.md', '![A lamp](pictures/lamp.png)\n');
+  await moveNoteOrFolder(dir, 'pictures', 'drawings');
+  assert.equal(await read('manuscripts/ms-glass/02-flood.md'), '![A lamp](pictures/lamp.png)\n');
+  console.log('PASS a picture of the chapter stays when a folder of the notes gets another name');
+
   // The app stopped right after the note had moved: the links in chapters and days are changed when it starts again,
   // and a chapter that says something else by now is left alone.
   const day = await read('memory/yours/2026-12-20-a-day.md'), one = await read('manuscripts/ms-glass/01-frost.md');

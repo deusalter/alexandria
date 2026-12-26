@@ -1,7 +1,7 @@
 // Chapters and days link to notes too: a note you rename or move takes those links with it, as the links in notes are.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteFile, atomicWriteJson, bytesNow, contentRevision, holdsNow, readJsonIfExists, safeResolve, untilKept } from '../fs-atomic.mjs';
+import { atomicWriteFile, atomicWriteJson, bytesNow, contentRevision, holdsNow, isThere, readJsonIfExists, safeResolve, untilKept } from '../fs-atomic.mjs';
 import { cacheChapterStat, chapterFilesOf, hashBytes, isManuscriptId, isSameFileName, manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { createVersionSnapshot } from '../manuscripts/versions.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -15,7 +15,11 @@ const read = (file) => {
 };
 const named = (dir) => fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
 
-// rewrite(text) -> { content, changes }. What the chapters and days with such links will say: [{ path, was, text }], paths from
+// What a chapter shows out of its own folder, such as pictures/lamp.png, is no link to a note.
+const ownOf = (file) => (target) => { try { return isThere(path.join(path.dirname(file), ...decodeURIComponent(target).split('/'))); } catch { return false; } };
+const isOwn = (archiveDir, rel) => (rel.startsWith('manuscripts/') ? ownOf(at(archiveDir, rel)) : () => false);
+
+// rewrite(text, isOwn) -> { content, changes }. What the chapters and days with such links will say: [{ path, was, text }], paths from
 // the top of the archive, was: the print of what is in them now. Nothing is written.
 export async function pagesBeyond(archiveDir, rewrite) {
   const files = [], out = [];
@@ -27,7 +31,7 @@ export async function pagesBeyond(archiveDir, rewrite) {
   for (const d of await named(at(archiveDir, 'memory/yours'))) if (d.isFile() && /\.md$/i.test(d.name)) files.push(`memory/yours/${d.name}`);
   for (const file of files) {
     const text = await fsp.readFile(at(archiveDir, file)).then((buf) => (buf.includes('[') ? read(at(archiveDir, file)) : null), () => null);
-    const page = text && rewrite(text);
+    const page = text && rewrite(text, isOwn(archiveDir, file));
     if (page?.changes) out.push({ path: file, was: contentRevision(text), text: page.content });
   }
   return out;
@@ -41,7 +45,7 @@ export async function relinkBeyond(archiveDir, pages, rewrite = null) {
   const change = (page, write) => untilKept(async () => {
     const file = at(archiveDir, page.path), was = read(file);
     if (was === null) return;
-    const now = contentRevision(was) === page.was ? { content: page.text, changes: rewrite?.(was).changes ?? 1 } : rewrite?.(was);
+    const anew = rewrite?.(was, isOwn(archiveDir, page.path)), now = contentRevision(was) === page.was ? { content: page.text, changes: anew?.changes ?? 1 } : anew;
     if (!now?.changes) return;
     await write(file, was, now.content, () => atomicWriteFile(file, now.content, 'utf8', { lastLook: () => holdsNow(file, was) }));
     updated.push({ path: page.path, count: now.changes });
