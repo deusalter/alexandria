@@ -9,7 +9,7 @@ import { edge } from '../edge.js';
 import { fold, holds, seek, termsOf } from '../match.js';
 import { marksApart } from '../marks.js';
 import { mount as allDays, named } from './all-days.js';
-import { iso, isYours, longDate } from '../mind/daybook.js';
+import { calledOf, iso, isYours, longDate } from '../mind/daybook.js';
 import { nothing, toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
@@ -40,7 +40,7 @@ export function mount(main, route, ctx) {
     if (all.domain === 'manuscript' || ofBook()) return named({ ...all, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
-    return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);
+    return calledOf(m) || (day ? longDate(day) : all.title);
   }
   const fresh = () => refresh([{ kind: 'notes' }]).catch(e => console.error(e));
 

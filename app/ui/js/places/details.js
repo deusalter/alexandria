@@ -181,7 +181,7 @@ export function mountDetails(page, app, w) {
   }
   sayAdded();
   // Marks that went to their words when the book was read in again.
-  const moved = A.annotations.filter(a => a.was && a.workId === w.id).length;
+  const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
   const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
   fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
