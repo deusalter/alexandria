@@ -10,6 +10,7 @@ import {
   isAboutThePerson,
   speaksOfTheWriter,
   standsIn,
+  thatStand,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -378,7 +379,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
 
     // Load agent's existing memory and filter out excluded entries BEFORE building the prompt or ledger.
     const everyEntry = await listAgentMemory(resolvedArchiveDir, { agent });
-    const existingEntries = everyEntry.filter((e) => e.status !== 'withdrawn' && e.about !== 'you'); // nothing about you is learnt from what you wrote
+    const existingEntries = await thatStand(resolvedArchiveDir, everyEntry.filter((e) => e.status !== 'withdrawn' && e.about !== 'you'), { exclusions, archiveMap }); // nothing about you is learnt from what you wrote
     const visibleExisting = [];
     for (const e of existingEntries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
@@ -477,7 +478,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         const said = typeof ev.quote === 'string' ? ev.quote.trim() : '';
         const quote = said.length < 4 ? null : realQuote(src.rawText, said);
         if (quote === null) continue;
-        passages.push(...around(src.rawText, quote), src.title || '');
+        passages.push([src.title || '', ...around(src.rawText, quote)].join('\n\n'));
         validEvidence.push({
           ref: src.ref,
           ...(src.workId ? { workId: src.workId } : {}),
@@ -486,7 +487,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           for: ev.for !== false,
         });
       }
-      if (validEvidence.length === 0 || isAboutThePerson(candidate) || speaksOfTheWriter(claim) || !standsIn(claim, passages)) continue;
+      if (validEvidence.length === 0 || isAboutThePerson(candidate) || speaksOfTheWriter(claim) || !passages.some((x) => standsIn(claim, x))) continue;
 
       const sure = typeof candidate.sure === 'number' && Number.isFinite(candidate.sure)
         ? Math.max(0.1, Math.min(0.95, candidate.sure))
@@ -498,7 +499,7 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         kind: 'hypothesis',
         sure,
         evidence: validEvidence,
-      });
+      }, { stands: true });
       const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());
       added.push(enriched);

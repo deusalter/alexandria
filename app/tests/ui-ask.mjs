@@ -662,7 +662,7 @@ try {
     await card();
     await page.locator('.dl-unforgotten').waitFor(); // and it is so the next time
     const { by } = kept(asked.at(-1).threadId).turns.at(-1);
-    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' });
+    const { id } = await addMemoryEntry(srv.archiveDir, by, { claim: 'The harbour freezes in winter.' }, { stands: true });
     next = { text: forgets(id) };
     await ask('Forget the harbour in winter.');
     await page.waitForFunction(() => /Forget the harbour/.test(document.querySelector('.dl-said').textContent) && /It is forgotten/.test([...document.querySelectorAll('.dl-a')].at(-1).textContent));

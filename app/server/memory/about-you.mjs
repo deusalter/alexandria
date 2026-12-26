@@ -5,28 +5,30 @@
 import { todayIso } from '../fs-atomic.mjs';
 
 const set = (text) => new Set(text.trim().split(/\s+/));
-const GLUE = `a an the this these those that and or but nor not no none so as than too very more most less least fewer much many few some any all both each every
-  only just also even still again always never often usually sometimes mostly rarely seldom when whenever while before after until during at in on of for from to
-  into with without about between by over under through if then because once twice other same own there here it its is are be being which who whose
-  do does don't doesn't half one two three four five six seven eight nine ten eleven twelve hundred thousand first second third fourth fifth last next`;
-const BOOK = `read reads reading write writes writing written chapter chapters scene scenes sentence sentences paragraph paragraphs page pages draft drafts novel
+const NO = 'nor not no none never without neither nobody nothing';
+const COUNT = 'half one two three four five six seven eight nine ten eleven twelve hundred thousand first second third fourth fifth';
+const GRAMMAR = `a an the this these those that and or but so as than too very more most less least fewer much many few some any all both each every
+  only just also even still again always often usually sometimes mostly rarely seldom ever when whenever while before after until during at in on of for from to
+  into with about between by over under through if then because once twice other same own there here it its is are be being was were has have had which who whose`;
+const GLUE = `${GRAMMAR} ${NO} ${COUNT} last next do does don't doesn't`;
+const BOOK = `passage passages read reads reading write writes writing written chapter chapters scene scenes sentence sentences paragraph paragraphs page pages draft drafts novel
   novels novella book books story stories prose poem poems poetry essay essays dialogue dialogues monologue monologues description descriptions tense opening openings
   ending endings beginning beginnings title titles plot plots prologue epilogue narrator narrators character characters names word words footnote footnotes note
   notes comma commas dash dashes semicolon semicolons adverb adverbs adjective adjectives spelling grammar punctuation style outline outlines manuscript revise revises
   revising revision revisions edit edits editing`;
 const ANSWER = `answer answers reply replies summary summaries list lists bullet bullets source sources quote quotes quotation quotations praise praising flatter flattery
   compliment compliments question questions emoji emojis jargon tone length heading headings table tables advice feedback explain explanation explanations example examples
-  suggestion suggestions spoiler spoilers`;
+  suggestion suggestions spoiler spoilers number numbers`;
 const FORM = `short shorter shortest long longer longest brief plain plainly simple simply formal informal direct blunt honest detailed detail details dry clear clearly
-  concise slow quick quickly fast exact precise literal numbered strict early late best better well`;
-const WISH = `i i'd i'll me my like likes love hate prefer want need wish enjoy dislike try tend use avoid keep get give show start begin finish`;
+  concise slow quick quickly fast exact precise literal numbered strict early late best better well briefly please`;
+const WISH = `i i'd i'll me my like likes love hate prefer want need wish enjoy dislike try tend use avoid keep get give make show start begin finish`;
 const HOURS = `morning mornings evening evenings night nights noon midnight afternoon afternoons day days daily week weeks weekly weekend weekends month months year hour
   hours minute minutes breakfast lunch dinner dawn dusk monday mondays tuesday tuesdays wednesday wednesdays thursday thursdays friday fridays saturday saturdays sunday
   sundays spring summer autumn winter january february march april may june july august september october november december`;
-const OF_THE_BOOK = set(`${GLUE} ${BOOK} was were has have had opens begins ends differ differs called named`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' '));
+const PLAIN = set(GRAMMAR), OF_THE_BOOK = set(`${GLUE} ${BOOK} opens begins ends differ differs called named mean means stand stands show shows`), SUBJECT = set(`${BOOK} ${ANSWER}`), MAY = set([GLUE, BOOK, ANSWER, FORM, WISH, HOURS].join(' ').replace(/ (?:was|were|has|have|had)\b/g, ''));
 const TONGUES = 'english|french|german|spanish|italian|portuguese|dutch|swedish|danish|norwegian|finnish|polish|russian|ukrainian|czech|greek|turkish|arabic|hebrew|hindi|urdu|bengali|tamil|chinese|mandarin|japanese|korean|latin';
-const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|in (?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
-const EMPTY = /\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
+const PROSE = new RegExp(String.raw`\b(?:(?:first|second|third) person|point of view|bullet points|in (?:(?:plain|simple) )?(?:${TONGUES})|(?:british|american|canadian|australian) (?:spelling|english)|support my (?:claims|points)|(?<=i )work)\b|\b(?:past|present|future) (?=tense\b)`, 'gi');
+const EMPTY = /\byour (?=(?:answers|replies|summaries)\b)|\b(?:in future|from now on|every time|at (?:all|least|most)|of course|as well)\b|(?<=\d)\s*[ap]m\b/gi;
 
 const words = (text) => String(text || '').toLowerCase().replace(/[’]/g, "'").match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) || [];
 const plain = (text) => words(text).join(' ');
@@ -81,10 +83,10 @@ const CALL_ME = new RegExp(String.raw`^[Cc]all me (?!(?:A|An|The|When|If|Back|La
 const bare = (text) => String(text || '').replace(new RegExp(`^${FILL}`, 'iu'), '');
 /** Whether a sentence only says how you want answers, or how you read and write. Of what was kept before: with "you" for "I". */
 export function isOfHow(text, { ofOld = false } = {}) {
-  const said = bare(text);
+  const said = bare(text).replace(/^remember to\s+/i, '');
   if (said.length > 300 || /[^\p{L}\p{N}\s.,;:!'’()–—-]/u.test(said)) return false;
   const left = ofOld ? said.replace(/\byou(?=['’]d\b|\b)/gi, 'I').replace(/\byour\b/gi, 'my') : said;
-  const order = /^(?:never|always|stop|do not|don['’]t|no more)\b/i.test(left);
+  const order = /^(?:never|always|stop|do not|don['’]t|no more)\b/i.test(left) || /^(?:keep|make) (?:your |my |the |all )?(?:answers|replies|summaries|explanations)\b|^(?:answer|reply) (?:me )?(?:in|with|without|only|briefly|plainly|simply)\b/i.test(left);
   if (!order && !/^my\b/i.test(left) && !(/(?<![\p{L}\p{N}'’])I(?![\p{L}\p{N}])/iu.test(left) && !/^(?:do|does|which|who|whose|(?:read|write|edit|revise|answer|reply|quote|explain|list|give|show|use|keep|start|begin|finish|try|get)(?! I\b))\b/i.test(left))) return false;
   const its = words(left.replace(/^stop\b/i, '').replace(PROSE, ' prose ').replace(EMPTY, ' '));
   return its.some((w) => SUBJECT.has(w)) && its.every((w) => MAY.has(w) || isNumber(w));
@@ -141,7 +143,7 @@ export function keptAboutYou(act, { said = [], where = [] } = {}) {
     if (!asked && !(from === now && s.own && isOfHow(s.left))) return null;
     if (start < 0 && (/\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS))) return null;
     const kept = (start < 0 ? s.text : s.text.slice(start).replace(/\?$/, '')).replace(/\s+/g, ' ').trim();
-    if (!words(kept).length || kept.length > 400) return null;
+    if (words(kept).length < 2 || kept.length > 400) return null;
     return {
       kind: 'understanding', about: 'you', claim: kept, asked, sure: 1, note: 'You said so.', at: from.at,
       evidence: [{ ref: from.ref, quote: kept, for: true }, ...where.map(({ ref, workId, textId }) => ({ ref, workId, textId, note: 'Where you said it.', for: true }))],
@@ -158,49 +160,47 @@ export function keptAboutYou(act, { said = [], where = [] } = {}) {
 }
 
 // ---------- notes for the work ----------
-const whole = (list) => new RegExp(String.raw`(?<![\p{L}\p{N}])(?:${list.trim().replace(/\s+/g, '|')})(?![\p{L}\p{N}])`, 'iu');
-// You, and I, in the languages a book is likely to be in; and whoever reads or writes here.
-const OF_YOU = whole(`you your yours yourself i me my mine myself we us our ours readers? users? (?:the|this)\\sperson who(?:ever)?\\s(?:wrote|writes|is\\swriting)
-  ich mich mir mein\\p{L}{0,2} wir uns unser\\p{L}* du dich dir dein\\p{L}{0,2} euch leser(?:in)? nutzer(?:in)? je j moi mon ma mes suis nous notre nos tu toi ton ta tes vous votre vos lecteur lectrice
-  utilisat\\p{L}+ yo mis soy estoy tengo usted lector(?:a)? usuari[oa] mi io mio miei mie sono ho tuo tua lettore lettrice utente eu meu minha sou estou tenho voc[êe] leitor(?:a)?
-  ik mijn jij jouw lezer gebruiker jag jeg mig mitt ja jestem mam mój moja я меня мне мой моя мои мы ты вы ваш\\p{L}* читател\\p{L}*`);
-const WRITER = whole(`(?:co)?authors? writers? novelists? essayists? auteure?s? autrice autor(?:a|in)? autore schriftsteller(?:in)? verfasser(?:in)? [ée]crivaine? escritor(?:a)? scrittore scrittrice schrijver författaren? forfatter(?:en)? автор\\p{L}* писател\\p{L}*`);
+const OF_YOU = /\b(?:you|your|yours|yourself|readers?|user|i|me|my|mine|myself|we|us|our|ours)\b/i, WRITER = /\b(?:authors?|writers?)\b/i;
 /** Whether it speaks of whoever wrote the text, and not by name. */
 export const speaksOfTheWriter = (text) => WRITER.test(text);
 /** Whether an agent means you with this. */
 export const isAboutThePerson = (input) => (typeof input?.about === 'string' && /^(?:you|person|reader)$/i.test(input.about.trim())) || OF_YOU.test(String(input?.claim || ''));
-const alike = (a, b) => {
-  if (a === b) return true;
-  let n = 0;
-  while (n < a.length && a[n] === b[n]) n += 1;
-  return n >= Math.max(4, Math.min(a.length, b.length) - 2);
-};
-/** Whether these passages say what the claim says: each word of it stands there, but for those that speak of any book. */
-export function standsIn(claim, passages) {
-  const [its, there] = [claim, passages.join(' ')].map((text) => words(String(text || '').replace(/['’]s\b/gi, '')));
-  return its.length > 1 && its.every((w) => OF_THE_BOOK.has(w) || isNumber(w) || there.some((t) => alike(w, t)));
+/** How many letters two words begin with alike. */
+const shared = (a, b) => { let n = 0; while (n < a.length && a[n] === b[n]) n += 1; return n; };
+const ENDING = /^(?:|s|es|e|d|ed|ing|ies|y|ied|n|en|er|em|a|o|as|os|\p{Script=Cyrillic}{1,2})$/u;
+/** Whether it is one word, but for its ending: "lamps" and "lamp", and not "cancer" and "cancel". */
+const isSame = (a, b) => { const n = shared(a, b); return a === b || (n >= 3 && ENDING.test(a.slice(n)) && ENDING.test(b.slice(n)) && (a.length === n || b.length === n || n >= 4)); };
+const tokens = (text) => String(text || '').replace(/['’]s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu) || [];
+const has = (there, word) => there.some((t) => (/^\p{Lu}{2,}$/u.test(word) ? t === word.toLowerCase() : isSame(word.toLowerCase(), t)));
+/** Whether a text says what the claim says: each word of it stands there, but for plain grammar. */
+export function standsIn(claim, text) {
+  const its = tokens(claim).filter((w) => !PLAIN.has(w.toLowerCase())), there = words(tokens(text).join(' '));
+  return its.length > 0 && its.every((w) => has(there, w));
 }
 
 const NOBODY = set('he she they him her his hers them their theirs it someone somebody everyone one er sie ihr ihre il elle ils elles lui leur él ella ellos lei loro ele ela hij zij он она они');
 const ARTICLE = set('der die das den ein eine le la les l un une el los las una il lo gli de het een det ett en');
 const GERMAN = /(?<!\p{L})(?:der|die|das|den|dem|des|ein|eine|ist|sind|und|nicht|hat)(?!\p{L})/u; // there every noun has a capital, so it tells no name
-const said = (text) => String(text || '').replace(/['’]s(?!\p{L})/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
 const isFree = (word) => OF_THE_BOOK.has(word.toLowerCase()) || isNumber(word);
-const has = (there, word) => there.some((t) => alike(word.toLowerCase(), t) && Math.abs(t.length - word.length) < 4);
 const isName = (word) => /^\p{Lu}\p{Ll}/u.test(word) && !isFree(word);
 /**
  * Whether a sentence is about what stands in a text: it begins with something from there ("The lamp …", "Odile …"), and
  * nobody has a name in it who has none there, or in `others`, the texts it is set beside.
  */
 function keepsTo(sentence, text, others = text) {
-  const its = said(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = words(text), named = words(others);
+  const its = tokens(sentence).filter((w, i) => !isFree(w) && !(i === 0 && ARTICLE.has(w.toLowerCase()))), there = words(text), named = words(others);
   return its.length > 0 && !NOBODY.has(its[0].toLowerCase()) && has(there, its[0]) && (GERMAN.test(sentence) || its.filter(isName).every((w) => has(named, w)));
 }
-/** Whether a claim reads something into these passages: each sentence keeps to the text they are from, and one of its names or telling words is in them. */
-export function readsInto(claim, passages, text, others = text) {
+/**
+ * Whether a claim reads something into a passage of a book: each sentence keeps to the text it is from, one of its names or
+ * telling words is in the passage, and none of them is one that you said (`told`) and the book does not.
+ */
+export function readsInto(claim, passages, { text, others = text, told }) {
   const there = words(passages.join(' ')), each = sentencesOf(claim.replace(/;\s/g, '. ')).map((s) => s.text);
   if (/[^\P{L}\p{Script=Latin}\p{Script=Cyrillic}]/u.test(claim)) return false; // here nobody could tell who is meant
-  return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && said(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
+  const yours = words(told.join(' ')), its = words(others), near = (a, b) => shared(a, b) >= Math.max(3, Math.min(a.length, b.length) - 2);
+  if (words(claim.replace(/['’]s\b/g, '')).some((w) => !OF_THE_BOOK.has(w) && !has(its, w) && yours.some((y) => y === w || near(y, w)))) return false;
+  return each.length > 0 && each.every((s) => keepsTo(s, text, others)) && tokens(claim).some((w) => !isFree(w) && w.length > 2 && ![NOBODY, ARTICLE].some((x) => x.has(w.toLowerCase())) && has(there, w));
 }
 /** The sentence of your question that these words name, `{ text, ref }`, when it is said of somebody who has a name in `text`, or null. */
 export function saidOf(quotes, now, text) {
@@ -208,8 +208,8 @@ export function saidOf(quotes, now, text) {
   const named = quotes.map(plain).filter((x) => x.includes(' '));
   const s = takenApart(now).all.find((x) => x.own && named.some((n) => ` ${plain(x.text)} `.includes(` ${n} `)));
   if (!s || /\?\W*$/.test(s.text) || s.left.includes(NOT_YOURS) || s.text.length > 400 || OF_YOU.test(s.text) || WRITER.test(s.text) || !keepsTo(s.text, text)) return null;
-  const name = said(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(text) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(text));
-  return name ? { text: s.text.replace(/\s+/g, ' '), ref: now.ref } : null;
+  const name = tokens(s.text).some((w) => isName(w) && new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, 'u').test(text) && !new RegExp(`(?<!\\p{L})${w.toLowerCase()}(?!\\p{L})`, 'u').test(text));
+  return name ? s.text.replace(/\s+/g, ' ') : null;
 }
 
 // ---------- the list ----------
@@ -226,6 +226,6 @@ export const daySaid = (entry) => (entry.at ? todayIso(new Date(entry.at)) : ent
  */
 export function aboutYou(entries) {
   const held = entries.filter((e) => e.about === 'you' && e.status === 'held' && e.claim).sort(later);
-  const mayGo = (e) => e.asked === true || isOfHow(e.claim, { ofOld: true });
+  const mayGo = (e) => e.asked === true || Boolean(e.of) || isOfHow(e.claim, { ofOld: true });
   return { goes: held.filter(mayGo), stays: held.filter((e) => !mayGo(e)) };
 }

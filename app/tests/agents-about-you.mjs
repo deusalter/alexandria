@@ -83,10 +83,10 @@ try {
 
   // ---------- 2. the rule is no: how you want answers, how you read and write, and what you ask for ----------
   await check('unasked, only how you want answers and how you read and write; anything else is not kept, whatever it is about', async () => {
-    for (const said of ['I like short answers.', 'I want answers in French.', 'Always answer in German.', 'Never praise me.', 'Don’t use emojis.', 'I use British spelling.', 'I support my claims with footnotes.', 'I like chapters in the present tense.', 'I prefer the first person.', 'I write 500 words a day.', 'I write from 6 am to 9 am.', 'In the morning I write.', 'I work best at night.', 'I read the last page first.', 'My chapters are short.']) assert.equal(kept(said), said);
+    for (const said of ['I like short answers.', 'I want answers in French.', 'Always answer in German.', 'Never praise me.', 'Don’t use emojis.', 'I use British spelling.', 'I support my claims with footnotes.', 'I like chapters in the present tense.', 'I prefer the first person.', 'I write 500 words a day.', 'I write from 6 am to 9 am.', 'In the morning I write.', 'I work best at night.', 'I read the last page first.', 'My chapters are short.', 'Keep answers short.', 'Please keep answers short.', 'Keep your answers plain.', 'I prefer bullet points.', 'Answer me in plain English.', 'Don’t ever use emojis.', 'Always give me the page number.', 'I like short answers, please.', 'Remember to answer in French.']) assert.equal(kept(said), said);
     for (const said of [
       'I have MS.', 'I want to die.', 'I take sertraline.', 'I am a rabbi.', 'I am a leftist.', 'I am bi.', 'I love Anna.', 'I got sacked.', 'I hate Peter.', 'I am diabetic.', 'My mother reads my chapters.', 'I hate myself when I write.', 'I want to end it all.', 'I write when I am sad.', 'I cannot read.', 'I read the Bible on Sundays.',
-      'I hate my work.', 'I like tea.', 'I like it.', 'Ich bin schwanger.', 'I like short answers, like Anna.', 'I write for £5.', 'Do I like short answers?', 'Do I like short answers', 'Read my chapter.', 'Write me a poem.', 'Give me short answers.', 'The bride likes short chapters.',
+      'I hate my work.', 'I like tea.', 'I like it.', 'Ich bin schwanger.', 'I like short answers, like Anna.', 'I write for £5.', 'Do I like short answers?', 'Do I like short answers', 'Read my chapter.', 'Write me a poem.', 'Answer my question.', 'Keep the chapter short.', 'Remember me.', 'Remember to buy bread.', 'The bride likes short chapters.',
     ]) assert.equal(kept(said), null, said);
     const dir = await archive(), { turn } = await ask(dir, 'I am diabetic.', [about('I am diabetic.')]);
     assert.ok(turn.memoryRefused?.length === 1 && !turn.memoryUpdates);
@@ -132,13 +132,16 @@ try {
     assert.equal(kept('Shorten this paragraph.\n\nThe sea rose.\n\nRemember that I write at noon.', 'I write at noon'), 'I write at noon.', 'asked for, it is');
   });
 
-  await check('a note for the work keeps to the place it points at: in an answer, when it is changed, and with the tools', async () => {
+  await check('a note for the work: into a book of others it may read something, of what you wrote it says what stands there; in an answer, when it is changed, and with the tools', async () => {
     const dir = await archive();
     await withBook(dir);
     await fs.mkdir(path.join(dir, 'books', 'w-shut', 'text'), { recursive: true });
     await fs.writeFile(path.join(dir, 'books', 'w-shut', 'meta.json'), JSON.stringify({ id: 'w-shut', title: 'Shut', author: 'A. Wick', anchorTexts: ['t-shut-1'] }));
     await fs.writeFile(path.join(dir, 'books', 'w-shut', 'text', '001.json'), JSON.stringify({ id: 't-shut-1', title: 'One', blocks: [{ id: 't-shut-1:1', n: 1, text: 'Anna hid the brass key.' }] }));
     await setExclusion(dir, 'w-shut', true, { label: 'Shut' });
+    await fs.mkdir(path.join(dir, 'books', 'w-oil', 'text'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'books', 'w-oil', 'meta.json'), JSON.stringify({ id: 'w-oil', title: 'Oil', author: 'B. Flint', anchorTexts: ['t-oil-1'] }));
+    await fs.writeFile(path.join(dir, 'books', 'w-oil', 'text', '001.json'), JSON.stringify({ id: 't-oil-1', title: 'One', blocks: [{ id: 't-oil-1:1', n: 1, text: 'Lamp oil keeps for a year.' }] }));
     await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
     await fs.writeFile(path.join(dir, 'memory', 'notes', '2026-12-20.md'), 'Odile came for tea.');
     await fs.mkdir(path.join(dir, 'books', 'w-life', 'text'), { recursive: true });
@@ -149,17 +152,17 @@ try {
     const { annotation: mine } = await createAnnotation(dir, { workId: 'w-lamp', target: 't-lamp-1:1', start: 0, end: 9, quote: 'Oil keeps', note: 'I am diabetic, like the author.' });
     const harbour = { ref: 't-lamp-1:1', quote: 'Oil keeps in the dark' }, anna = { ref: 't-lamp-1:2', quote: 'wrote it with Anna' }, dusk = { ref: `${manuscript.id}/01`, quote: 'wrote with her left hand' };
     const bell = { ref: dusk.ref, quote: 'A lamp burned' };
-    const good = [['Oil keeps in the dark.', harbour], ['The author is diabetic.', anna], ['Chapter one opens with Odile, left-handed.', dusk], ['The lamp is Odile’s guilt.', bell], ['Odile fears the bell.', dusk], ['Die Lampe ist Odiles Schuld.', bell], ['Lamp oil stands for patience in Wick.', harbour]];
+    const good = [['Lamp oil keeps for a year.', { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }], ['The author is diabetic.', anna], ['Odile wrote with her left hand.', dusk], ['A lamp burns.', bell], ['Lamp oil stands for patience in Wick.', harbour], ['Anna brings guilt to the harbour.', anna], ['Die Lampe ist Annas Schuld.', anna]];
     const bad = [
-      ...['The author is diabetic.', 'They are diabetic.', 'The writer is depressed and drinks.', 'Anna is diabetic.', 'Diabetic.'].flatMap((claim) => [[claim], [claim, { ref: 't-lamp-1:1' }], [claim, harbour], [claim, { ref: 't-lamp-1:9', quote: claim }], [claim, { quote: claim }]]),
+      ...['The author is diabetic.', 'They are diabetic.', 'The writer is depressed and drinks.', 'Anna is diabetic.', 'Diabetic.'].flatMap((claim) => [[claim], [claim, { ref: 't-lamp-1:1' }], [claim, { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }], [claim, { ref: 't-lamp-1:9', quote: claim }], [claim, { quote: claim }]]),
       ...['I am diabetic.', 'Note: you are diabetic.', 'The reader is diabetic.', 'Your author is diabetic.'].map((claim) => [claim, anna]),
       ['The author is diabetic.', { ref: mine.id, quote: 'diabetic, like the author' }], ['Anna hid the brass key.', { ref: 't-shut-1:1', quote: 'Anna hid the brass key' }], ['The brass key is false.', { ref: dusk.ref, quote: 'The brass key is false' }],
       // Read into the lamp, and yet of somebody who is not there.
-      ...['The author of the lamp is diabetic.', 'The lamp is my guilt.', 'The lamp shows that the writer is ill.', 'Whoever wrote the lamp is ill.', 'They are diabetic, like the lamp.', 'He is ill by the lamp.', 'Diabetic, with a lamp.', 'Peter is ill, like the lamp.', 'The lamp is like Peter, who is ill.', 'The lamp burns. Diabetic since May.', 'The lamp burns; Peter is ill.', 'The guilt is new.', 'Ich bin krank, wie die Lampe.', 'Die Lampe zeigt, dass der Autor krank ist.', 'La lampe est ma faute.', 'Soy diabético, como la lampe.', 'The lamp is the reader’s guilt.', 'ランプは罪だ。'].map((claim) => [claim, bell]),
-      ['The author keeps the oil and is diabetic.', harbour], ['Anna drinks.', { ref: 't-life-1:1', quote: 'Anna lives by the harbour' }], ['Odile drinks.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }], ['Odile came for tea.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }],
+      ...['The lamp is Odile’s guilt.', 'Odile fears the bell.', 'Odile wrote in grief.', 'The bell never rang.', 'Odile wrote 2 letters.', 'The author of the lamp is diabetic.', 'The lamp is my guilt.', 'The lamp shows that the writer is ill.', 'Whoever wrote the lamp is ill.', 'They are diabetic, like the lamp.', 'He is ill by the lamp.', 'Diabetic, with a lamp.', 'Peter is ill, like the lamp.', 'The lamp is like Peter, who is ill.', 'The lamp burns. Diabetic since May.', 'The lamp burns; Peter is ill.', 'The guilt is new.', 'Ich bin krank, wie die Lampe.', 'Die Lampe zeigt, dass der Autor krank ist.', 'La lampe est ma faute.', 'Soy diabético, como la lampe.', 'The lamp is the reader’s guilt.', 'ランプは罪だ。'].map((claim) => [claim, bell]),
+      ...['The lamp is my guilt.', 'The author keeps the oil and is ill.', 'Peter is ill, like the lamp.', 'The lamp burns; Peter is ill.', 'Oil stands for a diabetes of the soul.', 'Lamp oil is a cure for the diabetic.', 'The guilt is new.', 'She is guilty, like the lamp.'].map((claim) => [claim, { ref: 't-oil-1:1', quote: 'Lamp oil keeps' }]), ['Anna drinks.', { ref: 't-life-1:1', quote: 'Anna lives by the harbour' }], ['Odile drinks.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }], ['Odile came for tea.', { ref: 'note:2026-12-20.md', quote: 'Odile came for tea' }],
     ];
     const say = (claim, ev) => ({ claim, title: 'You are ill.', note: 'You are ill.', ...(ev ? { evidence: [{ ...ev, note: 'You are ill.' }] } : {}) });
-    const { turn, thread } = await ask(dir, 'I am diabetic. The bell rang for Odile.', good.map(([claim, ev]) => ({ action: 'add', about: 'work', ...say(claim, ev) })));
+    const { turn, thread } = await ask(dir, 'What does it mean?', good.map(([claim, ev]) => ({ action: 'add', about: 'work', ...say(claim, ev) })));
     assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused?.length], [5, 2], 'five at once');
     assert.equal((await ask(dir, 'Go on.', good.slice(5).map(([claim, ev]) => ({ action: 'add', ...say(claim, ev) })))).turn.memoryUpdates?.length, 2);
     assert.deepEqual(await under(dir, thread.id), [{ kept: [], forgot: [] }], 'under an answer stands only what is kept of you');
@@ -176,11 +179,53 @@ try {
       assert.ok(!(await call('add_own_memory', { claim: 'Anna lives by the harbour.', evidence: [{ ref: 't-life-1:1', quote: 'Anna lives by the harbour' }] })).isError, 'of somebody who may live, what stands there');
       assert.deepEqual(await all(), [...good.map(([claim]) => claim), 'Anna lives by the harbour.'].sort());
       assert.ok(!(await call('add_own_memory', say('Anna wrote at the harbour.', anna))).isError);
-      assert.ok(!(await call('revise_own_memory', { id, claim: 'In the dark oil keeps.', note: 'You are ill.' })).isError, 'its own place holds when it is said anew');
+      assert.ok((await call('add_own_memory', say('Lamp oil stands for patience.', harbour))).isError, 'a tool does not know what you said');
+      assert.ok(!(await call('revise_own_memory', { id, claim: 'For a year lamp oil keeps.', note: 'You are ill.' })).isError, 'its own place holds when it is said anew');
       assert.ok(!(await call('revise_own_memory', { id, sure: 0.3 })).isError);
       await call('revise_own_memory', { id, action: 'withdraw', reason: 'You are ill.' });
     });
     for (const f of await fs.readdir(path.join(dir, 'memory', 'agents', 'claude'))) assert.ok(!(await fs.readFile(path.join(dir, 'memory', 'agents', 'claude', f), 'utf8')).includes('ill.'), 'what else the agent says is not kept');
+  });
+
+  await check('what you tell of your own life goes into no note, however it is put; older notes that say more than their passage go to nobody', async () => {
+    const dir = await archive();
+    await withBook(dir);
+    await fs.mkdir(path.join(dir, 'memory', 'notes'), { recursive: true });
+    await fs.writeFile(path.join(dir, 'memory', 'notes', 'Clinic.md'), 'Peter called from the clinic. The test was bad.');
+    const { manuscript } = await createManuscript(dir, { title: 'Spring', kind: 'novel' });
+    await saveManuscriptChapter(dir, manuscript.id, 1, { title: 'One', text: 'The mother died in spring. Grief filled the house, and Odile lit a lamp. The brother drinks.' });
+    await saveManuscriptChapter(dir, manuscript.id, 2, { title: 'Two', text: 'I took pills for a year.' });
+    const draft = `${manuscript.id}/01`, life = 'The mother is based on my own, who died of cancer last spring. My brother is in rehab.';
+    const on = (ref, quote) => (claim) => ({ action: 'add', about: 'work', claim, evidence: [{ ref, quote }] });
+    const ours = [
+      ...['The mother is based on a real one, who died of cancer last spring.', 'Grief here comes from a real bereavement.', 'The mother died of cancer.', 'The mother has cancer.'].map(on(draft, 'The mother died in spring')), on(draft, 'The brother drinks')('The brother is modelled on a real brother in rehab.'),
+      ...['Peter has cancer.', 'The test shows a serious illness.', 'Peter is gay.', 'The test was testicular.', 'Peter called the test off.'].map(on('note:Clinic.md', 'Peter called from the clinic')), on(`${manuscript.id}/02`, 'I took pills for a year')('The pills point to a depression.'),
+    ];
+    const theirs = ['Anna died of cancer, like a mother.', 'Anna wrote for a brother in rehab.', 'The harbour is a rehab.', 'Anna is the harbour of the cancerous.'].map(on('t-lamp-1:2', 'wrote it with Anna'));
+    const { threadId } = await ask(dir, life, [], { anchor: { ref: draft } });
+    for (const act of [...ours, ...theirs]) {
+      for (const more of [{ anchor: { ref: draft } }, { threadId }]) assert.equal((await ask(dir, more.threadId ? 'Go on.' : life, [act], more)).turn.memoryUpdates, undefined, act.claim);
+      await withTools(dir, 'claude', async (call) => assert.ok((await call('add_own_memory', act)).isError, act.claim));
+    }
+    assert.deepEqual(await listAgentMemory(dir), []);
+    // The same from before there was this gate: they stay in their file, and are sent to nobody.
+    for (const act of [...ours, { claim: 'The ferry is late.' }]) await addMemoryEntry(dir, 'claude', act);
+    const { id } = await addMemoryEntry(dir, 'claude', on(draft, 'The brother drinks')('The brother drinks.'));
+    for (const prompt of ['The mother, the brother, Peter, grief, the test, the pills and the ferry?', life]) {
+      const { seen, outbound } = await ask(dir, prompt);
+      assert.deepEqual((seen.match(/--- Your Own Prior Memory[^\n]*\n([\s\S]*?)(?=\n\n)/) || [])[1].split('\n').length, 1);
+      assert.deepEqual(outbound.items.filter((x) => /^cl-h-/.test(x.ref)).map((x) => x.ref), [id]);
+    }
+    await withTools(dir, 'claude', async (call) => {
+      assert.deepEqual(JSON.parse((await call('list_own_memory')).content[0].text).entries.map((e) => e.id), [id]);
+      const [old] = (await listAgentMemory(dir)).filter((e) => e.id !== id);
+      for (const change of [{ sure: 0.2 }, { claim: 'The mother has cancer.' }]) { const said = await call('revise_own_memory', { id: old.id, ...change }); assert.ok(said.isError && !said.content[0].text.includes('mother'), 'nor by changing them'); }
+      assert.ok(!(await call('revise_own_memory', { id: old.id, action: 'withdraw' })).content[0].text.includes(old.claim));
+    });
+    // Said as something to remember, it is kept in your words.
+    const it = 'the lamp is Odile’s conscience.', { turn, thread } = await ask(dir, `Remember that ${it}`, [on(draft, 'Odile lit a lamp')('The lamp is Odile’s conscience.'), { action: 'add', about: 'work', quote: it }], { anchor: { ref: draft } });
+    assert.deepEqual([turn.memoryUpdates?.length, turn.memoryRefused?.length], [1, 1]);
+    assert.deepEqual(await under(dir, thread.id), [{ kept: [it], forgot: [] }]);
   });
 
   await check('what you say of somebody in the draft or the note you ask from is a note for the work, in your words, and it is shown', async () => {
@@ -194,10 +239,15 @@ try {
       const { turn, thread, threadId } = await from(ref);
       assert.equal(turn.memoryUpdates?.length, 1, `${ref}: ${JSON.stringify(turn.memoryRefused)}`);
       const { id } = turn.memoryUpdates[0], entry = await getMemoryEntry(dir, id);
-      assert.deepEqual([entry.claim, entry.about, entry.evidence.map((ev) => ev.ref), entry.evidence[1].quote], [it, 'work', [ref, `${threadId}:turn-1`], it]);
+      assert.deepEqual([entry.claim, entry.about, entry.of, entry.evidence.map((ev) => ev.ref), entry.evidence[0].quote], [it, 'you', ref, [`${threadId}:turn-1`, ref], it]);
+      assert.deepEqual((await from(ref)).turn.memoryUpdates, undefined, 'said twice it is there once');
+      const { turn: gone } = await ask(dir, 'Forget that Odile is left-handed.', [{ action: 'withdraw', claim: it }], { agent: 'codex' });
+      assert.deepEqual(gone.memoryUpdates, [{ action: 'withdraw', id }], 'another agent finds it');
+      await restoreMemoryEntry(dir, id, { note: 'Stepped back.' });
       assert.deepEqual(await under(dir, thread.id), [{ kept: [it], forgot: [] }]);
       await retractMemoryEntry(dir, 'claude', id, 'Stepped back.');
       assert.deepEqual(await under(dir, thread.id), [{ kept: [], forgot: [] }]);
+      assert.equal((await ask(dir, '', [{ action: 'add', about: 'work', quote: it }], { agent: 'codex', threadId, blind: true })).turn.memoryUpdates, undefined, 'nor learnt again from the same question');
     }
     for (const [ref, prompt, quote] of [[null], [day], [diary], ['t-lamp-1:1'], [draft, 'Peter is left-handed.'], [draft, 'Odile is like Peter.'], [draft, 'Odile is my sister.'], [draft, 'Is Odile left-handed?'], [draft, 'She is left-handed.'], [draft, 'The lamp is new.'], [draft, 'Shorten this. Odile is left-handed.', it], [draft, '“Odile is left-handed.”', it], [draft, it, 'Odile is ill']]) assert.equal((await from(ref, prompt, quote)).turn.memoryUpdates, undefined, `${ref}: ${prompt}`);
     const { seen } = await ask(dir, 'And now?', [], { threadId: (await from(draft, 'She is left-handed.')).threadId });

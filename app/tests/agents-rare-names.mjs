@@ -131,7 +131,7 @@ try {
   });
   await check('an address on the last line of your reply to what an agent remembers, and of a canvas that is broken', async () => {
     const reply = 'Kept, see [Periwinkle].\n\n[Periwinkle]: Periwinkle.txt', sent = 'Kept, see […].\n\n[…]: …';
-    for (const [about, claim] of [['work', 'The list is told twice.'], ['person', 'You keep a list.']]) await contestMemoryEntry(dir, (await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, about })).id, { text: reply });
+    for (const [about, claim] of [['work', 'The list is told twice.'], ['person', 'You keep a list.']]) await contestMemoryEntry(dir, (await addMemoryEntry(dir, 'claude', { kind: 'understanding', claim, about }, { stands: true })).id, { text: reply });
     const own = JSON.parse(await call('list_own_memory', {})), told = JSON.stringify(own);
     assert.ok(!/periwinkle/i.test(told) && told.includes(JSON.stringify(sent).slice(1, -1)) && told.includes('told twice'), told);
     assert.ok(!told.includes('You keep a list.'), 'what you said is not so comes along: ' + told);
@@ -225,7 +225,7 @@ try {
     assert.ok(list.includes('title="Aside · Home/Shut/Te"'), list.split('\n').find((line) => line.includes('Home-Shut-Te')));
     assert.ok(list.replace(/\s+/g, ' ').includes(words.join(' ').slice(0, 130)), list.split('<archive-material ').find((one) => one.includes('Aside/words')));
     assert.ok(found.includes('Marigold: see "list.xls" and "zinnia.tx" for it. He said "Home/Shut/Te" and left. Look at list.xls... and Home/Shut/Te... now.'), found);
-    for (const claim of [...lines, 'Edit list.xls', ...words]) await addMemoryEntry(dir, 'codex', { kind: 'understanding', claim, about: 'work' });
+    for (const claim of [...lines, 'Edit list.xls', ...words]) await addMemoryEntry(dir, 'codex', { kind: 'understanding', claim, about: 'work' }, { stands: true });
     const own = JSON.stringify(JSON.parse((await createMcpDispatcher({ archiveDir: dir, agent: 'codex' }).handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_own_memory', arguments: { limit: 100 } } })).result.content[0].text));
     for (const claim of [...lines, 'Edit list.xls', ...words]) assert.ok(own.includes(JSON.stringify(claim)), claim);
     let prompt = ''; const asked = `Context: ${words.join('\n')}\n{"claim":${JSON.stringify(lines[0])}}`;

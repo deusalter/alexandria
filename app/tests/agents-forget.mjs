@@ -42,9 +42,9 @@ async function archiveWithNine() {
   await fs.mkdir(path.join(dir, 'books', 'w-bell', 'text'), { recursive: true });
   await fs.writeFile(path.join(dir, 'books', 'w-bell', 'meta.json'), JSON.stringify({ id: 'w-bell', title: 'Bells', author: 'B. Ringer', anchorTexts: ['t-bell-1'] }));
   await fs.writeFile(path.join(dir, 'books', 'w-bell', 'text', '001.json'), JSON.stringify({ id: 't-bell-1', title: 'One', blocks: [{ id: 't-bell-1:1', n: 1, text: 'At noon the chapel bell hangs silent.' }, { id: 't-bell-1:2', n: 2, text: 'At night the chapel bell rings, but flat.' }] }));
-  const lamp = await addMemoryEntry(dir, 'claude', { claim: LAMP, about: 'work', sure: 0.3 });
+  const lamp = await addMemoryEntry(dir, 'claude', { claim: LAMP, about: 'work', sure: 0.3 }, { stands: true });
   const others = [];
-  for (const claim of OTHERS) others.push(await addMemoryEntry(dir, 'claude', { claim, about: 'work', sure: 0.9 }));
+  for (const claim of OTHERS) others.push(await addMemoryEntry(dir, 'claude', { claim, about: 'work', sure: 0.9 }, { stands: true }));
   return { dir, lamp, others };
 }
 
@@ -117,7 +117,7 @@ try {
 
   await check('when nothing was forgotten the answer is marked so, and the agent hears of it with the next question', async () => {
     const { dir, lamp } = await archiveWithNine();
-    const codex = await addMemoryEntry(dir, 'codex', { claim: 'The mill is haunted.' });
+    const codex = await addMemoryEntry(dir, 'codex', { claim: 'The mill is haunted.' }, { stands: true });
     for (const memory of [[{ action: 'withdraw', id: 'cl-h-99' }], [{ action: 'withdraw', id: codex.id }], [{ action: 'withdraw' }]]) {
       const before = JSON.stringify([await listAgentMemory(dir)]);
       const { turn, threadId } = await ask(dir, 'Forget that.', withMemory('It is forgotten.', memory));
@@ -164,7 +164,7 @@ try {
 
   await check('an agent is told what to keep, what never, and what to do when you say "forget that"', async () => {
     const said = (useMcp) => buildConversationPrompt({ agent: 'claude', prompt: 'Forget that.', useMcp });
-    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'its people and how they stand to each other', 'Conclude nothing', 'only when they ask for it']) assert.ok(said(true).includes(words), words);
+    for (const words of ['"forget that"', '"that is not so"', 'withdraw it by its id', 'never say it is forgotten when it is not', 'nothing read into it', 'Conclude nothing', 'only when they ask for it']) assert.ok(said(true).includes(words), words);
     assert.ok(!said(true).includes('"add"|"revise"'), 'An entry you confirmed cannot be revised');
     assert.ok(said(true).includes('look with list_own_memory'));
     assert.ok(!said(false).includes('list_own_memory'), 'It has no tools then');

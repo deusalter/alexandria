@@ -1,6 +1,6 @@
-// What an agent may note for the work. It points at a passage of a book, a draft or a note, and may read something into it, as
-// long as it keeps to who and what is there. Of you, and of whoever wrote the text, it may say nothing. The place is looked
-// up here, as the agent is sent it. One that is private is a place that is not there, and a day is none.
+// What an agent may note for the work. It points at a passage, and that is looked up here, as the agent is sent it. Into a book
+// that somebody else wrote it may read something, with no word that only you said. Of what you wrote yourself, a draft or a
+// note, it notes what stands there and nothing else. One that is private is a place that is not there, and a day is none.
 import path from 'node:path';
 import { getTextById, getWorkById, loadArchive } from '../archive.mjs';
 import { isLongEnoughToQuote, realQuote } from '../agents/quotes.mjs';
@@ -55,50 +55,75 @@ async function placeAt(archiveDir, ref, { exclusions, archiveMap, archive }) {
 /** The paragraphs of a text in which a quotation stands; one that runs over several is all there is. */
 export const around = (text, quote) => String(text).split(/\n\s*\n/).filter((p) => realQuote(p, quote) !== null).concat(quote);
 
-const WHAT_IS_KEPT = 'A note for the work is kept when it begins with a name or a thing from the passage it points at ("ref", and a "quote" that stands there), names nobody else, and says nothing of the reader or of whoever wrote the text.';
+const WHAT_IS_KEPT = 'A note for the work is kept when it points at a passage ("ref", and a "quote" that stands there) and, of a draft or a note of the reader, uses only words from it, or, of a book, begins with a name or a thing from it, names nobody else, and uses nothing the reader said.';
 /** What an agent is told once when something was refused, so that it does not try again and again. */
 export const MAY_BE_KEPT = `${WHAT_IS_KEPT} Of the reader, only a sentence of theirs is kept.`;
 
-/**
- * The note an agent wants to make or to change, with what was looked up and nothing else of the agent's: `{ entry }`, or
- * `{ no: why }`. before: the entry it changes. said, where: the question it answers, and what that was asked about; a
- * sentence of yours about somebody in your draft or your note is kept as you said it.
- */
-export async function noteForTheWork(archiveDir, act, { exclusions, archiveMap = null, before = null, said = [], where = [] } = {}) {
-  const sure = { sure: act?.sure, confidence: act?.confidence }, given = Array.isArray(act?.evidence) ? act.evidence : [];
-  const no = { no: WHAT_IS_KEPT };
-  if (before && !act.claim && !given.length) return { entry: sure };
-  const claim = String(act?.claim || before?.claim || '').replace(/\s+/g, ' ').trim();
+/** Looks up places as an agent is sent them: `text`, and `all` with the title over it. */
+async function lookUp(archiveDir, { exclusions, archiveMap }) {
   let loaded = null;
   const names = await closedNames(archiveDir), archive = () => (loaded ??= loadArchive(archiveDir, { includeBlocks: false, includeTexts: false }));
-  /** As the agent is sent it: `text`, and `all` with the title over it. */
-  const placeOf = async (ref) => {
+  return async (ref) => {
     const place = await placeAt(archiveDir, ref, { exclusions, archiveMap, archive });
     if (!place) return null;
     const as = (text) => withoutNames(names, String(text || ''), { beside: place.beside || '', whole: true }), text = as(place.text), title = withoutNames(names, String(place.title || ''), { beside: text });
     return { ...place, text, title, all: `${title}\n\n${place.all ? as(place.all) : text}` };
   };
-  const found = [], passages = [], places = [];
-  for (const [i, ev] of [...given, ...(before?.evidence || [])].slice(0, 12).entries()) {
+}
+/** The pieces of evidence that hold: `[{ ev, place, its, quote }]`, its being the paragraphs around the quotation. */
+async function holding(evidence, placeOf) {
+  const out = [];
+  for (const ev of (Array.isArray(evidence) ? evidence : []).slice(0, 12)) {
     const ref = resolveAnchorRef(ev), quote = String(ev?.quote || '').trim();
     if (!ref || !isLongEnoughToQuote(quote)) continue;
     const place = await placeOf(ref), real = place ? realQuote(place.text, quote) : null;
     if (real === null) continue;
-    const its = around(place.text, real);
-    if (place.yours && OF_THEMSELVES.test(its.join(' '))) continue; // they speak of themselves there
-    passages.push(...its, place.title);
-    places.push({ ...place, its: [...its, place.title] });
-    if (i < given.length) found.push({ ref, ...(place.workId ? { workId: place.workId } : {}), ...(place.textId ? { textId: place.textId } : {}), quote: real, for: ev.for !== false });
+    const its = around(place.text, real).join('\n\n');
+    if (!(place.yours && OF_THEMSELVES.test(its))) out.push({ ev, ref, place, its, quote: real }); // else they speak of themselves there
   }
-  if (!places.length && !before) {
-    const quotes = [act?.quote, ...given.map((ev) => ev?.quote)];
-    for (const { ref } of where.slice(0, 12)) {
-      const place = /^(?:ms-|note:)/.test(ref || '') ? await placeOf(ref) : null, its = place && saidOf(quotes, said[0], place.all);
-      if (its) return { entry: { kind: 'understanding', about: 'work', claim: its.text, sure: 1, note: 'You said so.', evidence: [{ ref, note: 'Where you said it.', for: true }, { ref: its.ref, quote: its.text, for: true }] } };
-    }
+  return out;
+}
+/** Whether a claim may rest on these. told: what the reader said, or null where nobody knows: then a book, too, is noted in its own words. */
+function mayRest(claim, on, told) {
+  const ofTheWriter = speaksOfTheWriter(claim);
+  if (on.some(({ place, its }) => (place.printed || !ofTheWriter) && standsIn(claim, place.yours ? `${place.title}\n\n${its}` : place.printed ? place.all : `${place.title}\n\n${place.text}`))) return true;
+  if (!told || ofTheWriter || !on.length || on.some(({ place }) => !place.printed || place.living)) return false;
+  const others = on.map(({ place }) => place.all).join('\n\n');
+  return on.some(({ place, its }) => readsInto(claim, [its, place.title], { text: place.all, others, told }));
+}
+
+/**
+ * The note an agent wants to make or to change, with what was looked up and nothing else of the agent's: `{ entry }`, or
+ * `{ no: why }`. before: the entry it changes. told: all that the reader said in the conversation.
+ */
+export async function noteForTheWork(archiveDir, act, { exclusions, archiveMap = null, before = null, told = null } = {}) {
+  const sure = { sure: act?.sure, confidence: act?.confidence }, given = Array.isArray(act?.evidence) ? act.evidence : [], no = { no: WHAT_IS_KEPT };
+  if (isAboutThePerson(act)) return no;
+  if (before && !act.claim && !given.length) return (await thatStand(archiveDir, [before], { exclusions, archiveMap })).length ? { entry: sure } : no;
+  const claim = String(act?.claim || before?.claim || '').replace(/\s+/g, ' ').trim(), placeOf = await lookUp(archiveDir, { exclusions, archiveMap });
+  const found = await holding(given, placeOf), on = given.length ? found : await holding(before?.evidence, placeOf);
+  if (!mayRest(claim, on, told)) return no;
+  const evidence = found.map(({ ev, ref, place, quote }) => ({ ref, ...(place.workId ? { workId: place.workId } : {}), ...(place.textId ? { textId: place.textId } : {}), quote, for: ev.for !== false }));
+  return { entry: before ? { ...(act.claim ? { claim } : {}), ...sure, ...(evidence.length ? { evidence, replaceEvidence: true } : {}) } : { kind: act.kind, about: 'work', claim, ...sure, evidence } };
+}
+
+/** Of these entries those that may go to an agent. One that was looked at when it was made says so (`stands`); an older one is looked at now. */
+export async function thatStand(archiveDir, entries, { exclusions, archiveMap = null } = {}) {
+  const out = [];
+  let placeOf = null;
+  for (const e of entries) {
+    if (e.about === 'you' || e.stands === true) out.push(e);
+    else if (e.evidence?.length && !isAboutThePerson({ claim: e.claim }) && mayRest(e.claim, await holding(e.evidence, (placeOf ??= await lookUp(archiveDir, { exclusions, archiveMap }))), null)) out.push(e);
   }
-  if (isAboutThePerson(act) || !places.length || (given.length && !found.length)) return no;
-  const ofTheWriter = speaksOfTheWriter(claim), its = standsIn(claim, passages) && (!ofTheWriter || places.every((x) => x.printed));
-  if (!its && (ofTheWriter || places.some((x) => x.living) || !places.some((x) => readsInto(claim, x.its, x.all, places.map((y) => y.all).join('\n\n'))))) return no;
-  return { entry: before ? { ...(act.claim ? { claim } : {}), ...sure, ...(found.length ? { evidence: found } : {}) } : { kind: act.kind, about: 'work', claim, ...sure, evidence: found } };
+  return out;
+}
+
+/** What the reader says of somebody in the draft or the note they ask from, as an entry in their words, or null. said: the question, `{ text, ref, at }`. */
+export async function saidOfTheDraft(archiveDir, act, { exclusions, archiveMap = null, said = [], where = [] } = {}) {
+  const quotes = [act?.quote, ...(Array.isArray(act?.evidence) ? act.evidence : []).map((ev) => ev?.quote)], placeOf = await lookUp(archiveDir, { exclusions, archiveMap });
+  for (const { ref } of where.slice(0, 12)) {
+    const place = /^(?:ms-|note:)/.test(ref || '') ? await placeOf(ref) : null, claim = place && saidOf(quotes, said[0], place.all);
+    if (claim) return { kind: 'understanding', about: 'you', of: ref, claim, asked: false, sure: 1, note: 'You said so.', at: said[0].at, evidence: [{ ref: said[0].ref, quote: claim, for: true }, { ref, note: 'Where you said it.', for: true }] };
+  }
+  return null;
 }

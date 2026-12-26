@@ -21,6 +21,7 @@ import {
   keptAboutYou,
   getMemoryEntry,
   noteForTheWork,
+  saidOfTheDraft,
   listAboutYou,
   sameAboutYou,
   saidAgain,
@@ -1290,7 +1291,7 @@ export async function withMemory(archiveDir, thread) {
   const all = new Map((await listAgentMemory(archiveDir)).map((e) => [e.id, e]));
   return { ...thread, turns: thread.turns.map((t) => {
     const of = (action) => (t.memoryUpdates || []).filter((m) => m.action === action).map((m) => all.get(m.id)).filter(Boolean);
-    const kept = of('add').filter((e) => e.status !== 'withdrawn' && (e.about === 'you' || e.evidence?.some((ev) => ev.quote === e.claim && /:turn-/.test(ev.ref || '')))).map((e) => ({ id: e.id, words: e.claim }));
+    const kept = of('add').filter((e) => e.status !== 'withdrawn' && e.about === 'you').map((e) => ({ id: e.id, words: e.claim }));
     const forgot = of('withdraw').filter((e) => e.status === 'withdrawn').map((e) => e.id);
     return { ...t, ...(kept.length ? { kept } : {}), ...(forgot.length ? { forgot } : {}) };
   }) };
@@ -1310,8 +1311,8 @@ async function yourWords(archiveDir, thread, agentTurn) {
 
 /** Keeps what you said about yourself: `{ entry }`, `{ no: why }`, or nothing when it stands there already and goes along. */
 async function keepAboutYou(archiveDir, agent, act, { said, where, exclusions, archiveMap }) {
-  const { entry, no } = keptAboutYou(act, { said, where });
-  if (no) return { no };
+  const { entry: asked, no } = keptAboutYou(act, { said, where }), entry = asked || await saidOfTheDraft(archiveDir, act, { exclusions, archiveMap, said, where });
+  if (!entry) return { no };
   if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) return { no: 'It was said about something that is private.' };
   const same = (e) => e.about === 'you' && sameWords(e.claim, entry.claim);
   const there = (await listAboutYou(archiveDir)).goes.find((e) => same(e) && !isMemoryEntryExcluded(exclusions, e, archiveMap));
@@ -1324,7 +1325,7 @@ async function keepAboutYou(archiveDir, agent, act, { said, where, exclusions, a
   return taken ? { no: 'The reader took this back.' } : { entry: await addMemoryEntry(archiveDir, agent, entry) };
 }
 
-async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap, { said = [], where = [] } = {}) {
+async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusions, archiveMap, { said = [], where = [], told = [] } = {}) {
   const applied = [];
   const refused = [];
   if (!Array.isArray(memoryActions) || memoryActions.length === 0) {
@@ -1364,9 +1365,13 @@ async function applyAgentMemoryActions(archiveDir, agent, memoryActions, exclusi
         refused.push({ action, reason: 'What is about the reader is not revised. When they say something else, it is a new entry.' });
       } else if (action === 'add' || (action === 'revise' && act.id)) {
         const before = action === 'add' ? null : await getMemoryEntry(archiveDir, act.id);
-        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before, said, where });
+        const note = await noteForTheWork(archiveDir, act, { exclusions, archiveMap, before, told });
+        // What they said themselves is theirs, whatever the agent says it is about.
+        const kept = note.no && action === 'add' ? await keepAboutYou(archiveDir, agent, act, { said, where, exclusions, archiveMap }) : null;
+        if (kept?.entry) applied.push({ action, entry: kept.entry });
+        if (kept && !kept.no) continue;
         if (note.no) refused.push({ action, reason: note.no });
-        else applied.push({ action, entry: await (action === 'add' ? addMemoryEntry(archiveDir, agent, note.entry) : reviseMemoryEntry(archiveDir, agent, act.id, note.entry, { byAgent: true })) });
+        else applied.push({ action, entry: await (action === 'add' ? addMemoryEntry(archiveDir, agent, note.entry, { stands: true }) : reviseMemoryEntry(archiveDir, agent, act.id, note.entry, { byAgent: true, stands: true })) });
       } else if (withdraws && (act.id || act.claim)) {
         const meant = await entryToWithdraw(archiveDir, agent, act);
         if (meant?.status === 'withdrawn') continue; // it was done with a tool, or before
@@ -1909,7 +1914,12 @@ export async function runConversationTurn(
       const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(resolvedArchiveDir) : null;
       const said = await yourWords(resolvedArchiveDir, thread, agentTurn);
       const where = [resolvedAnchor, ...(resolvedAnchor?.refs || []).slice(0, 12).map((ref) => ({ ref }))].filter((x) => typeof x?.ref === 'string' && x.ref);
-      memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where });
+      // All you said here, what is kept of you, and the draft or the note you ask from: none of it goes into a note about a book.
+      const told = [
+        ...thread.turns.filter((t) => t.by === 'you').map((t) => t.text || ''), effectivePrompt,
+        ...(await listAboutYou(resolvedArchiveDir)).goes.map((e) => e.claim), ...(where.every((x) => /^[tpw]-/.test(x.ref)) ? [] : ctx.blocks.map((b) => b.text)),
+      ];
+      memoryResult = await applyAgentMemoryActions(resolvedArchiveDir, agent, parsed.memory, exclusions, archiveMap, { said, where, told });
     } else if (parsed.parseError && /"memory"\s*:\s*\[\s*\{/.test(parsed.raw)) {
       memoryResult.refused.push({ action: /"action"\s*:\s*"(?:withdraw|retract)"/i.test(parsed.raw) ? 'withdraw' : null, reason: 'What the agent wrote could not be read.' });
     }

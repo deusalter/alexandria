@@ -57,7 +57,7 @@ export const TWO = ['Shut/Deep/Quincewood.md', 'Shut/Quince sums.xlsx'];
 
 /** What an agent was sent of a closed note while it was open, and remembers of it, is not told again. `turn(at)` is one that drew on it. */
 export async function drewOn(dir, call, ref, words) {
-  await addMemoryEntry(dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref, quote: words }], sure: 0.6 });
+  await addMemoryEntry(dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref, quote: words }], sure: 0.6 }, { stands: true });
   assert.match(await call('list_own_memory', {}), /zebrawood/, 'while it is open');
   const turnOf = async () => {
     const { id } = await recordOutbound(dir, { agent: 'claude', items: [{ kind: 'linked-note', ref, title: 'Quincewood', text: words }] });

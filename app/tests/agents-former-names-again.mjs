@@ -172,7 +172,7 @@ check('a name with an accent, however it is written', async (o) => {
 });
 check('what an agent remembers of the folder', async (o) => {
   await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: true }]);
-  await addMemoryEntry(o.dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref: 'note-folder:Shut' }], sure: 0.6 });
+  await addMemoryEntry(o.dir, 'claude', { claim: 'Someone keeps a zebrawood orchard.', evidence: [{ ref: 'note-folder:Shut' }], sure: 0.6 }, { stands: true });
   assert.match(await o.call('list_own_memory', {}), /zebrawood/, 'while it is open');
   await setFoldersAgentAccess(o.dir, [{ folder: 'Shut', allowAgents: false }]); await o.read(); await inApp(o.dir, 'Shut', 'Later');
   assert.doesNotMatch(await o.call('list_own_memory', {}), /zebrawood/);

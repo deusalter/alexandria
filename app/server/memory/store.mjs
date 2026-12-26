@@ -18,6 +18,7 @@ import {
   resolveAnchorRef,
 } from './privacy.mjs';
 import { aboutYou, sameWords } from './about-you.mjs';
+import { thatStand } from './place.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
@@ -657,8 +658,9 @@ export async function getMemoryEntry(archiveDir, id) {
 /**
  * Add a new entry to an agent's own memory.
  * Stored atomically under <archive>/memory/agents/<agent>/<bucket>.jsonl with cross-process locking.
+ * stands: a note for the work that was held against its passage (place.mjs).
  */
-export async function addMemoryEntry(archiveDir, rawAgent, input) {
+export async function addMemoryEntry(archiveDir, rawAgent, input, { stands = false } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -712,6 +714,8 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     ...(threadId ? { threadId } : {}),
     ...(about === 'you' ? { at: input.at || new Date().toISOString() } : {}), // when you said it: of two that differ the later one counts
     ...(about === 'you' && typeof input.asked === 'boolean' ? { asked: input.asked } : {}),
+    ...(about === 'you' && typeof input.of === 'string' ? { of: input.of } : {}), // the draft or the note it is said of
+    ...(about !== 'you' && stands ? { stands: true } : {}),
   };
 
   let recordBase;
@@ -789,7 +793,7 @@ export async function saidAgain(archiveDir, id, at) {
  * - Preserves existing on-disk status and confidence history without lossy rewriting.
  * byAgent: what is about you is not written over. What you say later is an entry of its own.
  */
-export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAgent = false } = {}) {
+export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAgent = false, stands = false } = {}) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
@@ -852,6 +856,8 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch, { byAge
 
     // Start from the raw on-disk record so legacy statuses and history fields are preserved.
     const next = { ...raw, id: found.id, agent };
+    if (stands) next.stands = true;
+    else if (patch.claim || patch.title || patch.text || patch.evidence) delete next.stands;
     const today = todayIso();
     const revisionNote = typeof patch.note === 'string' && patch.note.trim()
       ? patch.note.trim()
@@ -1384,9 +1390,9 @@ export async function selectRelevantMemory(
   const agent = normalizeAgentId(rawAgent);
   if (!agent) return [];
 
-  const all = (await listAgentMemory(archiveDir, { agent, includeWithdrawn: false })).filter((e) => e.about !== 'you');
+  const kept = (await listAgentMemory(archiveDir, { agent, includeWithdrawn: false })).filter((e) => e.about !== 'you');
   const { goes } = await listAboutYou(archiveDir);
-  if (all.length === 0 && goes.length === 0) return [];
+  if (kept.length === 0 && goes.length === 0) return [];
 
   let exclusions = null;
   let archiveMap = null;
@@ -1405,12 +1411,8 @@ export async function selectRelevantMemory(
 
   const you = exclusions?.items.length > 0 ? goes.filter((e) => !isMemoryEntryExcluded(exclusions, e, archiveMap)) : goes;
   const scored = [];
-  for (const entry of all) {
-    if (respectExclusions && exclusions && exclusions.items.length > 0) {
-      if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
-        continue;
-      }
-    }
+  const open = exclusions?.items.length > 0 ? kept.filter((e) => !isMemoryEntryExcluded(exclusions, e, archiveMap)) : kept;
+  for (const entry of await thatStand(archiveDir, open, { exclusions: exclusions || { items: [], allow: [] }, archiveMap })) {
 
     let refScore = 0;
     const refs = collectEntryRefs(entry);

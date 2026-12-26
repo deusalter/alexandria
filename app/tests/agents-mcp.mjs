@@ -323,7 +323,7 @@ async function main() {
 
     await check('MCP stdio: own memory tools are strictly scoped to the session agent', async () => {
       // Seed a codex entry so we can prove claude cannot read or alter it.
-      const codexEntry = await addMemoryEntry(archiveDir, 'codex', { claim: 'Codex-only belief.' });
+      const codexEntry = await addMemoryEntry(archiveDir, 'codex', { claim: 'Codex-only belief.' }, { stands: true });
 
       const addRes = await client.request('tools/call', {
         name: 'add_own_memory',
@@ -414,7 +414,7 @@ async function main() {
         claim: 'Cites private book passage.',
         kind: 'hypothesis',
         evidence: [{ ref: 't-private-book-1:1', quote: 'TOPSECRET-CANARY-9911', for: true }],
-      });
+      }, { stands: true });
       await contestMemoryEntry(archiveDir, privEntry.id, { text: 'Private reader reply text', stance: 'confirmed' });
 
       // Seed a public entry with a reader reply to verify list_own_memory logs outbound.
@@ -422,7 +422,7 @@ async function main() {
         claim: 'Public reading pattern.',
         kind: 'hypothesis',
         evidence: [{ ref: 't-sea-log-1:3', quote: 'barometric pressure steadied', for: true }],
-      });
+      }, { stands: true });
       await contestMemoryEntry(archiveDir, pubEntry.id, { text: 'Public reader reply', stance: 'confirmed' });
 
       const beforeCount = (await listOutbound(archiveDir, { limit: 200 })).length;
@@ -470,7 +470,7 @@ async function main() {
         claim: 'Cites footnote on excluded block.',
         kind: 'hypothesis',
         evidence: [{ ref: 't-sea-log-1:fn1', quote: 'footnote text', for: true }],
-      });
+      }, { stands: true });
       // Seed a footnote anchored on t-sea-log-1:1 and a passage p-priv-1 on w-private-book.
       const seaTextPath = path.join(archiveDir, 'books', 'w-sea-log', 'text', '001.json');
       const seaDoc = JSON.parse(await fs.readFile(seaTextPath, 'utf8'));
@@ -487,7 +487,7 @@ async function main() {
         claim: 'Cites passage p-priv-1.',
         kind: 'hypothesis',
         evidence: [{ ref: 'p-priv-1', quote: 'TOPSECRET-PASSAGE-123', for: true }],
-      });
+      }, { stands: true });
 
       // Research entry with summary & findings + cleared reply entry.
       const resEntry = await addMemoryEntry(archiveDir, 'claude', {
@@ -496,11 +496,11 @@ async function main() {
         question: 'What recurs in sea logs?',
         summary: 'RESEARCH-SUMMARY-MARKER',
         findings: ['FINDING-ALPHA-MARKER'],
-      });
+      }, { stands: true });
       const clearedEntry = await addMemoryEntry(archiveDir, 'claude', {
         claim: 'Entry whose reply will be cleared.',
         kind: 'understanding',
-      });
+      }, { stands: true });
       await contestMemoryEntry(archiveDir, clearedEntry.id, { text: 'CLEARED-REPLY-SHOULD-NOT-SEND', stance: 'contested' });
       const { restoreMemoryEntry } = await import('../server/memory/index.mjs');
       await restoreMemoryEntry(archiveDir, clearedEntry.id, { clearReply: true });

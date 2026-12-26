@@ -14,6 +14,7 @@ import {
   reviseMemoryEntry,
   retractMemoryEntry,
   noteForTheWork,
+  thatStand,
   listAboutYou,
   sameAboutYou,
   getExclusions,
@@ -194,7 +195,7 @@ export const MCP_TOOLS = [
   {
     name: 'add_own_memory',
     description:
-      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep what the next conversation needs of a book, a draft or a note: its people and how they stand to each other, what is true in its world, what a thing in it means. Give the ref of the passage and a quote from it as evidence, begin the claim with a name or a thing that stands there, and name nobody who is not in that text. Anything about the reader, or about whoever wrote a draft or a note, is refused. Separate from the person\'s memory.',
+      'Your own memory is for the work, so that the next conversation does not begin from nothing. Keep what the next conversation needs of a book, a draft or a note: its people and how they stand to each other, what is true in its world, what a thing in it means. Give the ref of the passage and a quote from it as evidence, and say it in the words of that text: here nobody can tell what else is so. Anything about the reader, or about whoever wrote a draft or a note, is refused. Separate from the person\'s memory.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1124,7 +1125,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const entries = [...(args?.kind && args.kind !== 'understanding' ? [] : about.goes), ...all.filter((e) => e.about !== 'you')];
     const needFootnotes = entries.some(entryNeedsFullExclusionMap);
     const { exclusions, archiveMap } = await loadPrivacyContext({ needFootnotes });
-    const visible = [];
+    const open = [];
     const excluded = [];
     for (const e of entries) {
       const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
@@ -1135,9 +1136,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
           reason: (typeof ex === 'object' && ex.reason) || 'Memory entry or its cited source is marked private.',
         });
       } else {
-        visible.push(sanitizeMemoryForAgent(e));
+        open.push(e);
       }
     }
+    const visible = (await thatStand(resolvedArchiveDir, open, { exclusions, archiveMap })).map(sanitizeMemoryForAgent);
     if (visible.length > 0 || excluded.length > 0 || isExternal) {
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
@@ -1156,7 +1158,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
   async function runAddOwnMemory(args) {
     const note = await noteForTheWork(resolvedArchiveDir, args || {}, await loadPrivacyContext({ needFootnotes: entryNeedsFullExclusionMap(args) }));
     if (note.no) return toolResult(note.no, { isError: true });
-    const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, note.entry);
+    const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, note.entry, { stands: true });
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:add_own_memory',
@@ -1196,7 +1198,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const taken = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id);
       const twins = await sameAboutYou(resolvedArchiveDir, taken);
       for (const e of twins) await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, e.id);
-      const withdrawn = taken.about !== 'you' ? sanitizeMemoryForAgent(taken) : { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
+      const withdrawn = { id: taken.id, agent: taken.agent, kind: taken.kind, status: taken.status };
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
@@ -1206,9 +1208,10 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       });
       return toolResult({ withdrawn });
     }
-    const note = await noteForTheWork(resolvedArchiveDir, args, { exclusions, archiveMap, before: existing });
+    // Of another agent, or gone: the store says so.
+    const note = existing?.agent !== canonicalAgent ? { entry: {} } : await noteForTheWork(resolvedArchiveDir, args, { exclusions, archiveMap, before: existing });
     if (note.no) return toolResult(note.no, { isError: true });
-    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true }));
+    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, note.entry, { byAgent: true, stands: true }));
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',
