@@ -5,6 +5,7 @@ import { afterYou } from '../js/bus.js';
 import { h, shape } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { match, rowsFrom } from './find-source.js';
+import { familyOf, peopleIn, spoken } from './names.js';
 import { KINDS, kindOf, makeEntry, missingIn, wordsOf } from './entry.js';
 import { drawAxis } from './axis.js';
 import { loadSourceQuotations, renderSourceQuotations } from './copy-quote.js';
@@ -75,7 +76,7 @@ export function makeSources(given) {
   const leave = () => { entry?.commit(); const l = entry?.left() || []; if (l.length) unsent.set(entry.id, l); entry = null; };
 
   // The books of your Library that are not sources yet, set as the sources are.
-  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const names = b.author.split(', ').filter(Boolean); return { shelf: true, s: { id: 'library ' + b.workId }, names, by: b.author, author: names[0]?.trim().split(/\s+/).at(-1) || '', year: b.year, title: b.title, workId: b.workId }; })
+  const unread = (all) => rowsFrom(all, o.A.works).filter((b) => !b.key && b.title).map((b) => { const people = peopleIn(b.author); return { shelf: true, s: { id: 'library ' + b.workId }, names: people.map(spoken), by: b.author, author: familyOf(people[0] || ''), year: b.year, title: b.title, workId: b.workId }; })
     .sort((a, b) => (a.author || a.title).localeCompare(b.author || b.title) || a.title.localeCompare(b.title));
 
   // ---- the list ----
@@ -95,7 +96,7 @@ export function makeSources(given) {
       group(mine); if (mine.length && others.length) out.push(h('div', { class: 'src-rest', role: 'presentation' })); group(others);
       if (books.length) { out.push(h('h2', { class: 'src-shelf', role: 'presentation' }, 'In your Library')); for (const r of books) put({ id: r.s.id, r, go: () => take(r.workId) }, 'one', ...set(r)); }
       // A book in your Library that is not a source yet is made one when it is chosen.
-      if (q && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(b.author.split(', '))), h('span', { class: 'src-when' }, o.page ? years(b.year) : String(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
+      if (q && !unfinished) for (const b of match(rowsFrom(all, o.A.works), q).filter((x) => !x.key).slice(0, 6)) put({ go: () => take(b.workId) }, 'one shelf', h('span', { class: 'src-who' }, who(peopleIn(b.author).map(spoken))), h('span', { class: 'src-when' }, o.page ? years(b.year) : String(b.year)), h('span', { class: 'src-what' }, b.title), h('span', { class: 'src-from' }, 'Library'));
       if (q && !unfinished && !byKey.has(q)) put({ go: () => fresh({ title: q }) }, 'new', h('span', { class: 'pp-t' }, 'New: ', h('i', null, q)));
     }
     rows.replaceChildren(...out); same(); let i = shown.findIndex((x) => x.id && x.id === (keep || chosen)); if (keep && i >= 0) { select(i); expand(keep, false); } else { chosen = null; select(q && shown.length ? 0 : -1); }

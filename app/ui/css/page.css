@@ -11,7 +11,7 @@ html[data-theme] .book .column { font-family: var(--f-text); font-size: var(--re
 .book .text-head { margin: 0 0 calc(var(--line) * 2); padding-top: calc(var(--line) * var(--title-air, 5)); text-align: var(--opening, start); }
 .book .text-head .chap { display: block; margin: 0 0 var(--s-2); font-size: var(--t-3); line-height: var(--l-3); color: var(--ink-soft); }
 /* A title fills the width of the page, however long it is (--fit: set.js), between what the theme finds too small and too large. */
-@media (max-height: 720px) { html { --title-low: 14vh; } }   /* in a low window a name of two lines still leaves room for the first words */
+@media (max-height: 720px) { .book { --title-low: 14vh; } }   /* in a low window a name of two lines still leaves room for the first words */
 html[data-theme] .book :is(.text-title, .book-title) { font-size: clamp(min(var(--title-least, calc(40 * var(--u, 1px))), var(--title-low, 100vh)), calc((var(--title-room, var(--measure)) - var(--verse, 0px)) * var(--fit, .1) / var(--title-face, .46)), min(var(--title-most, calc(132 * var(--u, 1px))), var(--title-low, 100vh))); line-height: 1; margin: 0; text-wrap: balance; letter-spacing: -.012em; }
 :is(.text-title, .book-title) .one { white-space: nowrap; }   /* no line of a title begins with a dash, or breaks at a hyphen (together, in script.js) */
 .book .text-head { position: relative; } .book .column { isolation: isolate; }
@@ -290,6 +290,7 @@ button.pp-row { display: block; width: 100%; text-align: start; color: inherit; 
 /* A book that came as a PDF: where each printed page begins, and that page as it was, a second leaf beside the words. */
 .book .leaf-no { position: absolute; inset-inline-start: calc(100% + 8px); margin: 0; padding: 0; font: var(--t-1)/var(--line) var(--f-label); letter-spacing: 0; text-indent: 0; font-variant-numeric: lining-nums; color: var(--ink-soft); white-space: nowrap; user-select: none; }
 .book.turned .leaf-no { position: static; display: inline; line-height: inherit; margin-inline: .3em; }   /* nothing stands outside a turned page */
+.book.turned .text-head + .first > .pn + .leaf-no { position: absolute; inset-inline-start: 0; top: calc(var(--line) * -1); margin: 0; line-height: var(--line); }   /* over the opening, or its first letter could not be a large one */
 .book .leaf-no:hover, .book .leaf-no:focus-visible { color: var(--accent-ink); }
 .reading-host.beside > :is(.page-run, .read-foot) { right: var(--orig-w); width: auto; } .reading-host.beside > .page-run { margin-right: var(--orig-w); } .beside > .turner.next { right: var(--orig-w); } .beside .read-name { display: none; }
 .original { position: absolute; z-index: 13; inset: 0 0 0 auto; width: var(--orig-w); display: grid; grid-template-rows: minmax(0, 1fr) calc(48 * var(--u, 1px)); color: var(--ground-ink); } .original[hidden] { display: none; }

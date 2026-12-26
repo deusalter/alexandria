@@ -11,8 +11,10 @@ const STEPS = [1, 0.8, 0.64, 0.5, 0.4],
   LONGEST = { travels: 19.5, drifts: 70 }, // milliseconds: sixty a second and fourteen, and a little
   ENOUGH = 9, // pictures that say how it goes
   HELD = 6, // times that many, one after the other, that say fewer pixels do help
+  SLOW = 8, // times that many that are slow all the same, with the fewest pixels: they do not help any more
   AT_FIRST = 30000, // before it is tried otherwise again, and twice as long each time after that
-  SOON = 8000; // the same where fewer pixels seemed not to help
+  SOON = 8000, // the same where fewer pixels seemed not to help
+  AT_MOST = 60000; // that one never waits longer: the screen may be quick again
 
 // On average, without the longest: one of them may have waited for something else.
 const usual = all => (all.reduce((sum, ms) => sum + ms, 0) - Math.max(...all)) / (all.length - 1);
@@ -25,7 +27,7 @@ const enough = (takes, step, how) => {
 
 export function createPace() {
   const ways = Object.fromEntries(
-    Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, fewest: Infinity, held: 0, settled: 0, given: 0, wait: AT_FIRST, soon: SOON }]),
+    Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, fewest: Infinity, held: 0, slow: 0, settled: 0, given: 0, wait: AT_FIRST, soon: SOON }]),
   );
   let last = null;
   return {
@@ -54,6 +56,7 @@ export function createPace() {
       if (way.took.push(ms) < ENOUGH + 2) return;
       const takes = usual(way.took.slice(2)); // the first two still hold the change itself
       way.took.length = 0;
+      if (takes <= LONGEST[how]) way.slow = 0;
       if (!way.step) {
         way.whole = takes;
         if (takes <= LONGEST[how]) way.held = 0;
@@ -62,13 +65,13 @@ export function createPace() {
       if (takes <= LONGEST[how] || now < way.given) return;
       if (way.step < STEPS.length - 1) {
         way.step = Math.max(enough(takes, way.step, how), way.step + 1);
-      } else if (way.held < HELD && takes > way.whole * 0.85) {
-        // It is not the pixels that take the time, so it may have all of them. Or something else kept the computer busy just
-        // then, so they are tried again soon.
-        way.step = 0;
+      } else if (way.held < HELD ? takes > way.whole * 0.85 : ++way.slow >= SLOW) {
+        // It is not the pixels that take the time, or not any more: some screens go down to thirty a second on battery. So it
+        // may have all of them. Or something else kept the computer busy just then, so they are tried again soon.
+        way.step = way.held = way.slow = 0;
         way.fewest = takes;
         way.given = now + way.soon;
-        way.soon *= 2;
+        way.soon = Math.min(AT_MOST, way.soon * 2);
         return;
       } else return;
       way.settled = now + way.wait;

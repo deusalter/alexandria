@@ -1,6 +1,7 @@
 // Finding a source by a few letters, and a source as a line of a bibliography. No browser, no server.
 import { citation, headingFor, match, rowsFrom, typed } from '../ui/desk/find-source.js';
 import { kindOf, missingIn, readPart, wordsOf } from '../ui/desk/entry.js';
+import { familyOf, peopleIn, spoken } from '../ui/desk/names.js';
 import { createRunner } from './ui-harness.mjs';
 import { equal } from './helpers/bare.mjs';
 
@@ -17,6 +18,12 @@ await check('a few letters find a name, a title or a year; accents do not matter
   equal(found('whale'), ['melville-moby-dick', 'mellor-2001'], 'a title'); equal(found('zzz'), [], 'nothing'); equal(found('thoreau'), ['w-walden'], 'a book not among the sources yet');
 });
 await check('a book in the Library that is already a source is offered once', () => equal(found('moby'), ['melville-moby-dick'], 'moby'));
+await check('the people of a book are told apart, however the line that names them is written', () => {
+  for (const [line, people, families] of [['Ana Ruiz, Bo Li', 'Ana Ruiz|Bo Li', 'Ruiz|Li'], ['Ana Ruiz, Bo Li, and Cy Fox', 'Ana Ruiz|Bo Li|Cy Fox', 'Ruiz|Li|Fox'], ['Karl Marx & Friedrich Engels', 'Karl Marx|Friedrich Engels', 'Marx|Engels'], ['Marx, Karl; Engels, Friedrich', 'Karl Marx|Friedrich Engels', 'Marx|Engels'],
+    ['Smith, J. R., Jones, K.', 'J. R. Smith|K. Jones', 'Smith|Jones'], ['Strunk, William, Jr., and E. B. White', 'William Strunk, Jr.|E. B. White', 'Strunk|White'], ['Ada O’Brien, Jr., Bo Li', 'Ada O’Brien, Jr.|Bo Li', 'O’Brien|Li'], ['García Márquez, Gabriel', 'Gabriel García Márquez', 'García Márquez'],
+    ['van Gogh, Vincent', 'Vincent van Gogh', 'van Gogh'], ['Vincent van Gogh, Jr.', 'Vincent van Gogh, Jr.', 'van Gogh'], ['Plato', 'Plato', 'Plato'], ['', '', '']]) { equal(peopleIn(line).map(spoken).join('|'), people, line); equal(peopleIn(line).map(familyOf).join('|'), families, 'the families of ' + line); }
+  const two = rowsFrom([], [{ id: 'w-a', author: 'Ruiz, Ana, Li, Bo', title: 'Liminal' }, { id: 'w-b', author: 'Liv Ott', title: 'Tides' }]); equal(match(two, 'li').map((r) => r.workId), ['w-a', 'w-b'], 'the second of them is found by name');
+});
 await check('what is being typed is a citation only where one could begin', () => {
   equal(typed('as he says @mel, 42'), { at: 11, query: 'mel', place: '42' }, 'a name and a page'); equal(typed('as he says @'), { at: 11, query: '', place: null }, 'nothing yet');
   for (const no of ['write to me@home', 'an @ sign', 'plain', '[@key] and']) equal(typed(no), null, no); equal(citation('k', '42'), '[@k, 42]', 'with a page'); equal(citation('k', ''), '[@k]', 'without');

@@ -248,9 +248,8 @@ function buildBookCslRecord(meta, fallbackWorkId) {
     type: 'book',
     title: String(meta.title || fallbackWorkId || workId),
   };
-  if (String(meta.author || '').trim()) {
-    rec.author = parseAuthorField(meta.author);
-  }
+  const authors = parseAuthorField(meta.author);
+  if (authors.length) rec.author = authors;
   if (String(meta.translator || '').trim()) {
     rec.translator = parseAuthorField(meta.translator);
   }

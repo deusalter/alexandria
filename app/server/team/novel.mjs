@@ -68,7 +68,7 @@ export async function novelOfNote(archiveDir, path) {
 const wordsOf = (s) => keyOf(s).split(/\s+/).filter(Boolean), alike = (a, b) => { const x = wordsOf(a), y = wordsOf(b); return x.length && y.length && (x.every((w) => y.includes(w)) || y.every((w) => x.includes(w))); };
 const at = (s, text) => { const l = []; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) l.push(i); return l; }, daily = (word, texts) => [...texts.values()].some((t) => whole(word.toLowerCase(), t));
 const LITTLE = /^(?:of|the|and|de|del|della|der|den|di|da|du|la|le|van|von|zu|al|el|bin|ibn|y)$/, isName = (s) => s.split(/\s+/).every((w) => /^\p{Lu}/u.test(w) || LITTLE.test(w));
-/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ines Quarrie is there as Ines too. texts: Map(n -> text). */
+/** Somebody or a place in the draft by this name, and by the parts of it that are nobody else's and no word of every day: Ada Quarrie is there as Ada too. texts: Map(n -> text). */
 export function lineOf(cast, called, texts = null) {
   if (!called) return null; const is = cast.lines.find((l) => [l.name, ...l.also].some((s) => keyOf(s) === keyOf(called))), line = is || cast.lines.find((l) => alike(l.name, called)) || null; if (is || !texts) return line;
   const others = new Set(cast.lines.filter((l) => l !== line).flatMap((l) => [l.name, ...l.also].flatMap(partsOf))), parts = partsOf(called).filter((w) => !others.has(w) && !daily(w, texts)), places = {}; if (!parts.length) return line;
@@ -108,7 +108,16 @@ export async function namingThem(archiveDir, reach, most = 12) {
 }
 
 // ---- what goes further than you asked ----
-const CUTS = /(?<!\p{L})(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|leave out|take out|fewer words|less text|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weglass\p{L}*|coupe[rsz]?|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quita\p{L}*|elimin\p{L}*)(?!\p{L})/iu;
+const CUTS = /(?<!\p{L})(?:cut|cuts|cutting|trim|shorten|shorter|remove|delete|strike|condense|tighten|leave out|take out|fewer words|less text|half as long|half (?:the|its) length|get rid of|drop|(?:take|leave)(?:\s+[^\s.,:;!?]+){1,6}\s+out|kürz\p{L}*|streich\p{L}*|entfern\p{L}*|lösch\p{L}*|straff\p{L}*|weglass\p{L}*|coupe[rsz]?|raccourci\p{L}*|supprim\p{L}*|enlev\p{L}*|acort\p{L}*|recort\p{L}*|quita\p{L}*|elimin\p{L}*)(?!\p{L})/giu;
+const EVENTS = /^(?:cut|strike|trim|remove|delete|drop|take|leave|get)/i, BEFORE = /^(?:please|and|then|also|now|just|or|but|so|to|you|we|be|make|some|few|more|further|maybe|perhaps)$/i, NOT = /^(?:not|never|no|nothing|without|cannot|\p{L}+n['’]t|nicht|nichts|kein\p{L}*|nie|niemals|ohne|ne|sans|jamais|sin|nunca)$/iu, NONE = /^(?:nothing|none|no|nichts|nicht|kein\p{L}*|nada|rien)$/iu;
+/** Whether you ask for less. The word alone does not say so: "do not cut anything", "the cut on her hand". In doubt it is no, and what goes is only proposed. */
+export function asksForLess(ask) {
+  for (const m of ask.matchAll(CUTS)) {
+    const before = ask.slice(0, m.index).split(/[.,:;!?\n–—]/).at(-1).match(/[\p{L}'’]+/gu) || [], next = ask.slice(m.index + m[0].length).match(/^[^.,:;!?\n–—]*/)[0].match(/[\p{L}'’]+/gu) || [];
+    if (!before.slice(-4).some((w) => NOT.test(w)) && !next.slice(0, 2).some((w) => NONE.test(w)) && (!EVENTS.test(m[0]) || !before.length || BEFORE.test(before.at(-1)))) return true;
+  }
+  return false;
+}
 const times = (s, text) => { let n = 0; for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + s.length)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) n++; return n; }, whole = (s, text) => { for (let i = text.indexOf(s); i >= 0; i = text.indexOf(s, i + 1)) if (!/[\p{L}\p{N}]/u.test((text[i - 1] || '') + (text[i + s.length] || ''))) return true; return false; };
 const partsOf = (n) => n.split(/\s+/).filter((w) => w.length > 2 && w !== 'The' && /^\p{Lu}/u.test(w)), spoken = (names, text, shared = null) => names.some((n) => [n, ...partsOf(n).filter((w) => !shared?.has(w))].some((s) => whole(s, text)));
 /**
@@ -122,7 +131,7 @@ export function markBeyond({ ask, about }, reach, changes, besideWords) {
   const all = (reach.cast.lines || []).map((l) => [l.name, ...l.also]), asked = [...reach.names, ...all.flatMap((l) => (spoken(l, ask) ? l : []))], far = [];
   const shared = new Set(all.filter((l) => !l.some((n) => asked.includes(n))).flatMap((l) => l.flatMap(partsOf))), whom = (s) => /^([^:.!?]{1,80}):\s/.exec(s)?.[1] || s;       // a surname two have is neither's alone
   const from = reach.name ? null : about.part ? 'words' : about.n ? 'chapter' : about.path ? 'page' : null, there = (c) => (about.n ? c.n === about.n && (!about.part || besideWords(c)) : c.path === about.path);
-  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) Object.assign(c, CUTS.test(ask) ? { beyond: 'out' } : { beyond: 'more', proposed: true, cuts: true }); }
+  for (const l of Map.groupBy(changes.filter((c) => !c.proposed && !(from === 'words' && there(c))), (c) => c.ref).values()) { const cuts = l.map((c) => [c, cutBy(c.asked.words, c.asked.instead)]).filter(([, x]) => x.words); if (takesOut(cuts.map(([, x]) => x))) for (const [c] of cuts) Object.assign(c, asksForLess(ask) ? { beyond: 'out' } : { beyond: 'more', proposed: true, cuts: true }); }
   for (const c of changes) if (c.beyond) continue; else if (c.proposed) c.beyond = 'more'; else if (reach.name && c.story && !spoken(asked, whom(c.story), shared)) c.beyond = 'more'; else if (from && !there(c)) far.push(c);
   if (from && changes.some(there)) for (const c of far) c.beyond = from;       // when all of it stands elsewhere, that is what you asked for
 }

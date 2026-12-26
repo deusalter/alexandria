@@ -3,6 +3,7 @@ import path from 'node:path';
 import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
+import { peopleOf } from '../scholar/util.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
 import { pictureIn } from '../../ui/studio/picture.js';
 import { wordsIn } from '../../ui/studio/count.js';
@@ -1282,7 +1283,7 @@ export async function loadArchiveSources(archiveDir, extraSources = []) {
           id: workId,
           type: 'book',
           title: meta.title || entry.name,
-          author: parseAuthorField(meta.author || 'Unknown'),
+          author: parseAuthorField(meta.author),
           issued: meta.year != null ? { 'date-parts': [[Number(meta.year)]] } : undefined,
           year: meta.year ?? null,
           yearLabel: meta.yearLabel || (meta.year != null ? String(meta.year) : ''),
@@ -1300,18 +1301,8 @@ export async function loadArchiveSources(archiveDir, extraSources = []) {
   return byKey;
 }
 
-export function parseAuthorField(author) {
-  if (Array.isArray(author)) return author;
-  const s = String(author || '').trim();
-  if (!s) return [{ literal: 'Unknown' }];
-  if (s.includes(',')) {
-    const [family, ...rest] = s.split(',');
-    return [{ family: family.trim(), given: rest.join(',').trim() }];
-  }
-  const parts = s.split(/\s+/);
-  if (parts.length === 1) return [{ literal: s }];
-  return [{ family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') }];
-}
+/** Who wrote a book, from the line the Library has. Nobody, where nobody is known: in print it begins with its title. */
+export const parseAuthorField = (author) => (Array.isArray(author) ? author : peopleOf(author));
 
 /** An essay is set as one text with its notes numbered through; one as long as a book, or with parts, as a book. */
 export const ESSAY_WORDS = 20000;

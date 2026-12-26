@@ -322,6 +322,7 @@ export async function launchBrowser({ args = [] } = {}) {
     headless: true,
     args: [
       ...(process.platform === 'win32' && !process.env.ALEX_TEST_NO_GPU ? ['--enable-gpu', '--use-angle=d3d11'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']), '--ignore-gpu-blocklist',
+      ...(process.platform === 'linux' ? ['--disable-gpu-rasterization', '--disable-accelerated-2d-canvas'] : []), // no graphics card at GitHub: the processor draws a page twice as fast by itself as through a pretend card
       '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars', ...args,
     ],

@@ -60,7 +60,7 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
         const face = mode === 'faces' || facing.has(b.id);
         let h = Math.min(top, tall(b.mm || 200) * k), px = (mode === 'row' ? Math.max(15, Math.min(18, (b.thick || 20) * .34)) : Math.max(13, Math.min(17, 13 + (top / u - 150) * .04)) * big) * u, lines = 1, w = h * FACE;
         if (!face) {
-          const fit = () => { lines = linesOf(b.title, px, h - 18 * u, measure); };
+          const fit = () => { lines = linesOf(b.title, px, (h - 18 * u) / 1.029, measure); }; // letters are cut a little differently at every size, and a word that just fits stays whole
           // A word that does not fit makes the book taller, then its letters smaller; only then is it broken.
           const long = Math.max(...b.title.split(/\s+/).map((word) => measure(word, px))) * 1.03;
           if (long > h - 18 * u) h = Math.min(top, long + 18 * u);

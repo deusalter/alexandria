@@ -116,6 +116,16 @@ function rawPosix(relPath) {
   return String(relPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
 }
 
+/** Where the file of this page is. History writes é as one sign; a Mac and some sync programs write it as two in the name of a file. */
+async function onDisk(base, relPath) {
+  let at = path.resolve(base);
+  for (const part of relPath.split('/')) {
+    const next = safeResolve(at, part);
+    at = part === part.normalize('NFD') || (await safeStat(next)) ? next : path.join(at, (await safeReadDir(at)).find((e) => e.name.normalize('NFC') === part)?.name || part);
+  }
+  return safeResolve(base, path.relative(base, at));
+}
+
 function hasPathTraversal(relPath) {
   return String(relPath || '')
     .replace(/\\/g, '/')
@@ -216,6 +226,12 @@ export async function isThereAgain(archiveDir, relPath, at, { to = relPath, as =
   await getMachineHistoryTag(archiveDir).then((tag) => wasRenamed(archiveDir, tag, relPath, to, { day: String(at || ''), ...(as === relPath ? {} : { as }) })).catch(() => {});
 }
 
+/** Whether what is at `relPath` among your notes had this name before, both as paths in the archive. */
+export async function hadName(archiveDir, relPath, name) {
+  const base = path.resolve(archiveDir), its = normalizePosix(name);
+  return (await (await livesIn(base, await readAllSnapshotManifests(base))).of(normalizePosix(relPath))).names.some((n) => n.name === its);
+}
+
 /** Whose words a day has (`lives.mjs`): what the archive knows of it, read once for these days. */
 const livesKnown = new WeakMap();
 function livesIn(archiveDir, days) {
@@ -225,7 +241,6 @@ function livesIn(archiveDir, days) {
 async function readLives(archiveDir, days) {
   const { listTrash } = await import('../notes/store.mjs');
   const restores = [], dir = safeResolve(archiveDir, HISTORY_DIR_NAME, 'restores');
-  const file = (name) => safeResolve(archiveDir, ...name.split('/'));
   const recs = [];
   for (const e of await safeReadDir(dir)) {
     const rec = e.isFile() && e.name.endsWith('.json') ? await readJsonIfExists(path.join(dir, e.name), null).catch(() => null) : null;
@@ -249,8 +264,8 @@ async function readLives(archiveDir, days) {
     forgotten,
     gone: (m, name) => forgetting(m, name).length > 0,
     days,
-    there: async (name) => Boolean(await safeStat(file(name))),
-    print: async (name) => { const buf = await safeReadBuf(file(name)).catch(() => null); return buf && sha256Buf(buf); },
+    there: async (name) => Boolean(await safeStat(await onDisk(archiveDir, name))),
+    print: async (name) => { const buf = await safeReadBuf(await onDisk(archiveDir, name)).catch(() => null); return buf && sha256Buf(buf); },
   });
 }
 /** Of a note that always had this name, which no other one had, the name alone says enough. */
@@ -274,7 +289,7 @@ async function pageAsked(archiveDir, { relPath, ref, on = null, versionId = null
   const has = await entryOnDay(archiveDir, day, page);
   if (has && (!on || pageKey(has.path) === pageKey(name))) return { path: known, page, on: null };
   const { relPath: its, until, ...then } = await (await livesIn(archiveDir, manifests)).on(name, day.at);
-  if (until === null && (await safeStat(safeResolve(archiveDir, ...its.split('/'))))) return { path: its, page: await pageOf(archiveDir, its, manifests), on: null };
+  if (until === null && (await safeStat(await onDisk(archiveDir, its)))) return { path: its, page: await pageOf(archiveDir, its, manifests), on: null };
   return { path: its, page: { relPath: its, chapter: null, others: [], ...namesIn(then), apart: true }, on: `snap:${day.id}` };
 }
 
@@ -410,7 +425,7 @@ async function copiesOf(archiveDir, manifests, page) {
     }
   }
   for (const p of names) {
-    if (pageKey(p) !== here && (await safeStat(safeResolve(archiveDir, ...p.split('/'))))) shared.add(pageKey(p));
+    if (pageKey(p) !== here && (await safeStat(await onDisk(archiveDir, p)))) shared.add(pageKey(p));
   }
   return { paths, shared, own, theirs, ...(page.names ? { names: page.names } : {}) };
 }
@@ -1627,7 +1642,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
 
     const targetList = [...targets.keys()];
     for (const t of targetList) {
-      const file = safeResolve(base, ...t.split('/'));
+      const file = await onDisk(base, t);
       if (!targets.get(t) || !(await safeStat(file))) wentTo(file); // nor may a copy be made from what is remembered of it; of another that has its name now, it may
     }
     const daysDir = historyDaysDir(base);
@@ -1903,7 +1918,7 @@ export async function getHistoryDayFile(archiveDir, snapshotId, rawRelPath) {
     throw httpError(415, 'That historical file is binary and cannot be shown as text.');
   }
 
-  const currentAbs = safeResolve(base, ...relPath.split('/'));
+  const currentAbs = await onDisk(base, relPath);
   const currentSt = await safeStat(currentAbs);
   const currentBuf = await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
@@ -2009,7 +2024,7 @@ export async function resolveRefToArchivePath(archiveDir, { relPath = null, ref 
 
 /** A name that a note had leads to the note, unless another has it or had it after that one. */
 async function noteNow(archiveDir, relPath) {
-  if (!isNote(relPath) || (await safeStat(safeResolve(archiveDir, ...relPath.split('/'))))) return relPath;
+  if (!isNote(relPath) || (await safeStat(await onDisk(archiveDir, relPath)))) return relPath;
   return (await livesIn(archiveDir, await readAllSnapshotManifests(archiveDir))).leadsTo(relPath);
 }
 
@@ -2031,7 +2046,7 @@ export async function noteThatWas(archiveDir, notePath) {
   }
   if (!out.to || (await thrownAway(base, was, out.at))) return null;
   const last = await noteNow(base, top + out.to); // the app may have renamed it since
-  return (await safeStat(safeResolve(base, ...last.split('/')))) ? last.slice(top.length) : null;
+  return (await safeStat(await onDisk(base, last))) ? last.slice(top.length) : null;
 }
 
 function parseTrashTimestampIso(tsStr) {
@@ -2202,7 +2217,7 @@ export async function listPageHistory(archiveDir, { relPath = null, ref = null, 
   const base = path.resolve(archiveDir);
   const manifests = await readAllSnapshotManifests(base);
   const { path: resolvedPath, page, on } = await pageAsked(base, { relPath, ref, on: asked }, manifests);
-  const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
+  const currentAbs = await onDisk(base, resolvedPath);
   const currentBuf = page.apart ? null : await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
   const currentSha = currentBuf ? sha256Buf(currentBuf) : null;
@@ -2355,7 +2370,7 @@ export async function getPageVersionDetail(archiveDir, { relPath = null, ref = n
     throw httpError(415, 'That version is binary and cannot be shown as text.');
   }
 
-  const currentAbs = safeResolve(base, ...resolvedPath.split('/'));
+  const currentAbs = await onDisk(base, resolvedPath);
   const currentSt = page.apart ? null : await safeStat(currentAbs);
   const currentBuf = page.apart ? null : await safeReadBuf(currentAbs);
   const currentText = currentBuf ? tryDecodeUtf8(currentBuf) : null;
@@ -2572,12 +2587,12 @@ async function restorePageVersionUnlocked(
   const asked = await pageAsked(base, { relPath, ref, on, versionId, sure: true }, await readAllSnapshotManifests(base));
   const { path: itsPath } = asked;
   const loaded = await loadPageVersionBytes(base, itsPath, versionId, asked.page);
-  let resolvedPath = itsPath, targetAbs = safeResolve(base, ...itsPath.split('/'));
+  let resolvedPath = itsPath, targetAbs = await onDisk(base, itsPath);
   if (asked.page.apart && mode === 'replace' && (await safeStat(targetAbs))) { // another has its name: it comes back beside that one, as from the trash
     const { dir, name, ext } = path.posix.parse(itsPath);
     for (let n = 2; await safeStat(targetAbs); n += 1) {
       resolvedPath = `${dir}/${name} ${n}${ext}`;
-      targetAbs = safeResolve(base, ...resolvedPath.split('/'));
+      targetAbs = await onDisk(base, resolvedPath);
     }
   }
   const currentBuf = asked.page.apart ? null : await safeReadBuf(targetAbs);
