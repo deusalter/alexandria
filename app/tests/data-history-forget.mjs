@@ -10,6 +10,9 @@ import { captureArchiveSnapshot, findSoundVersions, finishForgettingNow, forgetH
 import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllArchiveIndexes } from '../server/index-db.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
+import { mergeJsonlContent } from '../server/sync/merge.mjs';
+import { removedFrom } from '../server/sync/removed.mjs';
+import { createAnnotation, deleteAnnotation, restoreAnnotation, updateAnnotation } from '../server/writes.mjs';
 
 let failed = 0;
 async function check(name, fn) {
@@ -430,6 +433,51 @@ try {
     await fs.rm(journal);
     await finishForgettingNow(a.dir);
     assert.deepEqual(await aside(a), ['More of the other words.\n']);
+  });
+
+  /** You mark a passage in this book. */
+  async function markIn(a, workId, note) {
+    await fs.mkdir(path.join(a.dir, 'books', workId), { recursive: true });
+    await fs.writeFile(path.join(a.dir, 'books', workId, 'meta.json'), JSON.stringify({ id: workId, title: workId }));
+    return (await createAnnotation(a.dir, { workId, quote: 'It was.', note })).annotation;
+  }
+  await check('the words of a mark that you removed go with the earlier days of its book, and no other mark', async () => {
+    const a = await archive('marks');
+    // The names in the trash are cut after forty letters: these two books have the same there.
+    const LONG = 'w-a-very-long-title-that-goes-on-and-on-for', BOOK = `${LONG}-one`, TWIN = `${LONG}-two`;
+    const file = path.join(a.dir, 'notes', `${BOOK}.jsonl`);
+    const mark = (workId, note) => markIn(a, workId, note);
+    const stays = await mark(BOOK, 'Stays.'), back = await mark(BOOK, 'Back.'), goes = await mark(BOOK, 'Goes at first.');
+    const twin = await mark(TWIN, 'Of the twin.');
+    await mark(TWIN, 'Stays there.');
+    await updateAnnotation(a.dir, stays.id, { note: 'Stays, changed.' });
+    await updateAnnotation(a.dir, goes.id, { note: 'Goes in the end.' });
+    const elsewhere = (await fs.readFile(file, 'utf8')).split('\n').find((l) => l.includes('Goes'));
+    const gone = await deleteAnnotation(a.dir, goes.id), was = await deleteAnnotation(a.dir, back.id);
+    await restoreAnnotation(a.dir, back.id, { trash: was.trash, workId: BOOK });
+    await deleteAnnotation(a.dir, twin.id);
+    const now = await fs.readFile(file, 'utf8');
+    const held = async (...texts) => { const all = (await a.held()).join('\n'); return texts.filter((t) => all.includes(t)); };
+    const others = ['Of the twin.', '"Stays."', 'Back.'];
+    assert.deepEqual(await held('Goes at first.', 'Goes in the end.', ...others), ['Goes at first.', 'Goes in the end.', ...others]);
+
+    const res = await a.forget(`notes/${BOOK}.jsonl`);
+    assert.deepEqual(await held('Goes at first.', 'Goes in the end.', ...others), others);
+    assert.deepEqual([res.removedCopies, res.stuck, await fs.readFile(file, 'utf8')], [2, 0, now]);
+    await assert.rejects(restoreAnnotation(a.dir, goes.id, { trash: gone.trash, workId: BOOK }));
+    // Another computer has it still: a sync does not bring it back.
+    const merged = mergeJsonlContent(now, `${now}${elsewhere}\n`, { domain: 'annotations', removed: await removedFrom(a.dir, `notes/${BOOK}.jsonl`) });
+    assert.ok(JSON.stringify(merged).includes('Back.') && !JSON.stringify(merged).includes('Goes'));
+    assert.equal((await a.forget(`notes/${BOOK}.jsonl`)).removedCopies, 0);
+  });
+  await check('one that is locked goes within the hour', async () => {
+    const a = await archive('marks-locked');
+    await markIn(a, 'w-one', 'Stays.');
+    await deleteAnnotation(a.dir, (await markIn(a, 'w-one', 'Goes.')).id);
+    const res = await locked('.trash', () => a.forget('notes/w-one.jsonl'));
+    assert.deepEqual([res.removedCopies, res.stuck], [0, 1]);
+    await finishForgettingNow(a.dir);
+    assert.ok(!(await a.held()).some((x) => x.includes('Goes.')));
   });
 
   await check('words that were to go and are written again since stay', async () => {

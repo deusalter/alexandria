@@ -89,7 +89,7 @@ const DOUBT = whole(`(?:change|adjust|swap|make|have|give me|show me|try|add|use
 const WHYS = any(`it it's this that's that is are the my page screen text type print letters light i can't cannot can barely hardly read see to too so very much way far a bit little bright dark small big tiny harsh hard not enough for me at night here hurts? eyes tired glaring`);
 const WHY = whole(`${WHYS}(?: ${WHYS})*(?: (?:for|to|from|when|while|in) [^,.;:!?]{2,30})?`, `(?:not|and not) ${BESIDE}`, `(?:less|more) ${any(`${HUE} ${BASE} glaring`)}`);
 const REASON = /^(?:(?:so|that|because|since|as|while|when|until|before) )*(?:i|i'm|i've|i'll|i'd|it|it's|they|they're|that's|there's|this|the|my|we|not|less|then|even|just|about|something|most|highest|lowest)\b/i;
-const BOOK = /\b(?:he|she|him|his|her|hers|scenes?|passages?|sentences?|paragraphs?|characters?|voice|ending|story|poem|says?|said|asks?|asked|tells?|told|means?|meant|why|what|who|whom|whose|how)\b/i;
+const BOOK = /\b(?:he|she|him|his|her|hers|scenes?|passages?|sentences?|paragraphs?|characters?|villains?|hero(?:es|ine)?|narrator|author|poet|plot|dialogue|tone|mood|prose|style|argument|voice|ending|story|poem|says?|said|asks?|asked|tells?|told|means?|meant|why|what|who|whom|whose|how)\b/i;
 
 // ---- a length for a manuscript: "ninety thousand words by March", "500 words a day" ----
 const NUMBER = `(?:\\d[\\d.,]*|${any('one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty sixty seventy eighty ninety a_hundred hundred a_thousand thousand and')})`;
@@ -110,15 +110,16 @@ const FIRST = `(?:the )?(?:${any('newest oldest strongest weakest highest lowest
 const TOP = `(?:first|last|on top|(?:up |down )?(?:at|to) the (?:top|bottom|front|end)(?: of ${THE}${NOUN})?)`;
 const BY = `(?:by ${KEY}(?: (?:added|read|acquired))?(?: and (?:then )?(?:by )?${KEY})?|alphabetical(?:ly)?|in alphabetical order|in order of ${KEY}|chronological(?:ly)?|in chronological order|${FIRST} ${TOP})`;
 const KIND = `(?:${any('contested dismissed unreviewed kept')}(?: (?:ones|notes|beliefs|entries|things))?|${THE}notes)`;
+const SAID = any('discussions? arguments? conclusions? introductions? summar(?:y|ies) examples? scenes? sentences? paragraphs? lines? points? ending opening');   // parts of what is written, and of an answer: no list has them
 const LISTS = whole(
   BY, `(?:sort|order|group|arrange|list|show|show me|put|set|make|review)(?: ${LIST})?(?: again)?:? ${BY}`, `(?:sort|group|arrange) (?:${LIST} )?by (?!.*\\b(?:into|for|as|with)\\b)[^,.;:!?]{2,40}`, `(?:put|bring|move|show|show me|keep) ${FIRST} ${TOP}`, `(?:sort|rearrange|reorder)(?: ${LIST})?`, `make ${LIST}(?: order)? alphabetical`,
   `(?:show|show me|see|keep|hide|filter by|filter to|without)? ?(?:(?:only|just|all|the|everything) )+${KIND}(?: only)?`, `(?:show|hide|see|without) ${KIND}(?: only)?`, 'kept only',
   '(?:show|show me|see) (?:all|everything)', 'all',
-  `(?:show |show me |keep )?only (?:${LIST}|what (?:i|you|is|are|was|has|have))\\b[^,;:!?]{0,60}`, `(?:hide|don't show|stop showing)(?: me)? ${LIST}(?! from\\b)[^,;:!?]{0,60}`,
+  `(?:show |show me |keep )?only (?:${LIST}|what (?:(?:i|you)(?! (?:really )?(?:know|think|remember|believe|mean|need|want)\\b)|is|are|was|has|have))\\b[^,;:!?]{0,60}`, `(?:hide|don't show|stop showing)(?: me)? ${LIST}(?! from\\b| (?:of )?your (?!${NOUN}))[^,;:!?]{0,60}`,
   `(?:(?:show|show me|pull|pull forward|bring forward|only|gather) )?(?:only )?(?:what|whatever|everything(?: that)?|(?:the )?(?:books|notes|those|ones) that) bears? on [^,;:!?]{2,60}`,
   `(?:hide|(?:show|keep) (?:only|just)) (?:the|my) (?:[^ ,;:!?]+ ){1,2}${NOUN}`, `(?:show|show me|keep) ${LIST}\\b[^,;:!?]{0,50} only`, `filter ${LIST} (?:to|by|for) [^,;:!?]{2,40}`,
   `(?:show|put|list|bring|move|keep) (?:the|my|your|this|that) (?:[^ ,;:!?]+ ){1,2}${NOUN} ${TOP}`,
-  `(?:put|bring|move) (?:the|my|your|this|that) [^,;:!?]{2,40} (?:up |down )?to the (?:top|bottom|front|end)(?: of ${THE}${NOUN})?`, `show ${LIST} in the order [^,;:!?]{2,40}`,
+  `(?:put|bring|move) (?:the|my|your|this|that) (?!(?:\\w+ ){0,2}${SAID}\\b)[^,;:!?]{2,40} (?:up |down )?to the (?:top|bottom|front|end)(?: of ${THE}${NOUN})?`, `show ${LIST} in the order [^,;:!?]{2,40}`,
   'pull forward [^,;:!?]{2,60}', `pull ${LIST}\\b[^,;:!?]{0,60} forward`, `(?:clear|drop|remove|take off) (?:the |this |my )?(?:[a-z]+ )?(?:pull|filter|set)s?(?: (?:on|from|in) ${LIST})?`,
 );
 
