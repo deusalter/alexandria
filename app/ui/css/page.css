@@ -172,7 +172,7 @@ body .reading-host.turning > .page-run { overflow: hidden; height: 100%; -webkit
 .read-status { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-ink); font-family: var(--f-label); opacity: 0; white-space: nowrap; pointer-events: none; display: flex; align-items: center; } .read-status button { text-decoration: underline; text-underline-offset: 3px; margin-inline-start: var(--s-1); }
 .read-foot.saying.tall { z-index: 24; } .read-foot.saying.tall .read-status { position: absolute; grid-area: auto; inset: auto 0 100% 0; justify-content: center; text-align: center; white-space: normal; padding: var(--s-1) var(--edge, 52px); background: var(--leaf); color: var(--ink); border-top: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); } .read-foot.tall .read-status button { color: inherit; }
 .saying .read-status { opacity: 1; pointer-events: auto; } .saying .read-place { opacity: 0; pointer-events: none; }
-.reading-host.away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .7; }   /* quiet while you read, never gone: a hand has to know where to go */
+.reading-host:not(.desk-host).away:not(.scan):not(.ocr-running) .read-foot .acts:not(:focus-within) { opacity: .7; }   /* quiet while you read, never gone: a hand has to know where to go */
 .desk-host.away .read-foot .acts:not(:focus-within) { opacity: 0; pointer-events: none; }
 
 /* Optical recognition of scanned pages: one control in the foot, uncertain words, crop preview, colophon. */

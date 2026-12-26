@@ -207,9 +207,10 @@ await studioSuite(({ t, check, open, here, words, caret, settle, within, put }) 
   }),
   () => check('what stands beside the words leaves while you write, and a hand brings it back: a mouse that moves, or a finger that taps', async () => {
     const lies = (p) => p.evaluate(() => { const b = document.querySelector('.read-foot button'), r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
+    const seen = (p, all) => p.waitForFunction((o) => [...document.querySelectorAll('.desk-host > .read-foot .acts')].every((x) => getComputedStyle(x).opacity === String(o)), all, { timeout: 5000 }).catch(() => { throw new Error(all ? 'it stays pale' : 'it is still seen while you write'); });
     for (const hasTouch of [false, true]) {
-      const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch }); await here(p); ok(await lies(p), 'there before you write'); await put(p, 'before light'); await p.keyboard.type(', then'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); ok(!(await lies(p)), 'gone while you write');
-      if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await p.close();
+      const a = await t.archive(), p = await open(a, `/${t.MS}/01`, null, { hasTouch }); await here(p); ok(await lies(p), 'there before you write'); await put(p, 'before light'); await p.keyboard.type(', then'); await p.waitForFunction(() => document.querySelector('.desk-host.away')); ok(!(await lies(p)), 'gone while you write'); await seen(p, 0);
+      if (hasTouch) await p.touchscreen.tap(640, 300); else { await p.mouse.move(300, 300); await p.mouse.move(340, 340); } await p.waitForFunction(() => !document.querySelector('.desk-host:is(.away, .waking)')); ok(await lies(p), (hasTouch ? 'a tap' : 'the mouse') + ' brings it back'); await seen(p, 1); await p.close();
     }
   }),
   () => check('a face that comes before your words do is counted: the lines are as long as when the page is set again', async () => {
