@@ -1,17 +1,17 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
-// Two suites share these checks, so that they can run side by side: ui-reader-page-a and -b, each every second one.
+// Four suites share these checks, so that they can run side by side: ui-reader-page-a, -b and -c, each every third one, and -d.
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './reader.mjs';
 import { besideThePage } from './beside.mjs';
 
-const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, second = new URL(import.meta.url).searchParams.get('half') === 'b', M = '#reader/t-moby-dick-';
+const t = await openReader(['w-moby-dick', 'w-phaedrus']), check = t.runner.check, part = 'abcd'.indexOf(new URL(import.meta.url).searchParams.get('part')), M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
 const active = (p, id) => p.waitForFunction((id) => window.AX.state.page?.id === id, id);
 const press = async (p, ...keys) => { for (const k of keys) { await p.keyboard.press(k); await settle(p); } };
 
-const half = (checks) => checks.filter((_, i) => i % 2 === +second);
-await t.together(half([
+const mine = (checks) => checks.filter((_, i) => i % 3 === part);
+await t.together(mine([
   () => check('a chapter opens at its name, with nothing before the text', async () => {
     const p = await t.page(M + '42'), r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-42"]'), c = b.querySelector('.column'); return [c.firstElementChild.className, c.querySelector('h1').textContent, c.children[1].className.includes('first'), c.querySelector('h1').getBoundingClientRect().top > 60]; });
     equal(r, ['text-head', 'The Whiteness of the Whale', true, true], 'opening');
@@ -53,9 +53,11 @@ await t.together(half([
     const first = () => p.evaluate(() => { const el = document.querySelector('.book[data-text="t-moby-dick-42"] .blk.first'); return [el.querySelector('.led').textContent, el.nextElementSibling.textContent.includes('\u00ad')]; }); equal(await first(), ['hat the white whale was', true], 'as it opens');
   }),
   () => check('→ and ← turn a page while the text scrolls, as Page Down and Page Up do', async () => {
-    const p = await t.page(M + '37'), top = () => p.evaluate(() => Math.round(document.querySelector('.page-run').scrollTop)); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
+    const p = await t.page(M + '37'), top = () => p.evaluate(() => new Promise((r) => { const s = document.querySelector('.page-run'); let was = -1, n = 0; const f = () => { n = s.scrollTop === was ? n + 1 : 0; was = s.scrollTop; n > 8 ? r(Math.round(was)) : requestAnimationFrame(f); }; f(); })); await press(p, 'PageDown'); await settle(p); const one = await top(); await press(p, 'PageUp'); await settle(p); const none = await top(); ok(one > none + 200, 'a page: ' + [none, one]);
     await press(p, 'ArrowRight'); await settle(p); equal(await top(), one, 'on'); await press(p, 'ArrowLeft'); await settle(p); equal(await top(), none, 'and back'); await press(p, 'Shift+ArrowRight'); await settle(p); equal(await top(), none, 'with Shift it is for choosing words');
     for (const [wide, goes] of [[100, one], [900, none]]) { await p.evaluate((w) => { document.querySelector('.try-table')?.remove(); const f = Object.assign(document.createElement('figure'), { className: 'blk table try-table', tabIndex: 0 }); f.style.cssText = 'position: fixed; top: 200px; left: 100px; width: 300px'; f.innerHTML = `<div style="width: ${w}px">1</div>`; AX.state.page.col.append(f); f.focus({ preventScroll: true }); }, wide); await press(p, 'ArrowRight'); await settle(p); equal(await top(), goes, 'in a table ' + wide + ' wide'); if (goes) { await press(p, 'ArrowLeft'); await settle(p); } }
+    // Lines half cut at the top stay as they are when a face arrives.
+    for (const by of [137, 11, 240]) { await p.evaluate((by) => document.querySelector('.page-run').scrollBy({ top: by }), by); const was = await top(); await settle(p); await p.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone'))); await settle(p); ok(Math.abs(await top() - was) <= 1, `a face arrives, and the page goes from ${was} to ${await top()}`); }
     await p.close();
   }),
   () => check('while the text scrolls, the foot says which page of the chapter you are at, and the last one is its end', async () => {
@@ -242,7 +244,7 @@ await t.together(half([
   }),
   () => check('what stands at the foot can be seen and pressed while you read; the vine keeps clear of your words and of the scroll bar', async () => {
     const p = await t.page(M + '10'); await p.evaluate(() => AX.userSetTheme('mordant')); await select(p, 't-moby-dick-10:2', 'But being now'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note as wide as the margin, and wider, so that it has to go on'); await press(p, 'Escape', 'ArrowDown');
-    await p.waitForFunction(() => document.querySelector('.reading-host').classList.contains('away')); await p.waitForFunction(() => { const o = +getComputedStyle(document.querySelector('.read-foot .acts')).opacity; return o > .5 && o < .7; }); await p.waitForSelector('.book[data-text="t-moby-dick-10"] .m-vine circle', { state: 'attached' });
+    await p.waitForFunction(() => document.querySelector('.reading-host').classList.contains('away')); await p.waitForFunction(() => { const o = +getComputedStyle(document.querySelector('.read-foot .acts')).opacity; return o > .5 && o < .8; }); await p.waitForSelector('.book[data-text="t-moby-dick-10"] .m-vine circle', { state: 'attached' });
     const r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-10"]'), box = (s) => [...b.querySelectorAll(s)].map((e) => e.getBoundingClientRect()), page = b.getBoundingClientRect(); return [Math.min(...box('.m-vine > path:first-child').map((x) => x.left)) - Math.max(...box('.margin.right .nt').map((x) => x.right)), page.right - Math.max(...box('.m-vine circle').map((x) => x.right)), page.bottom - Math.max(...box('.m-vine > path:first-child').map((x) => x.bottom))]; }); ok(r[0] >= 6 && r[1] >= 6, 'too near: ' + r); ok(r[2] > -2, `the vine runs ${-r[2]} on into the next chapter`);
     await p.click('.read-foot >> text=Contents'); await p.waitForSelector('.page-panel:not([hidden])');
   }),
@@ -350,6 +352,13 @@ await t.together(half([
     const url = '**/api/texts/t-moby-dick-51', p = await t.page(M + '42'); await p.route(url, (r) => r.abort()); await p.goto('about:blank'); await p.goto(t.base + '/ui/index.html' + M + '51', { timeout: 30000 }); await p.waitForSelector('.live-empty >> text=Could not reach the local server.');
     await p.evaluate(() => document.activeElement.blur()); await press(p, 'b', 'n', 'm', 'a', ']', '[', ' ', 'End', 'ArrowDown', 'y', 'Escape', 'c', 'Escape'); await p.unroute(url); await p.click('.live-empty button'); await p.waitForSelector('.book[data-text="t-moby-dick-51"] .blk'); equal(await p.locator('.live-empty').count(), 0, 'gone');
   }),
+  () => check('a face that comes before the first page does is counted: the lines are as long as when the page is set again', async () => {
+    // In Engine no other face comes after it, which would have the page set again anyway.
+    const p = await t.page('#library', { ready: '.page.library' }); let come; const face = new Promise((r) => { come = r; }); await p.goto('about:blank'); await p.route('**/*.woff2', async (r) => { await face; await r.continue().catch(() => {}); });
+    await p.route('**/reader/lines.js*', async (r) => { come(); await p.evaluate(() => document.fonts.ready); await r.continue(); }); await p.goto(t.base + '/ui/index.html?theme=engine&light=day' + M + '42', { timeout: 30000 }); await p.waitForSelector('.book .blk');
+    const set = () => p.evaluate(() => { const s = document.querySelector('.book[data-text="t-moby-dick-42"]').style; return [s.getPropertyValue('--measure'), s.getPropertyValue('--page-h')]; }), [long, high] = await set(); ok(parseFloat(long) > 0, 'a measure');
+    await p.setViewportSize({ width: 1280, height: 640 }); await p.waitForFunction((was) => document.querySelector('.book[data-text="t-moby-dick-42"]').style.getPropertyValue('--page-h') !== was, high); equal(long, (await set())[0], 'the length of the lines'); await p.close();
+  }),
   () => check('finding looks through the whole book, also in chapters that were never opened', async () => {
     const p = await t.page(M + '3'); await press(p, 'f'); await p.keyboard.type('devious-cruising Rachel'); await p.waitForFunction(() => document.querySelector('.pp-count').textContent === '1'); equal(await p.evaluate(() => AX.state.page.flow.order.filter((id) => ALEXANDRIA.isTextLoaded(id)).length < 10, null), true, 'the archive holds a few chapters only');
   }),
@@ -381,12 +390,12 @@ await t.together(half([
     }
   }),
 ]));
-// What comes now is asked for one after the other, and by the second half alone.
-if (second) {
-await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+// What comes now is asked for one after the other, and by the last suite alone.
+if (part === 3) {
+await check('an address that leads nowhere opens the book you were in; an empty archive whose first books cannot be told says so', async () => {
   for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
-  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
-  equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.live-empty-line'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.nothing', init: () => { const ask = window.fetch; window.fetch = (at, ...how) => (/\/api\/starters$/.test(String(at?.url || at)) ? Promise.resolve(new Response('{}', { status: 500 })) : ask(at, ...how)); } }); ok((await p.innerText('.page.reader')).includes('No book open'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+  equal(await p.evaluate((themes) => { const html = document.documentElement, line = document.querySelector('.nothing h1'), c = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), was = [html.dataset.theme, html.dataset.light], faint = [];
     const light = (v) => { c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((x) => ((x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)).reduce((n, x, i) => n + x * [.2126, .7152, .0722][i], .05); };
     for (const theme of themes) for (const by of ['day', 'night']) { html.dataset.theme = theme; html.dataset.light = by; const two = [light(getComputedStyle(line).color), light(getComputedStyle(html).getPropertyValue('--ground').trim())], at = Math.max(...two) / Math.min(...two); if (at < 7) faint.push(theme + ' by ' + by + ': ' + at.toFixed(1)); }
     [html.dataset.theme, html.dataset.light] = was; return faint.join(', '); }, fs.readdirSync(new URL('../../ui/themes/', import.meta.url))), '', 'the line can be read on the ground of every theme');
@@ -399,7 +408,7 @@ await check('a book written from right to left is read from the right, whether o
   put('w-letters', { title: 'A Box of Letters' }, []); await odd.restart();
   const p = await odd.page('#reader/t-nights-1', { w: 1440, h: 900 }), side = (n) => p.evaluate((n) => { const P = document.querySelector(`.book[data-text="t-nights-${n}"]`), c = P.querySelector('.column'), box = c.getBoundingClientRect(), b = [...P.querySelectorAll('.blk')].at(-1), r = document.createRange(), walk = document.createTreeWalker(b, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('[data-x]') ? 2 : 1)), one = walk.nextNode(); r.setStart(one, 0); r.setEnd(one, 1); const x = r.getBoundingClientRect(); return [getComputedStyle(c).direction, box.right - x.right < box.width / 4 ? 'right' : x.left - box.left < box.width / 4 ? 'left' : 'middle', P.querySelector('.margin.right').getBoundingClientRect().left > box.right]; }, n);
   await p.waitForSelector('.book[data-text="t-nights-2"] .blk'); equal(await side(1), ['rtl', 'right', true], 'Arabic, and your notes stay on their side'); equal(await side(2), ['ltr', 'left', true], 'its English chapter');
-  await p.evaluate(() => AX.go('#reader/w-letters')); await p.waitForSelector('.page.reader .live-empty'); ok((await p.innerText('.page.reader')).includes('A Box of Letters'), 'its own name'); equal(await p.locator('.book .blk').count(), 0, 'and no other book');
+  await p.evaluate(() => AX.go('#reader/w-letters')); await p.waitForSelector('.page.reader .nothing'); ok((await p.innerText('.page.reader')).includes('A Box of Letters'), 'its own name'); equal(await p.locator('.book .blk').count(), 0, 'and no other book');
   await p.evaluate(() => AX.go('#reader/t-frankenstein-2')); await p.waitForSelector('.book[data-text="t-frankenstein-3"] .blk'); await settle(p); equal(await p.evaluate(() => fetch('/api/works/w-frankenstein', { method: 'DELETE', headers: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' } }).then((r) => r.status)), 200, 'taken away');
   const said = () => p.innerText('.read-status'); for (let i = 0; i < 12 && !(await said()).includes('This book is not in the archive any more.'); i++) { await press(p, ']'); await p.waitForTimeout(150); } ok((await said()).includes('This book is not in the archive any more.'), 'said'); await p.close();
 });

@@ -4,12 +4,12 @@ import { voice } from '../aloud.js';
 import { A, agentName, api, canOpen, defaultText, isChapter, keepChapter, openBook, openChapter, putNote } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { on } from '../bus.js';
-import { h, lead } from '../dom.js';
+import { h, lead, looks } from '../dom.js';
 import { takenBeside } from '../errands.js';
 import { hand } from '../hand.js';
 import { fold, refold } from '../mind/fold.js';
 import { agentGloss, answersFor, drawFurniture, drawOpening, said } from '../page.js';
-import { announce, emptyState, toast } from '../pieces.js';
+import { announce, emptyState, nothing, toast } from '../pieces.js';
 import { readOn } from '../read.js';
 import { go, lastText } from '../router.js';
 import { scale, textZoom } from '../scale.js';
@@ -84,7 +84,14 @@ const lay = {
   opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.unfold(P); },
   at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
 };
-const choose = { label: 'Choose a book', onclick: () => go('#library') };
+const choose = () => h('button', { type: 'button', class: 'primary', onclick: () => go('#library') }, 'Choose a book');
+/** Before you have a book: some lie open at their first page (first-book.js), fetched only then. Returns what to do when you leave. */
+function firstPages(host) {
+  const none = () => h('div', { class: 'page reading reader' }, nothing('No book open', choose()));
+  let left = null, gone = false;
+  Promise.all([import('./first-book.js'), looks('first-book')]).then(([m]) => { if (!gone) left = m.firstBook(host, none); }).catch(e => { console.error('first book', e); if (!gone) host.append(none()); });
+  return () => { gone = true; left?.(); };
+}
 // Taken out of the archive while it was open: the list of books may have forgotten it already, the open book has not.
 async function missing(id, e) {
   if (e.message !== 'Chapter not found.') throw e;
@@ -109,7 +116,7 @@ const context = shell => ({
   readOn,
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || evidence.isOpen() || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
-  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', choose))),
+  empty: firstPages,
 });
 
 // ---------- what to open ----------
@@ -124,7 +131,7 @@ const wordless = id => A.typeOf(id) === 'work' && !!A.get(id) && !readable(id);
 const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.workId || x.id); };
 
 function open(it, route, shell) {
-  if (it.wordless = wordless(route.arg)) { it.host.append(h('div', { class: 'page reading reader' }, emptyState('“' + A.get(route.arg).title + '” has no chapters to read.', choose))); return; }
+  if (it.wordless = wordless(route.arg)) { it.host.append(h('div', { class: 'page reading reader' }, nothing('“' + A.get(route.arg).title + '” has no chapters to read', choose()))); return; }
   const id = toOpen(route.arg);
   if (!id || listed(id)) { it.reader = openReader(it.host, id === route.arg ? route : { ...route, arg: id, query: new URLSearchParams(route.arg ? '' : route.query) }, context(shell)); return; }
   // The first time a book is opened, the list of its chapters has to be brought.
@@ -155,12 +162,14 @@ const returns = (r, to) => { const st = to.state; return !!to.restored && r.flow
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && !now.wordless && now.arg === route.arg) { /* its chapters are on their way */ }
-  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
+  else if (now?.reader?.flow && !returns(now.reader, route) && !(now.reader.visiting && route.arg === now.reader.work) /* the book itself, while you look something up in it: where you were reading */ && (!route.query.get('at') && !route.query.get('from') && (now.arg === route.arg || (!route.arg && !A.get(now.reader.work)?.guide /* from the guide, the Reader is your own book */) || now.reader.work === route.arg || now.reader.flow.active?.id === route.arg))) now.reader.again();
   else if (!now?.reader?.flow || !now.reader.show(route)) {
     if (now) close();
     const it = now = { host: h('div', { class: 'reader-place' }), arg: route.arg, reader: null, page: null, arriving: null, leaving: 0 };
     main.append(it.host);
     open(it, route, shell);
+    // Fetched late, at the start, the chapters can be here already: the keyboard goes to the page as it does when they are not.
+    if (shell.from) focusHere(it);
   } else now.arg = route.arg;
   const it = now, asked = toOpen(route.arg);
   // What wants to stand beside the words of this chapter waits until they are here, however often you have to try again.

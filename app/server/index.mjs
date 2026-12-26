@@ -12,7 +12,7 @@ import {
   endArchiveMutation,
   tellOfFiles,
 } from './archive.mjs';
-import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { attachArchiveEvents, broadcastArchiveChange, closeEventStreams } from './events.mjs';
 import { answerFor } from './writers.mjs';
 import { closeNoteIndex } from './notes/index-db.mjs';
 import { followEntryRules } from './memory/privacy.mjs';
@@ -39,12 +39,15 @@ import {
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
 import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import { closeTwo, forgetTwo } from './agents/two.mjs';
+import { closeAsked, forgetAsked } from './team/asked.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
 import { recoverInterruptedHistoryRestore } from './history/restore.mjs';
+import { recoverOwnRestore } from './export/backup.mjs';
+import { finishMove } from './notes/half-moved.mjs';
 import { recoverInterruptedReplaces } from './import/common.mjs';
 import { finishAllRenames } from './manuscripts/draft.mjs';
 import { noted } from './manuscripts/days.mjs';
@@ -54,6 +57,8 @@ import {
   stopDiscoveryScheduler,
 } from './connections/scheduler.mjs';
 import { noteCheckActivity, startCheckScheduler, stopCheckScheduler } from './check/index.mjs';
+import { keepNear } from './connections/near.mjs';
+import { giveWay, stopReading } from './connections/thoughts-kept.mjs';
 import { saidAtStart } from './vectors-fetch.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
@@ -82,6 +87,10 @@ function resolveServerToken(explicitToken) {
   }
   return generateToken();
 }
+
+// These tell the index which files they changed (safeNotifyDataIndex in notes/store.mjs): with thousands of notes, looking
+// through all of them again after each would keep everybody waiting.
+const NAMES_ITS_FILES = new Set(['file', 'attachment', 'move', 'trash', 'trash/restore'].map((what) => `/api/notes/${what}`));
 
 function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
@@ -234,16 +243,19 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             recordArchiveActivity(resolvedArchiveDir);
             notePeerActivity(resolvedArchiveDir);
             noteCheckActivity(resolvedArchiveDir);
+            giveWay(resolvedArchiveDir);
             if (!parsedUrl.pathname.startsWith('/api/history')) {
               recordHistoryActivity(resolvedArchiveDir);
             }
           }
+          const said = isMutation && NAMES_ITS_FILES.has(parsedUrl.pathname);
           const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
           const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
           const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
+          const begun = !((method === 'PUT' || method === 'POST') && parsedUrl.pathname === '/api/notes/file'); // you are writing: one note, again and again
           if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-            beginArchiveMutation(resolvedArchiveDir, scope);
+            if (begun) beginArchiveMutation(resolvedArchiveDir, scope, { said });
           }
           let settleMutation = null;
           let mutationToken = null;
@@ -253,12 +265,12 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           }
           try {
             const answer = () => dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-            const said = method === 'PUT' && parsedUrl.pathname === '/api/notes/file'; // you are writing: one note, again and again
-            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said }).catch(() => {});
+            const tell = (wrote) => endArchiveMutation(resolvedArchiveDir, scope, { clientId, wrote, said, begun }).catch(() => {});
             // These are in no index, but the other windows want to hear of them.
             const isTold = isMutation && /^\/api\/(?:compositions|templates)(?:\/|$)/.test(parsedUrl.pathname);
             const tellOnly = (wrote) => tellOfFiles(resolvedArchiveDir, wrote).catch(() => {});
             await (tracksIndexMutation ? answerFor(clientId, answer, tell) : isTold ? answerFor(clientId, answer, tellOnly) : answer());
+            if (isMutation && /^\/api\/(?:notes\/privacy|privacy\/exclusions)$/.test(parsedUrl.pathname)) broadcastArchiveChange(resolvedArchiveDir, [{ kind: 'privacy' }], { clientId }); // what is open anywhere follows at once
           } finally {
             if (isMutation) {
               mutationPool.delete(mutationToken);
@@ -331,10 +343,12 @@ export async function startServer({
 
   const serverToken = resolveServerToken(token);
   const routesPromise = loadRoutes(routesDir);
+  await recoverOwnRestore(resolvedArchiveDir).catch(() => {});
   await ensureArchiveLayout(resolvedArchiveDir, { tempCleanup: false });
   await recoverInterruptedHistoryRestore(resolvedArchiveDir).catch(() => {});
   await recoverInterruptedReplaces(resolvedArchiveDir).catch(() => {});
   await finishAllRenames(resolvedArchiveDir).catch(() => {});
+  await finishMove(resolvedArchiveDir).catch(() => {});
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   let routes;
   try {
@@ -363,6 +377,7 @@ export async function startServer({
   ensureBackupScheduler(resolvedArchiveDir);
   ensureDiscoveryScheduler(resolvedArchiveDir);
   startHistoryScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
+  keepNear(resolvedArchiveDir, archiveIndex);
   startCheckScheduler(resolvedArchiveDir, { isBusy: () => archiveIndex.isColdIndexing() });
   let releasedIndex = false;
   const releaseIndexOnce = () => {
@@ -375,6 +390,7 @@ export async function startServer({
     stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     stopCheckScheduler(resolvedArchiveDir).catch(() => {});
+    stopReading(resolvedArchiveDir);
     entryRules.stop();
     noteRules.stop();
     closeEventStreams(resolvedArchiveDir);
@@ -417,7 +433,7 @@ export async function startServer({
   const close = () =>
     new Promise((resolve, reject) => {
       closeEventStreams(resolvedArchiveDir);
-      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir)]).catch(() => {});
+      const errandsClosed = Promise.all([closeErrands(resolvedArchiveDir), closeTwo(resolvedArchiveDir), closeAsked(resolvedArchiveDir)]).catch(() => {});
       const queueClosed = closeImportQueue(resolvedArchiveDir).catch(() => {});
       server.close(async (err) => {
         try {
@@ -436,6 +452,7 @@ export async function startServer({
         } finally {
           forgetErrands(resolvedArchiveDir);
           forgetTwo(resolvedArchiveDir);
+          forgetAsked(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);

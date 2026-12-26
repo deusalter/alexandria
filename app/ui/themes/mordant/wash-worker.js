@@ -13,4 +13,4 @@ function bare(picture, night) {
   g.putImageData(all, 0, 0); return c.transferToImageBitmap();
 }
 
-addEventListener('message', ({ data: { n, all } }) => { const pictures = all.map((o) => { const p = Wash.picture(o); return p && o.bare ? bare(p, o.night) : p; }); postMessage({ n, pictures }, pictures.filter(Boolean)); });
+addEventListener('message', ({ data: { n, all } }) => Wash.soon(() => { const pictures = all.map((o) => { const p = Wash.picture(o); return p && o.bare ? bare(p, o.night) : p; }); postMessage({ n, pictures }, pictures.filter(Boolean)); }));

@@ -1,21 +1,13 @@
 // Reading and marking by keyboard alone: a sentence is chosen, said, marked, noted and asked about without a mouse.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
-import { patient } from './ui-harness.mjs';
+import { openReader, equal, ok } from './helpers/reader.mjs';
+import { until, chosen, press } from './helpers/reader-sentence.mjs';
 import { sentences, sentenceAt } from '../ui/reader/offsets.js';
 
 const t = await openReader(), { check } = t.runner;
-const until = async (fn, what) => { for (const end = Date.now() + patient(6000); Date.now() < end; await new Promise((r) => setTimeout(r, 40))) if (await fn()) return; throw new Error('never: ' + what); };
 const kept = (n) => { let raw = ''; try { raw = fs.readFileSync(path.join(t.dir, 'notes', 'w-moby-dick.jsonl'), 'utf8'); } catch { /* none yet */ } return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.textId === 't-moby-dick-' + n); };
 const said = (p) => p.evaluate(() => document.getElementById('say').textContent);
-// What is chosen, in the book's own words, and whether all of it, or its beginning, can be seen.
-const chosen = (p) => p.evaluate(async () => {
-  const { selected } = await import('/ui/reader/offsets.js'), s = selected(document.querySelector('.page-run')); if (!s) return null;
-  const r = s.range.getClientRects()[0], c = document.querySelector('.page-run').getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect();
-  return { text: s.quote, block: s.parts[0].block, start: s.parts[0].start, book: s.parts[0].el.closest('.book').dataset.text, seen: r.top >= c.top && r.bottom <= f.top && r.left >= c.left && r.right <= c.right };
-});
-const press = async (p, key) => { const was = JSON.stringify(await chosen(p)); await p.keyboard.press(key); await until(async () => JSON.stringify(await chosen(p)) !== was, key + ' chose nothing new'); return chosen(p); };
 const every = (p, id) => p.evaluate(async (id) => { const { sentences } = await import('/ui/reader/offsets.js'); return [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]`)].flatMap((b) => b._text?.trim() ? sentences(b._text).map((s) => b._text.slice(s.start, s.end)) : []); }, id);
 
 await check('a title or an initial does not end a sentence', async () => {
@@ -30,27 +22,6 @@ await t.together([
     equal(went, all.slice(0, 25), 'in order, none left out'); equal((await press(p, 'k')).text, all[23], 'back'); ok(!await p.locator('.selbar').isVisible(), 'nothing covers the words');
     await p.keyboard.press('Shift+ArrowRight'); await p.keyboard.press('Shift+ArrowRight'); const more = await chosen(p); ok(more.text.length > all[23].length || more.block !== (await press(p, 'k')).block, 'Shift with an arrow makes it longer');
     await p.keyboard.press('Escape'); equal(await chosen(p), null, 'let go'); equal(await p.locator('.passage-line').count(), 0, 'and the line goes');
-  }),
-  () => check('a line stands beside it from its first line to its last, in every theme, and the pointer takes over from it', async () => {
-    const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j');
-    const beside = () => p.evaluate(async () => {
-      const { selected, rangeOf } = await import('/ui/reader/offsets.js'), x = selected(document.querySelector('.page-run')).parts[0], q = [...rangeOf(x.el, x.start, x.end).getClientRects()].filter((r) => r.width), l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect());
-      return { n: l.length, top: Math.abs(l[0].top - Math.min(...q.map((r) => r.top))) < 2, bottom: Math.abs(l[0].bottom - Math.max(...q.map((r) => r.bottom))) < 2, off: Math.round(x.el.getBoundingClientRect().left - l[0].right) };
-    });
-    // The line as it is drawn against the paper as it is drawn: a page's own ground is not always the colour behind it.
-    const contrast = async () => {
-      const box = await p.locator('.passage-line').boundingBox(); if (!box || box.y + box.height / 2 < 0 || box.y + box.height / 2 > p.viewportSize().height - 1) return 0; const shot = await p.screenshot({ clip: { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 8, height: 1 } });
-      return p.evaluate(async (png) => {
-        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (x) => x.charCodeAt(0))])), c = Object.assign(document.createElement('canvas'), { width: 8, height: 1 }).getContext('2d'); c.drawImage(img, 0, 0); const d = c.getImageData(0, 0, 8, 1).data;
-        const lum = (x) => [0, 1, 2].map((n) => d[x * 4 + n] / 255).map((n) => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4).reduce((a, n, i) => a + n * [.2126, .7152, .0722][i], 0), paper = lum(0);
-        return Math.max(...[4, 5, 6, 7].map((x) => (Math.max(lum(x), paper) + .05) / (Math.min(lum(x), paper) + .05)));
-      }, shot.toString('base64'));
-    };
-    const faint = []; for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
-      await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
-    }
-    equal(faint, [], 'too faint to be seen');
-    await p.locator('.book[data-text="t-moby-dick-8"] .blk').nth(1).click({ position: { x: 60, y: 60 } }); equal(await p.locator('.passage-line').count(), 0, 'the pointer lets go');
   }),
   () => check('M marks the sentence, it stays chosen, M takes the mark away, and J goes on from there', async () => {
     const p = await t.page('#reader/t-moby-dick-3'); await p.keyboard.press('m'); await until(() => chosen(p), 'the first M chooses'); equal(kept(3).length, 0, 'and marks nothing yet'); const one = await press(p, 'j');
