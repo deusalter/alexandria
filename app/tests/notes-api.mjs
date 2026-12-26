@@ -6,6 +6,7 @@ import path from 'node:path';
 import { resetAtomicFsHooks, setAtomicFsHooks } from '../server/fs-atomic.mjs';
 import { startServer } from '../server/index.mjs';
 import { closeNoteIndex } from '../server/notes/index-db.mjs';
+import { listNotes } from '../server/notes/store.mjs';
 
 let failed = 0;
 
@@ -205,6 +206,21 @@ async function run() {
       assert.equal((await find('μυθος')).length, 0);
     });
 
+    await check('a note whose letters are in pieces is found by the whole word, and a whole one by its pieces', async () => {
+      const pieces = (s) => s.normalize('NFD');
+      for (const [title, said] of [['Gulls', 'Старая чайка вернулась.'], ['Port', '夜が明けた。'], ['Tide', '한국의 바다.'], ['Road', '\u0938\u095c\u0915 बंद है।']]) {
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title, content: pieces(said) });
+        await apiJson(base, 'POST', '/api/notes/file', { folder: 'Pieces', title: title + ' whole', content: said });
+      }
+      const find = async (q) => (await apiJson(base, 'GET', `/api/notes/list?folder=Pieces&q=${encodeURIComponent(q)}`)).json.notes;
+      for (const [word, title] of [['чайка', 'Gulls'], ['夜が', 'Port'], ['한국', 'Tide'], ['\u0938\u095c\u0915', 'Road']]) for (const typed of [word, pieces(word)]) {
+        const got = await find(typed);
+        assert.deepEqual(got.map((n) => n.title).sort(), [title, title + ' whole'], `${word}, typed in ${typed.length} signs`);
+        for (const n of got) assert.equal(n.match.text.slice(n.match.start, n.match.end), n.title === title ? pieces(word) : word, 'as it was written');
+      }
+      assert.equal((await find('чаика')).length, 0, 'another letter is another word');
+    });
+
     await check('notes that say it as typed come before the others, and are quoted where they say it', async () => {
       const filler = 'A lamp, and a bridge far from it: café, “signs” – and more of them. '.repeat(30);
       for (const [title, content] of [['One', `lamp ${filler}`.repeat(3)], ['Two', `${filler}The lamp on the bridge was out. ${filler}`], ['Three', `${filler.replaceAll('lamp', 'light')}Here is a lamp. ${'x '.repeat(80)} on and on. ${'x '.repeat(80)} the lamp, on that bridge.`]])
@@ -229,6 +245,20 @@ async function run() {
       assert.equal((await find('بيتان'))[0].match.text, 'ثم بيتان من الشعر هنا.', 'from its own paragraph, not from the one before');
     });
 
+    await check('a question finds the note that writes wifi as Wi-Fi, and a short note though a few very long ones have its words', async () => {
+      const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-questions-')), notes = path.join(dir, 'memory', 'notes');
+      await fsp.mkdir(notes, { recursive: true });
+      const long = Array.from({ length: 3000 }, (_, i) => `The ${i % 2 ? 'gannet' : 'whimbrel'} was seen on day ${i}, a long way out over the water.`).join('\n\n');
+      for (let i = 0; i < 5; i++) await fsp.writeFile(path.join(notes, `Log ${i}.md`), long);
+      await fsp.writeFile(path.join(notes, 'Birds.md'), 'One gannet chased a whimbrel over the pier.\n');
+      await fsp.writeFile(path.join(notes, 'Cottage.md'), 'The Wi-Fi password is on the back of the clock.\n');
+      try {
+        const asked = async (q) => (await listNotes(dir, { q, near: true })).notes;
+        assert.equal((await asked('wifi password'))[0]?.title, 'Cottage');
+        assert.ok((await asked('which gannets chase whimbrels')).some((n) => n.title === 'Birds'), 'the short one is not found');
+        assert.deepEqual((await listNotes(dir, { q: 'wifi password' })).notes, [], 'not asked as a question, it is guessed at');
+      } finally { closeNoteIndex(dir); await fsp.rm(dir, { recursive: true, force: true }); }
+    });
     await check('what a note says is quoted from the note, and its front matter only where the words stand nowhere else', async () => {
       const front = '---\ncreated: 2025-01-04\ntags: [january, water]\nsource: https://example.org/pond\n---\n';
       await apiJson(base, 'POST', '/api/notes/file', { folder: 'Fronted', title: 'Pond', content: front + 'The pond froze in January.\n' });
@@ -424,6 +454,19 @@ async function run() {
       const again = await drop('Keep/Shut/Secret.md');
       assert.equal((await apiJson(base, 'POST', '/api/notes/trash/restore', { id: again, targetPath: 'Mill/Secret.md' })).json.restored?.path, 'Mill/Secret.md');
       assert.equal(await open('Mill/Secret.md'), false, 'put elsewhere, it is open');
+      // Agents could read it, and then its folder became private: what is allowed to the next of its name is for that one alone.
+      await write('Yard/Plan.md', 'Mine.\n');
+      await write('Yard/Shown.md', 'Anybody.\n');
+      const plan = await drop('Yard/Plan.md'), allow = (rel) => apiJson(base, 'POST', '/api/privacy/exclusions', { ref: 'note:' + rel, allow: true });
+      await access('Yard', false);
+      await write('Yard/Plan.md', 'Another.\n');
+      await allow('Yard/Plan.md');
+      await allow('Yard/Shown.md');
+      const shown = await drop('Yard/Shown.md');
+      await drop('Yard/Plan.md');
+      await comes(plan, 'Yard/Plan.md');
+      await comes(shown, 'Yard/Shown.md');
+      assert.deepEqual([await open('Yard/Plan.md'), await open('Yard/Shown.md')], [false, true], 'a rule went to another note of the same name');
       // Private by its own rule and by its folder's: opening the folder opens neither of the two.
       await write('Nook/Diary.md', 'Mine.\n');
       await only('Nook/Diary.md', true);

@@ -6,7 +6,7 @@ import { direct, directionOf, languageOf, speak } from '../script.js';
 import { begun, cellAt, grid, placeIn as placeInTable } from './cells.js';
 import { chooser } from './choose.js';
 import { deeper } from './indent.js';
-import { blocksOf, draw, ended, headOf, linksByName, sourceOffset } from './markdown.js';
+import { blocksOf, draw, ended, headOf, linksByName, sourceOffset, starred } from './markdown.js';
 import { samePlace } from './same-place.js';
 
 const calls = d => [d, ...d.querySelectorAll('[data-fold]')].filter(c => c.dataset.fold);
@@ -174,6 +174,12 @@ export function sheet({ text, ctx, onChange, complete, label = 'The note' }) {
     if (from < to && (k === n || k === 3)) {
       put(box, s.slice(from, to), from - n, to + n);
       return box.setSelectionRange(from - n, to - n);
+    }
+    const [f, l] = starred(s, from, to, n) || [];
+    if (l) {
+      const [i, j] = [at, box.selectionEnd]; // it goes from all the words that have it, and you stay where you are
+      put(box, s.slice(f + n, l), f, l + n);
+      return box.setSelectionRange(i - n, j - n);
     }
     put(box, m + s.slice(from, to) + m, from, to);
     box.setSelectionRange(from + n, to + n);
@@ -832,9 +838,14 @@ const onEdgeLine = (box, at, dir) => {
     r.setEnd(m.firstChild, i + 1);
     here = r.getBoundingClientRect();
   }
-  const all = m.getBoundingClientRect();
+  // By the middle of the letters: in a large heading they are higher than their line.
+  const all = m.getBoundingClientRect(),
+    c = getComputedStyle(m),
+    line = parseFloat(c.lineHeight) || here.height,
+    mid = here.top + here.height / 2,
+    off = dir < 0 ? mid - all.top - parseFloat(c.paddingTop) : all.bottom - parseFloat(c.paddingBottom) - mid;
   m.remove();
-  return dir < 0 ? here.top - all.top < here.height : here.top - all.top + here.height * 1.6 > all.height;
+  return off < line;
 };
 function seeCaret(box) {
   const s = box.closest('.scroller');

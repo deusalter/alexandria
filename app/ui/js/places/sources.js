@@ -6,6 +6,9 @@ import { onFiles } from '../bus.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { nothing } from '../pieces.js';
+import { coming, slot } from '../themes.js';
+import { plate } from './plate.js';
 
 export function mount(main, route, ctx) {
   let styles = [...BUILTIN_STYLES];
@@ -16,8 +19,11 @@ export function mount(main, route, ctx) {
     styles = next;
     return changed;
   }).catch(() => false);
+  // A book is drawn when its entry comes into sight.
+  const near = new IntersectionObserver(l => { for (const x of l) if (x.isIntersecting) { near.unobserve(x.target); x.target._draw(); } }, { rootMargin: '300px' });
+  const bound = (id) => { const w = (A.works || []).find(x => x.id === id); if (!w) return null; const el = plate(w); near.observe(el); return el; };
   const page = makeSources({
-    host: main, A, api, store, page: true,
+    host: main, A, api, store, page: true, bound, slot, coming, nothing,
     style: () => chosenCitationStyle(store, A),
     styles: () => styles,
     restyle: (id) => { store.set('citation.style', id); },
@@ -30,6 +36,6 @@ export function mount(main, route, ctx) {
   const stop = onFiles('research', () => { page.follow(); styled(); });
   ctx.onKey(['Escape'], () => ctx.back());
   /** Another light or theme is the stylesheet's affair: it stays as it is, with what you are writing. */
-  const again = () => state.route.surface === 'sources' && state.route.arg === route.arg;
-  return { focus: page.focus, again, destroy() { stop(); page.destroy(); } };
+  const again = () => { const same = state.route.surface === 'sources' && state.route.arg === route.arg; if (same) page.look(); return same; };
+  return { focus: page.focus, again, destroy() { stop(); near.disconnect(); page.destroy(); } };
 }

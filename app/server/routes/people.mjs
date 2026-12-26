@@ -1,8 +1,11 @@
 import { askForDisagreements, listDisagreements, settleDisagreements } from '../people/disagree.mjs';
 import { castFor, saySo } from '../people/index.mjs';
+import { chaptersOfNote, notesOfPeople } from '../people/notes.mjs';
 
 const labels = { id: 'manuscript id' };
 export const routes = [
+  { method: 'GET', path: '/api/manuscripts/:id/people/notes', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, await notesOfPeople(archiveDir, params.id)); } },
+  { method: 'GET', path: '/api/notes/chapters', async handler(_req, res, { archiveDir, query, httpError, sendJson }) { const path = query.get('path'); if (!path) throw httpError(400, 'Query parameter "path" is required.'); sendJson(res, 200, await chaptersOfNote(archiveDir, path)); } },
   { method: 'GET', path: '/api/manuscripts/:id/people', paramLabels: labels, async handler(_req, res, { archiveDir, params, query, sendJson }) { sendJson(res, 200, await castFor(archiveDir, params.id, { now: (query.get ? query.get('now') : query.now) === '1' })); } },
   { method: 'PUT', path: '/api/manuscripts/:id/people', paramLabels: labels, async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) { const { status, ...body } = await saySo(archiveDir, params.id, await readJsonBody(req)); sendJson(res, status, body); } },
   { method: 'GET', path: '/api/manuscripts/:id/disagreements', paramLabels: labels, async handler(_req, res, { archiveDir, params, sendJson }) { sendJson(res, 200, { disagreements: await listDisagreements(archiveDir, params.id) }); } },
