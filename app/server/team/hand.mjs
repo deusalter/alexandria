@@ -2,6 +2,7 @@
 // Nothing here reads or writes a file. A text is always with plain line ends; `asItWas` gives a file its own back.
 import { anchor, locate, reworded, runs } from '../../ui/desk/passage.js';
 import { known, placeOf } from '../../ui/team/near.js';
+import { placesOf } from '../../ui/desk/withheld.js';
 import { wordsIn } from '../../ui/studio/count.js';
 import { curled, flat, guarded } from '../manuscripts/suggestions.mjs';
 import { LARGE_DELETE_WORDS } from '../manuscripts/versions.mjs';
@@ -82,9 +83,9 @@ export function find(text, words, near = 0) {
   const re = new RegExp(flat(words).split(/\s+/).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'), 'g'), all = flat(text); let best = null; for (const m of all.matchAll(re)) if (!best || Math.abs(m.index - near) < Math.abs(best.index - near)) best = m;
   return best && anchor(text, best.index, best.index + best[0].length);
 }
-const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|[\uE000-\uF8FF]/g) || []).join();
+const has = (s) => /[\p{L}\p{N}]/u.test(s), hidden = (s) => (s.match(/<!--|-->|%{2,}|[\uE000-\uF8FF]/g) || []).join();
 /** What a change may not touch in a note: its properties, and what is hidden in it. */
-export const guardedNote = (text) => { const out = []; const top = /^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text); if (top) out.push([0, top[0].length]); for (const m of text.matchAll(/<!--[\s\S]*?(?:-->|$)/g)) out.push([m.index, m.index + m[0].length]); return out; };
+export const guardedNote = (text) => { const out = []; const top = /^---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text); if (top) out.push([0, top[0].length]); out.push(...placesOf(text)); return out; };
 
 const MADE_UP = /\[\^|\[[^\]\n]*@/;
 /**

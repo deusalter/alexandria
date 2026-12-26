@@ -6,7 +6,7 @@ import { anyForm, apart, bare, forIndex, nearForIndex } from './bare.mjs';
 import { definitionsIn } from './memory/closed-names.mjs';
 import { splitParagraphs } from './index-db.mjs';
 import { asWritten, otherWords, vocabulary } from './search-instead.mjs';
-import { closed, NOTES, struck } from '../ui/desk/withheld.js';
+import { given } from '../ui/desk/withheld.js';
 
 const MAX_QUERY_CHARS = 512;
 const DEFAULT_LIMIT = 60;
@@ -1818,9 +1818,9 @@ export async function findPassages(archiveDir, { q, kinds, workId = null, limit 
           else {
             // What a [label] in a quotation points at stands in its chapter.
             const beside = asSent && r.kind === 'note' && r.text_id && /\[/.test(`${r.title} ${r.content}`) ? definitionsIn(partsOf((await readChaptersParallel(idx, [r.text_id])).get(r.text_id)).map((p) => p.raw).join('\n\n')) : '';
-            // Agents ask here: a note to yourself in a draft is not among what they find, nor does it find the draft.
-            const text = r.kind === 'manuscript' ? closed(struck(r.content || '', NOTES)) : r.content || '';
-            const sent = asSent ? { ...r, title: asSent(r.title || '', { beside: `${text}\n${beside}` }), subtitle: asSent(r.subtitle || '', { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : { ...r, content: text };
+            // Agents ask here: a note to yourself is not among what they find, nor does it find what it stands in.
+            const text = given(r.content || ''), open = { ...r, title: given(r.title || ''), subtitle: given(r.subtitle || ''), content: text };
+            const sent = asSent ? { ...open, title: asSent(open.title, { beside: `${text}\n${beside}` }), subtitle: asSent(open.subtitle, { beside: `${text}\n${beside}` }), content: asSent(text, { beside, cut: r.kind === 'note' }) } : open;
             const all = (x) => `${x.title} ${x.subtitle} ${x.author} ${x.content}`;
             rows.set(id, { key: id, entry: sent, raw: all(r), sent: all(sent) });
           }
