@@ -231,8 +231,15 @@ export function rename(state, i, title) { const s = section(state, i); return s 
 // Only what differs is changed, so a caret elsewhere in the chapter stays where it is.
 export function rewrite(state, i, text) {
   const s = section(state, i); if (!s || s.kind !== 'chapter') return null; const now = guard(text).replace(/\r\n?/g, '\n'), was = state.doc.sliceString(s.body, s.end, '\n'); if (now === was) return null;
+  return change(state, pieces(was, now).map((p) => ({ from: s.body + p.from, to: s.body + p.to, insert: state.toText(p.insert) })));
+}
+// What is different, line by line where that can be told: a caret between two changes stays where it is.
+function pieces(was, now) {
   let a = 0, b = 0; const most = Math.min(now.length, was.length); while (a < most && now[a] === was[a]) a++; while (b < most - a && now.at(-1 - b) === was.at(-1 - b)) b++;
-  return change(state, { from: s.body + a, to: s.end - b, insert: state.toText(now.slice(a, now.length - b)) });
+  const whole = { from: a, to: was.length - b, insert: now.slice(a, now.length - b) }, lines = (t) => t.match(/[^\n]*\n|[^\n]+$/g) || [], A = lines(was.slice(whole.from, whole.to)), B = lines(whole.insert); if (A.length < 2 || B.length < 2 || A.length * B.length > 4e5) return [whole];
+  const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1)); for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const out = []; let i = 0, j = 0, at = a, p = null; while (i < A.length || j < B.length) { if (i < A.length && j < B.length && A[i] === B[j]) { at += A[i].length; i++; j++; p = null; continue; } if (!p) out.push(p = { from: at, to: at, insert: '' }); if (i < A.length && (j >= B.length || L[i + 1][j] >= L[i][j + 1])) { at += A[i++].length; p.to = at; } else p.insert += B[j++]; }
+  return out;
 }
 // One chapter as it was, name and words, in one change. If it is gone it stands again after the first of the chapters in
 // "after" that is still here (nearest first), or at the end.

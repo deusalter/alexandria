@@ -21,7 +21,7 @@ try {
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv);
   page.setDefaultTimeout(10000); page.on('pageerror', e => errors.push(e.message));
-  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: false }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); // their own windows: ui-agents-own
+  await page.route('**/api/agents', r => r.fulfill({ json: [{ id: 'claude', installed: true }, { id: 'codex', installed: false }, { id: 'antigravity', installed: false }] })); // their own windows: ui-agents-own
   const start = async () => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#settings/agents'); await page.waitForSelector('.see-list .choice, .see-list .see-none'); };
   const row = name => page.locator('.see-row:not(.see-open)').filter({ has: page.locator('.see-name', { hasText: new RegExp(`^${name}$`) }) });
   const turn = (name, to) => row(name).getByRole('radio', { name: to }).click();
@@ -167,7 +167,8 @@ try {
     const at = path.join(dir, 'memory', 'notes', 'Soundings'), name = i => `Sounding ${String(i).padStart(3, '0')} taken off the northern shoal between the two lights at slack water by lead and line`;
     fs.mkdirSync(at); for (let i = 1; i <= 230; i++) fs.writeFileSync(path.join(at, name(i) + '.md'), 'Words.\n');
     const rows = page.locator('.see-row:not(.see-open)'), on = () => page.evaluate(() => document.activeElement.closest('.see-row')?.querySelector('.see-name').textContent);
-    await start(); await page.fill('.see-find', 'taken shoal'); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
+    // They come from outside: the page is opened again until the archive has them all.
+    await waitForCondition(async () => { await start(); await page.fill('.see-find', 'taken shoal'); return page.getByRole('button', { name: '200 more of 230' }).waitFor({ timeout: 2500 }).then(() => true, () => false); }, 'not all are found', 30000); await waitForCondition(async () => await rows.count() === 12, 'not twelve at first');
     await page.getByRole('button', { name: '200 more of 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 212, 'not 200 more'); equal(await on(), name(13), 'After the first press');
     await page.getByRole('button', { name: 'All 230' }).focus(); await page.keyboard.press('Enter'); await waitForCondition(async () => await rows.count() === 230, 'not all'); equal(await on(), name(213), 'After the second');
     const rules = async () => (await fetch(srv.baseUrl + '/api/privacy/exclusions', { headers: srv.headers })).text(), before = await rules(), top = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((n, e) => n + e.scrollTop, 0)), was = await top();

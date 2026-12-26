@@ -1,77 +1,195 @@
-// What stands near what you wrote or marked, found on this computer by the words two passages share. No agent is
-// asked and nothing is sent, so it is there from the first minute, and it may show you what you keep from agents.
-// It claims nothing: only that these words stand in both. Whether the two belong together an agent can be asked.
+// What stands near what you wrote or marked, found on this computer. No agent is asked and nothing is sent, so it is
+// there from the first minute, and it may show you what you keep from agents: such a pair is closed, no agent is asked
+// about it or told of it. It claims nothing: whether the two of an open one belong together an agent can be asked.
+//
+// Every passage of yours that holds a thought is set beside those of the books and of what else is yours, and the pairs
+// most likely to be worth reading come first (thoughts.mjs). What the thoughts say is read in the background
+// (thoughts-kept.mjs). Until that is done, or without the two models, what two passages have in common is the rare words
+// that stand in both.
 
 import { loadArchive, withArchiveIndex } from '../archive.mjs';
+import { sentenceModelPath } from '../sentences.mjs';
+import { loadStaticVectorModel } from '../vectors.mjs';
 import { checkRefsPrivacy } from './judge.mjs';
+import { todayIso } from '../fs-atomic.mjs';
 import { findShortlist } from './bearing.mjs';
 import { buildLearningProfile } from './learning.mjs';
 import { areTwoNotesDirectlyLinkedSync } from './linked-notes.mjs';
 import { sameWords, yourDrafts, yourMarks, yourWords } from './look.mjs';
 import { getIndexCache, privacyEntryFor } from './passages.mjs';
 import { canonicalPairKey, createYieldBudget, extractContentTokens, extractRawWords, stemWord } from './text-utils.mjs';
+import { readOn, roomOf, shownOf, thoughtsOf } from './thoughts-kept.mjs';
+import { isList, nearOf, towards, wordsOf } from './thoughts.mjs';
 
-const FROM = 8; // passages of each kind it begins with, the newest
-const LEAST = 0.1; // of all that the rare words of a passage could weigh, so much has to stand in the other too
-const WORDS = 2; // that stand in both
-const LONGEST = 260; // signs of a passage that are lifted out
-const TIME = 1_500;
+const NEAREST = 25, NEAREST_OF_YOURS = 15; // looked at closely for each
+const KEPT = 300; // pairs
+const TWICE = 2; // so often a note, a chapter or a paragraph may stand among them
+const WORTH = { book: 0.5, own: 0.55 }; // of 1: below it a pair is not shown. Few are found in a book, and the weak ones are weak indeed (docs/connections-near.md)
+const BOOK_IN = 3; // of so many pairs one is with a book, as long as there are any
+const STRONG = 0.6; // of these; what only shares words stays below it
+const PAUSE = 8; // ms at a time, and then the rest of the app has its turn
 
-const isList = (text) => text.split('\n').filter((l) => /^\s*(?:[-*+]|\d+[.)])\s/.test(l)).length * 2 >= text.split('\n').filter((l) => l.trim()).length;
+const worksOf = (p) => [p.workId, p.sourceWorkId].filter(Boolean);
+const apart = (a, b) => a.ref !== b.ref && a.targetRef !== b.ref && b.targetRef !== a.ref && !worksOf(a).some((w) => worksOf(b).includes(w));
 
-/** The sentences of a passage that hold most of the words, exactly as they stand: [from, to]. */
-function part(text, stems) {
-  if (text.length <= LONGEST) return [0, text.length];
-  const ends = [...text.matchAll(/[.!?…]["”’')\]]*\s+|\n+/g)].map((m) => m.index + m[0].length), cuts = [0, ...ends.filter((n) => n < text.length), text.length];
-  let best = [0, 0, -1];
-  for (let i = 0; i < cuts.length - 1; i += 1) {
-    let j = i + 1;
-    while (j < cuts.length - 1 && cuts[j + 1] - cuts[i] <= LONGEST) j += 1;
-    const n = new Set(extractContentTokens(text.slice(cuts[i], cuts[j])).stems.filter((s) => stems.has(s))).size;
-    if (n > best[2]) best = [cuts[i], cuts[j], n];
+/** For a thought the best of the others, by the vectors alone: [index] */
+function nearest(t, own, all, matrix, most, fits) {
+  const D = t.v.length, w = towards(t, own), best = [];
+  for (let i = 0, o = 0; i < all.length; i += 1, o += D) {
+    let s = 0;
+    for (let d = 0; d < D; d += 1) s += w[d] * matrix[o + d];
+    if ((best.length === most && s <= best[most - 1][1]) || !fits(all[i])) continue;
+    let k = Math.min(best.length, most - 1);
+    while (k > 0 && best[k - 1][1] < s) { best[k] = best[k - 1]; k -= 1; }
+    best[k] = [i, s];
   }
-  const said = text.slice(best[0], best[1]);
-  return [best[0] + said.length - said.trimStart().length, best[0] + said.trimEnd().length];
+  return best.map(([i]) => i);
+}
+const matrixOf = (list) => { const D = list[0]?.v.length || 0, m = new Float32Array(list.length * D); list.forEach((t, i) => m.set(t.v, i * D)); return m; };
+
+async function rule(archiveDir, archive) {
+  const profile = await buildLearningProfile(archiveDir, { archive, includeTasteDigest: false });
+  return (a, b) => !profile.excludedRefPairs.has(canonicalPairKey(a.ref, b.ref)) && !areTwoNotesDirectlyLinkedSync(archiveDir, archive, a.ref, b.ref);
 }
 
-function sideOf(p, stems) {
-  const [from, to] = part(p.text, stems);
-  return { ref: p.ref, workTitle: p.title, ...(p.folder !== undefined ? { folder: p.folder } : {}), author: p.author, quote: p.text.slice(from, to), start: p.charOffset + from, end: p.charOffset + to };
+const side = (t) => { const { p } = t; return { ref: p.ref, workTitle: p.title, ...(p.folder !== undefined ? { folder: p.folder } : {}), author: p.author, quote: t.text, start: t.start, end: t.end }; };
+const wordsIn = (quote, stems) => [...new Map(extractRawWords(quote).filter((x) => stems.has(stemWord(x))).map((x) => [stemWord(x), x])).values()];
+function pairOf({ a, b, both, worth }) {
+  const left = side(a), right = side(b), stems = new Set(both);
+  return { key: `${a.at}|${b.at}`, left, right, words: stems.size > 1 ? wordsIn(left.quote, stems) : [], worth: Number(worth.toFixed(3)), of: [a.p, b.p].map(privacyEntryFor) };
 }
 
-/** Up to `most` pairs, the nearest first: { left, right, words, closed }. left is yours; closed: agents may not read one of them. */
-export async function nearYours(archiveDir, { most = 8 } = {}) {
-  const archive = await loadArchive(archiveDir), profile = await buildLearningProfile(archiveDir, { archive, includeTasteDigest: false });
-  const until = performance.now() + TIME, maybeYield = createYieldBudget(10), found = [];
-  await withArchiveIndex(archiveDir, async (idx) => {
-    await idx.sync();
-    const cache = getIndexCache(idx), starts = [];
-    for (const list of [yourWords, yourDrafts, yourMarks]) {
-      const some = [];
-      for await (const p of list(archiveDir, idx, cache, maybeYield)) if (!isList(p.text) && some.push(p) >= FROM) break;
-      starts.push(some);
+async function byThought(archiveDir, archive, room, { yours, books }) {
+  const maybeYield = createYieldBudget(PAUSE), may = await rule(archiveDir, archive), ofB = matrixOf(books), ofY = matrixOf(yours), found = [];
+  // What stands beside your words in the books is looked for again only when others of their thoughts have been read.
+  const shelf = `${books.length}/${[...room.books.values()].map((b) => b.at).join()}`, had = room.besideBooks?.shelf === shelf ? room.besideBooks.of : new Map(), has = new Map();
+  const words = (t) => { t.words ??= wordsOf(t.text); return t; };
+  for (const a of yours) {
+    const id = `${a.at}/${a.id}`, inBooks = had.get(id) || nearest(a, false, books, ofB, NEAREST, (b) => apart(a.p, b.p)).map((i) => ({ b: books[i], ...nearOf(words(a), words(books[i]), false) })).filter((r) => r.worth >= WORTH.book);
+    has.set(id, inBooks);
+    for (const r of inBooks) found.push({ a, own: false, ...r });
+    for (const i of nearest(a, true, yours, ofY, NEAREST_OF_YOURS, (b) => apart(a.p, b.p))) {
+      const b = yours[i], own = b.p.kind !== 'book'; // or a paragraph you marked. Found from both sides it still comes once
+      const r = nearOf(words(a), words(b), own);
+      if (r.worth >= (own ? WORTH.own : WORTH.book)) found.push({ a, b, own, ...r });
     }
-    for (const start of Array.from({ length: FROM }, (_, i) => starts.map((s) => s[i])).flat().filter(Boolean)) {
-      if (performance.now() > until && found.length) break;
-      const own = new Set([start.workId, start.sourceWorkId].filter(Boolean)), stems = new Set(extractContentTokens(start.text).stems);
-      const keep = (p) => p.ref !== start.ref && p.ref !== start.targetRef && p.targetRef !== start.ref && !own.has(p.workId) && !own.has(p.sourceWorkId)
-        && !isList(p.text) && !profile.excludedRefPairs.has(canonicalPairKey(start.ref, p.ref)) && !areTwoNotesDirectlyLinkedSync(archiveDir, archive, start.ref, p.ref);
-      const list = await findShortlist(archiveDir, idx, { plain: [start.text], recalled: [] }, keep, maybeYield, { drafts: true, stays: true });
-      for (const { p, w, shares = 0 } of list.sort((a, b) => (b.shares || 0) - (a.shares || 0)).slice(0, 3)) {
-        const both = new Set(extractContentTokens(p.text.slice(w.start, w.end)).stems.filter((s) => stems.has(s)));
-        if (shares < LEAST || both.size < WORDS || sameWords(start.text, p.text)) continue;
-        found.push({ start, p: { ...p, text: p.text.slice(w.start, w.end), charOffset: p.charOffset + w.start }, shares, both });
-      }
-    }
-  });
-  const told = [], pairs = [];
-  for (const { start, p, shares, both } of found.sort((a, b) => (b.both.size > 2) - (a.both.size > 2) || b.shares - a.shares)) {
-    if (pairs.length >= most) break;
-    const left = sideOf(start, both), right = sideOf(p, both);
-    if (told.some((t) => [left, right].some((x) => x.ref === t.ref && x.start < t.end && x.end > t.start))) continue; // the same words once
-    told.push(left, right);
-    const words = [...new Map(extractRawWords(left.quote).filter((x) => both.has(stemWord(x))).map((x) => [stemWord(x), x])).values()];
-    pairs.push({ key: [left, right].map((x) => `${x.ref}@${x.start}`).join('|'), left, right, words, shares, closed: !(await checkRefsPrivacy(archiveDir, [start, p].map(privacyEntryFor))).allowed });
+    await maybeYield();
+  }
+  room.besideBooks = { shelf, of: has };
+  const told = new Map(), pairs = [];
+  // The best first, and now and then one with a book: two passages of your own are likelier to answer each other.
+  found.sort((p, q) => p.worth - q.worth);
+  const own = found.filter((x) => x.own), book = found.filter((x) => !x.own);
+  while (pairs.length < KEPT && own.length + book.length) {
+    const x = (pairs.length % BOOK_IN === 1 && book.length) || !own.length ? book.pop() : own.pop();
+    const at = [x.a, x.b].map((t) => t.at), refs = [x.a, x.b].map((t) => t.p.ref);
+    if (at.some((k) => told.has(k)) || refs.some((k) => (told.get(k) || 0) >= TWICE) || sameWords(x.a.text, x.b.text) || !may(x.a.p, x.b.p)) continue;
+    for (const k of [...at, ...refs]) told.set(k, (told.get(k) || 0) + 1);
+    pairs.push(pairOf(x));
+    await maybeYield();
   }
   return pairs;
+}
+
+/** Without the vectors: a rare word or two that stand in both, looked for from the newest of what you wrote. */
+const FROM = 8, SHARE = 0.1, TIME = 1_500, LONGEST = 260;
+function part(text, stems) {
+  if (text.length <= LONGEST) return [0, text.length];
+  const ends = [...text.matchAll(/[.!?…]["”’')\]]*\s+|\n+/g)].map((m) => m.index + m[0].length), at = [0, ...ends.filter((n) => n < text.length), text.length];
+  let best = [0, 0, -1];
+  for (let i = 0; i < at.length - 1; i += 1) {
+    let j = i + 1;
+    while (j < at.length - 1 && at[j + 1] - at[i] <= LONGEST) j += 1;
+    const n = new Set(extractContentTokens(text.slice(at[i], at[j])).stems.filter((s) => stems.has(s))).size;
+    if (n > best[2]) best = [at[i], at[j], n];
+  }
+  const cut = text.slice(best[0], best[1]);
+  return [best[0] + cut.length - cut.trimStart().length, best[1] - (cut.length - cut.trimEnd().length)];
+}
+async function byWords(archiveDir, archive, idx, cache) {
+  const until = performance.now() + TIME, maybeYield = createYieldBudget(PAUSE), may = await rule(archiveDir, archive), starts = [], found = [];
+  for (const list of [yourWords, yourDrafts, yourMarks]) {
+    const some = [];
+    for await (const p of list(archiveDir, idx, cache, maybeYield)) if (!isList(p.text) && some.push(p) >= FROM) break;
+    starts.push(some);
+  }
+  for (const a of Array.from({ length: FROM }, (_, i) => starts.map((s) => s[i])).flat().filter(Boolean)) {
+    if (performance.now() > until && found.length) break;
+    const stems = new Set(extractContentTokens(a.text).stems);
+    const list = await findShortlist(archiveDir, idx, { plain: [a.text], recalled: [] }, (p) => apart(a, p) && !isList(p.text) && may(a, p), maybeYield, { drafts: true, stays: true });
+    for (const { p, w, shares = 0 } of list.sort((x, y) => (y.shares || 0) - (x.shares || 0)).slice(0, 3)) {
+      const text = p.text.slice(w.start, w.end), both = new Set(extractContentTokens(text).stems.filter((s) => stems.has(s)));
+      if (shares >= SHARE && both.size > 1 && !sameWords(a.text, p.text)) found.push({ a, b: { ...p, text, charOffset: p.charOffset + w.start }, shares, both });
+    }
+  }
+  const told = [], pairs = [], cut = (p, both) => { const [from, to] = part(p.text, both); return { p, text: p.text.slice(from, to), start: p.charOffset + from, end: p.charOffset + to, at: `${p.ref}@${p.charOffset + from}` }; };
+  for (const { a, b, shares, both } of found.sort((x, y) => (y.both.size > 2) - (x.both.size > 2) || y.shares - x.shares)) {
+    const two = [cut(a, both), cut(b, both)];
+    if (told.some((t) => two.some((x) => x.p.ref === t.p.ref && x.start < t.end && x.end > t.start))) continue; // the same words once
+    told.push(...two);
+    pairs.push(pairOf({ a: two[0], b: two[1], both: [...both], worth: Math.min(shares, STRONG - 0.01) }));
+  }
+  return pairs;
+}
+
+
+/** Looks through everything, unless nothing has changed since it last did. One at a time. */
+async function look(archiveDir, room, patient) {
+  const archive = await loadArchive(archiveDir);
+  return withArchiveIndex(archiveDir, async (idx) => {
+    await idx.sync();
+    const cache = getIndexCache(idx), key = () => `${cache.revision}/${room.weighed}/${room.reading ? Math.floor(room.read / 500) : room.read}/${room.without}`;
+    if (room.pairs && room.key === key()) return;
+    const model = !room.without && sentenceModelPath(archiveDir) ? await loadStaticVectorModel({ archiveDir }) : null;
+    let all = null;
+    if (model) {
+      all = await thoughtsOf(archiveDir, idx, cache, model, createYieldBudget(PAUSE));
+      const reading = readOn(archiveDir, all, { patient });
+      if (!patient) await reading;
+    }
+    const said = all && !room.without ? { yours: all.yours.filter((t) => t.v), books: all.books.filter((t) => t.v) } : null, now = key();
+    let pairs = said?.yours.length ? await byThought(archiveDir, archive, room, said) : [];
+    const read = pairs.length > 0;
+    if (!read) pairs = await byWords(archiveDir, archive, idx, cache);
+    Object.assign(room, { pairs, byThought: read, key: now });
+  });
+}
+
+/** Up to `most` pairs, the best first: { pairs: [{ key, left, right, words, worth, closed }], more, late, byThought, open }. left is
+    yours. closed: agents may not read one of the two, as it is this moment. What lay open on another day comes last. more: something has still to be read, and there may be better ones later. late: this
+    is what there was the last time. byThought: they were found by what they say, not by their words.
+    open: { key, closed } of the pair with this key, when it was given out before.
+    patient: read only while you do nothing. wait: so many ms at most, and then what there was the last time. */
+export async function nearYours(archiveDir, { most = 8, wait = Infinity, patient = true, open = '', date = todayIso() } = {}) {
+  const room = roomOf(archiveDir);
+  if (!room.going) { room.going = look(archiveDir, room, patient).finally(() => { room.going = null; }); room.going.catch(() => {}); }
+  let late = false;
+  await (wait === Infinity ? room.going : Promise.race([room.going, new Promise((r) => { setTimeout(() => { late = true; r(); }, wait).unref(); })]));
+  const isClosed = async (of) => !(await checkRefsPrivacy(archiveDir, of)).allowed, shown = await shownOf(archiveDir), old = (p) => { const day = shown(p.key); return Boolean(day) && day !== date; };
+  const all = room.pairs || [], some = [...all.filter((p) => !old(p)), ...all.filter(old)].slice(0, most);
+  const pairs = await Promise.all(some.map(async ({ of, ...p }) => { room.known.set(p.key, of); return { ...p, closed: await isClosed(of) }; }));
+  const before = room.known.get(open);
+  return { pairs, more: late || Boolean(room.reading), late, byThought: Boolean(room.byThought), open: before ? { key: open, closed: await isClosed(before) } : null };
+}
+
+const A_WHILE = 5 * 60_000;
+/** While the app is open it looks by itself, so that what is new has been read before you ask: a while after the start, and
+    after something was written or brought in (idx, the archive's index, says so). On a day with nothing new nothing runs.
+    stopReading ends it. */
+export function keepNear(archiveDir, idx, { after = A_WHILE } = {}) {
+  const room = roomOf(archiveDir);
+  if (room.follow) return;
+  const look = async () => {
+    room.timer = null;
+    if (!sentenceModelPath(archiveDir)) return;
+    if (Date.now() - room.active < Math.min(30_000, after)) return soon();
+    await nearYours(archiveDir, { most: 0 });
+    // What was read meanwhile is set beside the rest, once.
+    if (room.reading && await room.reading && !room.stopped) await nearYours(archiveDir, { most: 0 });
+  };
+  const soon = () => { if (!room.stopped && !room.timer) room.timer = setTimeout(() => { look().catch(() => {}); }, after).unref(); };
+  idx.on('change', soon);
+  room.follow = () => idx.off('change', soon);
+  room.active = Date.now();
+  soon();
 }
