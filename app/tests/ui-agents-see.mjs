@@ -227,6 +227,11 @@ try {
     await sent.nth(0).click();
     equal(await page.locator('.see-sent:visible').evaluate(b => [...b.children].map(x => x.innerText.replace(/\s*\n\s*/g, ' | '))), ['Looked for “how deep is the bay”', 'Soundings · ¶1 | Twelve fathoms.', 'Not sent: Beds', 'Read', 'Soundings · ¶1–2 | Twelve fathoms, over shingle. | Nine, over sand.', 'Not sent: Beds', 'Looked for “shingle”', 'Nothing found'], 'Step by step');
     await sent.nth(0).click();
+    await recordOutbound(dir, { agent: 'claude', purpose: 'mcp:list_notes', place: 'mcp', source: 'external-mcp', tool: 'list_notes', project: 'The long winter in the northern harbours, second part, with maps', items: [] });
+    await page.waitForFunction(() => /second part/.test(document.querySelector('.see-open .see-place')?.textContent));
+    await sent.nth(0).click();
+    ok(await sent.nth(0).evaluate(x => { const r = document.createRange(); r.selectNodeContents(x.querySelector('.see-place')); const a = x.getBoundingClientRect(), b = r.getBoundingClientRect(); return b.height > 30 && b.top - a.top > 3 && a.bottom - b.bottom > 3; }), 'opened, a long folder has room above and below');
+    await sent.nth(0).click();
     const at = (min, agent = 'claude', source = 'external-mcp') => ({ at: new Date(Date.UTC(2026, 2, 1, 9, min)).toISOString(), agent, source, project: 'Thesis' });
     equal(visits([at(90), at(50), at(40, 'claude', 'in-app-mcp'), at(35, 'codex'), at(25)]).map(v => v.calls?.length ?? 'one'), [1, 2, 'one', 1], 'Half an hour later it is another visit');
     equal(visits([at(25), at(90), at(50)]).map(v => v.calls.length), [1, 2], 'Written down out of order, by two computers');

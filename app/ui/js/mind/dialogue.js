@@ -5,6 +5,7 @@ import { commandOf, heldKey, keyName, keyed } from '../commands.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { announce } from '../pieces.js';
+import { whyNow } from '../why-now.js';
 
 const plain = by => agentName(by).replace(/ Code$/, '');
 /** The turns of a conversation as questions, each with its answers. */
@@ -127,7 +128,7 @@ export function dialogue(act) {
     const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
     bodies.set(t, body);
     if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
-    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : t.error || 'No answer came.'));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.shut ? act.named(t.shut) + ' is private.' : whyNow(t.error || 'No answer came.', t.at)));
     return h(
       'div',
       { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
