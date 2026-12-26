@@ -33,7 +33,7 @@ export function makeQuoting(o) {
     });
   }
   const again = () => { clearTimeout(timer); timer = setTimeout(() => { for (const P of pages.keys()) if (P.page.isConnected) bring(P); else pages.delete(P); }, SETTLED); };
-  // A note written meanwhile, in the other half of a divided window or by another program.
-  const off = [on('notes:changed', again), on('elsewhere', ({ changes }) => (!changes || changes.some((c) => c.kind === 'note-doc')) && again())];
+  // A note written meanwhile, in the other half of a divided window or by another program; and the books, once they are all read.
+  const off = [on('notes:changed', again), on('elsewhere', ({ changes }) => (!changes || changes.some((c) => c.kind === 'note-doc' || c.kind === 'index')) && again())];
   return { opened(P) { if (!pages.has(P)) pages.set(P, null); again(); }, destroy() { dead = true; off.forEach((f) => f?.()); clearTimeout(timer); if (lit) CSS.highlights.delete('page-quoted'); } };
 }

@@ -1,0 +1,39 @@
+// The first shelf in Mordant: it stands and answers while the graphics card is still being told how the colours are mixed.
+import { equal, ok, openStudio } from './helpers/studio.mjs'; import { patient } from './ui-harness.mjs';
+const t = await openStudio(), { check } = t.runner;
+const within = async (what, name) => { let why = ''; for (const end = Date.now() + patient(8000); Date.now() < end;) { try { if (await what()) return; why = ''; } catch (e) { why = ' (' + e.message + ')'; } await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + name + why); };
+// held: the card says it is not done until the check lets it. none: it cannot say. spoilt: what it made is no good. What would wait for it is noted.
+async function open(how, media = 'no-preference') {
+  const a = await t.archive(null), p = t.watch(await (await t.context({ viewport: { width: 1280, height: 800 }, reducedMotion: media })).newPage());
+  await p.addInitScript((how) => {
+    const G = WebGL2RenderingContext.prototype, was = {}, done = new WeakSet(), DONE = 0x91b1; window.__waits = []; window.__asked = 0; window.__go = how !== 'held'; window.__half = 0; window.__line = [];
+    for (const k of ['getExtension', 'getProgramParameter', 'getShaderParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'useProgram', 'getError']) was[k] = G[k];
+    // A card that can say it is told apart from one that cannot by this check, not by the machine it runs on.
+    let can = false; G.getExtension = function (n) { const x = was.getExtension.call(this, n); if (n !== 'KHR_parallel_shader_compile') return x; can = !!x; return how === 'none' ? null : x || { COMPLETION_STATUS_KHR: DONE }; };
+    let linked = 0; const link = G.linkProgram; G.linkProgram = function (p) { linked++; return link.call(this, p); };
+    G.getProgramParameter = function (p, what) { if (what !== DONE) { if (what === this.LINK_STATUS) { window.__line.push(linked); if (how === 'spoilt') return false; } if (!done.has(p)) window.__waits.push('getProgramParameter'); return was.getProgramParameter.call(this, p, what); } window.__asked++; const is = window.__go && (!can || was.getProgramParameter.call(this, p, what)); if (is) done.add(p); return is; };
+    for (const k of ['getProgramInfoLog', 'getUniformLocation', 'getAttribLocation', 'getActiveUniform', 'getActiveAttrib', 'useProgram']) G[k] = function (p, ...more) { if (p && !done.has(p)) window.__waits.push(k); return was[k].call(this, p, ...more); };
+    for (const k of ['getShaderParameter', 'getShaderInfoLog', 'getError']) G[k] = function (...a) { window.__waits.push(k); return was[k].apply(this, a); };
+    const C = window.CanvasRenderingContext2D.prototype, lay = C.drawImage; C.drawImage = function (...a) { if (this.globalAlpha > 0 && this.globalAlpha < 1 && this.canvas.closest?.('.m-shelf')) window.__half++; return lay.apply(this, a); };
+  }, how);
+  await p.goto(`${a.base}/ui/index.html?theme=mordant&light=day&nohint#library`); await p.waitForSelector('.m-shelf .m-book'); return p;
+}
+// How much of the shelf is not bare paper, in hundredths: lines alone are little, a painted board is most of it.
+const colour = (p) => p.evaluate(() => { let all = 0, laid = 0; for (const c of document.querySelectorAll('.m-shelf .m-paint')) { const { data: d } = c.getContext('2d').getImageData(0, 0, c.width, c.height); all += d.length / 4; for (let i = 0; i < d.length; i += 4) if (Math.min(d[i], d[i + 1], d[i + 2]) < 244) laid++; } return Math.round(100 * laid / all); });
+const chosen = (p) => p.getAttribute('.m-book[aria-selected="true"]', 'id'), COLOUR = 15;
+
+await Promise.all([
+  () => check('while the colours are being made the shelf stands in ink and answers, nothing waits for them, and then they come', async () => {
+    const p = await open('held'); await p.waitForFunction(() => window.__asked > 2); const ink = await colour(p), first = await chosen(p); ok(ink < COLOUR, 'no colour yet: ' + ink); ok(await p.$('.m-paint[data-dry]'), 'it says so');
+    ok(await p.evaluate(() => [...document.querySelectorAll('.m-shelf canvas')].some((c) => { const { data: d } = c.getContext('2d').getImageData(0, 0, c.width, c.height); let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 120) n++; return n > 200; })), 'the drawing is there');
+    const pale = () => p.evaluate(() => { const b = document.querySelector('.m-shelf .m-book'), was = b.className; b.className = 'm-book face'; const c = getComputedStyle(b).color; b.className = was; return c.match(/\d+/g).slice(0, 3).every((v) => v > 200); }); equal(await pale(), false, 'what stands on a dark board is ink as long as the board is bare');
+    await p.locator('.m-book[aria-selected="false"]').first().click(); await within(async () => (await chosen(p)) !== first, 'another book is chosen'); equal(await p.evaluate(() => window.__waits), [], 'nothing waits');
+    await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__waits), [], 'nor afterwards'); await p.waitForFunction(() => !document.querySelector('[data-dry]')); ok(await p.evaluate(() => window.__half > 0), 'softly'); equal(await pale(), true, 'and pale on its colour');
+  }),
+  () => check('with less motion the colours are there at once', async () => {
+    const p = await open('held', 'reduce'); await p.waitForFunction(() => window.__asked > 2); ok((await colour(p)) < COLOUR, 'no colour yet'); await p.evaluate(() => { window.__go = true; }); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__half), 0, 'in one step');
+  }),
+  () => check('a card that cannot say when it is done paints them too', async () => { const p = await open('none'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); equal(await p.evaluate(() => window.__asked), 0, 'it was not asked'); equal(await p.evaluate(() => window.__line.slice(0, 3)), [1, 2, 3], 'each is begun when the one before is done'); }),
+  () => check('when the card cannot make them the boards are filled flat', async () => { const p = await open('spoilt'); await within(async () => (await colour(p)) > COLOUR, 'the colour comes'); ok(!(await p.$('[data-dry]')), 'and nothing goes on waiting'); }),
+].map((f) => f()));
+await t.finish();

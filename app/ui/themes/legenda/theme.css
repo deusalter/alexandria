@@ -247,7 +247,10 @@ html[data-theme=legenda] .st-group { font-family: var(--f-display); margin-top: 
 html[data-theme=legenda] .st-book:hover { translate: 0 calc(-4 * var(--u)); border-color: var(--ink); }
 html[data-theme=legenda] .st-book[aria-selected=true] { translate: 0 calc(-14 * var(--u)); z-index: 2; border-color: var(--accent); outline: calc(2.5 * var(--u)) solid var(--accent); outline-offset: calc(1.5 * var(--u)); }
 html[data-theme=legenda] .st-book.yours { --genus: var(--p-you); border-color: var(--p-you); } html[data-theme=legenda] .st-book.yours .st-spine { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
-html[data-theme=legenda] .st-book.offered { border-style: dashed; } html[data-theme=legenda] .st-book.offered .st-spine > span { border-bottom-style: dashed; } .offered .lg-leaf { border-style: dashed; }
+/* What you may add stands there faint, and in full once you choose it or point at it. */
+html[data-theme=legenda] .st-book.offered:not([aria-selected=true], :hover) { border-color: color-mix(in srgb, var(--ink-soft) 50%, transparent); background: linear-gradient(color-mix(in srgb, var(--leaf) 50%, transparent) 0 0), var(--pen) var(--at) / var(--lg-tile) var(--leaf); }
+html[data-theme=legenda] .st-book.offered:not([aria-selected=true], :hover) :is(.lg-beast, .lg-head) { opacity: .42; }
+html[data-theme=legenda] .st-book.unknown { border-style: dashed; } html[data-theme=legenda] .st-book.unknown .st-spine > span { border-bottom-style: dashed; } .unknown .lg-leaf { border-style: dashed; }
 
 /* ------------------------------------------------------------------ Reader & Studio (Books II & III) */
 html[data-theme=legenda] .page.reading { padding: 0 0 140px; }
