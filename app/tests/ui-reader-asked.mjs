@@ -2,11 +2,12 @@
 // What an agent answered stands beside the words you asked about, also when the book is opened another day: on the page where those words are, and not where their paragraph began.
 import fs from 'node:fs';
 import path from 'node:path';
-import { equal, ok, openReader } from './helpers/reader.mjs';
+import { equal, keepsNothing, ok, openReader } from './helpers/reader.mjs';
 
 const T = 't-moby-dick-41', t = await openReader(), { check } = t.runner, date = '2026-12-20T10:00:00.000Z';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
-const open = async (o) => { const p = await t.page('#reader/' + T, o); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); await flow.edge(false); }, o.turned); await settle(p); return p; };       // at its first page, wherever the check before it left the book
+// Every copy begins at the first page: the place of the one before is not kept.
+const open = async (o) => { const p = await t.page('#reader/' + T, { ...o, init: keepsNothing }); await p.evaluate(async (turned) => { const { flow } = AX.state.page; await flow.setType({ ...flow.type, turned }); }, o.turned); await settle(p); return p; };
 function asked(all) {
   const dir = path.join(t.dir, 'summons'); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
   for (const [id, { block, quote }] of Object.entries(all)) fs.writeFileSync(path.join(dir, `s-${id}.json`), JSON.stringify({ id: 's-' + id, agent: 'claude', date, prompt: 'Which?', anchor: { textId: T, block, quote }, response: ['An answer.'], turns: [{ id: 't1', by: 'you', text: 'Which?', date, status: 'done' }, { id: 't2', by: 'claude', text: 'An answer.', date, status: 'done' }] }));
