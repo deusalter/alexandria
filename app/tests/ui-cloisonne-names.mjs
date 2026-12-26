@@ -40,10 +40,13 @@ try {
 
   await runner.check('the words of a name are whole, at every step of coming closer', async () => {
     const control = m => page.evaluate(m => window.postMessage({ type: 'graph.control', ...m }, location.origin), m);
-    await control({ op: 'go', id: 'note:Harbour/Print Typography.md' });
-    await page.waitForFunction(() => window.graph.at && window.graph.resting());
-    await page.waitForTimeout(400);
-    await control({ op: 'clear', back: false });
+    const goTo = async (name) => {
+      await control({ op: 'go', id: `note:Harbour/${name}.md` });
+      await page.waitForFunction(() => window.graph.at && window.graph.resting());
+      await page.waitForTimeout(400);
+      await control({ op: 'clear', back: false });
+    };
+    await goTo('Print Typography');
     // A name breaks, if at all, when its pane has just become wide enough for it: out to the whole window, in to where
     // the first names come, and on from there in small steps.
     const wheel = async (by, times = 1) => {
@@ -55,8 +58,7 @@ try {
     await wheel(-200, 4);
     let names = 0;
     const cut = new Set(), inTwo = new Set();
-    for (let step = 0; step < 12; step++) {
-      await wheel(-50);
+    const look = async (step) => {
       await page.waitForTimeout(250);
       await rests();
       const now = await page.evaluate(() => {
@@ -81,6 +83,19 @@ try {
       now.cut.forEach(x => cut.add(x));
       now.inTwo.forEach(x => inTwo.add(x));
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/step-${step}.png` });
+    };
+    for (let step = 0; step < 12; step++) {
+      await wheel(-50);
+      await look(step);
+    }
+    // Which panes stand in the middle is another matter on every machine: the names without spaces are gone to.
+    for (const [i, name] of HAN.entries()) {
+      await goTo(name);
+      await wheel(200, 2);
+      for (let step = 0; step < 4; step++) {
+        await look(`${i}-${step}`);
+        await wheel(-100);
+      }
     }
     console.log(`     ${names} names looked at`);
     must(names > 30, `only ${names} names were seen`);
