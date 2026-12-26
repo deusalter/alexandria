@@ -49,6 +49,7 @@ import {
   hashFileIfExists,
   validateObsidianVaultPath,
   validateFolderChoices,
+  nameDays,
   walkVaultReadOnly,
   readManifest,
   recordImportedFile,
@@ -61,6 +62,7 @@ import {
   manuscriptTitles,
   orderManuscriptChapters,
   classifyFileAgainstArchive,
+  cameWithoutProperties,
   pickConflictSiblingPath,
   pickConflictFolderPath,
   toArchiveRelPosix,
@@ -668,6 +670,28 @@ async function scanExistingMemories(archiveDir) {
   return { existingIds: await takenEntryIds(archiveDir), existingFiles };
 }
 
+/** What the app itself reads at the head of an entry. A property of yours with one of these names says something else. */
+const HEAD_OF_AN_ENTRY = /^(["']?)(id|date|title|kind|links|motifs|turns|source|with|voice)\1(?=[ \t]*:)/;
+
+/**
+ * The properties of a daily note as they are written, for the head of its entry. One that the app would take for its own
+ * is called `obsidian-<name>` there, unless `said` ({ date, title, kind } of the entry) says the same already.
+ */
+function propertiesOfDay(text, parsed, said) {
+  const { hasFrontMatter, startOffset, endOffset, data } = parsed?.frontMatter || {};
+  if (!hasFrontMatter) return '';
+  const lines = text.slice(startOffset, endOffset).trimEnd().split('\n').slice(1, -1);
+  const kept = [];
+  let dropped = false; // what is set in under a line that is left out goes with it
+  for (const line of lines) {
+    if (dropped && /^(?:[ \t]|-[ \t])/.test(line)) continue;
+    const name = HEAD_OF_AN_ENTRY.exec(line)?.[2];
+    dropped = Boolean(name) && name in said && String(data[name] ?? '').trim() === said[name];
+    if (!dropped) kept.push(name ? line.replace(HEAD_OF_AN_ENTRY, 'obsidian-$2') : line);
+  }
+  return kept.some((line) => line.trim()) ? kept.join('\n').replace(/^(?:[ \t]*\r?\n)+|\s+$/g, '') : '';
+}
+
 function allocateDaybookId(dateStr, slug, existingIds) {
   let id = `h-${dateStr}`;
   if (existingIds.has(id)) {
@@ -873,6 +897,7 @@ export async function importObsidianVault(
     } catch {}
 
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
+    await nameDays(resolvedVault, discoveredFiles);
     const totalWork = discoveredFiles.length;
     const totalDiscovered = totalWork + skipped.length;
     runState.total = totalWork;
@@ -1310,7 +1335,9 @@ export async function importObsidianVault(
               ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
               : null;
 
-            const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
+            let cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
+            const lacksProperties = await cameWithoutProperties(archiveDir, cls, parsed?.frontMatter?.hasFrontMatter);
+            if (lacksProperties) cls = { ...cls, status: 'changed' };
             if (cls.status === 'same') {
               sameItems.push({
                 file,
@@ -1329,13 +1356,13 @@ export async function importObsidianVault(
               continue;
             }
 
-            // Determine date: filename YYYY-MM-DD -> front matter date -> mtime
+            // Determine date: the day its name means -> front matter date -> mtime
             const nameDateMatch = ANY_DATE_IN_NAME_RE.exec(file.stem);
-            const nameDate = nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null;
+            const nameDate = file.day || (nameDateMatch && isValidIsoDate(nameDateMatch[1]) ? nameDateMatch[1] : null);
             const fmDate = parsed
               ? parseIsoDateCandidate(parsed.frontMatter?.data?.date ?? parsed.frontMatter?.data?.created)
               : null;
-            const entryDate = nameDate || fmDate || mtimeToIsoDate(file.mtimeMs);
+            const entryDate = nameDate || fmDate || (lacksProperties && cls.prev.dateFromFile) || mtimeToIsoDate(file.mtimeMs);
             // Kept in the import's record, so nothing later takes the file's time for a date you wrote.
             const dateFromFile = nameDate || fmDate ? null : entryDate;
 
@@ -1344,13 +1371,16 @@ export async function importObsidianVault(
             const title =
               (parsed && typeof parsed.frontMatter?.data?.title === 'string' && parsed.frontMatter.data.title.trim()) ||
               (parsed && parsed.headings?.find((h) => h.level === 1)?.text) ||
+              file.day ||
               cleanedStem ||
               file.stem;
             const kind =
               (parsed && typeof parsed.frontMatter?.data?.kind === 'string' && parsed.frontMatter.data.kind.trim()) ||
               'journal';
 
-            const slug = slugify(cleanedStem || title, 'entry');
+            const slug = slugify(cleanedStem || title, 'entry'); // links find a day by the name its note had: dayCalled()
+
+            const properties = decoded.ok ? propertiesOfDay(decoded.text, parsed, { date: entryDate, title, kind }) : '';
 
             let bodyBuf;
             let entryWords = 0;
@@ -1372,6 +1402,7 @@ export async function importObsidianVault(
                 `date: ${entryDate}`,
                 `title: ${yamlScalar(title)}`,
                 `kind: ${yamlScalar(kind)}`,
+                ...(properties ? [properties] : []),
                 '---',
                 '',
                 '',
@@ -1422,6 +1453,7 @@ export async function importObsidianVault(
               if (privItems.length) preparedPrivToApply.push(...privItems);
               prepared.push({
                 kind: 'changed',
+                lacksProperties,
                 file,
                 allowAgents,
                 entryDate,
@@ -1533,7 +1565,7 @@ export async function importObsidianVault(
                 item.srcHash,
                 'daybook'
               );
-              if (liveCls.status === 'same') {
+              if (liveCls.status === 'same' && !(item.lacksProperties && (await cameWithoutProperties(archiveDir, liveCls, true)))) {
                 collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
                 unchanged += 1;
                 if (item.privItems.length) entityPrivacyEntries.push(...item.privItems);
@@ -1603,6 +1635,7 @@ export async function importObsidianVault(
                 destRelPath: item.destRel,
                 destSha256: sha256(item.outBuf),
                 memoryId: item.memId,
+                properties: true,
                 ...(item.dateFromFile ? { dateFromFile: item.dateFromFile } : {}),
                 importedAt: new Date().toISOString(),
               });
