@@ -11,7 +11,7 @@ async function hear({ changes }) {
   for (const [id, { ms }] of left) if (!changes || changes.some((c) => c.kind === 'asked' && c.id === ms)) {
     let r; try { r = (await api('GET', `/api/manuscripts/${encodeURIComponent(ms)}/asked/${id}`)).asked; } catch { continue; } if (r.state === 'running' || !left.delete(id)) continue;
     if (document.querySelector(`.thr[data-work="${ms}/${id}"]`)) continue;       // you are back, and it says so itself
-    toast(`${whoDid(r, agentName)}: ${r.state === 'done' ? counted(r) || 'an answer' : r.problem || 'stopped'}.`.replace(/([.”])\.$/, '$1'), 9000, { label: 'See', run: () => go(placeOf(ms, r)) });
+    toast(`${whoDid(r, agentName)}: ${r.state === 'done' ? counted(r) || 'an answer' : r.problem || 'stopped'}.`.replace('..', '.'), 9000, { label: 'See', run: () => go(placeOf(ms, r)) });
   }
 }
 /** Called by a place that closes, with the work that is still going on there. */
