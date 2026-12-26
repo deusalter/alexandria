@@ -29,7 +29,7 @@ let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no read
 function takenNote(x) {
   const { lead: text, rest } = lead(x.text, 34), other = x.disputed || x.against;
   const el = agentGloss(x.agent, { kind: x.disputed ? agentName(other.agent) + ' disagrees' : other ? 'against ' + agentName(other.agent) : '', text, fullText: rest ? x.text : null,
-    foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
+    foot: !x.from ? h('a', { href: '#proposed/' + x.id }, 'a note it proposed') : /^s-/.test(x.from) ? h('a', { href: `#two/${x.from}?note=${x.id}` }, A.get(x.from)?.two?.length > 2 ? 'asked of three agents' : 'asked of two agents') : h('a', { href: `#errands/${x.from}?note=${x.id}` }, 'from an errand') });
   el.says = said(el.says, other?.agent, other?.note);
   if (other) el.append(h('div', { class: 'gx-other mk-agent', 'data-agent': other.agent }, h('b', { class: 'mk-name' }, agentName(other.agent)), ' ', other.note)); // in its own colour and letters, hanging from the claim
   el.dataset.taken = x.id;

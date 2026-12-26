@@ -6,7 +6,7 @@ import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { nothing, toast } from '../pieces.js';
 import { go, hrefFor, redraw } from '../router.js';
-import { inDay } from './embed.js';
+import { inDay, writtenBase } from './embed.js';
 import { keeps, patience } from './keeping.js';
 import { counted, finder, light } from './marks.js';
 import { wroteIn } from './folders.js';
@@ -431,11 +431,14 @@ export const plain = {
 /** Your own words on a day: a page until you press it, then the same page under your hands. */
 function yours(P, m) {
   const text = wordsOf(m),
-    label = 'Your words, ' + longDate(m.date || iso());
+    label = 'Your words, ' + longDate(m.date || iso()),
+    // What a day asks of your notes is asked by a page with the day for its name.
+    asks = { path: (m.date || iso()) + '.md', props: {}, tags: [], links: [], embeds: [], size: 0, mtime: 0 },
+    ctx = { ...plain, base: (words, how) => writtenBase(words, asks, plain, how) };
   const still = h('div', { class: 'sheet', tabindex: '0', role: 'group', 'aria-label': label });
   still.append(
     ...blocksOf(text).map(b => {
-      const el = draw(b, text, plain);
+      const el = draw(b, text, ctx);
       el.classList.add('md-block');
       return el;
     }),
@@ -443,7 +446,7 @@ function yours(P, m) {
   direct(still.children);
   still.append(h('div', { class: 'sheet-end' }));
   let now = null; // the same day under your hands
-  const boxes = el => [...el.querySelectorAll('.md-box')];
+  const boxes = el => [...el.querySelectorAll('.md-box:not(:disabled)')]; // of what is only shown none can be ticked
   const open = async (at, box = -1, wanted = () => true) => {
     // What you pressed, and how high it stood then: the day may stand elsewhere by the time its file is here.
     const pressed = at ? [...still.children].findLastIndex(x => (at.target === still ? !x.hidden && x.getBoundingClientRect().top <= at.clientY : x.contains(at.target))) : -1,
@@ -457,7 +460,7 @@ function yours(P, m) {
     }
     if (now) return boxes(now)[box]?.click(); // one more box, while it was on its way
     if (!still.isConnected || !wanted()) return;
-    const s = sheet({ text: k.text, ctx: plain, onChange: t => write(k, t) });
+    const s = sheet({ text: k.text, ctx, onChange: t => write(k, t) });
     k.open = true;
     P.stop.push(() => {
       s.close();
@@ -475,7 +478,7 @@ function yours(P, m) {
     });
     const top = still.children[pressed]?.getBoundingClientRect().top;
     // Pictures and diagrams that are drawn already are taken along, and what you pressed stays where it is.
-    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed[data-kind="image"]')],
+    const drawn = el => [...el.querySelectorAll('pre[data-lang="mermaid"], .md-math, .md-embed:is([data-kind="image"], [data-kind="shown"])')],
       same = s => s.replace(/\s+/g, ' ').trim(),
       had = same(k.text) === same(text) ? drawn(still) : [];
     drawn(s.el).forEach((el, i, all) => {

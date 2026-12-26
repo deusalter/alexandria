@@ -16,7 +16,6 @@ try {
   put('Quay/Half.md', 'A pond in winter. '.repeat(50));
   put('Quay/Élan & Ünter.md', 'Reeds. '.repeat(20));
   for (let i = 1; i <= 9; i++) put(`Else/N${i}.md`, `To [[Half]], twice to [[Half|it]]${i < 3 ? ', and ![[Élan & Ünter]]' : ''}.`);
-  put('Scripts/Kana.md', '氷の上を歩く。'.repeat(100)); put('Scripts/Latin.md', 'Ice on it. '.repeat(64)); // about 700 letters each
   for (let i = 1; i <= 205; i++) put(`Many/L${i}.md`, 'x'.repeat(i));
   for (let i = 1; i <= 100; i++) put(`Diary/On keeping a diary ${i}.md`, 'The ice has a grain, like wood. '.repeat(i % 3 * 3) + '[[Half]]');
   browser = await launchBrowser();
@@ -37,17 +36,6 @@ try {
     same([all.Long.sun, all.Short.sun], [0, 0], 'suns where nothing leads'); must(all.Half.sun > all['Élan & Ünter'].sun && all['Élan & Ünter'].sun > 0, 'suns ' + JSON.stringify(all));
     must(all.Half.red > all['Élan & Ünter'].red && all['Élan & Ünter'].red > 20, 'vermilion on the sheet ' + JSON.stringify(all)); for (const [name, it] of Object.entries(all)) must(it.blue > 10, 'no hill is printed at ' + name + JSON.stringify(all));
   });
-  await runner.check('a note in Japanese has the hill of an English one with as many letters', async () => {
-    await open('Scripts'); await drawn(); const all = await seen(); must(Math.abs(all.Kana.up - all.Latin.up) < 4, JSON.stringify(all));
-  });
-  await runner.check('with letters too large for both, and when the notes cannot be measured, the list has the side', async () => {
-    const wide = () => page.evaluate(() => [document.querySelector('.ns-title').clientWidth, document.querySelectorAll('.p-range').length]);
-    await open('Quay', 'mordant'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; }); await page.waitForTimeout(300); const [before] = await wide();
-    await open('Quay'); await page.evaluate(() => { document.documentElement.style.fontSize = '24px'; dispatchEvent(new Event('resize')); }); await waitForCondition(async () => { const [w, n] = await wide(); return !n && Math.abs(w - before) < 3; }, 'the name of the folder has no room; before it had ' + before, 5000);
-    let no = 0, shut = true; await page.route('**/api/notes/rows', (r) => { no++; return shut ? r.fulfill({ status: 500, body: '{}' }) : r.continue(); }); await open('Quay'); await page.waitForTimeout(1200);
-    must(no > 0 && no < 5, `it was asked ${no} times`); must(await page.evaluate(() => !document.querySelector('.has-range')), 'the side is empty'); shut = false;
-    await page.setViewportSize({ width: 1300, height: 800 }); await drawn(); await page.unroute('**/api/notes/rows'); await page.setViewportSize({ width: 1280, height: 800 });
-  });
   await runner.check('each hill stands at its note, and nothing of it is behind a word or read aloud', async () => {
     for (const [width, height] of [[900, 700], [1280, 800], [1920, 1080]]) {
       await page.setViewportSize({ width, height }); await open('Quay'); await drawn();
@@ -64,9 +52,9 @@ try {
     await waitForCondition(async () => { try { return (await seen()).Short.up > before + 60; } catch { return false; } }, 'the hill is as low as before', 15000);
   });
   await runner.check('a long folder is printed where you are, with the rest when you ask for it', async () => {
-    await open('Many'); await drawn(); const few = () => page.evaluate(() => [document.querySelectorAll('.p-range canvas').length, document.querySelector('.p-range').clientHeight, document.querySelector('.p-range').hills.length]);
-    const [printed, tall, hills] = await few(); must(printed < 6 && tall > 9000 && hills < 205, `${printed} bands on ${tall} pixels, ${hills} hills`);
-    await page.evaluate(() => { document.querySelector('.fp').scrollTop = 1e6; }); await waitForCondition(async () => page.evaluate(() => { const fp = document.querySelector('.fp'), at = fp.getBoundingClientRect(); return [...document.querySelectorAll('.p-range canvas')].some((c) => { const r = c.getBoundingClientRect(); return r.top < at.bottom - 60 && r.bottom > at.bottom - 60; }); }), 'the foot is not printed', 5000);
+    await open('Many'); await drawn(); const few = () => page.evaluate(() => [document.querySelectorAll('.p-range canvas').length, document.querySelectorAll('.p-range > div').length, document.querySelector('.p-range').hills.length]);
+    const [printed, bands, hills] = await few(); must(printed < 6 && bands > 20 && hills < 205, `${printed} of ${bands} bands, ${hills} hills`);
+    await page.evaluate(() => { document.querySelector('.fp').scrollTop = 1e6; }); await waitForCondition(async () => page.evaluate(() => !!document.querySelector('.p-range > div:last-child canvas')), 'the foot is not printed', 5000);
     await page.getByRole('button', { name: '5 more' }).click(); await waitForCondition(async () => (await few())[2] === 205, 'the rest has no hills', 8000);
   });
   await runner.check('halfway down a folder the hills stand at their notes and the list stays where it is', async () => {

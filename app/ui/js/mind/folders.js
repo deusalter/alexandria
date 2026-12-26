@@ -17,8 +17,6 @@ import { failed, sayUndo } from './undo.js';
 import { awaited } from '../versions.js';
 import { daysHref } from '../edge.js';
 import { renamed } from './keeping.js';
-import { castMoved, castOf, choose, plates } from './cast.js';
-import { besides } from './prints.js';
 import { dayOf } from '../morning.js';
 import { keysOf, print } from '../said.js';
 
