@@ -6,6 +6,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
+import { sealFor } from '../server/import/own-queue.mjs';
 import { startServer } from '../server/index.mjs';
 import { dryRunCalibreLibrary, runCalibreImport, findCalibreLibraryPath } from '../server/import/calibre.mjs';
 import { getImportQueue } from '../server/import/queue.mjs';
@@ -119,10 +120,10 @@ async function buildSyntheticCalibreLibrary(calibreDir) {
   );
   await fs.writeFile(path.join(b3Dir, 'cover.png'), makeTestPng(112, 46, 50));
 
-  // Book 4: MOBI only (unsupported)
+  // Book 4: LIT only (unsupported)
   const b4Dir = path.join(calibreDir, 'Martin Gale', 'Old Reader Book (4)');
   await fs.mkdir(b4Dir, { recursive: true });
-  await fs.writeFile(path.join(b4Dir, 'Old Reader Book - Martin Gale.mobi'), Buffer.from('MOBI_ONLY'));
+  await fs.writeFile(path.join(b4Dir, 'Old Reader Book - Martin Gale.lit'), Buffer.from('LIT_ONLY'));
 
   // Book 5: Missing file on disk
   const b5Dir = path.join(calibreDir, 'Nora Hale', 'Missing File (5)');
@@ -204,7 +205,7 @@ async function buildSyntheticCalibreLibrary(calibreDir) {
   insData.run(3, 1, 'EPUB', 300, 'Harbour Light - Clara Fenwick');
   insData.run(4, 2, 'KEPUB', 300, 'Tide Bell - Clara Fenwick');
   insData.run(5, 3, 'TXT', 120, 'Salt Notes - Owen Marsh');
-  insData.run(6, 4, 'MOBI', 100, 'Old Reader Book - Martin Gale');
+  insData.run(6, 4, 'LIT', 100, 'Old Reader Book - Martin Gale');
   insData.run(7, 5, 'EPUB', 100, 'Missing File - Nora Hale');
   insData.run(8, 6, 'TXT', 50, 'secret');
 
@@ -240,7 +241,7 @@ async function main() {
       assert.equal(dry.totalBooks, 6);
       assert.equal(dry.readyCount, 3, 'books 1, 2, 3 are ready');
       assert.equal(dry.alreadyInArchiveCount, 0);
-      assert.equal(dry.unsupportedCount, 1, 'book 4 MOBI-only is unsupported');
+      assert.equal(dry.unsupportedCount, 1, 'book 4 LIT-only is unsupported');
       assert.equal(dry.missingFileCount, 2, 'book 5 missing + book 6 traversal treated as missing');
       assert.deepEqual(dry.series, [{ name: 'Coast Trilogy', count: 2 }]);
 
@@ -465,6 +466,7 @@ async function main() {
         mode: 'normal',
         replaceWorkId: null,
       });
+      qRaw.items.at(-1).seal = (await sealFor(archiveDir))(qRaw.items.at(-1)); // as the queue writes it down for itself
       await fs.writeFile(queueFile, JSON.stringify(qRaw, null, 2), 'utf8');
 
       srv = await startServer({ port: 0, archiveDir });

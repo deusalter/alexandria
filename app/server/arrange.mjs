@@ -22,6 +22,7 @@ import {
   buildArchivePromptContext,
 } from './vocab/archive-index.mjs';
 import {
+  AGENT_DISPLAY_NAME,
   AGENT_IDS,
   probeSingleAgent,
   assertAgentAllowedOnArchive,
@@ -349,7 +350,7 @@ function filterShellVocabForClient(vocab, state) {
   const description =
     'Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works' +
     archivePart +
-    ", arrange Notes, Agents' memory, and Discoveries lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.";
+    ", arrange the lists of Notes and Discoveries, forward validated directives to arrangeable standalone graphs, and keep or revert views.";
   return {
     ...vocab,
     description,
@@ -551,7 +552,7 @@ export function buildArrangePrompt({
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
   if (hasVerb('morning.compose')) shellHints.push('what the morning page begins with and holds -> morning.compose');
-  shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
+  shellHints.push("sort/filter Notes or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
       ? 'order/pull/group Library shelves -> library.order / library.pull / library.group'
@@ -1260,7 +1261,6 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     const ms = Date.now() - startedAt;
 
     if (!extracted.ok) {
-      const errorMessage = `Agent ${agent} did not return valid arrangement JSON: ${extracted.error}`;
       await saveArrangementRecord(resolvedArchiveDir, {
         date: todayIso(),
         at: new Date().toISOString(),
@@ -1277,7 +1277,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
         error: extracted.error,
         ms,
       });
-      sendSse('error', { message: errorMessage });
+      sendSse('error', { message: `${AGENT_DISPLAY_NAME[agent] || agent} gave no answer that can be read. Try again.` });
       endSse();
       return;
     }

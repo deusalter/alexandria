@@ -63,7 +63,7 @@ html[data-theme=habitus] {
   --leading: 1.58;
   --measure: 66ch;
   --title-size: 56px;
-  --title-weight: 400;
+  --title-weight: 400; --title-firm: .015em;
   --title-style: normal;
 
   /* Line & motion */
@@ -138,27 +138,17 @@ html[data-theme=habitus] .place-title .ep {
 }
 
 /* ==========================================================================
-   MORPHOLOGY ENGINE SVG INK CLASSES (shared across Cabinet, Chain, Core, Dark)
+   SPECIMENS (specimens.js): ink, paper, stipple, dots, and the red of what you opened lately. --px is one pixel in units of the drawing
    ========================================================================== */
-.hb-morph { overflow: visible; display: block; }
-.hb-morph path { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
-.hb-morph .mk { stroke-width: 1.05; }
-.hb-morph .mkb { stroke-width: 1.05; stroke: var(--p-claude); }
-.hb-morph .mh { stroke-width: 0.6; }
-.hb-morph .mf { stroke-width: 0.5; opacity: 0.48; }
-.hb-morph .md { stroke-width: 1.1; stroke-dasharray: 0.01 3; }
-.hb-morph .mdb { stroke-width: 1.15; stroke-dasharray: 0.01 3; stroke: var(--p-claude); }
-.hb-morph .ms { stroke-width: 0.9; }
-.hb-morph .mg { fill: var(--hb-occlude, var(--ground)); stroke: none; }
-.hb-morph .mgk { fill: var(--hb-occlude, var(--ground)); stroke-width: 0.85; }
-.hb-morph .mgap { stroke: var(--hb-occlude, var(--ground)); stroke-width: 4; }
-.hb-morph .mi { fill: currentColor; stroke: none; }
-.hb-morph .mt { fill: var(--p-you); fill-opacity: 0.22; stroke: var(--p-you); stroke-width: 0.7; }
-.hb-morph .mt2 { fill: var(--p-you); stroke: none; }
-.hb-morph .mb { fill: var(--p-claude); fill-opacity: 0.18; stroke: var(--p-claude); stroke-width: 0.7; }
-.hb-morph .mb2 { fill: var(--p-claude); stroke: none; }
-.hb-morph .mpin { stroke: var(--p-you); stroke-width: 1.3; }
-.hb-morph .mpinh { fill: var(--p-you); stroke: none; }
+.hb-sp { display: block; width: 100%; height: 100%; overflow: visible; }
+.hb-sp path { fill: none; stroke-linecap: round; }
+.hb-sp .hb-k { fill: currentColor; }
+.hb-sp .hb-p { fill: var(--leaf); }
+.hb-sp .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); }
+.hb-sp .hb-s { stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); }
+.hb-sp .hb-d { stroke: currentColor; stroke-width: calc(1.7 * var(--px)); stroke-dasharray: .01 calc(4 * var(--px)); }
+.hb-sp .hb-a { fill: var(--p-you); fill-opacity: .35; stroke: var(--p-you); stroke-width: var(--px); }
+.hb-sp .hb-h { fill: var(--p-you); }
 
 /* ==========================================================================
    ORNAMENT — OUTER EDGE STAGE-MICROMETER TICKS (never behind reading column)
@@ -187,13 +177,27 @@ html[data-theme=habitus] .place-title .ep {
 /* ==========================================================================
    LIBRARY — THE CABINET
    ========================================================================== */
-html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: grid; place-items: center; } .hb-body svg { max-width: 100%; max-height: 100%; }
-.hb-body .hb-morph .mk { stroke-width: 1.5; } .hb-body .hb-morph .md { stroke-width: 1.7; stroke-dasharray: .01 3.8; } .hb-body .hb-morph .mh { stroke-width: 1; } .hb-body .hb-morph .ms { stroke-width: 1.3; }
+/* The ground beside the trash: rock on a sheet, and what lies in it over that. What you point at in the list is red. */
+.hb-ground { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; } .hb-ground > * { position: absolute; left: 0; top: 0; }
+/* what is drawn once and used again knows nothing of the drawing it stands in: its parts are told by themselves */
+.hb-k { fill: currentColor; } .hb-p { fill: var(--leaf); } .hb-o { fill: var(--leaf); stroke: currentColor; stroke-width: calc(.75 * var(--px)); } .hb-s { fill: none; stroke: currentColor; stroke-width: max(1.15 * var(--px), .42px); stroke-linecap: round; }
+.hb-ground .hb-sp { width: auto; height: auto; } .hb-ground use.is-at { color: var(--accent); }
+html[data-theme=habitus] .st-book { text-align: center; } html[data-theme=habitus] .hb-body { display: block; padding: calc(8 * var(--u)) 0 calc(6 * var(--u)); box-sizing: border-box; content-visibility: auto; }
+/* The colony beside a folder: a polyp for each note. The one you point at in the list is red. */
+.hb-colony { position: absolute; inset: calc(28 * var(--u)) calc(-1 * var(--edge)) 0 0; color: var(--ground-ink); pointer-events: none; }
+.hb-colony .hb-sp { width: auto; height: auto; } .hb-colony g.is-at { color: var(--accent); }
 html[data-theme=habitus] .hb-title { display: block; padding: 0 calc(8 * var(--u)); font-family: var(--f-text); font-style: italic; line-height: 1.18; text-wrap: balance; }
+/* The days beside the daybook: the lines stay where and as long as they are, and each is a barb of one arm. */
+html[data-theme=habitus] .fe { padding-left: calc(24 * var(--u)); box-sizing: border-box; }
+html[data-theme=habitus] .fe.hb-barbs i { background: none; opacity: 1; color: color-mix(in srgb, var(--ground-ink) 78%, var(--ground)); } html[data-theme=habitus] .fe.hb-barbs i.on { color: var(--accent); }
+.hb-barb, .hb-arm { position: absolute; overflow: visible; pointer-events: none; } .fe i:has(> .hb-barb) { position: relative; } .hb-barb { left: 0; top: 0; width: 1px; height: 1px; fill: currentColor; }
+.hb-arm { left: 0; top: calc(28 * var(--u)); color: var(--ground-ink); }
 html[data-theme=habitus] .hb-author { display: block; margin-top: calc(2 * var(--u)); font-family: var(--f-label); font-size: var(--t-1); line-height: var(--l-1); color: var(--ground-soft); }
 html[data-theme=habitus] .st-book:hover { background: color-mix(in srgb, var(--leaf) 55%, transparent); }
 html[data-theme=habitus] .st-book[aria-selected=true] { background: var(--leaf); box-shadow: inset 0 0 0 calc(1.5 * var(--u)) var(--accent); }
-html[data-theme=habitus] .st-book.offered .hb-body { margin: calc(6 * var(--u)) auto calc(8 * var(--u)); height: calc(100% - 92 * var(--u)) !important; aspect-ratio: 1; border: 1px dashed var(--ground-soft); border-radius: 50%; }
+html[data-theme=habitus] .st-book.offered:not(.unknown, [aria-selected=true], :hover) .hb-body svg { opacity: .42; }
+/* A book that stands alone, as in its details, was not chosen from among others. */
+html[data-theme=habitus] .st-stage:not(:has(.st-book ~ .st-book)) .st-book[aria-selected=true] { box-shadow: none; }
 
 /* ==========================================================================
    READER (LEAF) & STUDIO (BENCH) — INSET LEAF + CHAETOCEROS POLYP CHAIN
@@ -201,7 +205,7 @@ html[data-theme=habitus] .st-book.offered .hb-body { margin: calc(6 * var(--u)) 
 html[data-theme=habitus] .reading-body {
   padding-top: 44px;
 }
-@media (min-width: 1121px) and (max-width: 1500px) {
+@media (min-width: 70.0625em) and (max-width: 93.75em) {
   html[data-theme=habitus] .reading-body {
     --gutter: 48px;
   }
@@ -213,7 +217,7 @@ html[data-theme=habitus] .column {
   letter-spacing: 0.004em;
 }
 /* First paragraph flush with small-caps lead line, true to 02-tafel */
-html[data-theme=habitus] .reader .text-head ~ p.first::first-line {
+html[data-theme=habitus] .reader .column p.first::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
   letter-spacing: calc(.07em + var(--open-by, 0em));
@@ -258,7 +262,7 @@ html[data-theme=habitus] .pn {
   left: -2.4em;
   width: 1.85em;
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .pn {
     left: -2.15em;
     width: 1.65em;
@@ -335,15 +339,13 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
 .hb-chain {
   position: fixed;
   right: 12px;
-  top: 74px;
-  width: 36px;
+  top: calc(var(--bar-h) + 10px);
   pointer-events: none;
   overflow: visible;
   z-index: 2;
 }
-@media (max-width: 1400px) {
-  .hb-chain { right: 6px; width: 28px; }
-  .hb-chain text { font-size: 10px; }
+@media (max-width: 87.5em) {
+  .hb-chain { right: 6px; }
 }
 .hb-chain .cb {
   fill: var(--leaf);
@@ -374,13 +376,7 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
   stroke-dasharray: 0.01 2.2;
   stroke-linecap: round;
 }
-.hb-chain text {
-  font: 400 10.5px/1 var(--f-label);
-  font-variant-numeric: oldstyle-nums;
-  fill: var(--ground-soft);
-  text-anchor: end;
-}
-@media (max-width: 1260px) {
+@media (max-width: 78.75em) {
   .hb-chain { display: none; }
 }
 
@@ -520,7 +516,8 @@ html[data-theme=habitus] .margin.left > .dlg {
   left: 8px;
   right: 20px;
 }
-@media (max-width: 1500px) {
+html[data-theme=habitus] .margin.left { --thr-in: 20px; }
+@media (max-width: 93.75em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg {
@@ -528,7 +525,7 @@ html[data-theme=habitus] .margin.left > .dlg {
     right: 18px;
   }
 }
-@media (max-width: 1120px) {
+@media (max-width: 70em) {
   html[data-theme=habitus] .margin.left > .gloss,
   html[data-theme=habitus] .margin.left > .summon,
   html[data-theme=habitus] .margin.left > .dlg { right: 12px; }
@@ -851,8 +848,7 @@ html[data-theme=habitus] .page.memory.you .entry {
   padding: 36px 50px 48px;
   position: relative;
 }
-/* Night Your memory: warm lamp-lit mahogany-sepia herbarium cabinet so it remains an unmistakably
-   different room from the ice-cold obsidian optical dark field of Agents' memory even at night. */
+/* Night Your memory: warm lamp-lit mahogany-sepia herbarium cabinet */
 html[data-theme=habitus][data-light=night] .page.memory.you {
   --ground: #2D211B;
   --ground-2: #241A15;
@@ -959,75 +955,6 @@ html[data-theme=habitus] .hn p.mk-you {
 
 /* Decorated specimen figure inside Core / Dark field headers */
 
-/* ==========================================================================
-   AGENTS' MEMORY — THE DARK FIELD (Fixed #07090B plate, #D2CEC0 silica lines)
-   Local tokens inside .page.memory.agents leave html baseTokens intact!
-   ========================================================================== */
-html[data-theme=habitus] .page.memory.agents {
-  --ground: #07090B;
-  --ground-2: #0C0F12;
-  --leaf: #0C0F12;
-  --ink: #D2CEC0;
-  --ink-soft: #9D998C;
-  --ground-ink: #D2CEC0;
-  --ground-soft: #9D998C;
-  --rule: #3A3B38;
-  --hair2: #242628;
-  --accent: #FF4F6E;
-  --p-you: #FF4F6E;
-  --ink-you: #D2CEC0;
-  --p-claude: #7EA2FF;
-  --p-codex: #7EA2FF;
-  --p-antigravity: #7EA2FF;
-  --g-claude: #15191F;
-  --g-codex: #12161B;
-  --g-antigravity: #142F80;
-  --on-agent: #D2CEC0;
-  --hb-slip-edge: #000000;
-  background: var(--ground);
-  color: var(--ground-ink);
-  --soft: var(--ground-soft);
-}
-html[data-theme=habitus] .page.memory.agents .place-title {
-  color: #D2CEC0;
-}
-html[data-theme=habitus] .page.memory.agents .place-title .ep {
-  color: #9D998C;
-  border-left-color: #3A3B38;
-}
-html[data-theme=habitus] .page.memory.agents .yr {
-  color: #7EA2FF;
-  border-top-color: #242628;
-}
-html[data-theme=habitus] .page.memory.agents .mi {
-  color: #D2CEC0;
-}
-html[data-theme=habitus] .page.memory.agents .mi .md {
-  font-family: var(--f-mono);
-  color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .mi:hover {
-  background: rgba(126, 162, 255, 0.08);
-}
-html[data-theme=habitus] .page.memory.agents .mi.on {
-  background: #0C0F12;
-  color: #D2CEC0;
-  border-left-color: #7EA2FF;
-}
-/* Distinct physical stock per agent in Dark Field (not colour alone):
-   Claude Code: diagonal hatched left band; Codex: punched vertical perforation;
-   Antigravity: clipped Prussian-cyanotype plate. */
-html[data-theme=habitus] .page.memory.agents .conf {
-  color: #7EA2FF;
-}
-html[data-theme=habitus] .page.memory.agents .xref {
-  color: #9D998C;
-  border-bottom-color: #3A3B38;
-}
-html[data-theme=habitus] .page.memory.agents .xref:hover {
-  color: #D2CEC0;
-  border-bottom-color: #FF4F6E;
-}
 
 /* ==========================================================================
    DISCOVERIES — LIEFERUNG (Specimen-plate fascicle dossier)
@@ -1134,7 +1061,7 @@ html[data-theme=habitus] .verdicts .vb:hover {
 /* ==========================================================================
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
    ========================================================================== */
-@media (min-width: 1601px) {
+@media (min-width: 100.0625em) {
   html[data-theme=habitus] .disc-list .dl-h {
     font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
   }
@@ -1184,6 +1111,7 @@ html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }
+html[data-theme=habitus] .page.sources .src-when { font-variation-settings: "opsz" 18; }   /* a year is read stroke by stroke: 1658 is not 1638 */
 
 /* The leaf runs on under your margin: what stands there keeps off its edge. */
 html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16px; }
@@ -1192,3 +1120,5 @@ html[data-theme=habitus] :is(.book, .writing-page) .margin.right > * { right: 16
 html[data-theme=habitus] .writing-page.names .hb-leaf { top: calc(10 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(12 * var(--u)) !important; right: calc(12 * var(--u)); width: auto !important; }
 /* the slip is narrow: its three words keep to one line */
 html[data-theme=habitus] .margin .sug-acts { column-gap: var(--s-2); } html[data-theme=habitus] .margin .sug-acts button { font-size: calc(var(--t-2) * .94); }
+/* How another place, or another light, comes: the lens opens. */
+html[data-theme=habitus] .comes, html[data-theme=habitus][data-moves=light]::view-transition-old(root) { --comes: radial-gradient(circle at 50% 44%, #000 calc(var(--laid) * 102%), transparent calc(var(--laid) * 102% + .5%)); }

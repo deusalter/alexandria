@@ -596,14 +596,6 @@ export async function trashWork(archiveDir, workId) {
       if (!(await pathExists(trashDir))) break;
     }
 
-    const { closeWorkSourceStreams } = await import('../routes/pdf-source.mjs');
-    const releaseSourceGuard = await closeWorkSourceStreams(archiveDir, safeId);
-    try {
-      await renameWithRetry(bookDir, trashDir);
-    } finally {
-      releaseSourceGuard();
-    }
-
     const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
     const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
     const trashMeta = {
@@ -615,7 +607,20 @@ export async function trashWork(archiveDir, workId) {
       trashedAt: new Date().toISOString(),
       notesPreserved: true,
     };
-    await atomicWriteJson(safeResolve(trashDir, 'trash-meta.json'), trashMeta);
+    // Said in its folder before that goes: were the app to stop in between, the trash would not know of the book.
+    const saidIn = safeResolve(bookDir, 'trash-meta.json');
+    await atomicWriteJson(saidIn, trashMeta);
+
+    const { closeWorkSourceStreams } = await import('../routes/pdf-source.mjs');
+    const releaseSourceGuard = await closeWorkSourceStreams(archiveDir, safeId);
+    try {
+      await renameWithRetry(bookDir, trashDir);
+    } catch (err) {
+      await fs.unlink(saidIn).catch(() => {});
+      throw err;
+    } finally {
+      releaseSourceGuard();
+    }
     return { ok: true, id: trashId, workId: safeId, title, notesPreserved: true };
   });
 }
@@ -639,6 +644,13 @@ export async function listTrash(archiveDir) {
     }
     if (trashMeta && typeof trashMeta === 'object') {
       items.push({ ...trashMeta, id: trashMeta.id || entry.name });
+      continue;
+    }
+    // An older version of the app could stop before it had written this down.
+    const meta = await readJsonIfExists(safeResolve(trashBooksDir, entry.name, 'meta.json'), null).catch(() => null);
+    const when = Number(/-(\d{13})-[0-9a-f]{4}$/.exec(entry.name)?.[1]);
+    if (typeof meta?.id === 'string' && when) {
+      items.push({ id: entry.name, originalId: meta.id, title: meta.title || meta.id, author: meta.author || 'Unknown', trashedAt: new Date(when).toISOString(), notesPreserved: true });
     }
   }
 
@@ -789,7 +801,13 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
 
   const tNote = typeof trashedMeta.note === 'string' ? trashedMeta.note : '';
   const aNote = typeof activeMeta.note === 'string' ? activeMeta.note : '';
-  if (tNote.trim() && aNote.trim() && tNote.trim() !== aNote.trim()) {
+  // One that has the other in it already was made here, before the app stopped.
+  const has = (one, other) => `\n\n${one.trim()}\n\n`.includes(`\n\n${other.trim()}\n\n`);
+  if (aNote.trim() && has(tNote, aNote)) {
+    merged.note = tNote;
+  } else if (tNote.trim() && has(aNote, tNote)) {
+    merged.note = aNote;
+  } else if (tNote.trim() && aNote.trim()) {
     merged.note = `${tNote.trimEnd()}\n\n${aNote.trimStart()}`;
   } else if (!tNote.trim() && aNote.trim()) {
     merged.note = aNote;
@@ -848,14 +866,14 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
   await ensureDir(trashReplacedDir);
   const replacedStamp = `${originalId.slice(0, 120)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
   const replacedDir = safeResolve(trashReplacedDir, `restore-${replacedStamp}`);
+  merged.fingerprint = computeWorkFingerprint(merged.title, merged.author);
 
   if (keepActiveFiles) {
-    // Active folder stays at books/<originalId>; archive the un-recognised trashed folder first.
-    await renameWithRetry(trashDir, replacedDir);
+    // Active folder stays at books/<originalId>, and has what you said of both before the other is put away.
     if (trashedMeta.coverCustom === true && !activeMeta.coverCustom) {
       const copied = await copyCustomCoverFromDir(
         archiveDir,
-        replacedDir,
+        trashDir,
         trashedMeta,
         destDir,
         originalId,
@@ -875,8 +893,12 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
       merged.cover = activeMeta.cover;
       delete merged.coverCustom;
     }
+    await atomicWriteJson(destMetaPath, merged);
+    await renameWithRetry(trashDir, replacedDir);
   } else {
     // Make the trashed folder the active book again, setting the fresh re-import aside in trash/replaced/.
+    // What you said of that one is in it before: the app may stop at any moment.
+    await atomicWriteJson(safeResolve(trashDir, 'meta.json'), merged);
     await renameWithRetry(destDir, replacedDir);
     try {
       await renameWithRetry(trashDir, destDir);
@@ -902,12 +924,10 @@ async function mergeSameFileTrashedWork(archiveDir, safeTrashId, trashDir, trash
         if (typeof activeMeta.spineColor === 'string' && HEX_COLOR_RE.test(activeMeta.spineColor.trim())) {
           merged.spineColor = activeMeta.spineColor.trim().toLowerCase();
         }
+        await atomicWriteJson(destMetaPath, merged);
       }
     }
   }
-
-  merged.fingerprint = computeWorkFingerprint(merged.title, merged.author);
-  await atomicWriteJson(destMetaPath, merged);
   return { ok: true, work: merged, merged: true };
 }
 
@@ -1006,8 +1026,9 @@ export async function restoreWork(archiveDir, trashId) {
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
+    const { moved: _of, ...about } = restoredMeta; // where the paragraphs of the other went: here all have new names
     restoredMeta = {
-      ...restoredMeta,
+      ...about,
       id: targetWorkId,
       textIds: updatedTextIds,
       ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)
@@ -1015,6 +1036,7 @@ export async function restoreWork(archiveDir, trashId) {
         : {}),
       ...(Array.isArray(restoredMeta.toc) ? { toc: rewriteTocTree(restoredMeta.toc, textIdMap) } : {}),
       ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
+      ...(Array.isArray(restoredMeta.addedLater?.texts) ? { addedLater: { ...restoredMeta.addedLater, texts: restoredMeta.addedLater.texts.map((t) => ({ ...t, id: textIdMap.get(t.id) || t.id })) } } : {}),
     };
     await atomicWriteJson(destMetaPath, restoredMeta);
   }

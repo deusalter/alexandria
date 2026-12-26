@@ -10,9 +10,11 @@ import { tell, youSay } from '../read.js';
 import { behind, back, go, openTarget } from '../router.js';
 import { capitals } from '../script.js';
 import { state } from '../state.js';
+import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 import { yearOf } from '../years.js';
-import { fitTitle, inHand } from './library.js';
+import { fitTitle, inHand, nextTo } from './library.js';
+import { scale, textZoom } from '../scale.js';
 
 const CLOTHS = Object.entries({ '#7E1F22': 'Oxblood', '#A3262F': 'Madder', '#B8431F': 'Vermilion', '#A8552D': 'Rust', '#C9952F': 'Ochre', '#D0AE45': 'Straw', '#7C7C38': 'Olive', '#55643A': 'Moss', '#2F4F3A': 'Forest', '#1F3B33': 'Bottle green', '#2A6A6F': 'Teal', '#4F827C': 'Verdigris',
   '#5C7C90': 'Slate', '#1F3F5F': 'Navy', '#27408B': 'Ultramarine', '#232A4D': 'Midnight', '#4B2A45': 'Plum', '#7A2340': 'Wine', '#9C8BA6': 'Lilac', '#C9B79A': 'Sand', '#E0D6C0': 'Linen', '#EDE6D6': 'Ivory', '#5A3A26': 'Tobacco', '#1A1817': 'Black' });
@@ -31,7 +33,7 @@ const FIELDS = [
   ['note', 'Your note', w => w.note, v => ({ note: v })],
 ];
 const KEPT = ['title', 'short', 'author', 'authorSort', 'translator', 'year', 'yearLabel', 'language', 'edition', 'collections', 'tags', 'note', 'status', 'spineColor', 'binding'];
-const reading = w => (/reading/i.test(w.status || '') ? 'reading' : w.status === 'read' ? 'read' : 'unread');
+const reading = w => (/reading/i.test(w.status || '') ? 'reading' : /^read$/i.test(w.status || '') ? 'read' : 'unread');
 const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 function ocrLanguageLabel(raw) {
@@ -60,7 +62,8 @@ async function remove(w, button, fields, keepAll) {
   const stay = () => { button.disabled = fields.inert = false; button.textContent = 'Remove'; };
   if (!await keepAll()) { stay(); return; } // something you wrote is not kept yet, and says so
   try {
-    const gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    const next = nextTo(w.id), gone = await api('DELETE', '/api/works/' + encodeURIComponent(w.id));
+    if (next) store.set('libSel', next); // you stay where you were on the shelf
     await refresh(); go('#library', { replace: true });
     toast(`Removed “${w.short || w.title}”.`, 12000, { label: 'Undo', run: () => putBack(gone.id) });
   } catch (e) { stay(); toast(e.message, 6000); }
@@ -81,17 +84,17 @@ export function mountDetails(page, app, w) {
   const write = (patch, opts) => {
     const before = Object.fromEntries(Object.keys(patch).map(k => [k, w[k]]));
     for (const x of everyCopy()) Object.assign(x, patch); // every place shows it at once
+    const unsay = patch.status && youSay(A.get(w.id) || w, patch.status);
     const done = writing.then(() => api('PATCH', '/api/works/' + encodeURIComponent(w.id), patch, opts)).then(({ work }) => {
-      if (patch.status) youSay(w, patch.status);
       for (const x of everyCopy()) { for (const k of KEPT) if (k in work) x[k] = work[k]; nameless(x); tell(x); }
       emit('archive:changed', { changes: [{ kind: 'work', action: 'change', id: w.id }] }); draw();
-    }, e => { for (const x of everyCopy()) for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; throw e; });
+    }, e => { if (unsay) unsay(); for (const x of everyCopy()) { for (const k in before) if (x[k] === patch[k]) x[k] = before[k]; if (unsay) tell(x); } throw e; });
     writing = done.catch(() => {}); return done;
   };
   const rows = [];
   function field([id, label, of, patchOf]) {
     const text = () => String(of(w) ?? '');
-    const box = h('textarea', { id: 'det-' + id, placeholder: 'Add', autocomplete: 'off', spellcheck: String(id === 'note'), rows: id === 'note' ? 3 : 1 });
+    const box = h('textarea', { id: 'det-' + id, placeholder: 'Add', autocomplete: 'off', spellcheck: String(id === 'note'), rows: 1 });
     const said = h('span', { class: 'det-said', role: 'status' });
     let kept = text(), was = kept, wait = 0;
     box.value = kept;
@@ -114,7 +117,7 @@ export function mountDetails(page, app, w) {
     rows.push({ keep, follow: () => { if (document.activeElement !== box && box.value === kept) box.value = kept = text(); } });
     return h('div', { class: 'det-row' + (id === 'note' ? ' tall' : '') }, h('label', { for: 'det-' + id }, label), box, said, id === 'note' ? bookNames(box) : null);
   }
-  /** An empty note of yours, once you are in it: the templates for a book lie under it. */
+  /** An empty note of yours, once you are in it: the templates for a book lie in it, under where you write. Their room is there before, so nothing moves. */
   function bookNames(box) {
     let given = null;
     const names = offer('book', {
@@ -133,20 +136,10 @@ export function mountDetails(page, app, w) {
     takesBack(box, () => given);
     const held = h('div', { class: 'det-names' }, names);
     box.addEventListener('input', () => {
-      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is below stays where it is while you write
+      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is around stays where it is while you write
       names.sync();
     });
     box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
-    /* The column stands on its foot, so more in it would push your note up from under the pointer: from here on it keeps
-       its top and grows downwards. The names then stay, so nothing moves under a press on something else. */
-    box.addEventListener('focus', () => {
-      if (held.parentElement.classList.contains('in')) return;
-      const top = fields.offsetTop, left = fields.firstElementChild; // the rows beside keep their height too
-      Object.assign(left.style, { height: left.offsetHeight + 'px', alignSelf: 'start' });
-      Object.assign(fields.style, { top: top + 'px', bottom: 'auto', maxHeight: `calc(100% - ${top}px)` });
-      held.parentElement.classList.add('in');
-      addEventListener('resize', () => [fields, left].forEach(e => e.removeAttribute('style')), { once: true });
-    });
     return held;
   }
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
@@ -175,13 +168,26 @@ export function mountDetails(page, app, w) {
   }
   const made = FIELDS.map(field), clothRow = row('Cloth', cloth), dyed = () => { dyes(); clothRow.firstChild.textContent = w.cover && w.binding !== 'cloth' ? 'Spine' : 'Cloth'; }; // behind a picture only the spine is seen
   const ocrRow = w.machineReading ? row('Text', h('span', { class: 'det-val' }, 'Read by a machine · ' + ocrLanguageLabel(w.ocr?.language || w.language))) : null;
+  // Chapters an earlier version of the app left out, which came since. They can go again, and come back once more.
+  const addedRow = row('Added later');
+  function sayAdded() {
+    const came = (A.get(w.id) || w).addedLater?.texts || []; addedRow.hidden = !came.length;
+    addedRow.replaceChildren(addedRow.firstChild, h('div', { class: 'det-cover' }, came.map(t => h('a', { class: 'word', href: '#reader/' + t.id }, t.title)), h('button', { type: 'button', class: 'word', onclick: e => addedGo(e.target, 'DELETE') }, 'Take out')));
+  }
+  async function addedGo(button, how) {
+    if (button) button.disabled = true;
+    try { await writing; await api(how, `/api/works/${encodeURIComponent(w.id)}/added`); await refresh(); if (how === 'DELETE') toast('Taken out.', 12000, { label: 'Undo', run: () => addedGo(null, 'POST') }); }
+    catch (e) { toast(e.message, 12000, how === 'POST' ? { label: 'Try again', run: () => addedGo(null, how) } : undefined); }
+    if (page.isConnected) { sayAdded(); (button ? status.querySelector('[tabindex="0"]') : addedRow.querySelector('button'))?.focus({ preventScroll: true }); }
+  }
+  sayAdded();
   // Marks that went to their words when the book was read in again.
-  const moved = A.annotations.filter(a => a.was && a.workId === w.id).length;
-  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: e => { e.target.disabled = true; marksGo([w.id], 'back'); } }, 'Step back'))) : null;
-  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
+  const moved = A.annotations.filter(a => a.was && a.was.target !== a.target && a.workId === w.id).length;
+  const movedRow = moved ? row('Marks', h('div', { class: 'det-cover' }, h('span', { class: 'det-val' }, `${moved.toLocaleString()} moved to ${moved === 1 ? 'its' : 'their'} words`), h('button', { type: 'button', class: 'word', onclick: async ({ target }) => { target.disabled = true; if (!await marksGo([w.id], 'back')) { target.disabled = false; target.focus(); } } }, 'Step back'))) : null;
+  fields.append(h('div', null, made.slice(0, 7)), h('div', null, row('Reading', status), made.slice(7), ocrRow, addedRow, movedRow, row('Cover', h('div', { class: 'det-cover' }, binding, another, pictures)), clothRow));
 
   // ----- the book itself, bound as you say -----
-  const U = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
+  const U = () => scale * textZoom();
   const ctx = { alone: true, all: [w], works: [w], groups: [{ name: '', ids: [w.id] }], selected: w.id, matches: null, select() {}, open: () => app.go(openTarget(w.id)), room: () => ({ row: shelf.clientHeight, case: shelf.clientHeight }) };
   const fit = () => page.style.setProperty('--book-w', Math.min(420 * U(), shelf.clientHeight - 160 * U()) * .66 + 'px');
   if (currentTheme().outlines) slot('shelf', shelf, ctx, plainBook); else plainBook(shelf, ctx);

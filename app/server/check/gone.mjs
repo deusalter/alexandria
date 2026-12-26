@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-import { canonicalPathKey as keyOf } from '../sync/names.mjs';
+import { canonicalPathKey as keyOf, numberInName } from '../sync/names.mjs';
 import { removedFrom, removedMarkName } from '../sync/removed.mjs';
 import { isOnlineOnly, statOrNull } from './files.mjs';
 import { marksIn } from './spoiled.mjs';
@@ -67,17 +67,32 @@ const isCopyOf = (stampFor, t, rel) => t.startsWith('.trash/') && Boolean(t.star
  */
 async function marksTrashed(base, trash, rel, inCloud) {
   const { trashStampFor } = await import('../history/engine.mjs');
-  const { start, end } = removedMarkName(path.posix.basename(rel, '.jsonl'));
+  const { start } = removedMarkName(path.posix.basename(rel, '.jsonl'));
   const copies = [];
   for (const [t, when] of trash) {
-    // Without that ending it is the wording before a change, and says nothing of a removal.
-    const alone = t.startsWith('.trash/') && t.endsWith(end) && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
+    // The wording before a change says "copy" instead, and nothing of a removal. Version 0.2.0 gave a removed mark no ending.
+    const alone = t.startsWith('.trash/') && t.endsWith('.jsonl') && t.slice(7).replace(/^[^Z]*Z-[0-9a-f]+-/i, '').startsWith(start);
     if (!alone && !isCopyOf(trashStampFor, t, rel)) continue;
     if (isOnlineOnly(await statOrNull(at(base, t)), inCloud)) { copies.push([when, () => true, alone]); continue; } // it is not fetched to be asked
     const ids = new Set(marksIn(await fs.readFile(at(base, t)).catch(() => Buffer.alloc(0))).map((m) => m.id));
     copies.push([when, (id) => ids.has(id), alone]);
   }
   return { copies, removed: await removedFrom(base, rel) };
+}
+
+/** What an agent keeps and what it proposed: whether each of these records lies in the trash by itself, put there after `after`. */
+async function recordsTrashed(base, trash, rel, ids, after) {
+  const agent = /^memory\/agents\/([^/]+)\/[^/]+\.jsonl$/.exec(rel)?.[1];
+  if (!agent && rel !== 'proposals/notes.jsonl') return false;
+  const left = new Set(ids);
+  if (!left.size) return false;
+  for (const [t, when] of trash) {
+    if (when < after || !t.endsWith('.json') || !t.startsWith(agent ? 'trash/agent-memory/' : 'trash/proposals/')) continue;
+    const it = await fs.readFile(at(base, t), 'utf8').then(JSON.parse).catch(() => null);
+    const was = agent ? it?.entry : it?.proposal;
+    if (was && (!agent || was.agent === agent)) left.delete(was.id);
+  }
+  return !left.size;
 }
 
 /**
@@ -157,7 +172,7 @@ export async function readPast(base, { known = {}, settled = () => false, since 
   let trash = null;
   return { days, since, last, versions, on, trash: () => (trash ||= (async () => {
     const files = await readTrash(base, inCloud);
-    return { files: new Map(files), knows: await trashKnows(base, files, inCloud), marks: (rel) => marksTrashed(base, files, rel, inCloud) };
+    return { files: new Map(files), knows: await trashKnows(base, files, inCloud), marks: (rel) => marksTrashed(base, files, rel, inCloud), records: (rel, ids, after) => recordsTrashed(base, files, rel, ids, after) };
   })()) };
 }
 
@@ -240,8 +255,8 @@ export async function findGone(base, { files, unread, past, known = {}, settled 
     if (!PAGE_RE.test(rel)) return false;
     const [top, second] = rel.split('/');
     const beside = [...files.keys()].filter((f) => f.startsWith(`${top}/${second}/`) && PAGE_RE.test(f) && isNew(f, was));
-    const numberOf = (f) => Number(/^\d{1,3}(?!\d)/.exec(path.posix.basename(f))?.[0]);   // more digits are a year or a date
-    if (top === 'manuscripts' && numberOf(rel) >= 0 && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
+    const numberOf = (f) => numberInName(path.posix.basename(f));
+    if (top === 'manuscripts' && numberOf(rel) !== null && beside.some((f) => numberOf(f) === numberOf(rel))) return true;
     if (!beside.length) return false;
     const words = await wordsOf(was);
     if (!words) return false;
