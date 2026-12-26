@@ -63,14 +63,13 @@ try {
     assert.equal((await of('three')).title, 'Only this one');
   });
 
-  await runner.check('names: gone on a press, a key and a scroll, and the newest title is the one given back', async () => {
-    for (const how of ['press', 'key', 'scroll']) {
+  await runner.check('names: gone on a press and a key, and the newest title is the one given back', async () => {
+    for (const how of ['press', 'key']) {
       await put(); await away();
       await page.hover('#two');
       await shows('A second one');
       if (how === 'press') await page.mouse.down();
-      else if (how === 'key') await page.keyboard.press('Shift');
-      else await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+      else await page.keyboard.press('Shift');
       await unshown();
       assert.equal((await of('two')).title, null, `${how}: still lent while the pointer rests`);
       if (how === 'press') await page.mouse.up();
@@ -89,6 +88,47 @@ try {
     await page.evaluate(() => document.getElementById('probe').remove());
     await unshown();
     await away();
+  });
+
+  await runner.check('names: a scroll of something else leaves it; it goes when the thing moves, and comes once it lies still', async () => {
+    await put(); await away();
+    await page.hover('#two');
+    await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+    await shows('A second one'); // a scroll that moves nothing does not stop it from coming
+    await page.evaluate(() => document.getElementById('probe').dispatchEvent(new Event('scroll')));
+    await page.waitForTimeout(150);
+    assert.equal(await said(), 'A second one', 'nor put it away');
+    // It slides under the pointer, never out from under it.
+    await page.evaluate(() => new Promise((done) => {
+      const box = document.getElementById('probe'); let n = 0;
+      const step = () => { box.style.top = `${300 + (++n % 2) * 4}px`; if (n < 20) setTimeout(step, 40); else done(); };
+      step();
+      window.__moving = true;
+    }).then(() => { window.__moving = false; }));
+    await shows('A second one');
+    await page.evaluate(() => { document.getElementById('probe').style.top = '304px'; });
+    await unshown();
+    await shows('A second one');
+    await away();
+  });
+
+  await runner.check('names: what the app writes meanwhile stays its own, and a title emptied leaves no empty box', async () => {
+    await put(); await away();
+    await page.hover('#one');
+    await shows('Close (Esc)');
+    await page.evaluate(() => document.getElementById('one').setAttribute('aria-description', 'Written by the app'));
+    await away();
+    assert.deepEqual(await of('one'), { title: 'Close (Esc)', label: null, described: 'Written by the app' });
+    await put(); await away();
+    await page.hover('#two');
+    await shows('A second one');
+    await page.evaluate(() => { document.getElementById('two').title = ''; });
+    await unshown();
+    assert.deepEqual(await of('two'), { title: null, label: null, described: null });
+    await page.evaluate(() => { document.getElementById('two').title = 'Back again'; });
+    await shows('Back again');
+    await away();
+    assert.deepEqual(await of('two'), { title: 'Back again', label: null, described: null });
   });
 
   await runner.check('names: said for what Tab comes to, under it, gone on Esc; not for a focus given by the app', async () => {

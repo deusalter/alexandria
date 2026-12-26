@@ -16,9 +16,16 @@ export function dayField({ label, className = null, onPick }) {
   const first = (info() || 1) % 7; // the day a week begins with, 0 a Sunday
 
   function set(value) {
+    const was = button.value;
     button.value = value || '';
     button.textContent = value ? longDate(value) : '–';
     button.setAttribute('aria-description', value ? longDate(value) : 'none');
+    // Another has set the day while the month lies open: it goes there with it.
+    if (!leaf || button.value === was) return;
+    if (value) on = dayOf(value);
+    const turn = leaf.contains(document.activeElement) ? document.activeElement.dataset.turn : null, inside = leaf.contains(document.activeElement);
+    draw(inside && !turn);
+    if (turn) leaf.querySelector(`[data-turn="${turn}"]`).focus({ preventScroll: true });
   }
 
   function shut(back = false) {
@@ -32,8 +39,8 @@ export function dayField({ label, className = null, onPick }) {
 
   function take(value) {
     const was = button.value;
-    set(value);
     shut(true);
+    set(value);
     if (value !== was) onPick(value || null);
   }
 
@@ -41,7 +48,7 @@ export function dayField({ label, className = null, onPick }) {
     const y = on.getFullYear(), m = on.getMonth(), from = plus(new Date(y, m, 1, 12), -((new Date(y, m, 1).getDay() - first + 7) % 7));
     const today = iso(), turn = (by, name, mark) => h('button', { type: 'button', class: 'day-turn', 'aria-label': name, title: name, 'data-turn': by, onclick: () => { on = later(on, by); draw(false); leaf.querySelector(`[data-turn="${by}"]`).focus(); } }, mark);
     const weeks = [];
-    for (let d = from; !weeks.length || d.getMonth() === m; d = plus(d, 7)) {
+    for (let d = from; weeks.length < 6; d = plus(d, 7)) { // always six, so that the leaf is one size and its arrows stay put
       weeks.push(h('div', { role: 'row', class: 'day-week' }, [0, 1, 2, 3, 4, 5, 6].map((i) => {
         const day = plus(d, i), key = iso(day);
         return h('button', {
@@ -55,8 +62,8 @@ export function dayField({ label, className = null, onPick }) {
       h('div', { role: 'grid', 'aria-label': `${MONTHS[m]} ${y}` },
         h('div', { role: 'row', class: 'day-week day-names' }, [0, 1, 2, 3, 4, 5, 6].map((i) => h('span', { role: 'columnheader', 'aria-label': DAYS[(first + i) % 7] }, DAYS[(first + i) % 7].slice(0, 2)))),
         weeks),
-      button.value ? h('button', { type: 'button', class: 'word day-none', onclick: () => take('') }, 'No day') : null,
-    ].filter(Boolean));
+      h('button', { type: 'button', class: 'word day-none', style: button.value ? null : 'visibility:hidden', onclick: () => take('') }, 'No day'),
+    ]);
     if (focus) leaf.querySelector('[tabindex="0"]').focus({ preventScroll: true });
   }
 
