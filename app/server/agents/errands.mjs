@@ -27,6 +27,7 @@ import {
   recordOutbound,
   updateProposedNoteStatus,
 } from '../memory/index.mjs';
+import { pointedAt } from '../memory/as-given.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { AGENT_DISPLAY_NAME, assertAgentAllowedOnArchive, normalizeAgentId, streamAgentReply } from './cli.mjs';
 import { draftAsBook } from './draft-near.mjs';
@@ -162,7 +163,7 @@ async function mayGo(archiveDir, about) {
 }
 // They are somebody's words, maybe a book's: they stand with the material, and are no more an instruction than that is.
 const askedAbout = (rec) => (rec.about ? ['It is asked about the words that stand first in the material.'] : []);
-const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==\n"${rec.about.quote}"\n\n${body}` : body);
+const withAbout = (rec, body) => (rec.about ? `== The words it is asked about ==\n"${pointedAt(rec.about).quote}"\n\n${body}` : body);
 
 // A draft of yours is read as a book is: `workId` is its id then, and `textId` its chapter's.
 const isDraft = (id) => String(id || '').startsWith('ms-');
@@ -483,7 +484,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
     place: 'errand',
     threadId: id,
     items: [{ ref: `${id}:question`, kind: 'errand-question', title: 'Your question', text: rec.question },
-      ...(rec.about ? [{ ref: rec.about.ref, workId: rec.about.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: rec.about.quote }] : []), ...items],
+      ...(rec.about ? [{ ref: rec.about.ref, workId: rec.about.workId || undefined, kind: 'anchor', title: 'The words it is asked about', text: pointedAt(rec.about).quote }] : []), ...items],
     excluded: (excluded || []).slice(0, 30),
   });
   const raw = await streamAgentReply({

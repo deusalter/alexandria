@@ -42,7 +42,7 @@ import { realQuote } from '../agents/quotes.mjs';
 import { formerRefs, learnNoteRules, notesNow } from '../notes/moved-outside.mjs';
 import { closedNames, definitionsIn, hideClosedNames, withoutNames } from '../memory/closed-names.mjs';
 import { besideABook } from '../../ui/desk/proposed-place.js';
-import { closed, NOTES, struck } from '../../ui/desk/withheld.js';
+import { asGiven, withoutNotes } from '../memory/as-given.mjs';
 
 const PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
 /** It does not repeat what was asked for: a private name would be hidden in it, and that tells that there is one. */
@@ -73,8 +73,6 @@ function blockPlainText(block) {
   return '';
 }
 
-/** A chapter of a draft as an agent is sent it: your notes to yourself stay with you. */
-const draftForAgents = (text) => closed(struck(text, NOTES));
 const chapterText = (ch) => ch.rawText || (Array.isArray(ch.text) ? ch.text.join('\n\n') : '');
 
 function escapeMaterialTag(str) {
@@ -694,7 +692,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
 
     // 1. Direct single-work lookup (`w-*`)
     if (ref.startsWith('w-')) {
-      const work = await getWorkById(resolvedArchiveDir, ref);
+      const work = asGiven.work(await getWorkById(resolvedArchiveDir, ref));
       if (work) {
         const workEx = matchExclusion(exclusions, work.id, { workId: work.id, kind: 'work' }, archiveMap);
         if (workEx) {
@@ -783,7 +781,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
 
     // Fast metadata-only archive load (zero chapter JSON blocks loaded!) for passages, manuscripts, annotations, memories.
-    const archive = await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false });
+    const archive = asGiven(await loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }));
 
     // 2b. Quoted passages attached to works
     for (const w of archive.works) {
@@ -817,7 +815,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       if (ch) {
         const ex = matchExclusion(exclusions, ch.id, { manuscriptId: ms.id, kind: 'chapter' }, archiveMap);
         if (ex) return await blockAndLog(ch.id, ex, 'This manuscript is marked private and will not be sent to agents.');
-        const body = draftForAgents(chapterText(ch));
+        const body = chapterText(ch);
         await went({ items: [{ ref: ch.id, kind: 'chapter', title: `${ms.title} · ${ch.title}`, text: body }] });
         return toolResult(say.wrapped(ch.id, 'human', `${ms.title} · ${ch.title}`, body));
       }
@@ -840,7 +838,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const own = await withArchiveIndex(resolvedArchiveDir, (idx) => memoryEntries(idx.db)
       .map(({ rel_path: rel, m }) => ({ m, now: asked(rel, m.id) })).find(({ now }) => now.id === ref));
     if (own) {
-      const mem = { ...own.m, id: own.now.id };
+      const mem = { ...asGiven.day(own.m), id: own.now.id };
       const ex = own.now.hit;
       if (ex) return await blockAndLog(mem.id, ex, 'This memory is marked private and will not be sent to agents.');
       const body = (Array.isArray(mem.text) ? mem.text : []).join('\n\n');
@@ -859,7 +857,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     const limit = Math.max(1, Math.min(100, Number(args?.limit) || 50));
 
     const [archive, { exclusions, archiveMap }] = await Promise.all([
-      loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }),
+      loadArchive(resolvedArchiveDir, { includeBlocks: false, includeTexts: false }).then(asGiven),
       loadPrivacyContext(),
     ]);
 
@@ -1315,7 +1313,8 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
       const result = await dispatchTool(toolName, toolArgs);
       // The one way an answer leaves: what you closed is not named in it. What is read is sent whole, the others hold excerpts.
       const whole = toolName === 'read_passage' || toolName === 'propose_note';
-      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, part.text, { whole });
+      const its = toolName === 'propose_note' || toolName.endsWith('_own_memory'); // these answer with what the agent wrote itself
+      for (const part of result.content) part.text = await hideClosedNames(resolvedArchiveDir, its ? part.text : await withoutNotes(resolvedArchiveDir, part.text), { whole });
       if (result.content.length > 1) result.content = [{ type: 'text', text: result.content.map((part) => part.text).join('\n\n') }];
       return { jsonrpc: '2.0', id, result };
     }
