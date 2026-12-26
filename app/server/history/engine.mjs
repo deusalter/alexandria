@@ -16,11 +16,13 @@ import {
   wordCount,
 } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
+import { computeLineDiff } from '../line-diff.mjs';
 import { bringChapterBack } from '../manuscripts/draft.mjs';
 import { createVersionSnapshot, listVersions as listManuscriptVersions, loadVersionFull } from '../manuscripts/versions.mjs';
 import { asPutBack, chapterFilesOf, isManuscriptId, manuscriptMetaPath, numberInName, stemBesideChapter, withManuscriptLock } from '../manuscripts/paths.mjs';
 import { copiesInOrder, daysOfCopies, draftsFromObsidian, namesWithoutNumber, printOf } from './first-days.mjs';
 import { forgetRenames, namesOfNote, nameThen, wentElsewhere } from './renamed.mjs';
+import { renamedOutside } from '../notes/renamed-outside.mjs';
 import { enqueueArchiveOp } from '../notes/index-db.mjs';
 import { bringingBack } from '../sync/removed.mjs';
 import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
@@ -519,71 +521,6 @@ export function classifyHistoryPath(relPath, sampleText = null) {
   return { domain: 'other', title: rel, openRoute: null };
 }
 
-export function computeLineDiff(currentText, otherText, { maxLcsLines = 400 } = {}) {
-  const a = String(currentText ?? '').replace(/\r\n/g, '\n').split('\n');
-  const b = String(otherText ?? '').replace(/\r\n/g, '\n').split('\n');
-  if (a.length === b.length && a.every((l, i) => l === b[i])) {
-    return a.map((text) => ({ type: 'same', text }));
-  }
-
-  let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start]) start++;
-  let endA = a.length - 1;
-  let endB = b.length - 1;
-  while (endA >= start && endB >= start && a[endA] === b[endB]) {
-    endA--;
-    endB--;
-  }
-
-  const out = [];
-  for (let i = 0; i < start; i++) out.push({ type: 'same', text: a[i] });
-  const midA = a.slice(start, endA + 1);
-  const midB = b.slice(start, endB + 1);
-
-  if (midA.length === 0) {
-    for (const text of midB) out.push({ type: 'added', text });
-  } else if (midB.length === 0) {
-    for (const text of midA) out.push({ type: 'removed', text });
-  } else if (midA.length <= maxLcsLines && midB.length <= maxLcsLines) {
-    const m = midA.length;
-    const n = midB.length;
-    const dp = new Uint32Array((m + 1) * (n + 1));
-    const stride = n + 1;
-    for (let i = m - 1; i >= 0; i--) {
-      for (let j = n - 1; j >= 0; j--) {
-        if (midA[i] === midB[j]) {
-          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
-        } else {
-          const down = dp[(i + 1) * stride + j];
-          const right = dp[i * stride + (j + 1)];
-          dp[i * stride + j] = down >= right ? down : right;
-        }
-      }
-    }
-    let i = 0;
-    let j = 0;
-    while (i < m && j < n) {
-      if (midA[i] === midB[j]) {
-        out.push({ type: 'same', text: midA[i] });
-        i++;
-        j++;
-      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-        out.push({ type: 'removed', text: midA[i++] });
-      } else {
-        out.push({ type: 'added', text: midB[j++] });
-      }
-    }
-    while (i < m) out.push({ type: 'removed', text: midA[i++] });
-    while (j < n) out.push({ type: 'added', text: midB[j++] });
-  } else {
-    for (const text of midA) out.push({ type: 'removed', text });
-    for (const text of midB) out.push({ type: 'added', text });
-  }
-
-  for (let i = endA + 1; i < a.length; i++) out.push({ type: 'same', text: a[i] });
-  return out;
-}
-
 function historyDaysDir(archiveDir) {
   return safeResolve(archiveDir, HISTORY_DIR_NAME, 'days');
 }
@@ -904,6 +841,19 @@ const namePrint = { exact: (p) => sha256Buf(Buffer.from(normalizePosix(p), 'utf8
 const pagePrint = (p) => (foldCase ? namePrint.any(p) : namePrint.exact(p));
 const pagePrints = (p) => [namePrint.exact(p), namePrint.any(p)];
 
+/**
+ * What a day is called that was kept before one page came back, when that page `isGone`; else null. An earlier version of the
+ * app wrote only the name of the file: no page that is left in `files` has it then.
+ */
+function nameWithout(m, files, isGone) {
+  if (typeof m.name !== 'string') return null;
+  const day = / came back( from \d{1,2} [A-Z][a-z]+ \d{4})?$/.exec(m.name);
+  if (m.namedAfter) return isGone(m.namedAfter) ? `Before a page came back${day?.[1] || ''}` : null;
+  const file = /^Before restoring (?!archive to \d)(.+)$/.exec(m.name)?.[1];
+  const has = (f) => { const its = `${path.posix.basename(f.path)} (`; return file.startsWith(its) || (m.name.length >= 119 && its.startsWith(file)); }; // it was cut at 120
+  return file && !files.some(has) ? 'Before a page came back' : null;
+}
+
 /** A day without some pages: { day, objs, entries }, or null when it has none of them. */
 function withoutPages(m, isGone) {
   const files = m.files.filter((f) => !isGone(f.path));
@@ -915,11 +865,13 @@ function withoutPages(m, isGone) {
     named[key] = m[key].filter((x) => x && !isGone(x.path ?? x));
     if (named[key].length !== m[key].length) unnamed = true;
   }
-  const entries = m.files.length - files.length;
-  if (!entries && !unnamed) return null;
+  const entries = m.files.length - files.length, name = nameWithout(m, files, isGone);
+  if (!entries && !unnamed && !name) return null;
   const { counts, totalBytes } = computeSnapshotCounts(files);
   const objs = m.files.filter((f) => f.obj && isGone(f.path)).map((f) => f.obj);
-  return { day: { ...m, counts, totalBytes, ...named, files }, objs, entries };
+  const day = { ...m, counts, totalBytes, ...named, files };
+  if (name) Object.assign(day, { name, namedAfter: undefined }); // what is undefined is not written
+  return { day, objs, entries };
 }
 
 /**
@@ -1010,6 +962,36 @@ async function writeForgotten(archiveDir, r) {
   r.written = JSON.stringify(rec);
 }
 
+const ASIDE_RE = /^pre-history-restore-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})(?:-(\d{3}))?Z-/;
+/**
+ * Removes the forgotten pages among what was put aside when you went back to a whole day (`.trash/pre-history-restore-…/`,
+ * where each lies under its own path). What an interrupted going back may still put back stays until that has ended.
+ */
+async function forgetPutAside(archiveDir, records, done) {
+  const forgetting = forgettingOf(records), trash = safeResolve(archiveDir, '.trash'), there = await safeReadDir(trash);
+  const underway = there.filter((e) => e.isFile() && e.name.startsWith('.history-restore-in-progress-'));
+  const needed = String(await Promise.all(underway.map((e) => fs.readFile(path.join(trash, e.name), 'utf8').catch(() => ''))));
+  for (const e of there) {
+    const [, day, h, m, s, ms = '000'] = (e.isDirectory() && ASIDE_RE.exec(e.name)) || [];
+    if (!day) continue;
+    const dir = path.join(trash, e.name), at = `${day}T${h}:${m}:${s}.${ms}Z`;
+    for (const f of await fs.readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) {
+      const abs = path.join(f.parentPath, f.name), page = normalizePosix(path.relative(dir, abs)), its = f.isFile() ? forgetting({ at }, page) : [];
+      if (!its.length) continue;
+      const st = await safeStat(abs);
+      try {
+        if (needed.includes(e.name)) throw new Error('It may still be put back.');
+        await fs.unlink(abs);
+        done.removedCopies += 1;
+        done.freedBytes += st?.size || 0;
+        for (let up = f.parentPath; up !== trash; up = path.dirname(up)) await fs.rmdir(up); // until one is not empty
+      } catch (err) {
+        if (err.code !== 'ENOENT' && await safeStat(abs)) done.stuck.push({ file: `.trash/${e.name}/${page}`, pages: its.flatMap((r) => r.pages) });
+      }
+    }
+  }
+}
+
 /**
  * Takes what was forgotten out of days from before that have it still, or again, and removes kept copies that could not be
  * removed then. manifests: the days that are on the disk now. unreadable: the names of those that cannot be read.
@@ -1075,6 +1057,7 @@ async function finishForgetting(archiveDir, records, manifests, unreadable = [])
     r.files = left;
     await writeForgotten(archiveDir, r);
   }
+  await forgetPutAside(archiveDir, records, done);
   return done;
 }
 
@@ -1139,6 +1122,7 @@ export async function captureArchiveSnapshotUnlocked(
   archiveDir,
   {
     name = null,
+    namedAfter = null, // the page that `name` speaks of
     auto = false,
     checkpoint = false,
     day = null,
@@ -1277,6 +1261,7 @@ export async function captureArchiveSnapshotUnlocked(
     day: dayStr,
     at: atDate.toISOString(),
     name: cleanName,
+    ...(cleanName && namedAfter ? { namedAfter } : {}),
     auto: Boolean(auto && !cleanName && !checkpoint),
     machineTag: tag,
     counts,
@@ -1968,6 +1953,20 @@ async function thrownAway(archiveDir, relPath, since) {
   return (await listTrash(archiveDir)).items.some((t) => t.trashedAt > since && `${pageKey(relPath)}/`.startsWith(`${pageKey(`memory/notes/${t.originalPath}`)}/`));
 }
 
+/** Where the note is that was called so among your notes, by its path there. Null when none is, or the last one of that name is gone. */
+export async function noteThatWas(archiveDir, notePath) {
+  const base = path.resolve(archiveDir), top = 'memory/notes/', was = normalizePosix(top + notePath);
+  const out = renamedOutside(base, was.slice(top.length)), [went] = await wentElsewhere(base, was);
+  // Many notes begin with the same name. The last one that had it is meant, whoever renamed it.
+  if (!out || (went && went.since > (out.to ? out.at : out.wrote))) {
+    const now = await noteNow(base, was);
+    return now === was ? null : now.slice(top.length);
+  }
+  if (!out.to || (await thrownAway(base, was, out.at))) return null;
+  const last = await noteNow(base, top + out.to); // the app may have renamed it since
+  return (await safeStat(safeResolve(base, ...last.split('/')))) ? last.slice(top.length) : null;
+}
+
 function parseTrashTimestampIso(tsStr) {
   // Compact format from buildTrashFileName(): YYYYMMDDTHHMMSSmmmZ
   const compact = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z$/i.exec(tsStr);
@@ -2513,6 +2512,7 @@ async function restorePageVersionUnlocked(
     const { nameOfCopyBefore } = await import('./page-names.mjs');
     const cp = await captureArchiveSnapshotUnlocked(base, {
       name: await nameOfCopyBefore(base, loaded.meta.day, resolvedPath),
+      namedAfter: resolvedPath,
       checkpoint: true,
       prune: false,
     });
@@ -2569,6 +2569,7 @@ export async function finishForgettingNow(archiveDir) {
   await withHistoryLock(base, async () => {
     const manifests = await readAllSnapshotManifests(base), records = await readForgotten(base);
     if (manifests.some((m) => m._whole) || records.some((r) => r.files.length)) await finishForgetting(base, records, manifests, manifests._unreadable);
+    else await forgetPutAside(base, records, { removedCopies: 0, freedBytes: 0, stuck: [] });
   });
 }
 

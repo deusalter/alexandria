@@ -5,7 +5,7 @@ import { afterYou, onFiles } from '../bus.js';
 import { curly, h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { keepSettled, svg } from '../mind/join.js';
-import { clause, dayOf, firstOf, head, keepMark, madeFor, near, runs, today } from '../morning.js';
+import { clause, dayOf, firstOf, head, keepMark, lengthOf, madeFor, near, runs, today } from '../morning.js';
 import { toast } from '../pieces.js';
 import { tellAll } from '../read.js';
 import { hrefFor, leftOff, redraw } from '../router.js';
@@ -17,13 +17,18 @@ const caret = () => h('i', { class: 'mn-caret', 'aria-hidden': 'true' });
 
 /** Your words, *italics* as italics, with the caret in them where there is one. */
 const set = (words, at) => runs(words, at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text));
+/** What you wrote today, in the evening: paragraphs, in two columns when there is much of it. What was there before is soft. */
+function leaf(t, most) {
+  const pars = t.leaf(most), long = pars.reduce((n, p) => p.runs.reduce((n, r) => n + lengthOf(r.words), n), 0) > 100;
+  return [h('span', { class: 'mn-words mn-fit mn-today' + (long ? ' is-long' : '') }, pars.map(p => h('span', { class: 'mn-par' + (p.apart ? ' is-apart' : '') }, p.runs.map(r => (r.old ? h('span', { class: 'mn-before' }, set(r.words, r.at)) : set(r.words, r.at)))))), of(t.name, t.part)];
+}
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. most: so many words of it. */
 const DRAW = {
-  writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => [
+  writing: (t, big, most = big ? 70 : 34, w = near(t.words, t.at, most)) => (big && t.leaf ? leaf(t, most * 3) : [
     t.before && w.whole && most > (big ? 60 : 20) && t.before.length < 170 ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, set(w.words, w.at)),
     of(t.name, t.part),
-  ],
+  ]),
   reading: (t, big, most = big ? 42 : 32, on = t.said(big ? { most } : { least: Math.min(14, most), most })) => [
     h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
       on.next.map((p, i) => h('span', { class: 'mn-p' + ((i ? p : on.before + p).includes('\n') ? ' is-verse' : '') }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before), p)), t.pictures && t.name),
@@ -136,7 +141,7 @@ export function mount(main, route, ctx) {
   main.append(page); sheet.append(name);
   let gone = false;
   // Where you stopped: the last place you were in, whatever it was.
-  const onward = () => { const left = leftOff(); ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
+  const onward = () => { const left = leftOff(), late = page.querySelector('.mn-lead:has(.mn-today)')?.getAttribute('href'); if (late && !left?.startsWith(late.split('?')[0])) ctx.go(late); else ctx.go(left && !/^#library\b/.test(left) ? left : page.querySelector('.mn-reading, .mn-writing')?.getAttribute('href') || '#library'); };
   // The page an agent made for today while you were away is laid once, signed, and one Step back leaves the app's own.
   const lay = async () => {
     const day = dayOf(now);

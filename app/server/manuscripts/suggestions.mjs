@@ -102,6 +102,8 @@ export function proposal(raw, text, from, to) {
 }
 
 // ---- asking ----
+/** What an agent wrote instead of what it was asked for is no answer, and never taken for "there is nothing". */
+export const notReadable = (agent, partly = false) => `${AGENT_DISPLAY_NAME[agent] || agent} gave no answer that can be read${partly ? ' for some of it' : ''}. Try again.`;
 const running = new Map();
 // where: null for the whole draft, or [{ n, part?: { words, before, after, at } }]. tell(event, data) hears of each thing as it comes.
 export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, where = null }, { signal, tell, open, runner = null }) {
@@ -119,7 +121,7 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
     if (!jobs.length) throw fail(400, 'There are no words here yet.');
     const items = jobs.map((j) => { const send = (a, b) => closed(j.open.slice(a, b)).trim(), item = { ref: formatChapterId(id, j.c.n), manuscriptId: id, kind: 'chapter', title: j.c.title || manuscript.title, text: send(j.from, j.to) }; if (j.part) { j.before = send(Math.max(0, j.open.lastIndexOf('\n\n', j.from - 1)), j.from); const end = j.open.indexOf('\n\n', j.to); j.after = send(j.to, end < 0 ? j.open.length : end); } j.item = item; return item; });
     const seen = await previewOutbound(archiveDir, { agent, prompt: ask, place: 'studio', contextItems: items }), held = new Set(seen.excluded.map((x) => x.ref)), todo = jobs.filter((j) => !held.has(j.item.ref)); if (!todo.length) throw fail(403, seen.excluded[0]?.reason || 'This is marked never to be sent to agents.');
-    open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
+    open(); tell('started', { pieces: todo.length, held: held.size }); let done = 0, added = 0, dropped = 0, unread = 0, failed = null; const mine = new Map(), at = new Date().toISOString(), stop = new AbortController(), off = () => stop.abort(); signal?.addEventListener('abort', off); if (signal?.aborted) off();
     // Kept before it is shown. What an agent said earlier about the same words makes way for what you asked now.
     const keep = async (j, p) => {
       const others = mine.get(j.c.n) || [], a = p.at, b = p.at + p.words.length; if (others.some(([x, y]) => a < y && b > x)) { dropped++; return; } others.push([a, b]); mine.set(j.c.n, others);
@@ -129,14 +131,14 @@ export async function askForSuggestions(archiveDir, id, { agent: rawAgent, ask, 
       }); added++; tell('suggestion', { suggestion: s, gone });
     };
     const one = async (j) => {
-      const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null;
+      const prompt = promptFor({ agent, ask, title: manuscript.title, chapter: j.c.title, text: j.item.text, before: j.before, after: j.after }); let last = Promise.resolve(), wrong = null, said = false;
       const sent = await recordOutbound(archiveDir, { agent, purpose: 'suggestions', place: 'studio', items: [{ ...j.item, text: [j.before, j.item.text, j.after].filter(Boolean).join('\n\n') }], promptChars: ask.length });
-      const take = objectsIn((o) => { for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x.none) continue; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
-      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong;
+      const take = objectsIn((o) => { if (Array.isArray(o.suggestions)) said = true; for (const x of Array.isArray(o.suggestions) ? o.suggestions : [o]) { if (x?.none) { said = true; continue; } if (typeof x?.words !== 'string') continue; said = true; const p = proposal(x, j.text, j.from, j.to); if (!p) { dropped++; continue; } last = last.then(() => keep(j, p)).catch((e) => { wrong ||= e; }); } });
+      try { await streamAgentReply({ agent, prompt, typed: ask, archiveDir, outboundId: sent.id, signal: stop.signal, onDelta: take, useMcp: false, timeoutMs: PATIENCE, runner }); } finally { await last; } if (wrong) throw wrong; if (!said) unread++;       // that nothing should change is said, never silence
     };
     try {
       await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (todo.length && !stop.signal.aborted) { const j = todo.shift(); try { await one(j); done++; tell('read', { n: j.c.n, done }); } catch (e) { if (stop.signal.aborted && !signal?.aborted) return; failed ||= e; stop.abort(); } } }));
     } finally { signal?.removeEventListener('abort', off); }
-    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); return { added, dropped };
+    if (failed && !signal?.aborted) throw Object.assign(failed, { added }); if (unread) throw Object.assign(new Error(notReadable(agent, done > unread)), { added }); return { added, dropped };
   } finally { running.delete(key); }
 }
