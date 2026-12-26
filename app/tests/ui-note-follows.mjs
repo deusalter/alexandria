@@ -127,6 +127,38 @@ try {
     put('Night', 'No [[Bell]] tonight.\n'); put('Thick fog', is('Fog')); fs.unlinkSync(file('Fog')); await lead('Night,Thick fog');
     const now = await box(); must(now?.words === 'Rings at four.' && now.a === 5, 'the cursor: ' + JSON.stringify(now));
   });
+  await runner.check('a link and its card follow the note it names: when it comes, is written in, gets another folder and goes', async () => {
+    const stands = (link, card) => page.waitForFunction(([l, c]) => {
+      const a = [...document.querySelectorAll('.sheet a.wl')].find(x => x.textContent === 'Pier'), to = decodeURIComponent(a?.getAttribute('href') || '');
+      return a && (l ? to.endsWith(l) && !a.classList.contains('new') : a.classList.contains('new')) && [...document.querySelectorAll('.mg-to')].map(x => x.innerText.split('\n').pop()).join() === c;
+    }, [link, card]);
+    put('Path', 'Down to the [[Pier]].\n\nThen home.\n'); await at('Path'); await stands('', '');
+    await edit('Then home.'); await page.evaluate(() => document.activeElement.setSelectionRange(4, 4));
+    put('Pier', 'Long and wet.\n'); await stands('/Bar/Pier.md', 'Long and wet.');
+    put('Pier', 'Mended in May.\n'); await stands('/Bar/Pier.md', 'Mended in May.');
+    fs.mkdirSync(path.join(root, 'East')); fs.renameSync(file('Pier'), file('East/Pier')); await stands('/Bar/East/Pier.md', 'Mended in May.');
+    fs.renameSync(path.join(root, 'East'), path.join(root, 'West')); await stands('/Bar/West/Pier.md', 'Mended in May.');
+    fs.unlinkSync(file('West/Pier')); await stands('', '');
+    const now = await box(); must(now?.words === 'Then home.' && now.a === 4, 'the cursor: ' + JSON.stringify(now));
+  });
+  await runner.check('a table that is open shows what another program writes into its file', async () => {
+    const csv = path.join(root, 'Heights.csv'), cells = w => page.waitForFunction(t => [...document.querySelectorAll('.nt-leaf td')].map(x => x.textContent).join() === t, w);
+    fs.writeFileSync(csv, 'day,feet\nMonday,9\n'); await page.goto('about:blank'); await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory/n/Bar/Heights.csv`); await cells('Monday,9'); await page.waitForFunction(() => window.__ready);
+    fs.writeFileSync(csv, 'day,feet\nMonday,11\nTuesday,7\n'); await cells('Monday,11,Tuesday,7');
+    fs.unlinkSync(csv); await page.waitForTimeout(900); await cells('Monday,11,Tuesday,7');
+  });
+  await runner.check('a link you write while the page asks what has changed keeps its card', async () => {
+    put('Quay', 'Of stone.\n'); put('Way', 'Home.\n'); await at('Way');
+    let go; const held = new Promise(r => (go = r)); let asked; const asks = new Promise(r => (asked = r));
+    await page.route(u => u.pathname === '/api/notes/file' && decodeURIComponent(u.search).includes('Bar/Way.md'), async r => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const old = await r.fetch(); asked(); await held; await r.fulfill({ response: old });
+    }, { times: 1 });
+    put('Buoy', 'Red.\n'); await asks;
+    await edit('Home.'); await page.keyboard.press('End'); await page.keyboard.type(' By [[Quay]].'); await page.keyboard.press('Escape');
+    const card = () => page.waitForFunction(() => [...document.querySelectorAll('.mg-to')].some(x => /Of stone/.test(x.innerText)));
+    await card(); go(); await page.waitForTimeout(500); await card();
+  });
   await runner.check('a note that is gone stays on the page', async () => {
     await at('Tides'); fs.unlinkSync(file('Tides')); await page.waitForTimeout(900); must((await page.textContent('.sheet')).includes('High at two.'), 'the page went with it');
   });

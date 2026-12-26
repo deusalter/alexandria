@@ -124,11 +124,13 @@ export function makeContents(o) {
   // ---- by keyboard, by mouse ----
   // Its number, or the letters its name begins with, or a word in it. The same letter again: the next one.
   let typed = '', since = 0; const plain = (t) => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  // A chapter without a name is known by its first words, as its row shows them.
+  const known = (r) => plain(r.s.title.trim() || r.el.querySelector('.pp-first')?.textContent || o.generic(r.i, st()));
   function seek(letter) {
     typed = Date.now() - since > 1000 ? letter : typed + letter; since = Date.now(); const q = plain(typed), main = rows.filter((r) => !r.inner);
-    if (/^\d+$/.test(q)) { const r = main.filter((x) => x.s.kind === 'chapter')[q - 1]; if (r) step(rows.indexOf(r)); return; }
-    const once = [...q].every((c) => c === q[0]) ? q[0] : q, here = main.findIndex((r) => r.i === rows[on]?.i) + (once.length === 1 ? 1 : 0), round = [...main.slice(here), ...main.slice(0, here)], name = (r) => plain(r.s.title.trim() || o.generic(r.i, st()));
-    const r = round.find((x) => name(x).startsWith(q)) || round.find((x) => name(x).startsWith(once)) || round.find((x) => name(x).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(once)) || name(x).includes(' ' + once)); if (r) step(rows.indexOf(r));
+    if (/^\d+$/.test(q)) { const r = main.filter((x) => x.s.kind === 'chapter')[q - 1] || main.find((x) => known(x).startsWith(q)); if (r) step(rows.indexOf(r)); return; }   // a number no chapter has may be a name: 1986
+    const once = [...q].every((c) => c === q[0]) ? q[0] : q, here = main.findIndex((r) => r.i === rows[on]?.i) + (once.length === 1 ? 1 : 0), round = [...main.slice(here), ...main.slice(0, here)];
+    const r = round.find((x) => known(x).startsWith(q)) || round.find((x) => known(x).startsWith(once)) || round.find((x) => known(x).split(/[^\p{L}\p{N}]+/u).some((w) => w.startsWith(once)) || known(x).includes(' ' + once)); if (r) step(rows.indexOf(r));
   }
   el.addEventListener('keydown', (e) => {
     const k = e.key, inList = e.target === list, done = () => { e.preventDefault(); e.stopPropagation(); };

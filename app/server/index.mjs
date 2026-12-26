@@ -298,7 +298,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           : 'Internal server error.';
 
       if (!res.headersSent) {
-        sendJson(res, statusCode, { error: message });
+        sendJson(res, statusCode, { error: message, ...(err?.private ? { private: err.private } : {}) }); // what can be opened to agents where you asked
       } else if (!res.writableEnded) {
         res.end();
       }

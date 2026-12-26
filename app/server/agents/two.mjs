@@ -60,8 +60,8 @@ const PRIVATE = 'marked never to be sent to agents.';
 /** What is asked, and the words it is asked about, may leave: neither is private, nor taken from something private. */
 async function mayBeSent(archiveDir, { prompt, anchor, place = 'reader' }) {
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
-  const { allowed, blockedReason } = await previewOutbound(archiveDir, { prompt, place, anchor: anchor && { ...anchor, workId: anchor.workId || about.workId || undefined, title: about.title || anchor.ref } });
-  if (!allowed) throw httpError(403, blockedReason || `This is ${PRIVATE}`);
+  const { allowed, blockedReason, blockedRef } = await previewOutbound(archiveDir, { prompt, place, anchor: anchor && { ...anchor, workId: anchor.workId || about.workId || undefined, title: about.title || anchor.ref } });
+  if (!allowed) throw Object.assign(httpError(403, blockedReason || `This is ${PRIVATE}`), { private: blockedRef });
   // Words that stand in the place they are asked about, in a book that may be read, are that book's: that you marked them
   // too, in a note of yours that stays private, takes nothing back.
   const place_ = anchor?.quote && about.blocks.find((b) => b.isAnchored);
