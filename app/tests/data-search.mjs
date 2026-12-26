@@ -201,7 +201,7 @@ async function run() {
       const parts = whale.at.map((x) => x[0]); assert.ok(parts[0] > 0 && parts.every((p, i) => !i || p > parts[i - 1]) && parts[1] < whale.chapters[1][0] && parts[2] >= whale.chapters[1][0] && parts[2] < 1, parts.join());
       assert.deepEqual(whale.at.map((x) => x[2]).slice(0, 3), [0, 0, 1]);
       assert.ok(last.at.length === 1 && last.at[0][0] > parts[2], 'further on in the same paragraph is further on in the book');
-      assert.deepEqual((await where('w-alpha', 'Straße')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'a letter the index keeps as it is');
+      assert.deepEqual((await where('w-alpha', 'Straße')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'a letter the index keeps as it is'); assert.deepEqual((await where('w-alpha', 'STRAẞE')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'and as a capital');
       assert.deepEqual((await where('w-alpha', 'Strasse')).at.map((x) => x[1]), last.at.map((x) => x[1]), 'typed as two letters');
       assert.deepEqual(either.at.map((x) => x[1]), ['t-alpha-1:1', 't-alpha-2:1'], 'no paragraph has both: each that has one');
       assert.deepEqual(await where('w-nobody', 'whale'), { at: [], chapters: [] }); assert.deepEqual((await where('w-alpha', '  ')).at, []); assert.deepEqual((await where('w-alpha', 'zeppelin')).at, []);
@@ -317,6 +317,54 @@ async function run() {
       ]);
       for (const q of ['the skerry', '"the" skerry', '"in" "the" skerry', '"he" "was" "in" "the" skerry', 'skerry in the']) for (const h of (await ask(q)).hits) assert.ok(said(h).includes('skerry'), `${q}: ${h.block} ${JSON.stringify(h.snippet)}`);
       assert.equal((await ask('"in" "the" skerry')).total, 3);
+    });
+
+    await check('a word comes before the longer ones that begin with it, and a passage with all the words before one with some of them', async () => {
+      const ask = async (q, more = '') => (await authFetch(`${base}/api/search?q=${encodeURIComponent(q)}${more}`)).json(), said = (hit) => hit.snippet.filter(([, is]) => is).map(([s]) => s.toLowerCase()), far = 'It rained, and rained, and the rain ran down over every stone. '.repeat(6);
+      await writeBook('w-gloam', 'Evenings', 'Nobody', [
+        { id: 't-gloam-1', title: 'Longer', blocks: ['Whose gloaming, whose gloaming, whose gloaming was it?'] },                            // in a row, but only the beginning of it
+        { id: 't-gloam-2', title: 'Apart', blocks: ['Whose, whose and whose?', 'A gloaming, a gloaming.', far, 'It was the gloam.'] },         // in two places
+        { id: 't-gloam-3', title: 'Together', blocks: ['Whose gloaming?', far, 'Nobody knew whose the gloam was, or the gloaming.'] },
+        { id: 't-gloam-4', title: 'As typed', blocks: ['Whose, in a gloam?', 'Whose gloam was it?'] },
+        { id: 't-gloam-5', title: 'Longer and apart', blocks: ['Whose, whose and whose?', far, 'A gloaming.'] },
+        { id: 't-gloam-6', title: 'Next to each other', blocks: ['They asked whose.', 'The gloam came.'] },
+      ]);
+      const order = async (q) => (await ask(q)).hits.map((h) => h.block);
+      for (const q of ['whose gloam', '"whose" gloam']) {
+        const { hits } = await ask(q), at = hits.map((h) => h.block);
+        assert.deepEqual([at.slice(0, 2), at.slice(2, 4).sort(), at.slice(4)], [['t-gloam-4:2', 't-gloam-3:3'], ['t-gloam-2:4', 't-gloam-6:2'], ['t-gloam-1:1', 't-gloam-5:3']], `${q}: ${at}`);
+        for (const h of hits.slice(0, 4)) assert.ok(said(h).some((w) => w.endsWith('gloam')) && !said(h).includes('gloaming'), `${q}: ${JSON.stringify(h.snippet)}`);
+        assert.deepEqual([...(await ask(q, '&limit=3')).hits, ...(await ask(q, '&limit=3&offset=3')).hits].map((h) => h.block).sort(), [...at].sort(), 'none is lost or told twice from page to page');
+      }
+      assert.deepEqual((await order('whose gloa')).length, 6, 'a word half typed finds them all'); assert.deepEqual(new Set((await order('gloam')).slice(0, 4)), new Set(['t-gloam-2:4', 't-gloam-3:3', 't-gloam-4:1', 't-gloam-6:2']), 'and one word alone');
+      // Asked as a question it is the same: an answer with the word itself, then the row that only has a longer one, and then the rest.
+      const asked = (await ask('"whose" gloam', '&near=whose+gloam')).hits.map((h) => h.textId); assert.deepEqual([asked[0], asked.slice(1, 3).sort(), asked[3], asked.slice(4).sort()], ['t-gloam-4', ['t-gloam-3', 't-gloam-6'], 't-gloam-1', ['t-gloam-2', 't-gloam-5']], 'as a question: ' + asked);
+      // So much typed that all of it in a row is what is meant: then it may still be growing.
+      await writeBook('w-lugger', 'Boats', 'Nobody', [{ id: 't-lugger-1', title: 'Here', blocks: ['A brown lugger lay at the pier, and a keel was laid.'] }, { id: 't-lugger-2', title: 'There', blocks: ['A keel. The brown lugger keelson was laid.'] }]);
+      assert.deepEqual(await order('brown lugger keel'), ['t-lugger-2:1', 't-lugger-1:1']);
+      // Far apart, but in one paragraph: before one that has only one of them, however often.
+      await writeBook('w-sextant', 'Instruments', 'Nobody', [{ id: 't-sextant-1', title: 'One of them', blocks: ['The binnacle, the binnacle, the binnacle, the binnacle.', far, 'A sextant.'] }, { id: 't-sextant-2', title: 'Both', blocks: ['The binnacle shone. ' + far.repeat(3) + 'There lay a sextant.'] }]);
+      assert.deepEqual((await order('binnacle sextant')).map((b) => b.slice(0, 11)), ['t-sextant-2', 't-sextant-1']);
+      // Neither of two words that tell stands beside the other: the rarer one is shown. And a word with a hyphen is found without.
+      await writeBook('w-thole', 'Oars', 'Nobody', [{ id: 't-thole-1', title: 'One', blocks: ['The oarlock, the oarlock.', far, 'An oarlock.', far, 'A tholepin.'] }, { id: 't-thole-2', title: 'Two', blocks: ['In the court, in the mill, in the barn, in the shed. '.repeat(6) + 'A flat bottomed punt.'] }]);
+      assert.deepEqual(await order('oarlock tholepin'), ['t-thole-1:5']); assert.ok(said((await ask('"the" flat-bottomed')).hits[0]).join(' ').includes('flat'), JSON.stringify((await ask('"the" flat-bottomed')).hits[0].snippet));
+    });
+
+    await check('a word that is printed with a hyphen is found without it, and marked as it is printed; "from day to day" is not', async () => {
+      await writeBook('w-packet', 'The Good-Bye', 'Nobody', [
+        { id: 't-packet-1', title: 'One', blocks: ['Nothing here.', 'The packet sails to-day, and the harbour-master with it.'] },
+        { id: 't-packet-2', title: 'Two', blocks: ['From day to day the packet waited; the master of the harbour slept.'] },
+        { id: 't-packet-3', title: 'Three', blocks: ['She sails today. Not to-morrow, not to\u2011night.'] },
+        { id: 't-packet-4', title: 'Four', blocks: ['Today\u2014tomorrow\u2014never.'] },
+      ]);
+      const ask = async (q, more = '&workId=w-packet') => (await authFetch(`${base}/api/search?kind=passage&q=${encodeURIComponent(q)}${more}`)).json();
+      const marks = (h) => h.snippet.filter(([, on]) => on).map(([w]) => w).join(' '), found = async (q, more) => (await ask(q, more)).hits.map((h) => `${h.textId.at(-1)} ${marks(h)}`).sort();
+      for (const q of ['today', '"today"']) assert.deepEqual(await found(q), ['1 to-day', '3 today', '4 Today'], q);
+      for (const q of ['toda', 'harbourm', 'harbourmaster']) assert.ok((await found(q)).some((x) => /^1 (?:to-day|harbour-master)$/.test(x)), q);
+      assert.deepEqual(await found('tonight'), ['3 to\u2011night']);
+      assert.deepEqual((await found('packet today', '')).slice(0, 1), ['1 packet to-day']);
+      assert.deepEqual(await found('today', '&workId=w-packet&order=reading'), ['1 to-day', '3 today', '4 Today']);
+      assert.ok((await ask('goodbye', '')).total > 0, 'the title of a book');
     });
 
     // 6. Filters: kind, workId, author (accent-insensitive), offset pagination, and empty/hostile queries

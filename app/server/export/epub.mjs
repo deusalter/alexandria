@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { slugify } from '../fs-atomic.mjs';
+import { fileNameFor } from '../fs-atomic.mjs';
 import {
   escapeXml,
   inlinesToPlainText,
@@ -12,6 +12,7 @@ import {
   smartenText,
 } from './markdown-ast.mjs';
 import { bookWay, hasCapitals, lineWay, setChapterWays, tableHtml, upright, wayAttrs } from './script.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { cslRunsToInlines, prepareManuscriptCitations, runsInto } from './scholar-citations.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -391,6 +392,11 @@ li {
   margin: 0.25em 0;
 }
 
+li > ul, li > ol {
+  margin-top: 0.25em;
+  margin-bottom: 0.25em;
+}
+
 li p {
   text-indent: 0;
 }
@@ -573,6 +579,7 @@ html[dir="rtl"] section.titlepage p.epigraph-source:not([dir]), section.titlepag
 section.titlepage p.epigraph-source[dir="ltr"] { text-align: right; }
 div.verse[dir="rtl"], html[dir="rtl"] div.verse:not([dir]) { margin: 1.2em 1.8em 1.2em 0; }
 ul[dir="rtl"], ol[dir="rtl"], html[dir="rtl"] ul:not([dir]), html[dir="rtl"] ol:not([dir]) { margin: 0.9em 1.6em 0.9em 0; }
+html[dir="rtl"] li > ul:not([dir]), html[dir="rtl"] li > ol:not([dir]), li > ul[dir="rtl"], li > ol[dir="rtl"] { margin-top: 0.25em; margin-bottom: 0.25em; }
 html[dir="rtl"] nav#toc ol { margin: 1.2em 0 0 0; }
 html[dir="rtl"] nav#toc ol ol { margin: 0.35em 1.4em 0.6em 0; }
 [dir="rtl"] a.fn-back { margin-right: 0; margin-left: 0.35em; }
@@ -989,15 +996,16 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
       const partId = `part-${String(partCounter).padStart(2, '0')}`;
       const partHref = `${partId}.xhtml`;
+      const numbered = isPartHeading(partName, { asHeading: true }), said = numbered ? partName : `Part ${partKey}: ${partName}`; // "Part One: Out" says its number itself
       const partXhtml = wrapXhtml({
-        title: `Part ${partKey}: ${partName}`,
+        title: said,
         lang, dir,
-        bodyHtml: `<section class="part-page" epub:type="part" role="doc-part">\n  <p class="part-num">Part ${escapeXml(partKey)}</p>\n  <h1${line(partName)}>${escapeXml(partName)}</h1>\n</section>`,
+        bodyHtml: `<section class="part-page" epub:type="part" role="doc-part">\n${numbered ? '' : `  <p class="part-num">Part ${escapeXml(partKey)}</p>\n`}  <h1${line(partName)}>${escapeXml(partName)}</h1>\n</section>`,
       });
       manifest.push({ id: partId, href: partHref, mediaType: 'application/xhtml+xml' });
       spine.push({ idref: partId });
       oebpsFiles.push({ relPath: partHref, data: partXhtml });
-      currentPartToc = { type: 'part', of: partName, title: `Part ${partKey}: ${partName}`, href: partHref, children: [] };
+      currentPartToc = { type: 'part', of: partName, title: said, href: partHref, children: [] };
       tocEntries.push(currentPartToc);
     }
 
@@ -1204,7 +1212,7 @@ ${spineXml}
   ];
 
   const buffer = buildZip(zipEntries);
-  const slug = slugify(ms.title, ms.id);
+  const slug = fileNameFor(ms.title, ms.id);
 
   return {
     filename: `${slug}.epub`,

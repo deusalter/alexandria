@@ -17,6 +17,8 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { parseConflictFilename } from '../sync/names.mjs';
+import { openingOf } from './opening.mjs';
+import { cannotBeHere } from './same-name.mjs';
 
 export const TEMPLATE_KINDS = Object.freeze(['note', 'day', 'book', 'chapter']);
 const KIND_SET = new Set(TEMPLATE_KINDS);
@@ -125,13 +127,13 @@ export function templatesRoot(archiveDir) {
 function normalizeRelTemplatePath(raw) {
   const s = String(raw || '').trim().replace(/^\/+/, '');
   if (!s) throw httpError(400, 'Template path is required.');
-  if (s.includes('\\') || s.includes(':') || /[\x00-\x1f\x7f]/.test(s)) {
+  if (s.includes('\\') || /[\x00-\x1f\x7f]/.test(s)) {
     throw httpError(400, 'Invalid template path.');
   }
   const parts = s.split('/');
   if (parts.length > 2) throw httpError(400, 'Template path may be at most one folder deep.');
   for (const seg of parts) {
-    if (!seg || seg === '.' || seg === '..' || seg.startsWith('.') || RESERVED_WIN_RE.test(seg)) {
+    if (!seg || seg === '.' || seg === '..' || seg.startsWith('.') || cannotBeHere(seg)) {
       throw httpError(400, 'Invalid template path segment.');
     }
   }
@@ -638,7 +640,7 @@ export async function listTrashedTemplates(archiveDir) {
   for (const file of await fs.readdir(dir).catch(err => (err.code === 'ENOENT' ? [] : Promise.reject(err)))) {
     const m = TRASHED_RE.exec(file);
     if (!m) continue;
-    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]) });
+    items.push({ id: file, name: m[3].replace(/\.md$/i, ''), kind: (m[2] || 'note').toLowerCase(), trashedAt: Number(m[1]), opening: (await openingOf(path.join(dir, file), archiveDir)).opening });
   }
   return { items: items.sort((a, b) => b.trashedAt - a.trashedAt) };
 }

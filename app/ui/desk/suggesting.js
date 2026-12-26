@@ -6,8 +6,10 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemi
 import { invertedEffects, isolateHistory } from '../vendor/codemirror/commands.js';
 import { altKey, keyLabel, keyed } from '../js/commands.js';
 import { h, quoted } from '../js/dom.js';
+import { comingBack, getOne, NO_AGENT } from '../js/no-agent.js';
 import { announce } from '../js/pieces.js';
 import { indexAt, section, sectionOf, sections, structural } from '../studio/text.js';
+import { FURTHER } from '../team/back.js';
 import { anchor, locate, runs } from './passage.js';
 
 const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -56,13 +58,13 @@ export function makeSuggesting(room) {
   const shown = StateField.define({ create: () => Decoration.none, update: (v, tr) => (tr.state.field(field) !== tr.startState.field(field) || tr.docChanged ? drawn(tr.state.field(field)) : v), provide: (f) => Prec.low(EditorView.decorations.from(f)) });
   const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = !e.button && e.target.closest?.('.ed-in'); if (!el) return false; const x = open(view.state).find((y) => y.id === el.dataset.id); if (!x) return false; e.preventDefault(); view.dispatch({ selection: { anchor: Math.min(x.to, view.posAtDOM(el)) } }); view.focus(); return true; } });
   const open = (state) => state.field(field).list.filter((x) => x.state === 'open'), current = (state) => { const v = state.field(field); return v.list.find((x) => x.id === v.cur) || null; };
-  const alike = (state, x) => open(state).filter((y) => y.ok && y.agent === x.agent && y.kind === x.kind);
+  const alike = (state, x) => (x.beyond ? [x] : open(state).filter((y) => y.ok && !y.beyond && y.agent === x.agent && y.kind === x.kind));       // what goes further than you asked goes in alone
 
   // ---- in the margin: the reason, and what you can do where the caret is ----
-  const glosses = new Map(); let due = false, count = -1;
+  const glosses = new Map(); let due = false, count = -1; const whyOf = (x) => [x.beyond && x.story, x.why].filter(Boolean).join(' ');
   const word = (name, key, fn) => h('button', { type: 'button', class: 'word', ...key, onmousedown: (e) => e.preventDefault(), onclick: fn }, name);
   function gloss(x, here, same) {
-    const el = room.gloss(x.agent, { kind: x.kind || '', inferred: false, text: x.ok ? x.why : 'You have changed these words since.' }); el.classList.add('sug'); el.dataset.id = x.id; el.classList.toggle('here', here); if (!x.ok) el.querySelector('.gx').append(h('p', { class: 'sug-was' }, h('s', null, x.words), ' ', h('b', null, set(x.instead))));
+    const el = room.gloss(x.agent, { kind: x.kind || '', inferred: false, text: x.ok ? whyOf(x) : 'You have changed these words since.' }); if (x.beyond) el.querySelector('.gx').before(h('p', { class: 'thr-how' }, FURTHER[x.beyond])); el.classList.add('sug'); el.dataset.id = x.id; el.classList.toggle('here', here); if (!x.ok) el.querySelector('.gx').append(h('p', { class: 'sug-was' }, h('s', null, x.words), ' ', h('b', null, set(x.instead))));
     if (here) el.append(h('div', { class: 'sug-acts' }, x.ok ? word('Take', keyed('Alt T'), () => take([x.id])) : '', word('Leave', keyed('Alt L'), () => leave([x.id])), same > 1 && x.ok ? word(`Take all ${same}`, keyed('Alt Shift T', x.kind || room.agentName(x.agent)), () => takeAlike()) : ''));
     else el.addEventListener('mousedown', (e) => { if (e.button) return; e.preventDefault(); const y = open(room.view().state).find((z) => z.id === x.id); if (y) see(y); }); return el;
   }
@@ -84,15 +86,15 @@ export function makeSuggesting(room) {
   function tell(states) { for (const [id, s] of states) owed.set(id, s); send(); }
   function send() {
     clearTimeout(retry); if (telling || !owed.size) return telling; const now = new Map(owed);
-    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
+    return telling = room.api('PATCH', url, { states: Object.fromEntries(now) }, { keepalive: true }).then(() => { for (const [id, s] of now) if (owed.get(id) === s) owed.delete(id); telling = null; room.settled?.(); if (owed.size) return send(); }, () => { telling = null; if (!dead) retry = setTimeout(send, 5000); });
   }
 
   // ---- taking and leaving ----
   // Said when a key brings you to one, because what is drawn over the line is not heard: whose, what would change, why.
   function told() {
     const { state } = room.view(), list = open(state), x = current(state); if (!x) return '';
-    const what = !x.ok ? 'You have changed these words since.' : x.instead ? `${quoted(x.words)} would become ${quoted(x.instead)}.` : `${quoted(x.words)} would be taken out.`;
-    return `${room.agentName(x.agent)}, ${list.indexOf(x) + 1} of ${list.length}: ${what}${x.why ? ' ' + x.why : ''}`;
+    const what = !x.ok ? 'You have changed these words since.' : x.instead ? `${quoted(x.words)} would become ${quoted(x.instead)}.` : `${quoted(x.words)} would be taken out.`, why = [x.beyond && FURTHER[x.beyond] + '.', whyOf(x)].filter(Boolean).join(' ');
+    return `${room.agentName(x.agent)}, ${list.indexOf(x) + 1} of ${list.length}: ${what}${why ? ' ' + why : ''}`;
   }
   const after = (word) => announce([word, told() || 'No more suggestions.'].join(' '));
   const see = (x) => { room.to(x.from); };
@@ -118,16 +120,17 @@ export function makeSuggesting(room) {
     let isOpen = false, by = null, drew = ''; const field = h('input', { class: 'pp-find', type: 'text', 'aria-label': 'What to look for', placeholder: 'Tighten this', spellcheck: 'true', onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.stopPropagation(); ask(); } } }), go = h('button', { type: 'button', class: 'sug-go', onclick: () => (run ? run.stop() : ask()) }), rest = h('div', { class: 'sug-rest' }), said = h('p', { class: 'sug-said', role: 'status' }), el = h('div', { class: 'type-line sug-line even', role: 'group', 'aria-label': 'Edits', tabindex: '-1', hidden: true }, h('div', { class: 'sug-ask' }, field, go), rest, said); room.root.append(el);
     const picks = (name, now, list, choose) => h('div', { class: 'picks', role: 'radiogroup', 'aria-label': name }, list.map(([id, label]) => h('button', { type: 'button', role: 'radio', 'data-k': name + id, 'aria-checked': String(id === now), tabindex: id === now ? '0' : '-1', onclick: () => { choose(id); draw(); }, onkeydown: (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const to = list[(list.findIndex((x) => x[0] === id) + d + list.length) % list.length][0]; choose(to); draw(); el.querySelector(`[data-k="${name + to}"]`)?.focus(); } }, label)));
     function draw() {
-      if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
+      if (!isOpen) return; const { state } = room.view(), chosen = !state.selection.main.empty, n = open(state).length, ready = open(state).filter((x) => x.ok && !x.beyond).length, many_ = sections(state).filter((s) => s.kind === 'chapter').length > 1, scopes = [...(chosen ? [['words', 'These words']] : []), ['chapter', many_ ? 'This chapter' : 'All of it'], ...(many_ ? [['draft', 'The whole draft']] : [])]; if (!scopes.some((x) => x[0] === scope)) scope = 'chapter';
       const key = JSON.stringify([scopes, scope, agents, agent, n, ready, !!run, trouble, run?.text]); if (key === drew) return; drew = key; const k = rest.contains(document.activeElement) && document.activeElement.dataset.k;
-      go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.textContent = run ? run.text : trouble;
-      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
+      go.textContent = run ? 'Stop' : 'Ask'; go.disabled = !run && !agent; said.replaceChildren(...(!run && trouble === NO_AGENT ? [NO_AGENT, ' ', getOne()] : [run ? run.text : trouble]));
+      rest.replaceChildren(h('div', { class: 'sug-row' }, picks('Where', scope, scopes, (x) => { scope = x; }), agents?.length ? picks('Who', agent, agents.map((a) => [a, room.agentName(a)]), (x) => { agent = x; room.store.set('lastAgent', x); }) : ''), n ? h('div', { class: 'sug-row sug-left' }, h('span', { class: 'sug-n' }, many(n, 'suggestion')), h('button', { type: 'button', 'data-k': 'next', ...keyed('Alt N'), onclick: () => { close(true); next(1); } }, 'Next'), ready ? h('button', { type: 'button', 'data-k': 'take', onclick: () => { const ids = open(room.view().state).filter((x) => !x.beyond).map((x) => x.id); close(true); take(ids); } }, 'Take all') : '', h('button', { type: 'button', 'data-k': 'leave', onclick: () => { const ids = open(room.view().state).map((x) => x.id); close(true); leave(ids); } }, 'Leave all')) : '');
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
-    async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = 'No agent is installed on this computer.'; draw(); }
+    async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = NO_AGENT; else if (trouble === NO_AGENT) trouble = ''; draw(); }
+    const back = comingBack(() => { if (isOpen && !agents?.length) who(); });
     function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; const sel = getSelection(); if (scope === 'words' && sel.rangeCount && room.view().contentDOM.contains(sel.anchorNode)) CSS.highlights?.set('edited', new Highlight(sel.getRangeAt(0).cloneRange())); /* still seen while you write in the field */ el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
     function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; CSS.highlights?.delete('edited'); room.closed(quiet === true ? null : by, 'suggest'); }
-    return { el, field, draw, show, close, get open() { return isOpen; }, focus: () => field.focus() };
+    return { el, field, draw, show, close, back, get open() { return isOpen; }, focus: () => field.focus() };
   })();
   // The words chosen, chapter by chapter, as they can be found again.
   function chosen(state) { const { from, to } = state.selection.main; return sections(state).flatMap((s) => { const a = Math.max(from, s.body), b = Math.min(to, s.end); if (s.kind !== 'chapter' || b <= a) return []; const t = state.doc.sliceString(s.body, s.end); return t.slice(a - s.body, b - s.body).trim() ? [{ n: s.n, part: anchor(t, a - s.body, b - s.body) }] : []; }); }
@@ -151,9 +154,9 @@ export function makeSuggesting(room) {
   }
 
   async function start() {
-    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view || !list.length) return; view.dispatch({ effects: put.of({ items: list, gone: [] }) });
+    let list; try { list = (await room.api('GET', url)).suggestions; } catch { return; } const view = room.view(); if (dead || !view) return; const there = new Set(list.map((x) => x.id)), gone = open(view.state).filter((x) => !there.has(x.id)).map((x) => x.id); if (!list.length && !gone.length) return; view.dispatch({ effects: put.of({ items: list, gone }) });
     // Taken, but the window closed before that was written down: the new words stand where the old ones were.
     const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
   }
-  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; strip.back(); run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
 }

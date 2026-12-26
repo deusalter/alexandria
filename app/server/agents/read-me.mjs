@@ -7,6 +7,7 @@ import {
   addMemoryEntry,
   listAgentMemory,
   goesToAgents,
+  isAboutThePerson,
   getExclusions,
   loadArchiveExclusionMap,
   matchExclusion,
@@ -17,6 +18,7 @@ import {
   listAllowedLinkedNotes,
   readAllowedLinkedNote,
 } from '../memory/linked-notes.mjs';
+import { withoutPlace } from '../notes/same-name.mjs';
 import {
   AGENT_DISPLAY_NAME,
   normalizeAgentId,
@@ -92,7 +94,7 @@ async function yourWordsAt(archiveDir, ref, { annotationById, memoryById, manusc
     return inYourVoice((its.length ? its : ref.includes('/') ? [] : chapters).map((c) => c.rawText || (c.text || []).join('\n')).join('\n')) || null;
   }
   if (ref.startsWith('note:')) {
-    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), ref.slice('note:'.length).split('#')[0]);
+    const file = safeResolve(path.join(archiveDir, 'memory', 'notes'), withoutPlace(ref.slice('note:'.length)));
     return inYourVoice((await fs.readFile(file, 'utf8')).replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')) || null; // what stands above a note is about it
   }
   if (ref.startsWith('s-')) {
@@ -481,17 +483,16 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
           for: ev.for !== false,
         });
       }
-      if (validEvidence.length === 0) continue;
+      if (validEvidence.length === 0 || isAboutThePerson(candidate)) continue;
 
       const sure = typeof candidate.sure === 'number' && Number.isFinite(candidate.sure)
         ? Math.max(0.1, Math.min(0.95, candidate.sure))
         : 0.65;
-      const about = candidate.about === 'you' ? 'you' : 'work';
 
       const saved = await addMemoryEntry(resolvedArchiveDir, agent, {
         claim,
-        about,
-        kind: about === 'you' ? 'understanding' : 'hypothesis',
+        about: 'work',
+        kind: 'hypothesis',
         sure,
         evidence: validEvidence,
       });

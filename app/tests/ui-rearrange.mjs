@@ -3,7 +3,7 @@
 // from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, lettersApart, waitForCondition } from './ui-harness.mjs';
 import { besideThePage } from './helpers/beside.mjs';
 
 const runner = createRunner();
@@ -97,7 +97,7 @@ try {
   const hash = () => page.evaluate(() => location.hash);
   // The Reader writes where you are on the page into its address.
   const is = want => page.waitForFunction(h => location.hash.split('?')[0] === h, want);
-  const quiet = () => page.waitForTimeout(760); // a key pressed at once would be taken for typing
+  const quiet = () => lettersApart(page); // a key pressed at once would be taken for typing
   const start = '#reader/' + book('A Winter Ledger').texts[0].id;
   const signed = async () => must((await page.textContent('#stamp .st-name')) === 'Claude Code', 'it is not signed');
   /** Step back, by its key: everything is where it was. */
@@ -218,7 +218,7 @@ try {
       await direct('thread.follow', { title: 'What is written down', stops });
       await is('#reader/' + book('The Salt Road').texts[0].id);
       await page.waitForSelector('.reader-place [data-block]');
-      await quiet();
+      await page.waitForFunction(() => AX.state.page?.flow?.place()); // the page knows where you are
       const here = await hash();
       await page.mouse.move(640, 400);
       await page.mouse.wheel(0, 500);
@@ -318,7 +318,8 @@ try {
     await at('studio/' + draft);
     await page.waitForSelector('.cm-content');
     await page.keyboard.type('Who counts?');
-    await page.waitForFunction(id => window.ALEXANDRIA.get(id + '/01'), draft).catch(() => null);
+    const written = path.join(srv.archiveDir, 'manuscripts', draft);
+    await waitForCondition(() => fs.readdirSync(written).some(f => f.endsWith('.md') && fs.readFileSync(path.join(written, f), 'utf8').includes('Who counts?')), 'the chapter is not kept', 20000);
     const chapter = draft + '/01',
       wide = await page.evaluate(() => document.querySelector('.reader-place').clientWidth);
     await at(start.slice(1));
@@ -537,7 +538,7 @@ try {
     let turned = 0;
     for (let i = 1; i < lines.length; i++) {
       await page.keyboard.press('Tab');
-      const now = await page.evaluate(() => {
+      const stands = () => page.evaluate(() => {
         const el = document.activeElement,
           col = el.closest('.column'),
           c = col?.getBoundingClientRect(),
@@ -548,6 +549,9 @@ try {
           seen: !!c && r.left >= c.left - 2 && r.left < c.right && r.top >= c.top - 2 && r.bottom <= c.bottom + 2,
         };
       });
+      // The page goes after the keyboard a moment later.
+      let now = await stands();
+      for (const until = Date.now() + 5000; !now.seen && Date.now() < until; ) now = await stands();
       must(now.id === lines[i] && now.seen, `line ${i}: ${JSON.stringify(now)}`);
       turned = now.x;
     }
@@ -958,7 +962,7 @@ try {
   await runner.check('a question stands beside words on the open page, and its paragraph stays open until the answer is there', async () => {
     await page.evaluate(() => window.alexandria.revert());
     const long = n => Array.from({ length: 14 }, (_, i) => `Sentence ${i + 1} of paragraph ${n} says how far the water had come up the sand that morning.`).join(' ');
-    const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...[8, 9, 10, 11].map(long)] };
+    const chapter = { title: 'Low Water', body: [...[1, 2, 3, 4, 5, 6, 7].map(long), 'Not yet.', ...Array.from({ length: 20 }, (_, i) => long(i + 8))] }; // enough of them that the chapter still fills half the window when all are folded
     const again = { title: 'High Water', body: ['The water came up the sand—slowly, as it does—and stood by the <em>third</em> post. '.repeat(60).trim()] }; // one paragraph for several pages, and all it says it has said before
     const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'The-Long-Shore.epub' }, body: createSampleEpub({ title: 'The Long Shore', author: 'Ada Wick', chapters: [chapter, again] }) });
     must(res.ok, 'the book did not come');
@@ -1070,7 +1074,7 @@ try {
       const had = await said();
       answer();
       await until('the answer beside ' + what, n => [...document.querySelectorAll('.margin.left .gloss')].filter(g => g.textContent.includes('third post')).length > n, had);
-      await quiet();
+      await page.waitForTimeout(760); // and stays there: a page that turns a moment later takes it away
       at = await here('.margin.left .gloss');
       must(at.words && at.card, `${what}: the answer is on another page: ${JSON.stringify(at)}`);
       return page.evaluate(() => [...document.querySelectorAll('.book .asked:not([data-old])')].map(m => m.textContent).join('').replaceAll('\u00AD', '').replaceAll('\u00A0', ' '));

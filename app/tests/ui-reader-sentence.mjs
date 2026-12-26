@@ -1,21 +1,13 @@
 // Reading and marking by keyboard alone: a sentence is chosen, said, marked, noted and asked about without a mouse.
 import fs from 'node:fs';
 import path from 'node:path';
-import { openReader, equal, ok, select } from './helpers/reader.mjs';
-import { patient } from './ui-harness.mjs';
+import { openReader, equal, ok } from './helpers/reader.mjs';
+import { until, chosen, press } from './helpers/reader-sentence.mjs';
 import { sentences, sentenceAt } from '../ui/reader/offsets.js';
 
 const t = await openReader(), { check } = t.runner;
-const until = async (fn, what) => { for (const end = Date.now() + patient(6000); Date.now() < end; await new Promise((r) => setTimeout(r, 40))) if (await fn()) return; throw new Error('never: ' + what); };
 const kept = (n) => { let raw = ''; try { raw = fs.readFileSync(path.join(t.dir, 'notes', 'w-moby-dick.jsonl'), 'utf8'); } catch { /* none yet */ } return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.textId === 't-moby-dick-' + n); };
 const said = (p) => p.evaluate(() => document.getElementById('say').textContent);
-// What is chosen, in the book's own words, and whether all of it, or its beginning, can be seen.
-const chosen = (p) => p.evaluate(async () => {
-  const { selected } = await import('/ui/reader/offsets.js'), s = selected(document.querySelector('.page-run')); if (!s) return null;
-  const r = s.range.getClientRects()[0], c = document.querySelector('.page-run').getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect();
-  return { text: s.quote, block: s.parts[0].block, start: s.parts[0].start, book: s.parts[0].el.closest('.book').dataset.text, seen: r.top >= c.top && r.bottom <= f.top && r.left >= c.left && r.right <= c.right };
-});
-const press = async (p, key) => { const was = JSON.stringify(await chosen(p)); await p.keyboard.press(key); await until(async () => JSON.stringify(await chosen(p)) !== was, key + ' chose nothing new'); return chosen(p); };
 const every = (p, id) => p.evaluate(async (id) => { const { sentences } = await import('/ui/reader/offsets.js'); return [...document.querySelectorAll(`.book[data-text="${id}"] [data-block]`)].flatMap((b) => b._text?.trim() ? sentences(b._text).map((s) => b._text.slice(s.start, s.end)) : []); }, id);
 
 await check('a title or an initial does not end a sentence', async () => {
@@ -30,27 +22,6 @@ await t.together([
     equal(went, all.slice(0, 25), 'in order, none left out'); equal((await press(p, 'k')).text, all[23], 'back'); ok(!await p.locator('.selbar').isVisible(), 'nothing covers the words');
     await p.keyboard.press('Shift+ArrowRight'); await p.keyboard.press('Shift+ArrowRight'); const more = await chosen(p); ok(more.text.length > all[23].length || more.block !== (await press(p, 'k')).block, 'Shift with an arrow makes it longer');
     await p.keyboard.press('Escape'); equal(await chosen(p), null, 'let go'); equal(await p.locator('.passage-line').count(), 0, 'and the line goes');
-  }),
-  () => check('a line stands beside it from its first line to its last, in every theme, and the pointer takes over from it', async () => {
-    const p = await t.page('#reader/t-moby-dick-8'); await press(p, 'j'); await press(p, 'j');
-    const beside = () => p.evaluate(async () => {
-      const { selected, rangeOf } = await import('/ui/reader/offsets.js'), x = selected(document.querySelector('.page-run')).parts[0], q = [...rangeOf(x.el, x.start, x.end).getClientRects()].filter((r) => r.width), l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect());
-      return { n: l.length, top: Math.abs(l[0].top - Math.min(...q.map((r) => r.top))) < 2, bottom: Math.abs(l[0].bottom - Math.max(...q.map((r) => r.bottom))) < 2, off: Math.round(x.el.getBoundingClientRect().left - l[0].right) };
-    });
-    // The line as it is drawn against the paper as it is drawn: a page's own ground is not always the colour behind it.
-    const contrast = async () => {
-      const box = await p.locator('.passage-line').boundingBox(); if (!box || box.y + box.height / 2 < 0 || box.y + box.height / 2 > p.viewportSize().height - 1) return 0; const shot = await p.screenshot({ clip: { x: Math.round(box.x) - 5, y: Math.round(box.y + box.height / 2), width: 8, height: 1 } });
-      return p.evaluate(async (png) => {
-        const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (x) => x.charCodeAt(0))])), c = Object.assign(document.createElement('canvas'), { width: 8, height: 1 }).getContext('2d'); c.drawImage(img, 0, 0); const d = c.getImageData(0, 0, 8, 1).data;
-        const lum = (x) => [0, 1, 2].map((n) => d[x * 4 + n] / 255).map((n) => n <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4).reduce((a, n, i) => a + n * [.2126, .7152, .0722][i], 0), paper = lum(0);
-        return Math.max(...[4, 5, 6, 7].map((x) => (Math.max(lum(x), paper) + .05) / (Math.min(lum(x), paper) + .05)));
-      }, shot.toString('base64'));
-    };
-    const faint = []; for (const theme of fs.readdirSync(new URL('../ui/themes', import.meta.url))) for (const light of ['day', 'night']) {
-      await p.evaluate(([a, b]) => { AX.userSetTheme(a); AX.setLight(b); }, [theme, light]); await p.waitForFunction(() => document.querySelector('.passage-line')); let x; await until(async () => { x = await beside(); return x.n === 1 && x.top && x.bottom && x.off >= 7 && x.off <= 9; }, theme + ' ' + light + ' ' + JSON.stringify(x)); let seen = 0; for (let i = 0; i < 20 && (seen = await contrast()) < 3; i++) await p.waitForTimeout(50); if (seen < 3) faint.push(`${theme} ${light} ${seen.toFixed(1)}`);
-    }
-    equal(faint, [], 'too faint to be seen');
-    await p.locator('.book[data-text="t-moby-dick-8"] .blk').nth(1).click({ position: { x: 60, y: 60 } }); equal(await p.locator('.passage-line').count(), 0, 'the pointer lets go');
   }),
   () => check('M marks the sentence, it stays chosen, M takes the mark away, and J goes on from there', async () => {
     const p = await t.page('#reader/t-moby-dick-3'); await p.keyboard.press('m'); await until(() => chosen(p), 'the first M chooses'); equal(kept(3).length, 0, 'and marks nothing yet'); const one = await press(p, 'j');
@@ -79,6 +50,29 @@ await t.together([
     await press(p, 'j'); await press(p, 'j'); const from = await top(); for (let i = 0; i < 4; i++) { await p.keyboard.press(' '); await p.waitForTimeout(400); } await until(async () => await chosen(p) === null, 'let go when scrolled away'); const there = await top(); ok(there > from + 500, 'scrolled'); ok((await press(p, 'j')).seen); ok(await top() >= there - 5, 'J goes back ' + (there - await top()) + ' px'); await p.keyboard.press('Escape');
     await p.keyboard.press('Home'); await p.keyboard.press('y'); await p.click('.type-line >> text=Turn'); await p.keyboard.press('Escape'); await p.waitForSelector('.book.turned'); await press(p, 'j'); const was = await sheet(); await p.keyboard.press('PageDown'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Dear me, a note'); await p.keyboard.press('Escape');
     await until(() => kept(18)[0]?.note === 'Dear me, a note', 'the note is kept'); ok(await sheet() > was, 'still on the next page'); await press(p, 'j'); await p.keyboard.press('PageDown'); await until(async () => await chosen(p) === null, 'let go when turned'); const now = await sheet(); await p.keyboard.press('m'); await until(() => chosen(p), 'M chooses'); equal(kept(18).length, 1, 'M marks nothing out of sight'); equal(await sheet(), now, 'and stays on the page');
+  }),
+  () => check('a window made smaller does not take it from you: it comes back into sight', async () => {
+    const p = await t.page('#reader/t-moby-dick-19', { h: 900 }); let c; for (let i = 0; i < 40; i++) { c = await press(p, 'j'); if (await p.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().top > 560)) break; }
+    await p.setViewportSize({ width: 1280, height: 480 }); await until(async () => { const x = await chosen(p); return x?.seen && x.text === c.text; }, 'the same sentence, in sight');
+  }),
+  () => check('a question asked low in the window comes into sight, and the answer does not fetch you back when you have read on', async () => {
+    const p = await t.page('#reader/t-moby-dick-20', { h: 420 }); let answer; const held = new Promise((r) => { answer = r; });
+    await p.route('**/api/agents', (r) => r.fulfill({ json: [{ id: 'claude', installed: true, version: '1' }] })); await p.route('**/api/summon', async (r) => { await held; await r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"No answer came."}' }); });
+    for (let i = 0; i < 12; i++) { await press(p, 'j'); if (await p.evaluate(() => getSelection().getRangeAt(0).getBoundingClientRect().bottom > 250)) break; }
+    await p.keyboard.press('a'); await p.waitForSelector('.dlg .dl-line:focus'); const line = () => p.evaluate(() => { const r = document.querySelector('.dlg .dl-line').getBoundingClientRect(), f = document.querySelector('.read-foot').getBoundingClientRect(); return r.top >= 0 && r.bottom <= f.top + 1; }); await until(line, 'the line to write on is in sight');
+    await p.keyboard.type('Why'); await p.keyboard.press('Enter'); await p.waitForSelector('.dlg .ans-pulse'); const top = () => p.evaluate(() => document.querySelector('.page-run').scrollTop); let was; await until(async () => { const now = await top(), still = now === was; was = now; return still; }, 'the page has come to rest'); // Chapters far above are let go meanwhile, so it is the words that are asked where they stand.
+    const there = await p.evaluate(() => { const s = document.querySelector('.page-run'); s.scrollBy(0, 1200); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 150); return window.eye.getBoundingClientRect().top; });
+    answer(); await p.waitForSelector('.dlg .dl-failed', { state: 'attached' }); await p.waitForTimeout(500); const now = await p.evaluate(() => window.eye.getBoundingClientRect().top); ok(Math.abs(now - there) < 3, `the page stays where you read: the paragraph before you is at ${now} instead of ${there}`);
+  }),
+  () => check('a face that comes as you read on does not fetch you back to the sentence you chose', async () => {
+    const p = await t.page('#reader/t-moby-dick-21'), run = (f) => p.evaluate(f);
+    for (const first of ['face', 'you']) {
+      await p.evaluate(() => AX.state.page.flow.go('t-moby-dick-21')); for (let i = 0; i < 3; i++) ok((await press(p, 'j')).seen, 'in view');
+      const there = await p.evaluate((first) => { const s = document.querySelector('.page-run'), face = () => document.fonts.dispatchEvent(new Event('loadingdone')); if (first === 'face') face(); s.scrollBy({ top: 900, behavior: 'instant' }); window.eye = [...document.querySelectorAll('.book [data-block]')].find((b) => b.getBoundingClientRect().bottom > s.getBoundingClientRect().top + 200); const at = window.eye.getBoundingClientRect().top; if (first !== 'face') face(); return at; }, first);
+      await run(() => new Promise((r) => { let n = 8; const on = () => (n-- ? requestAnimationFrame(on) : setTimeout(r, 60)); on(); })); const now = await run(() => window.eye.getBoundingClientRect().top), line = await run(() => AX.state.page.flow.geo.line);
+      ok(Math.abs(now - there) < line * 1.5, `${first} first: the paragraph before you is at ${now} instead of ${there}`); equal(await run(() => document.querySelectorAll('.passage-line').length), 0, 'it is let go');
+    }
+    await p.close();
   }),
   () => check('Shift with the arrows never leaves a turned page askew, and turns to where the words end', async () => {
     const p = await t.page('#reader/t-moby-dick-9'); await p.keyboard.press('y'); await p.click('.type-line >> text=Turn'); await p.keyboard.press('Escape'); await p.waitForSelector('.book.turned'); await press(p, 'j');

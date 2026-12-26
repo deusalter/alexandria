@@ -1,3 +1,4 @@
+import { looseRef, wholeRef, withoutPlace } from '../notes/same-name.mjs';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -20,6 +21,7 @@ import { entryTitle, parseFrontMatter } from '../front-matter.mjs';
 import { copyOfNote, idsOfEntries, originalsOfNote } from '../sync/pages.mjs';
 import { readRules, withRules } from '../sync/rules.mjs';
 import { filesFor, filesOfRule, heldByOthers, idsTaken, learnFiles, ruleOfTwin, rulesOfOthers, withIdOfFile } from './entry-rules.mjs';
+import { formerRefs } from '../notes/moved-outside.mjs';
 import { withoutHidden } from '../notes/privacy.mjs';
 import { numberedNow } from '../manuscripts/chapter-numbers.mjs';
 import { chaptersOfTwo, isChapterRef, isOpenedAs } from '../manuscripts/shared-numbers.mjs';
@@ -39,7 +41,7 @@ function httpError(statusCode, message) {
 
 function normalizeRef(raw) {
   if (typeof raw !== 'string') return '';
-  let s = raw.trim();
+  let s = wholeRef(raw);
   if (s.startsWith('note:') || s.startsWith('note-folder:')) {
     const colon = s.indexOf(':');
     const prefix = s.slice(0, colon + 1);
@@ -173,7 +175,8 @@ export async function loadArchiveExclusionMap(archiveDir) {
   const rules = await getExclusions(archiveDir);
   const entries = await entriesForRules(archiveDir, rules);
   const chapters = await chaptersForRules(archiveDir, rules);
-  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters };
+  const former = await formerRefs(archiveDir);
+  return { textToWork, annotationToWork, footnoteToBlock, knownWorks, entries, chapters, former };
 }
 
 /** Which chapters shared a number, for the `chapters` of a map given to `matchExclusion`; null when no rule is about a chapter. */
@@ -926,11 +929,12 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   if (items.length === 0) return null;
 
   const byExcluded = new Map();
-  const byExcludedNoteLower = new Map();
+  const byExcludedNoteLower = new Map(), loose = new Map();
   for (const x of items) {
     byExcluded.set(x.ref, x);
     if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
       byExcludedNoteLower.set(x.ref.toLowerCase(), x);
+      loose.set(looseRef(x.ref), x);
     }
   }
 
@@ -958,7 +962,7 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
     }
     if (byExcluded.has(candidate)) return byExcluded.get(candidate);
     if (candidate.startsWith('note:') || candidate.startsWith('note-folder:')) {
-      return byExcludedNoteLower.get(candidate.toLowerCase()) || null;
+      return byExcludedNoteLower.get(candidate.toLowerCase()) || (!findAllowed(candidate) && loose.get(looseRef(candidate))) || null;
     }
     return null;
   };
@@ -994,13 +998,16 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
       return besideHit;
     }
     if (findAllowed(candidate)) {
-      return null;
+      return matchFormer(chain[0], archiveMap);
     }
     if (candidate === chain[0]) {
       const alike = matchAlike(findExcluded, items, candidate, archiveMap);
       if (alike) return alike;
     }
   }
+
+  const formerly = matchFormer(chain[0], archiveMap);
+  if (formerly) return formerly;
 
   // Fail closed: if any work is excluded, and a text/block ref (`t-...`) exists that did not map
   // to any known non-excluded work in the archive, do not silently leak it.
@@ -1026,6 +1033,29 @@ export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null
   return null;
 }
 
+/** Whether something was written down after `since`, in ms. when: a time, or only a day, and then a later day counts. */
+function isAfter(when, since) {
+  if (typeof when !== 'string') return false;
+  return /^\d{4}-\d{2}-\d{2}$/.test(when) ? when > todayIso(new Date(since)) : Date.parse(when) > since;
+}
+
+/**
+ * A private note or folder by a name it had before, or what lies in such a folder. When something else has that name
+ * now, a reference means that; but one that was kept from before (`{ kept: true, at }`) means the private one.
+ */
+function matchFormer(ref, archiveMap, { kept = false, at = null } = {}) {
+  const [, kind, rel] = /^(note|note-folder):(.+)/is.exec(ref || '') || [];
+  if (!rel || !archiveMap?.former?.size) return null;
+  const ways = [];
+  for (const its of new Set([rel, withoutPlace(rel), rel.split('#')[0]])) { // a `#` is part of a name, or begins a place in the note
+    const parts = its.toLowerCase().split('/');
+    ways.push(`${kind.toLowerCase()}:${parts.join('/')}`, ...(kind === 'note' ? [`note:${parts.join('/')}.md`] : []));
+    for (let i = parts.length - 1; i > 0; i--) ways.push(`note-folder:${parts.slice(0, i).join('/')}`);
+  }
+  const means = (its) => its && (!its.here || (kept && !isAfter(at, its.at)));
+  return ways.some((way) => means(archiveMap.former.get(way))) ? { ref, kind: kind === 'note' ? 'linked-note' : 'note-folder', label: '', former: true } : null;
+}
+
 /** The title and the words of an entry, read once for each map. */
 const entriesRead = new WeakMap();
 function readEntry(dir, entry) {
@@ -1044,10 +1074,11 @@ function readEntry(dir, entry) {
  * The same for a `ref` that was written down before: what an agent remembers, or an earlier turn. An entry whose file
  * has no `id` is known by its day, so the entry that has this id now may not be the one that was meant. Its words show
  * whether it is: those quoted from it (`meta.quote`), or the excerpt that was sent (`meta.sent`, `{ text, title }`). When
- * another of that day is private, nothing else does.
+ * another of that day is private, nothing else does. `meta.at` is when it was written down: a note may have the name now
+ * that a private one had then.
  */
 export function matchKept(exclusionsData, ref, meta = {}, archiveMap = null) {
-  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap);
+  const hit = matchExclusion(exclusionsData, ref, meta, archiveMap) || matchFormer(normalizeRef(ref), archiveMap, { kept: true, at: meta.at });
   const id = normalizeRef(ref).split(/[:#]/)[0];
   const day = /^h-\d{4}-\d{2}-\d{2}(?=-|$)/.exec(id)?.[0];
   const { carried, given, dir } = archiveMap?.entries || {};
@@ -1092,7 +1123,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
     const said = [mem.evidence, mem.sources].flatMap((list) => (Array.isArray(list) ? list : []))
       .filter((x) => typeof x?.quote === 'string' && resolveAnchorRef(x) === mem.target.trim())
       .map((x) => x.quote).sort((a, b) => b.length - a.length);
-    const targetHit = matchKept(exclusionsData, mem.target, { quote: said[0] }, archiveMap);
+    const targetHit = matchKept(exclusionsData, mem.target, { quote: said[0], at: mem.created }, archiveMap);
     if (targetHit) return targetHit;
   }
   if (Array.isArray(mem.evidence)) {
@@ -1103,7 +1134,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
         const hit = matchKept(
           exclusionsData,
           evRef,
-          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId, quote: ev.quote },
+          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId, quote: ev.quote, at: mem.created },
           archiveMap
         );
         if (hit) return hit;
@@ -1118,7 +1149,7 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
         const hit = matchKept(
           exclusionsData,
           srcRef,
-          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId, quote: src.quote },
+          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId, quote: src.quote, at: mem.created },
           archiveMap
         );
         if (hit) return hit;
@@ -1193,7 +1224,7 @@ export async function previewOutbound(
     prompt = '',
     place = '',
     anchor = null,
-    keptAnchor = false, // of a conversation from before
+    keptAnchor = null, // of a conversation from before: when it began
     contextItems = [],
     memoryEntries = [],
   } = {}
@@ -1222,6 +1253,7 @@ export async function previewOutbound(
             manuscriptId: anchor.manuscriptId,
             kind: anchor.kind,
             quote: anchor.quote,
+            at: keptAnchor,
           },
           archiveMap
         );

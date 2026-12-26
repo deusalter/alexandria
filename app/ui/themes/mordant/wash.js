@@ -11,6 +11,7 @@
 //   Wash.away([what, …], done)           the same without holding the page still: making a context and drawing wait for
 //                                        the graphics card, which may be busy with something else for seconds.
 //                                        done(pictures) comes later, or never without WebGL2. Returns how to call it off.
+//                                        With bare: true only the colour comes, without the sheet it was laid on.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -22,7 +23,7 @@ float tooth(vec2 p){ return fbm3(p*.21)*.66 + vnoise(p*.93+vec2(7.7,1.3))*.34; }
 `;
 
 const VS_QUAD = `#version 300 es
-in vec2 aPos; void main(){ gl_Position=vec4(aPos,0.,1.); }`;
+layout(location=0) in vec2 aPos; void main(){ gl_Position=vec4(aPos,0.,1.); }`;
 
 const VS_BLOB = `#version 300 es
 layout(location=0) in vec2 aCorner;
@@ -122,37 +123,59 @@ void main(){
   if(uNight==1) o=vec4(acc,A); else o=vec4(exp(-absorb),1.);
 }`;
 
-let gl, cv, progBlob, progPaper, progComp, quadVAO, blobVAO, instBuf, fbo, fieldTex, fieldW = 0, fieldH = 0, floatOK = false;
+let gl, cv, beside = null, seen = 0, made = false, none = false, spoilt = false, progBlob, progPaper, progComp, quadVAO, blobVAO, instBuf, fbo, fieldTex, fieldW = 0, fieldH = 0, floatOK = false;
 const U = {};
 
 function compile(vs, fs) {
   const p = gl.createProgram();
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('wash shader: ' + gl.getShaderInfoLog(s));
-    gl.attachShader(p, s);
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s);
   }
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('wash link: ' + gl.getProgramInfoLog(p));
-  return p;
+  gl.linkProgram(p); return p;
 }
+function check(p) { if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error('wash: ' + [gl.getProgramInfoLog(p), ...gl.getAttachedShaders(p).map((s) => gl.getShaderInfoLog(s))].filter(Boolean).join(' ')); }
 function loc(p, names) { const o = {}; for (const n of names) o[n] = gl.getUniformLocation(p, n); return o; }
 
-function init() {
-  if (gl && !gl.isContextLost()) return true;
-  fieldW = fieldH = 0;
+// The first time, the graphics card has to be told how the colours are mixed, which can take seconds. It does that beside the
+// page, as long as nobody asks whether it came out well: that waits for it. Where it cannot say that it is done, it does one
+// after another, with a breath for the page in between.
+const MAKE = [() => { progBlob = compile(VS_BLOB, FS_BLOB); }, () => { progPaper = compile(VS_QUAD, FS_PAPER); }, () => { progComp = compile(VS_QUAD, FS_COMP); }];
+function begin() {
+  if (spoilt) return false; if (gl && !gl.isContextLost()) return true;
+  fieldW = fieldH = seen = 0; made = false; progBlob = progPaper = progComp = null;
   cv = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
   gl = cv.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl || gl.isContextLost()) { gl = null; return false; }
   floatOK = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
-  progBlob = compile(VS_BLOB, FS_BLOB); progPaper = compile(VS_QUAD, FS_PAPER); progComp = compile(VS_QUAD, FS_COMP);
+  beside = gl.getExtension('KHR_parallel_shader_compile');
+  for (const make of beside ? MAKE : MAKE.slice(0, 1)) make();
+  return true;
+}
+const all = () => [progBlob, progPaper, progComp], mixed = () => (beside ? all().every((p) => gl.getProgramParameter(p, beside.COMPLETION_STATUS_KHR)) : seen === 3);
+/** Whether a wash can be painted without a wait, or never. */
+const ready = () => none || (!!gl && !gl.isContextLost() && (made || mixed()));
+/** Whether these came out well. If not, nothing is painted with the card any more, and the boards are filled flat. */
+function sound(...programs) { try { programs.forEach(check); return true; } catch (e) { console.error(e); spoilt = true; return false; } }
+let waiting = null;
+/** Calls back when that is so. */
+function soon(fn) {
+  if (waiting) { waiting.push(fn); return; } waiting = [fn];
+  const look = () => {
+    const begun = gl && !gl.isContextLost(); none = !begin(); if (begun && !none && !made && !beside && seen < 3 && sound(all()[seen]) && ++seen < 3) MAKE[seen](); none ||= spoilt;
+    if (!ready()) { setTimeout(look, 40); return; } const now = waiting; waiting = null; for (const f of now) f();
+  };
+  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(look, { timeout: 500 }); else setTimeout(look);
+}
+function init() {
+  if (!begin()) return false; if (made) return true;
+  all().forEach((p, i) => { if (!p) MAKE[i](); }); if (!sound(...all())) return false;
   U.blob = loc(progBlob, ['uRes']);
   U.paper = loc(progPaper, ['uOrigin', 'uDpr', 'uH', 'uNight', 'uSheet', 'uPlate', 'uTone', 'uNP', 'uCalm', 'uNC']);
   U.comp = loc(progComp, ['uField', 'uRes', 'uOrigin', 'uDpr', 'uH', 'uK', 'uP', 'uQ', 'uSeed', 'uNight', 'uBurn', 'uNB']);
   quadVAO = gl.createVertexArray(); gl.bindVertexArray(quadVAO);
   const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  for (const p of [progPaper, progComp]) { const a = gl.getAttribLocation(p, 'aPos'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0); }
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   blobVAO = gl.createVertexArray(); gl.bindVertexArray(blobVAO);
   gl.bindBuffer(gl.ARRAY_BUFFER, qb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   instBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
@@ -162,7 +185,21 @@ function init() {
   gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, st, 24); gl.vertexAttribDivisor(3, 1);
   gl.bindVertexArray(null);
   fbo = gl.createFramebuffer(); fieldTex = gl.createTexture();
-  return true;
+  return made = true;
+}
+
+// The sheet with its tooth and its plates.
+function paper(o, dpr, W, H, night, sheet) {
+  gl.useProgram(progPaper); gl.bindVertexArray(quadVAO);
+  gl.uniform2f(U.paper.uOrigin, o.x, o.y); gl.uniform1f(U.paper.uDpr, dpr); gl.uniform1f(U.paper.uH, H); gl.uniform1i(U.paper.uNight, night);
+  gl.uniform3fv(U.paper.uSheet, sheet);
+  const plates = (o.plates || []).slice(0, 6), pr = new Float32Array(24), pt = new Float32Array(18);
+  plates.forEach((p, i) => { pr.set([p.x0, p.y0, p.x1, p.y1], i * 4); pt.set(p.tone || (night ? [0.11, 0.082, 0.07] : [0.958, 0.952, 0.928]), i * 3); });
+  gl.uniform4fv(U.paper.uPlate, pr); gl.uniform3fv(U.paper.uTone, pt); gl.uniform1i(U.paper.uNP, plates.length);
+  const calm = (o.calm || []).slice(0, 4), cr = new Float32Array(16);
+  calm.forEach((c, i) => cr.set([c.x0, c.y0, c.x1, c.y1], i * 4));
+  gl.uniform4fv(U.paper.uCalm, cr); gl.uniform1i(U.paper.uNC, calm.length);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 }
 
 function ensureField(w, h) {
@@ -201,18 +238,10 @@ function draw(o) {
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const night = o.night ? 1 : 0;
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.SCISSOR_TEST);
-  // 1. paper
+  // 1. paper; when only the colour is wanted, one even tone to lay it on
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
-  gl.useProgram(progPaper); gl.bindVertexArray(quadVAO);
-  gl.uniform2f(U.paper.uOrigin, o.x, o.y); gl.uniform1f(U.paper.uDpr, dpr); gl.uniform1f(U.paper.uH, H); gl.uniform1i(U.paper.uNight, night);
-  gl.uniform3fv(U.paper.uSheet, o.sheet || (night ? [0.075, 0.058, 0.05] : [0.969, 0.965, 0.945]));
-  const plates = (o.plates || []).slice(0, 6), pr = new Float32Array(24), pt = new Float32Array(18);
-  plates.forEach((p, i) => { pr.set([p.x0, p.y0, p.x1, p.y1], i * 4); pt.set(p.tone || (night ? [0.11, 0.082, 0.07] : [0.958, 0.952, 0.928]), i * 3); });
-  gl.uniform4fv(U.paper.uPlate, pr); gl.uniform3fv(U.paper.uTone, pt); gl.uniform1i(U.paper.uNP, plates.length);
-  const calm = (o.calm || []).slice(0, 4), cr = new Float32Array(16);
-  calm.forEach((c, i) => cr.set([c.x0, c.y0, c.x1, c.y1], i * 4));
-  gl.uniform4fv(U.paper.uCalm, cr); gl.uniform1i(U.paper.uNC, calm.length);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  const sheet = o.sheet || (night ? [0.075, 0.058, 0.05] : [0.969, 0.965, 0.945]);
+  if (o.bare) { gl.clearColor(...sheet, 1); gl.clear(gl.COLOR_BUFFER_BIT); } else paper(o, dpr, W, H, night, sheet);
 
   // 2. washes, four pigments at a time
   const layers = (o.layers || []).filter((l) => l && l.blobs && l.blobs.length);
@@ -272,11 +301,28 @@ function paint(ctx, o) {
   return true;
 }
 const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
-function away(all, done) {
-  const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
-  hand.onmessage = ({ data }) => { hand.terminate(); if (data.every(Boolean)) done(data); };
-  hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
-  hand.postMessage(all); return () => hand.terminate();
+// One hand paints for all, one thing after the other: each new one would need a context of its own, and the same paints mixed again.
+// What is called off before its turn is never begun. When there has been nothing to do for a while, the hand goes.
+const asked = new Map(); let hand = null, busy = 0, count = 0, idle = 0;
+function next() {
+  const [n, job] = asked.entries().next().value || []; clearTimeout(idle); if (busy) return; if (!n) { idle = setTimeout(rest, 4000); return; }
+  if (!hand) { hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' }); hand.onmessage = ({ data }) => { busy = 0; const it = asked.get(data.n); asked.delete(data.n); next(); if (it && data.pictures.every(Boolean)) it.done(data.pictures); else data.pictures.forEach((p) => p?.close()); }; hand.onerror = (e) => { e.preventDefault(); asked.clear(); rest(); }; }
+  busy = n; hand.postMessage({ n, all: job.all });
+}
+function rest() { hand?.terminate(); hand = null; busy = 0; }
+function away(all, done) { const n = ++count; asked.set(n, { all, done }); next(); return () => { asked.delete(n); }; }
+
+/** What was painted on a white sheet, or by night on a black one, without the sheet: it lies on the paper that is there. */
+export function glaze(canvas, picture, night) {
+  canvas.width = picture.width; canvas.height = picture.height;
+  const pen = canvas.getContext('2d', { willReadFrequently: true }); pen.drawImage(picture, 0, 0);
+  const img = pen.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = night ? Math.max(d[i], d[i + 1], d[i + 2]) : 255 - Math.min(d[i], d[i + 1], d[i + 2]);
+    if (a) for (let k = 0; k < 3; k++) d[i + k] = night ? d[i + k] * 255 / a : 255 - (255 - d[i + k]) * 255 / a;
+    d[i + 3] = a;
+  }
+  pen.putImageData(img, 0, 0);
 }
 
-export const Wash = { paint, picture, away };
+export const Wash = { paint, picture, away, ready, soon };

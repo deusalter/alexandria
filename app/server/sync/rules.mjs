@@ -8,6 +8,7 @@ import { numbersOfTwo, underNumbersNow } from '../manuscripts/chapter-numbers.mj
 import { nameOfWaiting } from '../memory/entry-rules.mjs';
 import { withArchiveLock } from '../memory/lock.mjs';
 import { agentAccess, withoutHidden } from '../notes/privacy.mjs';
+import { wholeRef } from '../notes/same-name.mjs';
 import { detectGitConflictMarkers, parseConflictFilename } from './names.mjs';
 
 export const RULES_REL = 'privacy/exclusions.json';
@@ -16,7 +17,7 @@ const NAME = path.posix.basename(RULES_REL);
 const isObject = (x) => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 const isFiled = (ref) => ref.startsWith('note:') || ref.startsWith('note-folder:');
 const keyOf = (ref) => (isFiled(ref) ? ref.toLowerCase() : ref);
-const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: x.ref.trim() }));
+const listOf = (list) => (Array.isArray(list) ? list : []).filter((x) => typeof x?.ref === 'string' && x.ref.trim()).map((x) => ({ ...x, ref: wholeRef(x.ref) }));
 const filesOf = (x) => (Array.isArray(x.files) && x.files.length ? x.files : null);
 const textOf = (x) => JSON.stringify(x);
 

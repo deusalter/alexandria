@@ -68,6 +68,16 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
 
+  // 0. Discoveries, with one book and before you wrote a day
+  await runner.check('Discoveries: the empty state renders cleanly', async () => {
+    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
+    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
+    const discText = await page.locator('#main').innerText();
+    if (!/No discoveries yet|Add (a|another) book|Add two books/i.test(discText)) {
+      throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
+    }
+  });
+
   // 1. Your memory: today is open from the start; what is written is kept without being saved by hand
   await runner.check('Your memory: write today, find it on disk and after a reload, go on writing, and open an older day', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory`, { waitUntil: 'load' });
@@ -152,7 +162,7 @@ try {
     await page.waitForSelector('.db-note', { timeout: 6000 });
     const rowsAfterReload = await page.locator('.db-note').count();
     if (rowsAfterReload !== 1) throw new Error(`Expected 1 note after reload, got ${rowsAfterReload}`);
-    const paneAfterReload = await page.locator('.db').innerText();
+    const paneAfterReload = await page.locator('.db').evaluate((e) => e.textContent); // a day that is not painted yet has no innerText
     if (!paneAfterReload.includes('Edited benchmark note from memory.')) {
       throw new Error('Edited note missing after reload');
     }
@@ -170,14 +180,13 @@ try {
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
   });
 
-  // 3. Discoveries, empty
-  await runner.check('Discoveries: the empty state renders cleanly', async () => {
+  // 3. Discoveries, with one book and your days
+  await runner.check('Discoveries: one book and what you wrote in your days are enough, and it offers both', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
-    const discText = await page.locator('#main').innerText();
-    if (!/No discoveries yet|Add (a|another) book|Add two books/i.test(discText)) {
-      throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
-    }
+    const leaf = name => page.locator('.join.choosing').getByLabel(name);
+    await leaf('On the left').filter({ hasText: 'Your days' }).waitFor({ timeout: 6000 });
+    await leaf('On the right').filter({ hasText: 'The Northern Soundings' }).waitFor({ timeout: 6000 });
+    await page.getByRole('button', { name: 'Look between them' }).waitFor({ timeout: 6000 });
   });
 
   // 4. What agents remember has no page

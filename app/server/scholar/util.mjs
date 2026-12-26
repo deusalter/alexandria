@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { ensureDir, safeResolve, slugify } from '../fs-atomic.mjs';
+import { peopleIn } from '../../ui/desk/names.js';
 
 export function httpError(statusCode, message) {
   const err = new Error(message);
@@ -288,6 +289,9 @@ export function normalizeNameList(input, { bibtexOrder = false } = {}) {
   );
   return parts.map((x) => normalizeName(x, { bibtexOrder })).filter(Boolean);
 }
+
+/** The people a book of the Library names in one line, as CSL-JSON names. Nobody, where it only says that nobody knows. */
+export const peopleOf = (line) => (isNameless(line) ? [] : peopleIn(line).map((x) => normalizeName(x)).filter(Boolean));
 
 export function splitTopLevelNames(raw) {
   const s = String(raw || '').trim();

@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, pressShortcut } from './ui-harness.mjs';
 
 const runner = createRunner();
 const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-arrange-'));
@@ -815,7 +815,7 @@ try {
     await page.keyboard.press('Escape');
 
     // Kept in the light you chose, a view comes back in that light, and still says what the agent did.
-    const pressD = () => page.waitForTimeout(760).then(() => page.keyboard.press('d')); // a letter straight after another is taken for typing
+    const pressD = () => pressShortcut(page, 'd'); // a letter straight after another is taken for typing
     await pressD();
     await page.waitForFunction(() => document.documentElement.dataset.light === 'day', undefined, { timeout: 5000 });
     await page.locator('#stamp .st-keep').click();

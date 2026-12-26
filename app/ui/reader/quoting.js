@@ -1,4 +1,5 @@
 // Where one of your notes quotes this book, its name stands in the margin beside those words, and leads to it.
+import { enc } from '../js/address.js';
 import { on } from '../js/bus.js';
 import { h } from './set.js';
 import { rangeOf } from './offsets.js';
@@ -15,7 +16,7 @@ export function makeQuoting(o) {
     // The words in each paragraph they go through. The name stands at the first of them, also when that paragraph is set again.
     const parts = () => { const ids = [...P.blocks.keys()], from = ids.indexOf(q.block); return ids.slice(from, Math.max(ids.indexOf(q.to), from) + 1).map((id, i, all) => { const el = P.blocks.get(id)?.el; return el && rangeOf(el, i ? 0 : q.start, i < all.length - 1 || (q.to && !P.blocks.has(q.to)) ? el.textContent.length : q.stop); }).filter(Boolean); }, words = () => parts()[0] || P.blocks.get(q.block)?.el || null;
     const el = h('div', { class: 'cf quoting', role: 'note', 'aria-label': 'You quote this in ' + q.notes.map((n) => n.title).join(', ') },
-      ...q.notes.map((n) => h('a', { class: 'cf-from', href: '#human-memory/n/' + n.path.split('/').map(encodeURIComponent).join('/') }, n.title)));
+      ...q.notes.map((n) => h('a', { class: 'cf-from', href: '#human-memory/n/' + enc(n.path) }, n.title)));
     const light = (yes) => { if (!lit) return; lit.clear(); if (yes) for (const r of parts()) lit.add(r); };
     for (const [ev, yes] of [['pointerenter', true], ['pointerleave', false], ['focusin', true], ['focusout', false]]) el.addEventListener(ev, () => light(yes));
     return { el, anchor: words(), find: words, block: q.block, kind: 'back', beside: true, order: 2 };
@@ -33,7 +34,7 @@ export function makeQuoting(o) {
     });
   }
   const again = () => { clearTimeout(timer); timer = setTimeout(() => { for (const P of pages.keys()) if (P.page.isConnected) bring(P); else pages.delete(P); }, SETTLED); };
-  // A note written meanwhile, in the other half of a divided window or by another program.
-  const off = [on('notes:changed', again), on('elsewhere', ({ changes }) => (!changes || changes.some((c) => c.kind === 'note-doc')) && again())];
+  // A note written meanwhile, in the other half of a divided window or by another program; and the books, once they are all read.
+  const off = [on('notes:changed', again), on('elsewhere', ({ changes }) => (!changes || changes.some((c) => c.kind === 'note-doc' || c.kind === 'index')) && again())];
   return { opened(P) { if (!pages.has(P)) pages.set(P, null); again(); }, destroy() { dead = true; off.forEach((f) => f?.()); clearTimeout(timer); if (lit) CSS.highlights.delete('page-quoted'); } };
 }

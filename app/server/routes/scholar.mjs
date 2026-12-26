@@ -39,6 +39,7 @@ import {
   createResearchNote,
   deleteProject,
   deleteResearchNote,
+  moveResearchQuestion,
   getProject,
   getResearchNote,
   listProjects,
@@ -69,7 +70,7 @@ import {
 } from '../scholar/returns.mjs';
 import { assertSafeId } from '../scholar/util.mjs';
 
-const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite']);
+const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite', 'complete']);
 
 const ATTACHMENT_MIME = {
   '.pdf': 'application/pdf',
@@ -94,7 +95,7 @@ function parseDuplicateMode(raw, httpError) {
   if (raw == null || raw === '') return 'rename';
   const mode = String(raw).trim().toLowerCase();
   if (!VALID_DUPLICATE_MODES.has(mode)) {
-    throw httpError(400, 'onDuplicate must be rename, skip, or overwrite.');
+    throw httpError(400, 'onDuplicate must be rename, skip, complete, or overwrite.');
   }
   return mode;
 }
@@ -918,6 +919,16 @@ export const routes = [
     async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await deleteResearchNote(archiveDir, params.projectId, params.noteId);
       sendJson(res, 200, result);
+    },
+  },
+
+  {
+    method: 'POST',
+    path: '/api/scholar/projects/:projectId/notes/:noteId/move',
+    paramLabels: { projectId: 'project id', noteId: 'note id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      sendJson(res, 200, await moveResearchQuestion(archiveDir, params.projectId, params.noteId, String(body?.projectId || '')));
     },
   },
 

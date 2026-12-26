@@ -1,9 +1,11 @@
 /* Places and addresses: one history, one way to go somewhere.
    An address is #place/what?at=where. Every move is a real browser history entry carrying its number
    ({ ax: n }), so the app's Back is the browser's Back. */
+import { dec, enc } from './address.js';
 import { A, canOpen, chapterOf, date, defaultChapter, defaultText, firstChapterOf, isChapter, known, openChapter } from './archive.js';
 import { emit, on } from './bus.js';
 import { toast } from './pieces.js';
+import { through } from './read.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { followed } from './went.js';
@@ -39,14 +41,14 @@ const PARTS = { templates: 'Templates', trash: 'Trash', marks: 'Marks', movein: 
 /** What an address in Notes is called: a day, a note or a folder by its name, or one of the pages beside them. */
 function noteName(arg) {
   const m = A.get(arg), [kind, ...rest] = arg.split('/'); if (m) return date(m.date);
-  let name = rest.at(-1) || ''; try { name = decodeURIComponent(name); } catch (e) {} // a % that stands for itself
+  const name = dec(rest.at(-1) || '');
   return ((kind === 'n' || kind === 'f' || (kind === 'templates' && rest.length)) && name.replace(/\.(md|markdown|txt|canvas)$/i, '')) || PARTS[kind] || '';
 }
 /** What an address is called: "Reader · Emma", "Notes · 3 Mar 2026". The book, never a place in it. */
 export function placeName(r) {
   const p = PLACES.find(x => x.id === r.surface);
   if (r.surface === 'settings' && r.arg) return 'Settings · ' + r.arg[0].toUpperCase() + r.arg.slice(1);
-  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Two agents' }[r.surface] || 'Library';
+  if (!p) return { morning: 'Morning page', settings: 'Settings', export: 'Export', 'bring-in': 'Your draft', questions: 'Questions', sources: 'Sources', gathered: 'Side by side', versions: 'Two versions', days: 'Earlier days', errands: 'Errands', proposed: 'Proposed notes', two: 'Agents together' }[r.surface] || 'Library';
   let what = (r.surface === 'library' && { classics: 'Ten classics', calibre: 'A Calibre library', waiting: 'Waiting for their book' }[r.arg]) || '';
   if (r.surface === 'reader') what = bookName(r.arg || lastText('reader'));
   else if (r.surface === 'studio') {
@@ -200,16 +202,17 @@ export function savedScroll(r) {
 const leftAt = w => { const id = store.get('last.' + w.id, null), t = known(id); return t ? (t.workId === w.id ? t : null) : isChapter(id) ? { id } : null; };
 /** How many chapters a book has. The page need not have been given them all. */
 export const chapterCount = w => w.chapterCount || (w.anchorTexts || []).length;
-/** Where opening a book or a manuscript goes: where you left it, or its start. */
+/** Where opening a book or a manuscript goes: where you left it, or its start, also when you have read it to its end. */
 export function openTarget(id) {
   const w = id && A.get(id);
   if (!w) return null;
   if (id.startsWith('ms-')) { const ch = firstChapterOf(w); return '#studio/' + (ch ? ch.id : id); }
-  return '#reader/' + id;   // the Reader opens a book where you left it
+  return '#reader/' + id + (through(w) ? '?from=start' : '');   // the Reader opens a book where you left it
 }
 export function openLabel(w) {
   if (!w) return 'Open';
   if (w.id.startsWith('ms-')) return 'Write';
+  if (through(w)) return 'Read again';
   const text = leftAt(w);
   if (text) return 'Continue' + (text.label && text.label.length <= 24 && chapterCount(w) > 1 ? ', ' + text.label.replace(/^Chapter/, 'chapter') : '');
   return (w.anchorTexts || []).length ? 'Read' : 'Open';
@@ -228,7 +231,7 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'summons': return x.two ? '#two/' + id : x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
     default: if (A.typeOf(String(id).split(':')[0]) === 'chapter') return hrefFor(String(id).split(':')[0]); // a paragraph of a draft
-      if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+      if (String(id).startsWith('note:')) return '#human-memory/n/' + enc(id.slice(5));
       return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }

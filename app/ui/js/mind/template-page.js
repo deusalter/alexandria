@@ -6,7 +6,7 @@ import { arrow, openMenu } from '../menu.js';
 import { nothing, toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
-import { comeBack, keeps, leaves, renamed } from './keeping.js';
+import { comeBack, keeps, leaves, patience, renamed, sayIn } from './keeping.js';
 import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate, useAsTemplate } from './templates.js';
@@ -76,12 +76,15 @@ export async function templates(P, path, naming) {
   P.stop.push(onFiles('template', again));
 }
 
+/** A template you gave another name → where it is now: Back still leads to it. */
+const called = new Map();
 async function one(P, path, naming) {
   let t, mine; // mine: what you wrote here a moment ago, when it could not be saved
   try {
     [{ template: t }, mine] = await comeBack(file(path), () => api('GET', file(path)), () => P.page.isConnected);
   } catch (e) {
     if (!P.page.isConnected) return;
+    if (e.status === 404 && called.has(path)) return go(toTemplate(called.get(path)), { replace: true });
     P.page.append(nothing(e.status === 404 ? 'This template is not here any more' : 'This template could not be read', h('a', { class: 'primary', href: TEMPLATES }, 'Templates')));
     return;
   }
@@ -90,6 +93,7 @@ async function one(P, path, naming) {
   if (mine) t.rev = mine.rev;
   let saved = mine ? mine.saved : t.page,
     timer = null,
+    pace = { since: 0 }, // see patience
     left = false, // you went to another page
     back = null,
     sent = null, // the words that are on their way to the file
@@ -101,11 +105,12 @@ async function one(P, path, naming) {
     title.style.height = '0';
     title.style.height = title.scrollHeight + 'px';
   };
-  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, 700))) });
+  const body = sheet({ text: mine ? mine.text : t.page, label: 'The template', ctx: plain, onChange: () => (clearTimeout(timer), (timer = setTimeout(save, patience(pace)))) });
   const inTurn = act => (under++, (turn = turn.then(act).catch(failed).finally(() => under--)));
-  const save = () => (clearTimeout(timer), inTurn(write));
+  const save = () => (clearTimeout(timer), (pace.since = 0), inTurn(write));
   const put = more => api('PUT', '/api/templates/file', { id: t.id, expectedRev: t.rev, ...more }).then(r => (t = r.template));
   async function write() {
+    pace.since = 0;
     const page = body.text();
     if (page === saved) return;
     try {
@@ -116,20 +121,26 @@ async function one(P, path, naming) {
     } catch (e) {
       if (e.status !== 409 && e.status !== 404 && e.status !== 422) {
         toast('Not saved yet. Trying again.');
+        clearTimeout(timer);
         timer = setTimeout(save, 4000);
         return;
       }
       // Changed or gone somewhere else, or not a file that can be written over: what you wrote becomes a template beside it.
+      let made;
       for (let k = 1; ; k++)
         try {
-          await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page });
+          made = (await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page })).template;
           break;
         } catch (x) {
           if (x.status !== 409 || k > 20) throw x;
         }
+      const naming = title.value.trim() !== t.name;
+      t = made; // what you wrote meanwhile goes there too
+      if (!naming) sayIn(title, t.name); // or the name you are giving it is asked for next
+      fit();
       saved = page;
       toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
-      if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      if (nowOpen() === P) replace(toTemplate(t.id)); // the page is the copy now, and stays under your hands
       if (left && safe()) finish();
     }
   }
@@ -155,6 +166,7 @@ async function one(P, path, naming) {
     inTurn(async () => {
       const name = title.value.trim();
       if (!name || name === t.name) return void ((title.value = t.name), fit());
+      await write(); // the words first: did the template change somewhere else, their copy gets the name
       const was = t.id;
       try {
         await put({ name });
@@ -166,6 +178,7 @@ async function one(P, path, naming) {
         }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
+      if (t.id !== was) (called.delete(t.id), called.set(was, t.id));
       renamed(place => (place === file(was) ? file(t.id) : null));
       title.value = t.name;
       fit();
