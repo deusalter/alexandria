@@ -40,9 +40,17 @@ await runner.check('the shelf below your first source is not drawn as if you cit
   await p.setViewportSize({ width: 1280, height: 420 }); await p.waitForFunction(() => !document.querySelector('.src-drawn')); await p.context().close(); for (const f of fs.readdirSync(at)) fs.rmSync(path.join(at, f));
   const q = await open('tacet'); await q.waitForSelector('.src-shelf ~ .src'); await q.waitForTimeout(300); equal(await q.locator('.src-drawn').count(), 0, 'drawn');
 });
+await runner.check('in Tacet the staves have room under each other, however many sources there are, and the last rest is there', async () => {
+  some(); const p = await open('tacet'); equal(await p.evaluate(async () => {
+    const { part, engraved } = await import('/ui/themes/tacet/tacet.js'), wrong = []; for (const n of [1, 4, 20, 60, 200, 400]) for (const [w, h] of [[1800, 340], [320, 640], [227, 385]]) { const items = part(Array.from({ length: n }, (_, i) => ({ year: 1500 + i })), 2026), { gap, lines } = engraved(items, w, h); if (!(gap > 0 && lines.length * 11.4 * gap <= h + .01 && lines.every((l) => l.reduce((a, b) => a + b.wide, 6) * gap <= w + .01) && lines.flat().length === items.length)) wrong.push(`${n} in ${w} by ${h}: ${lines.length} staves of ${gap}`); } return wrong;
+  }), [], 'no room');
+});
+await runner.check('in Lucubration choosing another source leaves the light and the shadows as they are', async () => {
+  const p = await open('lucubration'); await drawn(p, true); await p.evaluate(() => { document.querySelector('.src-drawn canvas').first = true; }); await p.focus('.pp-find'); for (let i = 0; i < 2; i++) { await p.keyboard.press('ArrowDown'); await p.waitForSelector('.src-drawn canvas.at', { state: 'attached' }); ok(await p.evaluate(() => document.querySelector('.src-drawn canvas').first), 'drawn anew'); }
+});
 await runner.check('sixty sources stand beside the list, each of them', async () => {
   some(); for (let i = 0; i < 56; i++) source('x' + i, 'Many ' + i, 1500 + i * 7); const count = { habitus: () => document.querySelectorAll('.hb-stem [data-year]').length, lucubration: () => document.querySelector('.src-drawn').dataset.long.split(' ').length, tacet: () => document.querySelector('.src-drawn').dataset.notes.split(' ').length };
-  for (const theme of THREE) { const p = await open(theme, [1280, 800]); await drawn(p, false); equal([await p.evaluate(count[theme]), (await over(p)).on], [60, []], theme); }
+  for (const theme of THREE) { const p = await open(theme, [1280, 800]); await drawn(p, false); if (theme === 'tacet') ok(await p.evaluate(() => { const d = document.querySelector('.src-drawn').dataset; return d.gap >= 3.4 && d.row >= 11.3 * d.gap && d.rests.length; }), 'staves that can be read'); equal([await p.evaluate(count[theme]), (await over(p)).on], [60, []], theme); }
 });
 await browser.close(); await srv.stop(false); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); if (errors.length) console.log('FAIL the page raised errors: ' + errors[0]);
 process.exit(runner.finish() || errors.length ? 1 : 0);

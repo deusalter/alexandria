@@ -15,7 +15,7 @@ export const between = (a, b) => Math.max(0, b - a - (a < 0 && b > 0 ? 1 : 0));
 
 /** What you cite, the oldest first. The books of your Library that stand under it are no sources yet. */
 function sources(list) {
-  return [...list.querySelectorAll('.src.one:not(.shelf, .src-shelf ~ .src)')].map((row) => ({ row, id: row.dataset.source, year: yearOf(row.querySelector('.src-when')?.textContent || ''), work: A.get(row.dataset.work) || null, on: row.getAttribute('aria-selected') === 'true' }))
+  return [...list.querySelectorAll('.src.one:not(.shelf, .src-shelf ~ .src)')].map((row) => ({ row, id: row.dataset.source, type: row.dataset.type, year: yearOf(row.querySelector('.src-when')?.textContent || ''), work: A.get(row.dataset.work) || null, on: row.getAttribute('aria-selected') === 'true' }))
     .filter((s) => s.year !== null).sort((a, b) => a.year - b.year);
 }
 
@@ -34,7 +34,7 @@ export function cited(page, theme, draw) {
   const again = () => {
     soon = 0; if (!page.isConnected) return end(); if (state.theme !== theme) return end();
     const u = scale, all = sources(list), at = all.length ? room(u) : null, night = state.light === 'night'; if (!at) { was = ''; el.remove(); list.style.marginBottom = ''; return; }
-    const key = JSON.stringify([Object.values(at).map((v) => (v === !!v ? v : Math.round(v))), u, night, all.map((s) => [s.id, s.year, s.on, s.work && [s.work.progress, s.work.spineColor, s.work.annotationCount]])]); if (key === was && el.isConnected) return; was = key;
+    const key = JSON.stringify([Object.values(at).map((v) => (v === !!v ? v : Math.round(v))), u, night, all.map((s) => [s.id, s.type, s.year, s.on, s.work && [s.work.progress, s.work.spineColor, s.work.annotationCount]])]); if (key === was && el.isConnected) return; was = key;
     list.style.marginBottom = at.under ? at.h + 'px' : ''; Object.assign(el.style, { left: at.x + 'px', top: at.y + 'px', width: at.w + 'px', height: at.h + 'px' }); el.dataset.under = at.under; el.replaceChildren(); page.append(el); draw(el, all, { ...at, u, night });
   }, later = () => { soon ||= requestAnimationFrame(again); };
   const rows = new MutationObserver(later), size = new ResizeObserver(later), worn = new MutationObserver(later);
