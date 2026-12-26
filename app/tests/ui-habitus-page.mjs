@@ -37,6 +37,10 @@ try {
     for (const at of [20, 58, 66, 76]) { await page.evaluate((n) => { const p = [...document.querySelectorAll('.page.reader')].find((x) => /^Talk/.test(x.querySelector('.text-title')?.textContent || '')); p.querySelectorAll('.column [data-block]')[n].scrollIntoView({ block: 'center' }); }, at); await uneven(`at paragraph ${at}`); }
   });
 
+  await runner.check('it is right too after you turned pages and went back to scrolling', async () => {
+    const how = async (name) => { await page.getByRole('button', { name: 'Type', exact: true }).click(); await page.getByRole('radio', { name }).or(page.getByRole('button', { name, exact: true })).first().click(); await page.keyboard.press('Escape'); await page.waitForSelector(`.page.reader.${name === 'Turn' ? 'turned' : 'scrolled'}`); };
+    await how('Turn'); await uneven('with pages turned'); await how('Scroll'); await uneven('back to scrolling');
+  });
   await runner.check('the leaf ends with the line under the bar', async () => {
     const [leaf, line] = await page.evaluate(() => [document.querySelector('.hb-leaf').getBoundingClientRect().right, document.getElementById('head').getBoundingClientRect().right - parseFloat(getComputedStyle(document.getElementById('head')).paddingRight)]);
     ok(Math.abs(leaf - line) <= 1.5, `${leaf} and ${line}`);
