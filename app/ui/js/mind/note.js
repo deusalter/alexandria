@@ -1,7 +1,7 @@
 /* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { agentName, api } from '../archive.js';
 import { afterYou, emit, on } from '../bus.js';
-import { h } from '../dom.js';
+import { h, orWords } from '../dom.js';
 import { keyed } from '../commands.js';
 import { nothing, toast } from '../pieces.js';
 import { go, placeName, replace } from '../router.js';
@@ -26,7 +26,7 @@ const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const raw = p => '/api/notes/raw?path=' + encodeURIComponent(p);
 /** A picture you keep among your notes. The page may ask for it, the tag alone may not. */
 function picture(path, more) {
-  const img = h('img', more);
+  const img = orWords(h('img', more), more?.alt);
   window.__alexandriaLoadImage(img, raw(path));
   return img;
 }
