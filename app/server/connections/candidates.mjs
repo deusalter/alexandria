@@ -2111,6 +2111,8 @@ function applyPreferenceAdjustments(candidate, preferences, unitEmbeddingsMap) {
   return Math.max(0, adj);
 }
 
+/** Everything you wrote in your days, named as one side of a look. */
+export const DAYS = 'days';
 function resolveAboutIndices(units, aboutRef) {
   if (!aboutRef) return null;
   const raw = String(aboutRef).trim();
@@ -2126,6 +2128,10 @@ function resolveAboutIndices(units, aboutRef) {
   const matched = new Set();
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
+    if (raw === DAYS) {
+      if (u.type === 'memory' && u.provenance === 'human') matched.add(i);
+      continue;
+    }
     if (isFolder) {
       if (u.type === 'linked-note') {
         const uf = String(u.folder || '').toLowerCase();
