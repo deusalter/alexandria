@@ -2548,7 +2548,7 @@ function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWo
     if (run.length < 3 || further < step || inner.some((x) => x - further > 1.5) || run.length - inner.length < 2 || run.some((l) => l.verse)) continue;
     const end = Math.max(...run.map((l) => l.x1)), full = (i) => run[i - 1].x0 + roomNeeded(run[i - 1], run[i], 1) > end - bodyFontSize * 0.2;
     const at = run.map((l, i) => i).slice(1), goOn = at.filter((i) => run[i].x0 - edge > 1.5), begin = at.filter((i) => run[i].x0 - edge <= 1.5);
-    if (goOn.filter(full).length < goOn.length * 0.85 || begin.filter((i) => !full(i)).length < begin.length * 0.7) continue;
+    if (goOn.filter(full).length < goOn.length * 0.85 || begin.filter((i) => !full(i)).length < begin.length * 0.5) continue;
     if (run.some((l) => l.x0 - edge <= 1.5 && !/^[\p{Lu}\p{N}\p{Pd}["'“‘«(*_]/u.test(l.text))) continue;
     for (const l of run) hangs.set(l, l.x0 - edge <= 1.5);
   }
