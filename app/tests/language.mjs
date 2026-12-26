@@ -23,6 +23,7 @@ const ALLOWED = [
   /^const SMALL = new Set\(\[\.\.\.COMMON, \.\.\..i me my we us our you your he him his she her /,
   /^\s*en: 'the and of to a in that is it was i he for /,
   /^const BOOK = \/\\b\(\?:he\|she\|/,
+  /^\s*const LONG = 230, INSIDE = .*, SAYS_WHO = \[/, // how a sentence names somebody
   /^const BEGINS = new Set\('what which who /,
 ];
 
