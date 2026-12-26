@@ -14,6 +14,7 @@ import {
   validateRelPath,
 } from '../notes/store.mjs';
 import { parseMarkdown } from '../notes/markdown.mjs';
+import { drawnWords } from '../../ui/js/mind/drawing-read.js';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -459,6 +460,8 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
   if (!TEXT_NOTE_KINDS.has(loaded.kind) || typeof loaded.content !== 'string') {
     return { notFound: false, excluded: null, unreadable: true, note: null };
   }
+
+  if (loaded.kind === 'markdown') loaded = { ...loaded, content: drawnWords(loaded.content) }; // of a drawing its words, and not its lines
 
   // Scrub outgoing links, backlinks, and inline links pointing to any excluded note or folder.
   const allOutgoing = Array.isArray(loaded.outgoingLinks) ? loaded.outgoingLinks : [];

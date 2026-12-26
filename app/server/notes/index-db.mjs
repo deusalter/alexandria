@@ -6,14 +6,16 @@ import { isMainThread, Worker } from 'node:worker_threads';
 import { anyForm, apart, bare, bareWithPlaces, forIndex, plain } from '../bare.mjs';
 import { enough, fold, isSmall, loosely, nearly, spelled, telltale, WORD } from '../../ui/js/match.js';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
+import { drawnWords, isDrawing, sayings, wordsOnly } from '../../ui/js/mind/drawing-read.js';
 import { parseFrontMatter, parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 import { farFrom, nameWords } from './near.mjs';
+import { noticeRenames } from './renamed-outside.mjs';
 import { watchTree } from '../watch-tree.mjs';
 import { detectCloudPlaceholder, isSyncTempFile } from '../sync/names.mjs';
 import { copyOfNote } from '../sync/pages.mjs';
 import { lookForYours } from '../written-over.mjs';
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_INDEX_TEXT_BYTES = 16 * 1024 * 1024; // Skip in-memory parsing for huge text/markdown files
 const MAX_READ_CONCURRENCY = 32;
@@ -706,7 +708,17 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
   if (kind === 'markdown' && size <= MAX_INDEX_TEXT_BYTES) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
-    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem });
+    const names = { fallbackTitle: isUntitledEmpty ? '' : (stem || name), fileName: stem };
+    const parsed = parseMarkdown(raw, names);
+    if (isDrawing(raw)) {
+      // Of a drawing only its words are read; what it leads to and shows stands in the rest of it.
+      const { title, words, headings, tasks, tags, features } = parseMarkdown(wordsOnly(raw), names);
+      const said = sayings(raw).filter((s) => s !== title).map((s) => s.replace(/\s+/g, ' ')).join(' · ');
+      const leads = parseMarkdown(wordsOnly(raw, { links: true }), names).links, // said in the words that stand there, and once
+        alone = (l) => /^!?\[\[[^\]]*\]\]$/.test(l.sentence.trim());
+      const links = leads.filter((l, i) => !alone(l) || !leads.some((x, k) => x.target === l.target && (!alone(x) || k < i)));
+      Object.assign(parsed, { title, words, headings, tasks, tags, features, links, opening: said.length > 140 ? said.slice(0, 140) : said });
+    }
     baseRecord.title = parsed.title;
     baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;
@@ -719,7 +731,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     baseRecord.links = parsed.links;
     baseRecord.features = parsed.features;
     baseRecord.frontmatter = parsed.frontMatter.data;
-    baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
+    baseRecord.ftsBody = drawnWords(raw).slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
   }
 
@@ -1385,6 +1397,9 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
       }
       return { db, folders, addedOrUpdated: 0, deleted: 0 };
     }
+
+    // Before the worker is sent out: what it notices stays with the worker.
+    if (toDelete.length && isMainThread) noticeRenames(archiveDir, existing, files);
 
     const read = (did) => {
       const entry = dbCache.get(path.resolve(archiveDir));

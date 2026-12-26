@@ -64,12 +64,15 @@ let hlSummary = noHighlights();
 let hlDirty = false;
 let away = [];            // [{ name, count, books }], the folders that are not there now, how many wait for each, and whether all are books
 let line = null;          // draws the line above the shelf, while there is one
+let ten = [], stopTen = null; // the titles of the ten classics still to come, which do not pass through the queue
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
 const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
 const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 let told = new Set();     // those you were told of, or found here when the app was opened: the line above the shelf has them, and nobody says it again
 const tell = () => { if (line) line(); };
+/** Has the line above the shelf count these of the ten classics too. Its Stop calls stops. */
+export function addingTen(titles, stops) { ten = titles; stopTen = stops; tell(); }
 const allAway = () => away.reduce((sum, x) => sum + x.count, 0);
 /** The name of a folder, short enough to stand in a line: of a long one, how it begins and how it ends. */
 function named(name, most) { const all = [...name]; return `“${all.length > most ? all.slice(0, most - 13).join('').trimEnd() + '…' + all.slice(-12).join('').trimStart() : name}”`; }
@@ -235,7 +238,7 @@ export async function addUrl(rawUrl) {
     settle();
   }
 }
-function stop() { stops += 1; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
+function stop() { stops += 1; stopTen?.(); if (!waiting()) return; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true, dismiss: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
   told.delete(item.id); // tried once more, it is said once more
   if (item.file) { queue.delete(item.id); if (action === 'retry') add([item]); tell(); return; } // it never reached the server
@@ -444,9 +447,9 @@ export function addingLine() {
   function turn(on) { open = on; if (on && closeUrl) closeUrl(); draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
   const outside = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
-    const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
+    const at = document.activeElement, inside = root.contains(at), left = waiting() + ten.length, ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' })), ...ten.map((title, i) => ({ id: 'ten-' + title, filename: title, state: i ? 'waiting' : 'reading' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
-    const gone = left ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
+    const gone = left && !ten.length ? awaited() : ''; root.classList.toggle('away', !!gone); word.title = !gone || away.every(x => gone.includes(x.name)) ? '' : away.map(x => x.name).join('\n');
     word.textContent = gone ? gone : left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
     const held = list.contains(at) && at !== list;

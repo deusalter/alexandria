@@ -100,10 +100,10 @@ html[data-theme=glossa][data-light=night] {
   html[data-theme=glossa] { --dur: 0ms; }
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 93.75em) {
   html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: 19px; --measure: 62ch; }
 }
-@media (max-width: 1320px) {
+@media (max-width: 82.5em) {
   html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
 }
 
@@ -509,7 +509,7 @@ html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty :is(h1, .mv-where) { t
 html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { content: "&" / ""; position: absolute; z-index: -1; right: -.05em; top: 50%; transform: translateY(-54%); font: italic 400 var(--big)/1 var(--f-display); color: var(--p-you); -webkit-text-stroke: calc(58 * var(--u)) var(--ground); paint-order: stroke; pointer-events: none; }
 html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::after { content: ""; position: absolute; z-index: -1; left: var(--a); width: calc(var(--b) - var(--a)); inset-block: 0; box-sizing: border-box; border: solid var(--p-you); border-width: 0 var(--gl-hair); pointer-events: none;
   background: linear-gradient(var(--p-you), var(--p-you)) calc(5 * var(--u)) 0 / var(--gl-hair) 100% no-repeat, linear-gradient(var(--p-you), var(--p-you)) calc(100% - 5 * var(--u)) 0 / var(--gl-hair) 100% no-repeat, linear-gradient(transparent calc(var(--at) - 130 * var(--u)), var(--ground) 0 calc(var(--at) + 130 * var(--u)), transparent 0); }
-@media (max-width: 1100px) { /* the words above, the mark below them */
+@media (max-width: 68.75em) { /* the words above, the mark below them */
   html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty { --b: calc(100vw - var(--edge) + 14 * var(--u)); --at: calc(200 * var(--u)); --big: min(112vw, 88vh); justify-content: flex-start; padding-top: calc(110 * var(--u)); }
   html[data-theme=glossa] :is(.mv, .proposed) > .mind-empty::before { top: calc(350 * var(--u)); transform: none; }
 }
