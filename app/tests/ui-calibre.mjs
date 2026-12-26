@@ -90,6 +90,8 @@ try {
     must(String(there.map(b => b[0]).sort()) === 'Harbour Light,Salt Notes,Tide Bell', 'To bring in: ' + there);
     must(there.every(b => !b[1]), 'One is left out already');
     must(String(here()) === String(before), 'Something was copied');
+    const at = () => page.evaluate(() => Boolean(document.activeElement?.closest('.shelf'))); must(await at(), 'The shelf has not the keyboard');
+    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); must(await at(), 'Drawn again, the shelf has lost the keyboard');
   });
 
   await runner.check('what is here, and what cannot be read and why, are seen too', async () => {

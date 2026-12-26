@@ -202,7 +202,7 @@ html:has(.desk-beside:not([hidden])) .p-reg.b { display: none; } /* the words at
     & .fp { --text: calc(100% - var(--edge) - var(--side) - var(--gap)); position: relative; padding-right: calc(100% - var(--text) + var(--s-6)); overflow-x: clip; }
     & .fp::before { content: ""; position: absolute; left: var(--text); } /* where the sheet begins, for range.js */
     & .fp > .ns-title { max-width: calc(100% - 116 * var(--u)); }
-    & .fp-row { content-visibility: visible; } /* a hill stands at its note, so each note has its true height */
+    & a.fp-row { content-visibility: visible; } /* a hill stands at its note, so each note has its true height */
     @media (max-width: 1199px) { --side: calc(192 * var(--u)); --gap: var(--s-5); }
   }
 }

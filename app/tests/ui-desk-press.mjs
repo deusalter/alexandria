@@ -11,7 +11,7 @@ const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'al
 async function archive(ms) {
   const dir = fs.mkdtempSync(path.join(root, 'a-')), at = path.join(dir, 'manuscripts', MS), file = (c) => `${String(c.n).padStart(2, '0')}.md`; fs.mkdirSync(at, { recursive: true }); for (const c of ms.chapters) fs.writeFileSync(path.join(at, file(c)), c.text);
   fs.writeFileSync(path.join(at, 'manuscript.json'), JSON.stringify({ id: MS, title: ms.title, kind: ms.kind || 'novel', parts: [], chapters: ms.chapters.map((c) => ({ ...(c.part && { part: c.part }), id: `${MS}/${String(c.n).padStart(2, '0')}`, n: c.n, title: c.title, file: file(c) })) }));
-  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); servers.push(server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }); openedServer(servers, server); return { server, dir, base: server.baseUrl, meta: () => JSON.parse(fs.readFileSync(path.join(at, 'manuscript.json'), 'utf8')) };
 }
 const TEXT = 'The river ran on past the mill, and nobody at the mill was awake to hear it go. '.repeat(9);
 const LONG = { title: 'The Long Water', chapters: ['Rain', 'Mill', 'Weir'].map((title, i) => ({ n: i + 1, title, text: Array.from({ length: 14 }, () => TEXT).join('\n\n') })) };
