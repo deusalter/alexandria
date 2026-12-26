@@ -38,7 +38,7 @@
 /* The sources beside the page: as in sources.css, narrower. */
 .src-panel .src-style { margin-top: var(--s-2); font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); } .src-panel .src-style .menu-word > button { min-height: calc(28 * var(--u)); }
 .desk-panel .pp-row.src { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s-3); align-items: baseline; padding-block: var(--s-2); font-size: var(--t-3); line-height: var(--l-3); }
-.src-panel .src-when { font-size: var(--t-2); color: var(--ink-soft); } .src-panel .src-what { grid-column: 1; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .src-panel .src-gaps { grid-column: 1; }
+.src-panel .src-when { text-align: end; font-size: var(--t-2); color: var(--ink-soft); } .src-panel .src-what { grid-column: 1; font-size: var(--t-2); line-height: var(--l-2); color: var(--ink-soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .src-panel .src-gaps { grid-column: 1; } .src-panel .src-from { grid-column: 2; text-align: end; color: var(--ink-soft); }
 .src-n { grid-column: 2; text-align: end; font-size: var(--t-1); color: var(--ink-soft); font-variant-numeric: lining-nums tabular-nums; }
 .src-rest { height: 1px; margin: var(--s-3) var(--s-4) var(--s-3) var(--edge, 46px); background: var(--rule); }
 .desk-panel .pp-row.src.open { background: none; cursor: default; padding-block: var(--s-3) var(--s-4); } .src-panel .src-open { grid-column: 1 / -1; min-width: 0; } .src-panel .src.open[aria-selected=true] { box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }

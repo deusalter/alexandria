@@ -24,6 +24,10 @@ function wrote(now, say) {
   });
 }
 
+/** What draws each again when the theme or the light is another. A page you left is not held by it. */
+const again = new WeakMap();
+on('theme', () => requestAnimationFrame(() => document.fonts.ready.then(() => { for (const el of document.querySelectorAll('.mn-month')) again.get(el)?.(); })));
+
 /** Lays it into the sheet. now: the day. Returns what draws it, and what takes its height away while the words are laid out. */
 export function month(page, sheet, now, side) {
   const el = h('div', { class: 'mn-month', 'aria-hidden': 'true' }), day = now.getDate(), days = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(); let drawn = '', written = null;
@@ -44,7 +48,7 @@ export function month(page, sheet, now, side) {
     drawn = key; if (kept?.key === key) el.replaceChildren(...kept.parts); else { el.replaceChildren(); slot('month', el, ctx); kept = { key, parts: [...el.childNodes] }; } el.classList.add('is-drawn');
     if (store.get('month.seen', '') !== now.toDateString()) { store.set('month.seen', now.toDateString()); el.classList.add('is-new'); } // today's piece comes to it before your eyes, once
   };
-  const again = () => requestAnimationFrame(() => document.fonts.ready.then(draw)), stop = on('theme', () => { if (el.isConnected) again(); else stop(); });
+  again.set(el, draw);
   document.fonts.ready.then(() => wrote(now, days => { written = days; draw(); }));
   return { draw, flatten };
 }

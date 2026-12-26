@@ -27,9 +27,10 @@ const size = (p) => p.evaluate((id) => document.querySelectorAll(`.book[data-tex
 
 await check('its words are styled once when it opens, and not again while you scroll', async () => {
   // The faces are in before the count: the browser styles every word again when a face it has not met comes in, once for each.
-  const p = await t.page('#reader/' + BEFORE); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
+  // The sheets of the other themes come once the app is at rest. Here they are held back and come while you scroll, as they may at any moment.
+  const p = await t.page('#reader/' + BEFORE, { init: () => { const later = window.setTimeout; window.setTimeout = (f, ...rest) => f?.name === 'fetchRest' ? 0 : later(f, ...rest); } }); await p.evaluate(() => Promise.all([...document.fonts].map((f) => f.load().catch(() => {})))); await still(p);
   const opened = await styled(p, () => go(p, ID)); await beside(p); const all = await size(p); ok(all > 6000, all + ' elements'); ok(opened.sum < all * 2, 'opening: ' + opened.why);
-  const read = await styled(p, () => p.evaluate(async () => { const s = document.querySelector('.page-run'); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } })); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
+  let late = 0; const read = await styled(p, async () => { late = await p.evaluate(async () => { const s = document.querySelector('.page-run'), links = [...document.querySelectorAll('link[data-lazy]')].filter((l) => !l.getAttribute('href')), come = Promise.all(links.map((l) => new Promise((done, no) => { l.onload = done; l.onerror = no; l.href = l.dataset.lazy; }))); for (let i = 0; i < 60; i++) { s.scrollTop += 90; await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); } await come; return links.length; }); await still(p); }); ok(late > 5, late + ' sheets came late'); ok(read.sum < all / 4, 'scrolling: ' + read.why); await p.close();
 });
 await check('a highlight is asked of the page it lies on, not of every word', async () => {
   const css = new URL('../ui/css/', import.meta.url), bare = fs.readdirSync(css).filter((f) => f.endsWith('.css')).flatMap((f) => (fs.readFileSync(new URL(f, css), 'utf8').match(/(?<![\w\])])::highlight\([\w-]+\)/g) || []).map((x) => f + ' ' + x)); equal(bare.join(', '), '', 'without a page before them');
