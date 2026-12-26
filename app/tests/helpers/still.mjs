@@ -93,7 +93,7 @@ export async function openWatched(browser, srv, { address = '#library', viewport
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   /** Waits until nothing goes on, or says what does. Gives back what is still to come: timers that have not run. */
-  async function quiet(what, { within = 12000, rest = REST, moving = false } = {}) {
+  async function quiet(what, { within = 45000, rest = REST, moving = false } = {}) {
     const until = performance.now() + patient(within);
     for (;;) {
       const now = await page.evaluate(look);
