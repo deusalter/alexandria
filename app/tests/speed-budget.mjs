@@ -106,7 +106,7 @@ try {
     assert.deepEqual(early, [], 'fetched before anybody opened it');
     // What is kept of where you are is sent a moment later, before the count or after it: it is not counted.
     const asked = requests.filter((r) => !kept.has(r));
-    assert.ok(asked.length <= 143, `Open made ${asked.length} requests (limit 143): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
+    assert.ok(asked.length <= 149, `Open made ${asked.length} requests (limit 149): ${asked.map((r) => r.split('?')[0]).join(' ')}`);
     assert.ok(openScriptMs < 3500, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 3500 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));

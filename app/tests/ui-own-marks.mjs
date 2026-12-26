@@ -32,8 +32,9 @@ await check('a card on a canvas waits for its picture, and keeps no words once i
 await check('a word that may be misspelt has the ink of the theme under it', async () => {
   const p = await other('#human-memory/n/Torn.md'); await p.locator('.sheet').waitFor();
   for (const theme of ['mordant', 'tacet', 'engine']) for (const light of ['day', 'night']) {
-    const [line, colour, ink] = await p.evaluate(async ([theme, light]) => { AX.userSetTheme(theme); AX.setLight(light); while (document.documentElement.dataset.theme !== theme || document.documentElement.dataset.light !== light || !document.querySelector('.sheet p')) await new Promise(requestAnimationFrame); const el = document.querySelector('.sheet p'), s = getComputedStyle(el, '::spelling-error'), probe = document.createElement('i'); probe.style.color = 'var(--accent)'; el.append(probe); const c = getComputedStyle(probe).color; probe.remove(); return [s.textDecorationStyle, s.textDecorationColor, c]; }, [theme, light]);
-    equal([line, colour], ['dotted', ink], theme + ' ' + light);
+    const [marks, ink] = await p.evaluate(async ([theme, light]) => { AX.userSetTheme(theme); AX.setLight(light); while (document.documentElement.dataset.theme !== theme || document.documentElement.dataset.light !== light || !document.querySelector('.sheet p')) await new Promise(requestAnimationFrame); const room = document.createElement('div'); room.innerHTML = '<textarea></textarea><div contenteditable="true"><p>A <em>wrod</em></p></div><i style="color: var(--accent)"></i>'; document.querySelector('.sheet').append(room);
+      const of = (at) => { const s = getComputedStyle(room.querySelector(at), '::spelling-error'); return s.textDecorationStyle + ' ' + s.textDecorationColor; }, got = [['textarea', 'p', 'em'].map(of), getComputedStyle(room.querySelector('i')).color]; room.remove(); return got; }, [theme, light]);
+    equal(marks, Array(3).fill('dotted ' + ink), theme + ' ' + light);
   } await p.close();
 });
 await check('a link that is carried goes along as its words, and leaves nothing on the page', async () => {
