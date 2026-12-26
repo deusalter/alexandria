@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { safeResolve, readJsonIfExists, slugify, todayIso, wordCount } from '../fs-atomic.mjs';
+import { safeResolve, readJsonIfExists, slugify, todayIso } from '../fs-atomic.mjs';
 import { finishRenames } from '../manuscripts/draft.mjs';
 import { discoverUnlistedChapters, findChapterFileOnDisk } from '../manuscripts/paths.mjs';
 import { picturesOf } from '../manuscripts/pictures.mjs';
-import { captioned, pictureIn } from '../../ui/studio/picture.js';
+import { pictureIn } from '../../ui/studio/picture.js';
+import { wordsIn } from '../../ui/studio/count.js';
 
 /**
  * Strip illegal XML 1.0 control characters so user text can never break OOXML or XHTML.
@@ -1388,7 +1389,6 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
 
     // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
     const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
-    const countableText = captioned(stripHtmlComments(rawText));
 
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
@@ -1400,7 +1400,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: ch.lastEdited || meta.started || todayIso(),
       file: file || `${String(n).padStart(2, '0')}-${slugify(chTitle || `chapter-${n}`)}.md`,
       rawText,
-      words: wordCount(countableText),
+      words: wordsIn(rawText),
     });
   }
 
@@ -1417,7 +1417,7 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
       lastEdited: meta.started || todayIso(),
       file: u.file,
       rawText: asPrinted(u.text),
-      words: wordCount(captioned(stripHtmlComments(asPrinted(u.text)))),
+      words: wordsIn(u.text),
     });
   }
 
