@@ -50,6 +50,11 @@ try {
     ok(rows.some(([k, what]) => k === 'Q' && /quote/i.test(what)), 'no Q'); ok(rows.some(([k, what]) => /↑ ↓/.test(k) && /chapter/.test(what)), 'nothing moves a chapter');
   }),
 
+  () => check('the ring of the keyboard goes round the count of a folder', async () => {
+    const p = await t.page('#human-memory/notes', { ready: '.nc-dir', query: '?nohint&theme=mordant' }), [ring, digit, list, wide] = await p.evaluate(() => { const a = document.querySelector('.nc-dir'), r = document.createRange(); a.focus(); r.selectNodeContents(a.querySelector('b')); const s = getComputedStyle(a), l = document.querySelector('.nc-list'); return [a.getBoundingClientRect().right + parseFloat(s.outlineOffset), r.getBoundingClientRect().right, l.getBoundingClientRect().right, l.scrollWidth <= l.clientWidth]; });
+    ok(ring - digit >= 2, `the line is ${ring - digit} px behind the last digit`); ok(ring < list && wide, 'the list cuts it');
+  }),
+
   () => check('in high contrast every field has a ring: a note, a title, and the panels of the Studio', async () => {
     const ringed = (p, sel) => p.evaluate((sel) => { const e = document.querySelector(sel); e.focus(); const s = getComputedStyle(e); return document.activeElement === e && s.outlineStyle === 'solid' && parseFloat(s.outlineWidth) >= 2; }, sel);
     let p = await t.page('#reader/t-keeper-4'); await p.emulateMedia({ forcedColors: 'active' }); await note(p, 'Mine too'); ok(await ringed(p, '.note .nt'), 'the note'); await p.keyboard.press('Escape'); await p.keyboard.press('f'); await p.waitForSelector('.page-panel:not([hidden]) .pp-find'); ok(await ringed(p, '.page-panel:not([hidden]) .pp-find'), 'Search in the book');
