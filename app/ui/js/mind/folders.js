@@ -253,7 +253,7 @@ export function column(P) {
     P.narrow?.(moving ? '' : P.find.value.trim());
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
     clearTimeout(telling);
-    told = '';
+    told = shownFor = '';
     let at;
     // The first time, a large folder of notes takes some seconds to read.
     const slow = setTimeout(
@@ -366,6 +366,7 @@ export function column(P) {
     if (mine !== turn) return;
     const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href'), stood = q === shownFor && sightOf(list, 'a');
     shownFor = q;
+    brought = ''; // when you have looked, it brings you back to the page that is open
     const terms = termsOf(q),
       days = A.memories
         .filter(m => holds(fold(entire(m.title + ' \n ' + (m.text || []).join(' \n '))), terms)) // each of the words, wherever it stands, as in a note
